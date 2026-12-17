@@ -51,6 +51,7 @@
  *  3. AMD Genoa (2023+): brain-floating point support.
  *  4. Intel Sapphire Rapids (2023+): advanced mixed-precision float processing.
  *  5. AMD Turin (2024+): advanced sparse algorithms.
+ *  6. Intel Diamond Rapids: AVX10.2 conversions from FP8 and dot products of FP16 pairs.
  *
  *  Beyond those, AVX2 serves Haswell, AVX2+VNNI serves 12th and 13th gen Alder Lake, and Sierra
  *  Forest gets AVX2+VNNI-INT8, whose 8-bit dot products natively take signed × signed and
@@ -435,7 +436,7 @@ NUMKONG_CONSTEXPR nk_size_t nk_capabilities_name_(nk_capability_t capabilities, 
     return length;
 }
 
-/** Enumeration of supported metric kinds. Some have aliases for convenience/discoverability. */
+/** Enumeration of supported kernel kinds. Some have aliases for convenience/discoverability. */
 typedef enum {
 
     /** Unknown kernel kind. */
@@ -498,7 +499,7 @@ typedef enum {
     /** Grouped RMSNorm: y = x · rsqrt(mean(x²) + epsilon) · γ. */
     nk_kernel_each_rmsnorm_k = 'H',
 
-    /** Grouped RMSNorm of F32 dot products into the narrower type they came from. */
+    /** Grouped RMSNorm of dot products back into the type they multiplied. */
     nk_kernel_each_rmscast_k = 'u',
 
     /** Gradients of SwiGLU, from the forward's gate and up inputs. */
@@ -672,7 +673,7 @@ typedef enum {
     /** Attention packed shape read (heads, depth, segments). */
     nk_kernel_attention_packed_shape_k = 'z',
 
-    /** NeoX split-half rotary position embedding (in place). */
+    /** NeoX split-half rotary position embedding, in place or into another matrix. */
     nk_kernel_attention_rope_k = 'I',
 
     /** Many-to-many squared Euclidean distances between 3D points. */

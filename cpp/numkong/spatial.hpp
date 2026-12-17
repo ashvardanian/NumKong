@@ -105,7 +105,7 @@ status_t sqeuclidean(in_type_ const *a, in_type_ const *b, std::size_t d, typena
 }
 
 /**
- *  @brief Angular similarity (cosine): ⟨a,b⟩ / (‖a‖ × ‖b‖)
+ *  @brief Angular (cosine) distance: 1 − ⟨a,b⟩ / (‖a‖ × ‖b‖)
  *  @param[in] a First vector
  *  @param[in] b Second vector
  *  @param[in] d Counts dimensions, a multiple of the values per byte.

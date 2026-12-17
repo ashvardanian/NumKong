@@ -58,7 +58,7 @@ template <typename value_type_, typename generator_type_, typename component_typ
 void fill_uniform(generator_type_ &generator, value_type_ *values_ptr, std::size_t values_count,
                   component_type_ min_val, component_type_ max_val) noexcept {
 
-    // Packed types (u1x8, u4x2, i4x2) need special handling - just fill with random bytes
+    // Packed types draw every dimension apart
     if constexpr (dimensions_per_value<value_type_>() > 1) {
         std::uniform_int_distribution<std::int32_t> distribution(min_val, max_val);
         for (std::size_t i = 0; i < values_count; ++i)
@@ -99,7 +99,7 @@ void fill_uniform(generator_type_ &generator, value_type_ *values_ptr, std::size
 template <typename value_type_, typename generator_type_>
 void fill_uniform(generator_type_ &generator, value_type_ *values_ptr, std::size_t values_count) noexcept {
 
-    // Packed types (u1x8, u4x2, i4x2) need special handling - just fill with random bytes
+    // Packed types take random bytes
     if constexpr (dimensions_per_value<value_type_>() > 1) {
         std::uniform_int_distribution<std::uint32_t> distribution(0, 255);
         for (std::size_t i = 0; i < values_count; ++i)
@@ -125,7 +125,7 @@ template <typename value_type_, typename generator_type_>
 void fill_lognormal(generator_type_ &generator, value_type_ *values_ptr, std::size_t values_count, //
                     double mean = 0.0, double stddev = 0.5) noexcept {
 
-    // Packed types (u1x8, u4x2, i4x2) need special handling
+    // Packed types draw every dimension apart
     if constexpr (dimensions_per_value<value_type_>() > 1) {
         std::lognormal_distribution<float> distribution(static_cast<float>(mean), static_cast<float>(stddev));
         for (std::size_t i = 0; i < values_count; ++i)
@@ -180,7 +180,7 @@ template <typename value_type_, typename generator_type_>
 void fill_cauchy(generator_type_ &generator, value_type_ *values_ptr, std::size_t values_count, //
                  double location = 0.0, double scale = 1.0) noexcept {
 
-    // Packed types (u1x8, u4x2, i4x2) need special handling
+    // Packed types draw every dimension apart
     if constexpr (dimensions_per_value<value_type_>() > 1) {
         std::cauchy_distribution<float> distribution(static_cast<float>(location), static_cast<float>(scale));
         for (std::size_t i = 0; i < values_count; ++i)

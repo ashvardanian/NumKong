@@ -11,6 +11,12 @@
  *  - Blend: result[i] = α · a[i] + β · b[i]
  *  - FMA (Fused Multiply-Add): result[i] = α · a[i] · b[i] + β · c[i]
  *
+ *  And the row-wise operations of neural networks:
+ *
+ *  - SwiGLU and grouped RMSNorm, with their gradients
+ *  - RMSCast, the RMSNorm of dot products back into the type they multiplied
+ *  - Softmax cross-entropy with its gradient
+ *
  *  Beyond their obvious usecases, those can be reused for vector-scalar math and other operations:
  *
  *  - Scale with β = 0 for a pure multiply.
@@ -34,12 +40,17 @@
  *  - i16/u16: 16-bit integers × 32-bit scales
  *  - i32/u32: 32-bit integers × 64-bit scales
  *  - i64/u64: 64-bit integers × 64-bit scales
+ *  - block-scaled NVFP4 and the MX formats, as RMSCast outputs
  *
  *  For hardware architectures:
  *
- *  - Arm: NEON, NEON+F16, NEON+BF16
- *  - x86: Haswell, Skylake, Ice Lake, Sapphire Rapids
+ *  - Arm: NEON, NEON+F16, NEON+FHM, NEON+BF16
+ *  - x86: Haswell, Skylake, Ice Lake, Genoa, Sapphire Rapids
  *  - RISC-V: RVV
+ *  - WASM: V128, V128Relaxed
+ *  - NVIDIA: the CUDA baseline on every device, Ampere, Ada
+ *  - AMD: the ROCm baseline on every device
+ *  - Apple: the Metal baseline on every device
  *
  *  @section each_numerical_stability Numerical Stability
  *
@@ -108,6 +119,7 @@ extern "C" {
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_misaligned_k A misaligned operand on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_each_scale_f64_best(nk_f64_t const *a, nk_size_t n, nk_f64_t const *alpha,
@@ -193,6 +205,7 @@ NUMKONG_API nk_status_t nk_each_scale_f64c_best(nk_f64c_t const *a, nk_size_t n,
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_misaligned_k A misaligned operand on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_each_sum_f64_best(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
@@ -262,6 +275,7 @@ NUMKONG_API nk_status_t nk_each_sum_f64c_best(nk_f64c_t const *a, nk_f64c_t cons
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_misaligned_k A misaligned operand on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_each_blend_f64_best(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t const *alpha,
@@ -351,6 +365,7 @@ NUMKONG_API nk_status_t nk_each_blend_f64c_best(nk_f64c_t const *a, nk_f64c_t co
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_misaligned_k A misaligned operand on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_each_fma_f64_best(nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t n,
@@ -445,6 +460,7 @@ NUMKONG_API nk_status_t nk_each_fma_f64c_best(nk_f64c_t const *a, nk_f64c_t cons
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_misaligned_k A misaligned operand or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_each_swiglu_f32_best(nk_f32_t const *gate, nk_f32_t const *up, nk_f32_t *y, nk_size_t rows,
@@ -539,6 +555,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_best(
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_misaligned_k A misaligned operand or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_each_rmsnorm_f32_best(nk_f32_t const *x, nk_f32_t const *gamma, nk_f32_t *y, nk_size_t rows,
@@ -649,6 +666,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_best(nk_bf16_t const *x, 
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  *  - @c nk_unexpected_dimensions_k A block-scaled @p columns or @p y_stride covers part of a block.
+ *  - @c nk_misaligned_k A misaligned operand or stride on a GPU.
  */
 NUMKONG_API nk_status_t nk_each_rmscast_bf16_best(nk_f32_t const *x, nk_f32_t const *gamma, nk_bf16_t *y,
                                                   nk_size_t rows, nk_size_t groups, nk_size_t columns,

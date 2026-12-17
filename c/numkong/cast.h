@@ -22,13 +22,13 @@
  *  the same tie rule, saturates infinities, and maps NaNs to zero.
  *
  *  Given the breadth and sparsity of our type system, not all conversions carry equal weight: with
- *  ~16 numeric types, a dense matrix would need 21×21 = 441 conversions for:
+ *  24 plain numeric types, a dense matrix would need 24×24 = 576 conversions for:
  *
  *  @verbatim
- *          e4m3    e5m2    bf16    f16     f32     f64
- *                          bf16c   f16c    f32c    f64c
- *          i4      i8              i16     i32     i64
- *  u1      u4      u8              u16     u32     u64
+ *          e2m1    e4m3    e5m2    bf16    f16     f32     f64
+ *                  e2m3    e3m2    bf16c   f16c    f32c    f64c
+ *          i4      i8                      i16     i32     i64
+ *  u1      u4      u8                      u16     u32     u64
  *  @endverbatim
  *
  *  To keep the design simple and broadly applicable to AI workloads, we route most conversions
@@ -94,6 +94,7 @@ typedef void (*nk_f32x32_to_mxint8_punned_t)(nk_f32_t const *, nk_mxint8_t *);
  *  the source data it encodes.
  *
  *  @par Statuses:
+ *  - @c nk_misaligned_k A misaligned operand on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_cast_best(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,

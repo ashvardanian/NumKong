@@ -71,7 +71,7 @@ status_t bilinear(in_type_ const *a, in_type_ const *b, in_type_ const *c, std::
  *  @brief Mahalanobis distance: √((a−b)ᵀ × C × (a−b)) where C is a d × d matrix (row-major)
  *  @param[in] a First input vector of length d
  *  @param[in] b Second input vector of length d
- *  @param[in] c Covariance matrix of size dxd (row-major)
+ *  @param[in] c Positive semi-definite matrix of size dxd (row-major)
  *  @param[in] d Number of dimensions
  *  @param[out] r Pointer to output distance value
  *  @param[in] capabilities Capabilities to pick from

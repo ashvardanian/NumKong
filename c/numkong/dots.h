@@ -45,12 +45,17 @@
  *  - i4: 4-bit signed integers (packed pairs) → 32-bit signed integers
  *  - u4: 4-bit unsigned integers (packed pairs) → 32-bit unsigned integers
  *  - u1: 1-bit binary (packed octets) → 32-bit unsigned integers
+ *  - block-scaled NVFP4, MXFP4, MXFP6 (E2M3, E3M2) and MXFP8 (E4M3, E5M2) → 32-bit floats
  *
  *  For hardware architectures:
  *
- *  - Arm: NEON, NEON+HALF, NEON+FHM, NEON+BF16, NEON+SDOT, SVE, SME, SME+F64, SME+BI32
- *  - x86: Haswell, Skylake, Ice Lake, Genoa, Sapphire Rapids (AMX), Sierra Forest
+ *  - Arm: NEON, NEON+FHM, NEON+BF16, NEON+SDOT, NEON+FP8, SME, SME+F64, SME+BI32
+ *  - x86: Haswell, Skylake, Ice Lake, Genoa, Alder Lake, Sierra Forest, Diamond Rapids, Sapphire
+ *    Rapids (AMX), Granite Rapids (AMX)
  *  - RISC-V: RVV
+ *  - WASM: V128, V128Relaxed
+ *  - Power: VSX, MMA
+ *  - LoongArch: LASX
  *  - NVIDIA: the CUDA baseline on every device, Ampere @c mma.sync from compute capability 8.0,
  *    Hopper @c wgmma, datacenter Blackwell @c tcgen05, Blackwell RTX Float8, Float6 and Float4 MMA
  *  - AMD: the ROCm baseline on every device, CDNA3, CDNA4 and CDNA5 matrix cores
@@ -62,7 +67,8 @@
  *  - f32: public outputs widen to f64. Packed and symmetric kernels keep payloads narrow but widen
  *    accumulation.
  *  - bf16/f16: f32 accumulation. VDPBF16PS on Genoa does bf16 × bf16 → f32 natively.
- *  - e2m3/e3m2: f16 intermediate with flush to f32 every 128 elements (Sapphire).
+ *  - e4m3/e5m2/e3m2: f32 accumulation.
+ *  - e2m3/e2m1: exact i32 sums of scaled codes.
  *  - i8: i32 accumulation. AMX TDPBSSD gives i8 × i8 → i32 tiles. Overflows at k > ~131K.
  *  - u1: Popcount, exact.
  *
@@ -77,10 +83,10 @@
  *
  *  @section dots_pack_capabilities Packs Record Their Capability
  *
- *  Every pack writes its capability into its header, and every CPU consumer returns
+ *  Every pack writes its capability into its header, and every consumer returns
  *  @c nk_pack_mismatch_k for a buffer another capability packed. So pack and multiply with the
- *  same mask. A GPU multiply can't read a device header without waiting on the stream, so there
- *  only the packed-shape reader, which waits anyway, checks it.
+ *  same mask. A CUDA or ROCm multiply can't read a header only the device reaches without waiting
+ *  on the stream, so there only the packed-shape reader, which waits anyway, checks it.
  *
  *  @section memory_layout Memory Layout and Transpose Semantics
  *
@@ -140,12 +146,12 @@
  *  @endcode
  *
  *  The packed format is opaque and backend-specific. AMX expects (16 × 32) tiles with interleaved
- *  pairs, while NEON/SVE use arrangements optimized for their vector lengths.
+ *  pairs, while NEON and SME use arrangements optimized for their vector lengths.
  *
- *  @section why_int8 Why INT8 and Not UINT8?
+ *  @section why_int8 Why INT8 over UINT8?
  *
- *  Unsigned 8-bit integers were considered but deprioritized. The industry has converged on signed
- *  INT8 as the standard for quantized inference:
+ *  Both have kernels, but prefer signed codes, as the industry has converged on signed INT8 as the
+ *  standard for quantized inference:
  *
  *  @verbatim
  *  Framework           Default     Notes
@@ -297,6 +303,8 @@ NUMKONG_API nk_status_t nk_dots_pack_size_u1_best(nk_size_t columns, nk_size_t d
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c nk_pack_mismatch_k A pack from another capability.
+ *  - @c nk_misaligned_k A misaligned pack on a GPU.
  *  - @c nk_device_code_mismatch_k A GPU stream capturing a graph, which reading the header
  *    back would void.
  */
@@ -541,7 +549,8 @@ NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_best(nk_size_t rows, nk_si
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
- *  - @c nk_misaligned_k A misaligned @p workspace.
+ *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
+ *  - @c nk_pack_mismatch_k A pack from another capability, where the host can read its header.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_dots_packed_bf16_best(nk_bf16_t const *a, void const *b_packed, nk_f32_t *c, nk_size_t rows,
@@ -812,7 +821,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_workspace_bf16_best(nk_size_t vector_c
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
- *  - @c nk_misaligned_k A misaligned @p workspace.
+ *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_dots_symmetric_bf16_best(nk_bf16_t const *vectors, nk_size_t vector_count, nk_size_t depth,
@@ -2236,8 +2245,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_mxfp6e3m2_sapphireamx(nk_mxfp6e3m2_cre
 
 /*  Granite Rapids backends using Intel AMX-FP16 (Advanced Matrix Extensions with FP16 support).
  *  AMX-FP16 adds TDPFP16PS, an FP16 × FP16 → FP32 tile multiply-accumulate with the same tile
- *  geometry as BF16. The F32 Ozaki kernel splits F32 inputs into 2 FP16 halves for ~35-40 bit
- *  effective precision. */
+ *  geometry as BF16, and E5M2 widened to FP16 on the same tiles. */
 #if NUMKONG_TARGET_GRANITEAMX
 /** @copydoc nk_dots_pack_size_f16_best */
 NUMKONG_API nk_status_t nk_dots_pack_size_f16_graniteamx(nk_size_t columns, nk_size_t depth, nk_size_t *bytes);
@@ -2302,7 +2310,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_graniteamx(nk_f16_t const *b
 
 /*  ARM SME backends using Scalable Matrix Extension.
  *  SME provides ZA tile registers for outer product operations.
- *  F16/BF16/I8/U8/E4M3 use ZA32 tiles, F32/F64 use ZA64 tiles (FEAT_SME_F64F64). */
+ *  Every dtype here accumulates in ZA32 tiles; F32, F64 and U1 have capabilities of their own. */
 #if NUMKONG_TARGET_SME
 /** @copydoc nk_dots_pack_size_f16_best */
 NUMKONG_API nk_status_t nk_dots_pack_size_f16_sme(nk_size_t columns, nk_size_t depth, nk_size_t *bytes);
@@ -4147,8 +4155,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_mxfp6e2m3_icelake(nk_mxfp6e2m3_cref_t 
                                                             nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_ICELAKE
 
-/*  Alder backends using AMX with TDPB[SU]SD / TDPBF16PS.
- *  Optimized for I8/U8 via AMX integer tiles, E2M3 via AMX BF16 tiles. */
+/*  Alder backends using 256-bit AVX-VNNI.
+ *  Optimized for I8/U8 and the formats whose codes scale into I8, via VPDPBUSD. */
 #if NUMKONG_TARGET_ALDER
 /** @copydoc nk_dots_pack_size_i8_best */
 NUMKONG_API nk_status_t nk_dots_pack_size_i8_alder(nk_size_t columns, nk_size_t depth, nk_size_t *bytes);
@@ -4309,8 +4317,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_mxfp6e2m3_alder(nk_mxfp6e2m3_cref_t co
                                                           nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_ALDER
 
-/*  Sierra backends using AVX10.2 with VMPSADBW.
- *  Optimized for I8/U8 via VMPSADBW (vector multiply-sum of absolute differences). */
+/*  Sierra backends using 256-bit AVX-VNNI-INT8.
+ *  Optimized for I8/U8 and the formats whose codes scale into I8, via VPDPBSSD and VPDPBUUD. */
 #if NUMKONG_TARGET_SIERRA
 /** @copydoc nk_dots_pack_size_i8_best */
 NUMKONG_API nk_status_t nk_dots_pack_size_i8_sierra(nk_size_t columns, nk_size_t depth, nk_size_t *bytes);
@@ -4499,8 +4507,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_mxfp6e2m3_sierra(nk_mxfp6e2m3_cref_t c
                                                            nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SIERRA
 
-/*  WASM Relaxed SIMD backends using wasm_i32x4_relaxed_dot_i8x16_i7x16_add.
- *  Covers I8/U8/E2M3 (depth_simd_dimensions=16), BF16/F32 (4), F64 (2). */
+/*  WASM Relaxed SIMD backends using wasm_i32x4_relaxed_dot_i8x16_i7x16_add for integer codes and
+ *  relaxed_madd for floats. */
 #if NUMKONG_TARGET_V128RELAXED
 /** @copydoc nk_dots_pack_size_i8_best */
 NUMKONG_API nk_status_t nk_dots_pack_size_i8_v128relaxed(nk_size_t columns, nk_size_t depth, nk_size_t *bytes);
@@ -5163,8 +5171,8 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_v128(nk_bf16_t const *b, nk
                                                           nk_size_t columns_end, nk_stream_t stream);
 #endif // NUMKONG_TARGET_V128
 
-/*  ARM NEON backends (base NEON with F32/F64 support).
- *  Uses FMLA for F32 dots, FMLA (scalar) for F64. */
+/*  ARM NEON backends, the AArch64 baseline.
+ *  Uses FMLA for floats, widening the narrower ones first, and CNT for binary codes. */
 #if NUMKONG_TARGET_NEON
 /** @copydoc nk_dots_pack_size_f32_best */
 NUMKONG_API nk_status_t nk_dots_pack_size_f32_neon(nk_size_t columns, nk_size_t depth, nk_size_t *bytes);
@@ -5523,7 +5531,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_neonbfdot(nk_bf16_t const *
 #endif // NUMKONG_TARGET_NEONBFDOT
 
 /*  ARM NEON with signed/unsigned dot product (ARMv8.2-A DotProd).
- *  Provides SDOT/UDOT for I8/U8 vector dot products. */
+ *  Provides SDOT/UDOT for I8/U8 and the formats whose codes scale into 8-bit integers. */
 #if NUMKONG_TARGET_NEONSDOT
 /** @copydoc nk_dots_pack_size_i8_best */
 NUMKONG_API nk_status_t nk_dots_pack_size_i8_neonsdot(nk_size_t columns, nk_size_t depth, nk_size_t *bytes);
@@ -5796,7 +5804,7 @@ NUMKONG_API nk_status_t nk_dots_packed_mxfp6e2m3_neonsdot(nk_mxfp6e2m3_cref_t co
 #endif // NUMKONG_TARGET_NEONSDOT
 
 /*  ARM NEON with FP16 FML (fused multiply-long, ARMv8.2-A FP16FML).
- *  Uses FMLAL/FMLSL for F16 and custom FP8 (E2M3/E3M2) operations. */
+ *  Uses FMLAL/FMLSL for F16 and for FP8 (E4M3/E5M2) widened to F16. */
 #if NUMKONG_TARGET_NEONFHM
 /** @copydoc nk_dots_pack_size_f16_best */
 NUMKONG_API nk_status_t nk_dots_pack_size_f16_neonfhm(nk_size_t columns, nk_size_t depth, nk_size_t *bytes);
@@ -6323,7 +6331,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_workspace_f64_rvv(nk_size_t vector_cou
 
 /**
  *  @copydoc nk_dots_symmetric_f64_best
- *  @note Applies Kahan compensation over the full depth.
+ *  @note Sums in Dot2 over the full depth.
  */
 NUMKONG_API nk_status_t nk_dots_symmetric_f64_rvv(nk_f64_t const *vectors, nk_size_t vector_count, nk_size_t depth,
                                                   nk_size_t stride, nk_f64_t *result, nk_size_t result_stride,
@@ -6363,7 +6371,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_workspace_bf16_rvv(nk_size_t vector_co
 /**
  *  @copydoc nk_dots_symmetric_bf16_best
  *  @note Loads both inputs as u16, widens them to f32 via @c nk_bf16m1_to_f32m2_rvv_, and
- *      accumulates in f64 via @c vfwmacc_vv_f64m4.
+ *      accumulates in f32 via @c vfmacc_vv_f32m2.
  */
 NUMKONG_API nk_status_t nk_dots_symmetric_bf16_rvv(nk_bf16_t const *vectors, nk_size_t vector_count, nk_size_t depth,
                                                    nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
@@ -6403,7 +6411,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_workspace_f16_rvv(nk_size_t vector_cou
 /**
  *  @copydoc nk_dots_symmetric_f16_best
  *  @note Loads both inputs as u16, widens them to f32 via @c nk_f16m1_to_f32m2_rvv_, and
- *      accumulates in f64 via @c vfwmacc_vv_f64m4.
+ *      accumulates in f32 via @c vfmacc_vv_f32m2.
  */
 NUMKONG_API nk_status_t nk_dots_symmetric_f16_rvv(nk_f16_t const *vectors, nk_size_t vector_count, nk_size_t depth,
                                                   nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
@@ -6517,7 +6525,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_workspace_e4m3_rvv(nk_size_t vector_co
 /**
  *  @copydoc nk_dots_symmetric_e4m3_best
  *  @note Decodes both operands from e4m3 on the fly through an f32 magnitude LUT gather, and
- *      accumulates in f64.
+ *      accumulates in f32.
  */
 NUMKONG_API nk_status_t nk_dots_symmetric_e4m3_rvv(nk_e4m3_t const *vectors, nk_size_t vector_count, nk_size_t depth,
                                                    nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
@@ -6553,7 +6561,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_workspace_e5m2_rvv(nk_size_t vector_co
 /**
  *  @copydoc nk_dots_symmetric_e5m2_best
  *  @note Decodes both operands from e5m2 on the fly through an f32 magnitude LUT gather, and
- *      accumulates in f64.
+ *      accumulates in f32.
  */
 NUMKONG_API nk_status_t nk_dots_symmetric_e5m2_rvv(nk_e5m2_t const *vectors, nk_size_t vector_count, nk_size_t depth,
                                                    nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
@@ -7861,8 +7869,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_e5m2_powermma(nk_e5m2_t const *vectors
                                                         nk_stream_t stream);
 #endif // NUMKONG_TARGET_POWERMMA
 
-/*  CUDA baseline on every NVIDIA device: every input widened exactly and multiplied with scalar
- *  FMAs, accumulating in F64, and F64 inputs in Dot2. */
+/*  CUDA baseline on every NVIDIA device, without matrix units: F64 inputs sum in Dot2, F32 ones in
+ *  F64, narrower floats in F32 and integers exactly. */
 #if NUMKONG_TARGET_CUDA
 /** @copydoc nk_dots_pack_size_f64_best */
 NUMKONG_API nk_status_t nk_dots_pack_size_f64_cuda(nk_size_t columns, nk_size_t depth, nk_size_t *bytes);

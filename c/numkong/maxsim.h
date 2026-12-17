@@ -9,11 +9,12 @@
  *
  *  Strategy: coarse i8-quantized screening with a running argmax over i8 dots, each weighted by its
  *  document's scale / ‖d‖ to rank by cosine, then full-precision refinement of the winning pairs
- *  via @c nk_dot_* primitives, finalized with angular distance and accumulated with @c f64.
+ *  via @c nk_dot_* primitives, finalized with angular distance and accumulated in the output type.
  *
  *  Precision policy:
  *  - @c f32 inputs keep packed payloads and metadata narrow for memory bandwidth.
- *  - The refined scores and final late-interaction sum widen to @c f64.
+ *  - Their refined scores and final late-interaction sum widen to @c f64.
+ *  - @c bf16 and @c f16 inputs refine and sum in @c f32.
  *
  *  It implements several operations:
  *
@@ -54,8 +55,11 @@
  *  - Haswell: AVX2 VPMADDUBSW coarse [-79,79] plus bias correction, bf16/f32/f16
  *  - Icelake: AVX-512 VNNI VPDPBUSD coarse, f32/f16
  *  - Genoa: AVX-512 VNNI coarse plus VDPBF16PS refinement, bf16 only
+ *  - Alder: AVX-VNNI VPDPBUSD coarse [-127,127] plus bias correction, bf16/f32/f16
+ *  - Sapphire AMX: fused TDPBF16PS for bf16, TDPBSSD coarse for f32/f16
  *  - NEONSDOT: ARM SDOT, vdotq_s32, coarse, no bias correction, bf16/f32/f16
- *  - SME: ARM fused BFMOPA, existing and unchanged
+ *  - SME: ARM fused BFMOPA and FMOPA for bf16/f16, SMOPA coarse for f32
+ *  - V128Relaxed: WASM relaxed dot coarse [-63,63], bf16/f32/f16
  */
 #ifndef NUMKONG_MAXSIM_H
 #define NUMKONG_MAXSIM_H
@@ -96,6 +100,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_best(nk_size_t vector_count, nk_
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_pack_mismatch_k A pack from another capability.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_best(void const *packed, nk_size_t *vectors, nk_size_t *depth,
@@ -148,6 +153,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_best(nk_f16_t const *vectors, nk_size
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_pack_mismatch_k Either pack from another capability.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_best(void const *query_packed, void const *document_packed,

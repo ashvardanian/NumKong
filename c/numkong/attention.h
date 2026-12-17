@@ -24,10 +24,12 @@
  *  For hardware architectures:
  *
  *  - x86: Haswell, Skylake, Ice Lake (I8), Genoa, Sapphire Rapids AMX, Diamond Rapids AMX (E4M3)
- *  - Arm: SME, and per-feature NEON capabilities (BFDOT for BF16, FHM for E4M3, SDOT for I8)
+ *  - Arm: SME, baseline NEON, and its per-feature capabilities (BFDOT for BF16 and the MX formats,
+ *    FHM for F16, E4M3 and NVFP4, SDOT for I8)
  *  - RISC-V vectors and WebAssembly relaxed SIMD
  *  - NVIDIA: the CUDA baseline on every device, Ampere @c mma.sync from compute capability 8.0,
- *    Hopper @c wgmma, and native E4M3 on datacenter Blackwell and Blackwell RTX
+ *    Hopper @c wgmma, @c tcgen05 on datacenter Blackwell and Blackwell Ultra, and native E4M3 and
+ *    NVFP4 on Blackwell RTX
  *  - AMD: the ROCm baseline on every device, CDNA3, CDNA4 and CDNA5 matrix cores
  *  - Apple: the Metal baseline on every GPU, SIMD-group matrices from family 9, and the tensor
  *    operations of the family 10 Neural Accelerators
@@ -329,7 +331,9 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e5m2_best(void const *key
  *  starting at task 0 also writes the header and directory, and no window reads them.
  *
  *  @par Statuses:
- *  - @c nk_unexpected_dimensions_k A count over @c UINT32_MAX or slots that decrease or overflow.
+ *  - @c nk_unexpected_dimensions_k A count over @c UINT32_MAX, slots that decrease or overflow, or
+ *    a block-scaled @p depth that splits a block.
+ *  - @c nk_misaligned_k A misaligned operand or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_attention_pack_bf16_best(nk_size_t key_value_head_count, nk_size_t depth,
@@ -444,8 +448,9 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp8e5m2_best(nk_size_t key_value_hea
  *  @par Statuses:
  *  - @c nk_unexpected_dimensions_k No K/V heads, a shape other than the pack's, a count over
  *    @c UINT32_MAX, or a window splitting a segment's K/V heads.
- *  - @c nk_pack_mismatch_k A CPU pack from another capability, or NVFP4 rows under other tensor
- *    scales on the CPU.
+ *  - @c nk_pack_mismatch_k A pack from another capability, where the host can read its header, or
+ *    NVFP4 rows under other tensor scales on the CPU.
+ *  - @c nk_misaligned_k A misaligned operand or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_attention_append_bf16_best(nk_size_t key_value_head_count, nk_size_t depth,
@@ -534,8 +539,9 @@ NUMKONG_API nk_status_t nk_attention_append_mxfp8e5m2_best(nk_size_t key_value_h
  *  equal the pack-time @c key_offsets, cross-attention, and pooling, where
  *  <tt>query_offsets = {0, 1, 2, …}</tt> holds one query per segment, plus GQA/MQA via
  *  @p key_value_head_count < @p head_count. Pack @p key_value_packed with the same
- *  @p capabilities: CPU kernels return @c nk_pack_mismatch_k for buffers another capability packed,
- *  while GPU kernels trust it, as reading its device header would wait on the stream.
+ *  @p capabilities: kernels return @c nk_pack_mismatch_k for buffers another capability packed,
+ *  but CUDA and ROCm ones trust a pack only the device reaches, as reading its header would wait
+ *  on the stream.
  *
  *  @param[in] head_count Query heads.
  *  @param[in] key_value_head_count K/V heads, at most @p head_count.
@@ -572,8 +578,10 @@ NUMKONG_API nk_status_t nk_attention_append_mxfp8e5m2_best(nk_size_t key_value_h
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
- *  - @c nk_misaligned_k A misaligned @p workspace.
- *  - @c nk_unexpected_dimensions_k A @p workspace_bytes the record does not accept.
+ *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
+ *  - @c nk_unexpected_dimensions_k A @p workspace_bytes the record does not accept, or on a GPU,
+ *    heads @p key_value_head_count does not divide.
+ *  - @c nk_pack_mismatch_k A pack from another capability, where the host can read its header.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_attention_packed_bf16_best(
@@ -714,7 +722,7 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e5m2_best(nk_size_t h
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
- *  Every other parameter follows @c nk_attention_packed_bf16_best.
+ *  Every other parameter, and every status, follows @c nk_attention_packed_bf16_best.
  */
 NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_best(
     nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
@@ -917,6 +925,8 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e5m2_best(
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_unexpected_dimensions_k An odd @p depth on a GPU.
+ *  - @c nk_misaligned_k A misaligned operand or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_attention_rope_f32_best(nk_f32_t const *x, nk_f32_t const *cos, nk_f32_t const *sin,

@@ -2,7 +2,7 @@
  *  @file cpp/numkong/set.hpp
  *  @author Ash Vardanian
  *  @date February 5, 2026
- *  @brief C++ bindings for set-intersection kernels.
+ *  @brief C++ bindings for Hamming and Jaccard distances.
  */
 #ifndef NUMKONG_SET_HPP
 #define NUMKONG_SET_HPP
@@ -23,7 +23,7 @@
 namespace ashvardanian::numkong {
 
 /**
- *  @brief Hamming distance: Σ(aᵢ ⊕ bᵢ)
+ *  @brief Hamming distance: Σ(aᵢ ≠ bᵢ), over bits or bytes
  *  @param[in] a First input vector
  *  @param[in] b Second input vector
  *  @param[in] d Counts dimensions, a multiple of the values per byte.
@@ -52,8 +52,8 @@ status_t hamming(in_type_ const *a, in_type_ const *b, std::size_t d, typename i
  *  @param[in] capabilities Capabilities to pick from
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes
  *
- *  For u1x8_t bit vectors, uses popcount(AND) / popcount(OR). For u16_t/u32_t element vectors, uses
- *  count of matching elements / total.
+ *  For u1x8_t bit vectors, that is 1 − popcount(AND) / popcount(OR). For u16_t/u32_t element
+ *  vectors, it is 1 − the count of matching elements / total.
  *
  *  @tparam in_type_ Input vector element type (u1x8_t, u16_t, or u32_t)
  */
@@ -69,7 +69,7 @@ status_t jaccard(in_type_ const *a, in_type_ const *b, std::size_t d, typename i
     else static_assert(false, "nk_jaccard has no kernel for this dtype");
 }
 
-/** Hamming distance between two bit runs of equal dimensions; @c unexpected_dimensions_k
+/** Hamming distance between two runs of equal dimensions; @c unexpected_dimensions_k
  *  when they differ or either run is strided or ends mid-value. */
 template <a_numeric_dtype in_type_, a_vector_of<in_type_> a_type_, a_vector_of<in_type_> b_type_>
 expected<typename in_type_::hamming_result_t> hamming(a_type_ const &a, b_type_ const &b,
@@ -86,7 +86,7 @@ expected<typename in_type_::hamming_result_t> hamming(a_type_ const &a, b_type_ 
     return {result, status};
 }
 
-/** Jaccard distance between two bit runs, failing like the concept @c hamming. */
+/** Jaccard distance between two runs, failing like the concept @c hamming. */
 template <a_numeric_dtype in_type_, a_vector_of<in_type_> a_type_, a_vector_of<in_type_> b_type_>
 expected<typename in_type_::jaccard_result_t> jaccard(a_type_ const &a, b_type_ const &b,
                                                       nk_capability_t capabilities = default_capabilities(),

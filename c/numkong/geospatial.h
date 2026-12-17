@@ -26,14 +26,15 @@
  *  - x86: Haswell, Skylake
  *  - RISC-V: RVV
  *  - WebAssembly: Relaxed SIMD
- *  - NVIDIA: CUDA, every family but @c sqeuclideans3d
+ *  - Power: VSX
+ *  - NVIDIA and AMD: CUDA and ROCm, every family but @c sqeuclideans3d
  *
  *  On the CPU the terrain kernels are serial for now.
  *
  *  @section geospatial_packing Packing
  *
  *  @c haversines and @c vincentys take both sides as packs, built once per point set by one serial
- *  routine for every CPU capability and by its twin on CUDA devices, which every capability reads.
+ *  routine for every CPU capability and by its twins on GPUs, which every capability reads.
  *  A Haversine pack holds unit vectors on the sphere, a Vincenty pack the longitude and the sine
  *  and cosine of the reduced latitude, so no many-to-many kernel evaluates trigonometry before its
  *  work per pair.
@@ -223,6 +224,7 @@ NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_best(nk_size_t points, nk_cap
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_misaligned_k A misaligned operand on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_haversines_pack_f64_best(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
@@ -245,6 +247,7 @@ NUMKONG_API nk_status_t nk_vincentys_pack_f64_best(nk_f64_t const *latitudes, nk
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_misaligned_k A misaligned operand or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_haversines_packed_f64_best(void const *a_packed, void const *b_packed, nk_f64_t *results,
@@ -265,6 +268,7 @@ NUMKONG_API nk_status_t nk_vincentys_packed_f64_best(void const *a_packed, void 
  *  @param[out] bytes The size of the pack.
  *
  *  @par Statuses:
+ *  - @c nk_unexpected_dimensions_k On a GPU, a grid past 2³² + 1 rows or columns.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_terrain_pack_size_f32_best(nk_size_t rows, nk_size_t columns, nk_capability_t capabilities,
@@ -284,6 +288,8 @@ NUMKONG_API nk_status_t nk_terrain_pack_size_f32_best(nk_size_t rows, nk_size_t 
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_unexpected_dimensions_k An empty grid, or on a GPU, one past 2³² + 1 rows or columns.
+ *  - @c nk_misaligned_k A misaligned operand or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_terrain_pack_f32_best(nk_f32_t const *heights, nk_size_t rows, nk_size_t columns,
@@ -301,6 +307,7 @@ NUMKONG_API nk_status_t nk_terrain_pack_f32_best(nk_f32_t const *heights, nk_siz
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_misaligned_k A misaligned operand on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_terrain_heights_packed_f32_best(nk_f32_t const *heights, void const *packed,
@@ -326,6 +333,7 @@ NUMKONG_API nk_status_t nk_terrain_heights_packed_f32_best(nk_f32_t const *heigh
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_misaligned_k A misaligned operand or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_clearances_packed_f32_best(nk_f32_t const *heights, void const *packed,

@@ -89,7 +89,7 @@ expected<typename in_type_::probability_result_t> kld(a_type_ const &a, b_type_ 
     return {result, status};
 }
 
-/** Jensen-Shannon divergence of two distributions, failing like the concept @c kld. */
+/** Jensen-Shannon distance of two distributions, failing like the concept @c kld. */
 template <a_numeric_dtype in_type_, a_vector_of<in_type_> a_type_, a_vector_of<in_type_> b_type_>
 expected<typename in_type_::probability_result_t> jsd(a_type_ const &a, b_type_ const &b,
                                                       nk_capability_t capabilities = default_capabilities(),

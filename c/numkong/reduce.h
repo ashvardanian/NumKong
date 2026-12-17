@@ -30,13 +30,17 @@
  *  - i4: 4-bit signed integers (packed pairs)
  *  - u4: 4-bit unsigned integers (packed pairs)
  *  - u1: 1-bit binary (packed octets)
+ *  - e2m1: 4-bit e2m1 floating point numbers (packed pairs), for moments
+ *  - nvfp4: e2m1 blocks under their ue4m3 scales, for moments
  *
  *  For hardware architectures:
  *
- *  - Arm: NEON, NEON+F16, NEON+FHM, NEON+BF16, NEON+SDOT
- *  - x86: Haswell, Skylake, Ice Lake, Genoa, Sierra Forest
+ *  - Arm: NEON, NEON+FHM, NEON+BF16, NEON+SDOT
+ *  - x86: Haswell, Skylake, Ice Lake, Genoa, Alder Lake, Sierra Forest, Diamond Rapids
  *  - RISC-V: RVV
  *  - WASM: V128, V128Relaxed
+ *  - Power: VSX
+ *  - NVIDIA and AMD: the CUDA and ROCm baselines on every device
  *
  *  @section reduce_numerical_stability Numerical stability
  *

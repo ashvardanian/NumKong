@@ -31,7 +31,8 @@
  *  For hardware architectures:
  *
  *  - Arm: NEON
- *  - x86: Haswell, Skylake, Sapphire
+ *  - x86: Haswell, Skylake
+ *  - RISC-V: RVV
  *
  *  @section probability_x86_instructions Relevant x86 Instructions
  *

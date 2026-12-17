@@ -25,6 +25,7 @@
  *  - i4: 4-bit signed integers (packed nibble pairs) → 32-bit signed integers
  *  - u4: 4-bit unsigned integers (packed nibble pairs) → 32-bit unsigned integers
  *  - u1: 1-bit binary (packed octets) → 32-bit unsigned integers
+ *  - block-scaled NVFP4, MXFP4, MXFP6 (E2M3, E3M2) and MXFP8 (E4M3, E5M2) → 32-bit floats
  *
  *  Complex dot product variants:
  *
@@ -35,10 +36,12 @@
  *
  *  For hardware architectures:
  *
- *  - Arm: NEON, NEON+I8, NEON+F16, NEON+FHM, NEON+BF16, SVE, SVE+F16
- *  - x86: Haswell, Skylake, Ice Lake, Genoa, Sapphire Rapids, Sierra Forest
+ *  - Arm: NEON, NEON+SDOT, NEON+FHM, NEON+BF16, NEON+FP8, SVE, SVE+SDOT, SVE+F16, SVE+BF16
+ *  - x86: Haswell, Skylake, Ice Lake, Genoa, Alder Lake, Sierra Forest, Diamond Rapids
  *  - RISC-V: RVV, RVV+BF16, RVV+HALF, RVV+BB
  *  - WASM: V128, V128Relaxed
+ *  - Power: VSX
+ *  - LoongArch: LASX
  *
  *  @section dot_numerical_stability Numerical Stability
  *
