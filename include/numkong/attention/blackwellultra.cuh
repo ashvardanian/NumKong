@@ -66,10 +66,10 @@ NUMKONG_DEVICE nk_f32_t nk_tmem_load_extreme_x32_blackwellultra_(nk_u32_t addres
 #if NUMKONG_TARGET_BLACKWELLULTRA
 #if NUMKONG_FAMILY_ATTENTION
 
-/** @ref nk_attention_backward_prepare_blackwell_ as the Blackwell Ultra tier's kernel. */
+/** @ref nk_attention_backward_prepare_ampere_ as the Blackwell Ultra tier's kernel. */
 static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
     nk_attention_backward_prepare_blackwellultra_kernel_(nk_attention_backward_arguments_t arguments) {
-    nk_attention_backward_prepare_blackwell_(&arguments);
+    nk_attention_backward_prepare_ampere_(&arguments);
 }
 
 /** @ref nk_attention_backward_prepare_single_blackwell_ as the Blackwell Ultra tier's kernel. */

@@ -1226,6 +1226,22 @@ nk_define_attention_pack_cuda_(bf16, hopper, bf16)
 nk_define_attention_append_cuda_(bf16, hopper, bf16)
 nk_define_attention_packed_simt_(bf16, hopper, cuda)
 
+/** @ref nk_attention_backward_prepare_ampere_ as the Hopper tier's kernel. */
+static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
+    nk_attention_backward_prepare_hopper_kernel_(nk_attention_backward_arguments_t arguments) {
+    nk_attention_backward_prepare_ampere_(&arguments);
+}
+
+/** @ref nk_attention_backward_launch_kernels_ampere_ over the tier's own preparing kernel. */
+NUMKONG_INLINE nk_status_t nk_attention_backward_launch_hopper_(void const *keys_kernel, void const *queries_kernel,
+                                                                nk_attention_backward_arguments_t arguments,
+                                                                void *workspace, nk_size_t workspace_bytes,
+                                                                nk_stream_t stream) {
+    return nk_attention_backward_launch_kernels_ampere_((void const *)nk_attention_backward_prepare_hopper_kernel_,
+                                                        keys_kernel, queries_kernel, arguments, workspace,
+                                                        workspace_bytes, stream);
+}
+
 /** Both BF16 backward kernels, on the Ampere tensor-core loops when the launch gives them shared
  *  memory and the @c cuda kernels' loops when it does not. */
 static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
@@ -1238,7 +1254,7 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
     if (nk_dynamic_shared_bytes_ampere_()) nk_attention_backward_queries_ampere_(&arguments);
     else nk_attention_backward_queries_bf16_cuda_(&arguments);
 }
-nk_define_attention_backward_cuda_(bf16, hopper, bf16, nk_attention_backward_launch_ampere_,
+nk_define_attention_backward_cuda_(bf16, hopper, bf16, nk_attention_backward_launch_hopper_,
                                    nk_attention_backward_workspace_size_cuda_)
 #endif
 

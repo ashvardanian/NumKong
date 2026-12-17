@@ -2054,6 +2054,120 @@ NUMKONG_DEVICE void nk_attention_backward_stage_rows_ampere_(
     }
 }
 
+/** Writes each folded row's dO as BF16 over the start of its dQ row and D = dO · O over that row's
+ *  last float, a warp per row, so both passes copy them as they copy Q. */
+NUMKONG_DEVICE void nk_attention_backward_prepare_ampere_(nk_attention_backward_arguments_t const *arguments) {
+    unsigned const lane = threadIdx.x & 31;
+    nk_size_t const depth = arguments->depth, group = arguments->head_count / arguments->key_value_head_count;
+    nk_size_t const warp = (blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x) >> 5;
+    nk_size_t const warps = (gridDim.x * (nk_size_t)blockDim.x) >> 5;
+    nk_size_t segment_first = arguments->tasks_begin / arguments->key_value_head_count, items_before = 0, task, folded;
+    for (nk_size_t item = warp;
+         nk_attention_backward_next_cuda_(arguments, 0, 1, &segment_first, &items_before, item, &task, &folded);
+         item += warps) {
+        nk_size_t const segment = task / arguments->key_value_head_count;
+        nk_size_t const key_value_head = task % arguments->key_value_head_count;
+        nk_size_t const token = arguments->query_offsets[segment] + folded / group;
+        nk_size_t const head = key_value_head * group + folded % group, offset = token * arguments->output_stride;
+        nk_f32_t const *output_row = (nk_f32_t const *)((nk_byte_t const *)arguments->output + offset) + head * depth;
+        nk_f32_t const *gradient_row = (nk_f32_t const *)((nk_byte_t const *)arguments->output_gradient + offset) +
+                                       head * depth;
+        nk_f32_t *prepared_row = (nk_f32_t *)((nk_byte_t *)arguments->query_gradient +
+                                              token * arguments->query_gradient_stride) +
+                                 head * depth;
+        nk_f32_t dot = 0;
+        nk_u32_t *prepared_pairs = (nk_u32_t *)prepared_row;
+        // Four adjacent elements per lane per 128, as the staging of unprepared rows sums them.
+        for (nk_size_t element = lane * 4; element < depth; element += 128) {
+            nk_f32_t const gradients[4] = {gradient_row[element], gradient_row[element + 1], gradient_row[element + 2],
+                                           gradient_row[element + 3]};
+#pragma unroll 4
+            for (unsigned index = 0; index != 4; ++index)
+                dot = fmaf(gradients[index], output_row[element + index], dot);
+            prepared_pairs[element / 2] = nk_f32x2_to_bf16x2_ampere_(gradients[0], gradients[1]);
+            prepared_pairs[element / 2 + 1] = nk_f32x2_to_bf16x2_ampere_(gradients[2], gradients[3]);
+        }
+        for (unsigned offset = 16; offset != 0; offset >>= 1) dot += __shfl_xor_sync(0xFFFFFFFFu, dot, offset);
+        if (lane == 0) prepared_row[depth - 1] = dot;
+    }
+}
+
+/**
+ *  @brief Issues, from @p thread of @p threads, the asynchronous copies of @p rows folded rows of
+ *      @p task from the one @p remainder heads into @p query_first: Q from the queries and dO from
+ *      the prepared dQ rows unless @p copies is zero. Rows take @p chunks 16-byte chunks, zero past
+ *      the head and the task, and each row's state lands in @p state.
+ *  @param[in] block_bytes Bytes of a 128-byte column block of the 128-byte swizzle the chunks land
+ *      in, or 0 for plain rows @p row_stride bytes apart.
+ */
+NUMKONG_DEVICE void nk_attention_backward_copy_rows_ampere_(nk_attention_backward_arguments_t const *arguments,
+                                                            nk_attention_backward_task_t const *task,
+                                                            nk_size_t query_first, unsigned remainder, unsigned rows,
+                                                            unsigned chunks, unsigned block_bytes, unsigned row_stride,
+                                                            nk_byte_t *queries_shared, nk_byte_t *gradients_shared,
+                                                            nk_attention_backward_rows_ampere_t *state, int copies,
+                                                            unsigned thread, unsigned threads) {
+    nk_size_t const depth = arguments->depth;
+    unsigned const group = (unsigned)(arguments->head_count / arguments->key_value_head_count);
+    nk_size_t const segment_first = arguments->query_offsets[task->segment];
+    unsigned const row_chunks = (unsigned)(depth * 2 / 16);
+    // A thread keeps one chunk column across rows, and rows divide by the group in 32 bits.
+    unsigned const row_step = threads / chunks, chunk = thread % chunks;
+    for (unsigned local = thread / chunks; copies && local < rows && thread < row_step * chunks; local += row_step) {
+        unsigned const offset = remainder + local;
+        nk_size_t const query = query_first + offset / group;
+        nk_size_t const token = segment_first + query, head = task->key_value_head * group + offset % group;
+        int const inside = query < task->rows && chunk < row_chunks;
+        nk_byte_t const *query_row = arguments->queries + token * arguments->query_stride + head * depth * 2;
+        nk_byte_t const *gradient_row = (nk_byte_t const *)arguments->query_gradient +
+                                        token * arguments->query_gradient_stride + head * depth * 4;
+        unsigned const destination = block_bytes
+                                         ? nk_swizzled_offset_xor_line_panels_simt_(local, chunk * 16, 128, block_bytes)
+                                         : local * row_stride + chunk * 16;
+        nk_copy_b128_async_ampere_(nk_shared_address_ampere_(queries_shared + destination),
+                                   inside ? query_row + chunk * 16 : arguments->queries, inside ? 16 : 0);
+        nk_copy_b128_async_ampere_(nk_shared_address_ampere_(gradients_shared + destination),
+                                   inside ? gradient_row + chunk * 16 : arguments->queries, inside ? 16 : 0);
+    }
+    for (unsigned local = thread; local < rows; local += threads) {
+        unsigned const offset = remainder + local;
+        nk_size_t const query = query_first + offset / group;
+        nk_size_t const token = segment_first + query, head = task->key_value_head * group + offset % group;
+        int const live = query < task->rows;
+        nk_f32_t const *prepared_row = (nk_f32_t const *)((nk_byte_t const *)arguments->query_gradient +
+                                                          token * arguments->query_gradient_stride) +
+                                       head * depth;
+        nk_size_t key_begin = 0, key_end = 0;
+        if (live)
+            nk_diagonal_band_row_range_simt_(arguments->band, task->first_band_row + (nk_i64_t)query, task->length,
+                                             &key_begin, &key_end);
+        state->log_sum_exp2[local] =
+            live ? arguments->log_sum_exp[token * arguments->head_count + head] * NUMKONG_F32_LOG2E_ : 0.0f;
+        state->dot[local] = live ? prepared_row[depth - 1] : 0.0f;
+        state->key_begin[local] = (unsigned)key_begin, state->key_end[local] = (unsigned)key_end;
+    }
+}
+
+/** Brings @p rows folded rows of @p task from @p first, the one @p remainder heads into
+ *  @p query_first, into shared memory from @p thread of @p threads: the prepared rows' copies, as
+ *  @c nk_attention_backward_copy_rows_ampere_ issues them, where the launch prepared them, and
+ *  otherwise rows @c nk_attention_backward_stage_rows_ampere_ stages from the outputs. */
+NUMKONG_DEVICE void nk_attention_backward_fill_rows_ampere_(nk_attention_backward_arguments_t const *arguments,
+                                                            nk_attention_backward_task_t const *task, nk_size_t first,
+                                                            nk_size_t query_first, unsigned remainder, unsigned rows,
+                                                            unsigned chunks, unsigned block_bytes, unsigned row_stride,
+                                                            nk_byte_t *queries_shared, nk_byte_t *gradients_shared,
+                                                            nk_attention_backward_rows_ampere_t *state, int copies,
+                                                            unsigned thread, unsigned threads) {
+    if (arguments->prepared)
+        nk_attention_backward_copy_rows_ampere_(arguments, task, query_first, remainder, rows, chunks, block_bytes,
+                                                row_stride, queries_shared, gradients_shared, state, copies, thread,
+                                                threads);
+    else
+        nk_attention_backward_stage_rows_ampere_(arguments, task, first, rows, chunks, block_bytes, row_stride,
+                                                 queries_shared, gradients_shared, state, thread >> 5, threads >> 5);
+}
+
 /** The keys the folded rows from @p first to @p last see together. */
 NUMKONG_DEVICE void nk_attention_backward_span_ampere_(nk_attention_backward_arguments_t const *arguments,
                                                        nk_attention_backward_task_t const *task, nk_size_t first,
@@ -2297,9 +2411,10 @@ NUMKONG_DEVICE void nk_attention_backward_keys_ampere_(nk_attention_backward_arg
                 if (span_begin >= key_first + nk_attention_panel_k || span_end <= key_first) continue;
                 // Every warp is done with the previous chunk's rows.
                 __syncthreads();
-                nk_attention_backward_stage_rows_ampere_(arguments, &task, first, nk_attention_panel_k, row_bytes / 16,
-                                                         0, row_stride, queries_shared, gradients_shared, rows, warp,
-                                                         blockDim.x >> 5);
+                nk_attention_backward_fill_rows_ampere_(
+                    arguments, &task, first, first / group, (unsigned)(first % group), nk_attention_panel_k,
+                    row_bytes / 16, 0, row_stride, queries_shared, gradients_shared, rows, 1, threadIdx.x, blockDim.x);
+                nk_commit_async_ampere_();
                 nk_wait_async_ampere_(0);
                 __syncthreads();
 
@@ -2319,6 +2434,8 @@ NUMKONG_DEVICE void nk_attention_backward_keys_ampere_(nk_attention_backward_arg
             }
         }
     }
+    // A last block of keys that no row chunk sees leaves its panel copies in flight.
+    nk_wait_async_ampere_(0);
 }
 
 /** The query gradients of every task of the window, a block per 64 folded rows: each warp owns 16
@@ -2356,11 +2473,13 @@ NUMKONG_DEVICE void nk_attention_backward_queries_ampere_(nk_attention_backward_
         unsigned const panel_end = span_begin < span_end
                                        ? (unsigned)nk_size_divide_round_up_(span_end, nk_attention_panel_k)
                                        : panel_first;
-        // Every warp is done with the previous chunk's rows and panels.
+        // Warps are done with the last chunk's rows and panels, and no copy still lands in them.
+        nk_wait_async_ampere_(0);
         __syncthreads();
-        nk_attention_backward_stage_rows_ampere_(arguments, &task, first, nk_attention_panel_k, row_bytes / 16, 0,
-                                                 row_stride, queries_shared, gradients_shared, rows, warp,
-                                                 blockDim.x >> 5);
+        nk_attention_backward_fill_rows_ampere_(arguments, &task, first, first / group, (unsigned)(first % group),
+                                                nk_attention_panel_k, row_bytes / 16, 0, row_stride, queries_shared,
+                                                gradients_shared, rows, 1, threadIdx.x, blockDim.x);
+        nk_commit_async_ampere_();
         int const warp_live = first + warp * 16 < folded_rows;
 
         for (unsigned slice = 0; slice < slices; ++slice) {
@@ -2399,6 +2518,8 @@ NUMKONG_DEVICE void nk_attention_backward_queries_ampere_(nk_attention_backward_
             }
         }
     }
+    // A last chunk without key panels leaves its row copies in flight.
+    nk_wait_async_ampere_(0);
 }
 
 #pragma endregion Backward
@@ -2617,12 +2738,13 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_nvfp4_ampere_(
 }
 
 /** Launches the BF16 backward kernels of Ampere and later with as many blocks as stay resident,
- *  or, with no shared memory, a block per task of the @c cuda loops for heads too deep for the
- *  tensor cores or for the device's shared memory. */
-NUMKONG_INLINE nk_status_t nk_attention_backward_launch_ampere_(void const *keys_kernel, void const *queries_kernel,
-                                                                nk_attention_backward_arguments_t arguments,
-                                                                void *workspace, nk_size_t workspace_bytes,
-                                                                nk_stream_t stream) {
+ *  after @p prepare_kernel, where Q and dQ rows align for 16-byte copies, or, with no shared
+ *  memory, a block per task of the @c cuda loops for heads too deep for the tensor cores or for
+ *  the device's shared memory. Each tier wraps @ref nk_attention_backward_prepare_ampere_ as its
+ *  own @p prepare_kernel. */
+NUMKONG_INLINE nk_status_t nk_attention_backward_launch_kernels_ampere_(
+    void const *prepare_kernel, void const *keys_kernel, void const *queries_kernel,
+    nk_attention_backward_arguments_t arguments, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
     nk_size_t const shared_bytes = nk_attention_backward_shared_ampere_(arguments.depth);
     int shared_limit = 0;
     nk_status_t const status = nk_device_attribute_cuda_(cudaDevAttrMaxSharedMemoryPerBlockOptin, &shared_limit,
@@ -2631,8 +2753,13 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_ampere_(void const *keys
     if (arguments.depth > nk_attention_backward_depth_ampere_k || shared_bytes > (nk_size_t)shared_limit)
         return nk_attention_backward_launch_cuda_(keys_kernel, queries_kernel, arguments, workspace, workspace_bytes,
                                                   stream);
-    return nk_attention_backward_launch_kernels_cuda_(NUMKONG_NULL, keys_kernel, queries_kernel, nk_attention_threads_k,
-                                                      shared_bytes, shared_bytes, NUMKONG_SIZE_MAX, arguments, stream);
+    arguments.prepared = arguments.depth % 8 == 0 &&
+                         (((nk_size_t)arguments.queries | arguments.query_stride | (nk_size_t)arguments.query_gradient |
+                           arguments.query_gradient_stride) &
+                          15) == 0;
+    return nk_attention_backward_launch_kernels_cuda_(arguments.prepared ? prepare_kernel : NUMKONG_NULL, keys_kernel,
+                                                      queries_kernel, nk_attention_threads_k, shared_bytes,
+                                                      shared_bytes, NUMKONG_SIZE_MAX, arguments, stream);
 }
 
 #pragma endregion Launch
@@ -2659,6 +2786,22 @@ nk_define_attention_packed_shape_cuda_(bf16, ampere)
 nk_define_attention_pack_cuda_(bf16, ampere, bf16)
 nk_define_attention_append_cuda_(bf16, ampere, bf16)
 nk_define_attention_packed_simt_(bf16, ampere, cuda)
+
+/** @ref nk_attention_backward_prepare_ampere_ as the Ampere tier's kernel. */
+static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
+    nk_attention_backward_prepare_ampere_kernel_(nk_attention_backward_arguments_t arguments) {
+    nk_attention_backward_prepare_ampere_(&arguments);
+}
+
+/** @ref nk_attention_backward_launch_kernels_ampere_ over the tier's own preparing kernel. */
+NUMKONG_INLINE nk_status_t nk_attention_backward_launch_ampere_(void const *keys_kernel, void const *queries_kernel,
+                                                                nk_attention_backward_arguments_t arguments,
+                                                                void *workspace, nk_size_t workspace_bytes,
+                                                                nk_stream_t stream) {
+    return nk_attention_backward_launch_kernels_ampere_((void const *)nk_attention_backward_prepare_ampere_kernel_,
+                                                        keys_kernel, queries_kernel, arguments, workspace,
+                                                        workspace_bytes, stream);
+}
 
 /** Both BF16 backward kernels: tensor cores when the launch gives them shared memory, the
  *  @c cuda kernels' loops when it does not. */
