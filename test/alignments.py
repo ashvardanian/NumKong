@@ -73,18 +73,25 @@ def test_warping_and_alignment_match_numpy(dtype: str, np_rng: np.random.Generat
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("capabilities", [None, pytest.param(GPU, marks=requires_cuda_or_rocm)], ids=["host", "gpu"])
 def test_alignments_fill_out_as_the_kernels_lay_it_out(capabilities, np_rng: np.random.Generator):
-    """With `out=`, the verbs fill the index vectors and scalars the kernels write, as their returns hold."""
+    """With `out=`, the verbs fill the index vectors and scalars the kernels write, as their returns hold, alike in a
+    caller `workspace` and in the one they allocate without it, and refuse a shorter one."""
     rows, columns = 9, 7
     place = (lambda tensor: tensor.copy(capabilities=capabilities)) if capabilities else (lambda tensor: tensor)
     matrix = np_rng.standard_normal((rows, columns))
-    workspace_bytes = nk.alignment_workspace(rows, columns, "float64", capabilities=capabilities).fastest_bytes
-    workspace = place(nk.zeros((workspace_bytes,), dtype="uint8"))
+    record = nk.alignment_workspace(rows, columns, "float64", capabilities=capabilities)
+    workspace = place(nk.zeros((record.fastest_bytes,), dtype="uint8"))
+    short = place(nk.zeros((record.smallest_bytes - 1,), dtype="uint8"))
     for verb in (nk.alignment, nk.warping):
         dtypes = ((rows + columns,), "uint32"), ((rows + columns,), "uint32"), ((), "uint64"), ((), "float64")
-        out = tuple(place(nk.zeros(shape, dtype=dtype)) for shape, dtype in dtypes)
+        out, allocated = (tuple(place(nk.zeros(shape, dtype=dtype)) for shape, dtype in dtypes) for _ in range(2))
         assert verb(place(nk.Tensor(matrix)), out=out, workspace=workspace, capabilities=capabilities) == out
+        assert verb(place(nk.Tensor(matrix)), out=allocated, capabilities=capabilities) == allocated
+        with pytest.raises(ValueError, match="workspace needs at least"):
+            verb(place(nk.Tensor(matrix)), out=allocated, workspace=short, capabilities=capabilities)
         if capabilities:
             nk.synchronize(capabilities)
+        for found, wanted in zip(allocated, out):
+            np.testing.assert_array_equal(np.asarray(found), np.asarray(wanted))
         path, score = verb(matrix)
         count = np.asarray(out[2]).item()
         pairs = np.stack([np.asarray(out[0])[:count], np.asarray(out[1])[:count]], axis=1)

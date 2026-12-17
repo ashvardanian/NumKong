@@ -15,6 +15,7 @@ from collections.abc import Callable
 
 import pytest
 from base import (
+    GPU,
     NATIVE_COMPUTE_DTYPE,
     NUMKONG_ATOL,
     NUMKONG_RTOL,
@@ -26,6 +27,7 @@ from base import (
     make_random,
     numpy_available,
     precise_decimal,
+    requires_cuda_or_rocm,
     round_up_to,
     scipy_available,
     timed_call,
@@ -348,12 +350,17 @@ def test_dots_packed_gradients_match_the_float64_reference(
     assert (b_transposed.columns, b_transposed.depth) == (depth, columns)
 
     fused = np.full((max(rows, columns), 2 * depth + 3), np.nan, dtype=np.float32)
+    workspace = nk.dots_packed_gradients_workspace(
+        make_nk(a_raw, dtype), b_transposed, threads=3, capabilities=capabilities
+    )
+    assert workspace == (0, 0, 0)
     a_gradient, b_gradient = nk.dots_packed_gradients(
         make_nk(a_raw, dtype),
         b_transposed,
         c_gradient,
         a_gradient=fused[:rows, :depth],
         b_gradient=fused[:columns, depth : 2 * depth],
+        workspace=bytearray(1),
         threads=3,
         capabilities=capabilities,
     )
@@ -380,6 +387,40 @@ def test_dots_packed_gradients_match_the_float64_reference(
     )
     assert np.all(np.abs(np.asarray(b_gradient) - expected_b) <= bound)
     assert np.all(np.abs(np.asarray(b_gradient_one_thread) - expected_b) <= bound)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@requires_cuda_or_rocm
+def test_gpu_dots_score_alike_on_a_caller_workspace_and_their_own(np_rng: np.random.Generator):
+    """GPU float64 dots_packed, angulars_packed and dots_symmetric, whose CUDA Tensor Core kernels
+    need a workspace, score as the host does both in a device Tensor of the queried bytes and in the
+    one the binding allocates and frees per call without workspace=, and refuse a shorter one."""
+    rows, columns, depth = 3, 4, 8192
+    a = nk.Tensor(np_rng.standard_normal((rows, depth)))
+    b = nk.Tensor(np_rng.standard_normal((columns, depth)))
+    a_gpu = a.copy(capabilities=GPU)
+    storage = nk.zeros((nk.PackedMatrix.pack_size(columns, depth, "float64", capabilities=GPU),), dtype="uint8")
+    packed = nk.dots_pack(b.copy(capabilities=GPU), out=storage.copy(capabilities=GPU), capabilities=GPU)
+    calls = [
+        (nk.dots_packed(a, nk.dots_pack(b)), nk.dots_packed_workspace, nk.dots_packed, (a_gpu, packed)),
+        (nk.angulars_packed(a, nk.dots_pack(b)), nk.angulars_packed_workspace, nk.angulars_packed, (a_gpu, packed)),
+        (nk.dots_symmetric(a), nk.dots_symmetric_workspace, nk.dots_symmetric, (a_gpu,)),
+    ]
+    for expected, query, kernel, operands in calls:
+        workspace = query(*operands, capabilities=GPU)
+        scratch = nk.zeros((max(workspace.fastest_bytes, 1),), dtype="uint8").copy(capabilities=GPU)
+        outs = [nk.zeros(expected.shape, dtype=expected.dtype).copy(capabilities=GPU) for _ in range(2)]
+        kernel(*operands, out=outs[0], workspace=scratch, capabilities=GPU)
+        kernel(*operands, out=outs[1], capabilities=GPU)
+        if workspace.smallest_bytes:
+            short = nk.zeros((workspace.smallest_bytes - 1,), dtype="uint8").copy(capabilities=GPU)
+            with pytest.raises(ValueError, match="workspace needs at least"):
+                kernel(*operands, out=outs[0], workspace=short, capabilities=GPU)
+        nk.synchronize(GPU)
+        # A symmetric kernel fills the upper triangle alone
+        keep = np.triu if kernel is nk.dots_symmetric else np.asarray
+        for out in outs:
+            assert_allclose(keep(np.asarray(out)), keep(np.asarray(expected)), atol=1e-9, rtol=1e-9)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

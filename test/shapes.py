@@ -20,12 +20,14 @@ from collections.abc import Callable
 
 import pytest
 from base import (
+    GPU,
     SETTINGS,
     assert_allclose,
     collect_errors,
     numpy_available,
     pot_available,
     rdkit_available,
+    requires_cuda_or_rocm,
     requires_metal,
     scipy_available,
     timed_call,
@@ -692,8 +694,6 @@ def test_metal_refuses_what_it_cannot_reach(np_rng: np.random.Generator):
         nk.chamfers_packed(packs, packs, capabilities=gpu)
     with pytest.raises(BufferError):
         nk.chamfers_packed(packs, heap, out=out, capabilities=gpu)
-    with pytest.raises(ValueError, match="on a GPU needs out="):
-        nk.wassersteinprocrustes_packed(packs, packs, out=out, capabilities=gpu)
     with pytest.raises(BufferError):
         nk.chamfers_packed(
             packs[::2], packs[::2], out=nk.zeros((2, 2), dtype="float32").copy(capabilities=gpu), capabilities=gpu
@@ -764,9 +764,32 @@ def test_workspace_matches_the_allocated_one(capabilities, kind: str, threads: i
         distances = np.asarray(packed(a, b, workspace=workspace, threads=threads, capabilities=capabilities))
         assert_allclose(distances, expected)
     if record.smallest_bytes:
-        with pytest.raises(ValueError, match="workspace must be a writable"):
-            short = np.zeros(record.smallest_bytes - 1, dtype=np.uint8)
+        short = np.zeros(record.smallest_bytes - 1, dtype=np.uint8)
+        with pytest.raises(ValueError, match="workspace needs at least"):
             packed(a, b, workspace=short, threads=threads, capabilities=capabilities)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@requires_cuda_or_rocm
+@pytest.mark.parametrize("kind", ["chamfers", "wassersteinprocrustes", "gromovwassersteins"])
+def test_gpu_workspace_matches_the_allocated_one(kind: str, np_rng: np.random.Generator):
+    """A GPU call scores alike in a device `workspace` of the queried bytes and in the one it allocates without it,
+    and refuses a shorter one or host memory."""
+    packs = nk.shapes_pack([random_cloud(np_rng, size) for size in (9, 21, 14)], dtype="float32").copy(GPU)
+    packed = getattr(nk, f"{kind}_packed")
+    record = getattr(nk, f"{kind}_packed_workspace")(packs, packs, capabilities=GPU)
+    outs = [nk.zeros((3, 3), dtype="float64").copy(capabilities=GPU) for _ in range(2)]
+    workspace = nk.zeros((max(record.fastest_bytes, 1),), dtype="uint8").copy(capabilities=GPU)
+    packed(packs, packs, out=outs[0], workspace=workspace, capabilities=GPU)
+    packed(packs, packs, out=outs[1], capabilities=GPU)
+    nk.synchronize(GPU)
+    assert_allclose(np.asarray(outs[0]), np.asarray(outs[1]), atol=1e-9, rtol=1e-6)
+    if record.smallest_bytes:
+        short = nk.zeros((record.smallest_bytes - 1,), dtype="uint8").copy(capabilities=GPU)
+        with pytest.raises(ValueError, match="workspace needs at least"):
+            packed(packs, packs, out=outs[0], workspace=short, capabilities=GPU)
+        with pytest.raises(ValueError, match="workspace on a GPU"):
+            packed(packs, packs, out=outs[0], workspace=np.zeros(record.fastest_bytes, np.uint8), capabilities=GPU)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

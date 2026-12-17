@@ -1004,9 +1004,19 @@ static PyStructSequence_Desc workspace_description = {
 /** The <tt>numkong.Workspace</tt> named tuple of @c nk_workspace_t fields, built at import. */
 static PyTypeObject *WorkspaceType = NULL;
 
-PyObject *workspace_from_record(nk_workspace_t const *record) {
+nk_size_t nk_py_workspace_span(nk_size_t bytes, nk_size_t slots) {
+    nk_size_t span;
+    if (!bytes || !slots) return 0;
+    if (!nk_size_mul_checked_(slots, nk_size_round_up_to_multiple_(bytes, nk_default_alignment_k), &span) ||
+        span > NUMKONG_SIZE_MAX - nk_default_alignment_k)
+        return NUMKONG_SIZE_MAX;
+    return span + nk_default_alignment_k - 1;
+}
+
+PyObject *workspace_from_record(nk_workspace_t const *record, nk_size_t slots) {
     PyObject *workspace = PyStructSequence_New(WorkspaceType);
-    nk_size_t const fields[3] = {record->fastest_bytes, record->smallest_bytes, record->bytes_per_slot};
+    nk_size_t const fields[3] = {nk_py_workspace_span(record->fastest_bytes, slots),
+                                 nk_py_workspace_span(record->smallest_bytes, slots), slots * record->bytes_per_slot};
     for (Py_ssize_t i = 0; workspace && i != 3; ++i) {
         PyObject *bytes = PyLong_FromSize_t(fields[i]);
         if (bytes) PyStructSequence_SetItem(workspace, i, bytes);
@@ -1014,6 +1024,66 @@ PyObject *workspace_from_record(nk_workspace_t const *record) {
     }
     return workspace;
 }
+
+int nk_py_workspace_open(nk_py_workspace_t *workspace, PyObject *object, int on_gpu) {
+    nk_buffer_backing_t backing;
+    workspace->view.obj = NULL, workspace->data = workspace->allocated = NULL;
+    workspace->bytes = workspace->allocated_bytes = workspace->slot_bytes = 0;
+    if (!object) return 1;
+    // A view's parent is its unified root, which alone records the capabilities it came from
+    Tensor const *tensor = PyObject_TypeCheck(object, TensorType) ? (Tensor const *)object : NULL;
+    if (tensor && tensor->parent && PyObject_TypeCheck(tensor->parent, TensorType))
+        tensor = (Tensor const *)tensor->parent;
+    if (on_gpu && (!tensor || (tensor->device.device_type == kDLCPU && !(tensor->capabilities & nk_cap_gpus_k)))) {
+        PyErr_SetString(PyExc_ValueError, "workspace on a GPU must be a Tensor its device reaches");
+        return 0;
+    }
+    if (!nk_get_writable_buffer(object, &workspace->view, &backing, on_gpu)) {
+        workspace->view.obj = NULL;
+        return 0;
+    }
+    if (!PyBuffer_IsContiguous(&workspace->view, 'C')) {
+        PyBuffer_Release(&workspace->view);
+        PyErr_SetString(PyExc_ValueError, "workspace must be a writable contiguous buffer");
+        return 0;
+    }
+    workspace->data = workspace->view.buf, workspace->bytes = (nk_size_t)workspace->view.len;
+    return 1;
+}
+
+nk_status_t nk_py_workspace_begin(nk_py_workspace_t *workspace, nk_workspace_t record, nk_size_t slots,
+                                  nk_capability_t capabilities, nk_stream_t stream) {
+    nk_size_t const stride = nk_size_round_up_to_multiple_(record.fastest_bytes, nk_default_alignment_k);
+    if (!record.fastest_bytes || !slots) {
+        workspace->data = NULL, workspace->slot_bytes = 0;
+        return nk_success_k;
+    }
+    if (!workspace->data) {
+        if (!nk_size_mul_checked_(slots, stride, &workspace->allocated_bytes)) return nk_bad_alloc_k;
+        nk_status_t const status = nk_memory_allocate_unified_best(workspace->allocated_bytes, &workspace->allocated,
+                                                                   capabilities, stream);
+        workspace->data = workspace->allocated, workspace->slot_bytes = stride;
+        return status;
+    }
+    if (workspace->bytes < nk_py_workspace_span(record.smallest_bytes, slots)) return nk_unexpected_dimensions_k;
+    nk_size_t const padding = (nk_default_alignment_k - (uintptr_t)workspace->data % nk_default_alignment_k) %
+                              nk_default_alignment_k;
+    nk_size_t const usable = workspace->bytes > padding ? workspace->bytes - padding : 0;
+    workspace->data = (nk_byte_t *)workspace->data + padding;
+    workspace->slot_bytes = slots == 1 ? usable : usable / slots / nk_default_alignment_k * nk_default_alignment_k;
+    return nk_success_k;
+}
+
+nk_status_t nk_py_workspace_end(nk_py_workspace_t *workspace, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_status_t const status = workspace->allocated
+                                   ? nk_memory_free_unified_best(workspace->allocated, workspace->allocated_bytes,
+                                                                 capabilities, stream)
+                                   : nk_success_k;
+    workspace->allocated = NULL;
+    return status;
+}
+
+void nk_py_workspace_close(nk_py_workspace_t *workspace) { PyBuffer_Release(&workspace->view); }
 
 static PyObject *capability_from_mask(nk_capability_t capabilities) {
     PyObject *bits = PyLong_FromUnsignedLongLong((unsigned long long)capabilities);
@@ -1454,6 +1524,8 @@ static PyMethodDef nk_methods[] = {
     {"dots_packed", (PyCFunction)api_dots_packed, METH_FASTCALL | METH_KEYWORDS, doc_dots_packed},
     {"dots_packed_gradients", (PyCFunction)api_dots_packed_gradients, METH_FASTCALL | METH_KEYWORDS,
      doc_dots_packed_gradients},
+    {"dots_packed_gradients_workspace", (PyCFunction)api_dots_packed_gradients_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_dots_packed_gradients_workspace},
     {"hammings_pack", (PyCFunction)api_hammings_pack, METH_FASTCALL | METH_KEYWORDS, doc_hammings_pack},
     {"hammings_packed", (PyCFunction)api_hammings_packed, METH_FASTCALL | METH_KEYWORDS, doc_hammings_packed},
     {"jaccards_packed", (PyCFunction)api_jaccards_packed, METH_FASTCALL | METH_KEYWORDS, doc_jaccards_packed},
@@ -1478,6 +1550,10 @@ static PyMethodDef nk_methods[] = {
     {"attention_packed", (PyCFunction)api_attention_packed, METH_FASTCALL | METH_KEYWORDS, doc_attention_packed},
     {"attention_packed_gradients", (PyCFunction)api_attention_packed_gradients, METH_FASTCALL | METH_KEYWORDS,
      doc_attention_packed_gradients},
+    {"attention_packed_workspace", (PyCFunction)api_attention_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_attention_packed_workspace},
+    {"attention_packed_gradients_workspace", (PyCFunction)api_attention_packed_gradients_workspace,
+     METH_FASTCALL | METH_KEYWORDS, doc_attention_packed_gradients_workspace},
     {"attention_rope", (PyCFunction)api_attention_rope, METH_FASTCALL | METH_KEYWORDS, doc_attention_rope},
 
     // Capabilities of the CPU and each GPU, and GPU streams, the only calls taking a device ordinal

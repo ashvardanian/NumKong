@@ -308,7 +308,8 @@ def reference_attention_gradients(
 @pytest.mark.parametrize("band", BANDS)
 def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random.Generator):
     """BF16 gradients fed the serial forward's own output and log-sum-exp, over segments that offset
-    their queries differently, one without keys, against a float64 reference."""
+    their queries differently, one without keys, against a float64 reference, ignoring a `workspace=`
+    that every CPU kernel sizes at zero."""
     lengths, query_counts = [40, 0, 17, 5], [40, 2, 1, 9]
     key_offsets = np.array([0, *np.cumsum(lengths)], dtype=np.uint32)
     query_offsets = np.array([0, *np.cumsum(query_counts)], dtype=np.uint32)
@@ -332,7 +333,11 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
 
     log_sum_exp = np.empty((query_tokens, head_count), dtype=np.float32)
     band_keywords = dict(keys_before=keys_before, keys_after=keys_after, capabilities=serial)
-    out = nk.attention_packed(q, kv, query_offsets=query_offsets, log_sum_exp=log_sum_exp, **band_keywords)
+    for query in (nk.attention_packed_workspace, nk.attention_packed_gradients_workspace):
+        assert query(q, kv, query_offsets=query_offsets, threads=3, **band_keywords) == (0, 0, 0)
+    out = nk.attention_packed(
+        q, kv, query_offsets=query_offsets, log_sum_exp=log_sum_exp, workspace=bytearray(1), **band_keywords
+    )
     # The query gradient lands in a slice of a wider buffer, so its row stride exceeds the output's.
     query_gradient_buffer = nk.Tensor(np.full((query_tokens, head_count * depth + 4), np.nan, dtype=np.float32))
     gradients = nk.attention_packed_gradients(
@@ -343,6 +348,7 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
         output_gradient=output_gradient,
         log_sum_exp=log_sum_exp,
         query_gradient=query_gradient_buffer[:, : head_count * depth],
+        workspace=bytearray(1),
         threads=0,
         **band_keywords,
     )
@@ -358,8 +364,8 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @requires_gpu
 def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_rng: np.random.Generator):
-    """A GPU pack runs the forward and its gradients into caller outputs, as the serial pack returns them, and a CPU
-    mask refuses it."""
+    """A GPU pack runs the forward and its gradients into caller outputs, as the serial pack returns them, alike with
+    and without a caller `workspace=`, and a CPU mask refuses it."""
     key_offsets = np.array([0, 24, 24, 37], dtype=np.uint32)
     query_offsets = np.array([0, 9, 11, 15], dtype=np.uint32)
     head_count, key_value_head_count, depth = 4, 2, 64
@@ -417,6 +423,47 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
     )
     nk.synchronize(GPU)
     assert returned == gradients
+
+    # The calls score alike in caller workspaces of the queried bytes, and refuse shorter ones
+    forward_record = nk.attention_packed_workspace(queries, kv, query_offsets=query_offsets, capabilities=GPU)
+    backward_record = nk.attention_packed_gradients_workspace(
+        queries, kv, query_offsets=query_offsets, capabilities=GPU
+    )
+    forward_scratch, backward_scratch = (
+        nk.zeros((max(record.fastest_bytes, 1),), dtype="uint8").copy(capabilities=GPU)
+        for record in (forward_record, backward_record)
+    )
+    output_again = zeros(query_tokens, head_count * depth)
+    gradients_again = (
+        zeros(query_tokens, head_count * depth),
+        zeros(key_tokens, key_value_head_count * depth),
+        zeros(key_tokens, key_value_head_count * depth),
+    )
+    forward_keywords = dict(query_offsets=query_offsets, out=output_again, capabilities=GPU)
+    backward_keywords = dict(
+        query_offsets=query_offsets,
+        output=output,
+        output_gradient=output_gradient.copy(capabilities=GPU),
+        log_sum_exp=device_log_sum_exp,
+        query_gradient=gradients_again[0],
+        key_gradient=gradients_again[1],
+        value_gradient=gradients_again[2],
+        capabilities=GPU,
+    )
+    nk.attention_packed(queries, kv, workspace=forward_scratch, **forward_keywords)
+    nk.attention_packed_gradients(queries, kv, workspace=backward_scratch, **backward_keywords)
+    nk.synchronize(GPU)
+    for found, wanted in zip((output_again, *gradients_again), (output, *gradients)):
+        wanted = np.asarray(wanted)
+        assert_allclose(np.asarray(found), wanted, atol=1e-5 * max(1.0, np.abs(wanted).max()), rtol=1e-5)
+    for record, verb, keywords in (
+        (forward_record, nk.attention_packed, forward_keywords),
+        (backward_record, nk.attention_packed_gradients, backward_keywords),
+    ):
+        if record.smallest_bytes:
+            short = nk.zeros((record.smallest_bytes - 1,), dtype="uint8").copy(capabilities=GPU)
+            with pytest.raises(ValueError, match="workspace needs at least"):
+                verb(queries, kv, workspace=short, **keywords)
     with pytest.raises(ValueError, match="packed by another capability"):
         nk.attention_packed(queries, kv, query_offsets=query_offsets, capabilities=nk.Capability.SERIAL)
     for found, wanted in zip(gradients, expected):

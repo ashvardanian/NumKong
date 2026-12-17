@@ -72,12 +72,21 @@ PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t
 /** Gradients of ragged attention with respect to its queries, keys and values. */
 PyObject *api_attention_packed_gradients(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
+/** The workspace= of @c attention_packed for these operands. */
+PyObject *api_attention_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** The workspace= of @c attention_packed_gradients for these operands. */
+PyObject *api_attention_packed_gradients_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
+                                                   PyObject *kwnames);
+
 /** NeoX split-half rotary position embedding, RoPE, separate aliasable output. */
 PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
 extern char const doc_attention_pack[];
 extern char const doc_attention_packed[];
 extern char const doc_attention_packed_gradients[];
+extern char const doc_attention_packed_workspace[];
+extern char const doc_attention_packed_gradients_workspace[];
 extern char const doc_attention_rope[];
 
 #endif // NUMKONG_PYTHON_ATTENTION_H

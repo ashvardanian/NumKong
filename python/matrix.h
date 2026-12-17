@@ -86,6 +86,8 @@ PyObject *api_dots_packed(PyObject *self, PyObject *const *args, Py_ssize_t narg
 
 /** Gradients of C = A × Bᵀ for A, through a pack of Bᵀ, and for B, in F32. */
 PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+PyObject *api_dots_packed_gradients_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
+                                              PyObject *kwnames);
 
 /** Pack a matrix into hardware-optimized layout for Hamming distance. */
 PyObject *api_hammings_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
@@ -150,6 +152,7 @@ PyObject *api_jaccards_symmetric_workspace(PyObject *self, PyObject *const *args
 
 extern char const doc_dots_pack[];
 extern char const doc_dots_packed_gradients[];
+extern char const doc_dots_packed_gradients_workspace[];
 extern char const doc_dots_packed[];
 extern char const doc_hammings_pack[];
 extern char const doc_hammings_packed[];

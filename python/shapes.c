@@ -685,14 +685,6 @@ static int shapes_workspace_record(nk_kernel_kind_t workspace_kind, ShapesPacked
     return check_status(workspace_fn(a->largest, b->largest, record, stream));
 }
 
-/** The bytes a @c workspace= holding @p windows aligned windows of @p workspace_bytes must span,
- *  wherever its buffer starts. */
-static nk_size_t shapes_workspace_span(nk_size_t workspace_bytes, nk_size_t windows) {
-    if (!workspace_bytes || !windows) return 0;
-    return windows * nk_size_round_up_to_multiple_(workspace_bytes, nk_default_alignment_k) + nk_default_alignment_k -
-           1;
-}
-
 /** A many-to-many shape call cut into windows of cloud pairs, named as in @c nk_*_packed_*: window
  *  @c w scores the row-major pairs from w × pairs ÷ windows up to (w + 1) × pairs ÷ windows, so one
  *  row against many columns still fills every worker, in its own @c workspace_stride bytes of
@@ -829,16 +821,16 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
 
     nk_workspace_t record = {0, 0, 0};
     if (takes_workspace && !shapes_workspace_record(workspace_kind, a, b, capabilities, stream, &record)) return NULL;
-    if (on_gpu && (!out_object || (record.smallest_bytes && !workspace_object))) {
-        PyErr_Format(PyExc_ValueError, "%s on a GPU needs out= and any workspace=, as no verb allocates", name);
+    if (on_gpu && !out_object) {
+        PyErr_Format(PyExc_ValueError, "%s on a GPU needs out=, a buffer its device reaches", name);
         return NULL;
     }
 
     Py_ssize_t const shape[4] = {(Py_ssize_t)a->clouds, (Py_ssize_t)b->clouds, 3, 3};
-    Py_buffer rotations, out, workspace_view;
-    nk_buffer_backing_t rotations_backing, out_backing, workspace_backing;
-    rotations.obj = out.obj = workspace_view.obj = NULL;
-    char *workspace = NULL, *aligned_workspace = NULL;
+    Py_buffer rotations, out;
+    nk_buffer_backing_t rotations_backing, out_backing;
+    rotations.obj = out.obj = NULL;
+    nk_py_workspace_t scratch = {.data = NULL};
     Tensor *distances = NULL;
     PyObject *returned = NULL;
     nk_status_t status = nk_success_k;
@@ -853,41 +845,12 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
     // Each window solves in its own workspace, so there are no more windows than workers, and a
     // GPU parallelizes every pair itself in one launch rather than the thread pool
     nk_size_t const windows = on_gpu ? 1 : shapes_windows(threads, a->clouds * b->clouds);
-    nk_size_t workspace_stride = nk_size_round_up_to_multiple_(record.fastest_bytes, nk_default_alignment_k);
-    nk_size_t const smallest_span = shapes_workspace_span(record.smallest_bytes, windows);
-    if (workspace_object) {
-        if (!nk_get_writable_buffer(workspace_object, &workspace_view, &workspace_backing, on_gpu)) {
-            workspace_view.obj = NULL;
-            goto cleanup;
-        }
-        if (!PyBuffer_IsContiguous(&workspace_view, 'C') || (nk_size_t)workspace_view.len < smallest_span) {
-            PyErr_Format(PyExc_ValueError,
-                         "workspace must be a writable contiguous buffer of at least %zu bytes, one aligned " //
-                         "workspace for each of min(threads, rows * columns) = %zu windows",
-                         (size_t)smallest_span, (size_t)windows);
-            goto cleanup;
-        }
-        if (record.fastest_bytes && windows) aligned_workspace = (char *)workspace_view.buf;
-    }
-    else if (record.fastest_bytes && windows) {
-        workspace = PyMem_Malloc(shapes_workspace_span(record.fastest_bytes, windows));
-        if (!workspace) {
-            PyErr_NoMemory();
-            goto cleanup;
-        }
-        aligned_workspace = workspace;
-    }
-    if (aligned_workspace) {
-        nk_size_t const padding = (nk_default_alignment_k - (uintptr_t)aligned_workspace % nk_default_alignment_k) %
-                                  nk_default_alignment_k;
-        aligned_workspace += padding;
-        // Each window takes an equal aligned share of a caller's buffer past its padding, a lone
-        // window all of it, and an empty grid has no window to share it
-        if (workspace_object && windows) {
-            nk_size_t const usable = (nk_size_t)workspace_view.len - padding;
-            workspace_stride = windows == 1 ? usable
-                                            : usable / windows / nk_default_alignment_k * nk_default_alignment_k;
-        }
+    if (!nk_py_workspace_open(&scratch, workspace_object, on_gpu)) goto cleanup;
+    nk_size_t const needed = nk_py_workspace_span(record.smallest_bytes, windows);
+    if (scratch.bytes < needed && workspace_object) {
+        PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu", (size_t)needed,
+                     (size_t)scratch.bytes);
+        goto cleanup;
     }
 
     // An empty Tensor holds no data pointer for the kernel to write through
@@ -895,36 +858,37 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
         nk_scalar_buffer_t limit;
         if (out_dtype == nk_f32_k) limit.f32 = (nk_f32_t)requested_limit;
         else limit.f64 = requested_limit;
-        shapes_packed_task_t const task = {.kernel = kernel,
-                                           .kind = kind,
-                                           .limit = limit,
-                                           .a_packed = a->packs,
-                                           .rows = a->clouds,
-                                           .b_packed = b->packs,
-                                           .columns = b->clouds,
-                                           .row_points = a->largest,
-                                           .column_points = b->largest,
-                                           .results = out_object ? (char *)out.buf : distances->data,
-                                           .results_stride = b->clouds * nk_dtype_bytes_per_value(out_dtype),
-                                           .rotations = rotations_object ? (nk_f32_t *)rotations.buf : NULL,
-                                           .workspace = aligned_workspace,
-                                           .workspace_bytes = workspace_stride,
-                                           .workspace_stride = workspace_stride,
-                                           .windows = windows,
-                                           .stream = stream};
+        shapes_packed_task_t task = {.kernel = kernel,
+                                     .kind = kind,
+                                     .limit = limit,
+                                     .a_packed = a->packs,
+                                     .rows = a->clouds,
+                                     .b_packed = b->packs,
+                                     .columns = b->clouds,
+                                     .row_points = a->largest,
+                                     .column_points = b->largest,
+                                     .results = out_object ? (char *)out.buf : distances->data,
+                                     .results_stride = b->clouds * nk_dtype_bytes_per_value(out_dtype),
+                                     .rotations = rotations_object ? (nk_f32_t *)rotations.buf : NULL,
+                                     .windows = windows,
+                                     .stream = stream};
         PyThreadState *save = PyEval_SaveThread();
-        status = on_gpu ? shapes_packed_tile_(0, 0, (void *)&task)
-                        : nk_parallel_for_tiles(windows, threads, shapes_packed_tile_, (void *)&task);
+        status = nk_py_workspace_begin(&scratch, record, windows, capabilities, stream);
+        task.workspace = scratch.data, task.workspace_bytes = task.workspace_stride = scratch.slot_bytes;
+        if (status == nk_success_k)
+            status = on_gpu ? shapes_packed_tile_(0, 0, (void *)&task)
+                            : nk_parallel_for_tiles(windows, threads, shapes_packed_tile_, (void *)&task);
+        nk_status_t const ended = nk_py_workspace_end(&scratch, capabilities, stream);
+        if (status == nk_success_k) status = ended;
         PyEval_RestoreThread(save);
     }
     if (check_status(status)) returned = out_object ? out_object : (PyObject *)distances;
     Py_XINCREF(returned);
 
 cleanup:
-    PyMem_Free(workspace);
+    nk_py_workspace_close(&scratch);
     PyBuffer_Release(&rotations);
     PyBuffer_Release(&out);
-    PyBuffer_Release(&workspace_view);
     Py_XDECREF((PyObject *)distances);
     return returned;
 }
@@ -965,10 +929,7 @@ static PyObject *shapes_packed_workspace_common(PyObject *const *args, Py_ssize_
     nk_workspace_t record;
     if (!shapes_workspace_record(workspace_kind, a, b, capabilities, stream, &record)) return NULL;
     nk_size_t const windows = capabilities & nk_cap_gpus_k ? 1 : shapes_windows(threads, a->clouds * b->clouds);
-    nk_workspace_t const spans = {shapes_workspace_span(record.fastest_bytes, windows),
-                                  shapes_workspace_span(record.smallest_bytes, windows),
-                                  windows * record.bytes_per_slot};
-    return workspace_from_record(&spans);
+    return workspace_from_record(&record, windows);
 }
 
 char const doc_chamfers_packed_workspace[] =                                                  //
@@ -1025,27 +986,27 @@ PyObject *api_warpingprocrustes_packed_workspace(PyObject *self, PyObject *const
     return shapes_packed_workspace_common(args, nargs, kwnames, nk_kernel_warpingprocrustes_packed_workspace_k);
 }
 
-char const doc_rmsds_packed[] =                                                               //
-    "rmsds_packed(a, b, /, *, out=None, threads=1) -> Tensor\n\n"                             //
-    "Superposed RMSDs between every cloud of a and every cloud of b, point i matching\n"      //
-    "point i under the best rotation. Every pack must hold the same number of points.\n\n"    //
-    "Args:\n"                                                                                 //
-    "  a (ShapesPackedMatrix): Row clouds.\n"                                                 //
-    "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"                    //
-    "  out (array_like, optional): Writable C-contiguous [rows,columns] buffer of the\n"      //
-    "    output dtype, returned in place of a new Tensor.\n"                                  //
-    "  threads (int, optional): Worker threads, defaulting to 1.\n"                           //
-    "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0.\n\n"       //
-    "With capabilities=gpu, packs from a.copy(capabilities=gpu) run on that GPU in one\n"    //
-    "launch, ignoring threads=. There out= and any workspace= are required, as no verb\n"    //
-    "allocates, and the outputs are Tensor.copy(capabilities=gpu), DLPack GPU Tensors or\n"  //
-    "buffers over managed or pinned memory; Metal takes only the first, and float16 packs\n"  //
-    "only. The runtime checks each per call, raising BufferError for memory the device\n"    //
-    "cannot reach, which includes slices of those packs in steps until they are copied.\n\n" //
-    "Returns:\n"                                                                              //
-    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"         //
-    "    for the others.\n\n"                                                                 //
-    "Signature:\n"                                                                            //
+char const doc_rmsds_packed[] =                                                             //
+    "rmsds_packed(a, b, /, *, out=None, threads=1) -> Tensor\n\n"                           //
+    "Superposed RMSDs between every cloud of a and every cloud of b, point i matching\n"    //
+    "point i under the best rotation. Every pack must hold the same number of points.\n\n"  //
+    "Args:\n"                                                                               //
+    "  a (ShapesPackedMatrix): Row clouds.\n"                                               //
+    "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"                  //
+    "  out (array_like, optional): Writable C-contiguous [rows,columns] buffer of the\n"    //
+    "    output dtype, returned in place of a new Tensor.\n"                                //
+    "  threads (int, optional): Worker threads, defaulting to 1.\n"                         //
+    "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0.\n\n"     //
+    "With capabilities=gpu, packs from a.copy(capabilities=gpu) run on that GPU in one\n"   //
+    "launch, ignoring threads=. There out= is required, and the outputs are\n"              //
+    "Tensor.copy(capabilities=gpu), DLPack GPU Tensors or buffers over managed or pinned\n" //
+    "memory; Metal takes only the first, and float16 packs only. The runtime checks each\n" //
+    "per call, raising BufferError for memory the device cannot reach, which includes\n"    //
+    "slices of those packs in steps until they are copied.\n\n"                             //
+    "Returns:\n"                                                                            //
+    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"       //
+    "    for the others.\n\n"                                                               //
+    "Signature:\n"                                                                          //
     "  >>> def rmsds_packed(a, b, /, *, out=None, threads=1) -> Tensor: ...";
 
 PyObject *api_rmsds_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1083,28 +1044,29 @@ PyObject *api_hausdorffs_packed(PyObject *self, PyObject *const *args, Py_ssize_
     return shapes_packed_common(args, nargs, kwnames, nk_kernel_hausdorffs_packed_k, nk_kernel_unknown_k);
 }
 
-char const doc_chamfers_packed[] =                                                        //
-    "chamfers_packed(a, b, /, *, rotations=None, limit=None, workspace=None, out=None, "  //
-    "threads=1) -> Tensor\n\n"                                                            //
-    "Chamfer distances between every cloud of a and every cloud of b.\n\n"                //
-    "Each is ½ × (meanᵢ minⱼ ‖aᵢ − S·bⱼ‖ + meanⱼ minᵢ ‖aᵢ − S·bⱼ‖), the best of the 8\n"  //
-    "sign flips S of the principal axes, with the empty-cloud convention of\n"            //
-    "hausdorffs_packed().\n\n"                                                            //
-    "Args:\n"                                                                             //
-    "  a (ShapesPackedMatrix): Row clouds.\n"                                             //
-    "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"                //
-    "  rotations (array_like, optional): As in hausdorffs_packed().\n"                    //
-    "  limit (float, optional): As in hausdorffs_packed().\n"                             //
-    "  workspace (array_like, optional): Writable contiguous scratch of at least the\n"   //
-    "    smallest_bytes of chamfers_packed_workspace(a, b, threads=threads), its\n"       //
-    "    fastest_bytes at full speed, or None to allocate those.\n"                       //
-    "  out (array_like, optional): As in rmsds_packed().\n"                               //
-    "  threads (int, optional): As in rmsds_packed().\n\n"                                //
-    "Returns:\n"                                                                          //
-    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"     //
-    "    for the others.\n\n"                                                             //
-    "Signature:\n"                                                                        //
-    "  >>> def chamfers_packed(a, b, /, *, rotations=None, limit=None, workspace=None,\n" //
+char const doc_chamfers_packed[] =                                                                //
+    "chamfers_packed(a, b, /, *, rotations=None, limit=None, workspace=None, out=None, "          //
+    "threads=1) -> Tensor\n\n"                                                                    //
+    "Chamfer distances between every cloud of a and every cloud of b.\n\n"                        //
+    "Each is ½ × (meanᵢ minⱼ ‖aᵢ − S·bⱼ‖ + meanⱼ minᵢ ‖aᵢ − S·bⱼ‖), the best of the 8\n"          //
+    "sign flips S of the principal axes, with the empty-cloud convention of\n"                    //
+    "hausdorffs_packed().\n\n"                                                                    //
+    "Args:\n"                                                                                     //
+    "  a (ShapesPackedMatrix): Row clouds.\n"                                                     //
+    "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"                        //
+    "  rotations (array_like, optional): As in hausdorffs_packed().\n"                            //
+    "  limit (float, optional): As in hausdorffs_packed().\n"                                     //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n" //
+    "    least `smallest_bytes` of `chamfers_packed_workspace(a, b, threads=threads)`. With it\n" //
+    "    the call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"   //
+    "    allocates `fastest_bytes` itself, and on a GPU waits on the device to free it.\n"        //
+    "  out (array_like, optional): As in rmsds_packed().\n"                                       //
+    "  threads (int, optional): As in rmsds_packed().\n\n"                                        //
+    "Returns:\n"                                                                                  //
+    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"             //
+    "    for the others.\n\n"                                                                     //
+    "Signature:\n"                                                                                //
+    "  >>> def chamfers_packed(a, b, /, *, rotations=None, limit=None, workspace=None,\n"         //
     "  ...                     out=None, threads=1) -> Tensor: ...";
 
 PyObject *api_chamfers_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1113,29 +1075,32 @@ PyObject *api_chamfers_packed(PyObject *self, PyObject *const *args, Py_ssize_t 
                                 nk_kernel_chamfers_packed_workspace_k);
 }
 
-char const doc_wassersteinprocrustes_packed[] =                                            //
-    "wassersteinprocrustes_packed(a, b, /, *, rotations=None, workspace=None, "            //
-    "out=None, threads=1) -> Tensor\n\n"                                                   //
-    "Wasserstein-Procrustes distances between every cloud of a and every cloud of b.\n\n"  //
-    "Each is the root mean squared distance of the exact optimal transport plan\n"         //
-    "between uniform weights, after the rotation or reflection minimizing it,\n"           //
-    "alternated from each of the 8 sign flips of the principal axes. On equal sizes\n"     //
-    "it is at most the Kabsch RMSD of a known correspondence, and equals it when\n"        //
-    "that correspondence is an optimal plan. The empty-cloud convention matches\n"         //
-    "chamfers_packed(), and workspace= or the call supplies each window's scratch.\n\n"    //
-    "Args:\n"                                                                              //
-    "  a (ShapesPackedMatrix): Row clouds.\n"                                              //
-    "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"                 //
-    "  rotations (array_like, optional): As in hausdorffs_packed().\n"                     //
-    "  workspace (array_like, optional): As in chamfers_packed(), of\n"                    //
-    "    wassersteinprocrustes_packed_workspace(a, b, threads=threads).\n"                 //
-    "  out (array_like, optional): As in rmsds_packed().\n"                                //
-    "  threads (int, optional): As in rmsds_packed().\n\n"                                 //
-    "Returns:\n"                                                                           //
-    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"      //
-    "    for the others.\n\n"                                                              //
-    "Signature:\n"                                                                         //
-    "  >>> def wassersteinprocrustes_packed(a, b, /, *, rotations=None, workspace=None,\n" //
+char const doc_wassersteinprocrustes_packed[] =                                                   //
+    "wassersteinprocrustes_packed(a, b, /, *, rotations=None, workspace=None, "                   //
+    "out=None, threads=1) -> Tensor\n\n"                                                          //
+    "Wasserstein-Procrustes distances between every cloud of a and every cloud of b.\n\n"         //
+    "Each is the root mean squared distance of the exact optimal transport plan\n"                //
+    "between uniform weights, after the rotation or reflection minimizing it,\n"                  //
+    "alternated from each of the 8 sign flips of the principal axes. On equal sizes\n"            //
+    "it is at most the Kabsch RMSD of a known correspondence, and equals it when\n"               //
+    "that correspondence is an optimal plan. The empty-cloud convention matches\n"                //
+    "chamfers_packed(), and workspace= or the call supplies each window's scratch.\n\n"           //
+    "Args:\n"                                                                                     //
+    "  a (ShapesPackedMatrix): Row clouds.\n"                                                     //
+    "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"                        //
+    "  rotations (array_like, optional): As in hausdorffs_packed().\n"                            //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n" //
+    "    least `smallest_bytes` of `wassersteinprocrustes_packed_workspace(a, b,\n"               //
+    "    threads=threads)`. With it the call allocates nothing and, on a GPU, enqueues and\n"     //
+    "    returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits on\n"  //
+    "    the device to free it.\n"                                                                //
+    "  out (array_like, optional): As in rmsds_packed().\n"                                       //
+    "  threads (int, optional): As in rmsds_packed().\n\n"                                        //
+    "Returns:\n"                                                                                  //
+    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"             //
+    "    for the others.\n\n"                                                                     //
+    "Signature:\n"                                                                                //
+    "  >>> def wassersteinprocrustes_packed(a, b, /, *, rotations=None, workspace=None,\n"        //
     "  ...     out=None, threads=1) -> Tensor: ...";
 
 PyObject *api_wassersteinprocrustes_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1144,29 +1109,32 @@ PyObject *api_wassersteinprocrustes_packed(PyObject *self, PyObject *const *args
                                 nk_kernel_wassersteinprocrustes_packed_workspace_k);
 }
 
-char const doc_gromovwassersteins_packed[] =                                             //
-    "gromovwassersteins_packed(a, b, /, *, rotations=None, workspace=None, "             //
-    "out=None, threads=1) -> Tensor\n\n"                                                 //
-    "Gromov-Wasserstein distances between every cloud of a and every cloud of b.\n\n"    //
-    "Each compares the two clouds' own distance matrices under the best transport\n"     //
-    "plan a fixed budget of Frank-Wolfe steps finds from the Wasserstein-Procrustes\n"   //
-    "plans and the product plan, ½ · √Σᵢⱼₖₗ (‖aᵢ − aₖ‖ − ‖bⱼ − bₗ‖)² · Pᵢⱼ · Pₖₗ. The\n" //
-    "rotation is the orthogonal Procrustes fit of that plan. The empty-cloud\n"          //
-    "convention matches chamfers_packed(), and every window's workspace comes from\n"    //
-    "workspace= or the call.\n\n"                                                        //
-    "Args:\n"                                                                            //
-    "  a (ShapesPackedMatrix): Row clouds.\n"                                            //
-    "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"               //
-    "  rotations (array_like, optional): As in hausdorffs_packed().\n"                   //
-    "  workspace (array_like, optional): As in chamfers_packed(), of\n"                  //
-    "    gromovwassersteins_packed_workspace(a, b, threads=threads).\n"                  //
-    "  out (array_like, optional): As in rmsds_packed().\n"                              //
-    "  threads (int, optional): As in rmsds_packed().\n\n"                               //
-    "Returns:\n"                                                                         //
-    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"    //
-    "    for the others.\n\n"                                                            //
-    "Signature:\n"                                                                       //
-    "  >>> def gromovwassersteins_packed(a, b, /, *, rotations=None, workspace=None,\n"  //
+char const doc_gromovwassersteins_packed[] =                                                      //
+    "gromovwassersteins_packed(a, b, /, *, rotations=None, workspace=None, "                      //
+    "out=None, threads=1) -> Tensor\n\n"                                                          //
+    "Gromov-Wasserstein distances between every cloud of a and every cloud of b.\n\n"             //
+    "Each compares the two clouds' own distance matrices under the best transport\n"              //
+    "plan a fixed budget of Frank-Wolfe steps finds from the Wasserstein-Procrustes\n"            //
+    "plans and the product plan, ½ · √Σᵢⱼₖₗ (‖aᵢ − aₖ‖ − ‖bⱼ − bₗ‖)² · Pᵢⱼ · Pₖₗ. The\n"          //
+    "rotation is the orthogonal Procrustes fit of that plan. The empty-cloud\n"                   //
+    "convention matches chamfers_packed(), and every window's workspace comes from\n"             //
+    "workspace= or the call.\n\n"                                                                 //
+    "Args:\n"                                                                                     //
+    "  a (ShapesPackedMatrix): Row clouds.\n"                                                     //
+    "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"                        //
+    "  rotations (array_like, optional): As in hausdorffs_packed().\n"                            //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n" //
+    "    least `smallest_bytes` of `gromovwassersteins_packed_workspace(a, b,\n"                  //
+    "    threads=threads)`. With it the call allocates nothing and, on a GPU, enqueues and\n"     //
+    "    returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits on\n"  //
+    "    the device to free it.\n"                                                                //
+    "  out (array_like, optional): As in rmsds_packed().\n"                                       //
+    "  threads (int, optional): As in rmsds_packed().\n\n"                                        //
+    "Returns:\n"                                                                                  //
+    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"             //
+    "    for the others.\n\n"                                                                     //
+    "Signature:\n"                                                                                //
+    "  >>> def gromovwassersteins_packed(a, b, /, *, rotations=None, workspace=None,\n"           //
     "  ...     out=None, threads=1) -> Tensor: ...";
 
 PyObject *api_gromovwassersteins_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1175,28 +1143,30 @@ PyObject *api_gromovwassersteins_packed(PyObject *self, PyObject *const *args, P
                                 nk_kernel_gromovwassersteins_packed_workspace_k);
 }
 
-char const doc_warpingprocrustes_packed[] =                                              //
-    "warpingprocrustes_packed(a, b, /, *, rotations=None, workspace=None, "              //
-    "out=None, threads=1) -> Tensor\n\n"                                                 //
-    "Warping-Procrustes distances between every chain of a and every chain of b.\n\n"    //
-    "Each pair, taken in its canonical order so the result is symmetric, starts from\n"  //
-    "the 4 proper axis flips of the packed frames, and each start runs 3 rounds of an\n" //
-    "anchored warping path over the squared residuals and a proper rigid fit over it.\n" //
-    "The distance is the root of the least residual, zero between two empty chains\n"    //
-    "and infinite between an empty and a non-empty one.\n\n"                             //
-    "Args:\n"                                                                            //
-    "  a (ShapesPackedMatrix): Row chains, packed by shapes_pack() in point order.\n"    //
-    "  b (ShapesPackedMatrix): Column chains, packed in the same dtype.\n"               //
-    "  rotations (array_like, optional): As in hausdorffs_packed().\n"                   //
-    "  workspace (array_like, optional): As in chamfers_packed(), of\n"                  //
-    "    warpingprocrustes_packed_workspace(a, b, threads=threads).\n"                   //
-    "  out (array_like, optional): As in rmsds_packed().\n"                              //
-    "  threads (int, optional): As in rmsds_packed().\n\n"                               //
-    "Returns:\n"                                                                         //
-    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"    //
-    "    for the others.\n\n"                                                            //
-    "Signature:\n"                                                                       //
-    "  >>> def warpingprocrustes_packed(a, b, /, *, rotations=None, workspace=None,\n"   //
+char const doc_warpingprocrustes_packed[] =                                                        //
+    "warpingprocrustes_packed(a, b, /, *, rotations=None, workspace=None, "                        //
+    "out=None, threads=1) -> Tensor\n\n"                                                           //
+    "Warping-Procrustes distances between every chain of a and every chain of b.\n\n"              //
+    "Each pair, taken in its canonical order so the result is symmetric, starts from\n"            //
+    "the 4 proper axis flips of the packed frames, and each start runs 3 rounds of an\n"           //
+    "anchored warping path over the squared residuals and a proper rigid fit over it.\n"           //
+    "The distance is the root of the least residual, zero between two empty chains\n"              //
+    "and infinite between an empty and a non-empty one.\n\n"                                       //
+    "Args:\n"                                                                                      //
+    "  a (ShapesPackedMatrix): Row chains, packed by shapes_pack() in point order.\n"              //
+    "  b (ShapesPackedMatrix): Column chains, packed in the same dtype.\n"                         //
+    "  rotations (array_like, optional): As in hausdorffs_packed().\n"                             //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"  //
+    "    least `smallest_bytes` of `warpingprocrustes_packed_workspace(a, b, threads=threads)`.\n" //
+    "    With it the call allocates nothing and, on a GPU, enqueues and returns; without it the\n" //
+    "    call allocates `fastest_bytes` itself, and on a GPU waits on the device to free it.\n"    //
+    "  out (array_like, optional): As in rmsds_packed().\n"                                        //
+    "  threads (int, optional): As in rmsds_packed().\n\n"                                         //
+    "Returns:\n"                                                                                   //
+    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"              //
+    "    for the others.\n\n"                                                                      //
+    "Signature:\n"                                                                                 //
+    "  >>> def warpingprocrustes_packed(a, b, /, *, rotations=None, workspace=None,\n"             //
     "  ...     out=None, threads=1) -> Tensor: ...";
 
 PyObject *api_warpingprocrustes_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {

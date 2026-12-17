@@ -238,8 +238,32 @@ int nk_get_device_buffer(PyObject *object, Py_buffer *buffer, int flags, nk_buff
 /** @c nk_get_device_buffer of a writable buffer. */
 int nk_get_writable_buffer(PyObject *object, Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu);
 
-/** Convert @p record to a <tt>numkong.Workspace</tt>, or return NULL with a Python exception set. */
-PyObject *workspace_from_record(nk_workspace_t const *record);
+/** The bytes that hold @p slots aligned slots of @p bytes wherever a buffer starts, saturating. */
+nk_size_t nk_py_workspace_span(nk_size_t bytes, nk_size_t slots);
+
+/** The <tt>numkong.Workspace</tt> a <tt>workspace=</tt> of @p slots aligned slots of @p record spans,
+ *  or NULL with a Python exception set. */
+PyObject *workspace_from_record(nk_workspace_t const *record, nk_size_t slots);
+
+/** A call's scratch: its <tt>workspace=</tt> view, or the block it allocated, cut into aligned slots. */
+typedef struct {
+    Py_buffer view;
+    void *data, *allocated;
+    nk_size_t bytes, allocated_bytes, slot_bytes;
+} nk_py_workspace_t;
+
+/** Takes @p object, or nothing for NULL, as a buffer the call reaches; with the GIL, 0 raises. */
+int nk_py_workspace_open(nk_py_workspace_t *workspace, PyObject *object, int on_gpu);
+
+/** Cuts @p slots slots of @p record from the opened buffer, or allocates them; without the GIL. */
+nk_status_t nk_py_workspace_begin(nk_py_workspace_t *workspace, nk_workspace_t record, nk_size_t slots,
+                                  nk_capability_t capabilities, nk_stream_t stream);
+
+/** Frees what @c nk_py_workspace_begin allocated, in @p stream order; without the GIL. */
+nk_status_t nk_py_workspace_end(nk_py_workspace_t *workspace, nk_capability_t capabilities, nk_stream_t stream);
+
+/** Releases the view @c nk_py_workspace_open took; holds the GIL. */
+void nk_py_workspace_close(nk_py_workspace_t *workspace);
 
 /**
  *  @brief Re-express the last axis of a packed-dtype buffer in logical dimensions.

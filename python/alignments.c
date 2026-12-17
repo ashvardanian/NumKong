@@ -92,16 +92,16 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
     PyObject *const operands[] = {args[0], outputs[1], outputs[2], outputs[3], workspace_object};
     int const on_gpu = dispatch_device(operands, 5, outputs[0], name, &capabilities);
     if (on_gpu < 0) return NULL;
-    Py_buffer matrix, workspace_view, views[4];
+    Py_buffer matrix, views[4];
     nk_dtype_t dtype;
-    nk_buffer_backing_t backing, workspace_backing, backings[4];
+    nk_buffer_backing_t backing, backings[4];
     if (!alignments_matrix_buffer(args[0], 0, "matrix", &matrix, &dtype, &backing, on_gpu)) return NULL;
-    workspace_view.obj = views[0].obj = views[1].obj = views[2].obj = views[3].obj = NULL;
+    views[0].obj = views[1].obj = views[2].obj = views[3].obj = NULL;
+    nk_py_workspace_t scratch = {.data = NULL};
     nk_size_t const rows = (nk_size_t)matrix.shape[0], columns = (nk_size_t)matrix.shape[1];
     nk_size_t const stride = rows > 1 ? (nk_size_t)matrix.strides[0] : columns * nk_dtype_bytes_per_value(dtype);
     PyObject *returned = NULL, *score = NULL;
     Tensor *path = NULL;
-    void *workspace = NULL;
     nk_u32_t *pairs = NULL;
     nk_kernel_punned_t kernel = NULL, workspace_kernel = NULL;
     nk_capability_t capability = 0;
@@ -112,36 +112,15 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
         goto cleanup;
     }
     nk_workspace_t record;
-    if (!check_status(((nk_alignment_workspace_punned_t)workspace_kernel)(rows, columns, &record, stream)))
+    if (!check_status(((nk_alignment_workspace_punned_t)workspace_kernel)(rows, columns, &record, stream)) ||
+        !nk_py_workspace_open(&scratch, workspace_object, on_gpu))
         goto cleanup;
-    char *aligned = NULL;
-    nk_size_t workspace_bytes = record.fastest_bytes + nk_default_alignment_k - 1;
-    if (workspace_object) {
-        Py_ssize_t const held = alignments_vector_buffer(workspace_object, nk_u8_k, (Py_ssize_t)record.smallest_bytes,
-                                                         "workspace", 1, &workspace_view, &workspace_backing, on_gpu);
-        if (held < 0) goto cleanup;
-        aligned = workspace_view.buf, workspace_bytes = (nk_size_t)held;
-    }
-    else if (on_gpu) {
-        PyErr_Format(PyExc_ValueError, "%s on a GPU needs workspace=, as alignment_workspace() sizes it", name);
+    nk_size_t const needed = nk_py_workspace_span(record.smallest_bytes, 1);
+    if (scratch.bytes < needed && workspace_object) {
+        PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu", (size_t)needed,
+                     (size_t)scratch.bytes);
         goto cleanup;
     }
-    else {
-        workspace = PyMem_Malloc(workspace_bytes);
-        if (!workspace) {
-            PyErr_NoMemory();
-            goto cleanup;
-        }
-        aligned = workspace;
-    }
-    nk_size_t const padding =
-        (nk_default_alignment_k - (uintptr_t)aligned % nk_default_alignment_k) % nk_default_alignment_k;
-    if (workspace_bytes < padding + record.smallest_bytes) {
-        PyErr_Format(PyExc_ValueError, "workspace must span %zu bytes past its alignment padding of %zu",
-                     (size_t)record.smallest_bytes, (size_t)padding);
-        goto cleanup;
-    }
-    aligned += padding, workspace_bytes -= padding;
     nk_u32_t *path_rows, *path_columns;
     nk_size_t capacity = rows + columns, count = 0, *count_pointer = &count;
     nk_f64_t result = 0, *result_pointer = &result;
@@ -165,16 +144,18 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
         }
         path_rows = pairs, path_columns = pairs + capacity + 1;
     }
-    nk_status_t status;
     PyThreadState *save = PyEval_SaveThread();
-    if (kind == nk_kernel_alignment_k)
+    nk_status_t status = nk_py_workspace_begin(&scratch, record, 1, capabilities, stream);
+    if (status == nk_success_k && kind == nk_kernel_alignment_k)
         status = ((nk_alignment_punned_t)kernel)(matrix.buf, rows, columns, stride, NULL, NULL, gap_open, gap_extend,
                                                  path_rows, path_columns, capacity, count_pointer, result_pointer,
-                                                 aligned, workspace_bytes, stream);
-    else
+                                                 scratch.data, scratch.slot_bytes, stream);
+    else if (status == nk_success_k)
         status = ((nk_warping_punned_t)kernel)(matrix.buf, rows, columns, stride, NULL, NULL, path_rows, path_columns,
-                                               capacity, count_pointer, result_pointer, aligned, workspace_bytes,
-                                               stream);
+                                               capacity, count_pointer, result_pointer, scratch.data,
+                                               scratch.slot_bytes, stream);
+    nk_status_t const ended = nk_py_workspace_end(&scratch, capabilities, stream);
+    if (status == nk_success_k) status = ended;
     PyEval_RestoreThread(save);
     if (!check_status(status)) goto cleanup;
     if (out_object) {
@@ -191,34 +172,36 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
     if (score) returned = PyTuple_Pack(2, (PyObject *)path, score);
 
 cleanup:
-    PyMem_Free(workspace);
+    nk_py_workspace_close(&scratch);
     PyMem_Free(pairs);
     Py_XDECREF(score);
     Py_XDECREF((PyObject *)path);
     for (int i = 0; i != 4; ++i) PyBuffer_Release(views + i);
-    PyBuffer_Release(&workspace_view);
     PyBuffer_Release(&matrix);
     return returned;
 }
 
-char const doc_alignment[] =                                                                    //
-    "alignment(similarities, /, *, gap_open=0.0, gap_extend=0.0, out=None, workspace=None,\n"  //
-    "          capabilities=None, stream=None) -> tuple\n\n"                                    //
-    "Semiglobal alignment of a similarity matrix with affine gaps, by Gotoh's states.\n\n"      //
-    "Leading and trailing gaps are free, so the score is the best cell of the last row or\n"    //
-    "column, or zero. Ties prefer the diagonal, then the row gap, then the column gap.\n\n"     //
-    "Args:\n"                                                                                   //
-    "  similarities (array_like): The [rows,columns] float64 or float32 scores.\n"              //
-    "  gap_open (float, optional): The cost of a gap's first step.\n"                           //
-    "  gap_extend (float, optional): The cost of each further step of a gap.\n"                 //
-    "  out (tuple, optional): The uint32 path rows and path columns, each of at least\n"        //
-    "    rows + columns values, a uint64 count and a float64 score, filled in place.\n"         //
-    "  workspace (buffer, optional): Scratch of alignment_workspace() bytes.\n\n"               //
-    "Returns:\n"                                                                                //
-    "  tuple: The [matches,2] uint32 matched (row, column) pairs and the score, or out.\n\n"    //
-    "On a GPU, out= and workspace= are required in memory the device reaches.\n\n"             //
-    "Signature:\n"                                                                              //
-    "  >>> def alignment(similarities, /, *, gap_open=0.0, gap_extend=0.0, out=None,\n"         //
+char const doc_alignment[] =                                                                      //
+    "alignment(similarities, /, *, gap_open=0.0, gap_extend=0.0, out=None, workspace=None,\n"     //
+    "          capabilities=None, stream=None) -> tuple\n\n"                                      //
+    "Semiglobal alignment of a similarity matrix with affine gaps, by Gotoh's states.\n\n"        //
+    "Leading and trailing gaps are free, so the score is the best cell of the last row or\n"      //
+    "column, or zero. Ties prefer the diagonal, then the row gap, then the column gap.\n\n"       //
+    "Args:\n"                                                                                     //
+    "  similarities (array_like): The [rows,columns] float64 or float32 scores.\n"                //
+    "  gap_open (float, optional): The cost of a gap's first step.\n"                             //
+    "  gap_extend (float, optional): The cost of each further step of a gap.\n"                   //
+    "  out (tuple, optional): The uint32 path rows and path columns, each of at least\n"          //
+    "    rows + columns values, a uint64 count and a float64 score, filled in place.\n"           //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n" //
+    "    least `smallest_bytes` of `alignment_workspace(rows, columns, dtype)`. With it the\n"    //
+    "    call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"       //
+    "    allocates `fastest_bytes` itself, and on a GPU waits on the device to free it.\n\n"      //
+    "Returns:\n"                                                                                  //
+    "  tuple: The [matches,2] uint32 matched (row, column) pairs and the score, or out.\n\n"      //
+    "On a GPU, out= is required in memory the device reaches.\n\n"                                //
+    "Signature:\n"                                                                                //
+    "  >>> def alignment(similarities, /, *, gap_open=0.0, gap_extend=0.0, out=None,\n"           //
     "  ...               workspace=None, capabilities=None, stream=None) -> tuple: ...";
 
 PyObject *api_alignment(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -226,16 +209,20 @@ PyObject *api_alignment(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
     return alignments_program_common(args, nargs, kwnames, nk_kernel_alignment_k);
 }
 
-char const doc_warping[] =                                                                    //
+char const doc_warping[] =                                                                        //
     "warping(costs, /, *, out=None, workspace=None, capabilities=None, stream=None) -> tuple\n\n" //
-    "Dynamic time warping of a cost matrix, anchored at both corners.\n\n"                       //
-    "Args:\n"                                                                                    //
-    "  costs (array_like): The [rows,columns] float64 or float32 costs.\n"                       //
-    "  out, workspace: As in alignment().\n\n"                                                   //
-    "Returns:\n"                                                                                 //
-    "  tuple: The [cells,2] uint32 (row, column) warping path and its cost, or out.\n\n"         //
-    "Signature:\n"                                                                               //
-    "  >>> def warping(costs, /, *, out=None, workspace=None, capabilities=None,\n"              //
+    "Dynamic time warping of a cost matrix, anchored at both corners.\n\n"                        //
+    "Args:\n"                                                                                     //
+    "  costs (array_like): The [rows,columns] float64 or float32 costs.\n"                        //
+    "  out: As in alignment().\n"                                                                 //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n" //
+    "    least `smallest_bytes` of `alignment_workspace(rows, columns, dtype)`. With it the\n"    //
+    "    call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"       //
+    "    allocates `fastest_bytes` itself, and on a GPU waits on the device to free it.\n\n"      //
+    "Returns:\n"                                                                                  //
+    "  tuple: The [cells,2] uint32 (row, column) warping path and its cost, or out.\n\n"          //
+    "Signature:\n"                                                                                //
+    "  >>> def warping(costs, /, *, out=None, workspace=None, capabilities=None,\n"               //
     "  ...             stream=None) -> tuple: ...";
 
 PyObject *api_warping(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -414,8 +401,5 @@ PyObject *api_alignment_workspace(PyObject *self, PyObject *const *args, Py_ssiz
                             nk_dtype_python_name(dtype));
     nk_workspace_t record;
     if (!check_status(((nk_alignment_workspace_punned_t)kernel)(rows, columns, &record, stream))) return NULL;
-    // A caller's buffer may start anywhere, so the sizes include the padding up to an aligned start
-    if (record.fastest_bytes) record.fastest_bytes += nk_default_alignment_k - 1;
-    if (record.smallest_bytes) record.smallest_bytes += nk_default_alignment_k - 1;
-    return workspace_from_record(&record);
+    return workspace_from_record(&record, 1);
 }

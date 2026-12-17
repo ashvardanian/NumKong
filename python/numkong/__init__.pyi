@@ -2262,9 +2262,10 @@ def dots_symmetric(
         run on that GPU.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output, required on the same GPU for GPU `vectors`.
-      workspace: Scratch the GPU reaches, sized by dots_symmetric_workspace(vectors) and
-        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
-        ignores it.
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `dots_symmetric_workspace(vectors)`. With it the call allocates nothing and, on a GPU, enqueues
+        and returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits on the
+        device to free it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -2293,9 +2294,10 @@ def hammings_symmetric(
       vectors: Input matrix of shape [count,depth], with 'uint1' bits packed into uint8 bytes.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output of dtype uint32.
-      workspace: Scratch the GPU reaches, sized by hammings_symmetric_workspace(vectors) and
-        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
-        ignores it.
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `hammings_symmetric_workspace(vectors)`. With it the call allocates nothing and, on a GPU,
+        enqueues and returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits
+        on the device to free it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -2324,9 +2326,10 @@ def jaccards_symmetric(
       vectors: Input matrix of shape [count,depth], with 'uint1' bits packed into uint8 bytes.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output.
-      workspace: Scratch the GPU reaches, sized by jaccards_symmetric_workspace(vectors) and
-        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
-        ignores it.
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `jaccards_symmetric_workspace(vectors)`. With it the call allocates nothing and, on a GPU,
+        enqueues and returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits
+        on the device to free it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -2356,9 +2359,10 @@ def angulars_symmetric(
         run on that GPU.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output, required on the same GPU for GPU `vectors`.
-      workspace: Scratch the GPU reaches, sized by angulars_symmetric_workspace(vectors) and
-        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
-        ignores it.
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `angulars_symmetric_workspace(vectors)`. With it the call allocates nothing and, on a GPU,
+        enqueues and returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits
+        on the device to free it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -2388,9 +2392,10 @@ def euclideans_symmetric(
         run on that GPU.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output, required on the same GPU for GPU `vectors`.
-      workspace: Scratch the GPU reaches, sized by euclideans_symmetric_workspace(vectors) and
-        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
-        ignores it.
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `euclideans_symmetric_workspace(vectors)`. With it the call allocates nothing and, on a GPU,
+        enqueues and returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits
+        on the device to free it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -2510,9 +2515,10 @@ def dots_packed(
       a: Query matrix of shape [rows,depth], on the device of `b`.
       b: Matrix packed by dots_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output, required on the same GPU for a GPU-packed `b`.
-      workspace: Scratch the GPU reaches, sized by dots_packed_workspace(a, b) and
-        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
-        ignores it.
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `dots_packed_workspace(a, b)`. With it the call allocates nothing and, on a GPU, enqueues and
+        returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits on the device
+        to free it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads, ignored on a GPU.
@@ -2527,6 +2533,7 @@ def dots_packed_gradients(
     *,
     a_gradient: _BufferType | None = None,
     b_gradient: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> tuple[Tensor, Tensor]:
@@ -2551,11 +2558,26 @@ def dots_packed_gradients(
       c_gradient: float32 [rows,columns] gradient of `c` with contiguous rows.
       a_gradient: float32 [rows,depth] output, such as a slice of a fused buffer.
       b_gradient: float32 [columns,depth] output, overwritten.
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `dots_packed_gradients_workspace(a, b_transposed, threads=threads)`. With it the call allocates
+        nothing and, on a GPU, enqueues and returns; without it the call allocates `fastest_bytes`
+        itself, and on a GPU waits on the device to free it.
       threads: Worker threads, 0 for every core the affinity mask allows.
 
     Returns:
       The gradients of `a` and `b`, the given ones or new ones.
     """
+    ...
+
+def dots_packed_gradients_workspace(
+    a: _BufferType,
+    b_transposed: PackedMatrix,
+    /,
+    *,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` dots_packed_gradients() takes for these operands and threads."""
     ...
 
 def hammings_pack(
@@ -2600,9 +2622,10 @@ def hammings_packed(
       a: Query matrix of shape [rows,depth].
       b: Matrix packed by hammings_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output of dtype uint32.
-      workspace: Scratch the GPU reaches, sized by hammings_packed_workspace(a, b) and
-        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
-        ignores it.
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `hammings_packed_workspace(a, b)`. With it the call allocates nothing and, on a GPU, enqueues
+        and returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits on the
+        device to free it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads.
@@ -2629,9 +2652,10 @@ def jaccards_packed(
       a: Query matrix of shape [rows,depth].
       b: Matrix packed by hammings_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output.
-      workspace: Scratch the GPU reaches, sized by jaccards_packed_workspace(a, b) and
-        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
-        ignores it.
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `jaccards_packed_workspace(a, b)`. With it the call allocates nothing and, on a GPU, enqueues
+        and returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits on the
+        device to free it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads.
@@ -2659,9 +2683,10 @@ def angulars_packed(
       a: Query matrix of shape [rows,depth], on the device of `b`.
       b: Matrix packed by dots_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output, required on the same GPU for a GPU-packed `b`.
-      workspace: Scratch the GPU reaches, sized by angulars_packed_workspace(a, b) and
-        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
-        ignores it.
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `angulars_packed_workspace(a, b)`. With it the call allocates nothing and, on a GPU, enqueues
+        and returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits on the
+        device to free it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads, ignored on a GPU.
@@ -2689,9 +2714,10 @@ def euclideans_packed(
       a: Query matrix of shape [rows,depth], on the device of `b`.
       b: Matrix packed by dots_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output, required on the same GPU for a GPU-packed `b`.
-      workspace: Scratch the GPU reaches, sized by euclideans_packed_workspace(a, b) and
-        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
-        ignores it.
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `euclideans_packed_workspace(a, b)`. With it the call allocates nothing and, on a GPU, enqueues
+        and returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits on the
+        device to free it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads, ignored on a GPU.
@@ -2815,6 +2841,7 @@ def attention_packed(
     keys_before: int | None = None,
     keys_after: int | None = None,
     log_sum_exp: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
@@ -2822,7 +2849,26 @@ def attention_packed(
 
     Query row r of q queries over k keys sees the keys from `r + k - q - keys_before` through
     `r + k - q + keys_after`, each side unbounded at None.
+
+    Args:
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `attention_packed_workspace(q, kv, query_offsets)`. With it the call allocates nothing and, on a
+        GPU, enqueues and returns; without it the call allocates `fastest_bytes` itself, and on a GPU
+        waits on the device to free it.
     """
+    ...
+
+def attention_packed_workspace(
+    q: _BufferType,
+    kv: AttentionPackedMatrix,
+    /,
+    query_offsets: _BufferType,
+    keys_before: int | None = None,
+    keys_after: int | None = None,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` attention_packed() takes for these operands, band and threads."""
     ...
 
 def attention_packed_gradients(
@@ -2839,14 +2885,34 @@ def attention_packed_gradients(
     query_gradient: Tensor | None = None,
     key_gradient: Tensor | None = None,
     value_gradient: Tensor | None = None,
+    workspace: _BufferType | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> tuple[Tensor, Tensor, Tensor]:
     """Compute the float32 query, key and value gradients of `attention_packed` under the same band.
 
     The KV-cache must be bfloat16, the one dtype `attention_pack` takes with a gradients kernel.
-    On a GPU, `query_gradient`, `key_gradient` and `value_gradient` are required, as no GPU verb allocates.
+    On a GPU, `query_gradient`, `key_gradient` and `value_gradient` are required.
+
+    Args:
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `attention_packed_gradients_workspace(q, kv, query_offsets)`. With it the call allocates nothing
+        and, on a GPU, enqueues and returns; without it the call allocates `fastest_bytes` itself, and
+        on a GPU waits on the device to free it.
     """
+    ...
+
+def attention_packed_gradients_workspace(
+    q: _BufferType,
+    kv: AttentionPackedMatrix,
+    /,
+    query_offsets: _BufferType,
+    keys_before: int | None = None,
+    keys_after: int | None = None,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` attention_packed_gradients() takes for these operands, band and threads."""
     ...
 
 # NeoX split-half rotary position embedding.
@@ -3048,7 +3114,14 @@ def chamfers_packed(
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
-    """Compute Chamfer distances, the mean nearest-partner distance both ways, halved, best of 8 axis flips."""
+    """Compute Chamfer distances, the mean nearest-partner distance both ways, halved, best of 8 axis flips.
+
+    Args:
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `chamfers_packed_workspace(a, b, threads=threads)`. With it the call allocates nothing and, on a
+        GPU, enqueues and returns; without it the call allocates `fastest_bytes` itself, and on a GPU
+        waits on the device to free it.
+    """
     ...
 
 def wassersteinprocrustes_packed(
@@ -3062,7 +3135,14 @@ def wassersteinprocrustes_packed(
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
-    """Compute Wasserstein-Procrustes distances, the exact transport RMSD after the best rotation or reflection."""
+    """Compute Wasserstein-Procrustes distances, the exact transport RMSD after the best rotation or reflection.
+
+    Args:
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `wassersteinprocrustes_packed_workspace(a, b, threads=threads)`. With it the call allocates
+        nothing and, on a GPU, enqueues and returns; without it the call allocates `fastest_bytes`
+        itself, and on a GPU waits on the device to free it.
+    """
     ...
 
 def gromovwassersteins_packed(
@@ -3076,7 +3156,14 @@ def gromovwassersteins_packed(
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
-    """Compute Gromov-Wasserstein distances between the clouds' own distance matrices."""
+    """Compute Gromov-Wasserstein distances between the clouds' own distance matrices.
+
+    Args:
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `gromovwassersteins_packed_workspace(a, b, threads=threads)`. With it the call allocates nothing
+        and, on a GPU, enqueues and returns; without it the call allocates `fastest_bytes` itself, and
+        on a GPU waits on the device to free it.
+    """
     ...
 
 def warpingprocrustes_packed(
@@ -3090,7 +3177,14 @@ def warpingprocrustes_packed(
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
-    """Compute Warping-Procrustes distances between ordered chains, the path residual after the best proper fit."""
+    """Compute Warping-Procrustes distances between ordered chains, the path residual after the best proper fit.
+
+    Args:
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `warpingprocrustes_packed_workspace(a, b, threads=threads)`. With it the call allocates nothing
+        and, on a GPU, enqueues and returns; without it the call allocates `fastest_bytes` itself, and
+        on a GPU waits on the device to free it.
+    """
     ...
 
 def chamfers_packed_workspace(
@@ -3161,7 +3255,10 @@ def alignment(
       gap_extend: The cost of each further step of a gap.
       out: The uint32 path rows and path columns, each of at least rows + columns values, a uint64
         count and a float64 score, which the kernel fills in place, as it lays them out.
-      workspace: Scratch of at least `alignment_workspace(...).smallest_bytes`.
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `alignment_workspace(rows, columns, dtype)`. With it the call allocates nothing and, on a GPU,
+        enqueues and returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits
+        on the device to free it.
 
     Returns:
       The [matches,2] uint32 matched (row, column) pairs, and the score: the best cell of the last row
@@ -3184,7 +3281,10 @@ def warping(
     Args:
       costs: The [rows,columns] float64 or float32 costs, with contiguous rows.
       out: As in alignment(), with the cost in place of the score.
-      workspace: As in alignment().
+      workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
+        `alignment_workspace(rows, columns, dtype)`. With it the call allocates nothing and, on a GPU,
+        enqueues and returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits
+        on the device to free it.
 
     Returns:
       The [cells,2] uint32 (row, column) warping path, and its cost. With `out=`, `out` itself.
