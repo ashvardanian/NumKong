@@ -90,33 +90,29 @@ extern "C" {
         return nk_success_k;                                                                                        \
     }
 
-/** The F64 inverse RMS of @p count F64 values whose squares sum to @p sumsq, after adding
- *  @p epsilon to their mean square. Rows whose squares leave the normal range sum them again,
- *  scaled by the power of two of their largest magnitude. */
-NUMKONG_INLINE nk_f64_t nk_each_inverse_rms_f64_serial_(nk_f64_t const *data, nk_size_t count, nk_f64_t sumsq,
-                                                        nk_f64_t epsilon) {
-    if (sumsq >= 0x1p-968 && sumsq <= 0x1p968) return nk_rsqrt_f64_serial_(sumsq / (nk_f64_t)count + epsilon);
-    nk_f64_t largest = 0;
-    for (nk_size_t i = 0; i < count; ++i) {
-        nk_f64_t const magnitude = nk_f64_abs_(data[i]);
-        if (magnitude != magnitude) return magnitude;
-        if (magnitude > largest) largest = magnitude;
+/** A power of two to apply before squaring and again before the inverse root. */
+NUMKONG_INLINE nk_f32_t nk_each_rms_scale_f32_serial_(nk_f32_t sumsq, nk_f32_t epsilon) {
+    if (sumsq >= 0x1p126f) return 0x1p-96f;
+    if (sumsq < 0x1p-96f && epsilon < 0x1p-96f) return 0x1p96f;
+    return 1.0f;
+}
+
+/** As @c nk_each_rms_scale_f32_serial_ for F64 sums, where even the smallest positive F32 epsilon
+ *  dominates an underflowed sum. */
+NUMKONG_INLINE nk_f64_t nk_each_rms_scale_f64_serial_(nk_f64_t sumsq, nk_f32_t epsilon) {
+    if (sumsq > 0x1p968) return 0x1p-768;
+    if (sumsq < 0x1p-968 && epsilon == 0) return 0x1p768;
+    return 1.0;
+}
+
+/** Sums the squares of @p count F64 values, each multiplied by @p scale first. */
+NUMKONG_INLINE nk_f64_t nk_each_sumsq_f64_serial_(nk_f64_t const *data, nk_size_t count, nk_f64_t scale) {
+    nk_f64_t sum = 0;
+    for (nk_size_t i = 0; i != count; ++i) {
+        nk_f64_t const value = data[i] * scale;
+        sum += value * value;
     }
-    if (largest == 0 || largest == NUMKONG_F64_INF) return nk_rsqrt_f64_serial_(largest + epsilon);
-    nk_fui64_t bits, scale;
-    bits.f = largest;
-    int exponent = (int)((bits.u >> 52) & 0x7FFu) - 1023;
-    exponent = exponent < -1022 ? -1022 : exponent > 1022 ? 1022 : exponent;
-    scale.u = (nk_u64_t)(1023 - exponent) << 52;
-    nk_f64_t scaled_sumsq = 0;
-    for (nk_size_t i = 0; i < count; ++i) {
-        nk_f64_t const value = data[i] * scale.f;
-        scaled_sumsq += value * value;
-    }
-    // Epsilon scales by the square of the same power, past the F64 range only where it dominates
-    nk_f64_t const scaled_epsilon = epsilon * scale.f * scale.f;
-    if (scaled_epsilon == NUMKONG_F64_INF) return nk_rsqrt_f64_serial_(epsilon);
-    return nk_rsqrt_f64_serial_(scaled_sumsq / (nk_f64_t)count + scaled_epsilon) * scale.f;
+    return sum;
 }
 
 /** Splits the F64 @p inverse_rms of an F32 row into a power of two @p prescale for its values and
@@ -721,7 +717,9 @@ nk_define_each_swiglu_(f32, nk_assign_from_to_, nk_assign_from_to_)
  *  unit QK-norm over the strided sections of a fused @b [tokens,3×hidden] QKV buffer. Pass 1 sums
  *  squares in @p reduction_type, F32 for every input narrower than F64, and rounds their mean
  *  square to F32, where epsilon adds and the inverse root is taken. Pass 2 widens every value to
- *  F32 and multiplies it there by the inverse RMS and γ, rounding once into the output.
+ *  F32 and multiplies it there by the inverse RMS and γ, rounding once into the output. A row whose
+ *  squares leave the normal range sums them again under a power of two s, dividing s · x by
+ *  √(mean((s · x)²) + s² · ε).
  *  The @c rmscast verb reads what a dot product of the output type writes, F32 or a 32-bit integer,
  *  and rounds like the cast into that type. */
 #define nk_define_each_rmsnorm_(verb, input_type, output_type, reduction_type, load_and_convert, convert_and_store)    \
@@ -742,13 +740,23 @@ nk_define_each_swiglu_(f32, nk_assign_from_to_, nk_assign_from_to_)
                     load_and_convert(group_input + c, &value);                                                         \
                     sumsq += value * value;                                                                            \
                 }                                                                                                      \
-                nk_f32_t const inverse_rms = nk_rsqrt_f32_serial_((nk_f32_t)(sumsq / (reduction_type)columns) +        \
-                                                                  epsilon);                                            \
+                nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);                                  \
+                if (scale != 1) {                                                                                      \
+                    sumsq = 0;                                                                                         \
+                    for (nk_size_t c = 0; c != columns; ++c) {                                                         \
+                        nk_f32_t value;                                                                                \
+                        load_and_convert(group_input + c, &value);                                                     \
+                        value *= scale;                                                                                \
+                        sumsq += value * value;                                                                        \
+                    }                                                                                                  \
+                }                                                                                                      \
+                nk_f32_t const inverse_rms = nk_rsqrt_f32_serial_(sumsq / (nk_f32_t)columns +                          \
+                                                                  epsilon * scale * scale);                            \
                 for (nk_size_t c = 0; c != columns; ++c) {                                                             \
                     nk_f32_t value;                                                                                    \
                     load_and_convert(group_input + c, &value);                                                         \
                     nk_f32_t gamma_value = gamma ? gamma[c] : 1.0f;                                                    \
-                    nk_f32_t result = value * inverse_rms * gamma_value;                                               \
+                    nk_f32_t result = value * scale * inverse_rms * gamma_value;                                       \
                     convert_and_store(&result, group_output + c);                                                      \
                 }                                                                                                      \
             }                                                                                                          \
@@ -811,11 +819,19 @@ nk_define_each_rmsnorm_(rmscast, u32, u8, nk_f32_t, nk_assign_from_to_, nk_f32_t
             nk_u8_t *scales = (nk_u8_t *)y->scales + row * (y_stride / format.block_bytes);                            \
             nk_f32_t sumsq = 0;                                                                                        \
             for (nk_size_t c = 0; c != columns; ++c) sumsq += input[c] * input[c];                                     \
-            nk_f32_t const inverse_rms = nk_rsqrt_f32_serial_(sumsq / (nk_f32_t)columns + epsilon);                    \
+            nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);                                      \
+            if (scale != 1) {                                                                                          \
+                sumsq = 0;                                                                                             \
+                for (nk_size_t c = 0; c != columns; ++c) {                                                             \
+                    nk_f32_t const value = input[c] * scale;                                                           \
+                    sumsq += value * value;                                                                            \
+                }                                                                                                      \
+            }                                                                                                          \
+            nk_f32_t const inverse_rms = nk_rsqrt_f32_serial_(sumsq / (nk_f32_t)columns + epsilon * scale * scale);    \
             for (nk_size_t start = 0; start < columns; start += 32) {                                                  \
                 nk_size_t const valid = columns - start < 32 ? columns - start : 32;                                   \
                 for (nk_size_t c = 0; c != valid; ++c)                                                                 \
-                    values[c] = input[start + c] * inverse_rms * (gamma ? gamma[start + c] : 1.0f);                    \
+                    values[c] = input[start + c] * scale * inverse_rms * (gamma ? gamma[start + c] : 1.0f);            \
                 nk_f32_to_##output_type##_codes_serial_(values, first + start, valid, codes, scales, tensor);          \
             }                                                                                                          \
         }                                                                                                              \
@@ -880,11 +896,12 @@ NUMKONG_API nk_status_t nk_each_rmscast_f32_serial(nk_f64_t const *x, nk_f32_t c
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f64_t const *group_input = x_row + group * columns;
             nk_f32_t *group_output = y_row + group * columns;
-            nk_f64_t sumsq = 0;
-            for (nk_size_t c = 0; c != columns; ++c) sumsq += group_input[c] * group_input[c];
-            nk_f64_t const inverse_rms = nk_each_inverse_rms_f64_serial_(group_input, columns, sumsq, epsilon);
+            nk_f64_t sumsq = nk_each_sumsq_f64_serial_(group_input, columns, 1);
+            nk_f64_t const scale = nk_each_rms_scale_f64_serial_(sumsq, epsilon);
+            if (scale != 1) sumsq = nk_each_sumsq_f64_serial_(group_input, columns, scale);
+            nk_f64_t const inverse_rms = nk_rsqrt_f64_serial_(sumsq / (nk_f64_t)columns + epsilon * scale * scale);
             for (nk_size_t c = 0; c != columns; ++c) {
-                nk_f64_t const result = group_input[c] * inverse_rms * (gamma ? gamma[c] : 1.0);
+                nk_f64_t const result = group_input[c] * scale * inverse_rms * (gamma ? gamma[c] : 1.0);
                 nk_f64_to_f32_serial_(&result, group_output + c);
             }
         }

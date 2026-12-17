@@ -237,8 +237,11 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_bf16_genoa(nk_bf16_t const *x, nk_f32_t 
                 nk_reduce_moments_contiguous_bf16_genoa_(group_input + start, count, &partial_sum, &partial_sumsq);
                 sumsq += partial_sumsq;
             }
-            nk_f32_t const gain = nk_rsqrt_f32_haswell_(sumsq / (nk_f32_t)columns + epsilon);
-            nk_each_rmsnorm_output_bf16_skylake_(group_input, group_output, columns, _mm512_set1_ps(gain), gamma);
+            nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);
+            if (scale != 1) sumsq = nk_each_sumsq_bf16_skylake_(group_input, columns, scale);
+            nk_f32_t const gain = nk_rsqrt_f32_haswell_(sumsq / (nk_f32_t)columns + epsilon * scale * scale);
+            nk_each_rmsnorm_output_bf16_skylake_(group_input, group_output, columns, scale, _mm512_set1_ps(gain),
+                                                 gamma);
         }
     }
     return nk_success_k;
