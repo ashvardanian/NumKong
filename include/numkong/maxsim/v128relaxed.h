@@ -103,8 +103,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_v128relaxed( //
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const packed_status = nk_maxsim_check_serial_(query_packed, document_packed, query_count,
-                                                              document_count, depth, nk_cap_v128relaxed_k);
+    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, query_count,
+                                                                 document_count, depth, nk_cap_v128relaxed_k);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_maxsim_packed_regions_f32_t regions = nk_maxsim_extract_packed_regions_f32_serial_(query_packed,
@@ -178,8 +178,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_v128relaxed( //
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
 
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const packed_status = nk_maxsim_check_serial_(query_packed, document_packed, query_count,
-                                                              document_count, depth, nk_cap_v128relaxed_k);
+    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, query_count,
+                                                                 document_count, depth, nk_cap_v128relaxed_k);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_maxsim_packed_regions_f64_t regions = nk_maxsim_extract_packed_regions_f64_serial_(query_packed,
@@ -254,8 +254,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_v128relaxed( //
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
 
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const packed_status = nk_maxsim_check_serial_(query_packed, document_packed, query_count,
-                                                              document_count, depth, nk_cap_v128relaxed_k);
+    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, query_count,
+                                                                 document_count, depth, nk_cap_v128relaxed_k);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_maxsim_packed_regions_f32_t regions = nk_maxsim_extract_packed_regions_f32_serial_(query_packed,
@@ -317,8 +317,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_v128relaxed(void const *pack
                                                                 nk_size_t *depth, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_maxsim_packed_by_serial_(packed, nk_cap_v128relaxed_k)) return nk_pack_mismatch_k;
-    nk_maxsim_packed_shape_serial_(packed, vectors, depth);
+    if (!nk_maxsim_packed_by_(packed, nk_cap_v128relaxed_k)) return nk_pack_mismatch_k;
+    nk_maxsim_packed_shape_(packed, vectors, depth);
     return nk_success_k;
 }
 
@@ -341,8 +341,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_v128relaxed(void const *packe
                                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_maxsim_packed_by_serial_(packed, nk_cap_v128relaxed_k)) return nk_pack_mismatch_k;
-    nk_maxsim_packed_shape_serial_(packed, vectors, depth);
+    if (!nk_maxsim_packed_by_(packed, nk_cap_v128relaxed_k)) return nk_pack_mismatch_k;
+    nk_maxsim_packed_shape_(packed, vectors, depth);
     return nk_success_k;
 }
 
@@ -364,8 +364,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_v128relaxed(void const *packe
                                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_maxsim_packed_by_serial_(packed, nk_cap_v128relaxed_k)) return nk_pack_mismatch_k;
-    nk_maxsim_packed_shape_serial_(packed, vectors, depth);
+    if (!nk_maxsim_packed_by_(packed, nk_cap_v128relaxed_k)) return nk_pack_mismatch_k;
+    nk_maxsim_packed_shape_(packed, vectors, depth);
     return nk_success_k;
 }
 

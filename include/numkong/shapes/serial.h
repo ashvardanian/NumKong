@@ -1048,8 +1048,8 @@ NUMKONG_INLINE void nk_shapes_unpack_f16_to_f32_serial_(void const *packed, nk_f
         }                                                                                                             \
         for (int cell = 0; cell != 9; ++cell) rotation[cell] = (nk_f32_t)pair_rotation[cell];                         \
     }                                                                                                                 \
-    NUMKONG_INLINE int nk_shapes_points_in_range_##count_type##_serial_(void const *const *packs, nk_size_t count,    \
-                                                                        nk_size_t minimum, nk_size_t maximum) {       \
+    NUMKONG_INLINE int nk_shapes_points_in_range_##count_type##_(void const *const *packs, nk_size_t count,           \
+                                                                 nk_size_t minimum, nk_size_t maximum) {              \
         for (nk_size_t index = 0; index != count; ++index) {                                                          \
             nk_##count_type##_t const points =                                                                        \
                 ((nk_shapes_packed_header_##math_type##_t const *)packs[index])->points;                              \
@@ -1057,14 +1057,14 @@ NUMKONG_INLINE void nk_shapes_unpack_f16_to_f32_serial_(void const *packed, nk_f
         }                                                                                                             \
         return 1;                                                                                                     \
     }                                                                                                                 \
-    NUMKONG_INLINE int nk_rmsds_points_fit_##count_type##_serial_(void const *const *a_packed, nk_size_t rows,        \
-                                                                  void const *const *b_packed, nk_size_t columns,     \
-                                                                  nk_size_t row_points, nk_size_t column_points) {    \
+    NUMKONG_INLINE int nk_rmsds_points_fit_##count_type##_(void const *const *a_packed, nk_size_t rows,               \
+                                                           void const *const *b_packed, nk_size_t columns,            \
+                                                           nk_size_t row_points, nk_size_t column_points) {           \
         nk_##count_type##_t const points = ((nk_shapes_packed_header_##math_type##_t const *)a_packed[0])->points;    \
         if (points > row_points || points > column_points) return 0;                                                  \
         nk_size_t const expected = (nk_size_t)points;                                                                 \
-        return nk_shapes_points_in_range_##count_type##_serial_(a_packed, rows, expected, expected) &&                \
-               nk_shapes_points_in_range_##count_type##_serial_(b_packed, columns, expected, expected);               \
+        return nk_shapes_points_in_range_##count_type##_(a_packed, rows, expected, expected) &&                       \
+               nk_shapes_points_in_range_##count_type##_(b_packed, columns, expected, expected);                      \
     }
 
 nk_define_shapes_headers_(f32, u32)
@@ -1409,8 +1409,8 @@ NUMKONG_INLINE nk_f64_t nk_shapes_infinity_f64_serial_(void) { return NUMKONG_F6
         nk_size_t row_points, nk_size_t column_points, void *workspace, nk_size_t workspace_bytes, int with_matrices,  \
         nk_shapes_workspace_##input_type##_serial_t *views) {                                                          \
         if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;                               \
-        if (!nk_shapes_points_in_range_##count_type##_serial_(a_packed, rows, 0, row_points) ||                        \
-            !nk_shapes_points_in_range_##count_type##_serial_(b_packed, columns, 0, column_points))                    \
+        if (!nk_shapes_points_in_range_##count_type##_(a_packed, rows, 0, row_points) ||                               \
+            !nk_shapes_points_in_range_##count_type##_(b_packed, columns, 0, column_points))                           \
             return nk_unexpected_dimensions_k;                                                                         \
         nk_size_t const transport_bytes = nk_shapes_workspace_##input_type##_serial_(row_points, column_points,        \
                                                                                      NUMKONG_NULL, views);             \
@@ -3453,16 +3453,14 @@ nk_define_shapes_transport_(f64, f64, f64, nk_assign_from_to_)
  *  every capability shares. */
 #define nk_define_shapes_(input_type, math_type)                                                                       \
     NUMKONG_API nk_status_t nk_shapes_pack_size_##input_type##_serial(nk_size_t points, nk_size_t *bytes) {            \
-        if (sizeof(nk_##input_type##_t) == 2 && !nk_shapes_pack_fits_f16_serial_(points))                              \
-            return nk_unexpected_dimensions_k;                                                                         \
+        if (sizeof(nk_##input_type##_t) == 2 && !nk_shapes_pack_fits_f16_(points)) return nk_unexpected_dimensions_k;  \
         *bytes = nk_shapes_packed_bytes_##input_type##_serial_(points);                                                \
         return nk_success_k;                                                                                           \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_shapes_pack_##input_type##_serial(nk_##input_type##_t const *points, nk_size_t count,   \
                                                                  void *packed, nk_stream_t stream) {                   \
         if (stream) return nk_device_memory_mismatch_k;                                                                \
-        if (sizeof(nk_##input_type##_t) == 2 && !nk_shapes_pack_fits_f16_serial_(count))                               \
-            return nk_unexpected_dimensions_k;                                                                         \
+        if (sizeof(nk_##input_type##_t) == 2 && !nk_shapes_pack_fits_f16_(count)) return nk_unexpected_dimensions_k;   \
         nk_##math_type##_t centroid[3], covariance[6];                                                                 \
         nk_shapes_moments_##input_type##_serial_(points, count, centroid, covariance);                                 \
         nk_shapes_pack_##input_type##_serial_(points, count, centroid, covariance, 1, packed);                         \
@@ -3473,8 +3471,7 @@ nk_define_shapes_transport_(f64, f64, f64, nk_assign_from_to_)
     NUMKONG_API nk_status_t nk_shapes_pack_normalized_##input_type##_serial(                                           \
         nk_##input_type##_t const *points, nk_size_t count, void *packed, nk_stream_t stream) {                        \
         if (stream) return nk_device_memory_mismatch_k;                                                                \
-        if (sizeof(nk_##input_type##_t) == 2 && !nk_shapes_pack_fits_f16_serial_(count))                               \
-            return nk_unexpected_dimensions_k;                                                                         \
+        if (sizeof(nk_##input_type##_t) == 2 && !nk_shapes_pack_fits_f16_(count)) return nk_unexpected_dimensions_k;   \
         nk_##math_type##_t centroid[3], covariance[6];                                                                 \
         nk_##math_type##_t const radius = nk_shapes_moments_##input_type##_serial_(points, count, centroid,            \
                                                                                    covariance);                        \
@@ -4176,12 +4173,12 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_serial_(void const *row_packed, void c
         nk_size_t const shorter = row_points < column_points ? row_points : column_points;                             \
         return 11 * nk_size_round_up_to_multiple_(shorter * sizeof(nk_##math_type##_t), nk_shapes_alignment_k);        \
     }                                                                                                                  \
-    NUMKONG_INLINE nk_status_t nk_chamfers_workspace_check_##input_type##_serial_(                                     \
+    NUMKONG_INLINE nk_status_t nk_chamfers_workspace_validate_##input_type##_(                                         \
         void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns,                   \
         nk_size_t row_points, nk_size_t column_points, void const *workspace, nk_size_t workspace_bytes) {             \
         if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;                               \
-        if (!nk_shapes_points_in_range_##count_type##_serial_(a_packed, rows, 0, row_points) ||                        \
-            !nk_shapes_points_in_range_##count_type##_serial_(b_packed, columns, 0, column_points))                    \
+        if (!nk_shapes_points_in_range_##count_type##_(a_packed, rows, 0, row_points) ||                               \
+            !nk_shapes_points_in_range_##count_type##_(b_packed, columns, 0, column_points))                           \
             return nk_unexpected_dimensions_k;                                                                         \
         return workspace_bytes < nk_chamfers_workspace_bytes_##input_type##_serial_(row_points, column_points)         \
                    ? nk_unexpected_dimensions_k                                                                        \
@@ -4205,7 +4202,7 @@ nk_define_shapes_sizes_(f16, f32, f16, u32)
 
 /** Whether a pack of @p points @c f16 points counts them in its 32 bits and sizes its bytes in a
  *  @c nk_size_t , the header and three aligned axes included. */
-NUMKONG_INLINE int nk_shapes_pack_fits_f16_serial_(nk_size_t points) {
+NUMKONG_INLINE int nk_shapes_pack_fits_f16_(nk_size_t points) {
     nk_size_t const header_bytes = nk_size_round_up_to_multiple_(sizeof(nk_shapes_packed_header_f32_t),
                                                                  nk_shapes_alignment_k);
     nk_size_t const axis_bytes = (NUMKONG_SIZE_MAX - header_bytes) / 3 / nk_shapes_alignment_k * nk_shapes_alignment_k;
@@ -4222,8 +4219,8 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f64_serial(void const *const *a_packe
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
-    nk_status_t const accepted = nk_chamfers_workspace_check_f64_serial_(a_packed, rows, b_packed, columns, row_points,
-                                                                         column_points, workspace, workspace_bytes);
+    nk_status_t const accepted = nk_chamfers_workspace_validate_f64_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes);
     if (accepted != nk_success_k) return accepted;
     nk_f64_t const pair_limit = *limit;
     nk_f64_t chamfers[8];
@@ -4249,8 +4246,8 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f64_serial(void const *const *a_pac
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
-    if (!nk_shapes_points_in_range_u64_serial_(a_packed, rows, 0, row_points) ||
-        !nk_shapes_points_in_range_u64_serial_(b_packed, columns, 0, column_points))
+    if (!nk_shapes_points_in_range_u64_(a_packed, rows, 0, row_points) ||
+        !nk_shapes_points_in_range_u64_(b_packed, columns, 0, column_points))
         return nk_unexpected_dimensions_k;
     nk_f64_t const pair_limit = *limit;
     nk_f64_t hausdorffs[8];
@@ -4277,8 +4274,8 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f32_serial(void const *const *a_packe
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
-    nk_status_t const accepted = nk_chamfers_workspace_check_f32_serial_(a_packed, rows, b_packed, columns, row_points,
-                                                                         column_points, workspace, workspace_bytes);
+    nk_status_t const accepted = nk_chamfers_workspace_validate_f32_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes);
     if (accepted != nk_success_k) return accepted;
     nk_f64_t const pair_limit = *limit;
     nk_f64_t chamfers[8];
@@ -4304,8 +4301,8 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_serial(void const *const *a_pac
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
-    if (!nk_shapes_points_in_range_u64_serial_(a_packed, rows, 0, row_points) ||
-        !nk_shapes_points_in_range_u64_serial_(b_packed, columns, 0, column_points))
+    if (!nk_shapes_points_in_range_u64_(a_packed, rows, 0, row_points) ||
+        !nk_shapes_points_in_range_u64_(b_packed, columns, 0, column_points))
         return nk_unexpected_dimensions_k;
     nk_f64_t const pair_limit = *limit;
     nk_f64_t hausdorffs[8];
@@ -4332,8 +4329,8 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_serial(void const *const *a_packe
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
-    nk_status_t const accepted = nk_chamfers_workspace_check_f16_serial_(a_packed, rows, b_packed, columns, row_points,
-                                                                         column_points, workspace, workspace_bytes);
+    nk_status_t const accepted = nk_chamfers_workspace_validate_f16_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes);
     if (accepted != nk_success_k) return accepted;
     nk_f32_t const pair_limit = *limit;
     nk_f32_t chamfers[8];
@@ -4359,8 +4356,8 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_serial(void const *const *a_pac
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
-    if (!nk_shapes_points_in_range_u32_serial_(a_packed, rows, 0, row_points) ||
-        !nk_shapes_points_in_range_u32_serial_(b_packed, columns, 0, column_points))
+    if (!nk_shapes_points_in_range_u32_(a_packed, rows, 0, row_points) ||
+        !nk_shapes_points_in_range_u32_(b_packed, columns, 0, column_points))
         return nk_unexpected_dimensions_k;
     nk_f32_t const pair_limit = *limit;
     nk_f32_t hausdorffs[8];
@@ -4631,7 +4628,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f64_serial(void const *const *a_packed, 
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
-    if (!nk_rmsds_points_fit_u64_serial_(a_packed, rows, b_packed, columns, row_points, column_points))
+    if (!nk_rmsds_points_fit_u64_(a_packed, rows, b_packed, columns, row_points, column_points))
         return nk_unexpected_dimensions_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
@@ -4648,7 +4645,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f32_serial(void const *const *a_packed, 
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
-    if (!nk_rmsds_points_fit_u64_serial_(a_packed, rows, b_packed, columns, row_points, column_points))
+    if (!nk_rmsds_points_fit_u64_(a_packed, rows, b_packed, columns, row_points, column_points))
         return nk_unexpected_dimensions_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
@@ -4665,7 +4662,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_serial(void const *const *a_packed, 
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
-    if (!nk_rmsds_points_fit_u32_serial_(a_packed, rows, b_packed, columns, row_points, column_points))
+    if (!nk_rmsds_points_fit_u32_(a_packed, rows, b_packed, columns, row_points, column_points))
         return nk_unexpected_dimensions_k;
     nk_f32_t row_norms[nk_rmsds_tile_frames_k], column_norms[nk_rmsds_tile_frames_k];
     for (nk_size_t row_begin = 0; row_begin < rows; row_begin += nk_rmsds_tile_frames_k) {
@@ -4803,8 +4800,8 @@ NUMKONG_INLINE nk_status_t nk_warpingprocrustes_open_f64_serial_(void const *con
     if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
     if (workspace_bytes < nk_warpingprocrustes_views_f64_serial_(points, NUMKONG_NULL, views))
         return nk_unexpected_dimensions_k;
-    if (!nk_shapes_points_in_range_u64_serial_(a_packed, rows, 0, row_points) ||
-        !nk_shapes_points_in_range_u64_serial_(b_packed, columns, 0, column_points))
+    if (!nk_shapes_points_in_range_u64_(a_packed, rows, 0, row_points) ||
+        !nk_shapes_points_in_range_u64_(b_packed, columns, 0, column_points))
         return nk_unexpected_dimensions_k;
     nk_warpingprocrustes_views_f64_serial_(points, workspace, views);
     return nk_success_k;
@@ -4822,8 +4819,8 @@ NUMKONG_INLINE nk_status_t nk_warpingprocrustes_open_f32_serial_(void const *con
     if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
     if (workspace_bytes < nk_warpingprocrustes_views_f32_serial_(points, NUMKONG_NULL, views))
         return nk_unexpected_dimensions_k;
-    if (!nk_shapes_points_in_range_u32_serial_(a_packed, rows, 0, row_points) ||
-        !nk_shapes_points_in_range_u32_serial_(b_packed, columns, 0, column_points))
+    if (!nk_shapes_points_in_range_u32_(a_packed, rows, 0, row_points) ||
+        !nk_shapes_points_in_range_u32_(b_packed, columns, 0, column_points))
         return nk_unexpected_dimensions_k;
     nk_warpingprocrustes_views_f32_serial_(points, workspace, views);
     return nk_success_k;

@@ -140,7 +140,7 @@ constant int nk_attention_plane_window_metal_k = 89, nk_attention_raw_plane_meta
              nk_attention_headroom_metal_k = 31;
 
 /** Bytes from the start of a pack of @p segments segments to its payload: the header and the
- *  directory, padded as @c nk_attention_pack_directory_size_serial_ pads it. */
+ *  directory, padded as @c nk_attention_pack_directory_size_ pads it. */
 inline ulong nk_attention_payload_offset_metal_(ulong segments) {
     return 64 + nk::round_up_to_multiple(segments * 8 + (2 * segments + 1) * 4, 64ul);
 }

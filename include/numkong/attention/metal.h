@@ -36,7 +36,7 @@
 
 #if NUMKONG_ARCH_METAL_
 #include "numkong/metal.h"            // `nk_metal_call_t`
-#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`, `nk_attention_pack_bound_serial_`
+#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`, `nk_attention_pack_bound_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -191,7 +191,7 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_size_metal_(nk_size_t key_value_hea
                                                          nk_size_t token_count, nk_size_t segment_count,
                                                          nk_size_t head_bytes, nk_size_t *bytes) {
     nk_unused_(depth);
-    *bytes = nk_attention_pack_bound_serial_(key_value_head_count, token_count, segment_count, 1, head_bytes);
+    *bytes = nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1, head_bytes);
     return nk_success_k;
 }
 
@@ -212,8 +212,8 @@ NUMKONG_INLINE nk_status_t nk_attention_packed_shape_metal_(void const *packed, 
         return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
     nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)packed;
     if (header->capability != capability) return nk_abort_metal_(&call, nk_pack_mismatch_k);
-    return nk_abort_metal_(&call, nk_attention_packed_shape_serial_(header, packed, key_value_head_count, depth,
-                                                                    segments, key_offsets, key_lengths));
+    return nk_abort_metal_(&call, nk_attention_packed_shape_(header, packed, key_value_head_count, depth, segments,
+                                                             key_offsets, key_lengths));
 }
 
 /** Encodes @p directory_kernel, recording the packing @p capability, for a window starting at task
@@ -240,7 +240,7 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_metal_(
     if (tasks_begin != 0 && !payload) return nk_success_k;
     if (payload && scale_blocks && (!keys.scales || !values.scales)) return nk_device_memory_mismatch_k;
     nk_size_t const directory_bytes = sizeof(nk_attention_packed_header_t) +
-                                      nk_attention_pack_directory_size_serial_(segment_count);
+                                      nk_attention_pack_directory_size_(segment_count);
 
     nk_metal_call_t call;
     nk_status_t const status = nk_enter_metal_(stream, &call);
@@ -344,7 +344,7 @@ NUMKONG_INLINE nk_status_t nk_attention_append_launch_metal_(
     nk_size_t const row_bytes = key_value_head_count * code_bytes,
                     scales_row_bytes = key_value_head_count * scale_blocks;
     nk_size_t const directory_bytes = sizeof(nk_attention_packed_header_t) +
-                                      nk_attention_pack_directory_size_serial_(segment_count);
+                                      nk_attention_pack_directory_size_(segment_count);
 
     nk_metal_call_t call;
     nk_status_t const status = nk_enter_metal_(stream, &call);
@@ -361,7 +361,7 @@ NUMKONG_INLINE nk_status_t nk_attention_append_launch_metal_(
     buffers[6] = buffers[3];
     for (nk_size_t index = 0; index != 7; ++index)
         if (!buffers[index]) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    if (!nk_attention_packed_by_serial_(packed, capability)) return nk_abort_metal_(&call, nk_pack_mismatch_k);
+    if (!nk_attention_packed_by_(packed, capability)) return nk_abort_metal_(&call, nk_pack_mismatch_k);
     if (!scale_blocks) offsets[4] = offsets[5] = offsets[3];
     nk_u64_t addresses[7];
     for (nk_size_t index = 0; index != 7; ++index)
@@ -467,7 +467,7 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_metal_(
     if ((log_sum_exp && !log_sum_exp_buffer) || (scales_bytes && !scales_buffer) ||
         (queries.tensor_scale && !tensor_buffer))
         return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    if (!nk_attention_packed_by_serial_(packed, capability)) return nk_abort_metal_(&call, nk_pack_mismatch_k);
+    if (!nk_attention_packed_by_(packed, capability)) return nk_abort_metal_(&call, nk_pack_mismatch_k);
     nk_size_t const packed_bytes = nk_count_metal_(buffers[1], "length") - offsets[1];
     nk_size_t const offsets_bytes = nk_count_metal_(buffers[3], "length") - offsets[3];
 
@@ -589,7 +589,7 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_metal_(
     buffers[8] = nk_resolve_metal_(&call, value_gradient, gradient_row_bytes, offsets + 8);
     for (nk_size_t index = 0; index != 9; ++index)
         if (!buffers[index]) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    if (!nk_attention_packed_by_serial_(packed, capability)) return nk_abort_metal_(&call, nk_pack_mismatch_k);
+    if (!nk_attention_packed_by_(packed, capability)) return nk_abort_metal_(&call, nk_pack_mismatch_k);
     nk_u64_t addresses[9];
     for (nk_size_t index = 0; index != 9; ++index)
         addresses[index] = nk_count_metal_(buffers[index], "gpuAddress") + offsets[index];

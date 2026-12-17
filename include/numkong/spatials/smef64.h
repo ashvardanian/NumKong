@@ -164,7 +164,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_f32_smef64( //
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const packed_status = nk_dots_check_sme_(b_packed, columns, depth, nk_cap_smef64_k);
+    nk_status_t const packed_status = nk_cross_packed_validate_sme_(b_packed, columns, depth, nk_cap_smef64_k);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
@@ -209,7 +209,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_f32_smef64( //
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const packed_status = nk_dots_check_sme_(b_packed, columns, depth, nk_cap_smef64_k);
+    nk_status_t const packed_status = nk_cross_packed_validate_sme_(b_packed, columns, depth, nk_cap_smef64_k);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
@@ -420,7 +420,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_f64_smef64( //
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const packed_status = nk_dots_check_sme_(b_packed, columns, depth, nk_cap_smef64_k);
+    nk_status_t const packed_status = nk_cross_packed_validate_sme_(b_packed, columns, depth, nk_cap_smef64_k);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
@@ -465,7 +465,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_f64_smef64( //
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const packed_status = nk_dots_check_sme_(b_packed, columns, depth, nk_cap_smef64_k);
+    nk_status_t const packed_status = nk_cross_packed_validate_sme_(b_packed, columns, depth, nk_cap_smef64_k);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();

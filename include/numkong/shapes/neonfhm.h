@@ -279,8 +279,8 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_neonfhm(void const *const *a_pack
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
-    nk_status_t const accepted = nk_chamfers_workspace_check_f16_serial_(a_packed, rows, b_packed, columns, row_points,
-                                                                         column_points, workspace, workspace_bytes);
+    nk_status_t const accepted = nk_chamfers_workspace_validate_f16_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes);
     if (accepted != nk_success_k) return accepted;
     nk_f32_t const pair_limit = *limit;
     nk_f32_t chamfers[8];
@@ -310,8 +310,8 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_neonfhm(void const *const *a_pa
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
-    if (!nk_shapes_points_in_range_u32_serial_(a_packed, rows, 0, row_points) ||
-        !nk_shapes_points_in_range_u32_serial_(b_packed, columns, 0, column_points))
+    if (!nk_shapes_points_in_range_u32_(a_packed, rows, 0, row_points) ||
+        !nk_shapes_points_in_range_u32_(b_packed, columns, 0, column_points))
         return nk_unexpected_dimensions_k;
     nk_f32_t const pair_limit = *limit;
     nk_f32_t hausdorffs[8];
@@ -393,7 +393,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_neonfhm(void const *const *a_packed,
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
-    if (!nk_rmsds_points_fit_u32_serial_(a_packed, rows, b_packed, columns, row_points, column_points))
+    if (!nk_rmsds_points_fit_u32_(a_packed, rows, b_packed, columns, row_points, column_points))
         return nk_unexpected_dimensions_k;
     nk_f32_t row_norms[nk_rmsds_tile_frames_k], column_norms[nk_rmsds_tile_frames_k];
     for (nk_size_t row_begin = 0; row_begin < rows; row_begin += nk_rmsds_tile_frames_k) {

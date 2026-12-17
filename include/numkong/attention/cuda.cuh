@@ -456,7 +456,7 @@ NUMKONG_DEVICE int nk_attention_backward_next_cuda_(nk_attention_backward_argume
     unsigned const lane = threadIdx.x & 31;
     nk_size_t const heads = arguments->key_value_head_count, group = arguments->head_count / heads;
     nk_size_t const segments = ((nk_attention_packed_header_t const *)arguments->packed)->segments;
-    nk_u32_t const *lengths = nk_attention_packed_key_lengths_serial_(arguments->packed, segments);
+    nk_u32_t const *lengths = nk_attention_packed_key_lengths_(arguments->packed, segments);
     nk_size_t const tasks_end = nk_attention_backward_task_end_simt_(arguments);
     nk_size_t const segment_end = nk_size_divide_round_up_(tasks_end, heads);
     while (*segment_first < segment_end) {
@@ -792,16 +792,16 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_cuda_(void const *kernel, nk
 
 /** Generates a shape accessor that copies a device pack's header back, checks its capability and
  *  reports its flags, and locates the slots and key counts in device memory. */
-#define nk_define_attention_packed_shape_cuda_(input_type_name, isa_suffix)                                        \
-    NUMKONG_API nk_status_t nk_attention_packed_shape_##input_type_name##_##isa_suffix(                            \
-        void const *key_value_packed, nk_size_t *key_value_head_count, nk_size_t *depth, nk_size_t *segments,      \
-        nk_u32_t const **key_offsets, nk_u32_t const **key_lengths, nk_stream_t stream) {                          \
-        nk_attention_packed_header_t header;                                                                       \
-        nk_status_t const status = nk_read_cuda_(&header, key_value_packed, sizeof(header), stream);               \
-        if (status != nk_success_k) return status;                                                                 \
-        if (header.capability != nk_cap_##isa_suffix##_k) return nk_pack_mismatch_k;                               \
-        return nk_attention_packed_shape_serial_(&header, key_value_packed, key_value_head_count, depth, segments, \
-                                                 key_offsets, key_lengths);                                        \
+#define nk_define_attention_packed_shape_cuda_(input_type_name, isa_suffix)                                   \
+    NUMKONG_API nk_status_t nk_attention_packed_shape_##input_type_name##_##isa_suffix(                       \
+        void const *key_value_packed, nk_size_t *key_value_head_count, nk_size_t *depth, nk_size_t *segments, \
+        nk_u32_t const **key_offsets, nk_u32_t const **key_lengths, nk_stream_t stream) {                     \
+        nk_attention_packed_header_t header;                                                                  \
+        nk_status_t const status = nk_read_cuda_(&header, key_value_packed, sizeof(header), stream);          \
+        if (status != nk_success_k) return status;                                                            \
+        if (header.capability != nk_cap_##isa_suffix##_k) return nk_pack_mismatch_k;                          \
+        return nk_attention_packed_shape_(&header, key_value_packed, key_value_head_count, depth, segments,   \
+                                          key_offsets, key_lengths);                                          \
     }
 
 /**
@@ -906,7 +906,7 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_cuda_(void const *kernel, nk
             output_stride, log_sum_exp, stream);                                                                      \
         if (reached != nk_success_k) return reached;                                                                  \
         if (nk_address_hosted_cuda_(key_value_packed) &&                                                              \
-            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                               \
+            !nk_attention_packed_by_(key_value_packed, nk_cap_##isa_suffix##_k))                                      \
             return nk_pack_mismatch_k;                                                                                \
         return nk_attention_launch_cuda_(                                                                             \
             (void const *)nk_attention_packed_##input_type_name##_##isa_suffix##_kernel_, &query, key_value_packed,   \
@@ -944,7 +944,7 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_cuda_(void const *kernel, nk
             &arguments, sizeof(nk_##input_value_type##_t), workspace, workspace_bytes, stream);                        \
         if (reached != nk_success_k) return reached;                                                                   \
         if (nk_address_hosted_cuda_(key_value_packed) &&                                                               \
-            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                                \
+            !nk_attention_packed_by_(key_value_packed, nk_cap_##isa_suffix##_k))                                       \
             return nk_pack_mismatch_k;                                                                                 \
         return launch((void const *)nk_attention_backward_keys_##input_type_name##_##isa_suffix##_kernel_,             \
                       (void const *)nk_attention_backward_queries_##input_type_name##_##isa_suffix##_kernel_,          \
@@ -1131,8 +1131,7 @@ NUMKONG_INLINE nk_status_t nk_attention_append_launch_cuda_(
                         nk_memory_accessible_cuda_(packed, 1);
     nk_device_leave_cuda_(caller);
     if (!reached) return nk_device_memory_mismatch_k;
-    if (nk_address_hosted_cuda_(packed) && !nk_attention_packed_by_serial_(packed, capability))
-        return nk_pack_mismatch_k;
+    if (nk_address_hosted_cuda_(packed) && !nk_attention_packed_by_(packed, capability)) return nk_pack_mismatch_k;
     nk_size_t const total_tasks = segment_count * key_value_head_count;
     if ((tasks_begin < total_tasks && tasks_begin % key_value_head_count != 0) ||
         (tasks_end < total_tasks && tasks_end % key_value_head_count != 0))

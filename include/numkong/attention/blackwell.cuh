@@ -560,9 +560,9 @@ NUMKONG_DEVICE void nk_attention_item_blackwell_(nk_attention_arguments_t const 
                                                  nk_attention_schedule_blackwell_t const *schedule,
                                                  nk_attention_work_t const *work, nk_attention_item_blackwell_t *item) {
     nk_size_t const segments = ((nk_attention_packed_header_t const *)arguments->packed)->segments;
-    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(arguments->packed);
-    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(arguments->packed, segments);
-    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(arguments->packed, segments);
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(arguments->packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(arguments->packed, segments);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(arguments->packed, segments);
     nk_size_t const length = key_lengths[work->segment];
     item->work = *work;
     item->length = length;
@@ -3060,9 +3060,9 @@ NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_cross_operand_t
     else {
         nk_size_t const row_bytes = nk_size_round_up_to_multiple_(
             depth * nk_attention_pack_element_bytes_i8_blackwell_(depth), nk_attention_step_bytes_k);
-        nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(packed);
-        nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(packed, segment_count);
-        nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(packed, segment_count);
+        nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(packed);
+        nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(packed, segment_count);
+        nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(packed, segment_count);
         nk_byte_t *payload = packed + nk_attention_payload_offset_simt_(segment_count, row_bytes);
         nk_size_t const row_halves = row_bytes / 2;
         nk_size_t cursor_segment = 0, cursor_row = 0;
@@ -3567,7 +3567,7 @@ NUMKONG_DEVICE void nk_attention_mask_weights_blackwell_(nk_f32_t probabilities[
             log_sum_exp, stream);                                                                                      \
         if (reached != nk_success_k) return reached;                                                                   \
         if (nk_address_hosted_cuda_(key_value_packed) &&                                                               \
-            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                                \
+            !nk_attention_packed_by_(key_value_packed, nk_cap_##isa_suffix##_k))                                       \
             return nk_pack_mismatch_k;                                                                                 \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                          \
         return nk_attention_launch_##input_type_name##_blackwell_(                                                     \

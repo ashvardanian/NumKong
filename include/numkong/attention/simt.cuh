@@ -25,7 +25,7 @@
 
 #include "numkong/simt.cuh"           // `nk_diagonal_band_tile_coverage_simt_`
 #include "numkong/cast/simt.cuh"      // `nk_e2m1_nibble_to_f32_simt_`, `nk_f32_split_simt_`
-#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`, `nk_attention_pack_directory_size_serial_`
+#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`, `nk_attention_pack_directory_size_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -358,9 +358,9 @@ NUMKONG_DEVICE unsigned char const *nk_attention_keys_plane_simt_(nk_attention_a
                                                                   nk_attention_work_t const *work, nk_size_t row_bytes,
                                                                   nk_size_t *length, nk_size_t *plane_bytes) {
     nk_size_t const segments = ((nk_attention_packed_header_t const *)arguments->packed)->segments;
-    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(arguments->packed);
-    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(arguments->packed, segments);
-    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(arguments->packed, segments);
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(arguments->packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(arguments->packed, segments);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(arguments->packed, segments);
     *length = key_lengths[work->segment];
     *plane_bytes = nk_size_round_up_to_multiple_(nk_attention_pack_slot_serial_(key_offsets, work->segment),
                                                  nk_attention_panel_k) *
@@ -723,9 +723,9 @@ NUMKONG_DEVICE void nk_attention_append_planes_simt_(nk_byte_t const *keys, nk_b
                                                      nk_u32_t const *append_counts, nk_size_t segment_count,
                                                      nk_size_t key_stride, nk_size_t value_stride, nk_byte_t *packed,
                                                      nk_size_t tasks_begin, nk_size_t tasks_end) {
-    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(packed);
-    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(packed, segment_count);
-    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(packed, segment_count);
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(packed, segment_count);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(packed, segment_count);
     nk_byte_t *payload = packed + nk_attention_payload_offset_simt_(segment_count, row_bytes);
     nk_size_t cursor_segment = 0, cursor_row = 0;
 #pragma unroll 1 // Grid-stride over the window's tasks, as many as the caller asks.
@@ -966,9 +966,9 @@ NUMKONG_DEVICE void nk_attention_append_payload_nvfp4_simt_(nk_cross_operand_t k
                                                             nk_byte_t *packed, nk_size_t tasks_begin,
                                                             nk_size_t tasks_end) {
     nk_size_t const row_bytes = nk_attention_row_bytes_simt_(nk_nvfp4_k, depth), blocks = depth / 16;
-    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(packed);
-    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(packed, segment_count);
-    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(packed, segment_count);
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(packed, segment_count);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(packed, segment_count);
     nk_byte_t *payload = packed + nk_attention_payload_offset_simt_(segment_count, row_bytes);
     nk_attention_packed_header_t *header = (nk_attention_packed_header_t *)packed;
     nk_u32_t const mismatched = (keys.tensor_scale ? *keys.tensor_scale : 1.0f) != header->key_tensor_scale ||
@@ -1136,9 +1136,9 @@ typedef struct {
 NUMKONG_DEVICE nk_attention_backward_task_t nk_attention_backward_task_simt_(
     nk_attention_backward_arguments_t const *arguments, nk_size_t task, nk_size_t row_bytes) {
     nk_size_t const segments = ((nk_attention_packed_header_t const *)arguments->packed)->segments;
-    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(arguments->packed);
-    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(arguments->packed, segments);
-    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(arguments->packed, segments);
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(arguments->packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(arguments->packed, segments);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(arguments->packed, segments);
     nk_attention_backward_task_t result;
     result.segment = task / arguments->key_value_head_count;
     result.key_value_head = task % arguments->key_value_head_count;
@@ -1293,7 +1293,7 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
             stream);                                                                                                   \
         if (reached != nk_success_k) return reached;                                                                   \
         if (nk_address_hosted_##vendor##_(key_value_packed) &&                                                         \
-            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                                \
+            !nk_attention_packed_by_(key_value_packed, nk_cap_##isa_suffix##_k))                                       \
             return nk_pack_mismatch_k;                                                                                 \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                          \
         return nk_attention_launch_##input_type##_##isa_suffix##_(                                                     \
@@ -1362,7 +1362,7 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
             output_stride, log_sum_exp, stream);                                                                      \
         if (reached != nk_success_k) return reached;                                                                  \
         if (nk_address_hosted_##vendor##_(key_value_packed) &&                                                        \
-            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                               \
+            !nk_attention_packed_by_(key_value_packed, nk_cap_##isa_suffix##_k))                                      \
             return nk_pack_mismatch_k;                                                                                \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                         \
         return launch(masked ? (void const *)nk_attention_packed_##input_type##_narrow_masked_##isa_suffix##_kernel_  \

@@ -270,7 +270,7 @@ NUMKONG_API nk_status_t nk_dots_packed_bf16_neonbfdot(nk_bf16_t const *a, void c
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_neonbfdot_k);
+    nk_status_t const packed_status = nk_cross_packed_validate_(header, columns, depth, nk_cap_neonbfdot_k);
     if (packed_status != nk_success_k) return packed_status;
     nk_size_t const depth_padded = header->depth_padded_values;
     nk_bf16_t const *packed = (nk_bf16_t const *)((nk_byte_t const *)b_packed +

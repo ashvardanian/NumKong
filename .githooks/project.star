@@ -691,26 +691,54 @@ example(rejects = "kernels_store_no_function_pointers", path = "include/numkong/
 def _helpers_end_in_capability(c):
     capability = _capability(c)
     ending = "_" + capability + "_((kernel|streaming)_)?$"
+    shared = "nk_(" + "|".join([
+        "(cross|maxsim|attention)_packed_(shape|validate)",
+        "(maxsim|attention)_packed_by",
+        "attention_(pack_validate|append_validate|pack_bound|pack_directory|pack_directory_size)",
+        "attention_packed_(payload_offsets|key_offsets|key_lengths)",
+        "chamfers_workspace_validate_(f16|f32|f64|##input_type##)",
+        "(shapes_points_in_range|rmsds_points_fit)_(u32|u64|##count_type##)",
+        "shapes_pack_fits_f16",
+        "superposition_shape_valid",
+    ]) + ")_"
     named = []
+    redundant = []
     for hit in c.hits("definition"):
-        match = re.search(r"nk_[a-z0-9_]+_\s*\(", hit.text)
+        match = re.search(r"nk_[a-z0-9_#]+_\s*\(", hit.text)
         name = re.sub(r"\s*\($", "", match.group(0), 1) if match != None else ""
-        if name != "" and not re.search(ending, name):
+        if _file_name(c) == "serial.h" and re.fullmatch(shared + "(serial_)?", name):
+            if name.endswith("_serial_"):
+                redundant.append("line %d: %s" % (hit.line, name))
+        elif name != "" and not re.search(ending, name):
             named.append([hit.line, name])
+    verdicts = []
+    if redundant:
+        verdicts.append(c.deny(redundant, "%s gives a shared validator or layout helper a redundant _serial_ suffix:" % c.path()))
     if not named:
-        return []
+        return verdicts
     seen = {}
     for line in c.lines(rev = "head"):
-        for match in re.finditer(r"\bnk_[a-z0-9_]+_\(", line):
+        for match in re.finditer(r"\bnk_[a-z0-9_#]+_\(", line):
             seen[match.group(0)[:-1]] = True
     misnamed = ["line %d: %s" % (number, name) for number, name in named if not name in seen]
-    if not misnamed:
-        return []
-    return [c.deny(misnamed, "%s defines a helper whose name does not end in its capability, %s;\n" % (c.path(), capability) +
-                             "            name it nk_<operation>_<dtype>_%s_, a role like kernel_ or streaming_ after it at most:" % capability)]
+    if misnamed:
+        verdicts.append(c.deny(misnamed, "%s defines a helper whose name does not end in its capability, %s;\n" % (c.path(), capability) +
+                                        "            name it nk_<operation>_<dtype>_%s_, a role like kernel_ or streaming_ after it at most:" % capability))
+    return verdicts
 
 check("helpers_end_in_capability", _helpers_end_in_capability, paths = KERNEL_HEADERS,
       patterns = {"definition": r"^\s*(static\s+)?(NUMKONG_INLINE|NUMKONG_OUTLINED|NUMKONG_DEVICE|NUMKONG_CONSTEXPR|__global__)"})
+
+example(accepts = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE int nk_maxsim_packed_by_(void) { return 1; }
+NUMKONG_INLINE int nk_alignments_validate_serial_(void) { return 1; }
+"""))
+example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE int nk_attention_pack_validate_serial_(void) { return 1; }
+"""))
+example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_shapes_sizes_(input_type, math_type, state_type, count_type) \
+    NUMKONG_INLINE int nk_chamfers_workspace_validate_##input_type##_serial_(void) { return 1; }
+"""))
+example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/sme.h", text = _kernel_header("include/numkong/probe/sme.h", r"""NUMKONG_INLINE int nk_cross_packed_validate_(void) { return 1; }
+"""))
 
 NARROW_DTYPE_WORD = "(bf16|f16|e5m2|e4m3|e3m2|e2m3|e2m1|i8|i4|u8|u4|u1)(c|x[0-9]+|m[1248])?"
 KERNEL_DTYPE_WORD = "(f64|f32|f16|bf16|e5m2|e4m3|e3m2|e2m3|e2m1|i64|i32|i16|i8|i4|u64|u32|u16|u8|u4|u1)(c|x[0-9]+|m[1248])?"
