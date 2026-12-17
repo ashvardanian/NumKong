@@ -295,6 +295,7 @@ def test_dots_packed_matches_the_precise_matmul(
     assert a_tensor.shape == (rows, depth)
     assert b_tensor.shape == (columns, depth)
     b_packed = nk.dots_pack(b_tensor, dtype=dtype, capabilities=capabilities)
+    assert b_packed.shape == (columns, depth)
     result_ns, result = timed_call(nk.dots_packed, a_tensor, b_packed, capabilities=capabilities)
     result = np.asarray(result)
 
@@ -308,7 +309,7 @@ def test_dots_packed_matches_the_precise_matmul(
     # out= must match the allocated result
     out_dtype = str(result.dtype)  # kernel output dtype depends on input
     out = nk.zeros((rows, columns), dtype=out_dtype)
-    workspace = nk.dots_packed_workspace(a_tensor, b_packed, capabilities=capabilities)
+    workspace = nk.dots_packed_workspace(a_tensor, b_packed, columns=out.shape[1], capabilities=capabilities)
     assert isinstance(workspace, nk.Workspace)
     assert (workspace.fastest_bytes, workspace.smallest_bytes, workspace.bytes_per_slot) == (0, 0, 0)
     nk.dots_packed(a_tensor, b_packed, out=out, workspace=bytearray(1), capabilities=capabilities)
@@ -345,7 +346,7 @@ def test_dots_packed_gradients_match_the_float64_reference(
     b_raw, b_base = make_random((columns, depth), dtype, np_rng)
     c_gradient = np_rng.standard_normal((rows, columns)).astype(np.float32)
     b_transposed = nk.dots_pack(make_nk(b_raw, dtype), transposed=True, capabilities=capabilities)
-    assert (b_transposed.columns, b_transposed.depth) == (depth, columns)
+    assert b_transposed.shape == (depth, columns)
 
     fused = np.full((max(rows, columns), 2 * depth + 3), np.nan, dtype=np.float32)
     a_gradient, b_gradient = nk.dots_packed_gradients(
@@ -450,7 +451,8 @@ def test_dots_pack_infers_the_input_dtype(dtype, np_rng: np.random.Generator):
     a, _ = make_random((rows, depth), dtype, np_rng)
     b, _ = make_random((columns, depth), dtype, np_rng)
 
-    packed = nk.dots_pack(b)  # no dtype= argument
+    packed = nk.dots_pack(b)
+    assert nk.dots_pack(b, dtype=None).dtype == packed.dtype
     result = np.asarray(nk.dots_packed(a, packed))
 
     expected = a.astype(np.float64) @ b.astype(np.float64).T
@@ -459,7 +461,7 @@ def test_dots_pack_infers_the_input_dtype(dtype, np_rng: np.random.Generator):
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 def test_matmul_operator_multiplies_by_a_packed_matrix(np_rng: np.random.Generator):
-    """Test the @ operator with a PackedMatrix (Tensor @ PackedMatrix), which takes no mask, so packs with the default."""
+    """Tensor @ DotsPackedMatrix uses the default capabilities."""
     rows, columns, depth = 8, 16, 64
     a_matrix, _ = make_random((rows, depth), "float32", np_rng)
     b_matrix, _ = make_random((columns, depth), "float32", np_rng)
@@ -469,7 +471,10 @@ def test_matmul_operator_multiplies_by_a_packed_matrix(np_rng: np.random.Generat
     np.copyto(a_tensor_view, a_matrix)
 
     b_packed = nk.dots_pack(b_matrix, dtype="float32")
+    assert isinstance(b_packed, nk.DotsPackedMatrix)
     result = np.asarray(a_tensor @ b_packed)
+    with pytest.raises(ValueError, match="unexpected dimensions"):
+        nk.dots_packed(a_tensor, b_packed, out=nk.zeros((rows, columns - 1), dtype=result.dtype.name))
     expected = a_matrix @ b_matrix.T
 
     assert_allclose(result, expected, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
@@ -575,7 +580,8 @@ def test_packed_kernels_refuse_another_familys_pack(np_rng: np.random.Generator)
     dots_packed = nk.dots_pack(b_float, dtype="float32")
 
     bits = np_rng.integers(2, size=(5, 64)).astype(np.uint8)
-    hamming_packed = nk.hammings_pack(np.packbits(bits, axis=1, bitorder="little"), dtype="uint1")
+    hamming_packed = nk.hammings_pack(np.packbits(bits, axis=1, bitorder="little"), dtype=None)
+    assert hamming_packed.shape == bits.shape
 
     with pytest.raises(TypeError):
         nk.jaccards_packed(

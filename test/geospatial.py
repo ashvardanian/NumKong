@@ -205,7 +205,7 @@ def test_geospatial_handles_empty_and_single_points(capabilities):
     for pack, packed in ((nk.haversines_pack, nk.haversines_packed), (nk.vincentys_pack, nk.vincentys_packed)):
         nothing, single = pack(empty, empty), pack(latitudes, longitudes)
         assert len(nothing) == 0
-        assert nothing.shape == (0, 2)
+        assert nothing.shape == (0,)
         assert np.asarray(packed(nothing, single, capabilities=capabilities)).shape == (0, 1)
         assert np.asarray(packed(single, nothing, capabilities=capabilities)).shape == (1, 0)
         assert_allclose(np.asarray(packed(single, single, capabilities=capabilities)), [[0.0]], atol=1e-9, rtol=0)
@@ -233,16 +233,21 @@ def test_sqeuclideans3d_threads_match_serial(capabilities, dtype: str, threads: 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("kind", ["haversines", "vincentys"])
 def test_geospatial_packs_report_their_shape(kind: str, np_rng: np.random.Generator):
-    """A pack reports its point count, shape and size, which its header and planar arrays fix."""
+    """A pack and its unified copy report their point count, shape and size, which the header and planar arrays fix."""
     pack, packed_type = getattr(nk, f"{kind}_pack"), getattr(nk, f"{kind.capitalize()}PackedMatrix")
     latitudes, longitudes = random_points(np_rng, 5, 90.0, 180.0)
     packed, single = pack(latitudes, longitudes), pack(latitudes[:1], longitudes[:1])
     assert type(packed) is packed_type
-    assert len(packed) == packed.points == 5
-    assert packed.shape == (5, 2)
+    assert len(packed) == packed.shape.points == 5
+    assert packed.shape == (5,)
     assert packed.nbytes == packed_type.pack_size(5)
+    assert packed.__sizeof__() >= packed_type.__basicsize__ + packed.nbytes
     assert single.nbytes == packed_type.pack_size(1)
     assert repr(packed) == f"<numkong.{packed_type.__name__} points=5 nbytes={packed.nbytes}>"
+    copied = packed.copy(nk.capabilities_enabled_cpu())
+    assert type(copied) is packed_type
+    assert copied.shape == (5,)
+    assert copied.nbytes == packed.nbytes
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -261,6 +266,7 @@ def test_geospatial_packs_copied_to_a_gpu_match_the_cpu(kind: str, np_rng: np.ra
         assert packed(device, device, out=out, capabilities=GPU) is out
         nk.synchronize(GPU)
         assert_allclose(np.asarray(out), expected, atol=1e-6, rtol=1e-9)
+        assert device.shape == (9,)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

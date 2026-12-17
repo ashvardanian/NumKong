@@ -22,54 +22,43 @@
 
 #include "numkong/geospatial.h"
 
-static void GeospatialPackedMatrix_dealloc(PyObject *self) {
-    GeospatialPackedMatrix *packed = (GeospatialPackedMatrix *)self;
-    // The stream it was made on may be freed by now, so it returns on the default one
-    if (packed->placement)
-        nk_unused_(nk_memory_free_unified_best((void *)packed->pack, packed->bytes, packed->placement, NULL));
-    Py_DECREF(Py_TYPE(self));
-    PyObject_Free(self);
+static int geospatial_points(PackedBuffer const *packed, nk_size_t *points) {
+    nk_capability_t capabilities;
+    if (!PackedBuffer_capabilities(packed, &capabilities)) return 0;
+    void const *pack = PackedBuffer_data(packed);
+    return check_status(Py_TYPE((PyObject *)packed) == VincentysPackedMatrixType
+                            ? nk_vincentys_packed_shape_f64_best(pack, points, capabilities, NULL)
+                            : nk_haversines_packed_shape_f64_best(pack, points, capabilities, NULL));
 }
 
 static PyObject *GeospatialPackedMatrix_repr(PyObject *self) {
-    GeospatialPackedMatrix *packed = (GeospatialPackedMatrix *)self;
+    PackedBuffer *packed = (PackedBuffer *)self;
+    nk_size_t points;
+    if (!geospatial_points(packed, &points)) return NULL;
     PyObject *name = PyType_GetName(Py_TYPE(self));
     if (!name) return NULL;
-    PyObject *repr = PyUnicode_FromFormat("<numkong.%U points=%zu nbytes=%zu>", name, (size_t)packed->points,
+    PyObject *repr = PyUnicode_FromFormat("<numkong.%U points=%zu nbytes=%zu>", name, (size_t)points,
                                           (size_t)packed->bytes);
     Py_DECREF(name);
     return repr;
 }
 
 static Py_ssize_t GeospatialPackedMatrix_length(PyObject *self) {
-    return (Py_ssize_t)((GeospatialPackedMatrix *)self)->points;
-}
-
-static PyObject *GeospatialPackedMatrix_get_points(PyObject *self, void *closure) {
-    nk_unused_(closure);
-    return PyLong_FromSize_t(((GeospatialPackedMatrix *)self)->points);
+    nk_size_t points;
+    return geospatial_points((PackedBuffer *)self, &points) ? (Py_ssize_t)points : -1;
 }
 
 static PyObject *GeospatialPackedMatrix_get_shape(PyObject *self, void *closure) {
     nk_unused_(closure);
-    PyObject *points_integer = PyLong_FromSize_t(((GeospatialPackedMatrix *)self)->points);
-    PyObject *axes_integer = PyLong_FromSize_t(2);
-    PyObject *shape = points_integer && axes_integer ? PyTuple_Pack(2, points_integer, axes_integer) : NULL;
-    Py_XDECREF(points_integer);
-    Py_XDECREF(axes_integer);
-    return shape;
-}
-
-static PyObject *GeospatialPackedMatrix_get_nbytes(PyObject *self, void *closure) {
-    nk_unused_(closure);
-    return PyLong_FromSize_t(((GeospatialPackedMatrix *)self)->bytes);
+    nk_size_t points;
+    if (!geospatial_points((PackedBuffer *)self, &points)) return NULL;
+    return named_sizes(GeospatialPackedShapeType, &points);
 }
 
 static PyGetSetDef GeospatialPackedMatrix_getset[] = {
-    {"points", GeospatialPackedMatrix_get_points, NULL, "Number of packed points", NULL},
-    {"shape", GeospatialPackedMatrix_get_shape, NULL,
-     "Dimensions (points, 2) of the packed latitude and longitude pairs", NULL},
-    {"nbytes", GeospatialPackedMatrix_get_nbytes, NULL, "Size of the pack in bytes", NULL},
+    {"shape", GeospatialPackedMatrix_get_shape, NULL, "GeospatialPackedShape (points,) read on the pack's own device",
+     NULL},
+    {"nbytes", PackedBuffer_get_nbytes, NULL, "Size of the pack in bytes", NULL},
     {NULL, NULL, NULL, NULL, NULL},
 };
 
@@ -113,7 +102,7 @@ static char const doc_GeospatialPackedMatrix_copy[] =                           
 
 static PyObject *GeospatialPackedMatrix_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
                                              PyObject *kwnames) {
-    GeospatialPackedMatrix *source = (GeospatialPackedMatrix *)self;
+    PackedBuffer *source = (PackedBuffer *)self;
     PyObject *capabilities_object = nargs == 1 ? args[0] : NULL;
     nk_capability_t capabilities = 0;
     nk_stream_t stream = NULL;
@@ -138,21 +127,16 @@ static PyObject *GeospatialPackedMatrix_copy(PyObject *self, PyObject *const *ar
     }
     if (!parse_capabilities_keyword(capabilities_object, &capabilities)) return NULL;
 
-    GeospatialPackedMatrix *copy = PyObject_NewVar(GeospatialPackedMatrix, Py_TYPE(self), 0);
+    Py_ssize_t const bytes = (Py_ssize_t)source->bytes;
+    Tensor *storage = Tensor_new_unified(nk_u8_k, 1, &bytes, capabilities, stream);
+    if (!storage) return NULL;
+    PackedBuffer *copy = PackedBuffer_new(Py_TYPE(self), source->dtype, source->bytes, storage);
+    Py_DECREF(storage);
     if (!copy) return NULL;
-    copy->points = source->points;
-    copy->bytes = source->bytes;
-    copy->placement = 0;
-    void *unified = NULL;
     PyThreadState *save = PyEval_SaveThread();
-    nk_status_t const status = nk_memory_allocate_unified_best(source->bytes, &unified, capabilities, stream);
-    if (status == nk_success_k && unified) memcpy(unified, source->pack, source->bytes);
+    memcpy(PackedBuffer_data(copy), PackedBuffer_data(source), source->bytes);
     PyEval_RestoreThread(save);
-    copy->pack = unified;
-    if (status == nk_success_k && unified) copy->placement = capabilities;
-    if (check_status(status)) return (PyObject *)copy;
-    Py_DECREF(copy);
-    return NULL;
+    return (PyObject *)copy;
 }
 
 static PyMethodDef GeospatialPackedMatrix_methods[] = {
@@ -166,7 +150,7 @@ PyTypeObject *HaversinesPackedMatrixType;
 
 static PyType_Slot HaversinesPackedMatrix_slots[] = {
     {Py_tp_doc, (void *)"Points packed as unit vectors on the mean sphere, for haversines_packed()"},
-    {Py_tp_dealloc, (void *)GeospatialPackedMatrix_dealloc},
+    {Py_tp_dealloc, (void *)PackedBuffer_dealloc},
     {Py_tp_getset, GeospatialPackedMatrix_getset},
     {Py_tp_methods, GeospatialPackedMatrix_methods},
     {Py_tp_repr, (void *)GeospatialPackedMatrix_repr},
@@ -176,7 +160,7 @@ static PyType_Slot HaversinesPackedMatrix_slots[] = {
 
 PyType_Spec HaversinesPackedMatrix_spec = {
     .name = "numkong.HaversinesPackedMatrix",
-    .basicsize = sizeof(GeospatialPackedMatrix),
+    .basicsize = sizeof(PackedBuffer),
     .itemsize = sizeof(char),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     .slots = HaversinesPackedMatrix_slots,
@@ -187,7 +171,7 @@ PyTypeObject *VincentysPackedMatrixType;
 static PyType_Slot VincentysPackedMatrix_slots[] = {
     {Py_tp_doc,
      (void *)"Points packed as longitudes and reduced latitudes on the WGS-84 ellipsoid, for vincentys_packed()"},
-    {Py_tp_dealloc, (void *)GeospatialPackedMatrix_dealloc},
+    {Py_tp_dealloc, (void *)PackedBuffer_dealloc},
     {Py_tp_getset, GeospatialPackedMatrix_getset},
     {Py_tp_methods, GeospatialPackedMatrix_methods},
     {Py_tp_repr, (void *)GeospatialPackedMatrix_repr},
@@ -197,7 +181,7 @@ static PyType_Slot VincentysPackedMatrix_slots[] = {
 
 PyType_Spec VincentysPackedMatrix_spec = {
     .name = "numkong.VincentysPackedMatrix",
-    .basicsize = sizeof(GeospatialPackedMatrix),
+    .basicsize = sizeof(PackedBuffer),
     .itemsize = sizeof(char),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     .slots = VincentysPackedMatrix_slots,
@@ -265,7 +249,7 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
         return NULL;
     }
 
-    GeospatialPackedMatrix *packed = NULL;
+    PackedBuffer *packed = NULL;
     char *latitudes_data = NULL, *longitudes_data = NULL;
     int latitudes_free = 0, longitudes_free = 0;
     nk_size_t const count = (nk_size_t)latitudes.shape[0];
@@ -288,23 +272,14 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
                                                longitudes.strides, count, &longitudes_free);
     if (!longitudes_data) goto cleanup;
 
-    packed = PyObject_NewVar(GeospatialPackedMatrix, type,
-                             on_gpu ? 0 : (Py_ssize_t)(bytes + nk_default_alignment_k - 1));
+    Py_ssize_t const storage_bytes = (Py_ssize_t)bytes;
+    Tensor *storage = on_gpu ? Tensor_new_unified(nk_u8_k, 1, &storage_bytes, capabilities, stream) : NULL;
+    if (on_gpu && !storage) goto cleanup;
+    packed = PackedBuffer_new(type, nk_f64_k, bytes, storage);
+    Py_XDECREF(storage);
     if (!packed) goto cleanup;
-    packed->points = count;
-    packed->bytes = bytes;
-    packed->placement = 0;
-    char *pack = packed->storage;
-    pack += (nk_default_alignment_k - (uintptr_t)pack % nk_default_alignment_k) % nk_default_alignment_k;
-    void *unified = NULL;
-    if (on_gpu && !check_status(nk_memory_allocate_unified_best(bytes, &unified, capabilities, stream))) {
-        Py_CLEAR(packed);
-        goto cleanup;
-    }
-    if (on_gpu) pack = unified, packed->placement = capabilities;
-    packed->pack = pack;
     PyThreadState *save = PyEval_SaveThread();
-    nk_status_t const status = pack_fn(latitudes_data, longitudes_data, count, pack, stream);
+    nk_status_t const status = pack_fn(latitudes_data, longitudes_data, count, PackedBuffer_data(packed), stream);
     PyEval_RestoreThread(save);
     if (!check_status(status)) Py_CLEAR(packed);
 
@@ -372,8 +347,8 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
         Py_XDECREF(type_name);
         return NULL;
     }
-    GeospatialPackedMatrix *a = (GeospatialPackedMatrix *)args[0];
-    GeospatialPackedMatrix *b = (GeospatialPackedMatrix *)args[1];
+    PackedBuffer *a = (PackedBuffer *)args[0];
+    PackedBuffer *b = (PackedBuffer *)args[1];
 
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
@@ -402,35 +377,35 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
         return NULL;
     }
 
-    Py_ssize_t const shape[2] = {(Py_ssize_t)a->points, (Py_ssize_t)b->points};
-    Py_buffer out;
+    nk_status_t status = nk_success_k;
+    nk_size_t rows = 0, columns = 0;
+    if (!out_object && (!geospatial_points(a, &rows) || !geospatial_points(b, &columns))) return NULL;
+    Py_buffer out = {.obj = NULL};
     nk_buffer_backing_t out_backing;
-    out.obj = NULL;
     PyObject *distances = NULL;
     char *results = NULL;
-    nk_size_t results_stride = b->points * sizeof(nk_f64_t);
+    nk_size_t results_stride = columns * sizeof(nk_f64_t);
     if (out_object) {
         if (!nk_get_writable_buffer(out_object, &out, &out_backing, on_gpu)) return NULL;
-        if (resolve_nk_dtype_in_py_buffer(&out) != nk_f64_k || out.ndim != 2 || out.shape[0] != shape[0] ||
-            out.shape[1] != shape[1] || (shape[1] > 1 && out.strides[1] != sizeof(nk_f64_t)) || out.strides[0] < 0) {
-            PyErr_Format(PyExc_ValueError,
-                         "out must be a writable float64 buffer of shape [%zd,%zd] with contiguous rows", shape[0],
-                         shape[1]);
+        if (resolve_nk_dtype_in_py_buffer(&out) != nk_f64_k || out.ndim != 2 ||
+            (out.shape[1] > 1 && out.strides[1] != sizeof(nk_f64_t)) || out.strides[0] < 0) {
+            PyErr_SetString(PyExc_ValueError, "out must be a writable 2D float64 buffer with contiguous rows");
             PyBuffer_Release(&out);
             return NULL;
         }
+        rows = (nk_size_t)out.shape[0], columns = (nk_size_t)out.shape[1];
         distances = Py_NewRef(out_object), results = (char *)out.buf, results_stride = (nk_size_t)out.strides[0];
     }
     else {
+        Py_ssize_t const shape[2] = {(Py_ssize_t)rows, (Py_ssize_t)columns};
         distances = (PyObject *)Tensor_new(nk_f64_k, 2, shape);
         if (!distances) return NULL;
         results = ((Tensor *)distances)->data;
     }
-    nk_status_t status = nk_success_k;
     // An empty Tensor holds no data pointer for the kernel to write through
-    if (a->points && b->points) {
+    if (rows && columns) {
         PyThreadState *save = PyEval_SaveThread();
-        status = kernel(a->pack, b->pack, results, results_stride, stream);
+        status = kernel(PackedBuffer_data(a), rows, PackedBuffer_data(b), columns, results, results_stride, stream);
         PyEval_RestoreThread(save);
     }
     if (out.obj) PyBuffer_Release(&out);

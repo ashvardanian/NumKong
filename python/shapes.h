@@ -16,9 +16,11 @@
 extern "C" {
 #endif
 
-/** Point clouds packed one by one onto their principal axes, or a view over some of them. */
+/** Point clouds packed one by one onto their principal axes, or a view over some of them.
+ *  The table gives the number of clouds. Each pack records its own point count, so sizing
+ *  a transport workspace for a slice considers only the clouds included in that slice. */
 typedef struct ShapesPackedMatrix {
-    PyObject_HEAD
+    PyObject_VAR_HEAD
 
     /** Input dtype of every pack, f16, f32 or f64. */
     nk_dtype_t dtype;
@@ -26,23 +28,12 @@ typedef struct ShapesPackedMatrix {
     /** Number of packed clouds, the pointers in @ref packs. */
     nk_size_t clouds;
 
-    /** The most points in any cloud, which sizes the transport workspaces without reading packs. */
-    nk_size_t largest;
+    /** The matrix a view borrows its packs from, the unified Tensor @c copy gathered the table and
+     *  packs into, or NULL when @ref table holds them. */
+    PyObject *storage;
 
-    /** The mask @c copy allocated @ref unified with, which frees it, or 0 when it owns no block. */
-    nk_capability_t placement;
-
-    /** The block @c copy gathered the table and packs into, which this matrix owns, or NULL. */
-    void *unified;
-
-    /** The bytes of @ref unified, which its release takes. */
-    nk_size_t unified_bytes;
-
-    /** The matrix whose buffer holds the packs and table, or NULL when this one does. */
-    PyObject *owner;
-
-    /** One pointer per pack, as the kernels take them: @ref table, the head of @ref unified, or a
-     *  run of the table of @ref owner. */
+    /** One pointer per pack, as the kernels take them: @ref table, the head of the Tensor in
+     *  @ref storage, or a run of the table of the matrix in @ref storage. */
     void const **packs;
 
     /** The table of a heap matrix, then its packs, or of a view in steps. */

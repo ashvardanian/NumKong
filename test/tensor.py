@@ -180,7 +180,7 @@ def test_packed_dimensions_must_fill_whole_bytes(dtype, packing):
     with pytest.raises(ValueError, match="multiple"):
         nk.astype(np.zeros(packing + 1, dtype=np.uint8), dtype)
     with pytest.raises(ValueError, match="multiple"):
-        nk.PackedMatrix.pack_size(4, packing + 1, dtype=dtype)
+        nk.DotsPackedMatrix.pack_size(4, packing + 1, dtype=dtype)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -1462,6 +1462,23 @@ def test_dots_packed_row_ranges_tile_the_result(capabilities, np_rng: np.random.
     nk.dots_packed(left_matrix, right_packed, out=output, rows_begin=50, rows_end=100, capabilities=capabilities)
 
     assert_allclose(np.array(output), reference, err_msg="Row-range split differs from full computation")
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@requires_gpu
+def test_dots_packed_reads_a_gpu_pack_inside_a_larger_backing_tensor():
+    """A GPU pack in spare backing capacity scores into `out=` and reports its shape from its own device."""
+    rows, columns, depth = 2, 3, 64
+    a = nk.ones((rows, depth), dtype="bfloat16").copy(capabilities=GPU)
+    b = nk.ones((columns, depth), dtype="bfloat16").copy(capabilities=GPU)
+    capacity = nk.DotsPackedMatrix.pack_size(columns + 1, depth, "bfloat16", capabilities=GPU)
+    storage = nk.zeros((capacity,), dtype="uint8").copy(capabilities=GPU)
+    packed = nk.dots_pack(b, out=storage, capabilities=GPU)
+    out = nk.zeros((rows, columns), dtype="float32").copy(capabilities=GPU)
+    nk.dots_packed(a, packed, out=out, capabilities=GPU)
+    nk.synchronize(GPU)
+    assert packed.shape == (columns, depth)
+    assert_allclose(np.asarray(out), np.full((rows, columns), depth))
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

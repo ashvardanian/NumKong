@@ -316,6 +316,15 @@ int parse_capabilities_keyword(PyObject *value, nk_capability_t *capabilities);
  */
 int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capabilities, nk_stream_t *stream);
 
+/** The named tuples a pack's @c shape returns, built at import. */
+extern PyTypeObject *DotsPackedShapeType;
+extern PyTypeObject *MaxSimPackedShapeType;
+extern PyTypeObject *AttentionPackedShapeType;
+extern PyTypeObject *GeospatialPackedShapeType;
+
+/** Fill a named tuple of @p type with @p fields, or return NULL with a Python exception set. */
+PyObject *named_sizes(PyTypeObject *type, nk_size_t const *fields);
+
 /**
  *  @brief Raise an exception named by @c nk_status_name unless @p status is a success:
  *      @c ValueError when the arguments are at fault, @c MemoryError when allocation failed, else

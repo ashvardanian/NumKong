@@ -52,7 +52,7 @@ use core::{ffi::c_void, ptr::null_mut};
 
 use crate::{
     capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
-    tensor::{Error, check_len},
+    tensor::{Error, TensorRef, check_len},
     types::{StorageElement, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, u1x8, u4x2},
 };
 
@@ -269,6 +269,34 @@ pub trait Dot: StorageElement {
         Self::dot(first, second)
     }
 }
+
+/// Dot products of rank-one tensors, views and spans.
+pub trait DotOps<Scalar: Dot, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+    /// Multiply corresponding elements and sum them in the accumulator of [`Dot`].
+    ///
+    /// Both inputs must be contiguous vectors of the same logical length. A strided slice
+    /// returns [`Error::NonContiguousRows`] without allocating a contiguous copy.
+    fn dot<Other: TensorRef<Scalar, OTHER_MAX_RANK> + ?Sized, const OTHER_MAX_RANK: usize>(
+        &self,
+        other: &Other,
+    ) -> Result<Scalar::Output, Error> {
+        if self.ndim() != 1 || other.ndim() != 1 {
+            return Err(Error::DimensionMismatch {
+                expected: 1,
+                got: if self.ndim() != 1 { self.ndim() } else { other.ndim() },
+            });
+        }
+        if self.numel() != other.numel() {
+            return Err(Error::ShapeMismatch { axis: 0, expected: self.numel(), got: other.numel() });
+        }
+        Scalar::dot(
+            self.view().as_contiguous_slice().ok_or(Error::NonContiguousRows)?,
+            other.view().as_contiguous_slice().ok_or(Error::NonContiguousRows)?,
+        )
+    }
+}
+
+impl<Scalar: Dot, const R: usize, Input: TensorRef<Scalar, R> + ?Sized> DotOps<Scalar, R> for Input {}
 
 impl Dot for f64 {
     type Output = f64;

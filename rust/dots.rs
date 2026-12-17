@@ -2474,11 +2474,16 @@ impl Dots for u1x8 {
 #[derive(Debug)]
 pub struct DotsPackedMatrix<Scalar: Dots, Alloc: Allocator = Global> {
     buffer: PackedBuffer<Alloc>,
-    /// Output columns, the B columns.
-    columns: usize,
-    /// Inner dimension, the depth.
-    depth: usize,
     _marker: PhantomData<Scalar>,
+}
+
+/// Logical dimensions of the packed right operand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DotsPackedShape {
+    /// Output columns.
+    pub columns: usize,
+    /// Values per vector.
+    pub depth: usize,
 }
 
 // Safety: DotsPackedMatrix owns its data and is just bytes
@@ -2489,12 +2494,7 @@ impl<Scalar: Dots, Alloc: Allocator + Clone> DotsPackedMatrix<Scalar, Alloc> {
     /// Clone this packed matrix, returning an error on allocation failure.
     #[allow(clippy::should_implement_trait)]
     pub fn clone(&self) -> Result<Self, Error> {
-        Ok(Self {
-            buffer: self.buffer.clone()?,
-            columns: self.columns,
-            depth: self.depth,
-            _marker: PhantomData,
-        })
+        Ok(Self { buffer: self.buffer.clone()?, _marker: PhantomData })
     }
 }
 
@@ -2504,12 +2504,7 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
     ///
     /// Fill it with [`pack_into`](Self::pack_into).
     pub fn empty_in(alloc: Alloc) -> Self {
-        Self {
-            buffer: PackedBuffer::empty_in(alloc),
-            columns: 0,
-            depth: 0,
-            _marker: PhantomData,
-        }
+        Self { buffer: PackedBuffer::empty_in(alloc), _marker: PhantomData }
     }
 
     /// Packs the matrix into a buffer allocated by `alloc`.
@@ -2572,22 +2567,22 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
         // byte of the blob — no pre-zeroing needed here.
         let destination = self.buffer.reset_for_pack(size)?;
         if size > 0 {
-            stream.scope(|_| unsafe {
-                Scalar::dots_pack(
-                    matrix.as_ptr(),
-                    columns,
-                    depth,
-                    matrix.stride_bytes(0) as usize,
-                    destination,
-                    0,
-                    columns,
-                    stream.capabilities(),
-                    stream.as_raw(),
-                )
-            })?;
+            stream
+                .scope(|_| unsafe {
+                    Scalar::dots_pack(
+                        matrix.as_ptr(),
+                        columns,
+                        depth,
+                        matrix.stride_bytes(0) as usize,
+                        destination,
+                        0,
+                        columns,
+                        stream.capabilities(),
+                        stream.as_raw(),
+                    )
+                })
+                .inspect_err(|_| self.clear())?;
         }
-        self.columns = columns;
-        self.depth = depth;
         Ok(())
     }
 
@@ -2628,8 +2623,6 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
         let stride = matrix.stride_bytes(0) as usize;
         let size = Scalar::dots_pack_size(columns, depth, Capabilities::CPUS)?;
         let destination = self.buffer.reset_for_pack(size)?;
-        self.columns = columns;
-        self.depth = depth;
         if size == 0 {
             return Ok(());
         }
@@ -2637,7 +2630,8 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
         if columns == 0 {
             return unsafe {
                 Scalar::dots_pack(matrix.as_ptr(), 0, depth, stride, destination, 0, 0, Capabilities::CPUS, null_mut())
-            };
+            }
+            .inspect_err(|_| self.clear());
         }
         // for_slices partitions [0, columns) into one contiguous column range per thread, so every
         // packed tile is written exactly once and the slice starting at column 0 writes the header.
@@ -2668,7 +2662,7 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
                 )
             });
         }));
-        failure.check()
+        failure.check().inspect_err(|_| self.clear())
     }
 
     /// Pack Bᵀ where B is __\[k,n\]__ row-major, the standard GEMM layout, using a custom
@@ -2713,9 +2707,25 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
         self.buffer.allocator()
     }
 
-    /// Returns the shape __\[columns,depth\]__ of the original B matrix.
-    pub fn shape(&self) -> (usize, usize) {
-        (self.columns, self.depth)
+    /// Read the original B matrix's shape `[columns, depth]` from a CPU pack.
+    ///
+    /// Each row of B produces one output column. An empty or cleared pack has no header and
+    /// returns an error. Use [`shape_on`](Self::shape_on) for a device pack.
+    pub fn shape(&self) -> Result<DotsPackedShape, Error> {
+        self.shape_on(&Stream::default(Capabilities::CPUS))
+    }
+
+    /// Read `[columns, depth]` with the stream's layout, waiting for device writes to the pack.
+    ///
+    /// A CUDA header read cannot run during graph capture.
+    pub fn shape_on(&self, stream: &Stream) -> Result<DotsPackedShape, Error> {
+        let packed = self.buffer.packed()?;
+        let (columns, depth) = unsafe { Scalar::dots_packed_shape(packed, stream.capabilities(), stream.as_raw()) }?;
+        Ok(DotsPackedShape { columns, depth })
+    }
+
+    pub(crate) fn packed(&self) -> Result<*const u8, Error> {
+        self.buffer.packed()
     }
 
     /// Bytes a packed buffer occupies for a columns-by-depth B matrix of this scalar type in the
@@ -2725,25 +2735,20 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
         Scalar::dots_pack_size(columns, depth, capabilities)
     }
 
-    /// Adopt an externally-produced packed buffer by copying `bytes` into a container-owned
-    /// allocation tagged with the given `columns` and `depth`. The dots packed layout is not
-    /// self-describing — it carries no dtype tag and its AMX variant drops the exact depth — so the
-    /// caller must supply the shape the bytes were packed for.
+    /// Adopt an externally produced B matrix by copying `bytes` into an allocation from `alloc`.
+    ///
+    /// The header records the original column count and exact depth, including when the kernel
+    /// pads rows or tiles. The copy must be accessible to the host and, for a device layout,
+    /// to the device selected by `capabilities`.
     ///
     /// # Safety
-    /// `bytes` must be a valid packing of a columns-by-depth matrix of `Scalar`, produced by this
-    /// build's packer for a compatible backend; anything else makes a later `dots_packed` read out
-    /// of bounds or return garbage.
-    pub unsafe fn from_packed_bytes_in(
-        bytes: &[u8],
-        columns: usize,
-        depth: usize,
-        alloc: Alloc,
-    ) -> Result<Self, Error> {
+    /// `bytes` must contain a complete matrix packed by this build for `Scalar` and
+    /// `capabilities`. A readable header cannot establish that the payload spans the reported
+    /// dimensions. Truncated data can make a later packed operation read out of bounds.
+    pub unsafe fn from_packed_bytes_in(bytes: &[u8], capabilities: Capabilities, alloc: Alloc) -> Result<Self, Error> {
         let mut packed = Self::empty_in(alloc);
         packed.buffer.fill_from_bytes(bytes)?;
-        packed.columns = columns;
-        packed.depth = depth;
+        packed.shape_on(&Stream::default(capabilities))?;
         Ok(packed)
     }
 
@@ -2765,42 +2770,6 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
     /// Returns a pointer to the packed data.
     pub fn as_ptr(&self) -> *const u8 {
         self.buffer.as_ptr()
-    }
-
-    /// [`dots_packed_into`](DotsPackedOps::dots_packed_into) of `rows` against this pack, queued on
-    /// the stream of `scope`, whose capabilities the runtime checks the pack against, refusing a
-    /// pack of others with [`Status::PackMismatch`](crate::Status).
-    ///
-    /// On a GPU, `rows`, the pack and `results` must lie in memory the device reaches, like blocks
-    /// of a [`UnifiedAllocator`](crate::UnifiedAllocator), or the runtime's check refuses them with
-    /// [`Status::DeviceMemoryMismatch`](crate::Status).
-    pub fn dots_on<'scope, Rows, Results, const MAX_RANK: usize, const RESULTS_MAX_RANK: usize>(
-        &'scope self,
-        scope: &'scope Scope<'scope, '_>,
-        rows: &'scope Rows,
-        results: &'scope mut Results,
-    ) -> Result<(), Error>
-    where
-        Rows: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        Results: TensorMut<Scalar::Accumulator, RESULTS_MAX_RANK>,
-    {
-        let (row_count, columns, depth) = validate_packed_input(rows, self)?;
-        validate_matrix_output::<Scalar::Accumulator, _, RESULTS_MAX_RANK>(results, row_count, columns)?;
-        let stream = scope.stream();
-        unsafe {
-            Scalar::dots_packed(
-                rows.as_ptr(),
-                self.as_ptr(),
-                results.as_mut_ptr(),
-                row_count,
-                columns,
-                depth,
-                rows.stride_bytes(0) as usize,
-                results.stride_bytes(0) as usize,
-                stream.capabilities(),
-                stream.as_raw(),
-            )
-        }
     }
 }
 
@@ -2847,39 +2816,6 @@ impl<Scalar: Dots> DotsPackedMatrix<Scalar, Global> {
 
 // region: Shared validators
 
-/// Validate shared preconditions for `*_packed` operations.
-///
-/// Checks that `a` is a 2D tensor with contiguous rows and that its depth matches that of the
-/// packed matrix. Returns `(rows, columns, depth)` on success.
-#[inline]
-pub(crate) fn validate_packed_input<Scalar, A, PackedAlloc, const MAX_RANK: usize>(
-    queries: &A,
-    packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-) -> Result<(usize, usize, usize), Error>
-where
-    Scalar: Dots,
-    A: TensorRef<Scalar, MAX_RANK> + ?Sized,
-    PackedAlloc: Allocator,
-{
-    if queries.ndim() != 2 {
-        return Err(Error::DimensionMismatch { expected: 2, got: queries.ndim() });
-    }
-    if !queries.has_contiguous_rows() {
-        return Err(Error::NonContiguousRows);
-    }
-    let &[rows, depth] = queries.shape() else {
-        return Err(Error::DimensionMismatch { expected: 2, got: queries.ndim() });
-    };
-    if queries.stride_bytes(0) < 0 {
-        return Err(Error::InvalidShape { axis: 0, size: rows, reason: "non-negative row strides" });
-    }
-    let (columns, packed_depth) = packed_right.shape();
-    if depth != packed_depth {
-        return Err(Error::ShapeMismatch { axis: 1, expected: packed_depth, got: depth });
-    }
-    Ok((rows, columns, depth))
-}
-
 /// Validate that pre-allocated output `c` has shape `[rows, columns]` and contiguous rows.
 #[inline]
 pub(crate) fn validate_matrix_output<R, OutputTensor, const OUTPUT_MAX_RANK: usize>(
@@ -2911,10 +2847,10 @@ where
     Ok(())
 }
 
-/// Validate shared preconditions for `*_symmetric` operations on 2D input.
+/// Validate a two-dimensional input with contiguous rows and a non-negative row stride.
 /// Returns `(vector_count, depth)` on success.
 #[inline]
-pub(crate) fn validate_symmetric_input<Scalar, InputTensor, const MAX_RANK: usize>(
+pub(crate) fn validate_matrix_input<Scalar, InputTensor, const MAX_RANK: usize>(
     queries: &InputTensor,
 ) -> Result<(usize, usize), Error>
 where
@@ -2925,7 +2861,7 @@ where
         return Err(Error::InvalidShape {
             axis: 0,
             size: queries.ndim(),
-            reason: "symmetric operations require a 2D tensor",
+            reason: "matrix operations require a 2D tensor",
         });
     }
     // The kernels read each row as `depth` contiguous elements using only the row stride, so a
@@ -2938,7 +2874,7 @@ where
         return Err(Error::InvalidShape {
             axis: 0,
             size: queries.ndim(),
-            reason: "symmetric operations require a 2D tensor",
+            reason: "matrix operations require a 2D tensor",
         });
     };
     if queries.stride_bytes(0) < 0 {
@@ -2951,11 +2887,7 @@ where
 
 // region: Tensor GEMM
 
-// Inherent, allocator-preserving entry points on the owning `Tensor`. These mirror the
-// [`DotsPackedOps`] methods below but return a result allocated with `self`'s own allocator, and
-// remain callable without importing the extension trait. For a `Tensor` receiver they shadow the
-// blanket-trait methods of the same name; views and spans instead reach the globally allocating
-// trait's own versions.
+// Owners can call this without importing the extension trait.
 impl<Scalar: Dots, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Dot-product multiply: C = self × packed_rightᵀ
     ///
@@ -2972,23 +2904,7 @@ impl<Scalar: Dots, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scala
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
     ) -> Result<Tensor<Scalar::Accumulator, Alloc, MAX_RANK>, Error> {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
-        let mut output = Tensor::full_in(&[rows, columns], Scalar::Accumulator::default(), self.alloc.clone())?;
-        unsafe {
-            Scalar::dots_packed(
-                self.as_ptr(),
-                packed_right.as_ptr(),
-                output.as_mut_ptr(),
-                rows,
-                columns,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.stride_bytes(0) as usize,
-                Capabilities::CPUS,
-                null_mut(),
-            )?;
-        }
-        Ok(output)
+        DotsPackedOps::dots_packed(self, packed_right)
     }
 }
 
@@ -3017,30 +2933,18 @@ pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: TensorRef<Scalar, 
     where
         Self::Alloc: Clone,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, _) = validate_matrix_input(self)?;
+        let columns = packed_right.shape()?.columns;
         let mut output = Tensor::full_in(&[rows, columns], Scalar::Accumulator::default(), self.allocator().clone())?;
-        unsafe {
-            Scalar::dots_packed(
-                self.as_ptr(),
-                packed_right.as_ptr(),
-                output.as_mut_ptr(),
-                rows,
-                columns,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.stride_bytes(0) as usize,
-                Capabilities::CPUS,
-                null_mut(),
-            )?;
-        }
+        self.dots_packed_into(packed_right, &mut output)?;
         Ok(output)
     }
 
     /// Dot-product multiply into an existing output, avoiding allocation.
     ///
-    /// The output may be a `&mut Tensor<...>` or `&mut TensorSpan<...>`; any writable tensor
-    /// container that implements [`TensorMut`] works. The kernel overwrites `c` entirely, so it
-    /// need not arrive pre-initialized.
+    /// Any [`TensorMut`] with contiguous rows works, including a mutable tensor or a span.
+    /// Provide one row per query and one column per packed vector. The kernel overwrites
+    /// every output element without reading its previous value.
     fn dots_packed_into<PackedAlloc, OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
@@ -3050,12 +2954,15 @@ pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: TensorRef<Scalar, 
         PackedAlloc: Allocator,
         OutputTensor: TensorMut<Scalar::Accumulator, OUTPUT_MAX_RANK>,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = output.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+        };
         validate_matrix_output::<Scalar::Accumulator, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
         unsafe {
             Scalar::dots_packed(
                 self.as_ptr(),
-                packed_right.as_ptr(),
+                packed_right.packed()?,
                 output.as_mut_ptr(),
                 rows,
                 columns,
@@ -3067,6 +2974,49 @@ pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: TensorRef<Scalar, 
             )?;
         }
         Ok(())
+    }
+
+    /// Queue [`dots_packed_into`](Self::dots_packed_into) on the scoped stream.
+    ///
+    /// The query rows must have the pack's depth, and `results` must have one row per query and one
+    /// column per packed vector. The runtime returns [`Status::PackMismatch`](crate::Status) if the
+    /// pack's layout is incompatible with the stream's capabilities.
+    /// The CPU kernels refuse a pack of another shape, but a GPU launch never checks the sizes
+    /// against the pack and relies on the caller to match it.
+    ///
+    /// On a GPU the queries, `packed_right` and `results` must all lie in memory the device
+    /// reaches, such as blocks from a [`UnifiedAllocator`](crate::UnifiedAllocator). Otherwise
+    /// the runtime reports [`Status::DeviceMemoryMismatch`](crate::Status). The scope holds
+    /// all three borrows until queued work completes.
+    fn dots_packed_into_on<'scope, PackedAlloc: Allocator, Results, const RESULTS_MAX_RANK: usize>(
+        &'scope self,
+        packed_right: &'scope DotsPackedMatrix<Scalar, PackedAlloc>,
+        results: &'scope mut Results,
+        scope: &'scope Scope<'scope, '_>,
+    ) -> Result<(), Error>
+    where
+        Results: TensorMut<Scalar::Accumulator, RESULTS_MAX_RANK>,
+    {
+        let (row_count, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = results.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: results.ndim() });
+        };
+        validate_matrix_output::<Scalar::Accumulator, _, RESULTS_MAX_RANK>(results, row_count, columns)?;
+        let stream = scope.stream();
+        unsafe {
+            Scalar::dots_packed(
+                self.as_ptr(),
+                packed_right.packed()?,
+                results.as_mut_ptr(),
+                row_count,
+                columns,
+                depth,
+                self.stride_bytes(0) as usize,
+                results.stride_bytes(0) as usize,
+                stream.capabilities(),
+                stream.as_raw(),
+            )
+        }
     }
 }
 
@@ -3130,12 +3080,15 @@ where
         PackedAlloc: Allocator,
         OutputTensor: TensorMut<Scalar::Accumulator, OUTPUT_MAX_RANK>,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = output.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+        };
         validate_matrix_output::<Scalar::Accumulator, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
 
         let queries_ptr = fu::SyncConstPtr::new(self.as_ptr());
         let output_ptr = fu::SyncMutPtr::new(output.as_mut_ptr());
-        let packed_ptr = fu::SyncConstPtr::new(packed_right.as_ptr());
+        let packed_ptr = fu::SyncConstPtr::new(packed_right.packed()?);
         let query_stride = self.stride_bytes(0) as usize;
         let output_stride = output.stride_bytes(0) as usize;
 
@@ -3193,7 +3146,8 @@ where
     where
         Self::Alloc: Clone,
     {
-        let (rows, columns, _) = validate_packed_input(self, packed_right)?;
+        let (rows, _) = validate_matrix_input(self)?;
+        let columns = packed_right.shape()?.columns;
         let mut output = Tensor::full_in(&[rows, columns], Scalar::Accumulator::default(), self.allocator().clone())?;
         self.dots_packed_parallel_into(packed_right, &mut output, pool)?;
         Ok(output)
@@ -3281,7 +3235,7 @@ where
         &self,
         pool: &mut fu::ThreadPool,
     ) -> Result<Tensor<Scalar::Accumulator, Alloc, MAX_RANK>, Error> {
-        let (vector_count, _) = validate_symmetric_input(self)?;
+        let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
             Tensor::full_in(&[vector_count, vector_count], Scalar::Accumulator::default(), self.allocator().clone())?;
         self.dots_symmetric_parallel_into(&mut result, pool)?;
@@ -3299,7 +3253,7 @@ where
     where
         OutputTensor: TensorMut<Scalar::Accumulator, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::Accumulator, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
 
         let num_threads = pool.threads_count().max(1);
@@ -3362,7 +3316,7 @@ where
     where
         Alloc: Clone,
     {
-        let (vector_count, _) = validate_symmetric_input(self)?;
+        let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
             Tensor::full_in(&[vector_count, vector_count], Scalar::Accumulator::default(), self.allocator().clone())?;
         self.dots_symmetric_into(&mut result)?;
@@ -3371,7 +3325,7 @@ where
 
     /// Computes the symmetric dot-product matrix into pre-allocated output.
     ///
-    /// Only the upper triangle of `c` is written; the lower triangle is queries as-is. The output
+    /// Only the upper triangle of `c` is written; the lower triangle is left as-is. The output
     /// may be a `&mut Tensor<...>` or `&mut TensorSpan<...>`.
     pub fn dots_symmetric_into<OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
@@ -3380,7 +3334,7 @@ where
     where
         OutputTensor: TensorMut<Scalar::Accumulator, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::Accumulator, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
         unsafe {
             Scalar::dots_symmetric(
@@ -3409,7 +3363,7 @@ where
 /// Blanket-implemented for every `TensorRef<Scalar, R>`, so calling `vectors.dots_symmetric()`
 /// works on both owned [`Tensor`] and borrowed [`TensorView`] / `TensorSpan`. Only the __upper
 /// triangle__, including the diagonal, of the output is written by the kernel; the lower triangle
-/// is queries untouched — callers that need a full dense matrix must mirror it.
+/// is left untouched — callers that need a full dense matrix must mirror it.
 ///
 /// Prefer this extension trait when you have a generic `TensorRef`; use the inherent
 /// [`TensorView::dots_symmetric`] form instead when you already hold a view and want to skip
@@ -3436,16 +3390,17 @@ where
     }
 
     /// [`dots_symmetric_into`](Self::dots_symmetric_into) queued on the stream of `scope`, its
-    /// operands in memory the device reaches, as [`DotsPackedMatrix::dots_on`] asks.
-    fn dots_symmetric_on<'scope, Out, const OUTPUT_MAX_RANK: usize>(
+    /// operands in memory the device reaches, as [`crate::DotsPackedOps::dots_packed_into_on`]
+    /// asks.
+    fn dots_symmetric_into_on<'scope, Out, const OUTPUT_MAX_RANK: usize>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_>,
         output: &'scope mut Out,
+        scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error>
     where
         Out: TensorMut<Scalar::Accumulator, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::Accumulator, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
         let stream = scope.stream();
         unsafe {
@@ -3739,9 +3694,16 @@ mod tests {
         close(&a.span().dots_packed(&packed_view).unwrap(), &expected, "span A");
 
         // A view can also write into a caller-provided output.
-        let mut into = Tensor::<f64>::full(&[rows, columns], 0.0).unwrap();
+        let width = packed_view.shape().unwrap().columns;
+        let mut into = Tensor::<f64>::full(&[rows, width], 0.0).unwrap();
         a.view().dots_packed_into(&packed_view, &mut into).unwrap();
         close(&into, &expected, "view A into");
+        let mut short = Tensor::<f64>::full(&[rows, width - 1], 7.0).unwrap();
+        assert_eq!(
+            a.view().dots_packed_into(&packed_view, &mut short),
+            Err(Error::KernelFailed { status: crate::Status::UnexpectedDimensions })
+        );
+        assert!(short.as_slice().iter().all(|&value| value == 7.0));
 
         // So can a span borrowing a plain slice.
         let mut storage = vec![0.0f64; rows * columns];
@@ -3817,19 +3779,22 @@ mod tests {
         let b = Tensor::<f32>::from_slice(&b_data, &[columns, depth]).unwrap();
         let packed = DotsPackedMatrix::new(&b).unwrap();
 
-        // The static size query matches the live packed byte length and the stored dims.
+        // The static size query matches the live packed byte length.
         assert_eq!(
             DotsPackedMatrix::<f32>::pack_size(columns, depth, Capabilities::CPUS).unwrap(),
             packed.as_bytes().len()
         );
-        assert_eq!(packed.shape(), (columns, depth));
+        assert_eq!(packed.shape().unwrap(), DotsPackedShape { columns, depth });
 
         // Adopted bytes keep the contents byte for byte and the multiply within tolerance.
         let adopted = unsafe {
-            DotsPackedMatrix::<f32>::from_packed_bytes_in(packed.as_bytes(), columns, depth, Global).unwrap()
+            DotsPackedMatrix::<f32>::from_packed_bytes_in(packed.as_bytes(), Capabilities::CPUS, Global).unwrap()
         };
         assert_eq!(adopted.as_bytes(), packed.as_bytes());
-        assert_eq!(adopted.shape(), (columns, depth));
+        assert_eq!(adopted.shape(), packed.shape());
+        let mut cleared = adopted.clone().unwrap();
+        cleared.clear();
+        assert!(matches!(cleared.shape(), Err(Error::InvalidShape { size: 0, .. })));
 
         let a_data: Vec<f32> = (0..3 * depth).map(|i| i as f32 * 0.5 - 1.0).collect();
         let a = Tensor::<f32>::from_slice(&a_data, &[3, depth]).unwrap();
@@ -3851,7 +3816,7 @@ mod tests {
             let b_data: Vec<f32> = (0..columns * depth).map(|i| i as f32 * 0.1).collect();
             let b = Tensor::<f32>::from_slice(&b_data, &[columns, depth]).unwrap();
             packed.pack_into(&b).unwrap();
-            assert_eq!(packed.shape(), (columns, depth));
+            assert_eq!(packed.shape().unwrap(), DotsPackedShape { columns, depth });
             assert_eq!(packed.capacity(), reserved_capacity, "reserved capacity must not change");
             assert_eq!(packed.as_ptr(), reserved_ptr, "reserved pointer must stay stable");
         }
@@ -3861,11 +3826,9 @@ mod tests {
     fn foreign_pack_is_refused() {
         // Every capability stamps the packs it writes, so bytes none wrote come back as a status.
         init_thread();
-        let queries = Tensor::<f32>::full(&[2, 8], 1.0).unwrap();
         let foreign = vec![0xFF_u8; DotsPackedMatrix::<f32>::pack_size(3, 8, Capabilities::CPUS).unwrap()];
-        let packed = unsafe { DotsPackedMatrix::<f32>::from_packed_bytes_in(&foreign, 3, 8, Global) }.unwrap();
         assert!(matches!(
-            queries.dots_packed(&packed),
+            unsafe { DotsPackedMatrix::<f32>::from_packed_bytes_in(&foreign, Capabilities::CPUS, Global) },
             Err(Error::KernelFailed { status: crate::Status::PackMismatch })
         ));
     }
@@ -3891,22 +3854,27 @@ mod tests {
             let size = DotsPackedMatrix::<Scalar>::pack_size(columns, depth, stream.capabilities()).unwrap();
             assert_eq!(size, packed.as_bytes().len(), "pack_size sizes the stream's layout");
             let adopted =
-                unsafe { DotsPackedMatrix::from_packed_bytes_in(packed.as_bytes(), columns, depth, unified) }.unwrap();
+                unsafe { DotsPackedMatrix::from_packed_bytes_in(packed.as_bytes(), stream.capabilities(), unified) }
+                    .unwrap();
             let plain = DotsPackedMatrix::new(&database).unwrap();
             let mut found =
                 Tensor::<Scalar::Accumulator, _>::full_in(&[rows, columns], Scalar::Accumulator::default(), unified)
                     .unwrap();
-            stream.scope(|scope| adopted.dots_on(scope, &queries, &mut found)).unwrap();
-            assert_slices_close(found.as_slice(), queries.dots_packed(&plain).unwrap().as_slice(), "dots_on");
+            stream.scope(|scope| queries.dots_packed_into_on(&adopted, &mut found, scope)).unwrap();
+            assert_slices_close(
+                found.as_slice(),
+                queries.dots_packed(&plain).unwrap().as_slice(),
+                "dots_packed_into_on",
+            );
             let mut gram =
                 Tensor::<Scalar::Accumulator, _>::full_in(&[rows, rows], Scalar::Accumulator::default(), unified)
                     .unwrap();
-            stream.scope(|scope| queries.dots_symmetric_on(scope, &mut gram)).unwrap();
+            stream.scope(|scope| queries.dots_symmetric_into_on(&mut gram, scope)).unwrap();
             let expected = queries.dots_symmetric().unwrap();
-            assert_upper_triangle_close(gram.as_slice(), expected.as_slice(), rows, "dots_symmetric_on");
+            assert_upper_triangle_close(gram.as_slice(), expected.as_slice(), rows, "dots_symmetric_into_on");
             if stream.capabilities().bits() & Capabilities::GPUS.bits() != 0 {
                 let host_layout = DotsPackedMatrix::new_in(&database, unified).unwrap();
-                let refused = stream.scope(|scope| host_layout.dots_on(scope, &queries, &mut found));
+                let refused = stream.scope(|scope| queries.dots_packed_into_on(&host_layout, &mut found, scope));
                 assert_eq!(refused, Err(Error::KernelFailed { status: Status::PackMismatch }));
             }
         }

@@ -110,6 +110,21 @@ KERNELS_CURVED: dict[str, tuple[Callable, Callable, Callable]] = {
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_curved_operands_match_the_metric():
+    """Reject short vectors, rectangular or padded metrics and incompatible storage before dispatch."""
+    vector = np.ones(2, dtype=np.float32)
+    matrix = np.eye(2, dtype=np.float32)
+    with pytest.raises(ValueError, match="nonempty vectors"):
+        nk.bilinear(vector, vector[:1], matrix)
+    with pytest.raises(ValueError, match="d by d matrix"):
+        nk.mahalanobis(vector, vector, matrix[:1])
+    with pytest.raises(ValueError, match="C-contiguous"):
+        nk.bilinear(vector, vector, np.eye(3, dtype=np.float32)[:2, :2])
+    with pytest.raises(TypeError, match="element sizes"):
+        nk.mahalanobis(vector, vector, matrix, dtype="float64")
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.repeat(SETTINGS.reduced_repetitions)
 @pytest.mark.parametrize(
     ("dtype", "compute_dtype"),

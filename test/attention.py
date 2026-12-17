@@ -114,15 +114,20 @@ def test_attention_packed_matches_the_float64_reference(
     q, k, v = (nk.Tensor(x).astype(dtype) for x in (q_f32, k_f32, v_f32))
 
     kv = nk.attention_pack(k, v, key_offsets=offsets, depth=depth, threads=threads)
-    assert kv.segments == len(lengths)
-    assert kv.key_value_head_count == key_value_head_count
-    assert kv.depth == depth
+    assert kv.shape == (key_value_head_count, depth, len(lengths))
     assert kv.tokens == tokens
 
     rounded = [np.from_dlpack(t.astype("f32")).astype(np.float64) for t in (q, k, v)]
     for keys_before, keys_after in BANDS:
         out = nk.attention_packed(
-            q, kv, query_offsets=offsets, keys_before=keys_before, keys_after=keys_after, threads=threads
+            q,
+            kv,
+            query_offsets=offsets,
+            key_value_head_count=key_value_head_count,
+            depth=depth,
+            keys_before=keys_before,
+            keys_after=keys_after,
+            threads=threads,
         )
         result = np.from_dlpack(out)
         expected = reference_attention(
@@ -157,7 +162,9 @@ def test_attention_spare_slots_stay_out_of_the_pack(dtype, tolerance, np_rng: np
 
     kv = nk.attention_pack(k, v, key_offsets=key_offsets, key_lengths=np.array(lengths, dtype=np.uint32), depth=depth)
     assert kv.tokens == sum(lengths)
-    out = nk.attention_packed(q, kv, query_offsets=query_offsets, keys_after=0)
+    out = nk.attention_packed(
+        q, kv, query_offsets=query_offsets, key_value_head_count=head_count, depth=depth, keys_after=0
+    )
 
     rounded = [np.from_dlpack(t.astype("f32")).astype(np.float64) for t in (q, k, v)]
     expected = reference_attention(
@@ -185,7 +192,16 @@ def test_attention_decode_queries_align_to_the_end_of_the_keys(
     q, k, v = (nk.Tensor(x).astype(dtype) for x in (q_f32, k_f32, v_f32))
 
     kv = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, threads=1)
-    out = nk.attention_packed(q, kv, query_offsets=query_offsets, keys_before=keys_before, keys_after=0, threads=1)
+    out = nk.attention_packed(
+        q,
+        kv,
+        query_offsets=query_offsets,
+        key_value_head_count=head_count,
+        depth=depth,
+        keys_before=keys_before,
+        keys_after=0,
+        threads=1,
+    )
     result = np.from_dlpack(out)
 
     rounded = [np.from_dlpack(t.astype("f32")).astype(np.float64) for t in (q, k, v)]
@@ -220,7 +236,9 @@ def test_attention_pools_one_query_per_segment(dtype, tolerance, np_rng: np.rand
     q, k, v = (nk.Tensor(x).astype(dtype) for x in (q_f32, k_f32, v_f32))
 
     kv = nk.attention_pack(k, v, key_offsets=kv_offsets, depth=depth, threads=1)
-    out = nk.attention_packed(q, kv, query_offsets=pool_offsets, threads=1)
+    out = nk.attention_packed(
+        q, kv, query_offsets=pool_offsets, key_value_head_count=head_count, depth=depth, threads=1
+    )
     result = np.from_dlpack(out)
 
     q_r, k_r, v_r = (np.from_dlpack(t.astype("f32")).astype(np.float64) for t in (q, k, v))
@@ -255,7 +273,15 @@ def test_attention_i8_scores_exactly_and_quantizes_its_weights(np_rng: np.random
     rounded = [np.from_dlpack(t.astype("f32")).astype(np.float64) for t in (q, k, v)]
     for keys_before, keys_after in BANDS:
         out = nk.attention_packed(
-            q, kv, query_offsets=offsets, scale=scale, keys_before=keys_before, keys_after=keys_after, threads=0
+            q,
+            kv,
+            query_offsets=offsets,
+            key_value_head_count=head_count,
+            depth=depth,
+            scale=scale,
+            keys_before=keys_before,
+            keys_after=keys_after,
+            threads=0,
         )
         result = np.from_dlpack(out)
         expected = reference_attention(
@@ -331,7 +357,13 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
     kv = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, capabilities=serial)
 
     log_sum_exp = np.empty((query_tokens, head_count), dtype=np.float32)
-    band_keywords = dict(keys_before=keys_before, keys_after=keys_after, capabilities=serial)
+    band_keywords = dict(
+        key_value_head_count=key_value_head_count,
+        depth=depth,
+        keys_before=keys_before,
+        keys_after=keys_after,
+        capabilities=serial,
+    )
     out = nk.attention_packed(q, kv, query_offsets=query_offsets, log_sum_exp=log_sum_exp, **band_keywords)
     # The query gradient lands in a slice of a wider buffer, so its row stride exceeds the output's.
     query_gradient_buffer = nk.Tensor(np.full((query_tokens, head_count * depth + 4), np.nan, dtype=np.float32))
@@ -358,8 +390,7 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @requires_gpu
 def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_rng: np.random.Generator):
-    """A GPU pack runs the forward and its gradients into caller outputs, as the serial pack returns them, and a CPU
-    mask refuses it."""
+    """A GPU pack runs the forward and its gradients into caller outputs, as the serial pack returns them."""
     key_offsets = np.array([0, 24, 24, 37], dtype=np.uint32)
     query_offsets = np.array([0, 9, 11, 15], dtype=np.uint32)
     head_count, key_value_head_count, depth = 4, 2, 64
@@ -372,12 +403,20 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
     serial = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, capabilities=nk.Capability.SERIAL)
     log_sum_exp = np.empty((query_tokens, head_count), dtype=np.float32)
     out = nk.attention_packed(
-        q, serial, query_offsets=query_offsets, log_sum_exp=log_sum_exp, capabilities=nk.Capability.SERIAL
+        q,
+        serial,
+        query_offsets=query_offsets,
+        key_value_head_count=key_value_head_count,
+        depth=depth,
+        log_sum_exp=log_sum_exp,
+        capabilities=nk.Capability.SERIAL,
     )
     expected = nk.attention_packed_gradients(
         q,
         serial,
         query_offsets=query_offsets,
+        key_value_head_count=key_value_head_count,
+        depth=depth,
         output=out,
         output_gradient=output_gradient,
         log_sum_exp=log_sum_exp,
@@ -398,15 +437,39 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
     queries, query_offsets = q.copy(capabilities=GPU), nk.Tensor(query_offsets).copy(capabilities=GPU)
     output, device_log_sum_exp = zeros(query_tokens, head_count * depth), zeros(query_tokens, head_count)
     nk.attention_packed(
-        queries, kv, query_offsets=query_offsets, out=output, log_sum_exp=device_log_sum_exp, capabilities=GPU
+        queries,
+        kv,
+        query_offsets=query_offsets,
+        key_value_head_count=key_value_head_count,
+        depth=depth,
+        out=output,
+        log_sum_exp=device_log_sum_exp,
+        capabilities=GPU,
     )
     gradients = zeros(query_tokens, head_count * depth), zeros(key_tokens, key_value_head_count * depth), zeros(
         key_tokens, key_value_head_count * depth
     )
+    with pytest.raises(ValueError, match="key_gradient and value_gradient"):
+        nk.attention_packed_gradients(
+            queries,
+            kv,
+            query_offsets=query_offsets,
+            key_value_head_count=key_value_head_count,
+            depth=depth,
+            output=output,
+            output_gradient=output_gradient.copy(capabilities=GPU),
+            log_sum_exp=device_log_sum_exp,
+            query_gradient=gradients[0],
+            key_gradient=gradients[1][:-1],
+            value_gradient=gradients[2],
+            capabilities=GPU,
+        )
     returned = nk.attention_packed_gradients(
         queries,
         kv,
         query_offsets=query_offsets,
+        key_value_head_count=key_value_head_count,
+        depth=depth,
         output=output,
         output_gradient=output_gradient.copy(capabilities=GPU),
         log_sum_exp=device_log_sum_exp,
@@ -416,9 +479,8 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
         capabilities=GPU,
     )
     nk.synchronize(GPU)
+    assert kv.shape == (key_value_head_count, depth, len(key_offsets) - 1)
     assert returned == gradients
-    with pytest.raises(ValueError, match="packed by another capability"):
-        nk.attention_packed(queries, kv, query_offsets=query_offsets, capabilities=nk.Capability.SERIAL)
     for found, wanted in zip(gradients, expected):
         wanted = np.asarray(wanted)
         assert_allclose(np.asarray(found), wanted, atol=1e-3 * max(1.0, np.abs(wanted).max()), rtol=1e-3)
@@ -432,13 +494,21 @@ def test_attention_refuses_malformed_offsets_and_operands():
     kv = nk.attention_pack(matrix, matrix, key_offsets=offsets, depth=128, threads=1)
 
     with pytest.raises(TypeError):
-        nk.attention_packed(matrix, "not-packed", query_offsets=offsets)
-    with pytest.raises(ValueError, match="query_offsets must have"):  # wrong offsets length
-        nk.attention_packed(matrix, kv, query_offsets=np.array([0, 2, 4], dtype=np.uint32))
+        nk.attention_packed(matrix, "not-packed", query_offsets=offsets, key_value_head_count=1, depth=128)
+    with pytest.raises(ValueError, match="unexpected dimensions"):  # more segments than the cache holds
+        nk.attention_packed(
+            matrix, kv, query_offsets=np.array([0, 2, 4], dtype=np.uint32), key_value_head_count=1, depth=128
+        )
+    with pytest.raises(ValueError, match="query_offsets must not decrease"):
+        nk.attention_packed(
+            matrix, kv, query_offsets=np.array([4, 3], dtype=np.uint32), key_value_head_count=1, depth=128
+        )
     with pytest.raises(ValueError, match="exceed the number of provided query tokens"):
-        nk.attention_packed(matrix, kv, query_offsets=np.array([0, 9], dtype=np.uint32), keys_after=0)
+        nk.attention_packed(
+            matrix, kv, query_offsets=np.array([0, 9], dtype=np.uint32), key_value_head_count=1, depth=128, keys_after=0
+        )
     with pytest.raises(TypeError):  # the old diagonal and window keywords are gone
-        nk.attention_packed(matrix, kv, query_offsets=offsets, window=4)
+        nk.attention_packed(matrix, kv, query_offsets=offsets, key_value_head_count=1, depth=128, window=4)
     with pytest.raises(ValueError, match="key_offsets must not decrease"):
         nk.attention_pack(matrix, matrix, key_offsets=np.array([0, 4, 2], dtype=np.uint32), depth=128)
     with pytest.raises(ValueError, match="must fit between adjacent key_offsets"):  # a length past its slot

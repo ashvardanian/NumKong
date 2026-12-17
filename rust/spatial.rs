@@ -362,11 +362,6 @@ pub trait Angular: StorageElement {
     type Output;
     /// Computes the angular distance between two equally long slices.
     fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error>;
-
-    /// Alias for `angular`.
-    fn cosine(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        Self::angular(a, b)
-    }
 }
 
 impl Angular for f64 {

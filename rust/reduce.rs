@@ -22,7 +22,7 @@ use core::{ffi::c_void, mem::size_of, ptr::null_mut};
 
 use crate::{
     capabilities::{Capabilities, Scope, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
-    tensor::{Error, MinMaxAxisResult, MinMaxResult, MomentsAxisResult, Tensor, TensorMut, TensorRef},
+    tensor::{Error, KeepDims, MinMaxAxisResult, MinMaxResult, MomentsAxisResult, Tensor, TensorMut, TensorRef},
     types::{StorageElement, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
     vector::VectorIndex,
 };
@@ -493,11 +493,11 @@ pub trait ReduceMoments:
     /// On a GPU `data`, `sum` and `sum_of_squares` must lie in memory the device reaches, like
     /// blocks of a [`UnifiedAllocator`](crate::UnifiedAllocator).
     fn reduce_moments_on<'scope>(
-        scope: &'scope Scope<'scope, '_>,
         data: &'scope [Self],
         stride: usize,
         sum: &'scope mut Self::SumOutput,
         sum_of_squares: &'scope mut Self::SumSqOutput,
+        scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error> {
         if stride > size_of::<Self>() {
             return Err(Error::InvalidShape {
@@ -732,10 +732,10 @@ pub trait ReduceMinMax: StorageElement + private::MinMax<<Self as ReduceMinMax>:
     /// On a GPU `data` and `result` must lie in memory the device reaches, like blocks of a
     /// [`UnifiedAllocator`](crate::UnifiedAllocator).
     fn reduce_minmax_on<'scope>(
-        scope: &'scope Scope<'scope, '_>,
         data: &'scope [Self],
         stride: usize,
         result: &'scope mut MinMaxResult<Self::Output>,
+        scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error> {
         if stride > size_of::<Self>() {
             return Err(Error::InvalidShape {
@@ -1059,15 +1059,15 @@ where
     Scalar::SumSqOutput: Clone + Default + core::ops::AddAssign + SumSqToF64,
 {
     /// Sum and sum of squares over all elements.
-    fn moments_all(&self) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput), Error> {
-        self.view().moments_all()
+    fn moments(&self) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput), Error> {
+        self.view().moments()
     }
 
     /// Sum and sum of squares along one axis, into new tensors.
     fn moments_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> MomentsAxisResult<Scalar, MAX_RANK, Self::Alloc>
     where
         Self::Alloc: Clone,
@@ -1079,7 +1079,7 @@ where
     fn moments_axis_into<AnyIndex, SumTensor, SumSqTensor>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
         sum_out: &mut SumTensor,
         sumsq_out: &mut SumSqTensor,
     ) -> Result<(), Error>
@@ -1092,15 +1092,15 @@ where
     }
 
     /// Sum over all elements.
-    fn sum_all(&self) -> Result<Scalar::SumOutput, Error> {
-        self.view().sum_all()
+    fn sum(&self) -> Result<Scalar::SumOutput, Error> {
+        self.view().sum()
     }
 
     /// Sum along one axis, into a new tensor.
     fn sum_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> Result<Tensor<Scalar::SumOutput, Self::Alloc, MAX_RANK>, Error>
     where
         Self::Alloc: Clone,
@@ -1112,7 +1112,7 @@ where
     fn sum_axis_into<AnyIndex, SumTensor>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
         out: &mut SumTensor,
     ) -> Result<(), Error>
     where
@@ -1123,15 +1123,15 @@ where
     }
 
     /// Euclidean norm over all elements.
-    fn norm_all(&self) -> Result<f64, Error> {
-        self.view().norm_all()
+    fn norm(&self) -> Result<f64, Error> {
+        self.view().norm()
     }
 
     /// Euclidean norm along one axis, into a new tensor.
     fn norm_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> Result<Tensor<f64, Self::Alloc, MAX_RANK>, Error>
     where
         Self::Alloc: Clone,
@@ -1143,7 +1143,7 @@ where
     fn norm_axis_into<AnyIndex, NormTensor>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
         out: &mut NormTensor,
     ) -> Result<(), Error>
     where
@@ -1167,15 +1167,15 @@ where
     Scalar::Output: Clone + Default + PartialOrd,
 {
     /// Minimum and maximum with their indices over all elements.
-    fn minmax_all(&self) -> Result<MinMaxResult<Scalar::Output>, Error> {
-        self.view().minmax_all()
+    fn minmax(&self) -> Result<MinMaxResult<Scalar::Output>, Error> {
+        self.view().minmax()
     }
 
     /// Minimum and maximum with their indices along one axis, into new tensors.
     fn minmax_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> MinMaxAxisResult<Scalar, MAX_RANK, Self::Alloc>
     where
         Self::Alloc: Clone,
@@ -1187,7 +1187,7 @@ where
     fn minmax_axis_into<AnyIndex, ValueTensor, IndexTensor>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
         min_out: &mut ValueTensor,
         argmin_out: &mut IndexTensor,
         max_out: &mut ValueTensor,
@@ -1202,30 +1202,30 @@ where
     }
 
     /// Minimum over all elements.
-    fn min_all(&self) -> Result<Scalar::Output, Error> {
-        self.view().min_all()
+    fn min(&self) -> Result<Scalar::Output, Error> {
+        self.view().min()
     }
 
     /// Index of the minimum over all elements.
-    fn argmin_all(&self) -> Result<usize, Error> {
-        self.view().argmin_all()
+    fn argmin(&self) -> Result<usize, Error> {
+        self.view().argmin()
     }
 
     /// Maximum over all elements.
-    fn max_all(&self) -> Result<Scalar::Output, Error> {
-        self.view().max_all()
+    fn max(&self) -> Result<Scalar::Output, Error> {
+        self.view().max()
     }
 
     /// Index of the maximum over all elements.
-    fn argmax_all(&self) -> Result<usize, Error> {
-        self.view().argmax_all()
+    fn argmax(&self) -> Result<usize, Error> {
+        self.view().argmax()
     }
 
     /// Minimum along one axis, into a new tensor.
     fn min_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> Result<Tensor<Scalar::Output, Self::Alloc, MAX_RANK>, Error>
     where
         Self::Alloc: Clone,
@@ -1237,7 +1237,7 @@ where
     fn argmin_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> Result<Tensor<usize, Self::Alloc, MAX_RANK>, Error>
     where
         Self::Alloc: Clone,
@@ -1249,7 +1249,7 @@ where
     fn max_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> Result<Tensor<Scalar::Output, Self::Alloc, MAX_RANK>, Error>
     where
         Self::Alloc: Clone,
@@ -1261,7 +1261,7 @@ where
     fn argmax_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> Result<Tensor<usize, Self::Alloc, MAX_RANK>, Error>
     where
         Self::Alloc: Clone,
@@ -1532,26 +1532,26 @@ mod tests {
 
     #[test]
     fn reductions_hold_along_axes_and_strided_views() {
-        use crate::tensor::{MinMaxResult, SliceRange, Tensor};
+        use crate::tensor::{KeepDims, MinMaxResult, SliceRange, Tensor};
 
         let data: Vec<f32> = (0..12).map(|i| i as f32).collect();
         let a = Tensor::<f32>::from_slice(&data, &[3, 4]).unwrap();
         let a_even = a.slice(&[SliceRange::full(), SliceRange::range_step(0, 4, 2)]).unwrap();
 
-        let sum_all = a_even.sum_all().unwrap();
-        assert!((sum_all - 30.0).abs() < 1e-6);
+        let sum = a_even.sum().unwrap();
+        assert!((sum - 30.0).abs() < 1e-6);
 
-        let norm_all = a_even.norm_all().unwrap();
-        assert!((norm_all - 14.832396974191326).abs() < 1e-9);
+        let norm = a_even.norm().unwrap();
+        assert!((norm - 14.832396974191326).abs() < 1e-9);
 
-        let (sum_axis0, sumsq_axis0) = a_even.moments_axis(0, false).unwrap();
+        let (sum_axis0, sumsq_axis0) = a_even.moments_axis(0, KeepDims::Collapse).unwrap();
         assert_eq!(sum_axis0.shape(), &[2]);
         assert!((sum_axis0.as_slice()[0] - 12.0).abs() < 1e-6);
         assert!((sum_axis0.as_slice()[1] - 18.0).abs() < 1e-6);
         assert!((sumsq_axis0.as_slice()[0] - 80.0).abs() < 1e-6);
         assert!((sumsq_axis0.as_slice()[1] - 140.0).abs() < 1e-6);
 
-        let sum_axis1_keep = a_even.sum_axis(-1_i32, true).unwrap();
+        let sum_axis1_keep = a_even.sum_axis(-1_i32, KeepDims::Keep).unwrap();
         assert_eq!(sum_axis1_keep.shape(), &[3, 1]);
         assert!((sum_axis1_keep.as_slice()[0] - 2.0).abs() < 1e-6);
         assert!((sum_axis1_keep.as_slice()[1] - 10.0).abs() < 1e-6);
@@ -1562,19 +1562,19 @@ mod tests {
             min_index: argmin_axis0,
             max_value: max_axis0,
             max_index: argmax_axis0,
-        } = a_even.minmax_axis(0, false).unwrap();
+        } = a_even.minmax_axis(0, KeepDims::Collapse).unwrap();
         assert_eq!(min_axis0.as_slice(), &[0.0, 2.0]);
         assert_eq!(max_axis0.as_slice(), &[8.0, 10.0]);
         assert_eq!(argmin_axis0.as_slice(), &[0, 0]);
         assert_eq!(argmax_axis0.as_slice(), &[2, 2]);
 
         let reversed = a.slice(&[SliceRange::full(), SliceRange::range_step(3, 0, -1)]).unwrap();
-        let reversed_sum = reversed.sum_axis(-1_i32, false).unwrap();
+        let reversed_sum = reversed.sum_axis(-1_i32, KeepDims::Collapse).unwrap();
         assert_eq!(reversed_sum.shape(), &[3]);
         assert_slices_close(reversed_sum.as_slice(), &[6.0, 18.0, 30.0], "reversed sum");
 
-        let reversed_argmin = reversed.argmin_axis(-1_i32, false).unwrap();
-        let reversed_argmax = reversed.argmax_axis(-1_i32, false).unwrap();
+        let reversed_argmin = reversed.argmin_axis(-1_i32, KeepDims::Collapse).unwrap();
+        let reversed_argmax = reversed.argmax_axis(-1_i32, KeepDims::Collapse).unwrap();
         assert_eq!(reversed_argmin.as_slice(), &[2, 2, 2]);
         assert_eq!(reversed_argmax.as_slice(), &[0, 0, 0]);
     }
@@ -1598,8 +1598,8 @@ mod tests {
         let mut extremes = Box::new_in(unset, unified);
         stream
             .scope(|scope| {
-                f32::reduce_moments_on(scope, &data, stride, &mut sum, &mut sum_of_squares)?;
-                f32::reduce_minmax_on(scope, &data, stride, &mut extremes)
+                f32::reduce_moments_on(&data, stride, &mut sum, &mut sum_of_squares, scope)?;
+                f32::reduce_minmax_on(&data, stride, &mut extremes, scope)
             })
             .unwrap();
         let (expected_sum, expected_sum_of_squares) = f32::reduce_moments(&data, stride).unwrap();
@@ -1609,7 +1609,7 @@ mod tests {
         // A stride past the element would read `data.len()` values past the slice.
         assert!(matches!(f32::reduce_minmax(&data, 2 * stride), Err(Error::InvalidShape { .. })));
         let refused =
-            stream.scope(|scope| f32::reduce_moments_on(scope, &data, 2 * stride, &mut sum, &mut sum_of_squares));
+            stream.scope(|scope| f32::reduce_moments_on(&data, 2 * stride, &mut sum, &mut sum_of_squares, scope));
         assert!(matches!(refused, Err(Error::InvalidShape { .. })));
     }
 }

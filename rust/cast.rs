@@ -234,9 +234,9 @@ pub fn cast<S: CastDType, D: CastDType>(source: &[S], dest: &mut [D]) -> Result<
 /// On a GPU, `source` and `dest` must lie in memory the device reaches, like blocks of a
 /// [`UnifiedAllocator`](crate::UnifiedAllocator).
 pub fn cast_on<'scope, S: CastDType, D: CastDType>(
-    scope: &'scope Scope<'scope, '_>,
     source: &'scope [S],
     dest: &'scope mut [D],
+    scope: &'scope Scope<'scope, '_>,
 ) -> Result<(), Error> {
     cast_with(source, dest, scope.stream())
 }
@@ -1015,7 +1015,7 @@ mod tests {
         let (mut source, mut found) = (Vec::new_in(unified), Vec::new_in(unified));
         source.extend_from_slice(&values);
         found.resize(values.len(), bf16(0));
-        stream.scope(|scope| cast_on(scope, &source, &mut found)).unwrap();
+        stream.scope(|scope| cast_on(&source, &mut found, scope)).unwrap();
         let mut expected = [bf16(0); 6];
         cast(&values, &mut expected).unwrap();
         assert_eq!(found.iter().map(|value| value.0).collect::<Vec<_>>(), expected.map(|value| value.0));

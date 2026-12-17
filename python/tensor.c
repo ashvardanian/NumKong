@@ -506,6 +506,21 @@ Tensor *Tensor_new(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape) {
     return tensor;
 }
 
+Tensor *Tensor_new_unified(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape, nk_capability_t capabilities,
+                           nk_stream_t stream) {
+    size_t total_bytes = 0;
+    Tensor *tensor = tensor_header_new(dtype, rank, shape, &total_bytes);
+    if (!tensor) return NULL;
+    tensor->capabilities = capabilities;
+    nk_status_t status;
+    Py_BEGIN_ALLOW_THREADS;
+    status = nk_memory_allocate_unified_best(total_bytes, (void **)&tensor->data, capabilities, stream);
+    Py_END_ALLOW_THREADS;
+    if (check_status(status)) return tensor;
+    Py_DECREF(tensor);
+    return NULL;
+}
+
 Tensor *Tensor_view(Tensor *source, char *data_ptr, nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape,
                     Py_ssize_t const *strides) {
     if (rank > NUMKONG_TENSOR_MAX_RANK) {
@@ -537,6 +552,39 @@ Tensor *Tensor_view(Tensor *source, char *data_ptr, nk_dtype_t dtype, size_t ran
     view->data = data_ptr;
 
     return view;
+}
+
+PackedBuffer *PackedBuffer_new(PyTypeObject *type, nk_dtype_t dtype, nk_size_t bytes, Tensor *storage) {
+    PackedBuffer *packed = PyObject_NewVar(PackedBuffer, type, storage ? 0 : (Py_ssize_t)bytes);
+    if (!packed) return NULL;
+    packed->dtype = dtype;
+    packed->bytes = bytes;
+    packed->storage = storage;
+    Py_XINCREF(storage);
+    return packed;
+}
+
+void PackedBuffer_dealloc(PyObject *self) {
+    Py_XDECREF(((PackedBuffer *)self)->storage);
+    Py_DECREF(Py_TYPE(self));
+    PyObject_Free(self);
+}
+
+PyObject *PackedBuffer_get_dtype(PyObject *self, void *closure) {
+    nk_unused_(closure);
+    return PyUnicode_FromString(nk_dtype_python_name(((PackedBuffer *)self)->dtype));
+}
+
+PyObject *PackedBuffer_get_nbytes(PyObject *self, void *closure) {
+    nk_unused_(closure);
+    return PyLong_FromSize_t(((PackedBuffer *)self)->bytes);
+}
+
+int PackedBuffer_capabilities(PackedBuffer const *packed, nk_capability_t *capabilities) {
+    DLDevice const device = PackedBuffer_device(packed);
+    if (device.device_type != kDLCPU) return device_capabilities(device, capabilities);
+    *capabilities = packed->storage && packed->storage->capabilities ? packed->storage->capabilities : nk_cap_cpus_k;
+    return 1;
 }
 
 DLDevice py_object_device(PyObject *object) {
@@ -1448,22 +1496,8 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
         return out_obj;
     }
 
-    Tensor *result;
-    if (capabilities) {
-        size_t total_bytes = 0;
-        result = tensor_header_new(tensor->dtype, tensor->rank, tensor->shape, &total_bytes);
-        if (!result) return NULL;
-        result->capabilities = capabilities;
-        nk_status_t status;
-        Py_BEGIN_ALLOW_THREADS;
-        status = nk_memory_allocate_unified_best(total_bytes, (void **)&result->data, capabilities, stream);
-        Py_END_ALLOW_THREADS;
-        if (!check_status(status)) {
-            Py_DECREF(result);
-            return NULL;
-        }
-    }
-    else result = Tensor_new(tensor->dtype, tensor->rank, tensor->shape);
+    Tensor *result = capabilities ? Tensor_new_unified(tensor->dtype, tensor->rank, tensor->shape, capabilities, stream)
+                                  : Tensor_new(tensor->dtype, tensor->rank, tensor->shape);
     if (!result) return NULL;
 
     linearize_cast_into(tensor->data, tensor->dtype, result->data, tensor->dtype, tensor->rank, tensor->shape,

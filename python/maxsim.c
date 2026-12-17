@@ -22,18 +22,8 @@ static void MaxSimPackedMatrix_dealloc(PyObject *self) {
 
 static PyObject *MaxSimPackedMatrix_repr(PyObject *self) {
     MaxSimPackedMatrix *mm = (MaxSimPackedMatrix *)self;
-    return PyUnicode_FromFormat("<MaxSimPackedMatrix vectors=%zu depth=%zu dtype='%s' nbytes=%zu>", (size_t)mm->vectors,
-                                (size_t)mm->depth, nk_dtype_python_name(mm->dtype), (size_t)mm->bytes);
-}
-
-static PyObject *MaxSimPackedMatrix_get_vectors(PyObject *self, void *closure) {
-    nk_unused_(closure);
-    return PyLong_FromSize_t(((MaxSimPackedMatrix *)self)->vectors);
-}
-
-static PyObject *MaxSimPackedMatrix_get_depth(PyObject *self, void *closure) {
-    nk_unused_(closure);
-    return PyLong_FromSize_t(((MaxSimPackedMatrix *)self)->depth);
+    return PyUnicode_FromFormat("<MaxSimPackedMatrix dtype='%s' nbytes=%zu>", nk_dtype_python_name(mm->dtype),
+                                (size_t)Py_SIZE(self));
 }
 
 static PyObject *MaxSimPackedMatrix_get_dtype(PyObject *self, void *closure) {
@@ -43,38 +33,35 @@ static PyObject *MaxSimPackedMatrix_get_dtype(PyObject *self, void *closure) {
 
 static PyObject *MaxSimPackedMatrix_get_nbytes(PyObject *self, void *closure) {
     nk_unused_(closure);
-    return PyLong_FromSize_t(((MaxSimPackedMatrix *)self)->bytes);
+    return PyLong_FromSsize_t(Py_SIZE(self));
+}
+
+static int maxsim_packed_shape(MaxSimPackedMatrix const *mm, nk_capability_t capabilities, nk_stream_t stream,
+                               nk_size_t *vectors, nk_size_t *depth) {
+    nk_dots_packed_shape_punned_t shape_fn = NULL;
+    nk_capability_t cap = 0;
+    nk_find_kernel_punned(nk_kernel_maxsim_packed_shape_k, mm->dtype, capabilities, (nk_kernel_punned_t *)&shape_fn,
+                          &cap);
+    if (!shape_fn || !cap) {
+        PyErr_Format(PyExc_LookupError, "No maxsim_packed_shape kernel for dtype '%s'",
+                     nk_dtype_python_name(mm->dtype));
+        return 0;
+    }
+    return check_status(shape_fn(mm->start, vectors, depth, stream));
 }
 
 static PyObject *MaxSimPackedMatrix_get_shape(PyObject *self, void *closure) {
     nk_unused_(closure);
-    MaxSimPackedMatrix *mm = (MaxSimPackedMatrix *)self;
-    nk_dots_packed_shape_punned_t shape_fn = NULL;
-    nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_maxsim_packed_shape_k, mm->dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&shape_fn,
-                          &cap);
-    if (!shape_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No packed_shape kernel for dtype '%s'",
-                     nk_dtype_to_pybuffer_typestr(mm->dtype));
-        return NULL;
-    }
-    nk_size_t vectors = 0, depth = 0;
-    if (!check_status(shape_fn(mm->start, &vectors, &depth, NULL))) return NULL;
-    PyObject *vectors_integer = PyLong_FromSsize_t((Py_ssize_t)vectors);
-    PyObject *depth_integer = PyLong_FromSsize_t((Py_ssize_t)depth);
-    PyObject *shape = vectors_integer && depth_integer ? PyTuple_Pack(2, vectors_integer, depth_integer) : NULL;
-    Py_XDECREF(vectors_integer);
-    Py_XDECREF(depth_integer);
-    return shape;
+    nk_size_t shape[2];
+    if (!maxsim_packed_shape((MaxSimPackedMatrix *)self, nk_cap_cpus_k, NULL, &shape[0], &shape[1])) return NULL;
+    return named_sizes(MaxSimPackedShapeType, shape);
 }
 
 static PyGetSetDef MaxSimPackedMatrix_getset[] = {
-    {"vectors", MaxSimPackedMatrix_get_vectors, NULL, "Number of vectors", NULL},
-    {"depth", MaxSimPackedMatrix_get_depth, NULL, "Number of dimensions per vector (depth)", NULL},
+    {"shape", MaxSimPackedMatrix_get_shape, NULL,
+     "MaxSimPackedShape (vectors, depth) read from the packed buffer header.", NULL},
     {"dtype", MaxSimPackedMatrix_get_dtype, NULL, "Data type of the packed vectors", NULL},
     {"nbytes", MaxSimPackedMatrix_get_nbytes, NULL, "Size of the packed buffer in bytes", NULL},
-    {"shape", MaxSimPackedMatrix_get_shape, NULL, "Dimensions (vectors, depth) read from the packed buffer header",
-     NULL},
     {NULL, NULL, NULL, NULL, NULL},
 };
 
@@ -83,11 +70,12 @@ static PyObject *MaxSimPackedMatrix_pack_size(PyObject *cls, PyObject *const *ar
     nk_unused_(cls);
 
     PyObject *vector_count_obj = NULL, *depth_obj = NULL, *dtype_obj = NULL;
+    nk_capability_t capabilities = nk_cap_cpus_k;
     Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     Py_ssize_t total = nargs + nkw;
 
-    if (nargs < 2 || total > 3 || nargs > 3) {
-        PyErr_SetString(PyExc_TypeError, "pack_size(vectors, depth, /, dtype='bf16')");
+    if (nargs < 2 || total > 4 || nargs > 3) {
+        PyErr_SetString(PyExc_TypeError, "pack_size(vectors, depth, /, dtype, *, capabilities=None)");
         return NULL;
     }
 
@@ -104,6 +92,9 @@ static PyObject *MaxSimPackedMatrix_pack_size(PyObject *cls, PyObject *const *ar
                 return NULL;
             }
             dtype_obj = value;
+        }
+        else if (PyUnicode_CompareWithASCIIString(name, "capabilities") == 0) {
+            if (!parse_capabilities_keyword(value, &capabilities)) return NULL;
         }
         else {
             PyErr_Format(PyExc_TypeError, "pack_size() got unexpected keyword argument '%S'", name);
@@ -128,8 +119,8 @@ static PyObject *MaxSimPackedMatrix_pack_size(PyObject *cls, PyObject *const *ar
 
     nk_dots_pack_size_punned_t size_fn = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_maxsim_pack_size_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&size_fn,
-                          &cap);
+    nk_find_kernel_punned(nk_kernel_maxsim_pack_size_k, dtype, capabilities & nk_cap_cpus_k,
+                          (nk_kernel_punned_t *)&size_fn, &cap);
     if (!size_fn || !cap) {
         PyErr_Format(PyExc_LookupError, "No maxsim pack_size kernel for dtype '%s'",
                      nk_dtype_to_pybuffer_typestr(dtype));
@@ -297,9 +288,6 @@ PyObject *api_maxsim_pack(PyObject *self, PyObject *const *args, Py_ssize_t narg
     }
 
     packed->dtype = target_dtype;
-    packed->vectors = vectors;
-    packed->depth = depth;
-    packed->bytes = packed_size;
 
     nk_maxsim_pack_punned_t pack_fn = NULL;
     cap = nk_cap_serial_k;
@@ -387,11 +375,10 @@ PyObject *api_maxsim_packed(PyObject *self, PyObject *const *args, Py_ssize_t na
                      nk_dtype_to_pybuffer_typestr(queries->dtype), nk_dtype_to_pybuffer_typestr(documents->dtype));
         return NULL;
     }
-    if (queries->depth != documents->depth) {
-        PyErr_Format(PyExc_ValueError, "depth mismatch: queries have depth=%zu but documents have depth=%zu",
-                     (size_t)queries->depth, (size_t)documents->depth);
+    nk_size_t query_count, document_count, depth, document_depth;
+    if (!maxsim_packed_shape(queries, capabilities, stream, &query_count, &depth) ||
+        !maxsim_packed_shape(documents, capabilities, stream, &document_count, &document_depth))
         return NULL;
-    }
 
     nk_maxsim_packed_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
@@ -402,8 +389,8 @@ PyObject *api_maxsim_packed(PyObject *self, PyObject *const *args, Py_ssize_t na
         return NULL;
     }
 
-    return maxsim_result_to_py_number(kernel, stream, queries->dtype, queries->start, documents->start,
-                                      queries->vectors, documents->vectors, queries->depth);
+    return maxsim_result_to_py_number(kernel, stream, queries->dtype, queries->start, documents->start, query_count,
+                                      document_count, depth);
 }
 
 char const doc_maxsim[] =                                                            //
@@ -576,9 +563,6 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
             goto cleanup;
         }
         query_packed->dtype = target_dtype;
-        query_packed->vectors = query_count;
-        query_packed->depth = query_depth;
-        query_packed->bytes = q_pack_size;
 
         document_packed = PyObject_NewVar(MaxSimPackedMatrix, MaxSimPackedMatrixType, d_pack_size);
         if (!document_packed) {
@@ -586,9 +570,6 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
             goto cleanup;
         }
         document_packed->dtype = target_dtype;
-        document_packed->vectors = document_count;
-        document_packed->depth = document_depth;
-        document_packed->bytes = d_pack_size;
 
         PyThreadState *save = PyEval_SaveThread();
         nk_status_t status = pack_fn(queries_buffer.buf, query_count, query_depth, query_stride, query_packed->start,

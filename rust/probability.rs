@@ -102,11 +102,6 @@ pub trait KullbackLeibler: Sized {
     type Output;
     /// Computes the Kullback-Leibler divergence of `a` from `b`.
     fn kullbackleibler(a: &[Self], b: &[Self]) -> Result<Self::Output, Error>;
-
-    /// Alias for `kullbackleibler`.
-    fn kl(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        Self::kullbackleibler(a, b)
-    }
 }
 
 impl KullbackLeibler for f64 {
@@ -188,11 +183,6 @@ pub trait JensenShannon: Sized {
     type Output;
     /// Computes the Jensen-Shannon divergence between `a` and `b`.
     fn jensenshannon(a: &[Self], b: &[Self]) -> Result<Self::Output, Error>;
-
-    /// Alias for `jensenshannon`.
-    fn js(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        Self::jensenshannon(a, b)
-    }
 }
 
 impl JensenShannon for f64 {
