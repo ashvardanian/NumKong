@@ -290,6 +290,19 @@ test("Packed GEMM with pre-allocated out", () => {
   assertAlmostEqual(arr[3], 5.0, 0.01); // [4,5,6]·[0,1,0]
 });
 
+test("Matmul gradients (dotsPackTransposed, dotsPackedGradients)", () => {
+  // For c = a @ b.T, the gradients are dA = dC @ b and dB = dC.T @ a
+  const a = numkong.Matrix.fromTypedArray(new numkong.BFloat16Array([1, 2, 3, 4, 5, 6]), 2, 3, numkong.DType.BF16);
+  const b = numkong.Matrix.fromTypedArray(new numkong.BFloat16Array([1, 0, 2, 0, 1, 1]), 2, 3, numkong.DType.BF16);
+  const cGradient = numkong.Matrix.fromTypedArray(new Float32Array([1, 2, 3, 4]), 2, 2);
+  const packed = numkong.dotsPackTransposed(b);
+  assert.strictEqual(packed.columns, 3);
+  assert.strictEqual(packed.depth, 2);
+  const { aGradient, bGradient } = numkong.dotsPackedGradients(a, packed, cGradient);
+  assert.deepStrictEqual(Array.from(aGradient.toTypedArray()), [1, 2, 4, 3, 4, 10]);
+  assert.deepStrictEqual(Array.from(bGradient.toTypedArray()), [13, 17, 21, 18, 24, 30]);
+});
+
 test("Symmetric GEMM (dotsSymmetric) — upper triangle", () => {
   // 4x3 matrix of vectors
   const mData = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1]);

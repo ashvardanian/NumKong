@@ -1793,6 +1793,15 @@ error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
     error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
     std::uniform_real_distribution<float> gradient_distribution(-1, 1);
+    auto const gradients = [&](auto const *c_gradient, auto const *a, nk_f32_t *b_gradient, std::size_t rows,
+                               std::size_t columns, std::size_t depth, std::size_t c_gradient_stride,
+                               std::size_t a_stride, std::size_t b_gradient_stride) {
+        nk_workspace_t const workspace = workspace_of(stats, backend, gradients_fn, rows, columns, depth);
+        auto scratch = make_vector<std::byte>(backend, workspace.fastest_bytes);
+        backend.call(kernel_of(gradients_fn), c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride,
+                     a_stride, b_gradient_stride, scratch.raw_values_data(), workspace.fastest_bytes);
+        return backend.synchronize();
+    };
     double const infinity = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
     double const largest = (std::numeric_limits<float>::max)();
     // The largest A of each dtype, and one far below it that still overflows past a tiny gradient
@@ -1810,6 +1819,9 @@ error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
              special_t {{0x1p127, -0x1p127, 0x1p-30}, {huge, 0, huge, 0, 0, wide}, 2, {0, 0x1p-30 * wide}},
              // Two products that each round to zero sum to a subnormal within the absolute term
              special_t {{0x1p-149, 0x1p-149}, {0.5, 0.5}, 1, {0x1p-149}, 3 * 0x1p-150},
+             // A full mantissa of dC far below A's scale, and one with bits in every BF16 third
+             special_t {{0x1.fffffep-120}, {wide}, 1, {0x1.fffffep-120 * wide}},
+             special_t {{0x1.00808p+0}, {1}, 1, {0x1.00808p+0}},
              // A sum over no rows is zero
              special_t {{}, {}, 1, {0}},
              // Four products cancelling to zero land anywhere up to the finite extremes, never past
@@ -1822,9 +1834,10 @@ error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
         for (std::size_t row = 0; row < rows; ++row) c_gradient[row] = narrow<f32_t>(values.c_gradient[row]);
         for (std::size_t index = 0; index < rows * depth; ++index) a[index] = narrow<scalar_t>(values.a[index]);
         fill_canary(b_gradient);
-        backend.call(gradients_fn, c_gradient.raw_values_data(), a.raw_values_data(), b_gradient.raw_values_data(),
-                     rows, 1, depth, sizeof(nk_f32_t), depth * sizeof(scalar_t), depth * sizeof(nk_f32_t));
-        if (!stats.expect_status(backend.synchronize())) return stats;
+        if (!stats.expect_status(gradients(c_gradient.raw_values_data(), a.raw_values_data(),
+                                           b_gradient.raw_values_data(), rows, 1, depth, sizeof(nk_f32_t),
+                                           depth * sizeof(scalar_t), depth * sizeof(nk_f32_t))))
+            return stats;
         for (std::size_t depth_index = 0; depth_index < depth; ++depth_index) {
             stats.accumulate_bounded(b_gradient[depth_index], values.expected[depth_index], values.bound);
         }
@@ -1845,10 +1858,11 @@ error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
             expected += to_double(gradient) * to_double(value);
         }
         std::byte *const output = b_gradient.raw_values_data() + 1;
-        backend.call(gradients_fn, reinterpret_cast<nk_f32_t const *>(c_gradient.raw_values_data()),
-                     reinterpret_cast<typename scalar_t::raw_t const *>(a.raw_values_data()),
-                     reinterpret_cast<nk_f32_t *>(output), rows, 1, 1, c_pitch, a_pitch, b_pitch);
-        if (!stats.expect_status(backend.synchronize())) return stats;
+        if (!stats.expect_status(gradients(reinterpret_cast<nk_f32_t const *>(c_gradient.raw_values_data()),
+                                           reinterpret_cast<typename scalar_t::raw_t const *>(a.raw_values_data()),
+                                           reinterpret_cast<nk_f32_t *>(output), rows, 1, 1, c_pitch, a_pitch,
+                                           b_pitch)))
+            return stats;
         f32_t result;
         std::memcpy(&result, output, sizeof(result));
         stats.accumulate_bounded(result, expected, (rows + 2) * nk_accumulation_error_bound(nk_f32_k) * expected);
@@ -1868,10 +1882,10 @@ error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
         if (!(in_a ? place_special(sweep, a, rows, depth, a_values)
                    : place_special(sweep, c_gradient, rows, columns, c_values)))
             continue;
-        backend.call(gradients_fn, c_gradient.raw_values_data(), a.raw_values_data(), b_gradient.raw_values_data(),
-                     rows, columns, depth, c_values * sizeof(nk_f32_t), a_values * sizeof(scalar_t),
-                     b_values * sizeof(nk_f32_t));
-        if (!stats.expect_status(backend.synchronize())) return stats;
+        if (!stats.expect_status(gradients(
+                c_gradient.raw_values_data(), a.raw_values_data(), b_gradient.raw_values_data(), rows, columns, depth,
+                c_values * sizeof(nk_f32_t), a_values * sizeof(scalar_t), b_values * sizeof(nk_f32_t))))
+            return stats;
         bool reported = false;
         for (std::size_t column = 0; column < columns && !reported; ++column)
             for (std::size_t depth_index = 0; depth_index < depth && !reported; ++depth_index) {
@@ -1905,10 +1919,10 @@ error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
             std::vector<nk_f32_t> canaries(columns * b_values);
             std::memcpy(canaries.data(), b_gradient.raw_values_data(), b_gradient.size_bytes());
 
-            backend.call(gradients_fn, c_gradient.raw_values_data(), a.raw_values_data(), b_gradient.raw_values_data(),
-                         rows, columns, depth, c_values * sizeof(nk_f32_t), a_values * sizeof(scalar_t),
-                         b_values * sizeof(nk_f32_t));
-            if (!stats.expect_status(backend.synchronize())) return stats;
+            if (!stats.expect_status(gradients(
+                    c_gradient.raw_values_data(), a.raw_values_data(), b_gradient.raw_values_data(), rows, columns,
+                    depth, c_values * sizeof(nk_f32_t), a_values * sizeof(scalar_t), b_values * sizeof(nk_f32_t))))
+                return stats;
 
             for (std::size_t column = 0; column < columns; ++column) {
                 for (std::size_t depth_index = 0; depth_index < depth; ++depth_index) {

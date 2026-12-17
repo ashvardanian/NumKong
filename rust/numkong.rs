@@ -217,7 +217,7 @@ pub use tensor::{
 #[cfg(feature = "parallel")]
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
 pub use dots::DotsPackedParallelOps;
-pub use dots::{Dots, DotsPackedMatrix, DotsPackedOps, SymmetricDotsOps};
+pub use dots::{Dots, DotsGradients, DotsPackedGradientsOps, DotsPackedMatrix, DotsPackedOps, SymmetricDotsOps};
 
 // Re-export batched spatial-distance types
 pub use spatials::{
@@ -247,10 +247,10 @@ pub use maxsim::{MaxSim, MaxSimPackedMatrix};
 pub mod prelude {
     pub use crate::{
         AllCloseOps, AngularsPackedOps, AttentionRope, BitwiseReductionsOps, BlendOps, CastOps, DenseToScaledOps,
-        DotsPackedMatrix, DotsPackedOps, EachRmsCast, EachRmsNorm, EachSwiGlu, EuclideansPackedOps, FmaOps,
-        HammingsPackedOps, JaccardsPackedOps, Matrix, MinMaxOps, MomentsOps, Reductions, ScaleOps, ScaledTensor,
-        SumOps, Tensor, TensorMut, TensorRef, TensorSpan, TensorView, TrigAtanOps, TrigCosOps, TrigSinOps, Vector,
-        VectorSpan, VectorView,
+        DotsPackedGradientsOps, DotsPackedMatrix, DotsPackedOps, EachRmsCast, EachRmsNorm, EachSwiGlu,
+        EuclideansPackedOps, FmaOps, HammingsPackedOps, JaccardsPackedOps, Matrix, MinMaxOps, MomentsOps, Reductions,
+        ScaleOps, ScaledTensor, SumOps, Tensor, TensorMut, TensorRef, TensorSpan, TensorView, TrigAtanOps, TrigCosOps,
+        TrigSinOps, Vector, VectorSpan, VectorView,
     };
 
     #[cfg(feature = "parallel")]

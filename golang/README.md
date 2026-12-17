@@ -283,6 +283,19 @@ func main() {
 `DotsPackedU8` takes `[]uint8` and produces `[]uint32` (widened).
 The same widening pattern applies to `AngularsPacked*` and `EuclideansPacked*` variants.
 
+For training C = A × Bᵀ, `NewDotsPackedMatrixTransposedBF16` packs a weight from B itself, read as its transpose.
+`DotsPackedGradientsBF16` then writes both `float32` gradients, of A and of B, from the gradient of C.
+`BFloat16` and `Float16` slices hold raw bit patterns, and the `F16` and `F32` variants follow the same shape.
+
+```go
+aBits := []nk.BFloat16{0x3F80, 0x4000, 0x4040, 0x4080} // A: 2×2, the values 1, 2, 3 and 4
+bBits := []nk.BFloat16{0x3F80, 0, 0x4000, 0x3F80, 0xBF80, 0x4040} // B: 3×2
+cGradient := []float32{1, -2, 0.5, 3, 1, -1} // 2×3
+bTransposed := nk.NewDotsPackedMatrixTransposedBF16(bBits, 2, 3)
+aGradient, bGradient := make([]float32, 2*2), make([]float32, 3*2)
+nk.DotsPackedGradientsBF16(aBits, bTransposed, cGradient, aGradient, bGradient, 2)
+```
+
 ## Symmetric Kernels for SYRK-Like Workloads
 
 Symmetric kernels compute self-similarity or self-distance matrices.

@@ -64,6 +64,7 @@ NUMKONG_API nk_status_t nk_find_kernel_punned(nk_kernel_kind_t kind, nk_dtype_t 
     case nk_kernel_dots_packed_gradients_k:
     case nk_kernel_dots_packed_shape_k:
     case nk_kernel_dots_packed_workspace_k:
+    case nk_kernel_dots_packed_gradients_workspace_k:
     case nk_kernel_dots_symmetric_workspace_k:
     case nk_kernel_dots_symmetric_k: return nk_dots_find_kernel(kind, dtype, capabilities, kernel, capability);
     case nk_kernel_hammings_packed_k:

@@ -2721,12 +2721,15 @@ fn check_outputs<Distance>(
     Ok((columns * core::mem::size_of::<Distance>(), rotations))
 }
 
-/// Runs `kernel` on a workspace of `bytes` from `alloc`, released when it returns.
-fn with_workspace<Alloc: Allocator>(
+/// Runs `kernel` on a workspace of `bytes` from `alloc`, released when it returns, or on null if 0.
+pub(crate) fn with_workspace<Alloc: Allocator>(
     alloc: &Alloc,
     bytes: usize,
     kernel: impl FnOnce(*mut u8) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    if bytes == 0 {
+        return kernel(null_mut());
+    }
     let layout = Layout::from_size_align(bytes, DEFAULT_ALIGNMENT).map_err(|_| Error::AllocationFailed)?;
     let workspace = alloc.allocate(layout).map_err(|_| Error::AllocationFailed)?.cast::<u8>();
     let result = kernel(workspace.as_ptr());

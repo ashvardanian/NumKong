@@ -735,6 +735,26 @@ NUMKONG_API nk_status_t nk_dots_packed_u1_best(nk_u1x8_t const *a, void const *b
                                                nk_capability_t capabilities, nk_stream_t stream);
 
 /**
+ *  @brief Reports the scratch @c nk_dots_packed_gradients_bf16_best accepts for these shapes.
+ *  @param[in] rows The number of rows of A and of C's gradient, the dimension summed over.
+ *  @param[in] columns The number of columns of C's gradient and rows of B's gradient.
+ *  @param[in] depth The number of columns of A and of B's gradient.
+ *  @param[out] workspace The scratch the call accepts, all zero when it never takes any.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
+ *  @param[in] stream Null on the CPU, or the GPU stream of the call, whose device sets the sizes.
+ *
+ *  @par Statuses:
+ *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
+ */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_best(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                     nk_workspace_t *workspace,
+                                                                     nk_capability_t capabilities, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_best(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                    nk_workspace_t *workspace,
+                                                                    nk_capability_t capabilities, nk_stream_t stream);
+
+/**
  *  @brief Gradient of the packed B matrix, the transposed product of C's gradient and A, in F32.
  *
  *  For C = A × Bᵀ, where B holds @p columns rows of @p depth values as @c nk_dots_pack_bf16_best
@@ -742,9 +762,9 @@ NUMKONG_API nk_status_t nk_dots_packed_u1_best(nk_u1x8_t const *a, void const *b
  *  for dC = @p c_gradient and A = @p a, overwriting what it held. Sums run in F32 in the order of
  *  the rows, within (rows + 2) · 2⁻²² of Σ |dC[r][j] × A[r][l]| plus (rows + 1) · 2⁻¹⁵⁰ for the
  *  products that round to subnormals, on every capability. An output whose F32 sum leaves the
- *  range on the way sums again in F64, where products are exact, and rounds to F32 once, so a
- *  finite true gradient stays finite, saturating at F32's largest value past its range, while
- *  infinities and NaNs in the inputs follow IEEE. Strides are any byte counts.
+ *  range on the way sums again in F32 below the largest exponent of its products and scales back
+ *  once, so a finite true gradient stays finite, saturating at F32's largest value past its range,
+ *  while infinities and NaNs in the inputs follow IEEE. Strides are any byte counts.
  *
  *  @param[in] c_gradient The F32 gradient of C: @p rows rows of @p columns values.
  *  @param[in] a The A matrix of the forward product: @p rows rows of @p depth values.
@@ -755,22 +775,30 @@ NUMKONG_API nk_status_t nk_dots_packed_u1_best(nk_u1x8_t const *a, void const *b
  *  @param[in] c_gradient_stride The row stride in bytes of @p c_gradient.
  *  @param[in] a_stride The row stride in bytes of @p a.
  *  @param[in] b_gradient_stride The row stride in bytes of @p b_gradient.
+ *  @param[in,out] workspace Scratch of @p workspace_bytes on an @c nk_default_alignment_k boundary,
+ *      a size the record of @c nk_dots_packed_gradients_workspace_bf16_best accepts for @p rows,
+ *      @p columns and @p depth.
+ *  @param[in] workspace_bytes The bytes of @p workspace.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c nk_unexpected_dimensions_k A capability that needs @p workspace found it too short.
+ *  - @c nk_misaligned_k A capability that needs @p workspace found it off its boundary.
  */
 NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_best(nk_f32_t const *c_gradient, nk_bf16_t const *a,
                                                            nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                            nk_size_t depth, nk_size_t c_gradient_stride,
                                                            nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                           void *workspace, nk_size_t workspace_bytes,
                                                            nk_capability_t capabilities, nk_stream_t stream);
 /** @copydoc nk_dots_packed_gradients_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_best(nk_f32_t const *c_gradient, nk_f16_t const *a,
                                                           nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                           nk_size_t depth, nk_size_t c_gradient_stride,
                                                           nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                          void *workspace, nk_size_t workspace_bytes,
                                                           nk_capability_t capabilities, nk_stream_t stream);
 
 /**
@@ -1142,17 +1170,27 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_serial(nk_f16_t const *b, nk
 NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_serial(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
                                                            nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                            nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_serial(nk_size_t rows, nk_size_t columns,
+                                                                       nk_size_t depth, nk_workspace_t *workspace,
+                                                                       nk_stream_t stream);
 /** @copydoc nk_dots_packed_gradients_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_serial(nk_f32_t const *c_gradient, nk_bf16_t const *a,
                                                              nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                              nk_size_t depth, nk_size_t c_gradient_stride,
                                                              nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                             void *workspace, nk_size_t workspace_bytes,
                                                              nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_serial(nk_size_t rows, nk_size_t columns,
+                                                                      nk_size_t depth, nk_workspace_t *workspace,
+                                                                      nk_stream_t stream);
 /** @copydoc nk_dots_packed_gradients_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gradient, nk_f16_t const *a,
                                                             nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                             nk_size_t depth, nk_size_t c_gradient_stride,
                                                             nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                            void *workspace, nk_size_t workspace_bytes,
                                                             nk_stream_t stream);
 /** @copydoc nk_dots_symmetric_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_dots_symmetric_workspace_bf16_serial(nk_size_t vector_count, nk_size_t depth,
@@ -3261,17 +3299,27 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_haswell(nk_f16_t const *b, n
 NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_haswell(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
                                                             nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                             nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_haswell(nk_size_t rows, nk_size_t columns,
+                                                                        nk_size_t depth, nk_workspace_t *workspace,
+                                                                        nk_stream_t stream);
 /** @copydoc nk_dots_packed_gradients_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_haswell(nk_f32_t const *c_gradient, nk_bf16_t const *a,
                                                               nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                               nk_size_t depth, nk_size_t c_gradient_stride,
                                                               nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                              void *workspace, nk_size_t workspace_bytes,
                                                               nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_haswell(nk_size_t rows, nk_size_t columns,
+                                                                       nk_size_t depth, nk_workspace_t *workspace,
+                                                                       nk_stream_t stream);
 /** @copydoc nk_dots_packed_gradients_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_haswell(nk_f32_t const *c_gradient, nk_f16_t const *a,
                                                              nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                              nk_size_t depth, nk_size_t c_gradient_stride,
                                                              nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                             void *workspace, nk_size_t workspace_bytes,
                                                              nk_stream_t stream);
 /** @copydoc nk_dots_pack_size_nvfp4_best */
 NUMKONG_API nk_status_t nk_dots_pack_size_nvfp4_haswell(nk_size_t columns, nk_size_t depth, nk_size_t *bytes);
@@ -3863,17 +3911,27 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_skylake(nk_f16_t const *b, n
 NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_skylake(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
                                                             nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                             nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_skylake(nk_size_t rows, nk_size_t columns,
+                                                                        nk_size_t depth, nk_workspace_t *workspace,
+                                                                        nk_stream_t stream);
 /** @copydoc nk_dots_packed_gradients_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_skylake(nk_f32_t const *c_gradient, nk_bf16_t const *a,
                                                               nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                               nk_size_t depth, nk_size_t c_gradient_stride,
                                                               nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                              void *workspace, nk_size_t workspace_bytes,
                                                               nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_skylake(nk_size_t rows, nk_size_t columns,
+                                                                       nk_size_t depth, nk_workspace_t *workspace,
+                                                                       nk_stream_t stream);
 /** @copydoc nk_dots_packed_gradients_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_skylake(nk_f32_t const *c_gradient, nk_f16_t const *a,
                                                              nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                              nk_size_t depth, nk_size_t c_gradient_stride,
                                                              nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                             void *workspace, nk_size_t workspace_bytes,
                                                              nk_stream_t stream);
 #endif // NUMKONG_TARGET_SKYLAKE
 
@@ -5472,17 +5530,25 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_neon(nk_f16_t const *b, nk_s
 NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_neon(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
                                                          nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                          nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_neon(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                     nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_dots_packed_gradients_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_neon(nk_f32_t const *c_gradient, nk_bf16_t const *a,
                                                            nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                            nk_size_t depth, nk_size_t c_gradient_stride,
                                                            nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                           void *workspace, nk_size_t workspace_bytes,
                                                            nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_neon(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                    nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_dots_packed_gradients_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_neon(nk_f32_t const *c_gradient, nk_f16_t const *a,
                                                           nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                           nk_size_t depth, nk_size_t c_gradient_stride,
                                                           nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                          void *workspace, nk_size_t workspace_bytes,
                                                           nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEON
 
@@ -14252,14 +14318,31 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_best(nk_f32_t const *b, nk_s
     return nk_missing_library_k;
 }
 
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_best(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                     nk_workspace_t *workspace,
+                                                                     nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(workspace), nk_unused_(capabilities),
+        nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
 NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_best(nk_f32_t const *c_gradient, nk_bf16_t const *a,
                                                            nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                            nk_size_t depth, nk_size_t c_gradient_stride,
                                                            nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                           void *workspace, nk_size_t workspace_bytes,
                                                            nk_capability_t capabilities, nk_stream_t stream) {
     nk_unused_(c_gradient), nk_unused_(a), nk_unused_(b_gradient), nk_unused_(rows), nk_unused_(columns),
         nk_unused_(depth), nk_unused_(c_gradient_stride), nk_unused_(a_stride), nk_unused_(b_gradient_stride),
-        nk_unused_(capabilities), nk_unused_(stream);
+        nk_unused_(workspace), nk_unused_(workspace_bytes), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_best(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                    nk_workspace_t *workspace,
+                                                                    nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(workspace), nk_unused_(capabilities),
+        nk_unused_(stream);
     return nk_missing_library_k;
 }
 
@@ -14267,10 +14350,11 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_best(nk_f32_t const *c_grad
                                                           nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                           nk_size_t depth, nk_size_t c_gradient_stride,
                                                           nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                          void *workspace, nk_size_t workspace_bytes,
                                                           nk_capability_t capabilities, nk_stream_t stream) {
     nk_unused_(c_gradient), nk_unused_(a), nk_unused_(b_gradient), nk_unused_(rows), nk_unused_(columns),
         nk_unused_(depth), nk_unused_(c_gradient_stride), nk_unused_(a_stride), nk_unused_(b_gradient_stride),
-        nk_unused_(capabilities), nk_unused_(stream);
+        nk_unused_(workspace), nk_unused_(workspace_bytes), nk_unused_(capabilities), nk_unused_(stream);
     return nk_missing_library_k;
 }
 

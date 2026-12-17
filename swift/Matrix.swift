@@ -236,6 +236,30 @@ public protocol NumKongSetsMatrixElement: NumKongDotsMatrixElement {
     ) throws
 }
 
+// MARK: - Gradients Protocols
+
+/// Element type whose packs also build from a transpose, read as depth rows of columns values.
+public protocol NumKongDotsTransposedMatrixElement: NumKongDotsMatrixElement {
+    static func _nkDotsPackTransposed(
+        _ b: UnsafePointer<Self>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer) throws
+}
+
+/// Element type with Float32 gradients of its packed dot products.
+public protocol NumKongDotsGradientsMatrixElement: NumKongDotsTransposedMatrixElement where DotsOutput == Float32 {
+    static func _nkNarrow(_ values: UnsafePointer<Float32>, _ narrowed: UnsafeMutablePointer<Self>, _ count: Int) throws
+    static func _nkDotsPackedGradients(
+        _ cGradient: UnsafePointer<Float32>,
+        _ a: UnsafePointer<Self>,
+        _ bGradient: UnsafeMutablePointer<Float32>,
+        _ rows: Int,
+        _ columns: Int,
+        _ depth: Int,
+        _ cGradientStride: Int,
+        _ aStride: Int,
+        _ bGradientStride: Int
+    ) throws
+}
+
 // MARK: - PackedMatrix Packing
 
 extension PackedMatrix where Element: NumKongDotsMatrixElement {
@@ -257,6 +281,20 @@ extension PackedMatrix where Element: NumKongDotsMatrixElement {
             try Element._nkDotsPackedShape(UnsafeRawPointer(rawPointer), &r, &c)
             return (r, c)
         }
+    }
+}
+
+extension PackedMatrix where Element: NumKongDotsTransposedMatrixElement {
+    /// Packs the transpose of `matrix`, read as __[depth,columns]__, so a weight W of y = x × Wᵀ
+    /// packs straight from W for `dotsPackedGradients`.
+    public convenience init(packingTransposed matrix: MatrixView<Element>) throws {
+        try _nkValidateMatrixView(matrix)
+        let bytes = try Element._nkDotsPackSize(matrix.columns, matrix.rows)
+        guard bytes > 0 else { throw fail(.missingKernel, "no capability sized a pack") }
+        let ptr = UnsafeMutableRawPointer.allocate(byteCount: bytes, alignment: 64)
+        self.init(rows: matrix.columns, columns: matrix.rows, byteCount: bytes, rawPointer: ptr)
+        try Element._nkDotsPackTransposed(
+            matrix.baseAddress, matrix.columns, matrix.rows, matrix.rowStrideBytes, ptr)
     }
 }
 
@@ -286,6 +324,61 @@ public func dotsPacked<Element: NumKongDotsMatrixElement>(
         a.columns,
         a.rowStrideBytes,
         result.rowStrideBytes
+    )
+}
+
+/// Computes both Float32 gradients of c = a × bᵀ from `cGradient`, with `bTransposed` packed by
+/// `PackedMatrix(packingTransposed: b)`. The gradient of `a` narrows `cGradient` into `Element` and
+/// multiplies it by `bTransposed`, as mixed-precision training does, and the gradient of `b` sums
+/// `cGradient` times `a` over the rows in Float32, overwriting `bGradient`.
+@inlinable
+public func dotsPackedGradients<Element: NumKongDotsGradientsMatrixElement>(
+    _ a: MatrixView<Element>,
+    _ bTransposed: PackedMatrix<Element>,
+    _ cGradient: MatrixView<Float32>,
+    _ aGradient: inout MatrixSpan<Float32>,
+    _ bGradient: inout MatrixSpan<Float32>
+) throws {
+    try _nkValidateMatrixView(a)
+    try _nkValidateMatrixView(cGradient)
+    try _nkValidateMatrixSpan(aGradient)
+    try _nkValidateMatrixSpan(bGradient)
+
+    let (rows, columns, depth) = (a.rows, bTransposed.columns, bTransposed.rows)
+    guard a.columns == depth && cGradient.rows == rows && cGradient.columns == columns else {
+        throw fail(.unexpectedDimensions, "the operands do not match the transposed pack")
+    }
+    guard aGradient.rows == rows && aGradient.columns == depth && bGradient.rows == columns
+        && bGradient.columns == depth
+    else { throw fail(.unexpectedDimensions, "the gradient shapes do not match the operands") }
+
+    let narrowed = UnsafeMutablePointer<Element>.allocate(capacity: columns)
+    defer { narrowed.deallocate() }
+    for row in 0..<rows {
+        let cGradientRow = UnsafeRawPointer(cGradient.baseAddress) + row * cGradient.rowStrideBytes
+        let aGradientRow = UnsafeMutableRawPointer(aGradient.baseAddress) + row * aGradient.rowStrideBytes
+        try Element._nkNarrow(cGradientRow.assumingMemoryBound(to: Float32.self), narrowed, columns)
+        try Element._nkDotsPacked(
+            UnsafePointer(narrowed),
+            UnsafeRawPointer(bTransposed.rawPointer),
+            aGradientRow.assumingMemoryBound(to: Float32.self),
+            1,
+            depth,
+            columns,
+            columns * MemoryLayout<Element>.stride,
+            aGradient.rowStrideBytes
+        )
+    }
+    try Element._nkDotsPackedGradients(
+        cGradient.baseAddress,
+        a.baseAddress,
+        bGradient.baseAddress,
+        rows,
+        columns,
+        depth,
+        cGradient.rowStrideBytes,
+        a.rowStrideBytes,
+        bGradient.rowStrideBytes
     )
 }
 
@@ -981,6 +1074,108 @@ extension Float16: NumKongSpatialsMatrixElement {
                 cPtr,
                 nk_size_t(nVectors), nk_size_t(depth), nk_size_t(stride), result, nk_size_t(resultStride),
                 nk_size_t(rowsBegin), nk_size_t(rowsEnd), nil, 0, Capabilities.cpus.native, nil))
+    }
+}
+#endif
+
+// MARK: - Kernel Bindings: Gradients
+
+extension Float32: NumKongDotsTransposedMatrixElement {
+    public static func _nkDotsPackTransposed(
+        _ b: UnsafePointer<Float32>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
+    ) throws {
+        try _nkCheck(
+            nk_dots_pack_transposed_f32_best(
+                b,
+                nk_size_t(n), nk_size_t(k), nk_size_t(bStride), packed, 0, nk_size_t(n),
+                Capabilities.cpus.native, nil))
+    }
+}
+
+extension BFloat16: NumKongDotsGradientsMatrixElement {
+    public static func _nkDotsPackTransposed(
+        _ b: UnsafePointer<BFloat16>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
+    ) throws {
+        let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_bf16_t.self)
+        try _nkCheck(
+            nk_dots_pack_transposed_bf16_best(
+                cPtr,
+                nk_size_t(n), nk_size_t(k), nk_size_t(bStride), packed, 0, nk_size_t(n),
+                Capabilities.cpus.native, nil))
+    }
+
+    public static func _nkNarrow(
+        _ values: UnsafePointer<Float32>, _ narrowed: UnsafeMutablePointer<BFloat16>, _ count: Int
+    ) throws {
+        try _nkCheck(
+            nk_cast_best(values, nk_f32_k, narrowed, nk_bf16_k, nk_size_t(count), Capabilities.cpus.native, nil))
+    }
+
+    public static func _nkDotsPackedGradients(
+        _ cGradient: UnsafePointer<Float32>, _ a: UnsafePointer<BFloat16>,
+        _ bGradient: UnsafeMutablePointer<Float32>, _ rows: Int, _ columns: Int, _ depth: Int,
+        _ cGradientStride: Int, _ aStride: Int, _ bGradientStride: Int
+    ) throws {
+        let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_bf16_t.self)
+        var workspace = nk_workspace_t()
+        try _nkCheck(
+            nk_dots_packed_gradients_workspace_bf16_best(
+                nk_size_t(rows), nk_size_t(columns), nk_size_t(depth), &workspace, Capabilities.cpus.native, nil))
+        let scratch =
+            workspace.fastest_bytes == 0
+            ? nil
+            : UnsafeMutableRawPointer.allocate(
+                byteCount: Int(workspace.fastest_bytes), alignment: Int(nk_default_alignment_k))
+        defer { scratch?.deallocate() }
+        try _nkCheck(
+            nk_dots_packed_gradients_bf16_best(
+                cGradient, cPtr, bGradient, nk_size_t(rows), nk_size_t(columns), nk_size_t(depth),
+                nk_size_t(cGradientStride), nk_size_t(aStride), nk_size_t(bGradientStride), scratch,
+                workspace.fastest_bytes, Capabilities.cpus.native, nil))
+    }
+}
+
+#if !((os(macOS) || targetEnvironment(macCatalyst)) && arch(x86_64))
+extension Float16: NumKongDotsGradientsMatrixElement {
+    public static func _nkDotsPackTransposed(
+        _ b: UnsafePointer<Float16>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
+    ) throws {
+        let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_f16_t.self)
+        try _nkCheck(
+            nk_dots_pack_transposed_f16_best(
+                cPtr,
+                nk_size_t(n), nk_size_t(k), nk_size_t(bStride), packed, 0, nk_size_t(n),
+                Capabilities.cpus.native, nil))
+    }
+
+    public static func _nkNarrow(
+        _ values: UnsafePointer<Float32>, _ narrowed: UnsafeMutablePointer<Float16>, _ count: Int
+    ) throws {
+        try _nkCheck(
+            nk_cast_best(values, nk_f32_k, narrowed, nk_f16_k, nk_size_t(count), Capabilities.cpus.native, nil))
+    }
+
+    public static func _nkDotsPackedGradients(
+        _ cGradient: UnsafePointer<Float32>, _ a: UnsafePointer<Float16>,
+        _ bGradient: UnsafeMutablePointer<Float32>, _ rows: Int, _ columns: Int, _ depth: Int,
+        _ cGradientStride: Int, _ aStride: Int, _ bGradientStride: Int
+    ) throws {
+        let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_f16_t.self)
+        var workspace = nk_workspace_t()
+        try _nkCheck(
+            nk_dots_packed_gradients_workspace_f16_best(
+                nk_size_t(rows), nk_size_t(columns), nk_size_t(depth), &workspace, Capabilities.cpus.native, nil))
+        let scratch =
+            workspace.fastest_bytes == 0
+            ? nil
+            : UnsafeMutableRawPointer.allocate(
+                byteCount: Int(workspace.fastest_bytes), alignment: Int(nk_default_alignment_k))
+        defer { scratch?.deallocate() }
+        try _nkCheck(
+            nk_dots_packed_gradients_f16_best(
+                cGradient, cPtr, bGradient, nk_size_t(rows), nk_size_t(columns), nk_size_t(depth),
+                nk_size_t(cGradientStride), nk_size_t(aStride), nk_size_t(bGradientStride), scratch,
+                workspace.fastest_bytes, Capabilities.cpus.native, nil))
     }
 }
 #endif

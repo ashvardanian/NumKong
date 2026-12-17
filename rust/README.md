@@ -612,6 +612,23 @@ The crate checks row contiguity because these kernels assume contiguous rows.
 Caller-side source alignment is not required.
 The owned packed buffer handles its own aligned allocation internally.
 
+For training C = A × Bᵀ, `DotsPackedMatrix::new_transposed(&b)` packs Bᵀ, without a copy for `bf16`, `f16` and `f32`.
+dA is `dots_packed` of dC, narrowed to the dtype of A, against that pack, and `dots_packed_gradients` writes dB in `f32` for `bf16` and `f16` inputs.
+
+```rust
+use numkong::{DotsPackedMatrix, Tensor, bf16};
+
+let a = Tensor::<bf16>::full(&[64, 512], bf16::from_f32(1.0)).unwrap();
+let b = Tensor::<bf16>::full(&[256, 512], bf16::from_f32(1.0)).unwrap();
+let c_gradient = Tensor::<f32>::full(&[64, 256], 1.0).unwrap();
+
+let b_transposed = DotsPackedMatrix::new_transposed(&b).unwrap();
+let a_gradient = c_gradient.cast::<bf16>().unwrap().dots_packed(&b_transposed).unwrap();
+let b_gradient = a.dots_packed_gradients(&c_gradient).unwrap();
+assert_eq!(a_gradient.shape(), &[64, 512]);
+assert_eq!(b_gradient.shape(), &[256, 512]);
+```
+
 `DotsPackedMatrix::new_on` packs in the layout of a stream's device and waits for it, and `dots_on`, `angulars_on` and `euclideans_on` queue on a `Stream::scope`, as the shapes verbs do.
 `pack_into_on` repacks in place the same way, so a loop over operands of one shape allocates only on its first pack.
 A GPU kernel trusts its pack without reading the header back, so a pack from other capabilities than the stream's fails with `Status::PackMismatch` before any kernel runs.

@@ -453,6 +453,18 @@ export function dotsPack(matrix: Matrix): PackedMatrix {
   return new PackedMatrix(result.buffer, result.columns, result.depth, matrix.dtype, result.byteLength);
 }
 
+/**
+ *  Packs the transpose of a Matrix into the layout `dotsPack` writes for it, without a copy, like
+ *  a weight W of y = x @ W.T for `dotsPackedGradients`.
+ *  @param matrix - The matrix whose transpose to pack, __[depth,columns]__ shaped.
+ *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackedSize`.
+ */
+export function dotsPackTransposed(matrix: Matrix): PackedMatrix {
+  const { array, dtype } = unwrapMatrix(matrix);
+  const result = addon.dotsPackTransposed(array, matrix.columns, matrix.rows, matrix.rowStride, dtypeToString(dtype));
+  return new PackedMatrix(result.buffer, result.columns, result.depth, matrix.dtype, result.byteLength);
+}
+
 function packedOperation(compiledName: string, family: KernelFamily, a: Matrix, packed: PackedMatrix, out?: Matrix): Matrix {
   if (a.columns !== packed.depth) {
     throw new Error(`Matrix columns (${a.columns}) must match packed depth (${packed.depth})`);
@@ -499,6 +511,36 @@ function symmetricOperation(compiledName: string, family: KernelFamily, vectors:
  */
 export function dotsPacked(a: Matrix, packed: PackedMatrix, out?: Matrix): Matrix {
   return packedOperation('dotsPacked', 'dots', a, packed, out);
+}
+
+/**
+ *  Computes both gradients of c = a @ b.T in float32: the gradient of `a` narrows `cGradient` into
+ *  the dtype of `a` and multiplies it by the transposed pack, and the gradient of `b` sums the
+ *  float32 `cGradient` times `a` over the rows.
+ *  @param a - The forward's bfloat16 or float16 input, __[rows,depth]__ shaped.
+ *  @param bTransposed - `b` packed by `dotsPackTransposed` in the dtype of `a`.
+ *  @param cGradient - The float32 gradient of `c`, __[rows,columns]__ shaped.
+ *  @param out - Optional float32 outputs, `aGradient` __[rows,depth]__ and `bGradient`
+ *      __[columns,depth]__.
+ *  @returns The gradients of `a` and `b`: the given ones, otherwise newly allocated Matrices.
+ */
+export function dotsPackedGradients(a: Matrix, bTransposed: PackedMatrix, cGradient: Matrix, out?: { aGradient?: Matrix; bGradient?: Matrix }): { aGradient: Matrix; bGradient: Matrix } {
+  if (a.dtype !== bTransposed.dtype || a.columns !== bTransposed.columns) {
+    throw new Error(`a must have the dtype and ${bTransposed.columns} columns of the transposed pack`);
+  }
+  if (cGradient.dtype !== DType.F32 || cGradient.rows !== a.rows || cGradient.columns !== bTransposed.depth) {
+    throw new Error(`cGradient must be a float32 [${a.rows},${bTransposed.depth}] Matrix`);
+  }
+  const aGradient = out?.aGradient ?? new Matrix(a.rows, a.columns, DType.F32);
+  const bGradient = out?.bGradient ?? new Matrix(bTransposed.depth, a.columns, DType.F32);
+  addon.dotsPackedGradients(
+    unwrapMatrix(a).array, bTransposed.buffer, unwrapMatrix(cGradient).array,
+    unwrapResultMatrix(aGradient), unwrapResultMatrix(bGradient),
+    a.rows, bTransposed.depth, a.columns,
+    a.rowStride, cGradient.rowStride, aGradient.rowStride, bGradient.rowStride,
+    dtypeToString(a.dtype),
+  );
+  return { aGradient, bGradient };
 }
 
 /**
@@ -592,7 +634,9 @@ export default {
   castF32ToE5M2,
   cast,
   dotsPack,
+  dotsPackTransposed,
   dotsPacked,
+  dotsPackedGradients,
   angularsPacked,
   euclideansPacked,
   dotsSymmetric,

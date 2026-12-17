@@ -116,7 +116,8 @@ static void test_cast() noexcept {
 }
 
 /** Ones times a packed matrix of twos over a depth of 4 is a matrix of eights, one row per
- *  left-hand row and one column per packed row. */
+ *  left-hand row and one column per packed row, and so is the pack of the transpose of B. The
+ *  gradient of B for a gradient of C of ones sums the two rows of ones of A into twos. */
 static void test_dots_pack() noexcept {
     auto [a, a_status] = nk::tensor<nk::f32_t>::full({2, 4}, nk::f32_t {1});
     auto [b, b_status] = nk::tensor<nk::f32_t>::full({3, 4}, nk::f32_t {2});
@@ -130,6 +131,25 @@ static void test_dots_pack() noexcept {
     expect_true(products.extent(0) == 2 && products.extent(1) == 3);
     for (std::size_t row = 0; row != 2; ++row)
         for (std::size_t column = 0; column != 3; ++column) expect_true(double(products[row, column]) == 8);
+
+    auto [b_transpose, b_transpose_status] = nk::tensor<nk::f32_t>::full({4, 3}, nk::f32_t {2});
+    if (!expect_true(nk::succeeded(b_transpose_status))) return;
+    auto [transposed, transposed_status] = nk::dots_pack<nk::f32_t>(b_transpose.as_matrix().transpose());
+    if (!expect_true(nk::succeeded(transposed_status))) return;
+    auto [transposed_products, transposed_products_status] = nk::dots_packed<nk::f32_t>(a.as_matrix(), transposed);
+    if (!expect_true(nk::succeeded(transposed_products_status))) return;
+    for (std::size_t row = 0; row != 2; ++row)
+        for (std::size_t column = 0; column != 3; ++column) expect_true(double(transposed_products[row, column]) == 8);
+
+    auto [c_gradient, c_gradient_status] = nk::tensor<nk::f32_t>::full({2, 3}, nk::f32_t {1});
+    auto [a_narrow, a_narrow_status] = nk::tensor<nk::bf16_t>::full({2, 4}, nk::cast<nk::f32_t, nk::bf16_t>(1.0f));
+    if (!expect_true(nk::succeeded(c_gradient_status) && nk::succeeded(a_narrow_status))) return;
+    auto [b_gradient, b_gradient_status] = nk::dots_packed_gradients<nk::bf16_t>(c_gradient.as_matrix(),
+                                                                                 a_narrow.as_matrix());
+    if (!expect_true(nk::succeeded(b_gradient_status))) return;
+    expect_true(b_gradient.extent(0) == 3 && b_gradient.extent(1) == 4);
+    for (std::size_t column = 0; column != 3; ++column)
+        for (std::size_t depth = 0; depth != 4; ++depth) expect_true(double(b_gradient[column, depth]) == 2);
 }
 
 int main() {

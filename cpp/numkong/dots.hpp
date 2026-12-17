@@ -164,9 +164,39 @@ status_t dots_pack(operand_pointer<in_type_> b, std::size_t columns, std::size_t
 }
 
 /**
+ *  @brief Packs matrix B from its transpose into the bytes @c dots_pack writes for B itself, like
+ *      a weight W of C = A × Wᵀ for the gradient dA = dC × W.
+ *  @param[in] b The transpose of B, row-major, of shape @b [depth,columns]
+ *  @param[in] columns Number of rows in B (n), the columns of @p b
+ *  @param[in] depth Number of dimensions per row of B (k), the rows of @p b
+ *  @param[in] b_stride Stride between rows of @p b in bytes
+ *  @param[out] b_packed Output buffer of @c dots_pack_size bytes for the same @p capabilities
+ *  @param[in] capabilities Capabilities to pick from
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes
+ *
+ *  @tparam in_type_ Input type: @c bf16_t, @c f16_t or @c f32_t
+ */
+template <a_numeric_dtype in_type_>
+status_t dots_pack_transposed(operand_pointer<in_type_> b, std::size_t columns, std::size_t depth, std::size_t b_stride,
+                              void *b_packed, nk_capability_t capabilities = default_capabilities(),
+                              nk_stream_t stream = nullptr) noexcept {
+    if constexpr (std::is_same_v<in_type_, f32_t>)
+        return static_cast<status_t>(nk_dots_pack_transposed_f32_best(&b->raw_, columns, depth, b_stride, b_packed, 0,
+                                                                      columns, capabilities, stream));
+    else if constexpr (std::is_same_v<in_type_, f16_t>)
+        return static_cast<status_t>(nk_dots_pack_transposed_f16_best(&b->raw_, columns, depth, b_stride, b_packed, 0,
+                                                                      columns, capabilities, stream));
+    else if constexpr (std::is_same_v<in_type_, bf16_t>)
+        return static_cast<status_t>(nk_dots_pack_transposed_bf16_best(&b->raw_, columns, depth, b_stride, b_packed, 0,
+                                                                       columns, capabilities, stream));
+    else static_assert(false, "nk_dots_pack_transposed has no kernel for this dtype");
+}
+
+/**
  *  @brief Packs matrix B once into an owner that every @c dots_packed, @c angulars_packed and
  *      @c euclideans_packed call reuses.
- *  @param[in] b 2D matrix view, row-major, of shape @b [rows,depth].
+ *  @param[in] b 2D matrix view of shape @b [rows,depth], with contiguous rows, or with contiguous
+ *      columns for @c bf16_t, @c f16_t and @c f32_t, which pack through @c dots_pack_transposed.
  *  @param[in] alloc Allocator of the packed buffer.
  *  @param[in] capabilities Capabilities to pack for; multiply with the same ones.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
@@ -185,6 +215,19 @@ expected<packed_matrix<value_type_, allocator_type_>> dots_pack(matrix_view<valu
                                              nk_size_t stride, void *packed) noexcept {
         return dots_pack<value_type_>(values, rows, depth, stride, packed, capabilities, stream);
     };
+    // A view with contiguous columns, like `w.transpose()`, packs from the rows of its transpose
+    if (b.rank() >= 2 && b.stride_bytes(1) != sizeof(value_type_)) {
+        if constexpr (std::is_same_v<value_type_, bf16_t> || std::is_same_v<value_type_, f16_t> ||
+                      std::is_same_v<value_type_, f32_t>) {
+            auto const pack_transposed = [capabilities, stream](operand_pointer<value_type_> values, nk_size_t rows,
+                                                                nk_size_t depth, nk_size_t stride,
+                                                                void *packed) noexcept {
+                return dots_pack_transposed<value_type_>(values, rows, depth, stride, packed, capabilities, stream);
+            };
+            return packed_matrix<value_type_, allocator_type_>::make(b, alloc, pack_size, pack_transposed);
+        }
+        else return {packed_matrix<value_type_, allocator_type_>(alloc), status_t::unexpected_dimensions_k};
+    }
     return packed_matrix<value_type_, allocator_type_>::make(b, alloc, pack_size, pack);
 }
 
@@ -432,6 +475,70 @@ status_t dots_packed(operand_pointer<in_type_> a, void const *b_packed, typename
                                                                    a_stride, c_stride, workspace.data(),
                                                                    workspace.size(), capabilities, stream));
     else static_assert(false, "nk_dots_packed has no kernel for this dtype");
+}
+
+/**
+ *  @brief Reports the scratch @c dots_packed_gradients accepts, all zero when it never takes any.
+ *  @param[in] rows Rows of A and of C's gradient, the dimension summed over
+ *  @param[in] column_count Columns of C's gradient, rows of B's gradient
+ *  @param[in] depth Columns of A and of B's gradient
+ *  @param[in] capabilities Capabilities to pick from
+ *  @param[in] stream Null on the CPU, or the GPU stream the call will queue on
+ */
+template <a_numeric_dtype in_type_>
+expected<nk_workspace_t> dots_packed_gradients_workspace(std::size_t rows, std::size_t column_count, std::size_t depth,
+                                                         nk_capability_t capabilities = default_capabilities(),
+                                                         nk_stream_t stream = nullptr) noexcept {
+    nk_workspace_t workspace {};
+    nk_status_t status;
+    if constexpr (std::is_same_v<in_type_, f16_t>)
+        status = nk_dots_packed_gradients_workspace_f16_best(rows, column_count, depth, &workspace, capabilities,
+                                                             stream);
+    else if constexpr (std::is_same_v<in_type_, bf16_t>)
+        status = nk_dots_packed_gradients_workspace_bf16_best(rows, column_count, depth, &workspace, capabilities,
+                                                              stream);
+    else static_assert(false, "nk_dots_packed_gradients_workspace has no kernel for this dtype");
+    return {workspace, static_cast<status_t>(status)};
+}
+
+/**
+ *  @brief Gradient of B for C = A × Bᵀ: dB = dCᵀ × A in F32, overwriting @p b_gradient.
+ *
+ *  Sums in F32 in row order, as @c nk_dots_packed_gradients_bf16_best documents. The gradient of A,
+ *  dA = dC × B, is @c dots_packed over B packed by @c dots_pack_transposed, after narrowing dC to
+ *  the dtype of A.
+ *
+ *  @param[in] c_gradient Gradient of C, of shape @b [rows,column_count]
+ *  @param[in] a Matrix A of the forward product, of shape @b [rows,depth]
+ *  @param[out] b_gradient Gradient of B, of shape @b [column_count,depth]
+ *  @param[in] rows Rows of A and of C's gradient, the dimension summed over
+ *  @param[in] column_count Columns of C's gradient, rows of B's gradient
+ *  @param[in] depth Columns of A and of B's gradient
+ *  @param[in] c_gradient_stride Stride between rows of @p c_gradient in bytes
+ *  @param[in] a_stride Stride between rows of A in bytes
+ *  @param[in] b_gradient_stride Stride between rows of @p b_gradient in bytes
+ *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
+ *      @c dots_packed_gradients_workspace record accepts
+ *  @param[in] capabilities Capabilities to pick from
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes
+ *
+ *  @tparam in_type_ Input type: @c bf16_t or @c f16_t
+ */
+template <a_numeric_dtype in_type_>
+status_t dots_packed_gradients(f32_t const *c_gradient, in_type_ const *a, f32_t *b_gradient, std::size_t rows,
+                               std::size_t column_count, std::size_t depth, std::size_t c_gradient_stride,
+                               std::size_t a_stride, std::size_t b_gradient_stride, std::span<std::byte> workspace = {},
+                               nk_capability_t capabilities = default_capabilities(),
+                               nk_stream_t stream = nullptr) noexcept {
+    if constexpr (std::is_same_v<in_type_, f16_t>)
+        return static_cast<status_t>(nk_dots_packed_gradients_f16_best(
+            &c_gradient->raw_, &a->raw_, &b_gradient->raw_, rows, column_count, depth, c_gradient_stride, a_stride,
+            b_gradient_stride, workspace.data(), workspace.size(), capabilities, stream));
+    else if constexpr (std::is_same_v<in_type_, bf16_t>)
+        return static_cast<status_t>(nk_dots_packed_gradients_bf16_best(
+            &c_gradient->raw_, &a->raw_, &b_gradient->raw_, rows, column_count, depth, c_gradient_stride, a_stride,
+            b_gradient_stride, workspace.data(), workspace.size(), capabilities, stream));
+    else static_assert(false, "nk_dots_packed_gradients has no kernel for this dtype");
 }
 
 /**
@@ -890,6 +997,54 @@ expected<matrix<typename value_type_::dot_result_t, allocator_type_>> dots_packe
         failed(status))
         return {out_t(alloc), status};
     return c;
+}
+
+/** Gradient of B for C = A × Bᵀ, taking the pointer overload's trailing parameters.
+ *  @c unexpected_dimensions_k for a rank below 2, a mismatched shape or a strided row. */
+template <a_numeric_dtype value_type_, a_const_matrix_of<f32_t> gradient_matrix_,
+          a_const_matrix_of<value_type_> input_matrix_, a_mutable_matrix_of<f32_t> output_matrix_>
+status_t dots_packed_gradients(gradient_matrix_ const &c_gradient, input_matrix_ const &a, output_matrix_ &&b_gradient,
+                               std::span<std::byte> workspace = {},
+                               nk_capability_t capabilities = default_capabilities(),
+                               nk_stream_t stream = nullptr) noexcept {
+    if (c_gradient.rank() < 2 || a.rank() < 2 || b_gradient.rank() < 2) return status_t::unexpected_dimensions_k;
+    if (c_gradient.extent(0) != a.extent(0) || b_gradient.extent(0) != c_gradient.extent(1) ||
+        b_gradient.extent(1) != a.extent(1))
+        return status_t::unexpected_dimensions_k;
+    if (c_gradient.stride_bytes(1) != sizeof(f32_t) || a.stride_bytes(1) != sizeof(value_type_) ||
+        b_gradient.stride_bytes(1) != sizeof(f32_t) || c_gradient.stride_bytes(0) < 0 || a.stride_bytes(0) < 0 ||
+        b_gradient.stride_bytes(0) < 0)
+        return status_t::unexpected_dimensions_k;
+    return numkong::dots_packed_gradients<value_type_>(
+        reinterpret_cast<f32_t const *>(c_gradient.data()), reinterpret_cast<value_type_ const *>(a.data()),
+        reinterpret_cast<f32_t *>(b_gradient.data()), a.extent(0), c_gradient.extent(1), a.extent(1),
+        static_cast<std::size_t>(c_gradient.stride_bytes(0)), static_cast<std::size_t>(a.stride_bytes(0)),
+        static_cast<std::size_t>(b_gradient.stride_bytes(0)), workspace, capabilities, stream);
+}
+
+/** Allocating gradient of B into one block with any workspace.
+ *  Fails with @c unexpected_dimensions_k below rank 2, else as the allocation or kernel does. */
+template <a_numeric_dtype value_type_, a_const_matrix_of<f32_t> gradient_matrix_,
+          a_const_matrix_of<value_type_> input_matrix_, typename allocator_type_ = aligned_allocator<f32_t>>
+    requires(!a_mutable_matrix_of<allocator_type_, f32_t>)
+expected<matrix<f32_t, allocator_type_>> dots_packed_gradients(gradient_matrix_ const &c_gradient,
+                                                               input_matrix_ const &a, allocator_type_ alloc = {},
+                                                               nk_capability_t capabilities = default_capabilities(),
+                                                               nk_stream_t stream = nullptr) noexcept {
+    using out_t = matrix<f32_t, allocator_type_>;
+    if (c_gradient.rank() < 2 || a.rank() < 2) return {out_t(alloc), status_t::unexpected_dimensions_k};
+    auto const [scratch, scratch_status] = dots_packed_gradients_workspace<value_type_>(
+        a.extent(0), c_gradient.extent(1), a.extent(1), capabilities, stream);
+    if (failed(scratch_status)) return {out_t(alloc), scratch_status};
+    std::span<std::byte> workspace;
+    auto b_gradient = uninitialized_with_workspace_<out_t>({c_gradient.extent(1), a.extent(1)}, scratch.fastest_bytes,
+                                                           alloc, workspace);
+    if (!b_gradient) return b_gradient;
+    if (status_t status = dots_packed_gradients<value_type_>(c_gradient, a, b_gradient.value.as_matrix(), workspace,
+                                                             capabilities, stream);
+        failed(status))
+        return {out_t(alloc), status};
+    return b_gradient;
 }
 
 /** Packed Hamming distances: C = hamming(A, B_packed), trailing like @c dots_packed.

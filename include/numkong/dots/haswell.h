@@ -662,70 +662,149 @@ NUMKONG_INLINE void nk_dots_gradients_tile_6x16_f16_haswell_(nk_f32_t const *c_g
     }
 }
 
-/** Clamps the finite lanes of an F64 re-sum to F32's range and keeps its infinities and NaNs: only
- *  infinite or NaN inputs make such a sum non-finite, so a finite one saturates. */
-NUMKONG_INLINE __m256d nk_dots_saturate_f64x4_haswell_(__m256d sums_f64x4) {
-    __m256d const largest_f64x4 = _mm256_set1_pd(3.4028234663852886e+38);
-    __m256d const finite_f64x4 = _mm256_cmp_pd(_mm256_andnot_pd(_mm256_set1_pd(-0.0), sums_f64x4),
-                                               _mm256_set1_pd(1.7976931348623157e+308), _CMP_LE_OQ);
-    __m256d const clamped_f64x4 = _mm256_min_pd(_mm256_max_pd(sums_f64x4, _mm256_set1_pd(-3.4028234663852886e+38)),
-                                                largest_f64x4);
-    return _mm256_blendv_pd(sums_f64x4, clamped_f64x4, finite_f64x4);
+/** Splits each finite nonzero lane of @p values_f32x8 as
+ *  @c nk_dots_gradients_split_f32_serial_ does. */
+NUMKONG_INLINE __m256 nk_dots_rebased_split_f32x8_haswell_(__m256 values_f32x8, __m256i *exponent_i32x8) {
+    __m256i const subnormal_i32x8 = _mm256_cmpeq_epi32(
+        _mm256_and_si256(_mm256_castps_si256(values_f32x8), _mm256_set1_epi32(0x7F800000)), _mm256_setzero_si256());
+    __m256i const bits_i32x8 = _mm256_castps_si256(_mm256_blendv_ps(
+        values_f32x8, _mm256_mul_ps(values_f32x8, _mm256_set1_ps(0x1p64f)), _mm256_castsi256_ps(subnormal_i32x8)));
+    *exponent_i32x8 = _mm256_sub_epi32(
+        _mm256_sub_epi32(_mm256_and_si256(_mm256_srli_epi32(bits_i32x8, 23), _mm256_set1_epi32(0xFF)),
+                         _mm256_set1_epi32(126)),
+        _mm256_and_si256(subnormal_i32x8, _mm256_set1_epi32(64)));
+    return _mm256_castsi256_ps(_mm256_or_si256(_mm256_and_si256(bits_i32x8, _mm256_set1_epi32((int)0x807FFFFF)),
+                                               _mm256_set1_epi32(0x3F000000)));
 }
 
-/** Sums again in F64, rows in order, each non-finite output of dB row @p b_gradient, from the
- *  column of dC at @p c_gradient and BF16 @p a: products are exact in F64, no partial sum
- *  overflows before the one rounding to F32, a finite sum past F32's range saturates, and
- *  infinities and NaNs in the inputs follow IEEE. Finite outputs stay. */
-NUMKONG_INLINE void nk_dots_gradients_resum_bf16_haswell_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
-                                                          nk_bf16_t const *a, nk_size_t a_stride, nk_size_t rows,
-                                                          nk_size_t depth, nk_f32_t *b_gradient) {
-    __m128i const exponent_i32x4 = _mm_set1_epi32(0x7F800000);
-    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 4) {
-        nk_size_t const live = depth - depth_index < 4 ? depth - depth_index : 4;
-        nk_b128_vec_t plain_vec;
-        nk_partial_load_b32x4_haswell_(b_gradient + depth_index, &plain_vec, live);
-        __m128i const special_i32x4 = _mm_cmpeq_epi32(_mm_and_si128(plain_vec.xmm, exponent_i32x4), exponent_i32x4);
-        if (!_mm_movemask_epi8(special_i32x4)) continue;
-        __m256d sum_f64x4 = _mm256_setzero_pd();
-        for (nk_size_t row = 0; row < rows; ++row) {
-            nk_b128_vec_t a_vec;
-            nk_partial_load_b16x8_haswell_((nk_byte_t const *)a + row * a_stride + depth_index * sizeof(nk_bf16_t),
-                                           &a_vec, live);
-            __m128 const a_f32x4 = _mm_castsi128_ps(_mm_slli_epi32(_mm_cvtepu16_epi32(a_vec.xmm), 16));
-            nk_f64_t const gradient = nk_dots_gradients_load_f32_serial_((nk_byte_t const *)c_gradient +
-                                                                         row * c_gradient_stride);
-            sum_f64x4 = _mm256_fmadd_pd(_mm256_set1_pd(gradient), _mm256_cvtps_pd(a_f32x4), sum_f64x4);
-        }
-        plain_vec.xmm_ps = _mm_blendv_ps(plain_vec.xmm_ps, _mm256_cvtpd_ps(nk_dots_saturate_f64x4_haswell_(sum_f64x4)),
-                                         _mm_castsi128_ps(special_i32x4));
-        nk_partial_store_b32x4_haswell_(&plain_vec, b_gradient + depth_index, live);
+/** @c nk_dots_gradients_rebased_scan_serial_ over eight lanes of terms @p first_f32x8 times
+ *  @p second_f32x8. */
+NUMKONG_INLINE void nk_dots_rebased_scan_f32x8_haswell_(__m256 first_f32x8, __m256 second_f32x8, __m256i *classes_i32x8,
+                                                        __m256i *exponent_i32x8) {
+    __m256i const infinity_i32x8 = _mm256_set1_epi32(0x7F800000), zero_i32x8 = _mm256_setzero_si256();
+    __m256i const first_bits_i32x8 = _mm256_castps_si256(first_f32x8);
+    __m256i const second_bits_i32x8 = _mm256_castps_si256(second_f32x8);
+    __m256i const first_magnitude_i32x8 = _mm256_and_si256(first_bits_i32x8, _mm256_set1_epi32(0x7FFFFFFF));
+    __m256i const second_magnitude_i32x8 = _mm256_and_si256(second_bits_i32x8, _mm256_set1_epi32(0x7FFFFFFF));
+    __m256i const first_infinite_i32x8 = _mm256_cmpeq_epi32(first_magnitude_i32x8, infinity_i32x8);
+    __m256i const second_infinite_i32x8 = _mm256_cmpeq_epi32(second_magnitude_i32x8, infinity_i32x8);
+    __m256i const undefined_i32x8 = _mm256_or_si256(
+        _mm256_or_si256(_mm256_cmpgt_epi32(first_magnitude_i32x8, infinity_i32x8),
+                        _mm256_cmpgt_epi32(second_magnitude_i32x8, infinity_i32x8)),
+        _mm256_or_si256(
+            _mm256_and_si256(first_infinite_i32x8, _mm256_cmpeq_epi32(second_magnitude_i32x8, zero_i32x8)),
+            _mm256_and_si256(second_infinite_i32x8, _mm256_cmpeq_epi32(first_magnitude_i32x8, zero_i32x8))));
+    __m256i const negative_i32x8 = _mm256_srai_epi32(_mm256_xor_si256(first_bits_i32x8, second_bits_i32x8), 31);
+    __m256i const infinite_class_i32x8 = _mm256_and_si256(
+        _mm256_or_si256(first_infinite_i32x8, second_infinite_i32x8),
+        _mm256_add_epi32(_mm256_set1_epi32(2), _mm256_and_si256(negative_i32x8, _mm256_set1_epi32(2))));
+    *classes_i32x8 = _mm256_or_si256(
+        *classes_i32x8, _mm256_or_si256(_mm256_and_si256(undefined_i32x8, _mm256_set1_epi32(1)), infinite_class_i32x8));
+    __m256i const finite_i32x8 = _mm256_and_si256(
+        _mm256_and_si256(_mm256_cmpgt_epi32(first_magnitude_i32x8, zero_i32x8),
+                         _mm256_cmpgt_epi32(infinity_i32x8, first_magnitude_i32x8)),
+        _mm256_and_si256(_mm256_cmpgt_epi32(second_magnitude_i32x8, zero_i32x8),
+                         _mm256_cmpgt_epi32(infinity_i32x8, second_magnitude_i32x8)));
+    __m256i first_exponent_i32x8, second_exponent_i32x8;
+    nk_dots_rebased_split_f32x8_haswell_(first_f32x8, &first_exponent_i32x8);
+    nk_dots_rebased_split_f32x8_haswell_(second_f32x8, &second_exponent_i32x8);
+    __m256i const product_exponent_i32x8 = _mm256_add_epi32(first_exponent_i32x8, second_exponent_i32x8);
+    *exponent_i32x8 = _mm256_blendv_epi8(*exponent_i32x8, _mm256_max_epi32(*exponent_i32x8, product_exponent_i32x8),
+                                         finite_i32x8);
+}
+
+/** @c nk_dots_gradients_rebased_add_serial_ over eight lanes of terms @p first_f32x8 times
+ *  @p second_f32x8. */
+NUMKONG_INLINE __m256 nk_dots_rebased_add_f32x8_haswell_(__m256 first_f32x8, __m256 second_f32x8,
+                                                         __m256i exponent_i32x8, __m256 sum_f32x8) {
+    __m256i first_exponent_i32x8, second_exponent_i32x8;
+    __m256 const first_mantissa_f32x8 = nk_dots_rebased_split_f32x8_haswell_(first_f32x8, &first_exponent_i32x8);
+    __m256 const second_mantissa_f32x8 = nk_dots_rebased_split_f32x8_haswell_(second_f32x8, &second_exponent_i32x8);
+    __m256i const product_exponent_i32x8 = _mm256_add_epi32(first_exponent_i32x8, second_exponent_i32x8);
+    __m256i const shift_i32x8 = _mm256_sub_epi32(product_exponent_i32x8, exponent_i32x8);
+    __m256i const lifted_i32x8 = _mm256_max_epi32(_mm256_add_epi32(shift_i32x8, _mm256_set1_epi32(126)),
+                                                  _mm256_set1_epi32(-24));
+    __m256 const rebased_first_f32x8 = _mm256_mul_ps(
+        _mm256_castsi256_ps(
+            _mm256_add_epi32(_mm256_castps_si256(first_mantissa_f32x8), _mm256_slli_epi32(lifted_i32x8, 23))),
+        _mm256_set1_ps(0x1p-126f));
+    __m256 const live_f32x8 = _mm256_and_ps(_mm256_cmp_ps(first_f32x8, _mm256_setzero_ps(), _CMP_NEQ_UQ),
+                                            _mm256_cmp_ps(second_f32x8, _mm256_setzero_ps(), _CMP_NEQ_UQ));
+    return _mm256_fmadd_ps(_mm256_and_ps(rebased_first_f32x8, live_f32x8), second_mantissa_f32x8, sum_f32x8);
+}
+
+/** Writes the rebased sum of @c nk_dots_gradients_rebased_f32_serial_ from each lane to the
+ *  matching one of the first @p live outputs at @p b_gradient that is infinite or NaN. */
+NUMKONG_INLINE void nk_dots_rebased_store_f32x8_haswell_(__m256 sum_f32x8, __m256i exponent_i32x8,
+                                                         __m256i classes_i32x8, nk_f32_t *b_gradient, nk_size_t live) {
+    nk_b256_vec_t sum_vec, exponent_vec, classes_vec;
+    sum_vec.ymm_ps = sum_f32x8, exponent_vec.ymm = exponent_i32x8, classes_vec.ymm = classes_i32x8;
+    for (nk_size_t lane = 0; lane != live; ++lane) {
+        if (nk_dots_gradients_finite_serial_(b_gradient + lane, 1)) continue;
+        nk_dots_gradients_rebased_serial_t const rebased = {sum_vec.f32s[lane], exponent_vec.i32s[lane],
+                                                            classes_vec.u32s[lane]};
+        b_gradient[lane] = nk_dots_gradients_rebased_f32_serial_(&rebased);
     }
 }
 
-/** The F16 twin of @c nk_dots_gradients_resum_bf16_haswell_, widening A with @c VCVTPH2PS. */
-NUMKONG_INLINE void nk_dots_gradients_resum_f16_haswell_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
-                                                         nk_f16_t const *a, nk_size_t a_stride, nk_size_t rows,
-                                                         nk_size_t depth, nk_f32_t *b_gradient) {
-    __m128i const exponent_i32x4 = _mm_set1_epi32(0x7F800000);
-    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 4) {
-        nk_size_t const live = depth - depth_index < 4 ? depth - depth_index : 4;
-        nk_b128_vec_t plain_vec;
-        nk_partial_load_b32x4_haswell_(b_gradient + depth_index, &plain_vec, live);
-        __m128i const special_i32x4 = _mm_cmpeq_epi32(_mm_and_si128(plain_vec.xmm, exponent_i32x4), exponent_i32x4);
-        if (!_mm_movemask_epi8(special_i32x4)) continue;
-        __m256d sum_f64x4 = _mm256_setzero_pd();
-        for (nk_size_t row = 0; row < rows; ++row) {
-            nk_b128_vec_t a_vec;
-            nk_partial_load_b16x8_haswell_((nk_byte_t const *)a + row * a_stride + depth_index * sizeof(nk_f16_t),
-                                           &a_vec, live);
-            nk_f64_t const gradient = nk_dots_gradients_load_f32_serial_((nk_byte_t const *)c_gradient +
-                                                                         row * c_gradient_stride);
-            sum_f64x4 = _mm256_fmadd_pd(_mm256_set1_pd(gradient), _mm256_cvtps_pd(_mm_cvtph_ps(a_vec.xmm)), sum_f64x4);
-        }
-        plain_vec.xmm_ps = _mm_blendv_ps(plain_vec.xmm_ps, _mm256_cvtpd_ps(nk_dots_saturate_f64x4_haswell_(sum_f64x4)),
-                                         _mm_castsi128_ps(special_i32x4));
-        nk_partial_store_b32x4_haswell_(&plain_vec, b_gradient + depth_index, live);
+/** Widens the first @p live of at most 8 BF16 values at @p source to F32, zero past them. */
+NUMKONG_INLINE __m256 nk_dots_rebased_load_bf16x8_haswell_(void const *source, nk_size_t live) {
+    nk_b128_vec_t values_vec;
+    nk_partial_load_b16x8_haswell_(source, &values_vec, live);
+    return _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(values_vec.xmm), 16));
+}
+
+/** Widens the first @p live of at most 8 F16 values at @p source to F32, zero past them. */
+NUMKONG_INLINE __m256 nk_dots_rebased_load_f16x8_haswell_(void const *source, nk_size_t live) {
+    nk_b128_vec_t values_vec;
+    nk_partial_load_b16x8_haswell_(source, &values_vec, live);
+    return _mm256_cvtph_ps(values_vec.xmm);
+}
+
+/** @c nk_dots_gradients_rebase_row_bf16_serial_ eight depth values at a time: each lane sums
+ *  its rows in order with the same operations, so the outputs match it bit for bit. */
+NUMKONG_INLINE void nk_dots_gradients_rebase_row_bf16_haswell_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
+                                                               nk_bf16_t const *a, nk_size_t a_stride, nk_size_t rows,
+                                                               nk_size_t depth, nk_f32_t *b_gradient) {
+    if (nk_dots_gradients_finite_serial_(b_gradient, depth)) return;
+    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
+        nk_size_t const live = depth - depth_index < 8 ? depth - depth_index : 8;
+        if (nk_dots_gradients_finite_serial_(b_gradient + depth_index, live)) continue;
+        nk_byte_t const *a_column = (nk_byte_t const *)(a + depth_index), *c_column = (nk_byte_t const *)c_gradient;
+        __m256i classes_i32x8 = _mm256_setzero_si256(), exponent_i32x8 = _mm256_set1_epi32(-(1 << 30));
+        __m256 sum_f32x8 = _mm256_setzero_ps();
+        for (nk_size_t row = 0; row < rows; ++row)
+            nk_dots_rebased_scan_f32x8_haswell_(
+                _mm256_set1_ps(nk_dots_gradients_load_f32_serial_(c_column + row * c_gradient_stride)),
+                nk_dots_rebased_load_bf16x8_haswell_(a_column + row * a_stride, live), &classes_i32x8, &exponent_i32x8);
+        for (nk_size_t row = 0; row < rows; ++row)
+            sum_f32x8 = nk_dots_rebased_add_f32x8_haswell_(
+                _mm256_set1_ps(nk_dots_gradients_load_f32_serial_(c_column + row * c_gradient_stride)),
+                nk_dots_rebased_load_bf16x8_haswell_(a_column + row * a_stride, live), exponent_i32x8, sum_f32x8);
+        nk_dots_rebased_store_f32x8_haswell_(sum_f32x8, exponent_i32x8, classes_i32x8, b_gradient + depth_index, live);
+    }
+}
+
+/** The F16 twin of @c nk_dots_gradients_rebase_row_bf16_haswell_. */
+NUMKONG_INLINE void nk_dots_gradients_rebase_row_f16_haswell_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
+                                                              nk_f16_t const *a, nk_size_t a_stride, nk_size_t rows,
+                                                              nk_size_t depth, nk_f32_t *b_gradient) {
+    if (nk_dots_gradients_finite_serial_(b_gradient, depth)) return;
+    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
+        nk_size_t const live = depth - depth_index < 8 ? depth - depth_index : 8;
+        if (nk_dots_gradients_finite_serial_(b_gradient + depth_index, live)) continue;
+        nk_byte_t const *a_column = (nk_byte_t const *)(a + depth_index), *c_column = (nk_byte_t const *)c_gradient;
+        __m256i classes_i32x8 = _mm256_setzero_si256(), exponent_i32x8 = _mm256_set1_epi32(-(1 << 30));
+        __m256 sum_f32x8 = _mm256_setzero_ps();
+        for (nk_size_t row = 0; row < rows; ++row)
+            nk_dots_rebased_scan_f32x8_haswell_(
+                _mm256_set1_ps(nk_dots_gradients_load_f32_serial_(c_column + row * c_gradient_stride)),
+                nk_dots_rebased_load_f16x8_haswell_(a_column + row * a_stride, live), &classes_i32x8, &exponent_i32x8);
+        for (nk_size_t row = 0; row < rows; ++row)
+            sum_f32x8 = nk_dots_rebased_add_f32x8_haswell_(
+                _mm256_set1_ps(nk_dots_gradients_load_f32_serial_(c_column + row * c_gradient_stride)),
+                nk_dots_rebased_load_f16x8_haswell_(a_column + row * a_stride, live), exponent_i32x8, sum_f32x8);
+        nk_dots_rebased_store_f32x8_haswell_(sum_f32x8, exponent_i32x8, classes_i32x8, b_gradient + depth_index, live);
     }
 }
 
@@ -772,13 +851,9 @@ NUMKONG_INLINE void nk_dots_packed_gradients_bf16_haswell_(nk_f32_t const *c_gra
                                                   rows - row_first < 256 ? rows - row_first : 256, depth_first,
                                                   depth_end, c_gradient_stride, a_stride, b_gradient_stride);
     }
-    // Outputs whose F32 sums left the range on the way sum again in F64, where products are exact
-    for (nk_size_t column = 0; column < columns; ++column) {
-        nk_f32_t *b_gradient_row = (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride);
-        if (!nk_dots_gradients_finite_serial_(b_gradient_row, depth))
-            nk_dots_gradients_resum_bf16_haswell_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
-                                                  b_gradient_row);
-    }
+    for (nk_size_t column = 0; column < columns; ++column)
+        nk_dots_gradients_rebase_row_bf16_haswell_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
+                                                   (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride));
 }
 
 /** One block of @c nk_dots_packed_gradients_f16_haswell_: @p reduction rows of dC and A from
@@ -824,13 +899,9 @@ NUMKONG_INLINE void nk_dots_packed_gradients_f16_haswell_(nk_f32_t const *c_grad
                                                  rows - row_first < 256 ? rows - row_first : 256, depth_first,
                                                  depth_end, c_gradient_stride, a_stride, b_gradient_stride);
     }
-    // Outputs whose F32 sums left the range on the way sum again in F64, where products are exact
-    for (nk_size_t column = 0; column < columns; ++column) {
-        nk_f32_t *b_gradient_row = (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride);
-        if (!nk_dots_gradients_finite_serial_(b_gradient_row, depth))
-            nk_dots_gradients_resum_f16_haswell_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
-                                                 b_gradient_row);
-    }
+    for (nk_size_t column = 0; column < columns; ++column)
+        nk_dots_gradients_rebase_row_f16_haswell_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
+                                                  (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride));
 }
 
 #pragma endregion Transposed Packs and Gradients
@@ -1647,15 +1718,35 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_haswell(nk_bf16_t const *b,
     return nk_success_k;
 }
 
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_haswell(nk_size_t rows, nk_size_t columns,
+                                                                        nk_size_t depth, nk_workspace_t *workspace,
+                                                                        nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_haswell(nk_f32_t const *c_gradient, nk_bf16_t const *a,
                                                               nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                               nk_size_t depth, nk_size_t c_gradient_stride,
                                                               nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                              void *workspace, nk_size_t workspace_bytes,
                                                               nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_dots_packed_gradients_bf16_haswell_(c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride, a_stride,
                                            b_gradient_stride);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_haswell(nk_size_t rows, nk_size_t columns,
+                                                                       nk_size_t depth, nk_workspace_t *workspace,
+                                                                       nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -1663,8 +1754,10 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_haswell(nk_f32_t const *c_g
                                                              nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                              nk_size_t depth, nk_size_t c_gradient_stride,
                                                              nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                             void *workspace, nk_size_t workspace_bytes,
                                                              nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_dots_packed_gradients_f16_haswell_(c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride, a_stride,
                                           b_gradient_stride);

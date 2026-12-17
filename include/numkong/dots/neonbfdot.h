@@ -13,7 +13,7 @@
 #if NUMKONG_ARCH_ARM64_NEONBFDOT_
 
 #include "numkong/dots/serial.h"
-#include "numkong/dots/neon.h" // `nk_dots_transpose_rows_b16_neon_`, `nk_dots_saturate_f64x2_neon_`
+#include "numkong/dots/neon.h" // `nk_dots_transpose_rows_b16_neon_`, `nk_dots_rebased_scan_f32x4_neon_`
 #include "numkong/dot/neonbfdot.h"
 #include "numkong/reduce/neonbfdot.h" // `nk_reduce_moments_chunked_bf16_neonbfdot_`
 
@@ -66,41 +66,62 @@ NUMKONG_INLINE bfloat16x8_t nk_dots_packed_load_bf16x8_neonbfdot_(nk_bf16_t cons
     return vreinterpretq_bf16_u16(values_vec.u16x8);
 }
 
-/** Re-sums in F64 each output of @p result that came out infinite or NaN, from BF16 row @p a_row
- *  and its zero-padded packed column in @p b_columns over @p depth values: products are exact and
- *  no partial sum overflows before the one rounding to F32, a finite sum past F32's range
- *  saturates, and infinities and NaNs follow IEEE. It runs rarely, so it stays out of line. */
-NUMKONG_OUTLINED void nk_dots_packed_bf16_resum_neonbfdot_(nk_bf16_t const *a_row, nk_bf16_t const *const *b_columns,
-                                                           nk_size_t depth, nk_b128_vec_t *result) {
-    for (nk_size_t column = 0; column != 4; ++column) {
-        if ((result->u32s[column] & 0x7F800000u) != 0x7F800000u) continue;
-        float64x2_t sums_f64x2[4] = {vdupq_n_f64(0), vdupq_n_f64(0), vdupq_n_f64(0), vdupq_n_f64(0)};
-        for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
-            nk_size_t const live = depth - depth_index < 8 ? depth - depth_index : 8;
-            uint16x8_t const a_u16x8 = vreinterpretq_u16_bf16(
-                nk_dots_packed_load_bf16x8_neonbfdot_(a_row + depth_index, live));
-            uint16x8_t const b_u16x8 = vreinterpretq_u16_bf16(
-                nk_dots_packed_load_bf16x8_neonbfdot_(b_columns[column] + depth_index, 8));
-            float32x4_t const a_f32x4[2] = {vreinterpretq_f32_u32(vshll_n_u16(vget_low_u16(a_u16x8), 16)),
-                                            vreinterpretq_f32_u32(vshll_high_n_u16(a_u16x8, 16))};
-            float32x4_t const b_f32x4[2] = {vreinterpretq_f32_u32(vshll_n_u16(vget_low_u16(b_u16x8), 16)),
-                                            vreinterpretq_f32_u32(vshll_high_n_u16(b_u16x8, 16))};
-            for (nk_size_t half = 0; half != 2; ++half) {
-                sums_f64x2[half * 2] = vfmaq_f64(sums_f64x2[half * 2], vcvt_f64_f32(vget_low_f32(a_f32x4[half])),
-                                                 vcvt_f64_f32(vget_low_f32(b_f32x4[half])));
-                sums_f64x2[half * 2 + 1] = vfmaq_f64(sums_f64x2[half * 2 + 1], vcvt_high_f64_f32(a_f32x4[half]),
-                                                     vcvt_high_f64_f32(b_f32x4[half]));
-            }
-        }
-        float64x2_t const sum_f64x2 = vaddq_f64(vaddq_f64(sums_f64x2[0], sums_f64x2[1]),
-                                                vaddq_f64(sums_f64x2[2], sums_f64x2[3]));
-        result->f32s[column] = vget_lane_f32(
-            vcvt_f32_f64(nk_dots_saturate_f64x2_neon_(vdupq_n_f64(vaddvq_f64(sum_f64x2)))), 0);
+/** Widens the first @p live of at most 8 depth values from @p depth_index of BF16 row @p a_row
+ *  into @p a_f32s, and of the four packed columns in @p b_columns into @p b_f32x4, one vector of
+ *  the four columns per depth value. */
+NUMKONG_INLINE void nk_dots_packed_bf16_rebase_load_neonbfdot_(nk_bf16_t const *a_row,
+                                                               nk_bf16_t const *const *b_columns, nk_size_t depth_index,
+                                                               nk_size_t live, nk_f32_t *a_f32s, float32x4_t *b_f32x4) {
+    uint16x8_t const a_u16x8 = vreinterpretq_u16_bf16(nk_dots_packed_load_bf16x8_neonbfdot_(a_row + depth_index, live));
+    vst1q_f32(a_f32s, vreinterpretq_f32_u32(vshll_n_u16(vget_low_u16(a_u16x8), 16)));
+    vst1q_f32(a_f32s + 4, vreinterpretq_f32_u32(vshll_high_n_u16(a_u16x8, 16)));
+    uint16x8_t b_u16x8[4];
+    for (nk_size_t column = 0; column != 4; ++column)
+        b_u16x8[column] = vreinterpretq_u16_bf16(
+            nk_dots_packed_load_bf16x8_neonbfdot_(b_columns[column] + depth_index, 8));
+    uint32x4_t const low01_u32x4 = vreinterpretq_u32_u16(vzip1q_u16(b_u16x8[0], b_u16x8[1]));
+    uint32x4_t const low23_u32x4 = vreinterpretq_u32_u16(vzip1q_u16(b_u16x8[2], b_u16x8[3]));
+    uint32x4_t const high01_u32x4 = vreinterpretq_u32_u16(vzip2q_u16(b_u16x8[0], b_u16x8[1]));
+    uint32x4_t const high23_u32x4 = vreinterpretq_u32_u16(vzip2q_u16(b_u16x8[2], b_u16x8[3]));
+    uint16x8_t const pairs_u16x8[4] = {vreinterpretq_u16_u32(vzip1q_u32(low01_u32x4, low23_u32x4)),
+                                       vreinterpretq_u16_u32(vzip2q_u32(low01_u32x4, low23_u32x4)),
+                                       vreinterpretq_u16_u32(vzip1q_u32(high01_u32x4, high23_u32x4)),
+                                       vreinterpretq_u16_u32(vzip2q_u32(high01_u32x4, high23_u32x4))};
+    for (nk_size_t pair = 0; pair != 4; ++pair) {
+        b_f32x4[pair * 2] = vreinterpretq_f32_u32(vshll_n_u16(vget_low_u16(pairs_u16x8[pair]), 16));
+        b_f32x4[pair * 2 + 1] = vreinterpretq_f32_u32(vshll_high_n_u16(pairs_u16x8[pair], 16));
     }
 }
 
+/** Recomputes each output of @p result that came out infinite or NaN, from BF16 row @p a_row and
+ *  its packed column in @p b_columns over @p depth values, as the rebased F32 sum of
+ *  @c nk_dots_gradients_rebased_f32_serial_: a lane per column sums its depth in order with the
+ *  same operations, so the outputs match it bit for bit. It runs rarely, so stays out of line. */
+NUMKONG_OUTLINED void nk_dots_packed_bf16_rebase_neonbfdot_(nk_bf16_t const *a_row, nk_bf16_t const *const *b_columns,
+                                                            nk_size_t depth, nk_b128_vec_t *result) {
+    uint32x4_t classes_u32x4 = vdupq_n_u32(0);
+    int32x4_t exponent_i32x4 = vdupq_n_s32(-(1 << 30));
+    float32x4_t sum_f32x4 = vdupq_n_f32(0);
+    nk_f32_t a_f32s[8];
+    float32x4_t b_f32x4[8];
+    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
+        nk_size_t const live = depth - depth_index < 8 ? depth - depth_index : 8;
+        nk_dots_packed_bf16_rebase_load_neonbfdot_(a_row, b_columns, depth_index, live, a_f32s, b_f32x4);
+        for (nk_size_t step = 0; step != live; ++step)
+            nk_dots_rebased_scan_f32x4_neon_(vdupq_n_f32(a_f32s[step]), b_f32x4[step], &classes_u32x4, &exponent_i32x4);
+    }
+    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
+        nk_size_t const live = depth - depth_index < 8 ? depth - depth_index : 8;
+        nk_dots_packed_bf16_rebase_load_neonbfdot_(a_row, b_columns, depth_index, live, a_f32s, b_f32x4);
+        for (nk_size_t step = 0; step != live; ++step)
+            sum_f32x4 = nk_dots_rebased_add_f32x4_neon_(vdupq_n_f32(a_f32s[step]), b_f32x4[step], exponent_i32x4,
+                                                        sum_f32x4);
+    }
+    nk_dots_rebased_store_f32x4_neon_(sum_f32x4, exponent_i32x4, classes_u32x4, result->f32s, 4);
+}
+
 /** Reduces four BFDOT states of row @p a_row to four F32 outputs, summing again through
- *  @c nk_dots_packed_bf16_resum_neonbfdot_ any that came out infinite or NaN, as lanes and partial
+ *  @c nk_dots_packed_bf16_rebase_neonbfdot_ any that came out infinite or NaN, as lanes and partial
  *  sums can overflow on the way to a finite dot. */
 NUMKONG_INLINE void nk_dots_packed_bf16_finalize_neonbfdot_(nk_dot_bf16x8_state_neonbfdot_t const *states,
                                                             nk_bf16_t const *a_row, nk_bf16_t const *const *b_columns,
@@ -108,7 +129,7 @@ NUMKONG_INLINE void nk_dots_packed_bf16_finalize_neonbfdot_(nk_dot_bf16x8_state_
     nk_dot_bf16x8_finalize_neonbfdot(states, states + 1, states + 2, states + 3, depth, result);
     uint32x4_t const exponent_u32x4 = vdupq_n_u32(0x7F800000u);
     if (vmaxvq_u32(vceqq_u32(vandq_u32(result->u32x4, exponent_u32x4), exponent_u32x4)))
-        nk_dots_packed_bf16_resum_neonbfdot_(a_row, b_columns, depth, result);
+        nk_dots_packed_bf16_rebase_neonbfdot_(a_row, b_columns, depth, result);
 }
 
 /** Adds depth values @p depth_begin to @p depth_end of four rows of @p a, @p a_stride bytes

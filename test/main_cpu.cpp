@@ -183,6 +183,7 @@ static error_stats_t test_find_kernel() {
         nk_kernel_dots_packed_shape_k,
         nk_kernel_dots_symmetric_k,
         nk_kernel_dots_packed_workspace_k,
+        nk_kernel_dots_packed_gradients_workspace_k,
         nk_kernel_dots_symmetric_workspace_k,
         nk_kernel_hammings_packed_k,
         nk_kernel_hammings_symmetric_k,

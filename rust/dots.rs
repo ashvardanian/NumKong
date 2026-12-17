@@ -5,6 +5,7 @@
 //! - [`Dots`]: Low-level per-scalar batched dot-product trait — FFI-backed
 //! - [`DotsPackedMatrix`]: Pre-packed right-hand operand reused across many multiplies
 //! - [`DotsPackedOps`] / `DotsPackedParallelOps`: `C = A × Bᵀ` for any [`TensorRef`]
+//! - [`DotsGradients`] / [`DotsPackedGradientsOps`]: the gradient of B, for training `C = A × Bᵀ`
 //! - [`SymmetricDotsOps`]: `C = A × Aᵀ`, upper triangle, for any [`TensorRef`]
 //!
 //! The `spatials` (angular/euclidean) and `sets` (hamming/jaccard) modules build on the
@@ -20,6 +21,7 @@ use forkunion as fu;
 
 use crate::{
     capabilities::{Capabilities, Scope, StatusCode, Stream, nk_capability_t, nk_size_t, nk_status_t},
+    shapes::{Workspace, with_workspace},
     tensor::{Allocator, Error, Global, PackedBuffer, Tensor, TensorMut, TensorRef, TensorView},
     types::{StorageElement, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
 };
@@ -773,6 +775,85 @@ unsafe extern "C" {
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
+    fn nk_dots_pack_transposed_bf16_best(
+        matrix: *const bf16,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        matrix_stride: nk_size_t,
+        packed: *mut u8,
+        columns_begin: nk_size_t,
+        columns_end: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_dots_pack_transposed_f16_best(
+        matrix: *const f16,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        matrix_stride: nk_size_t,
+        packed: *mut u8,
+        columns_begin: nk_size_t,
+        columns_end: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_dots_pack_transposed_f32_best(
+        matrix: *const f32,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        matrix_stride: nk_size_t,
+        packed: *mut u8,
+        columns_begin: nk_size_t,
+        columns_end: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_dots_packed_gradients_workspace_bf16_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_dots_packed_gradients_workspace_f16_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_dots_packed_gradients_bf16_best(
+        c_gradient: *const f32,
+        a: *const bf16,
+        b_gradient: *mut f32,
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        c_gradient_stride: nk_size_t,
+        a_stride: nk_size_t,
+        b_gradient_stride: nk_size_t,
+        workspace: *mut u8,
+        workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_dots_packed_gradients_f16_best(
+        c_gradient: *const f32,
+        a: *const f16,
+        b_gradient: *mut f32,
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        c_gradient_stride: nk_size_t,
+        a_stride: nk_size_t,
+        b_gradient_stride: nk_size_t,
+        workspace: *mut u8,
+        workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
 }
 
 // region: Dots Trait
@@ -903,9 +984,53 @@ pub trait Dots: StorageElement + private::Sealed {
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error>;
+
+    /// Packs B from its transpose, a __\[k,n\]__ matrix, into the bytes a pack of B itself holds,
+    /// for [`DotsPackedMatrix::new_transposed_in`]. It packs a contiguous copy of B, except for
+    /// `bf16`, `f16` and `f32`, whose kernels read the transpose in place.
+    fn dots_pack_transposed_in<Matrix, Alloc, const MAX_RANK: usize>(
+        matrix: &Matrix,
+        alloc: Alloc,
+    ) -> Result<DotsPackedMatrix<Self, Alloc>, Error>
+    where
+        Matrix: TensorRef<Self, MAX_RANK> + ?Sized,
+        Alloc: Allocator,
+    {
+        if matrix.ndim() != 2 {
+            return Err(Error::DimensionMismatch { expected: 2, got: matrix.ndim() });
+        }
+        // Transpose is a zero-copy strided view, but the pack kernel reads each B row's `depth`
+        // elements contiguously (it only takes a row stride — see `nk_dots_pack_*` in
+        // `numkong/dots.h`), so the transposed view's non-unit inner stride must be materialized
+        // into a contiguous buffer first; sub-byte types fail transpose() with SubByteUnsupported.
+        let transposed = matrix.view().transpose()?;
+        // The contiguous copy is scratch, so it borrows the matrix's allocator instead of a clone.
+        let matrix_alloc = matrix.allocator();
+        let strides = [transposed.stride_bytes(0), transposed.stride_bytes(1)];
+        let scratch = unsafe {
+            TensorView::<Self, MAX_RANK, _>::from_raw_parts_in(
+                transposed.as_ptr(),
+                transposed.shape(),
+                &strides,
+                &matrix_alloc,
+            )
+        }?;
+        DotsPackedMatrix::new_in(&scratch.to_owned()?, alloc)
+    }
 }
 
 impl Dots for f32 {
+    fn dots_pack_transposed_in<Matrix, Alloc, const MAX_RANK: usize>(
+        matrix: &Matrix,
+        alloc: Alloc,
+    ) -> Result<DotsPackedMatrix<Self, Alloc>, Error>
+    where
+        Matrix: TensorRef<Self, MAX_RANK> + ?Sized,
+        Alloc: Allocator,
+    {
+        DotsPackedMatrix::pack_transposed_in(matrix, alloc, dots_pack_transposed_f32)
+    }
+
     type Accumulator = f64;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
@@ -1126,6 +1251,17 @@ impl Dots for f64 {
 }
 
 impl Dots for f16 {
+    fn dots_pack_transposed_in<Matrix, Alloc, const MAX_RANK: usize>(
+        matrix: &Matrix,
+        alloc: Alloc,
+    ) -> Result<DotsPackedMatrix<Self, Alloc>, Error>
+    where
+        Matrix: TensorRef<Self, MAX_RANK> + ?Sized,
+        Alloc: Allocator,
+    {
+        DotsPackedMatrix::pack_transposed_in(matrix, alloc, dots_pack_transposed_f16)
+    }
+
     type Accumulator = f32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
@@ -1236,6 +1372,17 @@ impl Dots for f16 {
 }
 
 impl Dots for bf16 {
+    fn dots_pack_transposed_in<Matrix, Alloc, const MAX_RANK: usize>(
+        matrix: &Matrix,
+        alloc: Alloc,
+    ) -> Result<DotsPackedMatrix<Self, Alloc>, Error>
+    where
+        Matrix: TensorRef<Self, MAX_RANK> + ?Sized,
+        Alloc: Allocator,
+    {
+        DotsPackedMatrix::pack_transposed_in(matrix, alloc, dots_pack_transposed_bf16)
+    }
+
     type Accumulator = f32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
@@ -2445,6 +2592,250 @@ impl Dots for u1x8 {
     }
 }
 
+/// [`Dots::dots_pack`] of B from its transpose, read as `depth` rows of `columns` values.
+unsafe fn dots_pack_transposed_bf16(
+    matrix: *const bf16,
+    columns: usize,
+    depth: usize,
+    matrix_stride: usize,
+    packed: *mut u8,
+    columns_begin: usize,
+    columns_end: usize,
+    capabilities: Capabilities,
+    stream: *mut c_void,
+) -> Result<(), Error> {
+    unsafe {
+        nk_dots_pack_transposed_bf16_best(
+            matrix,
+            columns,
+            depth,
+            matrix_stride,
+            packed,
+            columns_begin,
+            columns_end,
+            capabilities.bits(),
+            stream,
+        )
+        .check()
+    }
+}
+
+/// [`Dots::dots_pack`] of B from its transpose, read as `depth` rows of `columns` values.
+unsafe fn dots_pack_transposed_f16(
+    matrix: *const f16,
+    columns: usize,
+    depth: usize,
+    matrix_stride: usize,
+    packed: *mut u8,
+    columns_begin: usize,
+    columns_end: usize,
+    capabilities: Capabilities,
+    stream: *mut c_void,
+) -> Result<(), Error> {
+    unsafe {
+        nk_dots_pack_transposed_f16_best(
+            matrix,
+            columns,
+            depth,
+            matrix_stride,
+            packed,
+            columns_begin,
+            columns_end,
+            capabilities.bits(),
+            stream,
+        )
+        .check()
+    }
+}
+
+/// [`Dots::dots_pack`] of B from its transpose, read as `depth` rows of `columns` values.
+unsafe fn dots_pack_transposed_f32(
+    matrix: *const f32,
+    columns: usize,
+    depth: usize,
+    matrix_stride: usize,
+    packed: *mut u8,
+    columns_begin: usize,
+    columns_end: usize,
+    capabilities: Capabilities,
+    stream: *mut c_void,
+) -> Result<(), Error> {
+    unsafe {
+        nk_dots_pack_transposed_f32_best(
+            matrix,
+            columns,
+            depth,
+            matrix_stride,
+            packed,
+            columns_begin,
+            columns_end,
+            capabilities.bits(),
+            stream,
+        )
+        .check()
+    }
+}
+
+/// Element types with the F32 gradient of B for C = A × Bᵀ: `bf16` and `f16`.
+///
+/// dB __\[columns,depth\]__ is the sum over rows of the F32 gradient of C times A, in row order,
+/// within (rows + 2) · 2⁻²² of the sum of its terms' magnitudes. dA = dC × B is
+/// [`Dots::dots_packed`] of dC, narrowed to `Self`, against
+/// [`DotsPackedMatrix::new_transposed_in`] of B.
+pub trait DotsGradients: Dots {
+    /// The scratch [`dots_packed_gradients`](Self::dots_packed_gradients) accepts on `stream` for
+    /// `rows`, `columns` and `depth`.
+    fn dots_packed_gradients_workspace(
+        rows: usize,
+        columns: usize,
+        depth: usize,
+        stream: &Stream,
+    ) -> Result<Workspace, Error>;
+
+    /// Overwrites `b_gradient` with the transposed product of `c_gradient` and `a`.
+    ///
+    /// # Safety
+    /// - `c_gradient` must point to `rows` rows of `columns` F32 values, `a` to `rows` rows of
+    ///   `depth` values, and `b_gradient` to `columns` writable rows of `depth` F32 values, each
+    ///   at its byte stride
+    /// - `workspace` must point to `workspace_bytes` writable bytes on a `DEFAULT_ALIGNMENT`
+    ///   boundary, a size the [`Workspace`] of
+    ///   [`dots_packed_gradients_workspace`](Self::dots_packed_gradients_workspace) accepts
+    /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
+    ///   and on a GPU everything above must stay alive and untouched until that stream joins
+    unsafe fn dots_packed_gradients(
+        c_gradient: *const f32,
+        a: *const Self,
+        b_gradient: *mut f32,
+        rows: usize,
+        columns: usize,
+        depth: usize,
+        c_gradient_stride: usize,
+        a_stride: usize,
+        b_gradient_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
+    ) -> Result<(), Error>;
+}
+
+impl DotsGradients for bf16 {
+    fn dots_packed_gradients_workspace(
+        rows: usize,
+        columns: usize,
+        depth: usize,
+        stream: &Stream,
+    ) -> Result<Workspace, Error> {
+        let mut workspace = Workspace::default();
+        unsafe {
+            nk_dots_packed_gradients_workspace_bf16_best(
+                rows,
+                columns,
+                depth,
+                &mut workspace,
+                stream.capabilities().bits(),
+                stream.as_raw(),
+            )
+        }
+        .check()?;
+        Ok(workspace)
+    }
+
+    unsafe fn dots_packed_gradients(
+        c_gradient: *const f32,
+        a: *const Self,
+        b_gradient: *mut f32,
+        rows: usize,
+        columns: usize,
+        depth: usize,
+        c_gradient_stride: usize,
+        a_stride: usize,
+        b_gradient_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
+    ) -> Result<(), Error> {
+        unsafe {
+            nk_dots_packed_gradients_bf16_best(
+                c_gradient,
+                a,
+                b_gradient,
+                rows,
+                columns,
+                depth,
+                c_gradient_stride,
+                a_stride,
+                b_gradient_stride,
+                workspace,
+                workspace_bytes,
+                capabilities.bits(),
+                stream,
+            )
+            .check()
+        }
+    }
+}
+
+impl DotsGradients for f16 {
+    fn dots_packed_gradients_workspace(
+        rows: usize,
+        columns: usize,
+        depth: usize,
+        stream: &Stream,
+    ) -> Result<Workspace, Error> {
+        let mut workspace = Workspace::default();
+        unsafe {
+            nk_dots_packed_gradients_workspace_f16_best(
+                rows,
+                columns,
+                depth,
+                &mut workspace,
+                stream.capabilities().bits(),
+                stream.as_raw(),
+            )
+        }
+        .check()?;
+        Ok(workspace)
+    }
+
+    unsafe fn dots_packed_gradients(
+        c_gradient: *const f32,
+        a: *const Self,
+        b_gradient: *mut f32,
+        rows: usize,
+        columns: usize,
+        depth: usize,
+        c_gradient_stride: usize,
+        a_stride: usize,
+        b_gradient_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
+    ) -> Result<(), Error> {
+        unsafe {
+            nk_dots_packed_gradients_f16_best(
+                c_gradient,
+                a,
+                b_gradient,
+                rows,
+                columns,
+                depth,
+                c_gradient_stride,
+                a_stride,
+                b_gradient_stride,
+                workspace,
+                workspace_bytes,
+                capabilities.bits(),
+                stream,
+            )
+            .check()
+        }
+    }
+}
+
 // endregion: Dots Trait
 
 // region: DotsPackedMatrix
@@ -2489,12 +2880,7 @@ impl<Scalar: Dots, Alloc: Allocator + Clone> DotsPackedMatrix<Scalar, Alloc> {
     /// Clone this packed matrix, returning an error on allocation failure.
     #[allow(clippy::should_implement_trait)]
     pub fn clone(&self) -> Result<Self, Error> {
-        Ok(Self {
-            buffer: self.buffer.clone()?,
-            columns: self.columns,
-            depth: self.depth,
-            _marker: PhantomData,
-        })
+        Ok(Self { buffer: self.buffer.clone()?, columns: self.columns, depth: self.depth, _marker: PhantomData })
     }
 }
 
@@ -2504,12 +2890,7 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
     ///
     /// Fill it with [`pack_into`](Self::pack_into).
     pub fn empty_in(alloc: Alloc) -> Self {
-        Self {
-            buffer: PackedBuffer::empty_in(alloc),
-            columns: 0,
-            depth: 0,
-            _marker: PhantomData,
-        }
+        Self { buffer: PackedBuffer::empty_in(alloc), columns: 0, depth: 0, _marker: PhantomData }
     }
 
     /// Packs the matrix into a buffer allocated by `alloc`.
@@ -2552,28 +2933,32 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
     where
         Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
     {
-        if matrix.ndim() != 2 {
-            return Err(Error::DimensionMismatch { expected: 2, got: matrix.ndim() });
-        }
         // The pack kernel reads each row's `depth` elements contiguously — it only takes a row
         // stride — so a view with a non-unit inner stride, e.g. a bare transpose, would be
         // mispacked. Reject it, as the maxsim path does.
-        if !matrix.has_contiguous_rows() {
-            return Err(Error::NonContiguousRows);
-        }
-        let &[columns, depth] = matrix.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: matrix.ndim() });
-        };
-        if matrix.stride_bytes(0) < 0 {
-            return Err(Error::InvalidShape { axis: 0, size: columns, reason: "non-negative row strides" });
-        }
+        let (columns, depth) = matrix_shape(matrix)?;
+        self.pack_rows_on(matrix, columns, depth, stream, Scalar::dots_pack)
+    }
+
+    /// Packs `matrix` of `columns` by `depth` through `pack`, which reads its rows at their stride.
+    fn pack_rows_on<Matrix, const MAX_RANK: usize>(
+        &mut self,
+        matrix: &Matrix,
+        columns: usize,
+        depth: usize,
+        stream: &Stream,
+        pack: PackKernel<Scalar>,
+    ) -> Result<(), Error>
+    where
+        Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
+    {
         let size = Scalar::dots_pack_size(columns, depth, stream.capabilities())?;
         // The packer zero-fills its header reserved words and panel padding, so it owns every
         // byte of the blob — no pre-zeroing needed here.
         let destination = self.buffer.reset_for_pack(size)?;
         if size > 0 {
             stream.scope(|_| unsafe {
-                Scalar::dots_pack(
+                pack(
                     matrix.as_ptr(),
                     columns,
                     depth,
@@ -2672,9 +3057,7 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
     }
 
     /// Pack Bᵀ where B is __\[k,n\]__ row-major, the standard GEMM layout, using a custom
-    /// allocator.
-    ///
-    /// Materializes the transpose into a contiguous buffer, then packs normally.
+    /// allocator, through [`Dots::dots_pack_transposed_in`].
     /// Result computes: C = A × B
     ///
     /// Returns `Err` if:
@@ -2685,27 +3068,22 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
     where
         Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
     {
-        if matrix.ndim() != 2 {
-            return Err(Error::DimensionMismatch { expected: 2, got: matrix.ndim() });
-        }
-        // Transpose is a zero-copy strided view, but the pack kernel reads each
-        // B row's `depth` elements contiguously (it only takes a row stride — see
-        // `nk_dots_pack_*` in `numkong/dots.h`), so the transposed view's
-        // non-unit inner stride must be materialized into a contiguous buffer
-        // first. For sub-byte types, transpose() returns SubByteUnsupported.
-        let transposed = matrix.view().transpose()?;
-        // The contiguous copy is scratch, so it borrows the matrix's allocator instead of a clone.
-        let matrix_alloc = matrix.allocator();
-        let strides = [transposed.stride_bytes(0), transposed.stride_bytes(1)];
-        let scratch = unsafe {
-            TensorView::<Scalar, MAX_RANK, _>::from_raw_parts_in(
-                transposed.as_ptr(),
-                transposed.shape(),
-                &strides,
-                &matrix_alloc,
-            )
-        }?;
-        Self::new_in(&scratch.to_owned()?, alloc)
+        Scalar::dots_pack_transposed_in(matrix, alloc)
+    }
+
+    /// Packs B from its transpose `matrix`, with contiguous rows, through `pack`, without a copy.
+    fn pack_transposed_in<Matrix, const MAX_RANK: usize>(
+        matrix: &Matrix,
+        alloc: Alloc,
+        pack: PackKernel<Scalar>,
+    ) -> Result<Self, Error>
+    where
+        Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
+    {
+        let (depth, columns) = matrix_shape(matrix)?;
+        let mut packed = Self::empty_in(alloc);
+        packed.pack_rows_on(matrix, columns, depth, &Stream::default(Capabilities::CPUS), pack)?;
+        Ok(packed)
     }
 
     /// Returns a reference to the allocator.
@@ -2847,6 +3225,41 @@ impl<Scalar: Dots> DotsPackedMatrix<Scalar, Global> {
 
 // region: Shared validators
 
+/// A kernel packing rows of B at a byte stride, like [`Dots::dots_pack`].
+type PackKernel<Scalar> = unsafe fn(
+    *const Scalar,
+    usize,
+    usize,
+    usize,
+    *mut u8,
+    usize,
+    usize,
+    Capabilities,
+    *mut c_void,
+) -> Result<(), Error>;
+
+/// The rows and columns of a 2D `matrix` with contiguous rows at a non-negative stride.
+#[inline]
+fn matrix_shape<Scalar, Matrix, const MAX_RANK: usize>(matrix: &Matrix) -> Result<(usize, usize), Error>
+where
+    Scalar: StorageElement,
+    Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
+{
+    if matrix.ndim() != 2 {
+        return Err(Error::DimensionMismatch { expected: 2, got: matrix.ndim() });
+    }
+    if !matrix.has_contiguous_rows() {
+        return Err(Error::NonContiguousRows);
+    }
+    let &[rows, columns] = matrix.shape() else {
+        return Err(Error::DimensionMismatch { expected: 2, got: matrix.ndim() });
+    };
+    if matrix.stride_bytes(0) < 0 {
+        return Err(Error::InvalidShape { axis: 0, size: rows, reason: "non-negative row strides" });
+    }
+    Ok((rows, columns))
+}
+
 /// Validate shared preconditions for `*_packed` operations.
 ///
 /// Checks that `a` is a 2D tensor with contiguous rows and that its depth matches that of the
@@ -2861,18 +3274,7 @@ where
     A: TensorRef<Scalar, MAX_RANK> + ?Sized,
     PackedAlloc: Allocator,
 {
-    if queries.ndim() != 2 {
-        return Err(Error::DimensionMismatch { expected: 2, got: queries.ndim() });
-    }
-    if !queries.has_contiguous_rows() {
-        return Err(Error::NonContiguousRows);
-    }
-    let &[rows, depth] = queries.shape() else {
-        return Err(Error::DimensionMismatch { expected: 2, got: queries.ndim() });
-    };
-    if queries.stride_bytes(0) < 0 {
-        return Err(Error::InvalidShape { axis: 0, size: rows, reason: "non-negative row strides" });
-    }
+    let (rows, depth) = matrix_shape(queries)?;
     let (columns, packed_depth) = packed_right.shape();
     if depth != packed_depth {
         return Err(Error::ShapeMismatch { axis: 1, expected: packed_depth, got: depth });
@@ -3071,6 +3473,124 @@ pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: TensorRef<Scalar, 
 }
 
 impl<Scalar: Dots, const MAX_RANK: usize, A: TensorRef<Scalar, MAX_RANK>> DotsPackedOps<Scalar, MAX_RANK> for A {}
+
+/// The rows, columns and depth of `a` __\[rows,depth\]__ and `c_gradient` __\[rows,columns\]__,
+/// and of the gradient `b_gradient` __\[columns,depth\]__ they make.
+fn validate_gradients<Scalar, A, C, B, const MAX_RANK: usize, const C_MAX_RANK: usize, const B_MAX_RANK: usize>(
+    a: &A,
+    c_gradient: &C,
+    b_gradient: &B,
+) -> Result<(usize, usize, usize), Error>
+where
+    Scalar: DotsGradients,
+    A: TensorRef<Scalar, MAX_RANK> + ?Sized,
+    C: TensorRef<f32, C_MAX_RANK> + ?Sized,
+    B: TensorRef<f32, B_MAX_RANK> + ?Sized,
+{
+    let (rows, depth) = matrix_shape(a)?;
+    let (c_rows, columns) = matrix_shape(c_gradient)?;
+    if c_rows != rows {
+        return Err(Error::ShapeMismatch { axis: 0, expected: rows, got: c_rows });
+    }
+    validate_matrix_output::<f32, _, B_MAX_RANK>(b_gradient, columns, depth)?;
+    Ok((rows, columns, depth))
+}
+
+/// Extension trait: the gradient of B for C = A × Bᵀ, with `self` as A, for any immutable tensor
+/// reference of a [`DotsGradients`] element type.
+pub trait DotsPackedGradientsOps<Scalar: DotsGradients, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+    /// dB = c_gradientᵀ × self in F32, __\[columns,depth\]__ for self __\[rows,depth\]__ and
+    /// c_gradient __\[rows,columns\]__, allocated like `self`.
+    fn dots_packed_gradients<C, const C_MAX_RANK: usize>(
+        &self,
+        c_gradient: &C,
+    ) -> Result<Tensor<f32, Self::Alloc, MAX_RANK>, Error>
+    where
+        C: TensorRef<f32, C_MAX_RANK> + ?Sized,
+        Self::Alloc: Clone,
+    {
+        let (_, columns) = matrix_shape(c_gradient)?;
+        let (_, depth) = matrix_shape(self)?;
+        let mut b_gradient = Tensor::full_in(&[columns, depth], 0.0f32, self.allocator().clone())?;
+        self.dots_packed_gradients_into(c_gradient, &mut b_gradient)?;
+        Ok(b_gradient)
+    }
+
+    /// [`dots_packed_gradients`](Self::dots_packed_gradients) into an existing `b_gradient`,
+    /// which it overwrites.
+    fn dots_packed_gradients_into<C, B, const C_MAX_RANK: usize, const B_MAX_RANK: usize>(
+        &self,
+        c_gradient: &C,
+        b_gradient: &mut B,
+    ) -> Result<(), Error>
+    where
+        C: TensorRef<f32, C_MAX_RANK> + ?Sized,
+        B: TensorMut<f32, B_MAX_RANK>,
+    {
+        let (rows, columns, depth) = validate_gradients(self, c_gradient, b_gradient)?;
+        let workspace_bytes =
+            Scalar::dots_packed_gradients_workspace(rows, columns, depth, &Stream::default(Capabilities::CPUS))?
+                .fastest_bytes;
+        with_workspace(self.allocator(), workspace_bytes, |workspace| unsafe {
+            Scalar::dots_packed_gradients(
+                c_gradient.as_ptr(),
+                self.as_ptr(),
+                b_gradient.as_mut_ptr(),
+                rows,
+                columns,
+                depth,
+                c_gradient.stride_bytes(0) as usize,
+                self.stride_bytes(0) as usize,
+                b_gradient.stride_bytes(0) as usize,
+                workspace,
+                workspace_bytes,
+                Capabilities::CPUS,
+                null_mut(),
+            )
+        })
+    }
+
+    /// [`dots_packed_gradients_into`](Self::dots_packed_gradients_into) queued on the stream of
+    /// `scope`, as [`DotsPackedMatrix::dots_on`] queues, in the caller's `workspace` on a
+    /// `DEFAULT_ALIGNMENT` boundary of a size the [`Workspace`] of
+    /// [`DotsGradients::dots_packed_gradients_workspace`] accepts on that stream.
+    fn dots_packed_gradients_on<'scope, C, B, const C_MAX_RANK: usize, const B_MAX_RANK: usize>(
+        &'scope self,
+        scope: &'scope Scope<'scope, '_>,
+        c_gradient: &'scope C,
+        b_gradient: &'scope mut B,
+        workspace: &'scope mut [u8],
+    ) -> Result<(), Error>
+    where
+        C: TensorRef<f32, C_MAX_RANK> + ?Sized,
+        B: TensorMut<f32, B_MAX_RANK>,
+    {
+        let (rows, columns, depth) = validate_gradients(self, c_gradient, b_gradient)?;
+        let stream = scope.stream();
+        unsafe {
+            Scalar::dots_packed_gradients(
+                c_gradient.as_ptr(),
+                self.as_ptr(),
+                b_gradient.as_mut_ptr(),
+                rows,
+                columns,
+                depth,
+                c_gradient.stride_bytes(0) as usize,
+                self.stride_bytes(0) as usize,
+                b_gradient.stride_bytes(0) as usize,
+                workspace.as_mut_ptr(),
+                workspace.len(),
+                stream.capabilities(),
+                stream.as_raw(),
+            )
+        }
+    }
+}
+
+impl<Scalar: DotsGradients, const MAX_RANK: usize, A: TensorRef<Scalar, MAX_RANK>>
+    DotsPackedGradientsOps<Scalar, MAX_RANK> for A
+{
+}
 
 // Parallel dots_packed implementations, if ForkUnion is available.
 
@@ -3765,6 +4285,28 @@ mod tests {
         }
         let packed_t = DotsPackedMatrix::new_transposed(&bt.view()).unwrap();
         close(&a.view().dots_packed(&packed_t).unwrap(), &expected_t, "transposed view");
+        let copied_t = DotsPackedMatrix::new(&bt.view().transpose().unwrap().to_owned().unwrap()).unwrap();
+        assert_eq!(packed_t.as_bytes(), copied_t.as_bytes(), "a transposed pack differs from a pack of the copy");
+    }
+
+    #[test]
+    fn dots_packed_gradients_match_the_reference() {
+        init_thread();
+        let (rows, columns, depth) = (5, 3, 7);
+        let a_data: Vec<f32> = (0..rows * depth).map(|i| (i % 5) as f32 - 2.0).collect();
+        let c_data: Vec<f32> = (0..rows * columns).map(|i| (i % 7) as f32 * 0.5 - 1.5).collect();
+        let a_values: Vec<bf16> = a_data.iter().map(|&v| bf16::from_f32(v)).collect();
+        let a = Tensor::<bf16>::from_slice(&a_values, &[rows, depth]).unwrap();
+        let c_gradient = Tensor::<f32>::from_slice(&c_data, &[rows, columns]).unwrap();
+        let b_gradient = a.dots_packed_gradients(&c_gradient).unwrap();
+        assert_eq!(b_gradient.shape(), &[columns, depth]);
+        for column in 0..columns {
+            for index in 0..depth {
+                let expected: f32 =
+                    (0..rows).map(|row| c_data[row * columns + column] * a_data[row * depth + index]).sum();
+                assert_eq!(b_gradient.as_slice()[column * depth + index], expected, "dB[{column}][{index}]");
+            }
+        }
     }
 
     #[test]

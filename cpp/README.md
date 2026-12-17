@@ -267,6 +267,14 @@ Owned `packed_matrix` storage uses its allocator.
 `nk::packed_matrix::make` packs through any pair of size and pack callables instead, like one capability's kernels, and needs no library.
 To pack into your own buffer instead, `nk::dots_pack_size<nk::f32_t>(rows, depth)` returns its byte count as an `nk::expected<std::size_t>`.
 
+For training through C = A × Wᵀ, `nk::dots_pack` of a view with contiguous columns, like `w.transpose()`, packs Wᵀ without a copy, so the gradient of A is `nk::dots_packed` of the gradient of C narrowed to the dtype of A.
+`nk::dots_packed_gradients` returns the `f32` gradient of W for `bf16` and `f16` inputs, sizing its workspace by `nk::dots_packed_gradients_workspace`.
+
+```cpp
+auto [w_transposed, w_transposed_status] = nk::dots_pack<nk::bf16_t>(w.as_matrix().transpose()); // for dA
+auto [w_gradient, w_gradient_status] = nk::dots_packed_gradients<nk::bf16_t>(c_gradient.as_matrix(), a.as_matrix());
+```
+
 ## Symmetric Kernels for SYRK-Like Workloads
 
 The symmetric kernels solve a different problem.

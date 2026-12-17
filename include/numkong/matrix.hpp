@@ -98,22 +98,27 @@ struct packed_matrix {
 
     /**
      *  @brief Packs a 2D matrix_view into the layout @p pack writes.
-     *  @param[in] b 2D matrix view. Uses extents[0] as rows, extents[1] as depth.
+     *  @param[in] b 2D matrix view, contiguous along either axis. Uses extents[0] as rows,
+     *      extents[1] as depth.
      *  @param[in] alloc Allocator instance.
      *  @param[in] pack_size Measures the pack as <tt>pack_size(rows, depth, &bytes)</tt>, like
      *      one capability's @c nk_dots_pack_size_* kernel.
-     *  @param[in] pack Packs as <tt>pack(b.data(), rows, depth, row_stride_bytes, packed)</tt>; pair it
-     *      with @p pack_size.
+     *  @param[in] pack Packs as <tt>pack(b.data(), rows, depth, stride_bytes, packed)</tt>; pair it with
+     *      @p pack_size. The stride separates the rows of @p b when they are contiguous, else its
+     *      columns, which a pack like @c nk_dots_pack_transposed_* reads as depth rows.
      *  @return The packed matrix.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k A rank below 2, a strided row, or a negative row stride.
+     *  - @c unexpected_dimensions_k A rank below 2, neither axis contiguous, or a negative stride.
      *  - The failure @p pack_size or @p pack reports.
      */
     template <typename pack_size_type_, typename pack_type_>
     static expected<packed_matrix> make(matrix_view<value_type_> b, allocator_type_ alloc, pack_size_type_ pack_size,
                                         pack_type_ pack) noexcept {
-        if (b.rank() < 2 || b.stride_bytes(1) != sizeof(value_type_) || b.stride_bytes(0) < 0)
+        if (b.rank() < 2 || b.stride_bytes(0) < 0 || b.stride_bytes(1) < 0)
+            return {packed_matrix(alloc), status_t::unexpected_dimensions_k};
+        bool const rows_contiguous = b.stride_bytes(1) == sizeof(value_type_);
+        if (!rows_contiguous && b.stride_bytes(0) != sizeof(value_type_))
             return {packed_matrix(alloc), status_t::unexpected_dimensions_k};
         packed_matrix pm(alloc);
         pm.rows_ = b.extent(0);
@@ -127,7 +132,8 @@ struct packed_matrix {
         if (!pm.data_) return {packed_matrix(alloc), status_t::bad_alloc_k};
 
         if (status_t const packed = static_cast<status_t>(
-                pack(b.data(), pm.rows_, pm.depth_, static_cast<size_type>(b.stride_bytes(0)), pm.data_));
+                pack(b.data(), pm.rows_, pm.depth_, static_cast<size_type>(b.stride_bytes(rows_contiguous ? 0 : 1)),
+                     pm.data_));
             failed(packed))
             return {packed_matrix(alloc), packed};
         return {std::move(pm), status_t::success_k};

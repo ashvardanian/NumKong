@@ -21,6 +21,8 @@
 //   - Packed Euclidean: [EuclideansPackedF64], [EuclideansPackedF32], [EuclideansPackedI8],
 //     [EuclideansPackedU8]
 //   - Packed binary distances: [HammingsPackedU1], [JaccardsPackedU1]
+//   - Packed gradients: [DotsPackedGradientsBF16], [DotsPackedGradientsF16] over a
+//     [NewDotsPackedMatrixTransposedBF16] or [NewDotsPackedMatrixTransposedF16] pack
 //   - Late interaction: [MaxSimF32] over a [MaxSimPackedMatrix]
 //
 // Symmetric kernels compare every pair within one set and write only the upper triangle.

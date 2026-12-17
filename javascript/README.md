@@ -140,6 +140,17 @@ console.log(inner(a, b)); // alias for ecosystem familiarity
 
 For non-native numeric layouts, pass an explicit `DType` or wrap the storage in a typed NumKong view.
 
+For training, `dotsPackTransposed` packs a weight `w` of `y = x @ w.T` straight from `w`, and `dotsPackedGradients` returns both Float32 gradients of that product.
+
+```ts
+import { Matrix, DType, dotsPackTransposed, dotsPackedGradients } from "numkong";
+
+const x = new Matrix(4, 3, DType.BF16);
+const w = new Matrix(5, 3, DType.BF16);
+const yGradient = new Matrix(4, 5, DType.F32);
+const { aGradient, bGradient } = dotsPackedGradients(x, dotsPackTransposed(w), yGradient);
+```
+
 ## Dense Distances
 
 Dense distance entrypoints work directly on the standard numeric `TypedArray` types.

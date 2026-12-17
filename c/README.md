@@ -443,6 +443,7 @@ The backward kernels recompute what they need from the forward's inputs and writ
 `nk_each_swiglu_gradients_*` and `nk_each_rmsnorm_gradients_*` differentiate the fused SwiGLU and grouped RMSNorm for `f32`, `f16` and `bf16` inputs.
 `nk_each_crossentropy_*` takes the softmax cross-entropy of each row of `f32` or `bf16` logits against its target class, and writes its gradient in the same pass.
 For C = A × Bᵀ, `nk_dots_packed_gradients_*` sums the gradient of C times A into the gradient of B, for `bf16` and `f16`.
+Like every packed entry, it takes the caller workspace that `nk_dots_packed_gradients_workspace_*` sizes, 0 bytes on every CPU capability.
 The gradient of A is the packed product of C's gradient against B, packed by `nk_dots_pack_transposed_*`, which reads a matrix stored as depth rows of columns values.
 `nk_attention_packed_gradients_*` writes the query, key and value gradients of attention, as the [attention guide](../include/numkong/attention/README.md) describes.
 

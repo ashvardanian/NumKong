@@ -9,6 +9,12 @@ package numkong
 // #include "numkong/numkong.h"
 import "C"
 
+// BFloat16 holds the bits of a brain floating-point value: the upper half of a float32.
+type BFloat16 uint16
+
+// Float16 holds the bits of an IEEE 754 half-precision value.
+type Float16 uint16
+
 // nativeDType maps a [DotsPackedMatrix.DType] name such as "u1" onto the C enumeration.
 func nativeDType(dtype string) C.nk_dtype_t {
 	switch dtype {
@@ -16,6 +22,10 @@ func nativeDType(dtype string) C.nk_dtype_t {
 		return C.nk_f64_k
 	case "f32":
 		return C.nk_f32_k
+	case "bf16":
+		return C.nk_bf16_k
+	case "f16":
+		return C.nk_f16_k
 	case "i8":
 		return C.nk_i8_k
 	case "u8":
@@ -27,7 +37,7 @@ func nativeDType(dtype string) C.nk_dtype_t {
 }
 
 // DimensionsPerValue returns how many logical dimensions of dtype share one stored value, such as 8
-// for "u1". It panics on any name other than "f64", "f32", "i8", "u8" and "u1".
+// for "u1". It panics on any name other than "f64", "f32", "bf16", "f16", "i8", "u8" and "u1".
 func DimensionsPerValue(dtype string) int {
 	return int(C.nk_dimensions_per_value(nativeDType(dtype)))
 }

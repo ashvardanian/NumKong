@@ -3806,6 +3806,135 @@ NUMKONG_INLINE int nk_dots_gradients_finite_serial_(void const *values, nk_size_
     return !specials;
 }
 
+/** The class and largest exponent of a sum of F32 products, from a first pass over its terms, and
+ *  the F32 sum of the terms rebased under that exponent, from a second. */
+typedef struct nk_dots_gradients_rebased_serial_t {
+    nk_f32_t sum;
+    nk_i32_t exponent;
+    nk_u32_t classes;
+} nk_dots_gradients_rebased_serial_t;
+
+/** Splits a finite nonzero @p value into its @p exponent and a mantissa of magnitude in
+ *  [0.5, 1). */
+NUMKONG_INLINE nk_f32_t nk_dots_gradients_split_f32_serial_(nk_f32_t value, nk_i32_t *exponent) {
+    nk_fui32_t bits;
+    bits.f = value;
+    nk_i32_t subnormal_shift = 0;
+    if (!(bits.u & 0x7F800000u)) bits.f *= 0x1p64f, subnormal_shift = 64;
+    *exponent = (nk_i32_t)((bits.u >> 23) & 0xFFu) - 126 - subnormal_shift;
+    bits.u = (bits.u & 0x807FFFFFu) | 0x3F000000u;
+    return bits.f;
+}
+
+/** 2 to the power @p exponent, in [-126, 127]. */
+NUMKONG_INLINE nk_f32_t nk_dots_gradients_power_f32_serial_(nk_i32_t exponent) {
+    nk_fui32_t bits;
+    bits.u = (nk_u32_t)(exponent + 127) << 23;
+    return bits.f;
+}
+
+/** @p mantissa, of magnitude in [0.5, 1), times 2 to the power @p exponent, at most 128,
+ *  rounded once. */
+NUMKONG_INLINE nk_f32_t nk_dots_gradients_scale_f32_serial_(nk_f32_t mantissa, nk_i32_t exponent) {
+    if (exponent >= -125) return mantissa * 2 * nk_dots_gradients_power_f32_serial_(exponent - 1);
+    if (exponent >= -149) return mantissa * nk_dots_gradients_power_f32_serial_(exponent + 126) * 0x1p-126f;
+    return mantissa * 0.0f;
+}
+
+/** The first pass over the term @p first × @p second: its IEEE class, or its binary exponent. */
+NUMKONG_INLINE void nk_dots_gradients_rebased_scan_serial_(nk_dots_gradients_rebased_serial_t *rebased, nk_f32_t first,
+                                                           nk_f32_t second) {
+    nk_fui32_t first_bits, second_bits;
+    first_bits.f = first, second_bits.f = second;
+    nk_u32_t const first_magnitude = first_bits.u & 0x7FFFFFFFu, second_magnitude = second_bits.u & 0x7FFFFFFFu;
+    if (first_magnitude > 0x7F800000u || second_magnitude > 0x7F800000u ||
+        (first_magnitude == 0x7F800000u && !second_magnitude) || (second_magnitude == 0x7F800000u && !first_magnitude))
+        rebased->classes |= 1;
+    else if (first_magnitude == 0x7F800000u || second_magnitude == 0x7F800000u)
+        rebased->classes |= (first_bits.u ^ second_bits.u) >> 31 ? 4 : 2;
+    else if (first_magnitude && second_magnitude) {
+        nk_i32_t first_exponent, second_exponent;
+        nk_dots_gradients_split_f32_serial_(first, &first_exponent);
+        nk_dots_gradients_split_f32_serial_(second, &second_exponent);
+        if (first_exponent + second_exponent > rebased->exponent) rebased->exponent = first_exponent + second_exponent;
+    }
+}
+
+/** The second pass over the term @p first × @p second: adds it, rebased, to the F32 sum. */
+NUMKONG_INLINE void nk_dots_gradients_rebased_add_serial_(nk_dots_gradients_rebased_serial_t *rebased, nk_f32_t first,
+                                                          nk_f32_t second) {
+    if (rebased->classes || first == 0 || second == 0) return;
+    nk_i32_t first_exponent, second_exponent;
+    nk_f32_t const first_mantissa = nk_dots_gradients_split_f32_serial_(first, &first_exponent);
+    nk_f32_t const second_mantissa = nk_dots_gradients_split_f32_serial_(second, &second_exponent);
+    nk_f32_t const rebased_first = nk_dots_gradients_scale_f32_serial_(
+        first_mantissa, first_exponent + second_exponent - rebased->exponent);
+    rebased->sum = nk_fma_f32_serial_(rebased_first, second_mantissa, rebased->sum);
+}
+
+/** The rebased sum: NaN for a NaN term or infinities of both signs, an infinity for terms of
+ *  one, and otherwise the F32 sum times 2 to the largest exponent, rounded once and saturating
+ *  at F32's largest value. */
+NUMKONG_INLINE nk_f32_t nk_dots_gradients_rebased_f32_serial_(nk_dots_gradients_rebased_serial_t const *rebased) {
+    nk_fui32_t special;
+    if ((rebased->classes & 1) || (rebased->classes & 6) == 6) return special.u = 0x7FC00000u, special.f;
+    if (rebased->classes) return special.u = rebased->classes & 4 ? 0xFF800000u : 0x7F800000u, special.f;
+    if (rebased->sum == 0) return rebased->sum;
+    nk_i32_t exponent;
+    nk_f32_t const mantissa = nk_dots_gradients_split_f32_serial_(rebased->sum, &exponent);
+    exponent += rebased->exponent;
+    if (exponent > 128) return mantissa < 0 ? -3.40282347e+38f : 3.40282347e+38f;
+    return nk_dots_gradients_scale_f32_serial_(mantissa, exponent);
+}
+
+/** Recomputes through the rebased sum each non-finite output of the dB row at @p b_gradient, from
+ *  the dC column at @p c_gradient and BF16 @p a, @p rows deep; finite outputs stay. */
+NUMKONG_INLINE void nk_dots_gradients_rebase_row_bf16_serial_(void const *c_gradient, nk_size_t c_gradient_stride,
+                                                              void const *a, nk_size_t a_stride, nk_size_t rows,
+                                                              nk_size_t depth, void *b_gradient) {
+    if (nk_dots_gradients_finite_serial_(b_gradient, depth)) return;
+    for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index) {
+        nk_byte_t *target = (nk_byte_t *)b_gradient + depth_index * sizeof(nk_f32_t);
+        if (nk_dots_gradients_finite_serial_(target, 1)) continue;
+        nk_byte_t const *a_column = (nk_byte_t const *)a + depth_index * sizeof(nk_bf16_t);
+        nk_dots_gradients_rebased_serial_t rebased = {0, -(1 << 30), 0};
+        for (nk_size_t row = 0; row < rows; ++row)
+            nk_dots_gradients_rebased_scan_serial_(
+                &rebased, nk_dots_gradients_load_f32_serial_((nk_byte_t const *)c_gradient + row * c_gradient_stride),
+                nk_dots_gradients_load_bf16_serial_(a_column + row * a_stride));
+        for (nk_size_t row = 0; row < rows; ++row)
+            nk_dots_gradients_rebased_add_serial_(
+                &rebased, nk_dots_gradients_load_f32_serial_((nk_byte_t const *)c_gradient + row * c_gradient_stride),
+                nk_dots_gradients_load_bf16_serial_(a_column + row * a_stride));
+        nk_f32_t const result = nk_dots_gradients_rebased_f32_serial_(&rebased);
+        nk_copy_bytes_(target, &result, sizeof(result));
+    }
+}
+
+/** Recomputes through the rebased sum each non-finite output of the dB row at @p b_gradient, from
+ *  the dC column at @p c_gradient and F16 @p a, @p rows deep; finite outputs stay. */
+NUMKONG_INLINE void nk_dots_gradients_rebase_row_f16_serial_(void const *c_gradient, nk_size_t c_gradient_stride,
+                                                             void const *a, nk_size_t a_stride, nk_size_t rows,
+                                                             nk_size_t depth, void *b_gradient) {
+    if (nk_dots_gradients_finite_serial_(b_gradient, depth)) return;
+    for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index) {
+        nk_byte_t *target = (nk_byte_t *)b_gradient + depth_index * sizeof(nk_f32_t);
+        if (nk_dots_gradients_finite_serial_(target, 1)) continue;
+        nk_byte_t const *a_column = (nk_byte_t const *)a + depth_index * sizeof(nk_f16_t);
+        nk_dots_gradients_rebased_serial_t rebased = {0, -(1 << 30), 0};
+        for (nk_size_t row = 0; row < rows; ++row)
+            nk_dots_gradients_rebased_scan_serial_(
+                &rebased, nk_dots_gradients_load_f32_serial_((nk_byte_t const *)c_gradient + row * c_gradient_stride),
+                nk_dots_gradients_load_f16_serial_(a_column + row * a_stride));
+        for (nk_size_t row = 0; row < rows; ++row)
+            nk_dots_gradients_rebased_add_serial_(
+                &rebased, nk_dots_gradients_load_f32_serial_((nk_byte_t const *)c_gradient + row * c_gradient_stride),
+                nk_dots_gradients_load_f16_serial_(a_column + row * a_stride));
+        nk_f32_t const result = nk_dots_gradients_rebased_f32_serial_(&rebased);
+        nk_copy_bytes_(target, &result, sizeof(result));
+    }
+}
+
 #if NUMKONG_TARGET_SERIAL
 #if NUMKONG_FAMILY_DOTS
 
@@ -4352,12 +4481,23 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_serial(nk_f32_t const *b, nk
     return nk_success_k;
 }
 
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_serial(nk_size_t rows, nk_size_t columns,
+                                                                       nk_size_t depth, nk_workspace_t *workspace,
+                                                                       nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_serial(nk_f32_t const *c_gradient, nk_bf16_t const *a,
                                                              nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                              nk_size_t depth, nk_size_t c_gradient_stride,
                                                              nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                             void *workspace, nk_size_t workspace_bytes,
                                                              nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t const zero = 0;
     for (nk_size_t column = 0; column < columns; ++column)
@@ -4380,23 +4520,19 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_serial(nk_f32_t const *c_g
             }
         }
     }
-    // An output whose F32 sum left the range on the way sums again in F64, where products are exact
     for (nk_size_t column = 0; column < columns; ++column)
-        for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index) {
-            nk_byte_t *target = (nk_byte_t *)b_gradient + column * b_gradient_stride + depth_index * sizeof(nk_f32_t);
-            if (nk_dots_gradients_finite_serial_(target, 1)) continue;
-            nk_f64_t sum = 0;
-            for (nk_size_t row = 0; row < rows; ++row)
-                sum += (nk_f64_t)nk_dots_gradients_load_f32_serial_(
-                           (nk_byte_t const *)c_gradient + row * c_gradient_stride + column * sizeof(nk_f32_t)) *
-                       nk_dots_gradients_load_bf16_serial_((nk_byte_t const *)a + row * a_stride +
-                                                           depth_index * sizeof(nk_bf16_t));
-            // Only infinite or NaN inputs make the F64 sum non-finite, so a finite one saturates
-            nk_f64_t const largest = 3.4028234663852886e+38;
-            if (sum - sum == 0) sum = sum > largest ? largest : sum < -largest ? -largest : sum;
-            nk_f32_t const rounded = (nk_f32_t)sum;
-            nk_copy_bytes_(target, &rounded, sizeof(rounded));
-        }
+        nk_dots_gradients_rebase_row_bf16_serial_((nk_byte_t const *)c_gradient + column * sizeof(nk_f32_t),
+                                                  c_gradient_stride, a, a_stride, rows, depth,
+                                                  (nk_byte_t *)b_gradient + column * b_gradient_stride);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_serial(nk_size_t rows, nk_size_t columns,
+                                                                      nk_size_t depth, nk_workspace_t *workspace,
+                                                                      nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -4404,8 +4540,10 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gr
                                                             nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                             nk_size_t depth, nk_size_t c_gradient_stride,
                                                             nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                            void *workspace, nk_size_t workspace_bytes,
                                                             nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t const zero = 0;
     for (nk_size_t column = 0; column < columns; ++column)
@@ -4428,23 +4566,10 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gr
             }
         }
     }
-    // An output whose F32 sum left the range on the way sums again in F64, where products are exact
     for (nk_size_t column = 0; column < columns; ++column)
-        for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index) {
-            nk_byte_t *target = (nk_byte_t *)b_gradient + column * b_gradient_stride + depth_index * sizeof(nk_f32_t);
-            if (nk_dots_gradients_finite_serial_(target, 1)) continue;
-            nk_f64_t sum = 0;
-            for (nk_size_t row = 0; row < rows; ++row)
-                sum += (nk_f64_t)nk_dots_gradients_load_f32_serial_(
-                           (nk_byte_t const *)c_gradient + row * c_gradient_stride + column * sizeof(nk_f32_t)) *
-                       nk_dots_gradients_load_f16_serial_((nk_byte_t const *)a + row * a_stride +
-                                                          depth_index * sizeof(nk_f16_t));
-            // Only infinite or NaN inputs make the F64 sum non-finite, so a finite one saturates
-            nk_f64_t const largest = 3.4028234663852886e+38;
-            if (sum - sum == 0) sum = sum > largest ? largest : sum < -largest ? -largest : sum;
-            nk_f32_t const rounded = (nk_f32_t)sum;
-            nk_copy_bytes_(target, &rounded, sizeof(rounded));
-        }
+        nk_dots_gradients_rebase_row_f16_serial_((nk_byte_t const *)c_gradient + column * sizeof(nk_f32_t),
+                                                 c_gradient_stride, a, a_stride, rows, depth,
+                                                 (nk_byte_t *)b_gradient + column * b_gradient_stride);
     return nk_success_k;
 }
 

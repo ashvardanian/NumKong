@@ -79,9 +79,9 @@ void run_cross_arm64_cases() {
                     with_workspace(nk_dots_packed_f16_neon, nk_dots_packed_workspace_f16_neon),
                     nk_dots_pack_transposed_f16_neon, nk_angulars_packed_f16_neon);
     run_kernel_case("nk_dots_packed_gradients_bf16_neon", test_dots_packed_gradients<bf16_t>, neon,
-                    nk_dots_packed_gradients_bf16_neon);
+                    with_workspace(nk_dots_packed_gradients_bf16_neon, nk_dots_packed_gradients_workspace_bf16_neon));
     run_kernel_case("nk_dots_packed_gradients_f16_neon", test_dots_packed_gradients<f16_t>, neon,
-                    nk_dots_packed_gradients_f16_neon);
+                    with_workspace(nk_dots_packed_gradients_f16_neon, nk_dots_packed_gradients_workspace_f16_neon));
     run_kernel_case("nk_dots_symmetric_f16_neon", test_dots_symmetric<f16_t>, neon,
                     with_workspace(nk_dots_symmetric_f16_neon, nk_dots_symmetric_workspace_f16_neon));
 

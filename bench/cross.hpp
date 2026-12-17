@@ -479,6 +479,12 @@ void measure_dots_packed_gradients(loop_t &loop, bench_settings_t const &env, ho
     using gradients_t = nk::vector<nk::f32_t, host_backend_t::allocator<nk::f32_t>>;
     std::size_t const set_bytes = rows * depth * sizeof(typename input_t::raw_t) +
                                   (rows + depth) * columns * sizeof(nk_f32_t);
+    nk_size_t scratch_bytes = 0;
+    if (!workspace_size_bytes(loop, backend, scratch_bytes, kernel, rows, columns, depth)) return;
+    auto scratch = nk::vector<std::byte, host_backend_t::allocator<std::byte>>::uninitialized(
+                       scratch_bytes, allocator_of<std::byte>(backend))
+                       .value;
+    if (scratch_bytes != 0 && scratch.empty()) return loop.skip("workspace allocation failed");
     std::vector<inputs_t> inputs(backend.input_sets(bytes_t {set_bytes}));
     std::vector<std::array<gradients_t, 2>> gradients(inputs.size());
     for (std::size_t set = 0; set != inputs.size(); ++set) {
@@ -491,9 +497,10 @@ void measure_dots_packed_gradients(loop_t &loop, bench_settings_t const &env, ho
         gradients[set] = {std::move(c_gradient), std::move(b_gradient)};
     }
     bool const timed = time_rotating(loop, backend, inputs.size(), [&](std::size_t index) {
-        return backend.call(kernel, gradients[index][0].raw_values_data(), inputs[index].raw_values_data(),
+        return backend.call(kernel_of(kernel), gradients[index][0].raw_values_data(), inputs[index].raw_values_data(),
                             gradients[index][1].raw_values_data(), rows, columns, depth, columns * sizeof(nk_f32_t),
-                            depth * sizeof(typename input_t::raw_t), depth * sizeof(nk_f32_t));
+                            depth * sizeof(typename input_t::raw_t), depth * sizeof(nk_f32_t),
+                            scratch.raw_values_data(), scratch_bytes);
     });
     if (timed) loop.rate("scalar-ops", 1.0 * rows * columns * depth);
 }

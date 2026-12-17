@@ -20748,6 +20748,52 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_best(nk_f32_t const *b, nk_s
                   : nk_kernel_miss_(lists);
 }
 
+static nk_capability_kernels_t const *nk_dots_packed_gradients_workspace_bf16_capabilities(void) {
+    enum {
+        kept_k = NUMKONG_FAMILY_DOTS && NUMKONG_DTYPE_BF16,
+        best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED ? 0
+        : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
+        : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
+        : NUMKONG_TARGET_NEON    ? nk_cap_neon_index_k
+                                 : nk_cap_serial_index_k,
+    };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL
+                                       : (nk_kernel_punned_t)&nk_dots_packed_gradients_workspace_bf16_serial,
+#if NUMKONG_TARGET_NEON
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_gradients_workspace_bf16_neon,
+#endif
+#if NUMKONG_TARGET_HASWELL
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL
+                                        : (nk_kernel_punned_t)&nk_dots_packed_gradients_workspace_bf16_haswell,
+#endif
+#if NUMKONG_TARGET_SKYLAKE
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL
+                                        : (nk_kernel_punned_t)&nk_dots_packed_gradients_workspace_bf16_skylake,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE,
+         cpu},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_best(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                     nk_workspace_t *workspace,
+                                                                     nk_capability_t capabilities, nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_dots_packed_gradients_workspace_bf16_capabilities();
+    nk_dots_packed_gradients_workspace_punned_t const kernel =
+        (nk_dots_packed_gradients_workspace_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(rows, columns, depth, workspace, stream) : nk_kernel_miss_(lists);
+}
+
 static nk_capability_kernels_t const *nk_dots_packed_gradients_bf16_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_DOTS && NUMKONG_DTYPE_BF16,
@@ -20786,13 +20832,60 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_best(nk_f32_t const *c_gra
                                                            nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                            nk_size_t depth, nk_size_t c_gradient_stride,
                                                            nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                           void *workspace, nk_size_t workspace_bytes,
                                                            nk_capability_t capabilities, nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_dots_packed_gradients_bf16_capabilities();
     nk_dots_packed_gradients_punned_t const kernel = (nk_dots_packed_gradients_punned_t)nk_kernel_pick_(capabilities,
                                                                                                         lists);
     return kernel ? kernel(c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride, a_stride,
-                           b_gradient_stride, stream)
+                           b_gradient_stride, workspace, workspace_bytes, stream)
                   : nk_kernel_miss_(lists);
+}
+
+static nk_capability_kernels_t const *nk_dots_packed_gradients_workspace_f16_capabilities(void) {
+    enum {
+        kept_k = NUMKONG_FAMILY_DOTS && NUMKONG_DTYPE_F16,
+        best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED ? 0
+        : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
+        : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
+        : NUMKONG_TARGET_NEON    ? nk_cap_neon_index_k
+                                 : nk_cap_serial_index_k,
+    };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL
+                                       : (nk_kernel_punned_t)&nk_dots_packed_gradients_workspace_f16_serial,
+#if NUMKONG_TARGET_NEON
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_gradients_workspace_f16_neon,
+#endif
+#if NUMKONG_TARGET_HASWELL
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL
+                                        : (nk_kernel_punned_t)&nk_dots_packed_gradients_workspace_f16_haswell,
+#endif
+#if NUMKONG_TARGET_SKYLAKE
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL
+                                        : (nk_kernel_punned_t)&nk_dots_packed_gradients_workspace_f16_skylake,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE,
+         cpu},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_best(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                    nk_workspace_t *workspace,
+                                                                    nk_capability_t capabilities, nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_dots_packed_gradients_workspace_f16_capabilities();
+    nk_dots_packed_gradients_workspace_punned_t const kernel =
+        (nk_dots_packed_gradients_workspace_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(rows, columns, depth, workspace, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_packed_gradients_f16_capabilities(void) {
@@ -20833,12 +20926,13 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_best(nk_f32_t const *c_grad
                                                           nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                           nk_size_t depth, nk_size_t c_gradient_stride,
                                                           nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                          void *workspace, nk_size_t workspace_bytes,
                                                           nk_capability_t capabilities, nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_dots_packed_gradients_f16_capabilities();
     nk_dots_packed_gradients_punned_t const kernel = (nk_dots_packed_gradients_punned_t)nk_kernel_pick_(capabilities,
                                                                                                         lists);
     return kernel ? kernel(c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride, a_stride,
-                           b_gradient_stride, stream)
+                           b_gradient_stride, workspace, workspace_bytes, stream)
                   : nk_kernel_miss_(lists);
 }
 
@@ -20878,6 +20972,9 @@ NUMKONG_API nk_status_t nk_dots_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
         case nk_kernel_dots_pack_k: lists = nk_dots_pack_bf16_capabilities(); break;
         case nk_kernel_dots_pack_transposed_k: lists = nk_dots_pack_transposed_bf16_capabilities(); break;
         case nk_kernel_dots_packed_gradients_k: lists = nk_dots_packed_gradients_bf16_capabilities(); break;
+        case nk_kernel_dots_packed_gradients_workspace_k:
+            lists = nk_dots_packed_gradients_workspace_bf16_capabilities();
+            break;
         case nk_kernel_dots_packed_k: lists = nk_dots_packed_bf16_capabilities(); break;
         case nk_kernel_dots_symmetric_k: lists = nk_dots_symmetric_bf16_capabilities(); break;
         case nk_kernel_dots_packed_workspace_k: lists = nk_dots_packed_workspace_bf16_capabilities(); break;
@@ -20892,6 +20989,9 @@ NUMKONG_API nk_status_t nk_dots_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
         case nk_kernel_dots_pack_k: lists = nk_dots_pack_f16_capabilities(); break;
         case nk_kernel_dots_pack_transposed_k: lists = nk_dots_pack_transposed_f16_capabilities(); break;
         case nk_kernel_dots_packed_gradients_k: lists = nk_dots_packed_gradients_f16_capabilities(); break;
+        case nk_kernel_dots_packed_gradients_workspace_k:
+            lists = nk_dots_packed_gradients_workspace_f16_capabilities();
+            break;
         case nk_kernel_dots_packed_k: lists = nk_dots_packed_f16_capabilities(); break;
         case nk_kernel_dots_symmetric_k: lists = nk_dots_symmetric_f16_capabilities(); break;
         case nk_kernel_dots_packed_workspace_k: lists = nk_dots_packed_workspace_f16_capabilities(); break;

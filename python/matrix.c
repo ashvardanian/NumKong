@@ -1177,6 +1177,7 @@ enum { dots_gradients_narrowed_bytes_k = 256 * 1024 };
 typedef struct {
     nk_dots_packed_punned_t a_kernel;
     nk_dots_packed_gradients_punned_t b_kernel;
+    nk_dots_packed_gradients_workspace_punned_t b_workspace_kernel;
     nk_kernel_cast_punned_t cast_kernel;
     void const *b_transposed_packed;
     char const *a;
@@ -1184,152 +1185,14 @@ typedef struct {
     char *a_gradient;
     char *b_gradient;
     nk_byte_t *wide_rows;
+    nk_byte_t *b_workspace;
+    nk_size_t b_workspace_bytes;
     nk_dtype_t dtype;
     nk_size_t rows, columns, depth;
     nk_size_t a_stride, c_gradient_stride, a_gradient_stride, b_gradient_stride;
     nk_size_t b_tiles, b_column_tiles, b_tile_columns, b_tile_depth;
     nk_stream_t stream;
 } dots_gradients_task_t;
-
-/** Whether all @p count F32 values at @p values are finite. */
-static int dots_gradients_finite_(nk_f32_t const *values, nk_size_t count) {
-    nk_u32_t specials = 0;
-    for (nk_size_t index = 0; index < count; ++index) {
-        nk_fui32_t bits;
-        bits.f = values[index];
-        specials |= (bits.u & 0x7F800000u) == 0x7F800000u;
-    }
-    return !specials;
-}
-
-/** Buffers for summing one dA row again: a narrowed band of dC, the band's products, the products
- *  of a probe row, and their F64 sums. */
-typedef struct {
-    nk_byte_t *narrowed;
-    nk_f32_t *products;
-    nk_f32_t *probes;
-    nk_f64_t *sums;
-} dots_gradients_rescue_t;
-
-/** Multiplies @p narrowed, a narrowed row of dC, by the transposed pack into @p products. */
-static nk_status_t dots_gradients_multiply_row_(dots_gradients_task_t const *task, nk_byte_t const *narrowed,
-                                                nk_f32_t *products) {
-    return task->a_kernel(narrowed, task->b_transposed_packed, products, 1, task->depth, task->columns,
-                          task->columns * nk_dtype_bytes_per_value(task->dtype), task->depth * sizeof(nk_f32_t), NULL,
-                          0, task->stream);
-}
-
-/** Narrows the gradients of a finite dC row with exponents from @p exponent_low to
- *  @p exponent_high, scaled by 2^-shift, into @p narrowed, toward zero, and the rest to zero. */
-static nk_status_t dots_gradients_narrow_band_(dots_gradients_task_t const *task, nk_f32_t const *gradients,
-                                               nk_i32_t exponent_low, nk_i32_t exponent_high, nk_i32_t shift,
-                                               nk_byte_t *narrowed) {
-    // F16 keeps 10 of F32's 23 mantissa bits and BF16 7, so clearing the rest rounds toward zero
-    nk_u32_t const kept_bits = task->dtype == nk_f16_k ? 0xFFFFE000u : 0xFFFF0000u;
-    nk_size_t const value_bytes = nk_dtype_bytes_per_value(task->dtype);
-    nk_f32_t scaled[256];
-    for (nk_size_t begin = 0; begin < task->columns; begin += 256) {
-        nk_size_t const count = nk_min_of_two((nk_size_t)256, task->columns - begin);
-        for (nk_size_t column = 0; column < count; ++column) {
-            int exponent;
-            nk_f32_t const gradient = gradients[begin + column];
-            frexpf(gradient, &exponent);
-            nk_fui32_t bits;
-            bits.f = gradient != 0 && exponent - 1 >= exponent_low && exponent - 1 <= exponent_high
-                         ? ldexpf(gradient, -shift)
-                         : 0;
-            bits.u &= kept_bits;
-            scaled[column] = bits.f;
-        }
-        nk_status_t const status = task->cast_kernel(scaled, nk_f32_k, narrowed + begin * value_bytes, task->dtype,
-                                                     count, task->stream);
-        if (status != nk_success_k) return status;
-    }
-    return nk_success_k;
-}
-
-/** Sums dA row @p a_gradient again where its narrowed product came out infinite or NaN. A probe row
- *  keeps dC's zeros, infinities and NaNs and puts a tiny value of the same sign in place of every
- *  other gradient, so its product with the pack is infinite or NaN exactly where the true gradient
- *  is, and with the same value. Other outputs, which only a finite row of dC has, sum the row again
- *  in exponent bands, each narrowed toward zero under its own power of two so its products with the
- *  pack stay in range, add the bands in F64, and saturate at F32's largest value. */
-static nk_status_t dots_gradients_rescue_row_(dots_gradients_task_t const *task, nk_f32_t const *gradients,
-                                              nk_f32_t *a_gradient, dots_gradients_rescue_t const *rescue) {
-    // F16 bands of 28 binades top out at 2^14 and BF16 bands of 64 at 2^-40, far from overflow
-    int const f16 = task->dtype == nk_f16_k;
-    nk_i32_t const band_width = f16 ? 28 : 64, band_top = f16 ? 14 : -40;
-    nk_f32_t const probe = f16 ? 0x1p-14f : 0x1p-64f;
-    nk_size_t const value_bytes = nk_dtype_bytes_per_value(task->dtype);
-    nk_f32_t probes[256];
-    int const finite_row = dots_gradients_finite_(gradients, task->columns);
-    nk_status_t status = nk_success_k;
-    for (nk_size_t begin = 0; begin < task->columns && status == nk_success_k; begin += 256) {
-        nk_size_t const count = nk_min_of_two((nk_size_t)256, task->columns - begin);
-        for (nk_size_t index = 0; index < count; ++index) {
-            nk_f32_t const gradient = gradients[begin + index];
-            probes[index] = !dots_gradients_finite_(&gradient, 1) || gradient == 0 ? gradient
-                                                                                   : copysignf(probe, gradient);
-        }
-        status = task->cast_kernel(probes, nk_f32_k, rescue->narrowed + begin * value_bytes, task->dtype, count,
-                                   task->stream);
-    }
-    if (status == nk_success_k) status = dots_gradients_multiply_row_(task, rescue->narrowed, rescue->probes);
-    if (status != nk_success_k) return status;
-    if (!finite_row) {
-        memcpy(a_gradient, rescue->probes, task->depth * sizeof(nk_f32_t));
-        return nk_success_k;
-    }
-    int highest = INT_MIN, lowest = INT_MAX;
-    for (nk_size_t column = 0; column < task->columns; ++column) {
-        int exponent;
-        if (gradients[column] == 0) continue;
-        frexpf(gradients[column], &exponent);
-        if (exponent - 1 > highest) highest = exponent - 1;
-        if (exponent - 1 < lowest) lowest = exponent - 1;
-    }
-    for (nk_size_t column = 0; column < task->depth; ++column) rescue->sums[column] = 0;
-    for (nk_i32_t band_high = highest; highest != INT_MIN && band_high >= lowest; band_high -= band_width) {
-        nk_i32_t const shift = band_high - band_top;
-        status = dots_gradients_narrow_band_(task, gradients, band_high - band_width + 1, band_high, shift,
-                                             rescue->narrowed);
-        if (status != nk_success_k) return status;
-        status = dots_gradients_multiply_row_(task, rescue->narrowed, rescue->products);
-        if (status != nk_success_k) return status;
-        for (nk_size_t column = 0; column < task->depth; ++column)
-            rescue->sums[column] += ldexp((nk_f64_t)rescue->products[column], shift);
-    }
-    nk_f32_t const largest = 3.40282347e+38f;
-    for (nk_size_t column = 0; column < task->depth; ++column) {
-        nk_f64_t const sum = rescue->sums[column];
-        a_gradient[column] = !dots_gradients_finite_(rescue->probes + column, 1) ? rescue->probes[column]
-                             : sum > largest                                     ? largest
-                             : sum < -largest                                    ? -largest
-                                                                                 : (nk_f32_t)sum;
-    }
-    return nk_success_k;
-}
-
-/** Sums again every row of a block of dA whose narrowed product came out infinite or NaN,
- *  allocating the rescue buffers the first time a tile needs them. */
-static nk_status_t dots_gradients_rescue_block_(dots_gradients_task_t const *task, nk_size_t begin, nk_size_t count,
-                                                dots_gradients_rescue_t *rescue) {
-    for (nk_size_t row = 0; row < count; ++row) {
-        nk_f32_t const *gradients = (nk_f32_t const *)(task->c_gradient + (begin + row) * task->c_gradient_stride);
-        nk_f32_t *a_gradient = (nk_f32_t *)(task->a_gradient + (begin + row) * task->a_gradient_stride);
-        if (dots_gradients_finite_(a_gradient, task->depth)) continue;
-        if (!rescue->narrowed) {
-            rescue->narrowed = (nk_byte_t *)malloc(task->columns * nk_dtype_bytes_per_value(task->dtype));
-            rescue->products = (nk_f32_t *)malloc(task->depth * sizeof(nk_f32_t));
-            rescue->probes = (nk_f32_t *)malloc(task->depth * sizeof(nk_f32_t));
-            rescue->sums = (nk_f64_t *)malloc(task->depth * sizeof(nk_f64_t));
-            if (!rescue->narrowed || !rescue->products || !rescue->probes || !rescue->sums) return nk_bad_alloc_k;
-        }
-        nk_status_t const status = dots_gradients_rescue_row_(task, gradients, a_gradient, rescue);
-        if (status != nk_success_k) return status;
-    }
-    return nk_success_k;
-}
 
 static nk_status_t dots_gradients_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
     dots_gradients_task_t const *task = (dots_gradients_task_t const *)context;
@@ -1353,7 +1216,6 @@ static nk_status_t dots_gradients_tile_(nk_size_t tile_index, nk_size_t worker_i
         nk_size_t const step = task->wide_rows ? 1
                                                : nk_min_of_two(NUMKONG_PARALLEL_PACKED_TILE,
                                                                fitting_rows < 4 ? fitting_rows : fitting_rows / 4 * 4);
-        dots_gradients_rescue_t rescue = {NULL, NULL, NULL, NULL};
         nk_status_t status = nk_success_k;
         for (nk_size_t begin = tile_begin; begin < tile_end && status == nk_success_k; begin += step) {
             nk_size_t const count = nk_min_of_two(step, tile_end - begin);
@@ -1364,9 +1226,7 @@ static nk_status_t dots_gradients_tile_(nk_size_t tile_index, nk_size_t worker_i
                 status = task->a_kernel(narrowed, task->b_transposed_packed,
                                         task->a_gradient + begin * task->a_gradient_stride, count, task->depth,
                                         task->columns, narrowed_stride, task->a_gradient_stride, NULL, 0, task->stream);
-            if (status == nk_success_k) status = dots_gradients_rescue_block_(task, begin, count, &rescue);
         }
-        free(rescue.narrowed), free(rescue.products), free(rescue.probes), free(rescue.sums);
         return status;
     }
     nk_size_t const column_begin = (tile_index % task->b_column_tiles) * task->b_tile_columns;
@@ -1376,7 +1236,9 @@ static nk_status_t dots_gradients_tile_(nk_size_t tile_index, nk_size_t worker_i
         (nk_f32_t *)(task->b_gradient + column_begin * task->b_gradient_stride + depth_begin * sizeof(nk_f32_t)),
         task->rows, nk_min_of_two(task->b_tile_columns, task->columns - column_begin),
         nk_min_of_two(task->b_tile_depth, task->depth - depth_begin), task->c_gradient_stride, task->a_stride,
-        task->b_gradient_stride, task->stream);
+        task->b_gradient_stride,
+        task->b_workspace_bytes ? task->b_workspace + worker_index * task->b_workspace_bytes : NULL,
+        task->b_workspace_bytes, task->stream);
 }
 
 /** Checks @p view is a row-contiguous @p dtype matrix of @p rows by @p columns, or raises. */
@@ -1443,40 +1305,40 @@ static int dots_gradients_out_(PyObject *given, nk_size_t rows, nk_size_t column
     return 1;
 }
 
-char const doc_dots_packed_gradients[] =                                                              //
-    "dots_packed_gradients(a, b_transposed, c_gradient, /, *, a_gradient=None, b_gradient=None,\n"    //
-    "threads=1, capabilities=None) -> tuple\n\n"                                                      //
-    "Gradients of c = a @ b.T for a and for b, in float32.\n\n"                                       //
-    "Args:\n"                                                                                         //
-    "  a (array_like): The forward's [rows,depth] bfloat16 or float16 input with contiguous rows.\n"  //
-    "  b_transposed (PackedMatrix): b packed by dots_pack(b, transposed=True) in the dtype of a.\n"   //
-    "  c_gradient (array_like): float32 [rows,columns] gradient of c with contiguous rows.\n"         //
-    "  a_gradient (Tensor, optional): float32 [rows,depth] output, such as a slice of a wider one.\n" //
-    "  b_gradient (Tensor, optional): float32 [columns,depth] output, overwritten.\n"                 //
-    "  threads (int, optional): Worker threads, defaulting to 1, 0 for every allowed core.\n"         //
-    "  capabilities (Capability, optional): CPU tiers for the gradient of b and the cast, every\n"    //
-    "    enabled one by default. The gradient of a runs on the tier that packed b_transposed.\n\n"    //
-    "Notes:\n"                                                                                        //
-    "  The gradient of a narrows c_gradient into the dtype of a, as mixed-precision training does,\n" //
-    "  a few rows at a time on each worker's stack, or one row per worker in one allocation when\n"   //
-    "  c_gradient rows outgrow it. An infinite or NaN output takes the infinity or NaN of its true\n" //
-    "  gradient, or, when that is finite, sums a finite row again in float64 over bands of its\n"     //
-    "  gradients, each narrowed under its own power of two. The gradient of b sums the float32\n"     //
-    "  c_gradient in row order in float32, within (rows + 2) * 2**-22 of the sum of magnitudes of\n"  //
-    "  its terms, plus (rows + 1) * 2**-150 for products that round to subnormals, and an output\n"   //
-    "  that leaves float32 sums again in float64. A finite true gradient past float32's range\n"      //
-    "  saturates at its largest value. Inputs and outputs are aligned to their dtype, and outputs\n"  //
-    "  are writable, with rows apart from the inputs and from each other.\n\n"                        //
-    "Returns:\n"                                                                                      //
-    "  tuple[Tensor, Tensor]: The gradients of a and b, the given ones or new ones.\n\n"              //
-    "Signature:\n"                                                                                    //
-    "  >>> def dots_packed_gradients(a, b_transposed, c_gradient, /, *, a_gradient=None,\n"           //
+char const doc_dots_packed_gradients[] =                                                               //
+    "dots_packed_gradients(a, b_transposed, c_gradient, /, *, a_gradient=None, b_gradient=None,\n"     //
+    "threads=1, capabilities=None) -> tuple\n\n"                                                       //
+    "Gradients of c = a @ b.T for a and for b, in float32.\n\n"                                        //
+    "Args:\n"                                                                                          //
+    "  a (array_like): The forward's [rows,depth] bfloat16 or float16 input with contiguous rows.\n"   //
+    "  b_transposed (PackedMatrix): b packed by dots_pack(b, transposed=True) in the dtype of a.\n"    //
+    "  c_gradient (array_like): float32 [rows,columns] gradient of c with contiguous rows.\n"          //
+    "  a_gradient (Tensor, optional): float32 [rows,depth] output, such as a slice of a wider one.\n"  //
+    "  b_gradient (Tensor, optional): float32 [columns,depth] output, overwritten.\n"                  //
+    "  threads (int, optional): Worker threads, defaulting to 1, 0 for every allowed core.\n"          //
+    "  capabilities (Capability, optional): CPU tiers for the gradient of b and the cast, every\n"     //
+    "    enabled one by default. The gradient of a runs on the tier that packed b_transposed.\n\n"     //
+    "Notes:\n"                                                                                         //
+    "  The gradient of a narrows c_gradient into the dtype of a, as mixed-precision training does,\n"  //
+    "  a few rows at a time on each worker's stack, or one row per worker in one allocation when\n"    //
+    "  c_gradient rows outgrow it, and is dots_packed() of that narrowed gradient. The gradient of\n"  //
+    "  b sums the float32 c_gradient in row order in float32, within (rows + 2) * 2**-22 of the sum\n" //
+    "  of magnitudes of its terms, plus (rows + 1) * 2**-150 for products that round to subnormals,\n" //
+    "  and an output that leaves float32 sums again below its largest exponent. A finite true\n"       //
+    "  gradient past float32's range saturates at its largest value. Inputs and outputs are\n"         //
+    "  aligned to their dtype, and outputs are writable, with rows apart from the inputs and from\n"   //
+    "  each other.\n\n"                                                                                //
+    "Returns:\n"                                                                                       //
+    "  tuple[Tensor, Tensor]: The gradients of a and b, the given ones or new ones.\n\n"               //
+    "Signature:\n"                                                                                     //
+    "  >>> def dots_packed_gradients(a, b_transposed, c_gradient, /, *, a_gradient=None,\n"            //
     "  ...                           b_gradient=None, threads=1, capabilities=None) -> tuple: ...";
 
 PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
     PyObject *result = NULL, *a_gradient_object = NULL, *b_gradient_object = NULL;
     PyObject *a_gradient_given = NULL, *b_gradient_given = NULL;
+    void *b_workspace_allocation = NULL;
     nk_size_t threads = 1;
     nk_stream_t stream = NULL;
     if (nargs != 3) {
@@ -1534,9 +1396,11 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
                           &a_capability);
     nk_find_kernel_punned(nk_kernel_dots_packed_gradients_k, task.dtype, capabilities,
                           (nk_kernel_punned_t *)&task.b_kernel, &b_capability);
+    nk_find_kernel_punned(nk_kernel_dots_packed_gradients_workspace_k, task.dtype, b_capability,
+                          (nk_kernel_punned_t *)&task.b_workspace_kernel, &b_capability);
     nk_cast_find_kernel(nk_kernel_cast_k, nk_dtype_unknown_k, capabilities, (nk_kernel_punned_t *)&task.cast_kernel,
                         &cast_capability);
-    if (!task.a_kernel || !task.b_kernel || !task.cast_kernel ||
+    if (!task.a_kernel || !task.b_kernel || !task.b_workspace_kernel || !task.cast_kernel ||
         nk_kernel_output_dtype(nk_kernel_dots_packed_k, task.dtype) != nk_f32_k) {
         PyErr_Format(PyExc_LookupError, "No dots_packed_gradients kernels for dtype '%s'",
                      nk_dtype_python_name(task.dtype));
@@ -1566,6 +1430,29 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
         if (task.b_tiles >= workers) break;
     }
     nk_size_t const a_tiles = nk_size_divide_round_up_(task.rows, NUMKONG_PARALLEL_PACKED_TILE);
+    // Every worker takes its own slice of the workspace the largest dB tile reports
+    nk_workspace_t b_workspace = {0, 0, 0};
+    if (!check_status(task.b_workspace_kernel(task.rows, nk_min_of_two(task.b_tile_columns, task.columns),
+                                              nk_min_of_two(task.b_tile_depth, task.depth), &b_workspace, NULL)))
+        goto cleanup;
+    if (b_workspace.fastest_bytes) {
+        nk_size_t slices_bytes;
+        task.b_workspace_bytes = nk_size_round_up_to_multiple_(b_workspace.fastest_bytes, nk_default_alignment_k);
+        if (!nk_size_mul_checked_(nk_min_of_two(workers, task.b_tiles + a_tiles), task.b_workspace_bytes,
+                                  &slices_bytes) ||
+            slices_bytes > NUMKONG_SIZE_MAX - nk_default_alignment_k) {
+            PyErr_SetString(PyExc_OverflowError, "dots_packed_gradients() workspace overflows the address space");
+            goto cleanup;
+        }
+        b_workspace_allocation = PyMem_Malloc(slices_bytes + nk_default_alignment_k - 1);
+        if (!b_workspace_allocation) {
+            PyErr_NoMemory();
+            goto cleanup;
+        }
+        task.b_workspace = (nk_byte_t *)b_workspace_allocation +
+                           (nk_default_alignment_k - (uintptr_t)b_workspace_allocation % nk_default_alignment_k) %
+                               nk_default_alignment_k;
+    }
     nk_size_t const narrowed_stride = task.columns * nk_dtype_bytes_per_value(task.dtype);
     if (a_tiles && narrowed_stride > dots_gradients_narrowed_bytes_k) {
         // No more workers run than there are tiles
@@ -1588,6 +1475,7 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
     }
 cleanup:
     PyMem_Free(task.wide_rows);
+    PyMem_Free(b_workspace_allocation);
     Py_XDECREF(a_gradient_object);
     Py_XDECREF(b_gradient_object);
     PyBuffer_Release(&a_buffer);

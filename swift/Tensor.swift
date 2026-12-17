@@ -157,6 +157,29 @@ extension Tensor where Element: NumKongDotsMatrixElement {
     }
 }
 
+// MARK: - Gradients Extensions
+
+extension Tensor where Element: NumKongDotsTransposedMatrixElement {
+    /// Packs the transpose of this tensor, read as __[depth,columns]__, for `dotsPackedGradients`.
+    public func packTransposedForDots() throws -> PackedMatrix<Element> {
+        try PackedMatrix<Element>(packingTransposed: view())
+    }
+}
+
+extension Tensor where Element: NumKongDotsGradientsMatrixElement {
+    /// Computes both Float32 gradients of c = self × bᵀ from `cGradient`, owning the results.
+    public func dotsPackedGradients(_ bTransposed: PackedMatrix<Element>, _ cGradient: Tensor<Float32>) throws -> (
+        aGradient: Tensor<Float32>, bGradient: Tensor<Float32>
+    ) {
+        let aGradient = try Tensor<Float32>._zeroInitialized(rows: rows, columns: columns)
+        let bGradient = try Tensor<Float32>._zeroInitialized(rows: bTransposed.columns, columns: columns)
+        var aSpan = aGradient.span()
+        var bSpan = bGradient.span()
+        try NumKong.dotsPackedGradients(view(), bTransposed, cGradient.view(), &aSpan, &bSpan)
+        return (aGradient, bGradient)
+    }
+}
+
 // MARK: - Spatials Extensions
 
 extension Tensor where Element: NumKongSpatialsMatrixElement {

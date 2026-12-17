@@ -7,6 +7,7 @@
  *  @see NodeJS docs: https://nodejs.org/api/n-api.html
  */
 
+#include <stdlib.h> // `malloc`, `free`
 #include <string.h> // `strlen` function
 
 #include <node_api.h> // `napi_*` functions — N-API v6+ for BigInt (Node ≥ 10.20)
@@ -514,15 +515,16 @@ static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
     return result;
 }
 
-/** Packs matrix B, returning a packed ArrayBuffer for dotsPacked, angularsPacked, or
+/** Packs matrix B, or with @c nk_kernel_dots_pack_transposed_k its transpose read as depth rows
+ *  of columns values, returning a packed ArrayBuffer for dotsPacked, angularsPacked, or
  *  euclideansPacked:
  *  dotsPack(data, columns, depth, stride, dtype) → { buffer, columns, depth, byteLength }. */
-static napi_value api_dots_pack(napi_env env, napi_callback_info info) {
+static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk_kernel_kind_t pack_kind) {
     size_t argc = 5;
     napi_value args[5];
     napi_get_cb_info(env, info, &argc, args, NULL, NULL);
     if (argc != 5) {
-        napi_throw_error(env, NULL, "dotsPack requires 5 arguments: (data, columns, depth, stride, dtype)");
+        napi_throw_error(env, NULL, "Packing requires 5 arguments: (data, columns, depth, stride, dtype)");
         return NULL;
     }
 
@@ -568,9 +570,9 @@ static napi_value api_dots_pack(napi_env env, napi_callback_info info) {
     // Pack
     nk_dots_pack_punned_t pack_fn = NULL;
     cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_dots_pack_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&pack_fn, &cap);
+    nk_find_kernel_punned(pack_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&pack_fn, &cap);
     if (!pack_fn) {
-        napi_throw_error(env, NULL, "dots_pack not available for this dtype");
+        napi_throw_error(env, NULL, "Packing not available for this dtype");
         return NULL;
     }
     if (!check_status(env, pack_fn(data, (nk_size_t)columns, (nk_size_t)depth, (nk_size_t)stride, packed_data,
@@ -592,6 +594,13 @@ static napi_value api_dots_pack(napi_env env, napi_callback_info info) {
     napi_set_named_property(env, result_obj, "byteLength", js_byte_length);
 
     return result_obj;
+}
+
+static napi_value api_dots_pack(napi_env env, napi_callback_info info) {
+    return api_dots_pack_common(env, info, nk_kernel_dots_pack_k);
+}
+static napi_value api_dots_pack_transposed(napi_env env, napi_callback_info info) {
+    return api_dots_pack_common(env, info, nk_kernel_dots_pack_transposed_k);
 }
 
 /**
@@ -672,6 +681,104 @@ static napi_value api_packed_common(napi_env env, napi_callback_info info, nk_ke
 
 static napi_value api_dots_packed(napi_env env, napi_callback_info info) {
     return api_packed_common(env, info, nk_kernel_dots_packed_k);
+}
+
+/**
+ *  @brief Both gradients of C = A × Bᵀ in F32, from A, the pack of B's transpose and C's gradient.
+ *
+ *  The gradient of A narrows C's gradient into the dtype of A and multiplies it by the transposed
+ *  pack, passing no workspace, as dotsPacked does. The gradient of B takes what its kernel asks.
+ *
+ *  @code{.ts}
+ *  (a: TypedArray, packed: ArrayBuffer, cGradient: Float32Array, aGradient: Float32Array,
+ *      bGradient: Float32Array, rows: number, columns: number, depth: number, aStride: number,
+ *      cGradientStride: number, aGradientStride: number, bGradientStride: number, dtype: string)
+ *  @endcode
+ */
+static napi_value api_dots_packed_gradients(napi_env env, napi_callback_info info) {
+    size_t argc = 13;
+    napi_value args[13];
+    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
+    if (argc != 13) {
+        napi_throw_error(env, NULL, "dotsPackedGradients requires 13 arguments, in the order numkong.ts passes");
+        return NULL;
+    }
+
+    void *a_data, *packed_data, *c_gradient_data, *a_gradient_data, *b_gradient_data;
+    size_t length;
+    napi_typedarray_type array_type;
+    napi_get_typedarray_info(env, args[0], &array_type, &length, &a_data, NULL, NULL);
+    napi_get_arraybuffer_info(env, args[1], &packed_data, &length);
+    napi_get_typedarray_info(env, args[2], &array_type, &length, &c_gradient_data, NULL, NULL);
+    napi_get_typedarray_info(env, args[3], &array_type, &length, &a_gradient_data, NULL, NULL);
+    napi_get_typedarray_info(env, args[4], &array_type, &length, &b_gradient_data, NULL, NULL);
+
+    uint32_t rows, columns, depth, a_stride, c_gradient_stride, a_gradient_stride, b_gradient_stride;
+    napi_get_value_uint32(env, args[5], &rows);
+    napi_get_value_uint32(env, args[6], &columns);
+    napi_get_value_uint32(env, args[7], &depth);
+    napi_get_value_uint32(env, args[8], &a_stride);
+    napi_get_value_uint32(env, args[9], &c_gradient_stride);
+    napi_get_value_uint32(env, args[10], &a_gradient_stride);
+    napi_get_value_uint32(env, args[11], &b_gradient_stride);
+
+    char dtype_str[16];
+    size_t string_length;
+    napi_get_value_string_utf8(env, args[12], dtype_str, sizeof(dtype_str), &string_length);
+    nk_dtype_t dtype = parse_dtype_string(dtype_str);
+    if (dtype == nk_dtype_unknown_k) {
+        napi_throw_error(env, NULL, "Unsupported dtype string");
+        return NULL;
+    }
+
+    nk_dots_packed_punned_t a_kernel = NULL;
+    nk_dots_packed_gradients_punned_t b_kernel = NULL;
+    nk_dots_packed_gradients_workspace_punned_t b_workspace_kernel = NULL;
+    nk_capability_t a_capability = 0, b_capability = 0;
+    nk_find_kernel_punned(nk_kernel_dots_packed_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&a_kernel,
+                          &a_capability);
+    nk_find_kernel_punned(nk_kernel_dots_packed_gradients_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&b_kernel,
+                          &b_capability);
+    nk_find_kernel_punned(nk_kernel_dots_packed_gradients_workspace_k, dtype, b_capability,
+                          (nk_kernel_punned_t *)&b_workspace_kernel, &b_capability);
+    if (!a_kernel || !b_kernel || !b_workspace_kernel) {
+        napi_throw_error(env, NULL, "dotsPackedGradients not available for this dtype");
+        return NULL;
+    }
+    nk_workspace_t b_workspace = {0, 0, 0};
+    nk_status_t status = b_workspace_kernel(rows, columns, depth, &b_workspace, NULL);
+    if (status != nk_success_k) {
+        check_status(env, status);
+        return NULL;
+    }
+
+    nk_size_t const narrowed_stride = (nk_size_t)columns * nk_dtype_bits(dtype) / NUMKONG_BITS_PER_BYTE;
+    nk_byte_t *const narrowed = (nk_byte_t *)malloc((nk_size_t)rows * narrowed_stride + 1);
+    nk_byte_t *const b_workspace_allocation =
+        b_workspace.fastest_bytes ? (nk_byte_t *)malloc(b_workspace.fastest_bytes + nk_default_alignment_k - 1) : NULL;
+    if (!narrowed || (b_workspace.fastest_bytes && !b_workspace_allocation)) {
+        free(narrowed), free(b_workspace_allocation);
+        napi_throw_error(env, NULL, "Failed to allocate the narrowed gradient of C or the workspace of B's");
+        return NULL;
+    }
+    nk_byte_t *const b_workspace_data = b_workspace_allocation
+                                            ? b_workspace_allocation +
+                                                  (nk_default_alignment_k -
+                                                   (uintptr_t)b_workspace_allocation % nk_default_alignment_k) %
+                                                      nk_default_alignment_k
+                                            : NULL;
+    for (nk_size_t row = 0; row < rows && status == nk_success_k; ++row)
+        status = nk_cast_best((nk_byte_t const *)c_gradient_data + row * c_gradient_stride, nk_f32_k,
+                              narrowed + row * narrowed_stride, dtype, columns, nk_cap_cpus_k, NULL);
+    if (status == nk_success_k)
+        status = a_kernel(narrowed, packed_data, a_gradient_data, rows, depth, columns, narrowed_stride,
+                          a_gradient_stride, NULL, 0, NULL);
+    if (status == nk_success_k)
+        status = b_kernel(c_gradient_data, a_data, b_gradient_data, rows, columns, depth, c_gradient_stride, a_stride,
+                          b_gradient_stride, b_workspace_data, b_workspace.fastest_bytes, NULL);
+    free(narrowed), free(b_workspace_allocation);
+    check_status(env, status);
+    return NULL;
 }
 static napi_value api_angulars_packed(napi_env env, napi_callback_info info) {
     return api_packed_common(env, info, nk_kernel_angulars_packed_k);
@@ -802,7 +909,9 @@ napi_value Init(napi_env env, napi_value exports) {
         export_function(env, exports, "cast", api_cast) != napi_ok ||
         export_function(env, exports, "dotsPackedSize", api_dots_pack_size) != napi_ok ||
         export_function(env, exports, "dotsPack", api_dots_pack) != napi_ok ||
+        export_function(env, exports, "dotsPackTransposed", api_dots_pack_transposed) != napi_ok ||
         export_function(env, exports, "dotsPacked", api_dots_packed) != napi_ok ||
+        export_function(env, exports, "dotsPackedGradients", api_dots_packed_gradients) != napi_ok ||
         export_function(env, exports, "angularsPacked", api_angulars_packed) != napi_ok ||
         export_function(env, exports, "euclideansPacked", api_euclideans_packed) != napi_ok ||
         export_function(env, exports, "dotsSymmetric", api_dots_symmetric) != napi_ok ||

@@ -462,75 +462,144 @@ NUMKONG_INLINE void nk_dots_gradients_columns_f32_neon_(nk_f32_t const *c_gradie
     }
 }
 
-/** Clamps the finite lanes of an F64 re-sum to F32's range and keeps its infinities and NaNs: only
- *  infinite or NaN inputs make such a sum non-finite, so a finite one saturates. */
-NUMKONG_INLINE float64x2_t nk_dots_saturate_f64x2_neon_(float64x2_t sums_f64x2) {
-    float64x2_t const largest_f64x2 = vdupq_n_f64(3.4028234663852886e+38);
-    uint64x2_t const finite_u64x2 = vcleq_f64(vabsq_f64(sums_f64x2), vdupq_n_f64(1.7976931348623157e+308));
-    return vbslq_f64(finite_u64x2, vminq_f64(vmaxq_f64(sums_f64x2, vnegq_f64(largest_f64x2)), largest_f64x2),
-                     sums_f64x2);
+/** Splits each finite nonzero lane of @p values_f32x4 as
+ *  @c nk_dots_gradients_split_f32_serial_ does. */
+NUMKONG_INLINE float32x4_t nk_dots_rebased_split_f32x4_neon_(float32x4_t values_f32x4, int32x4_t *exponent_i32x4) {
+    uint32x4_t const subnormal_u32x4 = vceqzq_u32(
+        vandq_u32(vreinterpretq_u32_f32(values_f32x4), vdupq_n_u32(0x7F800000u)));
+    uint32x4_t const bits_u32x4 = vreinterpretq_u32_f32(
+        vbslq_f32(subnormal_u32x4, vmulq_n_f32(values_f32x4, 0x1p64f), values_f32x4));
+    *exponent_i32x4 = vsubq_s32(
+        vsubq_s32(vreinterpretq_s32_u32(vandq_u32(vshrq_n_u32(bits_u32x4, 23), vdupq_n_u32(0xFFu))), vdupq_n_s32(126)),
+        vreinterpretq_s32_u32(vandq_u32(subnormal_u32x4, vdupq_n_u32(64))));
+    return vreinterpretq_f32_u32(vorrq_u32(vandq_u32(bits_u32x4, vdupq_n_u32(0x807FFFFFu)), vdupq_n_u32(0x3F000000u)));
 }
 
-/** Sums again in F64, rows in order, each non-finite output of dB row @p b_gradient, from the
- *  column of dC at @p c_gradient and BF16 @p a: products are exact in F64, no partial sum
- *  overflows before the one rounding to F32, a finite sum past F32's range saturates, and
- *  infinities and NaNs in the inputs follow IEEE. Finite outputs stay. */
-NUMKONG_INLINE void nk_dots_gradients_resum_bf16_neon_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
-                                                       nk_bf16_t const *a, nk_size_t a_stride, nk_size_t rows,
-                                                       nk_size_t depth, nk_f32_t *b_gradient) {
-    uint32x4_t const exponent_u32x4 = vdupq_n_u32(0x7F800000u);
-    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 4) {
-        nk_size_t const live = depth - depth_index < 4 ? depth - depth_index : 4;
-        nk_b128_vec_t plain_vec;
-        nk_partial_load_b32x4_neon_(b_gradient + depth_index, &plain_vec, live);
-        uint32x4_t const special_u32x4 = vceqq_u32(vandq_u32(plain_vec.u32x4, exponent_u32x4), exponent_u32x4);
-        if (!vmaxvq_u32(special_u32x4)) continue;
-        float64x2_t low_f64x2 = vdupq_n_f64(0), high_f64x2 = vdupq_n_f64(0);
-        for (nk_size_t row = 0; row < rows; ++row) {
-            nk_b64_vec_t codes_vec;
-            nk_partial_load_b16x4_neon_((nk_byte_t const *)a + row * a_stride + depth_index * sizeof(nk_bf16_t),
-                                        &codes_vec, live);
-            float32x4_t const a_f32x4 = vreinterpretq_f32_u32(vshll_n_u16(codes_vec.u16x4, 16));
-            nk_f64_t const gradient = nk_dots_gradients_load_f32_serial_((nk_byte_t const *)c_gradient +
-                                                                         row * c_gradient_stride);
-            low_f64x2 = vfmaq_n_f64(low_f64x2, vcvt_f64_f32(vget_low_f32(a_f32x4)), gradient);
-            high_f64x2 = vfmaq_n_f64(high_f64x2, vcvt_high_f64_f32(a_f32x4), gradient);
-        }
-        plain_vec.f32x4 = vbslq_f32(special_u32x4,
-                                    vcvt_high_f32_f64(vcvt_f32_f64(nk_dots_saturate_f64x2_neon_(low_f64x2)),
-                                                      nk_dots_saturate_f64x2_neon_(high_f64x2)),
-                                    plain_vec.f32x4);
-        nk_partial_store_b32x4_neon_(&plain_vec, b_gradient + depth_index, live);
+/** @c nk_dots_gradients_rebased_scan_serial_ over four lanes of terms @p first_f32x4 times
+ *  @p second_f32x4. */
+NUMKONG_INLINE void nk_dots_rebased_scan_f32x4_neon_(float32x4_t first_f32x4, float32x4_t second_f32x4,
+                                                     uint32x4_t *classes_u32x4, int32x4_t *exponent_i32x4) {
+    uint32x4_t const infinity_u32x4 = vdupq_n_u32(0x7F800000u), largest_u32x4 = vdupq_n_u32(0x7F7FFFFFu);
+    uint32x4_t const first_bits_u32x4 = vreinterpretq_u32_f32(first_f32x4);
+    uint32x4_t const second_bits_u32x4 = vreinterpretq_u32_f32(second_f32x4);
+    uint32x4_t const first_magnitude_u32x4 = vandq_u32(first_bits_u32x4, vdupq_n_u32(0x7FFFFFFFu));
+    uint32x4_t const second_magnitude_u32x4 = vandq_u32(second_bits_u32x4, vdupq_n_u32(0x7FFFFFFFu));
+    uint32x4_t const first_infinite_u32x4 = vceqq_u32(first_magnitude_u32x4, infinity_u32x4);
+    uint32x4_t const second_infinite_u32x4 = vceqq_u32(second_magnitude_u32x4, infinity_u32x4);
+    uint32x4_t const undefined_u32x4 = vorrq_u32(
+        vorrq_u32(vcgtq_u32(first_magnitude_u32x4, infinity_u32x4), vcgtq_u32(second_magnitude_u32x4, infinity_u32x4)),
+        vorrq_u32(vandq_u32(first_infinite_u32x4, vceqzq_u32(second_magnitude_u32x4)),
+                  vandq_u32(second_infinite_u32x4, vceqzq_u32(first_magnitude_u32x4))));
+    uint32x4_t const negative_u32x4 = vreinterpretq_u32_s32(
+        vshrq_n_s32(vreinterpretq_s32_u32(veorq_u32(first_bits_u32x4, second_bits_u32x4)), 31));
+    uint32x4_t const infinite_class_u32x4 = vandq_u32(vorrq_u32(first_infinite_u32x4, second_infinite_u32x4),
+                                                      vbslq_u32(negative_u32x4, vdupq_n_u32(4), vdupq_n_u32(2)));
+    *classes_u32x4 = vorrq_u32(*classes_u32x4,
+                               vorrq_u32(vandq_u32(undefined_u32x4, vdupq_n_u32(1)), infinite_class_u32x4));
+    uint32x4_t const finite_u32x4 = vandq_u32(
+        vcltq_u32(vsubq_u32(first_magnitude_u32x4, vdupq_n_u32(1)), largest_u32x4),
+        vcltq_u32(vsubq_u32(second_magnitude_u32x4, vdupq_n_u32(1)), largest_u32x4));
+    int32x4_t first_exponent_i32x4, second_exponent_i32x4;
+    nk_dots_rebased_split_f32x4_neon_(first_f32x4, &first_exponent_i32x4);
+    nk_dots_rebased_split_f32x4_neon_(second_f32x4, &second_exponent_i32x4);
+    *exponent_i32x4 = vbslq_s32(finite_u32x4,
+                                vmaxq_s32(*exponent_i32x4, vaddq_s32(first_exponent_i32x4, second_exponent_i32x4)),
+                                *exponent_i32x4);
+}
+
+/** @c nk_dots_gradients_rebased_add_serial_ over four lanes of terms @p first_f32x4 times
+ *  @p second_f32x4. */
+NUMKONG_INLINE float32x4_t nk_dots_rebased_add_f32x4_neon_(float32x4_t first_f32x4, float32x4_t second_f32x4,
+                                                           int32x4_t exponent_i32x4, float32x4_t sum_f32x4) {
+    int32x4_t first_exponent_i32x4, second_exponent_i32x4;
+    float32x4_t const first_mantissa_f32x4 = nk_dots_rebased_split_f32x4_neon_(first_f32x4, &first_exponent_i32x4);
+    float32x4_t const second_mantissa_f32x4 = nk_dots_rebased_split_f32x4_neon_(second_f32x4, &second_exponent_i32x4);
+    int32x4_t const product_exponent_i32x4 = vaddq_s32(first_exponent_i32x4, second_exponent_i32x4);
+    int32x4_t const shift_i32x4 = vsubq_s32(product_exponent_i32x4, exponent_i32x4);
+    int32x4_t const lifted_i32x4 = vmaxq_s32(vaddq_s32(shift_i32x4, vdupq_n_s32(126)), vdupq_n_s32(-24));
+    float32x4_t const rebased_first_f32x4 = vmulq_n_f32(
+        vreinterpretq_f32_s32(vaddq_s32(vreinterpretq_s32_f32(first_mantissa_f32x4), vshlq_n_s32(lifted_i32x4, 23))),
+        0x1p-126f);
+    uint32x4_t const live_u32x4 = vmvnq_u32(vorrq_u32(vceqzq_f32(first_f32x4), vceqzq_f32(second_f32x4)));
+    return vfmaq_f32(sum_f32x4,
+                     vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(rebased_first_f32x4), live_u32x4)),
+                     second_mantissa_f32x4);
+}
+
+/** Writes the rebased sum of @c nk_dots_gradients_rebased_f32_serial_ from each lane to the
+ *  matching one of the first @p live outputs at @p outputs that is infinite or NaN. */
+NUMKONG_INLINE void nk_dots_rebased_store_f32x4_neon_(float32x4_t sum_f32x4, int32x4_t exponent_i32x4,
+                                                      uint32x4_t classes_u32x4, nk_f32_t *outputs, nk_size_t live) {
+    nk_b128_vec_t sum_vec, exponent_vec, classes_vec;
+    sum_vec.f32x4 = sum_f32x4, exponent_vec.i32x4 = exponent_i32x4, classes_vec.u32x4 = classes_u32x4;
+    for (nk_size_t lane = 0; lane != live; ++lane) {
+        if (nk_dots_gradients_finite_serial_(outputs + lane, 1)) continue;
+        nk_dots_gradients_rebased_serial_t const rebased = {sum_vec.f32s[lane], exponent_vec.i32s[lane],
+                                                            classes_vec.u32s[lane]};
+        outputs[lane] = nk_dots_gradients_rebased_f32_serial_(&rebased);
     }
 }
 
-/** The F16 twin of @c nk_dots_gradients_resum_bf16_neon_. */
-NUMKONG_INLINE void nk_dots_gradients_resum_f16_neon_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
-                                                      nk_f16_t const *a, nk_size_t a_stride, nk_size_t rows,
-                                                      nk_size_t depth, nk_f32_t *b_gradient) {
-    uint32x4_t const exponent_u32x4 = vdupq_n_u32(0x7F800000u);
+/** Widens the first @p live of at most 4 BF16 values at @p source to F32, zero past them. */
+NUMKONG_INLINE float32x4_t nk_dots_rebased_load_bf16x4_neon_(void const *source, nk_size_t live) {
+    nk_b64_vec_t values_vec;
+    nk_partial_load_b16x4_neon_(source, &values_vec, live);
+    return vreinterpretq_f32_u32(vshll_n_u16(values_vec.u16x4, 16));
+}
+
+/** Widens the first @p live of at most 4 F16 values at @p source to F32, zero past them. */
+NUMKONG_INLINE float32x4_t nk_dots_rebased_load_f16x4_neon_(void const *source, nk_size_t live) {
+    nk_b64_vec_t values_vec;
+    nk_partial_load_b16x4_neon_(source, &values_vec, live);
+    return vcvt_f32_f16(vreinterpret_f16_u16(values_vec.u16x4));
+}
+
+/** @c nk_dots_gradients_rebase_row_bf16_serial_ four depth values at a time: each lane sums
+ *  its rows in order with the same operations, so the outputs match it bit for bit. */
+NUMKONG_INLINE void nk_dots_gradients_rebase_row_bf16_neon_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
+                                                            nk_bf16_t const *a, nk_size_t a_stride, nk_size_t rows,
+                                                            nk_size_t depth, nk_f32_t *b_gradient) {
+    if (nk_dots_gradients_finite_serial_(b_gradient, depth)) return;
     for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 4) {
         nk_size_t const live = depth - depth_index < 4 ? depth - depth_index : 4;
-        nk_b128_vec_t plain_vec;
-        nk_partial_load_b32x4_neon_(b_gradient + depth_index, &plain_vec, live);
-        uint32x4_t const special_u32x4 = vceqq_u32(vandq_u32(plain_vec.u32x4, exponent_u32x4), exponent_u32x4);
-        if (!vmaxvq_u32(special_u32x4)) continue;
-        float64x2_t low_f64x2 = vdupq_n_f64(0), high_f64x2 = vdupq_n_f64(0);
-        for (nk_size_t row = 0; row < rows; ++row) {
-            nk_b64_vec_t codes_vec;
-            nk_partial_load_b16x4_neon_((nk_byte_t const *)a + row * a_stride + depth_index * sizeof(nk_f16_t),
-                                        &codes_vec, live);
-            float32x4_t const a_f32x4 = vcvt_f32_f16(vreinterpret_f16_u16(codes_vec.u16x4));
-            nk_f64_t const gradient = nk_dots_gradients_load_f32_serial_((nk_byte_t const *)c_gradient +
-                                                                         row * c_gradient_stride);
-            low_f64x2 = vfmaq_n_f64(low_f64x2, vcvt_f64_f32(vget_low_f32(a_f32x4)), gradient);
-            high_f64x2 = vfmaq_n_f64(high_f64x2, vcvt_high_f64_f32(a_f32x4), gradient);
-        }
-        plain_vec.f32x4 = vbslq_f32(special_u32x4,
-                                    vcvt_high_f32_f64(vcvt_f32_f64(nk_dots_saturate_f64x2_neon_(low_f64x2)),
-                                                      nk_dots_saturate_f64x2_neon_(high_f64x2)),
-                                    plain_vec.f32x4);
-        nk_partial_store_b32x4_neon_(&plain_vec, b_gradient + depth_index, live);
+        if (nk_dots_gradients_finite_serial_(b_gradient + depth_index, live)) continue;
+        nk_byte_t const *a_column = (nk_byte_t const *)(a + depth_index), *c_column = (nk_byte_t const *)c_gradient;
+        uint32x4_t classes_u32x4 = vdupq_n_u32(0);
+        int32x4_t exponent_i32x4 = vdupq_n_s32(-(1 << 30));
+        float32x4_t sum_f32x4 = vdupq_n_f32(0);
+        for (nk_size_t row = 0; row < rows; ++row)
+            nk_dots_rebased_scan_f32x4_neon_(
+                vdupq_n_f32(nk_dots_gradients_load_f32_serial_(c_column + row * c_gradient_stride)),
+                nk_dots_rebased_load_bf16x4_neon_(a_column + row * a_stride, live), &classes_u32x4, &exponent_i32x4);
+        for (nk_size_t row = 0; row < rows; ++row)
+            sum_f32x4 = nk_dots_rebased_add_f32x4_neon_(
+                vdupq_n_f32(nk_dots_gradients_load_f32_serial_(c_column + row * c_gradient_stride)),
+                nk_dots_rebased_load_bf16x4_neon_(a_column + row * a_stride, live), exponent_i32x4, sum_f32x4);
+        nk_dots_rebased_store_f32x4_neon_(sum_f32x4, exponent_i32x4, classes_u32x4, b_gradient + depth_index, live);
+    }
+}
+
+/** The F16 twin of @c nk_dots_gradients_rebase_row_bf16_neon_. */
+NUMKONG_INLINE void nk_dots_gradients_rebase_row_f16_neon_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
+                                                           nk_f16_t const *a, nk_size_t a_stride, nk_size_t rows,
+                                                           nk_size_t depth, nk_f32_t *b_gradient) {
+    if (nk_dots_gradients_finite_serial_(b_gradient, depth)) return;
+    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 4) {
+        nk_size_t const live = depth - depth_index < 4 ? depth - depth_index : 4;
+        if (nk_dots_gradients_finite_serial_(b_gradient + depth_index, live)) continue;
+        nk_byte_t const *a_column = (nk_byte_t const *)(a + depth_index), *c_column = (nk_byte_t const *)c_gradient;
+        uint32x4_t classes_u32x4 = vdupq_n_u32(0);
+        int32x4_t exponent_i32x4 = vdupq_n_s32(-(1 << 30));
+        float32x4_t sum_f32x4 = vdupq_n_f32(0);
+        for (nk_size_t row = 0; row < rows; ++row)
+            nk_dots_rebased_scan_f32x4_neon_(
+                vdupq_n_f32(nk_dots_gradients_load_f32_serial_(c_column + row * c_gradient_stride)),
+                nk_dots_rebased_load_f16x4_neon_(a_column + row * a_stride, live), &classes_u32x4, &exponent_i32x4);
+        for (nk_size_t row = 0; row < rows; ++row)
+            sum_f32x4 = nk_dots_rebased_add_f32x4_neon_(
+                vdupq_n_f32(nk_dots_gradients_load_f32_serial_(c_column + row * c_gradient_stride)),
+                nk_dots_rebased_load_f16x4_neon_(a_column + row * a_stride, live), exponent_i32x4, sum_f32x4);
+        nk_dots_rebased_store_f32x4_neon_(sum_f32x4, exponent_i32x4, classes_u32x4, b_gradient + depth_index, live);
     }
 }
 
@@ -931,12 +1000,22 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_neon(nk_f32_t const *b, nk_s
     return nk_success_k;
 }
 
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_neon(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                     nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_neon(nk_f32_t const *c_gradient, nk_bf16_t const *a,
                                                            nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                            nk_size_t depth, nk_size_t c_gradient_stride,
                                                            nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                           void *workspace, nk_size_t workspace_bytes,
                                                            nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     if (rows == 0) nk_dots_gradients_zero_f32_neon_(b_gradient, columns, depth, b_gradient_stride);
     // Blocks of 128 rows by 96 depth values widen A into a 48 KB panel that stays in L1
@@ -947,13 +1026,17 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_neon(nk_f32_t const *c_gra
                 (nk_bf16_t const *)((nk_byte_t const *)a + row * a_stride) + depth_first, a_stride,
                 rows - row < 128 ? rows - row : 128, columns, depth - depth_first < 96 ? depth - depth_first : 96, row,
                 (nk_f32_t *)b_gradient + depth_first, b_gradient_stride);
-    // Outputs whose F32 sums left the range on the way sum again in F64, where products are exact
-    for (nk_size_t column = 0; column < columns; ++column) {
-        nk_f32_t *b_gradient_row = (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride);
-        if (!nk_dots_gradients_finite_serial_(b_gradient_row, depth))
-            nk_dots_gradients_resum_bf16_neon_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
-                                               b_gradient_row);
-    }
+    for (nk_size_t column = 0; column < columns; ++column)
+        nk_dots_gradients_rebase_row_bf16_neon_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
+                                                (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride));
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_neon(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                    nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -961,8 +1044,10 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_neon(nk_f32_t const *c_grad
                                                           nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                           nk_size_t depth, nk_size_t c_gradient_stride,
                                                           nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                          void *workspace, nk_size_t workspace_bytes,
                                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     if (rows == 0) nk_dots_gradients_zero_f32_neon_(b_gradient, columns, depth, b_gradient_stride);
     // Blocks of 128 rows by 96 depth values widen A into a 48 KB panel that stays in L1
@@ -973,13 +1058,9 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_neon(nk_f32_t const *c_grad
                 (nk_f16_t const *)((nk_byte_t const *)a + row * a_stride) + depth_first, a_stride,
                 rows - row < 128 ? rows - row : 128, columns, depth - depth_first < 96 ? depth - depth_first : 96, row,
                 (nk_f32_t *)b_gradient + depth_first, b_gradient_stride);
-    // Outputs whose F32 sums left the range on the way sum again in F64, where products are exact
-    for (nk_size_t column = 0; column < columns; ++column) {
-        nk_f32_t *b_gradient_row = (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride);
-        if (!nk_dots_gradients_finite_serial_(b_gradient_row, depth))
-            nk_dots_gradients_resum_f16_neon_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
-                                              b_gradient_row);
-    }
+    for (nk_size_t column = 0; column < columns; ++column)
+        nk_dots_gradients_rebase_row_f16_neon_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
+                                               (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride));
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_DOTS

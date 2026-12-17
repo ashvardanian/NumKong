@@ -693,32 +693,28 @@ export function dotsPackedShape(packed: PackedMatrix): { columns: number; depth:
   }
 }
 
-/**
- *  Packs a Matrix for use with packed GEMM-like operations, such as `dotsPacked`.
- *  @param matrix - The matrix to pack, __[rows,columns]__ shaped.
- *  @returns The packed matrix, sized via `dotsPackedSize`.
- */
-export function dotsPack(matrix: Matrix): PackedMatrix {
+/** Packs @p matrix through `_nk_<packPrefix>_<dtype>_best` as @p columns vectors of @p depth. */
+function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: number): PackedMatrix {
   if (!Module) throw new Error('WASM module not initialized');
 
   const dtypeStr = dtypeToString(matrix.dtype);
-  const packFnName = `_nk_dots_pack_${dtypeStr}_best`;
+  const packFnName = `_nk_${packPrefix}_${dtypeStr}_best`;
   const packFn = Module[packFnName] as any;
   if (!packFn) {
     throw new Error(`Pack functions not available for dtype ${dtypeStr}`);
   }
 
-  const packedByteCount = dotsPackedSize(matrix.rows, matrix.columns, matrix.dtype);
+  const packedByteCount = dotsPackedSize(columns, depth, matrix.dtype);
   const packedPtr = Module._malloc(packedByteCount);
   const matrixPtr = allocAndCopyMatrix(matrix);
 
   try {
     checkStatus(packFn(
       toWasmWord(matrixPtr),
-      toWasmWord(matrix.rows), toWasmWord(matrix.columns),
+      toWasmWord(columns), toWasmWord(depth),
       toWasmWord(matrix.rowStride),
       toWasmWord(packedPtr),
-      toWasmWord(0), toWasmWord(matrix.rows),
+      toWasmWord(0), toWasmWord(columns),
       cpus, toWasmWord(0),
     ));
   } catch (error) {
@@ -728,7 +724,26 @@ export function dotsPack(matrix: Matrix): PackedMatrix {
     Module._free(matrixPtr);
   }
 
-  return new WasmPackedMatrix(packedPtr, packedByteCount, matrix.rows, matrix.columns, matrix.dtype);
+  return new WasmPackedMatrix(packedPtr, packedByteCount, columns, depth, matrix.dtype);
+}
+
+/**
+ *  Packs a Matrix for use with packed GEMM-like operations, such as `dotsPacked`.
+ *  @param matrix - The matrix to pack, __[rows,columns]__ shaped.
+ *  @returns The packed matrix, sized via `dotsPackedSize`.
+ */
+export function dotsPack(matrix: Matrix): PackedMatrix {
+  return wasmPack('dots_pack', matrix, matrix.rows, matrix.columns);
+}
+
+/**
+ *  Packs the transpose of a Matrix into the layout `dotsPack` writes for it, without a copy, like
+ *  a weight W of y = x @ W.T for `dotsPackedGradients`.
+ *  @param matrix - The matrix whose transpose to pack, __[depth,columns]__ shaped.
+ *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackedSize`.
+ */
+export function dotsPackTransposed(matrix: Matrix): PackedMatrix {
+  return wasmPack('dots_pack_transposed', matrix, matrix.columns, matrix.rows);
 }
 
 function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matrix, packed: PackedMatrix, out?: Matrix): Matrix {
@@ -838,6 +853,89 @@ function wasmSymmetricOperation(metricPrefix: string, family: KernelFamily, vect
  */
 export function dotsPacked(a: Matrix, packed: PackedMatrix, out?: Matrix): Matrix {
   return wasmPackedOperation('dots_packed', 'dots', a, packed, out);
+}
+
+/** The `nk_dtype_t` codes of `c/numkong/types.h` that `_nk_cast_best` reads. */
+const castDTypeCodes: Partial<Record<DType, number>> = { [DType.F32]: 1 << 11, [DType.F16]: 1 << 12, [DType.BF16]: 1 << 13 };
+
+/**
+ *  Computes both gradients of c = a @ b.T in float32: the gradient of `a` narrows `cGradient` into
+ *  the dtype of `a` and multiplies it by the transposed pack, and the gradient of `b` sums the
+ *  float32 `cGradient` times `a` over the rows.
+ *  @param a - The forward's bfloat16 or float16 input, __[rows,depth]__ shaped.
+ *  @param bTransposed - `b` packed by `dotsPackTransposed` in the dtype of `a`.
+ *  @param cGradient - The float32 gradient of `c`, __[rows,columns]__ shaped.
+ *  @param out - Optional float32 outputs, `aGradient` __[rows,depth]__ and `bGradient`
+ *      __[columns,depth]__.
+ *  @returns The gradients of `a` and `b`: the given ones, otherwise newly allocated Matrices.
+ */
+export function dotsPackedGradients(a: Matrix, bTransposed: PackedMatrix, cGradient: Matrix, out?: { aGradient?: Matrix; bGradient?: Matrix }): { aGradient: Matrix; bGradient: Matrix } {
+  if (!Module) throw new Error('WASM module not initialized');
+  if (a.dtype !== bTransposed.dtype || a.columns !== bTransposed.columns) {
+    throw new Error(`a must have the dtype and ${bTransposed.columns} columns of the transposed pack`);
+  }
+  if (cGradient.dtype !== DType.F32 || cGradient.rows !== a.rows || cGradient.columns !== bTransposed.depth) {
+    throw new Error(`cGradient must be a float32 [${a.rows},${bTransposed.depth}] Matrix`);
+  }
+  const dtypeStr = dtypeToString(a.dtype);
+  const dotsFn = Module[`_nk_dots_packed_${dtypeStr}_best`] as any;
+  const gradientsFn = Module[`_nk_dots_packed_gradients_${dtypeStr}_best`] as any;
+  const workspaceFn = Module[`_nk_dots_packed_gradients_workspace_${dtypeStr}_best`] as any;
+  const narrowedCode = castDTypeCodes[a.dtype];
+  if (!dotsFn || !gradientsFn || !workspaceFn || narrowedCode === undefined) {
+    throw new Error(`dotsPackedGradients not available for dtype ${dtypeStr}`);
+  }
+  const aGradient = out?.aGradient ?? new Matrix(a.rows, a.columns, DType.F32);
+  const bGradient = out?.bGradient ?? new Matrix(bTransposed.depth, a.columns, DType.F32);
+  const rows = a.rows, columns = bTransposed.depth, depth = a.columns;
+  const narrowedStride = columns * a.bytesPerElement, outputRowBytes = depth * 4;
+
+  const aPtr = allocAndCopyMatrix(a);
+  const cGradientPtr = allocAndCopyMatrix(cGradient);
+  const packedPtr = allocAndCopyResolved(bTransposed.buffer, 0, bTransposed.byteLength);
+  const narrowedPtr = Module._malloc(rows * narrowedStride);
+  const aGradientPtr = Module._malloc(rows * outputRowBytes);
+  const bGradientPtr = Module._malloc(columns * outputRowBytes);
+  // An `nk_workspace_t` of three `nk_size_t`, its first the bytes to allocate.
+  const workspaceRecordPtr = Module._malloc(3 * wasmWordBytes);
+  let workspaceAllocationPtr = 0;
+  try {
+    for (let row = 0; row < rows; ++row)
+      checkStatus(Module._nk_cast_best(
+        toWasmWord(cGradientPtr + row * cGradient.rowStride), castDTypeCodes[DType.F32],
+        toWasmWord(narrowedPtr + row * narrowedStride), narrowedCode,
+        toWasmWord(columns), cpus, toWasmWord(0),
+      ));
+    checkStatus(dotsFn(
+      toWasmWord(narrowedPtr), toWasmWord(packedPtr), toWasmWord(aGradientPtr),
+      toWasmWord(rows), toWasmWord(depth), toWasmWord(columns),
+      toWasmWord(narrowedStride), toWasmWord(outputRowBytes),
+      toWasmWord(0), toWasmWord(0), // workspace, workspace_bytes: the CPU path takes no scratch
+      cpus, toWasmWord(0),
+    ));
+    checkStatus(workspaceFn(
+      toWasmWord(rows), toWasmWord(columns), toWasmWord(depth), toWasmWord(workspaceRecordPtr), cpus, toWasmWord(0),
+    ));
+    const workspaceBytes = readWasmWord(workspaceRecordPtr), workspaceAlignment = 64;
+    if (workspaceBytes) workspaceAllocationPtr = Module._malloc(workspaceBytes + workspaceAlignment - 1);
+    const workspacePtr = workspaceBytes ? Math.ceil(workspaceAllocationPtr / workspaceAlignment) * workspaceAlignment : 0;
+    checkStatus(gradientsFn(
+      toWasmWord(cGradientPtr), toWasmWord(aPtr), toWasmWord(bGradientPtr),
+      toWasmWord(rows), toWasmWord(columns), toWasmWord(depth),
+      toWasmWord(cGradient.rowStride), toWasmWord(a.rowStride), toWasmWord(outputRowBytes),
+      toWasmWord(workspacePtr), toWasmWord(workspaceBytes),
+      cpus, toWasmWord(0),
+    ));
+    for (const [target, sourcePtr, count] of [[aGradient, aGradientPtr, rows], [bGradient, bGradientPtr, columns]] as const)
+      for (let row = 0; row < count; ++row)
+        new Uint8Array(target.buffer, target.byteOffset + row * target.rowStride, outputRowBytes)
+          .set(HEAPU8.subarray(sourcePtr + row * outputRowBytes, sourcePtr + (row + 1) * outputRowBytes));
+  } finally {
+    for (const ptr of [aPtr, cGradientPtr, packedPtr, narrowedPtr, aGradientPtr, bGradientPtr, workspaceRecordPtr])
+      Module._free(ptr);
+    if (workspaceAllocationPtr) Module._free(workspaceAllocationPtr);
+  }
+  return { aGradient, bGradient };
 }
 
 /**

@@ -31,8 +31,8 @@ export {
     dot, inner, euclidean, sqeuclidean, angular,
     hamming, jaccard, kullbackleibler, jensenshannon,
     Device, Capability,
-    dotsPack, dotsPackedSize,
-    dotsPacked, angularsPacked, euclideansPacked,
+    dotsPack, dotsPackTransposed, dotsPackedSize,
+    dotsPacked, dotsPackedGradients, angularsPacked, euclideansPacked,
     dotsSymmetric, angularsSymmetric, euclideansSymmetric,
 } from './numkong-wasm.js';
 export type { DeviceKind } from './numkong-wasm.js';

@@ -2542,7 +2542,8 @@ mod tests {
             assert_close(found.to_f32() as f64, expected.to_f32() as f64, bf16::atol(), bf16::rtol(), &label);
         }
         if stream.capabilities().bits() & Capabilities::GPUS.bits() != 0 {
-            let host_layout = AttentionPackedMatrix::new_in(&keys, &keys, depth, &offsets, Some(&held), unified).unwrap();
+            let host_layout =
+                AttentionPackedMatrix::new_in(&keys, &keys, depth, &offsets, Some(&held), unified).unwrap();
             let refused =
                 stream.scope(|scope| host_layout.attention_on(scope, &keys, &offsets, None, usize::MAX, 0, &mut found));
             assert_eq!(refused, Err(Error::KernelFailed { status: crate::Status::PackMismatch }));

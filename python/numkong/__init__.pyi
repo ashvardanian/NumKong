@@ -2534,14 +2534,13 @@ def dots_packed_gradients(
 
     The gradient of `a` narrows `c_gradient` into the dtype of `a`, as mixed-precision training does,
     a few rows at a time on each worker's stack, or one row per worker in one allocation when
-    `c_gradient` rows outgrow it. An infinite or NaN output takes the infinity or NaN of its true
-    gradient, or, when that is finite, sums a finite row again in float64 over bands of its
-    gradients, each narrowed under its own power of two. The gradient of `b` sums the float32
-    `c_gradient` in row order in float32, within `(rows + 2) * 2**-22` of the sum of magnitudes of
-    its terms, plus `(rows + 1) * 2**-150` for products that round to subnormals, on any thread
-    count, and an output that leaves float32 sums again in float64. A finite true gradient past
-    float32's range saturates at its largest value. Inputs and outputs are aligned to their dtype,
-    and outputs are writable, with rows apart from the inputs and from each other.
+    `c_gradient` rows outgrow it, and is `dots_packed` of that narrowed gradient. The gradient of
+    `b` sums the float32 `c_gradient` in row order in float32, within `(rows + 2) * 2**-22` of the
+    sum of magnitudes of its terms, plus `(rows + 1) * 2**-150` for products that round to
+    subnormals, on any thread count, and an output that leaves float32 sums again below its
+    largest exponent. A finite true gradient past float32's range saturates at its largest value.
+    Inputs and outputs are aligned to their dtype, and outputs are writable, with rows apart from
+    the inputs and from each other.
 
     The gradient of `b` and the cast run on the CPU tiers of `capabilities`, every enabled one by
     default, while the gradient of `a` runs on the tier that packed `b_transposed`.

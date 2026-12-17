@@ -227,6 +227,27 @@ func kernel(_ kernel: Kernel) throws {
     }
 }
 
+@Test func tensorDotsPackedTransposed() throws {
+    let a = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6], rows: 2, columns: 3)
+    let w = try Tensor<Float32>.fromArray([7, 8, 9, 10, 11, 12], rows: 3, columns: 2)
+    let result = try a.dotsPacked(w.packTransposedForDots())  // a × w, read through wᵀ
+    #expect((result.rows, result.columns) == (2, 2))
+    for (row, column, expected) in [(0, 0, 58.0), (0, 1, 64.0), (1, 0, 139.0), (1, 1, 154.0)] {
+        #expect(abs(Double(result[row, column]) - expected) <= 0.01)
+    }
+}
+
+@Test func tensorDotsPackedGradients() throws {
+    // c = a × bᵀ with a: 2×2 and b: 3×2, so dA = dC × b and dB = dCᵀ × a
+    let a = try Tensor<BFloat16>.fromArray([1.0, 2.0, 3.0, 4.0], rows: 2, columns: 2)
+    let b = try Tensor<BFloat16>.fromArray([1.0, 0.0, 2.0, 1.0, -1.0, 3.0], rows: 3, columns: 2)
+    let cGradient = try Tensor<Float32>.fromArray([1, -2, 0.5, 3, 1, -1], rows: 2, columns: 3)
+    let (aGradient, bGradient) = try a.dotsPackedGradients(b.packTransposedForDots(), cGradient)
+    #expect([aGradient[0, 0], aGradient[0, 1], aGradient[1, 0], aGradient[1, 1]] == [-3.5, -0.5, 6, -2])
+    #expect((bGradient.rows, bGradient.columns) == (3, 2))
+    #expect([bGradient[0, 0], bGradient[0, 1], bGradient[2, 0], bGradient[2, 1]] == [10, 14, -2.5, -3])
+}
+
 @Test func foreignPackThrows() throws {
     let a = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6], rows: 2, columns: 3)
     let packed = try a.packForDots()

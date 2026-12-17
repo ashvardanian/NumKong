@@ -835,64 +835,150 @@ NUMKONG_INLINE void nk_dots_gradients_tile_12x32_f16_skylake_(nk_f32_t const *c_
     }
 }
 
-/** The 8-lane twin of @c nk_dots_saturate_f64x4_haswell_. */
-NUMKONG_INLINE __m512d nk_dots_saturate_f64x8_skylake_(__m512d sums_f64x8) {
-    __m512d const largest_f64x8 = _mm512_set1_pd(3.4028234663852886e+38);
-    __mmask8 const finite_m8 = _mm512_cmp_pd_mask(_mm512_abs_pd(sums_f64x8), _mm512_set1_pd(1.7976931348623157e+308),
-                                                  _CMP_LE_OQ);
-    return _mm512_mask_min_pd(sums_f64x8, finite_m8, _mm512_max_pd(sums_f64x8, _mm512_set1_pd(-3.4028234663852886e+38)),
-                              largest_f64x8);
+/** Splits each finite nonzero lane of @p values_f32x16 as
+ *  @c nk_dots_gradients_split_f32_serial_ does. */
+NUMKONG_INLINE __m512 nk_dots_rebased_split_f32x16_skylake_(__m512 values_f32x16, __m512i *exponent_i32x16) {
+    __mmask16 const subnormal_m16 = _mm512_testn_epi32_mask(_mm512_castps_si512(values_f32x16),
+                                                            _mm512_set1_epi32(0x7F800000));
+    __m512i const bits_i32x16 = _mm512_castps_si512(
+        _mm512_mask_mul_ps(values_f32x16, subnormal_m16, values_f32x16, _mm512_set1_ps(0x1p64f)));
+    __m512i const field_exponent_i32x16 = _mm512_sub_epi32(
+        _mm512_and_si512(_mm512_srli_epi32(bits_i32x16, 23), _mm512_set1_epi32(0xFF)), _mm512_set1_epi32(126));
+    *exponent_i32x16 = _mm512_mask_sub_epi32(field_exponent_i32x16, subnormal_m16, field_exponent_i32x16,
+                                             _mm512_set1_epi32(64));
+    return _mm512_castsi512_ps(_mm512_or_si512(_mm512_and_si512(bits_i32x16, _mm512_set1_epi32((int)0x807FFFFF)),
+                                               _mm512_set1_epi32(0x3F000000)));
 }
 
-/** The 8-lane twin of @c nk_dots_gradients_resum_bf16_haswell_. */
-NUMKONG_INLINE void nk_dots_gradients_resum_bf16_skylake_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
-                                                          nk_bf16_t const *a, nk_size_t a_stride, nk_size_t rows,
-                                                          nk_size_t depth, nk_f32_t *b_gradient) {
-    __m256i const exponent_i32x8 = _mm256_set1_epi32(0x7F800000);
-    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
-        nk_size_t const live = depth - depth_index < 8 ? depth - depth_index : 8;
-        __mmask8 const live_m8 = (__mmask8)_bzhi_u32(0xFF, (unsigned int)live);
-        __m256 const plain_f32x8 = _mm256_maskz_loadu_ps(live_m8, b_gradient + depth_index);
-        __mmask8 const special_m8 = _mm256_mask_cmpeq_epi32_mask(
-            live_m8, _mm256_and_si256(_mm256_castps_si256(plain_f32x8), exponent_i32x8), exponent_i32x8);
-        if (!special_m8) continue;
-        __m512d sum_f64x8 = _mm512_setzero_pd();
-        for (nk_size_t row = 0; row < rows; ++row) {
-            __m128i const a_bits_i16x8 = _mm_maskz_loadu_epi16(
-                live_m8, (nk_bf16_t const *)((nk_byte_t const *)a + row * a_stride) + depth_index);
-            __m256 const a_f32x8 = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(a_bits_i16x8), 16));
-            nk_f64_t const gradient = nk_dots_gradients_load_f32_serial_((nk_byte_t const *)c_gradient +
-                                                                         row * c_gradient_stride);
-            sum_f64x8 = _mm512_fmadd_pd(_mm512_set1_pd(gradient), _mm512_cvtps_pd(a_f32x8), sum_f64x8);
-        }
-        _mm256_mask_storeu_ps(b_gradient + depth_index, special_m8,
-                              _mm512_cvtpd_ps(nk_dots_saturate_f64x8_skylake_(sum_f64x8)));
+/** @c nk_dots_gradients_rebased_scan_serial_ over 16 lanes of terms @p first_f32x16 times
+ *  @p second_f32x16. */
+NUMKONG_INLINE void nk_dots_rebased_scan_f32x16_skylake_(__m512 first_f32x16, __m512 second_f32x16,
+                                                         __m512i *classes_i32x16, __m512i *exponent_i32x16) {
+    __m512i const infinity_i32x16 = _mm512_set1_epi32(0x7F800000);
+    __m512i const first_bits_i32x16 = _mm512_castps_si512(first_f32x16);
+    __m512i const second_bits_i32x16 = _mm512_castps_si512(second_f32x16);
+    __m512i const first_magnitude_i32x16 = _mm512_and_si512(first_bits_i32x16, _mm512_set1_epi32(0x7FFFFFFF));
+    __m512i const second_magnitude_i32x16 = _mm512_and_si512(second_bits_i32x16, _mm512_set1_epi32(0x7FFFFFFF));
+    __mmask16 const first_infinite_m16 = _mm512_cmpeq_epi32_mask(first_magnitude_i32x16, infinity_i32x16);
+    __mmask16 const second_infinite_m16 = _mm512_cmpeq_epi32_mask(second_magnitude_i32x16, infinity_i32x16);
+    __mmask16 const first_zero_m16 = _mm512_testn_epi32_mask(first_magnitude_i32x16, first_magnitude_i32x16);
+    __mmask16 const second_zero_m16 = _mm512_testn_epi32_mask(second_magnitude_i32x16, second_magnitude_i32x16);
+    __mmask16 const undefined_m16 = _mm512_cmpgt_epi32_mask(first_magnitude_i32x16, infinity_i32x16) |
+                                    _mm512_cmpgt_epi32_mask(second_magnitude_i32x16, infinity_i32x16) |
+                                    (first_infinite_m16 & second_zero_m16) | (second_infinite_m16 & first_zero_m16);
+    __mmask16 const infinite_m16 = first_infinite_m16 | second_infinite_m16;
+    __mmask16 const negative_m16 = _mm512_cmplt_epi32_mask(_mm512_xor_si512(first_bits_i32x16, second_bits_i32x16),
+                                                           _mm512_setzero_si512());
+    __m512i updated_i32x16 = _mm512_mask_or_epi32(*classes_i32x16, undefined_m16, *classes_i32x16,
+                                                  _mm512_set1_epi32(1));
+    updated_i32x16 = _mm512_mask_or_epi32(updated_i32x16, infinite_m16 & ~negative_m16, updated_i32x16,
+                                          _mm512_set1_epi32(2));
+    *classes_i32x16 = _mm512_mask_or_epi32(updated_i32x16, infinite_m16 & negative_m16, updated_i32x16,
+                                           _mm512_set1_epi32(4));
+    __mmask16 const finite_m16 = _mm512_cmplt_epi32_mask(first_magnitude_i32x16, infinity_i32x16) &
+                                 _mm512_cmplt_epi32_mask(second_magnitude_i32x16, infinity_i32x16) & ~first_zero_m16 &
+                                 ~second_zero_m16;
+    __m512i first_exponent_i32x16, second_exponent_i32x16;
+    nk_dots_rebased_split_f32x16_skylake_(first_f32x16, &first_exponent_i32x16);
+    nk_dots_rebased_split_f32x16_skylake_(second_f32x16, &second_exponent_i32x16);
+    *exponent_i32x16 = _mm512_mask_max_epi32(*exponent_i32x16, finite_m16, *exponent_i32x16,
+                                             _mm512_add_epi32(first_exponent_i32x16, second_exponent_i32x16));
+}
+
+/** @c nk_dots_gradients_rebased_add_serial_ over 16 lanes of terms @p first_f32x16 times
+ *  @p second_f32x16. */
+NUMKONG_INLINE __m512 nk_dots_rebased_add_f32x16_skylake_(__m512 first_f32x16, __m512 second_f32x16,
+                                                          __m512i exponent_i32x16, __m512 sum_f32x16) {
+    __m512i first_exponent_i32x16, second_exponent_i32x16;
+    __m512 const first_mantissa_f32x16 = nk_dots_rebased_split_f32x16_skylake_(first_f32x16, &first_exponent_i32x16);
+    __m512 const second_mantissa_f32x16 = nk_dots_rebased_split_f32x16_skylake_(second_f32x16, &second_exponent_i32x16);
+    __m512i const product_exponent_i32x16 = _mm512_add_epi32(first_exponent_i32x16, second_exponent_i32x16);
+    __m512i const shift_i32x16 = _mm512_sub_epi32(product_exponent_i32x16, exponent_i32x16);
+    __m512i const lifted_i32x16 = _mm512_max_epi32(_mm512_add_epi32(shift_i32x16, _mm512_set1_epi32(126)),
+                                                   _mm512_set1_epi32(-24));
+    __m512 const rebased_first_f32x16 = _mm512_mul_ps(
+        _mm512_castsi512_ps(
+            _mm512_add_epi32(_mm512_castps_si512(first_mantissa_f32x16), _mm512_slli_epi32(lifted_i32x16, 23))),
+        _mm512_set1_ps(0x1p-126f));
+    __mmask16 const live_m16 = _mm512_cmp_ps_mask(first_f32x16, _mm512_setzero_ps(), _CMP_NEQ_UQ) &
+                               _mm512_cmp_ps_mask(second_f32x16, _mm512_setzero_ps(), _CMP_NEQ_UQ);
+    return _mm512_mask3_fmadd_ps(rebased_first_f32x16, second_mantissa_f32x16, sum_f32x16, live_m16);
+}
+
+/** Writes the rebased sum of @c nk_dots_gradients_rebased_f32_serial_ from each lane to the
+ *  matching one of the first @p live outputs at @p b_gradient that is infinite or NaN. */
+NUMKONG_INLINE void nk_dots_rebased_store_f32x16_skylake_(__m512 sum_f32x16, __m512i exponent_i32x16,
+                                                          __m512i classes_i32x16, nk_f32_t *b_gradient,
+                                                          nk_size_t live) {
+    nk_b512_vec_t sum_vec, exponent_vec, classes_vec;
+    sum_vec.zmm_ps = sum_f32x16, exponent_vec.zmm = exponent_i32x16, classes_vec.zmm = classes_i32x16;
+    for (nk_size_t lane = 0; lane != live; ++lane) {
+        if (nk_dots_gradients_finite_serial_(b_gradient + lane, 1)) continue;
+        nk_dots_gradients_rebased_serial_t const rebased = {sum_vec.f32s[lane], exponent_vec.i32s[lane],
+                                                            classes_vec.u32s[lane]};
+        b_gradient[lane] = nk_dots_gradients_rebased_f32_serial_(&rebased);
     }
 }
 
-/** The F16 twin of @c nk_dots_gradients_resum_bf16_skylake_, widening A with @c VCVTPH2PS. */
-NUMKONG_INLINE void nk_dots_gradients_resum_f16_skylake_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
-                                                         nk_f16_t const *a, nk_size_t a_stride, nk_size_t rows,
-                                                         nk_size_t depth, nk_f32_t *b_gradient) {
-    __m256i const exponent_i32x8 = _mm256_set1_epi32(0x7F800000);
-    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
-        nk_size_t const live = depth - depth_index < 8 ? depth - depth_index : 8;
-        __mmask8 const live_m8 = (__mmask8)_bzhi_u32(0xFF, (unsigned int)live);
-        __m256 const plain_f32x8 = _mm256_maskz_loadu_ps(live_m8, b_gradient + depth_index);
-        __mmask8 const special_m8 = _mm256_mask_cmpeq_epi32_mask(
-            live_m8, _mm256_and_si256(_mm256_castps_si256(plain_f32x8), exponent_i32x8), exponent_i32x8);
-        if (!special_m8) continue;
-        __m512d sum_f64x8 = _mm512_setzero_pd();
-        for (nk_size_t row = 0; row < rows; ++row) {
-            __m128i const a_bits_i16x8 = _mm_maskz_loadu_epi16(
-                live_m8, (nk_f16_t const *)((nk_byte_t const *)a + row * a_stride) + depth_index);
-            nk_f64_t const gradient = nk_dots_gradients_load_f32_serial_((nk_byte_t const *)c_gradient +
-                                                                         row * c_gradient_stride);
-            sum_f64x8 = _mm512_fmadd_pd(_mm512_set1_pd(gradient), _mm512_cvtps_pd(_mm256_cvtph_ps(a_bits_i16x8)),
-                                        sum_f64x8);
-        }
-        _mm256_mask_storeu_ps(b_gradient + depth_index, special_m8,
-                              _mm512_cvtpd_ps(nk_dots_saturate_f64x8_skylake_(sum_f64x8)));
+/** Widens the first @p live of at most 16 BF16 values at @p source to F32, zero past them. */
+NUMKONG_INLINE __m512 nk_dots_rebased_load_bf16x16_skylake_(void const *source, nk_size_t live) {
+    __m256i const values_i16x16 = _mm256_maskz_loadu_epi16((__mmask16)_bzhi_u32(0xFFFF, (unsigned int)live), source);
+    return _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(values_i16x16), 16));
+}
+
+/** Widens the first @p live of at most 16 F16 values at @p source to F32, zero past them. */
+NUMKONG_INLINE __m512 nk_dots_rebased_load_f16x16_skylake_(void const *source, nk_size_t live) {
+    return _mm512_cvtph_ps(_mm256_maskz_loadu_epi16((__mmask16)_bzhi_u32(0xFFFF, (unsigned int)live), source));
+}
+
+/** @c nk_dots_gradients_rebase_row_bf16_serial_ 16 depth values at a time: each lane sums its
+ *  rows in order with the same operations, so the outputs match it bit for bit. */
+NUMKONG_INLINE void nk_dots_gradients_rebase_row_bf16_skylake_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
+                                                               nk_bf16_t const *a, nk_size_t a_stride, nk_size_t rows,
+                                                               nk_size_t depth, nk_f32_t *b_gradient) {
+    if (nk_dots_gradients_finite_serial_(b_gradient, depth)) return;
+    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 16) {
+        nk_size_t const live = depth - depth_index < 16 ? depth - depth_index : 16;
+        if (nk_dots_gradients_finite_serial_(b_gradient + depth_index, live)) continue;
+        nk_byte_t const *a_column = (nk_byte_t const *)(a + depth_index), *c_column = (nk_byte_t const *)c_gradient;
+        __m512i classes_i32x16 = _mm512_setzero_si512(), exponent_i32x16 = _mm512_set1_epi32(-(1 << 30));
+        __m512 sum_f32x16 = _mm512_setzero_ps();
+        for (nk_size_t row = 0; row < rows; ++row)
+            nk_dots_rebased_scan_f32x16_skylake_(
+                _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_column + row * c_gradient_stride)),
+                nk_dots_rebased_load_bf16x16_skylake_(a_column + row * a_stride, live), &classes_i32x16,
+                &exponent_i32x16);
+        for (nk_size_t row = 0; row < rows; ++row)
+            sum_f32x16 = nk_dots_rebased_add_f32x16_skylake_(
+                _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_column + row * c_gradient_stride)),
+                nk_dots_rebased_load_bf16x16_skylake_(a_column + row * a_stride, live), exponent_i32x16, sum_f32x16);
+        nk_dots_rebased_store_f32x16_skylake_(sum_f32x16, exponent_i32x16, classes_i32x16, b_gradient + depth_index,
+                                              live);
+    }
+}
+
+/** The F16 twin of @c nk_dots_gradients_rebase_row_bf16_skylake_. */
+NUMKONG_INLINE void nk_dots_gradients_rebase_row_f16_skylake_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
+                                                              nk_f16_t const *a, nk_size_t a_stride, nk_size_t rows,
+                                                              nk_size_t depth, nk_f32_t *b_gradient) {
+    if (nk_dots_gradients_finite_serial_(b_gradient, depth)) return;
+    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 16) {
+        nk_size_t const live = depth - depth_index < 16 ? depth - depth_index : 16;
+        if (nk_dots_gradients_finite_serial_(b_gradient + depth_index, live)) continue;
+        nk_byte_t const *a_column = (nk_byte_t const *)(a + depth_index), *c_column = (nk_byte_t const *)c_gradient;
+        __m512i classes_i32x16 = _mm512_setzero_si512(), exponent_i32x16 = _mm512_set1_epi32(-(1 << 30));
+        __m512 sum_f32x16 = _mm512_setzero_ps();
+        for (nk_size_t row = 0; row < rows; ++row)
+            nk_dots_rebased_scan_f32x16_skylake_(
+                _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_column + row * c_gradient_stride)),
+                nk_dots_rebased_load_f16x16_skylake_(a_column + row * a_stride, live), &classes_i32x16,
+                &exponent_i32x16);
+        for (nk_size_t row = 0; row < rows; ++row)
+            sum_f32x16 = nk_dots_rebased_add_f32x16_skylake_(
+                _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_column + row * c_gradient_stride)),
+                nk_dots_rebased_load_f16x16_skylake_(a_column + row * a_stride, live), exponent_i32x16, sum_f32x16);
+        nk_dots_rebased_store_f32x16_skylake_(sum_f32x16, exponent_i32x16, classes_i32x16, b_gradient + depth_index,
+                                              live);
     }
 }
 
@@ -939,13 +1025,9 @@ NUMKONG_INLINE void nk_dots_packed_gradients_bf16_skylake_(nk_f32_t const *c_gra
                                                   rows - row_first < 256 ? rows - row_first : 256, depth_first,
                                                   depth_end, c_gradient_stride, a_stride, b_gradient_stride);
     }
-    // Outputs whose F32 sums left the range on the way sum again in F64, where products are exact
-    for (nk_size_t column = 0; column < columns; ++column) {
-        nk_f32_t *b_gradient_row = (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride);
-        if (!nk_dots_gradients_finite_serial_(b_gradient_row, depth))
-            nk_dots_gradients_resum_bf16_skylake_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
-                                                  b_gradient_row);
-    }
+    for (nk_size_t column = 0; column < columns; ++column)
+        nk_dots_gradients_rebase_row_bf16_skylake_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
+                                                   (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride));
 }
 
 /** One block of @c nk_dots_packed_gradients_f16_skylake_: @p reduction rows of dC and A from
@@ -991,13 +1073,9 @@ NUMKONG_INLINE void nk_dots_packed_gradients_f16_skylake_(nk_f32_t const *c_grad
                                                  rows - row_first < 256 ? rows - row_first : 256, depth_first,
                                                  depth_end, c_gradient_stride, a_stride, b_gradient_stride);
     }
-    // Outputs whose F32 sums left the range on the way sum again in F64, where products are exact
-    for (nk_size_t column = 0; column < columns; ++column) {
-        nk_f32_t *b_gradient_row = (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride);
-        if (!nk_dots_gradients_finite_serial_(b_gradient_row, depth))
-            nk_dots_gradients_resum_f16_skylake_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
-                                                 b_gradient_row);
-    }
+    for (nk_size_t column = 0; column < columns; ++column)
+        nk_dots_gradients_rebase_row_f16_skylake_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
+                                                  (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride));
 }
 
 #pragma endregion Transposed Packs and Gradients
@@ -1501,15 +1579,35 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_skylake(nk_bf16_t const *b,
     return nk_success_k;
 }
 
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_skylake(nk_size_t rows, nk_size_t columns,
+                                                                        nk_size_t depth, nk_workspace_t *workspace,
+                                                                        nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_skylake(nk_f32_t const *c_gradient, nk_bf16_t const *a,
                                                               nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                               nk_size_t depth, nk_size_t c_gradient_stride,
                                                               nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                              void *workspace, nk_size_t workspace_bytes,
                                                               nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_dots_packed_gradients_bf16_skylake_(c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride, a_stride,
                                            b_gradient_stride);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_skylake(nk_size_t rows, nk_size_t columns,
+                                                                       nk_size_t depth, nk_workspace_t *workspace,
+                                                                       nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -1517,8 +1615,10 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_skylake(nk_f32_t const *c_g
                                                              nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
                                                              nk_size_t depth, nk_size_t c_gradient_stride,
                                                              nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                             void *workspace, nk_size_t workspace_bytes,
                                                              nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_dots_packed_gradients_f16_skylake_(c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride, a_stride,
                                           b_gradient_stride);

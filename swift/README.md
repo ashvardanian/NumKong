@@ -247,6 +247,16 @@ let eucs   = try a.euclideansPacked(packed)// Tensor<Float64>, 2x2
 assert(dots.rows == 2 && dots.columns == 2)
 ```
 
+For training C = A × Bᵀ, `packTransposedForDots` packs a weight from B itself, read as its transpose.
+`dotsPackedGradients` then returns both `Float32` gradients, of A and of B, from the gradient of C.
+
+```swift
+let x = try Tensor<BFloat16>.fromArray([1.0, 2.0, 3.0, 4.0], rows: 2, columns: 2)
+let w = try Tensor<BFloat16>.fromArray([1.0, 0.0, 2.0, 1.0, -1.0, 3.0], rows: 3, columns: 2)
+let yGradient = try Tensor<Float32>.fromArray([1, -2, 0.5, 3, 1, -1], rows: 2, columns: 3)
+let (xGradient, wGradient) = try x.dotsPackedGradients(w.packTransposedForDots(), yGradient)
+```
+
 The free-function API (`dotsPacked`, `angularsPacked`, etc.) accepts `MatrixView`, `PackedMatrix`, and `MatrixSpan` directly for cases where you need manual buffer management — see the verbosity comparison in the Tensors section above.
 
 ## Symmetric Matrix Kernels
