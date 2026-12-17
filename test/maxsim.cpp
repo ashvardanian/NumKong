@@ -52,6 +52,7 @@ result_type_ maxsim_reference(in_type_ const *queries, std::size_t query_count, 
             else if (dot == zero || query_squared_norm == zero || document_squared_norm == zero) angular_distance = one;
             // Clamped, a distance keeps its cosine's rounding scale, as kernels near 0 err by it
             if (angular_distance < zero) angular_distance = result_type_(zero.value, angular_distance.magnitude);
+            if (std::isnan(to_double(angular_distance.value))) return angular_distance;
             if (angular_distance < min_angular) min_angular = angular_distance;
         }
         total_angular_distance = total_angular_distance + min_angular;
@@ -133,16 +134,17 @@ error_stats_t test_maxsim_packed(pack_size_kernel_type_ packed_size_fn, packed_s
                 deadline_t {steady_clock_t::now() + std::chrono::milliseconds(50)});
     stats.merge(depth_one_stats);
 
-    // An F32 query this small has an infinite screening weight, so refining its first document
-    // must not floor out the better second one
-    if constexpr (std::is_same_v<scalar_t, f32_t>) {
-        error_stats_t subnormal_stats(nk_maxsim_error_bound(scalar_t::dtype(), 1, 2));
-        auto query = make_vector<scalar_t>(2), documents = make_vector<scalar_t>(4);
-        query[0] = f32_t(0x1p-130), query[1] = f32_t(0.0);
-        documents[0] = f32_t(-1.0), documents[1] = f32_t(0.0), documents[2] = f32_t(-1.0), documents[3] = f32_t(0.1);
-        check_vectors(query, 1, documents, 2, 2, subnormal_stats);
-        stats.merge(subnormal_stats);
-    }
+    error_stats_t extreme_stats(nk_maxsim_error_bound(scalar_t::dtype(), 1, 2));
+    auto query = make_vector<scalar_t>(2), documents = make_vector<scalar_t>(4);
+    query[0] = narrow<scalar_t>(to_double(scalar_t::positive_min()) / 16);
+    documents[0] = narrow<scalar_t>(-1);
+    documents[2] = narrow<scalar_t>(-1), documents[3] = narrow<scalar_t>(0.1);
+    check_vectors(query, 1, documents, 2, 2, extreme_stats);
+    documents[2] = scalar_t::finite_max(), documents[3] = narrow<scalar_t>(to_double(documents[2]) / 2);
+    check_vectors(query, 1, documents, 2, 2, extreme_stats);
+    documents[2] = scalar_t::positive_infinity();
+    check_vectors(query, 1, documents, 2, 2, extreme_stats);
+    stats.merge(extreme_stats);
     return stats;
 }
 

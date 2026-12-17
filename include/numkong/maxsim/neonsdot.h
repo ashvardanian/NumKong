@@ -103,6 +103,15 @@ NUMKONG_INLINE int8x16_t nk_maxsim_narrow_i32x4x4_neonsdot_(int32x4_t first_i32x
     return vcombine_s8(vmovn_s16(low_i16x8), vmovn_s16(high_i16x8));
 }
 
+/** Scales BF16 values by 2⁹⁶, recovering subnormal mantissas even under flush-to-zero. */
+NUMKONG_INLINE float32x4_t nk_maxsim_scale_up_bf16x4_neonsdot_(uint16x4_t raw_u16x4, float32x4_t values_f32x4) {
+    uint32x4_t const magnitude_u32x4 = vmovl_u16(vand_u16(raw_u16x4, vdup_n_u16(0x7FFF)));
+    float32x4_t const subnormal_f32x4 = vmulq_n_f32(vcvtq_f32_u32(magnitude_u32x4), 0x1p-37f);
+    return vbslq_f32(vcltq_u32(magnitude_u32x4, vdupq_n_u32(128)),
+                     vbslq_f32(vdupq_n_u32(0x80000000u), values_f32x4, subnormal_f32x4),
+                     vmulq_n_f32(values_f32x4, 0x1p96f));
+}
+
 NUMKONG_API nk_status_t nk_maxsim_pack_bf16_neonsdot( //
     nk_bf16_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride, void *packed,
     nk_stream_t stream) {
@@ -133,8 +142,23 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_neonsdot( //
             sumsq_f32x4 = vfmaq_f32(sumsq_f32x4, low_f32x4, low_f32x4);
             sumsq_f32x4 = vfmaq_f32(sumsq_f32x4, high_f32x4, high_f32x4);
         }
-        nk_f32_t scale = vmaxnmvq_f32(absmax_f32x4) / 127.0f;
-        if (scale == 0.0f) scale = 1.0f;
+        nk_f32_t norm_squared = vaddvq_f32(sumsq_f32x4), absmax = vmaxnmvq_f32(absmax_f32x4);
+        if (!nk_reduce_moments_in_range_bf16_serial_(norm_squared, depth)) {
+            int const tiny = norm_squared < 0x1p-100f;
+            absmax_f32x4 = sumsq_f32x4 = vdupq_n_f32(0);
+            for (nk_size_t index = 0; index < depth; index += 4) {
+                uint16x4_t const raw_u16x4 = vld1_u16(original + index);
+                float32x4_t const values_f32x4 = vreinterpretq_f32_u32(vshll_n_u16(raw_u16x4, 16));
+                float32x4_t const scaled_f32x4 = tiny ? nk_maxsim_scale_up_bf16x4_neonsdot_(raw_u16x4, values_f32x4)
+                                                      : vmulq_n_f32(values_f32x4, 0x1p-96f);
+                vst1_u16(original + index, vshrn_n_u32(vreinterpretq_u32_f32(scaled_f32x4), 16));
+                absmax_f32x4 = vmaxnmq_f32(absmax_f32x4, vabsq_f32(scaled_f32x4));
+                sumsq_f32x4 = vfmaq_f32(sumsq_f32x4, scaled_f32x4, scaled_f32x4);
+            }
+            absmax = vmaxnmvq_f32(absmax_f32x4);
+            norm_squared = vaddvq_f32(sumsq_f32x4);
+        }
+        nk_f32_t const scale = nk_maxsim_scale_f32_serial_(absmax, 127.0f);
 
         float32x4_t const scale_f32x4 = vdupq_n_f32(scale);
         int32x4_t codes_sum_i32x4 = vdupq_n_s32(0);
@@ -153,7 +177,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_neonsdot( //
             vst1q_s8(codes + index, codes_i8x16);
             codes_sum_i32x4 = vdotq_s32(codes_sum_i32x4, codes_i8x16, ones_i8x16);
         }
-        nk_maxsim_vector_metadata_f32_serial_(scale, vaddvq_f32(sumsq_f32x4), vaddvq_s32(codes_sum_i32x4),
+        nk_maxsim_vector_metadata_f32_serial_(scale, norm_squared, vaddvq_s32(codes_sum_i32x4),
                                               &metadata[vector_index]);
     }
     return nk_success_k;

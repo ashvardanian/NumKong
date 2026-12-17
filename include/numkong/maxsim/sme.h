@@ -51,7 +51,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SME_
 
-#include "numkong/dots/sme.h"      // `nk_dots_pack_bf16_tiles_sme_`, `nk_zero_za32_sme_*`
+#include "numkong/dots/sme.h"      // `nk_dots_pack_bf16_sme_streaming_`, `nk_zero_za32_sme_*`
 #include "numkong/maxsim/serial.h" // `nk_maxsim_screen_error_serial_`
 #include "numkong/reduce/sve.h"    // `nk_svaddv_f64_`
 
@@ -149,15 +149,68 @@ NUMKONG_INLINE int nk_maxsim_any_nan_f64_sme_streaming_(nk_f64_t const *inverse_
     return svptest_any(svptrue_b64(), nans_b64x);
 }
 
-/** Turns @p count f32 squared norms into inverse norms in place, zero for zero vectors and NaN for
- *  vectors holding a NaN. */
-NUMKONG_OUTLINED void nk_maxsim_inverse_norms_f32_sme_streaming_(nk_f32_t *norms, nk_size_t count) NUMKONG_STREAMING_ {
+NUMKONG_INLINE nk_f32_t *nk_maxsim_norms_b16_sme_(nk_maxsim_sme_packed_header_t *header) {
+    return (nk_f32_t *)((nk_byte_t *)header + header->norms_offset);
+}
+
+/** Scales the low BF16 of each lane, recovering subnormals from their integer significands before
+ *  streaming arithmetic can flush them to zero. */
+NUMKONG_INLINE svuint32_t nk_maxsim_scale_bf16x_sme_(svuint32_t bits_u32x, svfloat32_t scale_f32x,
+                                                     svbool_t tiny_b32x) NUMKONG_STREAMING_ {
+    svbool_t const all_b32x = svptrue_b32();
+    svuint32_t const wide_u32x = svlsl_n_u32_x(all_b32x, bits_u32x, 16);
+    svfloat32_t const scaled_f32x = svmul_f32_x(all_b32x, svreinterpret_f32_u32(wide_u32x), scale_f32x);
+    svuint32_t const magnitude_u32x = svand_n_u32_x(all_b32x, bits_u32x, 0x7FFFu);
+    svbool_t const subnormal_b32x = svcmplt_n_u32(tiny_b32x, magnitude_u32x, 128);
+    svfloat32_t const restored_f32x = svmul_n_f32_x(subnormal_b32x, svcvt_f32_u32_x(subnormal_b32x, magnitude_u32x),
+                                                    0x1p-37f);
+    svuint32_t const signed_u32x = svorr_u32_x(subnormal_b32x, svreinterpret_u32_f32(restored_f32x),
+                                               svand_n_u32_x(all_b32x, wide_u32x, 0x80000000u));
+    return svlsr_n_u32_x(all_b32x, svsel_u32(subnormal_b32x, signed_u32x, svreinterpret_u32_f32(scaled_f32x)), 16);
+}
+
+/** Each word holds a pair from one column. Only columns outside the BF16 moment range need another
+ *  pass over their tile. */
+NUMKONG_INLINE svfloat32_t nk_maxsim_rebase_bf16_sme_streaming_(nk_u32_t *tile, nk_size_t steps, svbool_t columns_b32x,
+                                                                svbool_t tiny_b32x) NUMKONG_STREAMING_ {
+    svfloat32_t const scale_f32x = svsel_f32(tiny_b32x, svdup_f32(0x1p96f), svdup_f32(0x1p-96f));
+    svfloat32_t sumsq_f32x = svdup_f32(0);
+    for (nk_size_t step = 0; step < steps; ++step) {
+        nk_u32_t *pairs = tile + step * svcntw();
+        svuint32_t const pairs_u32x = svld1_u32(columns_b32x, pairs);
+        svuint32_t const even_u32x = nk_maxsim_scale_bf16x_sme_(pairs_u32x, scale_f32x, tiny_b32x);
+        svuint32_t const odd_u32x = nk_maxsim_scale_bf16x_sme_(svlsr_n_u32_x(columns_b32x, pairs_u32x, 16), scale_f32x,
+                                                               tiny_b32x);
+        svuint32_t const scaled_u32x = svorr_u32_z(columns_b32x, even_u32x, svlsl_n_u32_x(columns_b32x, odd_u32x, 16));
+        svst1_u32(columns_b32x, pairs, scaled_u32x);
+        svbfloat16_t const scaled_bf16x = svreinterpret_bf16_u32(scaled_u32x);
+        sumsq_f32x = svbfdot_f32(sumsq_f32x, scaled_bf16x, scaled_bf16x);
+    }
+    return sumsq_f32x;
+}
+
+NUMKONG_OUTLINED void nk_maxsim_inverse_norms_f32_sme_streaming_(nk_f32_t *norms, nk_size_t count, nk_u32_t *bf16_tiles,
+                                                                 nk_size_t depth) NUMKONG_STREAMING_ {
+    nk_size_t const steps = nk_size_divide_round_up_(depth, 2);
+    nk_f32_t const padding = 1 + (4.0f * (nk_f32_t)depth + 256) * 0x1p-24f;
     for (nk_size_t index = 0; index < count; index += svcntw()) {
         svbool_t const predicate_b32x = svwhilelt_b32_u64(index, count);
-        svfloat32_t const sumsq_f32x = svld1_f32(predicate_b32x, norms + index);
+        svfloat32_t sumsq_f32x = svld1_f32(predicate_b32x, norms + index);
+        if (bf16_tiles) {
+            svbool_t const tiny_b32x = svcmplt_n_f32(predicate_b32x, sumsq_f32x, 0x1p-100f);
+            svbool_t const large_b32x = svcmpge_n_f32(predicate_b32x,
+                                                      svmul_n_f32_x(predicate_b32x, sumsq_f32x, padding), 0x1p126f);
+            svbool_t const outside_b32x = svorr_b_z(predicate_b32x, tiny_b32x, large_b32x);
+            if (svptest_any(predicate_b32x, outside_b32x))
+                sumsq_f32x = svsel_f32(
+                    outside_b32x,
+                    nk_maxsim_rebase_bf16_sme_streaming_(bf16_tiles + index * steps, steps, outside_b32x, tiny_b32x),
+                    sumsq_f32x);
+        }
         svfloat32_t const inverse_f32x = svsel_f32(
-            svcmpeq_n_f32(predicate_b32x, sumsq_f32x, 0), svdup_n_f32(0),
-            svdiv_f32_x(predicate_b32x, svdup_n_f32(1), svsqrt_f32_x(predicate_b32x, sumsq_f32x)));
+            svcmpeq_n_f32(predicate_b32x, sumsq_f32x, NUMKONG_F32_INF), svdup_f32(nk_f32_nan_()),
+            svdiv_f32_z(svcmpne_n_f32(predicate_b32x, sumsq_f32x, 0), svdup_n_f32(1),
+                        svsqrt_f32_x(predicate_b32x, sumsq_f32x)));
         svst1_f32(predicate_b32x, norms + index, inverse_f32x);
     }
 }
@@ -171,8 +224,9 @@ NUMKONG_OUTLINED void nk_maxsim_inverse_norms_f64_sme_streaming_(nk_f64_t *norms
         svbool_t const predicate_b64x = svwhilelt_b64_u64(index, count);
         svfloat64_t const sumsq_f64x = svld1_f64(predicate_b64x, norms + index);
         svfloat64_t const inverse_f64x = svsel_f64(
-            svcmpeq_n_f64(predicate_b64x, sumsq_f64x, 0), svdup_n_f64(0),
-            svdiv_f64_x(predicate_b64x, svdup_n_f64(1), svsqrt_f64_x(predicate_b64x, sumsq_f64x)));
+            svcmpeq_n_f64(predicate_b64x, sumsq_f64x, NUMKONG_F64_INF), svdup_f64(nk_f64_nan_()),
+            svdiv_f64_z(svcmpne_n_f64(predicate_b64x, sumsq_f64x, 0), svdup_n_f64(1),
+                        svsqrt_f64_x(predicate_b64x, sumsq_f64x)));
         svst1_f64(predicate_b64x, norms + index, inverse_f64x);
         // Weights load into the low halves of 64-bit lanes, where the f64 → f32 conversion lands
         svfloat32_t const weights_f32x = svreinterpret_f32_u64(
@@ -1084,20 +1138,17 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sme( //
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     //
     if (stream) return nk_device_memory_mismatch_k;
-    // Delegate tile interleaving and squared norms computation to dots pack.
-    // Both headers are 64 bytes with identical layout for the first 6 fields.
-    nk_dots_pack_bf16_tiles_sme_(vectors, vector_count, depth, stride, packed, 0, vector_count);
-
-    // Set maxsim-specific header fields (overlaps dots reserved area)
+    // Use the streaming packer directly: the dots wrapper rescans extreme columns in fixed point.
+    nk_size_t tile_begin, tile_end;
+    nk_dots_pack_window_sme_(packed, vector_count, depth, nk_size_divide_round_up_(depth, 2), nk_cntb_sme_(), 0,
+                             vector_count, &tile_begin, &tile_end);
     nk_maxsim_sme_packed_header_t *header = (nk_maxsim_sme_packed_header_t *)packed;
-    header->originals_offset = 0;      // not used for bf16
-    header->original_stride = 0;       // not used for bf16
-    header->screen_weights_offset = 0; // not used for bf16
-    header->capability = nk_cap_sme_k;
-    for (nk_size_t i = 0; i < 5; i++) header->reserved[i] = 0;
-
+    header->originals_offset = 0;
+    nk_u16_t *tiles = (nk_u16_t *)(header + 1);
+    nk_f32_t *norms = nk_maxsim_norms_b16_sme_(header);
     nk_start_sme_streaming_();
-    nk_maxsim_inverse_norms_f32_sme_streaming_((nk_f32_t *)((char *)packed + header->norms_offset), vector_count);
+    nk_dots_pack_bf16_sme_streaming_(vectors, stride, vector_count, depth, tiles, norms, tile_begin, tile_end);
+    nk_maxsim_inverse_norms_f32_sme_streaming_(norms, vector_count, (nk_u32_t *)tiles, depth);
     nk_stop_sme_streaming_();
     return nk_success_k;
 }
@@ -1108,20 +1159,12 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sme( //
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     //
     if (stream) return nk_device_memory_mismatch_k;
-    // Delegate tile interleaving and squared norms computation to dots pack.
-    // Both headers are 64 bytes with identical layout for the first 6 fields.
     nk_dots_pack_f16_tiles_sme_(vectors, vector_count, depth, stride, packed, 0, vector_count);
-
-    // Set maxsim-specific header fields (overlaps dots reserved area)
     nk_maxsim_sme_packed_header_t *header = (nk_maxsim_sme_packed_header_t *)packed;
-    header->originals_offset = 0;      // not used for f16
-    header->original_stride = 0;       // not used for f16
-    header->screen_weights_offset = 0; // not used for f16
-    header->capability = nk_cap_sme_k;
-    for (nk_size_t i = 0; i < 5; i++) header->reserved[i] = 0;
-
+    header->originals_offset = 0;
+    nk_f32_t *norms = nk_maxsim_norms_b16_sme_(header);
     nk_start_sme_streaming_();
-    nk_maxsim_inverse_norms_f32_sme_streaming_((nk_f32_t *)((char *)packed + header->norms_offset), vector_count);
+    nk_maxsim_inverse_norms_f32_sme_streaming_(norms, vector_count, NUMKONG_NULL, depth);
     nk_stop_sme_streaming_();
     return nk_success_k;
 }

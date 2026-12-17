@@ -317,6 +317,28 @@ NUMKONG_INLINE void nk_maxsim_measure_f32x16_icelake_(__m512 values_f32x16, __m5
     *sumsq_high_f64x8 = _mm512_fmadd_pd(high_f64x8, high_f64x8, *sumsq_high_f64x8);
 }
 
+/** BF16 subnormals are integer multiples of 2⁻¹³³, even when the FPU flushes them to zero. */
+NUMKONG_INLINE __m512 nk_maxsim_rebase_bf16x16_icelake_(__m256i raw_bf16x16, int tiny) {
+    __m512 const values_f32x16 = nk_bf16x16_to_f32x16_skylake_(raw_bf16x16);
+    if (!tiny) return _mm512_mul_ps(values_f32x16, _mm512_set1_ps(0x1p-96f));
+    __m512i const magnitude_i32x16 = _mm512_cvtepu16_epi32(_mm256_and_si256(raw_bf16x16, _mm256_set1_epi16(0x7FFF)));
+    __mmask16 const subnormal_m16 = _mm512_cmplt_epi32_mask(magnitude_i32x16, _mm512_set1_epi32(128));
+    __m512 const sign_f32x16 = _mm512_and_ps(values_f32x16, _mm512_set1_ps(-0.0f));
+    return _mm512_mask_mul_ps(_mm512_mul_ps(values_f32x16, _mm512_set1_ps(0x1p96f)), subnormal_m16,
+                              _mm512_cvtepi32_ps(magnitude_i32x16),
+                              _mm512_or_ps(sign_f32x16, _mm512_set1_ps(0x1p-37f)));
+}
+
+NUMKONG_INLINE __m512i nk_maxsim_rebase_bf16x32_icelake_(__m512i raw_bf16x32, int tiny, __m512 *absmax_f32x16,
+                                                         __m512 *sumsq_first_f32x16, __m512 *sumsq_second_f32x16) {
+    __m512 const first_f32x16 = nk_maxsim_rebase_bf16x16_icelake_(_mm512_castsi512_si256(raw_bf16x32), tiny);
+    __m512 const second_f32x16 = nk_maxsim_rebase_bf16x16_icelake_(_mm512_extracti64x4_epi64(raw_bf16x32, 1), tiny);
+    nk_maxsim_measure_f32x16x2_icelake_(first_f32x16, second_f32x16, absmax_f32x16, sumsq_first_f32x16,
+                                        sumsq_second_f32x16);
+    return _mm512_inserti64x4(_mm512_castsi256_si512(nk_f32x16_to_bf16x16_skylake_(first_f32x16)),
+                              nk_f32x16_to_bf16x16_skylake_(second_f32x16), 1);
+}
+
 /** Packs one BF16 vector into @p original and @p quantized, filling @p metadata. */
 NUMKONG_INLINE void nk_maxsim_pack_vector_bf16_icelake_(nk_bf16_t const *source, nk_size_t depth, nk_bf16_t *original,
                                                         nk_i8_t *quantized, nk_size_t quantized_block_stride,
@@ -332,8 +354,21 @@ NUMKONG_INLINE void nk_maxsim_pack_vector_bf16_icelake_(nk_bf16_t const *source,
                                             nk_bf16x16_to_f32x16_skylake_(raw_vec.ymms[1]), &absmax_f32x16,
                                             &sumsq_first_f32x16, &sumsq_second_f32x16);
     }
-    nk_f32_t const norm_squared = nk_reduce_add_f32x16_skylake_(_mm512_add_ps(sumsq_first_f32x16, sumsq_second_f32x16));
-    nk_f32_t const scale = nk_maxsim_scale_f32_serial_(nk_reduce_max_f32x16_skylake_(absmax_f32x16), 127.0f);
+    nk_f32_t norm_squared = nk_reduce_add_f32x16_skylake_(_mm512_add_ps(sumsq_first_f32x16, sumsq_second_f32x16));
+    nk_f32_t absmax = nk_reduce_max_f32x16_skylake_(absmax_f32x16);
+    if (!nk_reduce_moments_in_range_bf16_serial_(norm_squared, depth)) {
+        int const tiny = norm_squared < 0x1p-100f;
+        absmax_f32x16 = sumsq_first_f32x16 = sumsq_second_f32x16 = _mm512_setzero_ps();
+        for (nk_size_t index = 0; index < depth; index += 32) {
+            nk_bf16_t *row = original + index;
+            __m512i const rebased_bf16x32 = nk_maxsim_rebase_bf16x32_icelake_(
+                _mm512_loadu_si512(row), tiny, &absmax_f32x16, &sumsq_first_f32x16, &sumsq_second_f32x16);
+            _mm512_storeu_si512(row, rebased_bf16x32);
+        }
+        norm_squared = nk_reduce_add_f32x16_skylake_(_mm512_add_ps(sumsq_first_f32x16, sumsq_second_f32x16));
+        absmax = nk_reduce_max_f32x16_skylake_(absmax_f32x16);
+    }
+    nk_f32_t const scale = nk_maxsim_scale_f32_serial_(absmax, 127.0f);
 
     // Original rows span multiples of 32 values, zero past the depth, so whole loads stay inside
     __m512 const scale_f32x16 = _mm512_set1_ps(scale);

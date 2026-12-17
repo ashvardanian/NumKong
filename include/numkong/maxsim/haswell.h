@@ -339,6 +339,18 @@ NUMKONG_INLINE __m256i nk_maxsim_narrow_i32x8x4_haswell_(__m256i first_i32x8, __
     return _mm256_permutevar8x32_epi32(codes_i8x32, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
 }
 
+/** BF16 subnormals are integer multiples of 2⁻¹³³, even when the FPU flushes them to zero. */
+NUMKONG_INLINE __m256 nk_maxsim_rebase_bf16x8_haswell_(__m128i raw_bf16x8, int tiny) {
+    __m256 const values_f32x8 = nk_bf16x8_to_f32x8_haswell_(raw_bf16x8);
+    if (!tiny) return _mm256_mul_ps(values_f32x8, _mm256_set1_ps(0x1p-96f));
+    __m256i const magnitude_i32x8 = _mm256_cvtepu16_epi32(_mm_and_si128(raw_bf16x8, _mm_set1_epi16(0x7FFF)));
+    __m256 const sign_f32x8 = _mm256_and_ps(values_f32x8, _mm256_set1_ps(-0.0f));
+    __m256 const subnormal_f32x8 = _mm256_mul_ps(_mm256_cvtepi32_ps(magnitude_i32x8),
+                                                 _mm256_or_ps(sign_f32x8, _mm256_set1_ps(0x1p-37f)));
+    return _mm256_blendv_ps(_mm256_mul_ps(values_f32x8, _mm256_set1_ps(0x1p96f)), subnormal_f32x8,
+                            _mm256_castsi256_ps(_mm256_cmpgt_epi32(_mm256_set1_epi32(128), magnitude_i32x8)));
+}
+
 /** Packs one BF16 vector into @p original and @p quantized, filling @p metadata. */
 NUMKONG_INLINE void nk_maxsim_pack_vector_bf16_haswell_(nk_bf16_t const *source, nk_size_t depth, nk_f32_t scale_limit,
                                                         nk_bf16_t *original, nk_i8_t *quantized,
@@ -354,8 +366,24 @@ NUMKONG_INLINE void nk_maxsim_pack_vector_bf16_haswell_(nk_bf16_t const *source,
                                            nk_bf16x8_to_f32x8_haswell_(raw_vec.xmms[1]), &absmax_f32x8,
                                            &sumsq_first_f32x8, &sumsq_second_f32x8);
     }
-    nk_f32_t const norm_squared = nk_reduce_add_f32x8_haswell_(_mm256_add_ps(sumsq_first_f32x8, sumsq_second_f32x8));
-    nk_f32_t const scale = nk_maxsim_scale_f32_serial_(nk_reduce_max_f32x8_haswell_(absmax_f32x8), scale_limit);
+    nk_f32_t norm_squared = nk_reduce_add_f32x8_haswell_(_mm256_add_ps(sumsq_first_f32x8, sumsq_second_f32x8));
+    nk_f32_t absmax = nk_reduce_max_f32x8_haswell_(absmax_f32x8);
+    if (!nk_reduce_moments_in_range_bf16_serial_(norm_squared, depth)) {
+        int const tiny = norm_squared < 0x1p-100f;
+        absmax_f32x8 = sumsq_first_f32x8 = sumsq_second_f32x8 = _mm256_setzero_ps();
+        for (nk_size_t index = 0; index < depth; index += 16) {
+            __m128i *pair_bf16x8 = (__m128i *)(original + index);
+            __m256 const first_f32x8 = nk_maxsim_rebase_bf16x8_haswell_(_mm_loadu_si128(pair_bf16x8), tiny);
+            __m256 const second_f32x8 = nk_maxsim_rebase_bf16x8_haswell_(_mm_loadu_si128(pair_bf16x8 + 1), tiny);
+            _mm_storeu_si128(pair_bf16x8, nk_f32x8_to_bf16x8_haswell_(first_f32x8));
+            _mm_storeu_si128(pair_bf16x8 + 1, nk_f32x8_to_bf16x8_haswell_(second_f32x8));
+            nk_maxsim_measure_f32x8x2_haswell_(first_f32x8, second_f32x8, &absmax_f32x8, &sumsq_first_f32x8,
+                                               &sumsq_second_f32x8);
+        }
+        norm_squared = nk_reduce_add_f32x8_haswell_(_mm256_add_ps(sumsq_first_f32x8, sumsq_second_f32x8));
+        absmax = nk_reduce_max_f32x8_haswell_(absmax_f32x8);
+    }
+    nk_f32_t const scale = nk_maxsim_scale_f32_serial_(absmax, scale_limit);
 
     // Original rows span multiples of 32 values, zero past the depth, so whole loads stay inside
     __m256 const scale_f32x8 = _mm256_set1_ps(scale);
