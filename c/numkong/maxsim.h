@@ -4,6 +4,9 @@
  *  @date February 17, 2026
  *  @brief SIMD-accelerated MaxSim, ColBERT late interaction.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Computes angular distance late-interaction: result = Σᵢ minⱼ angular(qᵢ, dⱼ).
  *  Angular distance = 1 - dot(q, d) / sqrt(||q||² × ||d||²), clamped >= 0.
  *
@@ -92,7 +95,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_best(nk_size_t vector_count, nk_
                                                      nk_capability_t capabilities, nk_size_t *bytes);
 
 /**
- *  @brief Reads a packed MaxSim buffer's shape from its header.
+ *  @brief Reads a packed MaxSim buffer's shape from its header, whichever CPU capability packed it.
  *  @param[in] packed A buffer produced by the matching nk_maxsim_pack_bf16_best.
  *  @param[out] vectors Receives the vector count.
  *  @param[out] depth Receives the inner dimension.
@@ -100,7 +103,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_best(nk_size_t vector_count, nk_
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
- *  - @c nk_pack_mismatch_k A pack from another capability.
+ *  - @c nk_pack_mismatch_k An invalid CPU stamp.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_best(void const *packed, nk_size_t *vectors, nk_size_t *depth,
@@ -153,6 +156,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_best(nk_f16_t const *vectors, nk_size
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_unexpected_dimensions_k A vector count or depth differs from its pack on the CPU.
  *  - @c nk_pack_mismatch_k Either pack from another capability.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */

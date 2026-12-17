@@ -4,6 +4,9 @@
  *  @date January 11, 2026
  *  @brief SIMD-accelerated ragged Transformer attention.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains the following dispatch points:
  *
  *  - <tt>nk_attention_pack_size_\<dtype\>_best</tt> - bytes of a pack whose segments hold slots of key rows
@@ -227,8 +230,8 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e5m2_best(nk_size_t key_valu
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
- *  The locators point into the pack, in host or device memory, whichever holds it. A GPU pack's
- *  header is read back on the host after waiting on @p stream.
+ *  Any CPU capability can read a CPU pack's directory. The locators point into the pack, in host or
+ *  device memory, whichever holds it. Reading a GPU header waits on @p stream.
  *
  *  Both flags stay set from the append that raised them until the next pack, so a check after many
  *  appends sees every one of them.
@@ -236,8 +239,8 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e5m2_best(nk_size_t key_valu
  *  @par Statuses:
  *  - @c nk_unexpected_dimensions_k Once any append since the pack clipped rows at a full slot;
  *    every output is written.
- *  - @c nk_pack_mismatch_k A pack from another capability, or once any append since the pack left
- *    out NVFP4 rows under other tensor scales; the latter writes every output.
+ *  - @c nk_pack_mismatch_k An invalid CPU stamp, a GPU pack from another capability, or an append
+ *    that omitted NVFP4 rows under other tensor scales. The last case writes every output.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  *  - @c nk_device_code_mismatch_k A GPU stream capturing a graph, which reading the header
  *    back would void.
@@ -579,8 +582,8 @@ NUMKONG_API nk_status_t nk_attention_append_mxfp8e5m2_best(nk_size_t key_value_h
  *
  *  @par Statuses:
  *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
- *  - @c nk_unexpected_dimensions_k A @p workspace_bytes the record does not accept, or on a GPU,
- *    heads @p key_value_head_count does not divide.
+ *  - @c nk_unexpected_dimensions_k Invalid workspace size or head grouping, or on a CPU,
+ *    pack dimensions or query offsets inconsistent with the supplied counts.
  *  - @c nk_pack_mismatch_k A pack from another capability, where the host can read its header.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */

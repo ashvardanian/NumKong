@@ -4,6 +4,9 @@
  *  @date October 16, 2024
  *  @brief SIMD-accelerated elementwise arithmetic.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains following element-wise operations:
  *
  *  - Scale (Multiply) with shift: result[i] = α · a[i] + β

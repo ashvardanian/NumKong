@@ -77,17 +77,17 @@ extern "C" {
  */
 typedef struct {
 
+    /** Vectors, not padded, at offset 0, where every packed shape reader finds them. */
+    nk_u32_t columns;
+
+    /** Depth, not padded, at offset 4. */
+    nk_u32_t depth;
+
     /** Column tiles, ⌈vectors / tile dimension⌉. */
     nk_u32_t column_tile_count;
 
     /** Depth tiles, ⌈depth / expansion⌉. */
     nk_u32_t depth_tile_count;
-
-    /** Vectors, not padded, for the predicates. */
-    nk_u32_t columns;
-
-    /** Depth, not padded. */
-    nk_u32_t depth;
 
     /** Streaming vector length in bytes at pack time, which every consumer validates. */
     nk_u32_t svl_bytes;
@@ -1107,11 +1107,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_sme(void const *packed, nk_s
                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_maxsim_sme_packed_header_t const *header = (nk_maxsim_sme_packed_header_t const *)packed;
-    if (header->capability != nk_cap_sme_k) return nk_pack_mismatch_k;
-    *vectors = header->columns;
-    *depth = header->depth;
-    return nk_success_k;
+    return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_sme(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
@@ -1125,11 +1121,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_sme(void const *packed, nk_si
                                                        nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_maxsim_sme_packed_header_t const *header = (nk_maxsim_sme_packed_header_t const *)packed;
-    if (header->capability != nk_cap_sme_k) return nk_pack_mismatch_k;
-    *vectors = header->columns;
-    *depth = header->depth;
-    return nk_success_k;
+    return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sme( //
@@ -1180,11 +1172,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_sme(void const *packed, nk_si
                                                        nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_maxsim_sme_packed_header_t const *header = (nk_maxsim_sme_packed_header_t const *)packed;
-    if (header->capability != nk_cap_sme_k) return nk_pack_mismatch_k;
-    *vectors = header->columns;
-    *depth = header->depth;
-    return nk_success_k;
+    return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_f32_sme( //

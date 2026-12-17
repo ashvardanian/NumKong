@@ -4,6 +4,9 @@
  *  @date December 27, 2024
  *  @brief SIMD-accelerated vector reductions.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Provides horizontal reduction operations over vectors with:
  *  - @c nk_reduce_moments_* —sum + sum-of-squares in one pass
  *  - @c nk_reduce_minmax_* —min + max with argmin/argmax in one pass

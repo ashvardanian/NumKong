@@ -76,17 +76,17 @@ extern "C" {
  *  refinement, and per-vector inverse norms and screening weights. */
 typedef struct {
 
+    /** Actual vector count, at offset 0, where every packed shape reader finds it. */
+    nk_u32_t columns;
+
+    /** Actual depth (dimensions per vector), at offset 4. */
+    nk_u32_t depth;
+
     /** Number of vector-tile groups, ⌈n / 16⌉. */
     nk_u32_t column_tile_count;
 
     /** Number of depth tiles, ⌈depth / 64⌉, as TDPBSSD processes 64 i8 per tile. */
     nk_u32_t depth_tile_count;
-
-    /** Actual vector count. */
-    nk_u32_t columns;
-
-    /** Actual depth (dimensions per vector). */
-    nk_u32_t depth;
 
     /** Byte offset from buffer start to 64B-aligned A-side tiles. */
     nk_u32_t a_side_offset;
@@ -158,17 +158,17 @@ NUMKONG_INLINE nk_size_t nk_maxsim_packed_bytes_f16_sapphireamx_(nk_size_t vecto
  *  distance of every query-document pair. */
 typedef struct {
 
+    /** Actual vector count, at offset 0, where every packed shape reader finds it. */
+    nk_u32_t columns;
+
+    /** Actual depth (dimensions per vector), at offset 4. */
+    nk_u32_t depth;
+
     /** Number of row-tile groups, ⌈n / 16⌉. */
     nk_u32_t column_tile_count;
 
     /** Number of depth tiles, ⌈depth / 32⌉, the depth granularity of BF16 TDPBF16PS. */
     nk_u32_t depth_tile_count;
-
-    /** Actual vector count. */
-    nk_u32_t columns;
-
-    /** Actual depth (dimensions per vector). */
-    nk_u32_t depth;
 
     /** Byte offset from buffer start to 64B-aligned A-side tiles. */
     nk_u32_t a_side_offset;
@@ -247,11 +247,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_sapphireamx(void const *packe
                                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_maxsim_sapphireamx_i8_header_t const *header = (nk_maxsim_sapphireamx_i8_header_t const *)packed;
-    if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
-    *vectors = header->columns;
-    *depth = header->depth;
-    return nk_success_k;
+    return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_f32_sapphireamx( //
@@ -615,11 +611,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_sapphireamx(void const *packe
                                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_maxsim_sapphireamx_i8_header_t const *header = (nk_maxsim_sapphireamx_i8_header_t const *)packed;
-    if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
-    *vectors = header->columns;
-    *depth = header->depth;
-    return nk_success_k;
+    return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_f16_sapphireamx( //
@@ -711,11 +703,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_sapphireamx(void const *pack
                                                                 nk_size_t *depth, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_maxsim_sapphireamx_bf16_header_t const *header = (nk_maxsim_sapphireamx_bf16_header_t const *)packed;
-    if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
-    *vectors = header->columns;
-    *depth = header->depth;
-    return nk_success_k;
+    return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sapphireamx( //

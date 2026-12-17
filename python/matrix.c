@@ -63,7 +63,6 @@ static PyObject *PackedMatrix_get_nbytes(PyObject *self, void *closure) {
 static PyObject *PackedMatrix_get_shape(PyObject *self, void *closure) {
     nk_unused_(closure);
     PackedMatrix *mm = (PackedMatrix *)self;
-    // The verbs' default mask reads the header, which refuses a pack of another
     nk_capability_t capabilities = nk_cap_cpus_k;
     if (mm->device.device_type != kDLCPU && !device_capabilities(mm->device, &capabilities)) return NULL;
     nk_dots_packed_shape_punned_t shape_fn = NULL;

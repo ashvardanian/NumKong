@@ -5311,7 +5311,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_bf16_sme(void const *key_value
                                                            nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
+    if (!nk_attention_packed_by_(key_value_packed, nk_cap_cpus_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                       key_offsets, key_lengths);
 }
@@ -5387,8 +5387,9 @@ NUMKONG_API nk_status_t nk_attention_packed_bf16_sme(nk_size_t head_count, nk_si
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
+    nk_status_t const checked = nk_attention_packed_validate_(
+        key_value_packed, nk_cap_sme_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     if (depth > nk_attention_max_depth_sme_k || nk_cntw_sme_() > nk_attention_max_tile_sme_k) {
         nk_attention_packed_bf16_serial_(queries, key_value_packed, output, log_sum_exp, head_count,
@@ -5421,7 +5422,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_f16_sme(void const *key_value_
                                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
+    if (!nk_attention_packed_by_(key_value_packed, nk_cap_cpus_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                       key_offsets, key_lengths);
 }
@@ -5496,8 +5497,9 @@ NUMKONG_API nk_status_t nk_attention_packed_f16_sme(nk_size_t head_count, nk_siz
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
+    nk_status_t const checked = nk_attention_packed_validate_(
+        key_value_packed, nk_cap_sme_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     if (depth > nk_attention_max_depth_sme_k || nk_cntw_sme_() > nk_attention_max_tile_sme_k) {
         nk_attention_packed_f16_serial_(queries, key_value_packed, output, log_sum_exp, head_count,
@@ -5530,7 +5532,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_sme(void const *key_value
                                                            nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
+    if (!nk_attention_packed_by_(key_value_packed, nk_cap_cpus_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                       key_offsets, key_lengths);
 }
@@ -5606,8 +5608,9 @@ NUMKONG_API nk_status_t nk_attention_packed_e4m3_sme(nk_size_t head_count, nk_si
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
+    nk_status_t const checked = nk_attention_packed_validate_(
+        key_value_packed, nk_cap_sme_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     if (depth > nk_attention_max_depth_sme_k || nk_cntw_sme_() > nk_attention_max_tile_sme_k) {
         nk_attention_packed_e4m3_serial_(queries, key_value_packed, output, log_sum_exp, head_count,
@@ -5639,7 +5642,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_i8_sme(void const *key_value_p
                                                          nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
+    if (!nk_attention_packed_by_(key_value_packed, nk_cap_cpus_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                       key_offsets, key_lengths);
 }
@@ -5712,8 +5715,9 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_sme(nk_size_t head_count, nk_size
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
+    nk_status_t const checked = nk_attention_packed_validate_(
+        key_value_packed, nk_cap_sme_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     if (depth > nk_attention_max_depth_sme_k || nk_cntw_sme_() > nk_attention_max_tile_sme_k) {
         nk_attention_packed_i8_serial_(queries, key_value_packed, output, log_sum_exp, head_count, key_value_head_count,
@@ -5746,7 +5750,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_nvfp4_sme(void const *key_valu
                                                             nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
+    if (!nk_attention_packed_by_(key_value_packed, nk_cap_cpus_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                       key_offsets, key_lengths);
 }
@@ -5828,8 +5832,9 @@ NUMKONG_API nk_status_t nk_attention_packed_nvfp4_sme(
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
+    nk_status_t const checked = nk_attention_packed_validate_(
+        key_value_packed, nk_cap_sme_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     if (depth > nk_attention_max_depth_sme_k || nk_cntw_sme_() > nk_attention_max_tile_sme_k) {
         nk_attention_packed_nvfp4_serial_(queries, key_value_packed, output, log_sum_exp, head_count,
@@ -5870,7 +5875,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp4_sme(void const *key_valu
                                                             nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
+    if (!nk_attention_packed_by_(key_value_packed, nk_cap_cpus_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                       key_offsets, key_lengths);
 }
@@ -5946,8 +5951,9 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp4_sme(
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
+    nk_status_t const checked = nk_attention_packed_validate_(
+        key_value_packed, nk_cap_sme_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     nk_size_t const tile_dimension = nk_cntw_sme_();
     if (depth > nk_attention_max_depth_sme_k || tile_dimension > nk_attention_max_tile_sme_k) {
@@ -5988,7 +5994,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp6e2m3_sme(void const *key_
                                                                 nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
+    if (!nk_attention_packed_by_(key_value_packed, nk_cap_cpus_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                       key_offsets, key_lengths);
 }
@@ -6092,8 +6098,9 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e2m3_sme(
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
+    nk_status_t const checked = nk_attention_packed_validate_(
+        key_value_packed, nk_cap_sme_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     nk_size_t const tile_dimension = nk_cntw_sme_();
     if (depth > nk_attention_max_depth_sme_k || tile_dimension > nk_attention_max_tile_sme_k) {
@@ -6134,7 +6141,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp6e3m2_sme(void const *key_
                                                                 nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
+    if (!nk_attention_packed_by_(key_value_packed, nk_cap_cpus_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                       key_offsets, key_lengths);
 }
@@ -6238,8 +6245,9 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e3m2_sme(
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
+    nk_status_t const checked = nk_attention_packed_validate_(
+        key_value_packed, nk_cap_sme_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     nk_size_t const tile_dimension = nk_cntw_sme_();
     if (depth > nk_attention_max_depth_sme_k || tile_dimension > nk_attention_max_tile_sme_k) {
@@ -6280,7 +6288,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e4m3_sme(void const *key_
                                                                 nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
+    if (!nk_attention_packed_by_(key_value_packed, nk_cap_cpus_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                       key_offsets, key_lengths);
 }
@@ -6384,8 +6392,9 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e4m3_sme(
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
+    nk_status_t const checked = nk_attention_packed_validate_(
+        key_value_packed, nk_cap_sme_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     nk_size_t const tile_dimension = nk_cntw_sme_();
     if (depth > nk_attention_max_depth_sme_k || tile_dimension > nk_attention_max_tile_sme_k) {
@@ -6426,7 +6435,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e5m2_sme(void const *key_
                                                                 nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
+    if (!nk_attention_packed_by_(key_value_packed, nk_cap_cpus_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                       key_offsets, key_lengths);
 }
@@ -6530,8 +6539,9 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e5m2_sme(
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
+    nk_status_t const checked = nk_attention_packed_validate_(
+        key_value_packed, nk_cap_sme_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     nk_size_t const tile_dimension = nk_cntw_sme_();
     if (depth > nk_attention_max_depth_sme_k || tile_dimension > nk_attention_max_tile_sme_k) {

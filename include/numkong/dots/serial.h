@@ -133,6 +133,17 @@ typedef struct {
     nk_capability_t capability;
 } nk_cross_packed_buffer_header_t;
 
+/** Every CPU dots pack opens with its columns and depth, whichever capability packed it. */
+NUMKONG_INLINE nk_status_t nk_cross_packed_shape_(void const *packed, nk_size_t *columns, nk_size_t *depth) {
+    nk_cross_packed_buffer_header_t header;
+    nk_copy_bytes_(&header, packed, sizeof(header));
+    nk_capability_t const producer = header.capability;
+    if (!(producer & nk_cap_cpus_k) || (producer & (producer - 1))) return nk_pack_mismatch_k;
+    *columns = header.column_count;
+    *depth = header.depth_dimensions;
+    return nk_success_k;
+}
+
 NUMKONG_INLINE nk_status_t nk_cross_packed_validate_(void const *packed, nk_size_t columns, nk_size_t depth,
                                                      nk_capability_t capability) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)packed;
@@ -923,15 +934,11 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
  *  @param[in] input_type_name Data type suffix (bf16, f16, i8, u1, etc.)
  *  @param[in] isa_suffix Backend suffix (serial, haswell, neon, etc.)
  */
-#define nk_define_cross_packed_shape_(api_name, input_type_name, isa_suffix)                               \
-    NUMKONG_API nk_status_t nk_##api_name##_packed_shape_##input_type_name##_##isa_suffix(                 \
-        void const *b_packed, nk_size_t *columns, nk_size_t *depth, nk_stream_t stream) {                  \
-        if (stream) return nk_device_memory_mismatch_k;                                                    \
-        nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed; \
-        if (header->capability != nk_cap_##isa_suffix##_k) return nk_pack_mismatch_k;                      \
-        *columns = header->column_count;                                                                   \
-        *depth = header->depth_dimensions;                                                                 \
-        return nk_success_k;                                                                               \
+#define nk_define_cross_packed_shape_(api_name, input_type_name, isa_suffix)               \
+    NUMKONG_API nk_status_t nk_##api_name##_packed_shape_##input_type_name##_##isa_suffix( \
+        void const *b_packed, nk_size_t *columns, nk_size_t *depth, nk_stream_t stream) {  \
+        if (stream) return nk_device_memory_mismatch_k;                                    \
+        return nk_cross_packed_shape_(b_packed, columns, depth);                           \
     }
 
 /** Stores in @p norm the squared norm of row @p row_index of @p operand: through @p compute_norm_fn

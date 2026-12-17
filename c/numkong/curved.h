@@ -4,6 +4,9 @@
  *  @date August 27, 2024
  *  @brief SIMD-accelerated similarity measures for curved spaces.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains following similarity measures:
  *
  *  - Mahalanobis distance: √((a-b)ᵀ × C × (a-b))

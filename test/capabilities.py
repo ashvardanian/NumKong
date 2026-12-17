@@ -16,9 +16,9 @@ Author: Ash Vardanian
 Date: July 16, 2026
 """
 
-import array
 import platform
 import sys
+from array import array
 
 import pytest
 from base import SETTINGS
@@ -72,7 +72,7 @@ def test_masks_past_this_cpu_are_clamped():
     would point dispatch at instructions the hardware refuses to execute.
     """
     detected, compiled = nk.capabilities_detected_cpu(), nk.capabilities_compiled_cpu()
-    a, b = array.array("f", [0.25] * 64), array.array("f", [0.5] * 64)
+    a, b = array("f", [0.25] * 64), array("f", [0.5] * 64)
     assert nk.dot(a, b, capabilities=detected | compiled) == pytest.approx(8.0)
     assert nk.capabilities_enabled_cpu() == detected & compiled
     assert nk.Capability.SERIAL in detected & compiled, "the serial fallback is always both detected and compiled in"
@@ -137,7 +137,7 @@ def test_capabilities_keyword_narrows_one_call():
 
     The keyword keeps no serial fallback, so a mask of no capability finds no kernel.
     """
-    a, b = array.array("f", [0.25] * 64), array.array("f", [0.5] * 64)
+    a, b = array("f", [0.25] * 64), array("f", [0.5] * 64)
     enabled = nk.capabilities_enabled_cpu()
     assert nk.dot(a, b, capabilities=nk.Capability.SERIAL) == pytest.approx(8.0)
     assert nk.dot(a, b) == pytest.approx(8.0)
@@ -148,23 +148,26 @@ def test_capabilities_keyword_narrows_one_call():
         nk.dot(a, b, stream="not a pointer")
 
 
-def test_packed_matrix_is_read_with_the_mask_it_was_packed_with():
-    """A packed matrix keeps no mask, so each call passes the one that packed it, the CPUs by default.
-
-    Pack layouts differ per capability, so another capability's kernel refuses the buffer rather than misreading it.
-    """
-    vectors = memoryview(array.array("f", [float(i % 7) for i in range(8 * 64)])).cast("B").cast("f", [8, 64])
+def test_cpu_shape_reads_across_capabilities_but_scoring_requires_the_packing_capability():
+    """Read serial packs through the default CPU capabilities, then reject incompatible layouts at compute time."""
+    vectors = memoryview(array("f", [float(i % 7) for i in range(8 * 64)])).cast("B").cast("f", [8, 64])
     packed = nk.dots_pack(vectors)
     expected = nk.dots_packed(vectors, packed)
     serial_packed = nk.dots_pack(vectors, capabilities=nk.Capability.SERIAL)
+    assert serial_packed.shape == vectors.shape
     assert nk.dots_packed(vectors, serial_packed, capabilities=nk.Capability.SERIAL) == expected
     if serial_packed.nbytes != packed.nbytes:
         with pytest.raises(ValueError, match="packed by another capability"):
             nk.dots_packed(vectors, serial_packed)
     serial_maxsim = nk.maxsim_pack(vectors, capabilities=nk.Capability.SERIAL)
+    assert serial_maxsim.shape == vectors.shape
     if serial_maxsim.nbytes != nk.maxsim_pack(vectors).nbytes:
         with pytest.raises(ValueError, match="packed by another capability"):
             nk.maxsim_packed(serial_maxsim, serial_maxsim)
+
+    keys = nk.Tensor(vectors).astype("bfloat16")
+    kv = nk.attention_pack(keys, keys, key_offsets=array("I", [0, 3, 8]), depth=32, capabilities=nk.Capability.SERIAL)
+    assert kv.shape == (2, 32, 2)
 
 
 def test_gpu_bits_of_the_mask_pick_the_device():

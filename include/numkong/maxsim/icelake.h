@@ -475,9 +475,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_icelake(void const *packed, n
                                                            nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_maxsim_packed_by_(packed, nk_cap_icelake_k)) return nk_pack_mismatch_k;
-    nk_maxsim_packed_shape_(packed, vectors, depth);
-    return nk_success_k;
+    return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_f32_icelake( //
@@ -520,9 +518,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_icelake(void const *packed, n
                                                            nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_maxsim_packed_by_(packed, nk_cap_icelake_k)) return nk_pack_mismatch_k;
-    nk_maxsim_packed_shape_(packed, vectors, depth);
-    return nk_success_k;
+    return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_f16_icelake( //

@@ -4,6 +4,9 @@
  *  @date January 22, 2026
  *  @brief SIMD-accelerated batched set distances.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  This module provides efficient batched computation of Hamming and Jaccard distances between
  *  large collections of sets. Unlike the single-vector <tt>set.h</tt> module, this module is optimized for
  *  matrix-style operations where you compute distances between:
@@ -78,6 +81,7 @@ extern "C" {
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_unexpected_dimensions_k The column count or depth differs from the pack on the CPU.
  *  - @c nk_pack_mismatch_k A pack from another capability.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
@@ -128,6 +132,7 @@ NUMKONG_API nk_status_t nk_hammings_symmetric_u1_best(nk_u1x8_t const *vectors, 
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_unexpected_dimensions_k The column count or depth differs from the pack on the CPU.
  *  - @c nk_pack_mismatch_k A pack from another capability.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */

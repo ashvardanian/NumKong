@@ -71,7 +71,7 @@ typedef struct nk_geodesics_arguments_simt_t {
     void const *a_packed;
     void const *b_packed;
     nk_f64_t *results;
-    nk_size_t results_stride;
+    nk_size_t rows, columns, results_stride;
 } nk_geodesics_arguments_simt_t;
 
 #pragma endregion Geodesics

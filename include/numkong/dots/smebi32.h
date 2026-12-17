@@ -46,17 +46,17 @@ NUMKONG_INLINE nk_size_t nk_tile_dim_smebi32_(void) { return nk_svl_bytes_smebi3
 
 typedef struct {
 
+    /** Rows, not padded, at offset 0, where every packed shape reader finds them. */
+    nk_u32_t rows;
+
+    /** Depth in bits, not padded, at offset 4. */
+    nk_u32_t depth_bits;
+
     /** Row tiles, ⌈rows / tile dimension⌉. */
     nk_u32_t row_tile_count;
 
     /** Depth tiles, ⌈depth bits / depth tile bits⌉. */
     nk_u32_t depth_tile_count;
-
-    /** Rows, not padded. */
-    nk_u32_t rows;
-
-    /** Depth in bits, not padded. */
-    nk_u32_t depth_bits;
 
     /** Streaming vector length in bytes at pack time, which every consumer validates. */
     nk_u32_t svl_bytes;
@@ -146,11 +146,7 @@ NUMKONG_API nk_status_t nk_dots_packed_shape_u1_smebi32(void const *b_packed, nk
                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_dots_smebi32_packed_header_t const *header = (nk_dots_smebi32_packed_header_t const *)b_packed;
-    if (header->capability != nk_cap_smebi32_k) return nk_pack_mismatch_k;
-    *columns = header->rows;
-    *depth = header->depth_bits;
-    return nk_success_k;
+    return nk_cross_packed_shape_(b_packed, columns, depth);
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_u1_smebi32(nk_u1x8_t const *b, nk_size_t columns, nk_size_t depth_bits,

@@ -55,9 +55,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_genoa(void const *packed, nk
                                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_maxsim_packed_by_(packed, nk_cap_genoa_k)) return nk_pack_mismatch_k;
-    nk_maxsim_packed_shape_(packed, vectors, depth);
-    return nk_success_k;
+    return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_bf16_genoa( //

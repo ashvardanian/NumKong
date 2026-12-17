@@ -4,6 +4,9 @@
  *  @date July 1, 2023
  *  @brief SIMD-accelerated trigonometric functions.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains:
  *
  *  - Sine and Cosine approximations: fast for @c f16 and @c f32 vs accurate for @c f64

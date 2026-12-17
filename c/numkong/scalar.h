@@ -4,6 +4,9 @@
  *  @date November 20, 2024
  *  @brief SIMD-accelerated scalar math helpers.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Provides dispatchable scalar helpers: sqrt, rsqrt, fma, saturating arithmetic, and ordering,
  *  each behind a dispatch point like @c nk_f32_sqrt_best, which runs the best CPU capability of its
  *  capability mask and falls back to serial. Trigonometry of one value, like

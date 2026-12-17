@@ -345,13 +345,15 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_haswell(nk_f64_t const *a, nk_size
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_haversines_packed_f64_haswell(void const *a_packed, void const *b_packed, nk_f64_t *results,
-                                                         nk_size_t results_stride, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_haversines_packed_f64_haswell(void const *a_packed, nk_size_t rows, void const *b_packed,
+                                                         nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
+                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t rows, columns, a_stride, b_stride;
-    nk_f64_t const *a_packed_x = nk_geospatial_packed_axes_f64_serial_(a_packed, &rows, &a_stride);
-    nk_f64_t const *b_packed_x = nk_geospatial_packed_axes_f64_serial_(b_packed, &columns, &b_stride);
+    nk_size_t a_points, b_points, a_stride, b_stride;
+    nk_f64_t const *a_packed_x = nk_geospatial_packed_axes_f64_serial_(a_packed, &a_points, &a_stride);
+    nk_f64_t const *b_packed_x = nk_geospatial_packed_axes_f64_serial_(b_packed, &b_points, &b_stride);
+    if (rows != a_points || columns != b_points) return nk_unexpected_dimensions_k;
     nk_f64_t const *a_packed_y = a_packed_x + a_stride, *a_packed_z = a_packed_y + a_stride;
     nk_f64_t const *b_packed_y = b_packed_x + b_stride, *b_packed_z = b_packed_y + b_stride;
     for (nk_size_t row = 0; row != rows; ++row) {
@@ -378,13 +380,15 @@ NUMKONG_API nk_status_t nk_haversines_packed_f64_haswell(void const *a_packed, v
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_vincentys_packed_f64_haswell(void const *a_packed, void const *b_packed, nk_f64_t *results,
-                                                        nk_size_t results_stride, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_vincentys_packed_f64_haswell(void const *a_packed, nk_size_t rows, void const *b_packed,
+                                                        nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
+                                                        nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t rows, columns, a_stride, b_stride;
-    nk_f64_t const *a_packed_longitudes = nk_geospatial_packed_axes_f64_serial_(a_packed, &rows, &a_stride);
-    nk_f64_t const *b_packed_longitudes = nk_geospatial_packed_axes_f64_serial_(b_packed, &columns, &b_stride);
+    nk_size_t a_points, b_points, a_stride, b_stride;
+    nk_f64_t const *a_packed_longitudes = nk_geospatial_packed_axes_f64_serial_(a_packed, &a_points, &a_stride);
+    nk_f64_t const *b_packed_longitudes = nk_geospatial_packed_axes_f64_serial_(b_packed, &b_points, &b_stride);
+    if (rows != a_points || columns != b_points) return nk_unexpected_dimensions_k;
     nk_f64_t const *a_packed_sines = a_packed_longitudes + a_stride, *a_packed_cosines = a_packed_sines + a_stride;
     nk_f64_t const *b_packed_sines = b_packed_longitudes + b_stride, *b_packed_cosines = b_packed_sines + b_stride;
     for (nk_size_t row = 0; row != rows; ++row) {

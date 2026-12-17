@@ -283,8 +283,8 @@ NUMKONG_DEVICE void nk_vincentys_pack_f64_rocm_(nk_geodesics_pack_arguments_simt
 NUMKONG_DEVICE void nk_haversines_packed_f64_rocm_(nk_geodesics_arguments_simt_t arguments) {
     nk_geospatial_packed_header_t const *a_header = (nk_geospatial_packed_header_t const *)arguments.a_packed;
     nk_geospatial_packed_header_t const *b_header = (nk_geospatial_packed_header_t const *)arguments.b_packed;
-    nk_size_t const rows = (nk_size_t)a_header->points, a_stride = (nk_size_t)a_header->axis_stride;
-    nk_size_t const columns = (nk_size_t)b_header->points, b_stride = (nk_size_t)b_header->axis_stride;
+    nk_size_t const rows = arguments.rows, a_stride = (nk_size_t)a_header->axis_stride;
+    nk_size_t const columns = arguments.columns, b_stride = (nk_size_t)b_header->axis_stride;
     nk_f64_t const *a_x = (nk_f64_t const *)((nk_byte_t const *)arguments.a_packed + nk_default_alignment_k);
     nk_f64_t const *b_x = (nk_f64_t const *)((nk_byte_t const *)arguments.b_packed + nk_default_alignment_k);
     nk_f64_t const *a_y = a_x + a_stride, *a_z = a_y + a_stride;
@@ -309,8 +309,8 @@ NUMKONG_DEVICE void nk_haversines_packed_f64_rocm_(nk_geodesics_arguments_simt_t
 NUMKONG_DEVICE void nk_vincentys_packed_f64_rocm_(nk_geodesics_arguments_simt_t arguments) {
     nk_geospatial_packed_header_t const *a_header = (nk_geospatial_packed_header_t const *)arguments.a_packed;
     nk_geospatial_packed_header_t const *b_header = (nk_geospatial_packed_header_t const *)arguments.b_packed;
-    nk_size_t const rows = (nk_size_t)a_header->points, a_stride = (nk_size_t)a_header->axis_stride;
-    nk_size_t const columns = (nk_size_t)b_header->points, b_stride = (nk_size_t)b_header->axis_stride;
+    nk_size_t const rows = arguments.rows, a_stride = (nk_size_t)a_header->axis_stride;
+    nk_size_t const columns = arguments.columns, b_stride = (nk_size_t)b_header->axis_stride;
     nk_f64_t const *a_longitudes = (nk_f64_t const *)((nk_byte_t const *)arguments.a_packed + nk_default_alignment_k);
     nk_f64_t const *b_longitudes = (nk_f64_t const *)((nk_byte_t const *)arguments.b_packed + nk_default_alignment_k);
     nk_f64_t const *a_sines = a_longitudes + a_stride, *a_cosines = a_sines + a_stride;
@@ -343,6 +343,12 @@ enum {
 
 #pragma region Geodesics
 
+/** Copies the point count of a device-resident geodesic pack back. */
+NUMKONG_INLINE nk_status_t nk_geodesics_packed_shape_rocm_(void const *packed, nk_size_t *points, nk_stream_t stream) {
+    if ((nk_size_t)packed & 7) return nk_misaligned_k;
+    return nk_read_rocm_(points, &((nk_geospatial_packed_header_t const *)packed)->points, sizeof(*points), stream);
+}
+
 /** Validates a geodesic pack and launches @p kernel with a thread per point, at least one block
  *  wide, so the header lands even for no points. */
 NUMKONG_INLINE nk_status_t nk_geodesics_pack_launch_rocm_(void const *kernel, nk_f64_t const *latitudes,
@@ -357,14 +363,15 @@ NUMKONG_INLINE nk_status_t nk_geodesics_pack_launch_rocm_(void const *kernel, nk
                                     stream);
 }
 
-/** Validates a geodesic matrix and launches the resident grid of @p kernel, which reads both shapes
- *  from the packs. */
-NUMKONG_INLINE nk_status_t nk_geodesics_launch_rocm_(void const *kernel, void const *a_packed, void const *b_packed,
-                                                     nk_f64_t *results, nk_size_t results_stride, nk_stream_t stream) {
+/** Launches the resident grid over the requested rectangle. */
+NUMKONG_INLINE nk_status_t nk_geodesics_launch_rocm_(void const *kernel, void const *a_packed, nk_size_t rows,
+                                                     void const *b_packed, nk_size_t columns, nk_f64_t *results,
+                                                     nk_size_t results_stride, nk_stream_t stream) {
     if ((((nk_size_t)a_packed) | ((nk_size_t)b_packed) | ((nk_size_t)results) | results_stride) & 7)
         return nk_misaligned_k;
     nk_geodesics_arguments_simt_t arguments;
     arguments.a_packed = a_packed, arguments.b_packed = b_packed;
+    arguments.rows = rows, arguments.columns = columns;
     arguments.results = results, arguments.results_stride = results_stride;
     return nk_launch_resident_rocm_(kernel, nk_geospatial_threads_simt_k, 0, 0, NUMKONG_SIZE_MAX, &arguments, stream);
 }
@@ -443,16 +450,26 @@ NUMKONG_API nk_status_t nk_vincentys_pack_f64_rocm(nk_f64_t const *latitudes, nk
                                           count, packed, stream);
 }
 
-NUMKONG_API nk_status_t nk_haversines_packed_f64_rocm(void const *a_packed, void const *b_packed, nk_f64_t *results,
-                                                      nk_size_t results_stride, nk_stream_t stream) {
-    return nk_geodesics_launch_rocm_((void const *)&nk_haversines_packed_f64_rocm_kernel_, a_packed, b_packed, results,
-                                     results_stride, stream);
+NUMKONG_API nk_status_t nk_haversines_packed_shape_f64_rocm(void const *packed, nk_size_t *points, nk_stream_t stream) {
+    return nk_geodesics_packed_shape_rocm_(packed, points, stream);
 }
 
-NUMKONG_API nk_status_t nk_vincentys_packed_f64_rocm(void const *a_packed, void const *b_packed, nk_f64_t *results,
-                                                     nk_size_t results_stride, nk_stream_t stream) {
-    return nk_geodesics_launch_rocm_((void const *)&nk_vincentys_packed_f64_rocm_kernel_, a_packed, b_packed, results,
-                                     results_stride, stream);
+NUMKONG_API nk_status_t nk_vincentys_packed_shape_f64_rocm(void const *packed, nk_size_t *points, nk_stream_t stream) {
+    return nk_geodesics_packed_shape_rocm_(packed, points, stream);
+}
+
+NUMKONG_API nk_status_t nk_haversines_packed_f64_rocm(void const *a_packed, nk_size_t rows, void const *b_packed,
+                                                      nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
+                                                      nk_stream_t stream) {
+    return nk_geodesics_launch_rocm_((void const *)&nk_haversines_packed_f64_rocm_kernel_, a_packed, rows, b_packed,
+                                     columns, results, results_stride, stream);
+}
+
+NUMKONG_API nk_status_t nk_vincentys_packed_f64_rocm(void const *a_packed, nk_size_t rows, void const *b_packed,
+                                                     nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
+                                                     nk_stream_t stream) {
+    return nk_geodesics_launch_rocm_((void const *)&nk_vincentys_packed_f64_rocm_kernel_, a_packed, rows, b_packed,
+                                     columns, results, results_stride, stream);
 }
 #endif
 
@@ -502,6 +519,17 @@ NUMKONG_API nk_status_t nk_terrain_pack_f32_rocm(nk_f32_t const *heights, nk_siz
                                           nk_geospatial_threads_simt_k, 0, 0, blocks, &arguments, stream);
     }
     return status;
+}
+
+NUMKONG_API nk_status_t nk_terrain_packed_shape_f32_rocm(void const *packed, nk_size_t *rows, nk_size_t *columns,
+                                                         nk_stream_t stream) {
+    if ((nk_size_t)packed & 7) return nk_misaligned_k;
+    nk_u64_t shape[2];
+    nk_status_t const read = nk_read_rocm_(shape, packed, sizeof(shape), stream);
+    if (read != nk_success_k) return read;
+    *rows = shape[0];
+    *columns = shape[1];
+    return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_terrain_heights_packed_f32_rocm(nk_f32_t const *heights, void const *packed,

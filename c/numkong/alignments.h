@@ -4,6 +4,9 @@
  *  @date November 30, 2026
  *  @brief SIMD-accelerated alignments, dynamic time warping and superpositions of ordered chains.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Ordered chains, such as protein backbones, curves or poses, are compared through a
  *  correspondence of their points, which these kernels find and fit:
  *

@@ -4,6 +4,9 @@
  *  @date March 14, 2023
  *  @brief SIMD-accelerated dot products for real and complex numbers.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains:
  *
  *  - Dot Product for Real and Complex vectors

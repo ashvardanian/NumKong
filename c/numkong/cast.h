@@ -4,6 +4,9 @@
  *  @date October 8, 2023
  *  @brief SIMD-accelerated Type Conversions.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  This file focuses on numeric types not uniformly supported across platforms, prioritizing:
  *
  *  - @c e5m2 & @c e4m3 ↔ @c f16 & @c bf16 - used for low-precision dot-products on modern CPUs,

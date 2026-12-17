@@ -4,6 +4,9 @@
  *  @date March 23, 2023
  *  @brief SIMD-accelerated set similarity measures.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains following similarity measures:
  *
  *  - Bit-level Hamming distance → @c u32 counter

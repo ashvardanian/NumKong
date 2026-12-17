@@ -4,6 +4,9 @@
  *  @date September 14, 2024
  *  @brief SIMD-accelerated Batched Dot Products.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Implements batch dot-product kernels computing output @b C of shape @b [rows,columns] as A × Bᵀ,
  *  from row-major @b A of shape @b [rows,depth] and arbitrary @b B of shape @b [columns,depth],
  *  optimized for ML inference and similarity workloads.
@@ -83,10 +86,11 @@
  *
  *  @section dots_pack_capabilities Packs Record Their Capability
  *
- *  Every pack writes its capability into its header, and every consumer returns
- *  @c nk_pack_mismatch_k for a buffer another capability packed. So pack and multiply with the
- *  same mask. A CUDA or ROCm multiply can't read a header only the device reaches without waiting
- *  on the stream, so there only the packed-shape reader, which waits anyway, checks it.
+ *  Every pack writes its capability into its header, and every CPU pack opens with its columns and
+ *  depth, so a CPU shape reader answers whichever CPU capability packed the buffer. A multiply
+ *  returns @c nk_pack_mismatch_k for a buffer another capability packed. So pack and multiply with
+ *  the same mask. A CUDA or ROCm multiply can't read a header only the device reaches without
+ *  waiting on the stream, so there only the packed-shape reader, which waits anyway, checks it.
  *
  *  @section memory_layout Memory Layout and Transpose Semantics
  *
@@ -303,7 +307,7 @@ NUMKONG_API nk_status_t nk_dots_pack_size_u1_best(nk_size_t columns, nk_size_t d
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
- *  - @c nk_pack_mismatch_k A pack from another capability.
+ *  - @c nk_pack_mismatch_k An invalid CPU stamp or a GPU pack from another capability.
  *  - @c nk_misaligned_k A misaligned pack on a GPU.
  *  - @c nk_device_code_mismatch_k A GPU stream capturing a graph, which reading the header
  *    back would void.
@@ -550,6 +554,7 @@ NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_best(nk_size_t rows, nk_si
  *
  *  @par Statuses:
  *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
+ *  - @c nk_unexpected_dimensions_k The column count or depth differs from the pack on the CPU.
  *  - @c nk_pack_mismatch_k A pack from another capability, where the host can read its header.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */

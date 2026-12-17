@@ -4,6 +4,9 @@
  *  @date March 14, 2023
  *  @brief SIMD-accelerated spatial similarity measures.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains following similarity measures:
  *
  *  - L2 (Euclidean) regular and squared distance
