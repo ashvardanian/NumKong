@@ -1684,12 +1684,18 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
             };
             if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
 
-            // A header no capability stamped is refused, and so is a stream given to a CPU
+            // A header no capability stamped is refused by CPU verbs in place and by the shape
+            // reader on every backend, and so is a stream given to a CPU
             if (!stats.expect_status(backend.zero(b_windows.raw_values_data(), packed_bytes))) return stats;
-            backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_windows.raw_values_data(),
-                         c.raw_values_data(), rows, columns, depth, a_stride, c_stride, scratch.raw_values_data(),
-                         workspace.fastest_bytes);
-            stats.expect_true(backend.synchronize() == nk_pack_mismatch_k, "packed read a header of no capability");
+            if constexpr (host) {
+                backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_windows.raw_values_data(),
+                             c.raw_values_data(), rows, columns, depth, a_stride, c_stride, scratch.raw_values_data(),
+                             workspace.fastest_bytes);
+                stats.expect_true(backend.synchronize() == nk_pack_mismatch_k, "packed read a header of no capability");
+            }
+            backend.call(packed_shape_fn, b_windows.raw_values_data(), &shape_columns, &shape_depth);
+            stats.expect_true(backend.synchronize() == nk_pack_mismatch_k,
+                              "packed shape read a header of no capability");
             if constexpr (host)
                 stats.expect_true(kernel_of(dots_fn)(a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
                                                      c.raw_values_data(), rows, columns, depth, a_stride, c_stride,

@@ -79,8 +79,8 @@
  *
  *  Every pack writes its capability into its header, and every CPU consumer returns
  *  @c nk_pack_mismatch_k for a buffer another capability packed. So pack and multiply with the
- *  same mask. A GPU multiply can't read a device header without waiting on the stream, so there
- *  only the packed-shape reader, which waits anyway, checks it.
+ *  same mask. GPU multiplies trust the pack, as reading its device header would wait on the
+ *  stream; the packed-shape reader, which waits anyway, returns @c nk_pack_mismatch_k for it.
  *
  *  @section memory_layout Memory Layout and Transpose Semantics
  *
@@ -296,6 +296,7 @@ NUMKONG_API nk_status_t nk_dots_pack_size_u1_best(nk_size_t columns, nk_size_t d
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_pack_mismatch_k A pack from another capability.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  *  - @c nk_device_code_mismatch_k A GPU stream capturing a graph, which reading the header
  *    back would void.

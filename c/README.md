@@ -331,7 +331,8 @@ The useful economics are:
 
 Caller-side alignment is not required.
 `nk_dots_pack_size_*_best` writes the byte count of the capability the mask picks, so you can `malloc` the exact external buffer yourself.
-A packed buffer records the capability that packed it, and a packed kernel of another capability refuses it with `nk_pack_mismatch_k`, so pack and multiply under the same mask.
+A packed buffer records the capability that packed it, so pack and multiply under the same mask.
+A CPU kernel of another capability refuses it with `nk_pack_mismatch_k`; a GPU kernel never reads the header on the host and trusts it, and `nk_dots_packed_shape_*` checks it once the stream reaches it.
 The symmetric `nk_dots_symmetric_*`, `nk_angulars_symmetric_*` and `nk_euclideans_symmetric_*` kernels score one matrix against itself, computing each pair once rather than both `(i, j)` and `(j, i)`, over a window of output rows from `rows_begin` to `rows_end`; the [C++ guide](../cpp/README.md#symmetric-kernels-for-syrk-like-workloads) shows them.
 
 ## Sparse Operations

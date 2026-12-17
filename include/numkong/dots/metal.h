@@ -192,8 +192,6 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_metal_(char const *kernel, nk_cr
     arguments.capability = capability;
     arguments.scales_stride = b.scales_stride;
     arguments.tensor_present = b.tensor_scale != NULL;
-    // Only host checks read the capability, so it lands now; the kernel rewrites it in stream order
-    if (columns_begin == 0) ((nk_cross_packed_buffer_header_t *)b_packed)->capability = capability;
 
     // An empty window still writes the header when it starts at column zero, so one group runs.
     nk_size_t const simdgroups_per_group = 8;
@@ -343,8 +341,6 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(char const *kernel, nk_cross_o
         if (status != nk_success_k) return status;                                                                     \
         if ((nk_size_t)packed & 15) return nk_misaligned_k;                                                            \
         if (bytes > NUMKONG_SIZE_MAX - (nk_size_t)packed) return nk_unexpected_dimensions_k;                           \
-        if (((nk_cross_packed_buffer_header_t const *)packed)->capability != nk_cap_##isa##_k)                         \
-            return nk_pack_mismatch_k;                                                                                 \
         nk_size_t const row_bytes = nk_cross_padded_values_serial_(depth, depth_width, per_value,                      \
                                                                    sizeof(nk_##raw_type##_t)) *                        \
                                     sizeof(nk_##raw_type##_t);                                                         \

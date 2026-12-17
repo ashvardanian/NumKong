@@ -26,13 +26,25 @@
 extern "C" {
 #endif
 
-/** Makes the stream's device current, retaining the caller's device for restoration. */
+/** The device @p stream runs on: its own, or the current one for the null stream and while the
+ *  stream captures a graph. */
+NUMKONG_INLINE hipError_t nk_stream_device_rocm_(nk_stream_t stream, int *device) {
+    hipStreamCaptureStatus capture = hipStreamCaptureStatusNone;
+    if (!stream) return hipGetDevice(device);
+    hipError_t const status = hipStreamIsCapturing((hipStream_t)stream, &capture);
+    if (status != hipSuccess) return status;
+    return capture == hipStreamCaptureStatusNone ? hipStreamGetDevice((hipStream_t)stream, device)
+                                                 : hipGetDevice(device);
+}
+
+/** Makes the stream's device current, setting @p caller to the device to restore, or to −1 when
+ *  the current one already was the stream's. */
 NUMKONG_INLINE nk_status_t nk_device_enter_rocm_(nk_stream_t stream, int *caller) {
     int current = 0, device = 0;
     *caller = -1;
     if (hipGetDevice(&current) != hipSuccess) return nk_missing_gpu_k;
     if (!stream) return nk_success_k;
-    if (hipStreamGetDevice((hipStream_t)stream, &device) != hipSuccess) return nk_device_memory_mismatch_k;
+    if (nk_stream_device_rocm_(stream, &device) != hipSuccess) return nk_device_memory_mismatch_k;
     if (device == current) return nk_success_k;
     if (hipSetDevice(device) != hipSuccess) return nk_missing_gpu_k;
     *caller = current;
@@ -141,24 +153,10 @@ NUMKONG_INLINE int nk_memory_accessible_rocm_(void const *pointer, nk_size_t byt
                       nk_address_accessible_rocm_((unsigned char const *)pointer + bytes - 1));
 }
 
-/** Whether the host reads and writes @p address in place while kernels run: registered host memory,
- *  or managed memory on a device with concurrent managed access. */
-NUMKONG_INLINE int nk_address_hosted_rocm_(void const *address) {
-    hipPointerAttribute_t attributes;
-    int concurrent = 0;
-    if (hipPointerGetAttributes(&attributes, address) != hipSuccess) return 0;
-    if (attributes.type == hipMemoryTypeHost && !attributes.isManaged) return 1;
-    return (attributes.isManaged || attributes.type == hipMemoryTypeManaged) &&
-           hipDeviceGetAttribute(&concurrent, hipDeviceAttributeConcurrentManagedAccess, attributes.device) ==
-               hipSuccess &&
-           concurrent;
-}
-
 /** Reads @p attribute of the stream's device into @p value. */
 NUMKONG_INLINE nk_status_t nk_device_attribute_rocm_(hipDeviceAttribute_t attribute, int *value, nk_stream_t stream) {
     int device = 0;
-    hipError_t const status = stream ? hipStreamGetDevice((hipStream_t)stream, &device) : hipGetDevice(&device);
-    if (status != hipSuccess) return nk_device_code_mismatch_k;
+    if (nk_stream_device_rocm_(stream, &device) != hipSuccess) return nk_device_code_mismatch_k;
     return hipDeviceGetAttribute(value, attribute, device) == hipSuccess ? nk_success_k : nk_device_code_mismatch_k;
 }
 

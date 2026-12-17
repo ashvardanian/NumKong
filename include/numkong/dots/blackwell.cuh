@@ -3989,8 +3989,6 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_pairs_blackwell_(void const *kernel, 
                                     sizeof(nk_##packed_value_type##_t);                                                \
         nk_size_t const scales_stride = nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth);               \
         nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;      \
-        if (nk_address_hosted_cuda_(header) && header->capability != nk_cap_##isa_suffix##_k)                          \
-            return nk_pack_mismatch_k;                                                                                 \
         nk_u8_t const *b_rows = (nk_u8_t const *)(header + 1);                                                         \
         nk_cross_operand_t const a = nk_cross_operand_serial_(nk_##input_type_name##_k, a_operand, a_stride);          \
         nk_cross_operand_t const b = {b_rows, scales_stride ? b_rows + column_count * row_bytes : NUMKONG_NULL,        \

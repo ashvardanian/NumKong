@@ -535,7 +535,8 @@ NUMKONG_API nk_status_t nk_attention_append_mxfp8e5m2_best(nk_size_t key_value_h
  *  <tt>query_offsets = {0, 1, 2, …}</tt> holds one query per segment, plus GQA/MQA via
  *  @p key_value_head_count < @p head_count. Pack @p key_value_packed with the same
  *  @p capabilities: CPU kernels return @c nk_pack_mismatch_k for buffers another capability packed,
- *  while GPU kernels trust it, as reading its device header would wait on the stream.
+ *  while GPU kernels trust it, as reading its device header would wait on the stream, and
+ *  @ref nk_attention_packed_shape_bf16_best checks it instead.
  *
  *  @param[in] head_count Query heads.
  *  @param[in] key_value_head_count K/V heads, at most @p head_count.

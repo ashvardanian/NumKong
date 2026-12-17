@@ -1132,11 +1132,14 @@ void ashvardanian::numkong::test::run_alignments_rocm_cases() {}
                 ${test_} PRIVATE $<TARGET_OBJECTS:numkong_test_cuda> $<TARGET_OBJECTS:numkong_test_rocm>
                                  $<TARGET_OBJECTS:numkong_test_metal>
             )
+            if (NUMKONG_CUDA_ARCH)
+                target_link_libraries(${test_} CUDA::cupti)
+            endif ()
         endif ()
     endforeach ()
     if (NUMKONG_CUDA_ARCH)
         numkong_configure_cuda_suite(numkong_test_cuda "${numkong_cuda_resolved_architectures_}")
-        target_link_libraries(numkong_test_cuda PRIVATE ${numkong_cuda_runtime_})
+        target_link_libraries(numkong_test_cuda PRIVATE ${numkong_cuda_runtime_} CUDA::cupti)
     endif ()
     if (NUMKONG_ROCM_ARCH)
         numkong_configure_rocm_test(numkong_test_rocm "${numkong_rocm_resolved_architectures_}")

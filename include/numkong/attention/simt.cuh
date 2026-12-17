@@ -1292,9 +1292,6 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
             head_count * depth * sizeof(nk_##input_type##_t), 0, key_value_packed, output, output_stride, log_sum_exp, \
             stream);                                                                                                   \
         if (reached != nk_success_k) return reached;                                                                   \
-        if (nk_address_hosted_##vendor##_(key_value_packed) &&                                                         \
-            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                                \
-            return nk_pack_mismatch_k;                                                                                 \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                          \
         return nk_attention_launch_##input_type##_##isa_suffix##_(                                                     \
             masked ? (void const *)nk_attention_packed_##input_type##_narrow_masked_##isa_suffix##_kernel_             \
@@ -1361,9 +1358,6 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
             nk_cross_scale_blocks_serial_(nk_##input_type##_k, head_count * depth), key_value_packed, output,         \
             output_stride, log_sum_exp, stream);                                                                      \
         if (reached != nk_success_k) return reached;                                                                  \
-        if (nk_address_hosted_##vendor##_(key_value_packed) &&                                                        \
-            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                               \
-            return nk_pack_mismatch_k;                                                                                \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                         \
         return launch(masked ? (void const *)nk_attention_packed_##input_type##_narrow_masked_##isa_suffix##_kernel_  \
                              : (void const *)nk_attention_packed_##input_type##_narrow_##isa_suffix##_kernel_,        \

@@ -122,18 +122,6 @@ NUMKONG_INLINE int nk_memory_accessible_cuda_(void const *pointer, nk_size_t byt
                       nk_address_accessible_cuda_((unsigned char const *)pointer + bytes - 1));
 }
 
-/** Whether the host reads and writes @p address in place while kernels run: registered host memory,
- *  or managed memory on a device with concurrent managed access, which Windows lacks. */
-NUMKONG_INLINE int nk_address_hosted_cuda_(void const *address) {
-    struct cudaPointerAttributes attributes;
-    int concurrent = 0;
-    if (cudaPointerGetAttributes(&attributes, address) != cudaSuccess) return 0;
-    if (attributes.type == cudaMemoryTypeHost) return 1;
-    return attributes.type == cudaMemoryTypeManaged &&
-           cudaDeviceGetAttribute(&concurrent, cudaDevAttrConcurrentManagedAccess, attributes.device) == cudaSuccess &&
-           concurrent;
-}
-
 /** Reads @p attribute of the stream's device into @p value. */
 NUMKONG_INLINE nk_status_t nk_device_attribute_cuda_(enum cudaDeviceAttr attribute, int *value, nk_stream_t stream) {
     int device = 0;

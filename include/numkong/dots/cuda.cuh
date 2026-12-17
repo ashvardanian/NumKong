@@ -1315,9 +1315,6 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_cuda_(void const *kernel, void c
                                                       void *b_packed, nk_size_t columns_begin, nk_size_t columns_end,
                                                       nk_size_t depth_values_padded, nk_capability_t capability,
                                                       nk_size_t scales_stride, nk_stream_t stream) {
-    // Only host checks read the capability, so it lands now; the kernel rewrites it in stream order
-    if (columns_begin == 0 && nk_address_hosted_cuda_(b_packed))
-        ((nk_cross_packed_buffer_header_t *)b_packed)->capability = capability;
     nk_size_t const columns = columns_end > columns_begin ? columns_end - columns_begin : 0;
     nk_size_t const blocks = columns == 0 ? 1 : columns < 65535 ? columns : 65535;
     void const *elements = b->elements;
@@ -1563,8 +1560,6 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_cuda_(void const *kernel, void c
                                     sizeof(nk_##packed_value_type##_t);                                               \
         nk_size_t const scales_stride = nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth);              \
         nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;     \
-        if (nk_address_hosted_cuda_(header) && header->capability != nk_cap_##isa_suffix##_k)                         \
-            return nk_pack_mismatch_k;                                                                                \
         nk_u8_t const *b_rows = (nk_u8_t const *)(header + 1);                                                        \
         nk_cross_operand_t const a = nk_cross_operand_serial_(nk_##input_type_name##_k, a_operand, a_stride);         \
         nk_cross_operand_t const b = {b_rows, scales_stride ? b_rows + column_count * row_bytes : NUMKONG_NULL,       \

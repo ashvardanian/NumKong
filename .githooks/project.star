@@ -2192,6 +2192,24 @@ example(accepts = "cuda_headers_stay_c", path = "include/numkong/probe.cuh", tex
 extern "C" void nk_probe_cuda(void);
 """))
 
+check("gpu_runtime_through_helpers", paths = ["include/numkong/*/*.cuh", "include/numkong/*/metal.h"], unless = ["waiver"],
+      patterns = {"runtime": r"(^|[^A-Za-z0-9_])(cuda|hip)(Malloc\w*|Free\w*|HostAlloc|HostMalloc|StreamSynchronize|DeviceSynchronize|EventSynchronize|Memcpy|MemcpyToSymbol\w*)\s*\(|\bwaitUntilCompleted\b",
+                  "waiver": r"nk-nolint: runtime"},
+      message = "{path} allocates, waits or copies through the runtime directly; call the helpers in\n" +
+                "            include/numkong/cuda.cuh, rocm.cuh or metal.h, which keep these out of execution:")
+example(rejects = "gpu_runtime_through_helpers", path = "include/numkong/probe/cuda.cuh", text = _kernel_header("include/numkong/probe/cuda.cuh", r"""#if NUMKONG_ARCH_CUDA_
+#if NUMKONG_TARGET_CUDA
+NUMKONG_API void nk_probe_cuda(void *stream) { cudaStreamSynchronize((cudaStream_t)stream); }
+#endif // NUMKONG_TARGET_CUDA
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+example(accepts = "gpu_runtime_through_helpers", path = "include/numkong/probe/cuda.cuh", text = _kernel_header("include/numkong/probe/cuda.cuh", r"""#if NUMKONG_ARCH_CUDA_
+#if NUMKONG_TARGET_CUDA
+NUMKONG_API void nk_probe_cuda(void *stream) { cudaMemcpyAsync(0, 0, 0, cudaMemcpyDeviceToDevice, (cudaStream_t)stream); }
+#endif // NUMKONG_TARGET_CUDA
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+
 check("launches_report_status", paths = ["src/*.cu", "src/*.hip"], patterns = {"launch": "<<<"},
       message = "{path} launches with <<< >>>, which loses the launch status; call the vendor's launch API:")
 example(rejects = "launches_report_status", path = "src/capabilities/probe.cu", text = source_file("src/capabilities/probe.cu", r"""void probe(void) { nk_probe_simt_kernel_<<<1, 32>>>(); }
@@ -2281,7 +2299,7 @@ check("vendor_tested_only_in_kernels", _vendor_tested_only_in_kernels,
                                                  "tower": r"^\s*#\s*include\s*\"numkong/([a-z0-9_]+/)?(cuda|rocm)\.cuh\""})
 example(rejects = "vendor_tested_only_in_kernels", path = "include/numkong/probe/cuda.cuh", text = source_file("include/numkong/probe/cuda.cuh", r"""#if NUMKONG_ARCH_CUDA_
 #if defined(__HIP__)
-void probe(void) { hipFree(0); }
+void probe(void) { hipGetLastError(); }
 #endif
 #endif // NUMKONG_ARCH_CUDA_
 """))

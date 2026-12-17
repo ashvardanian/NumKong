@@ -38,10 +38,9 @@
  *  pair where the two passes take 7: dK and dV stay in tensor memory, and the partial dS · K is
  *  written over the spent dP columns and added into the query gradient by TMA reduce-add of F32
  *  boxes. It takes BF16 heads of 64 or 128 dimensions whose query head group divides 128, with
- *  16-byte aligned rows and strides, and needs dO in BF16 and D once per row, which it allocates
- *  on the caller's stream from the library's workspace pool, which keeps the memory between calls,
- *  and frees with @c cudaFreeAsync after the kernels. Any other call, or a failed allocation,
- *  takes the two passes.
+ *  16-byte aligned rows and strides, and needs dO in BF16 and D once per row in the caller's
+ *  workspace, as @c nk_attention_packed_gradients_workspace_bf16_blackwell sizes it. Any other
+ *  call, or an empty workspace, takes the two passes.
  */
 #ifndef NUMKONG_ATTENTION_BLACKWELL_CUH
 #define NUMKONG_ATTENTION_BLACKWELL_CUH
@@ -3150,9 +3149,9 @@ NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_cross_operand_t
         nk_cross_operand_t const key = {keys, NUMKONG_NULL, 0, NUMKONG_NULL};                                      \
         nk_cross_operand_t const value = {values, NUMKONG_NULL, 0, NUMKONG_NULL};                                  \
         return nk_attention_append_launch_cuda_(                                                                   \
-            (void const *)nk_attention_append_##input_type_name##_##isa_suffix##_kernel_, nk_cap_##isa_suffix##_k, \
-            &key, &value, key_value_head_count, depth, append_counts, segment_count, key_stride, value_stride,     \
-            key_value_packed, tasks_begin, tasks_end, stream);                                                     \
+            (void const *)nk_attention_append_##input_type_name##_##isa_suffix##_kernel_, &key, &value,            \
+            key_value_head_count, depth, append_counts, segment_count, key_stride, value_stride, key_value_packed, \
+            tasks_begin, tasks_end, stream);                                                                       \
     }
 
 /** Zeroes the probabilities of the 4 columns from @p first_column that @p visible hides. */
@@ -3566,9 +3565,6 @@ NUMKONG_DEVICE void nk_attention_mask_weights_blackwell_(nk_f32_t probabilities[
             head_count * depth * sizeof(nk_##input_value_type##_t), 0, key_value_packed, output, output_stride,        \
             log_sum_exp, stream);                                                                                      \
         if (reached != nk_success_k) return reached;                                                                   \
-        if (nk_address_hosted_cuda_(key_value_packed) &&                                                               \
-            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                                \
-            return nk_pack_mismatch_k;                                                                                 \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                          \
         return nk_attention_launch_##input_type_name##_blackwell_(                                                     \
             masked ? (void const *)nk_attention_packed_##input_type_name##_narrow_masked_##isa_suffix##_kernel_        \

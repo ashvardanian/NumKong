@@ -162,7 +162,6 @@ inline ulong nk_attention_directory_metal_(device uint const *key_offsets, devic
     for (ulong byte = 64 + lane; byte < payload_offset; byte += 32) packed[byte] = 0;
     simdgroup_barrier(mem_flags::mem_device);
     device nk_attention_packed_header_metal_t *header = (device nk_attention_packed_header_metal_t *)packed;
-    // The host may be checking the capability it stored, so nothing zeroes it on the way
     if (!lane) {
         header->key_value_head_count = uint(a.key_value_head_count), header->depth = uint(a.depth);
         header->segments = uint(a.segments), header->capability = a.capability;

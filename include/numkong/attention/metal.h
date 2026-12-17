@@ -297,8 +297,6 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_metal_(
     nk_bind_bytes_metal_(call.encoder, &arguments, sizeof(arguments), 0);
 
     if (tasks_begin == 0) {
-        // Only host checks read the capability, so it lands now; the kernel rewrites it in order
-        ((nk_attention_packed_header_t *)packed)->capability = capability;
         void *const pipeline = nk_pipeline_metal_(call.context, nk_attention_source_metal_, directory_kernel,
                                                   NUMKONG_METAL_LANGUAGE_4_0_);
         if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
@@ -361,7 +359,6 @@ NUMKONG_INLINE nk_status_t nk_attention_append_launch_metal_(
     buffers[6] = buffers[3];
     for (nk_size_t index = 0; index != 7; ++index)
         if (!buffers[index]) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    if (!nk_attention_packed_by_serial_(packed, capability)) return nk_abort_metal_(&call, nk_pack_mismatch_k);
     if (!scale_blocks) offsets[4] = offsets[5] = offsets[3];
     nk_u64_t addresses[7];
     for (nk_size_t index = 0; index != 7; ++index)
@@ -379,7 +376,7 @@ NUMKONG_INLINE nk_status_t nk_attention_append_launch_metal_(
     arguments.value_bytes = nk_count_metal_(buffers[1], "length") - offsets[1];
     arguments.packed_bytes = nk_count_metal_(buffers[3], "length") - offsets[3];
     arguments.lengths_bytes = nk_count_metal_(buffers[2], "length") - offsets[2];
-    arguments.capability = nk_cap_metal_k, arguments.code_bytes = code_bytes;
+    arguments.capability = capability, arguments.code_bytes = code_bytes;
     arguments.key_scales_stride = keys.scales_stride, arguments.value_scales_stride = values.scales_stride;
     arguments.key_scales_bytes = scale_blocks ? nk_count_metal_(buffers[4], "length") - offsets[4] : 0;
     arguments.value_scales_bytes = scale_blocks ? nk_count_metal_(buffers[5], "length") - offsets[5] : 0;
@@ -467,7 +464,6 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_metal_(
     if ((log_sum_exp && !log_sum_exp_buffer) || (scales_bytes && !scales_buffer) ||
         (queries.tensor_scale && !tensor_buffer))
         return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    if (!nk_attention_packed_by_serial_(packed, capability)) return nk_abort_metal_(&call, nk_pack_mismatch_k);
     nk_size_t const packed_bytes = nk_count_metal_(buffers[1], "length") - offsets[1];
     nk_size_t const offsets_bytes = nk_count_metal_(buffers[3], "length") - offsets[3];
 
@@ -589,7 +585,6 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_metal_(
     buffers[8] = nk_resolve_metal_(&call, value_gradient, gradient_row_bytes, offsets + 8);
     for (nk_size_t index = 0; index != 9; ++index)
         if (!buffers[index]) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    if (!nk_attention_packed_by_serial_(packed, capability)) return nk_abort_metal_(&call, nk_pack_mismatch_k);
     nk_u64_t addresses[9];
     for (nk_size_t index = 0; index != 9; ++index)
         addresses[index] = nk_count_metal_(buffers[index], "gpuAddress") + offsets[index];

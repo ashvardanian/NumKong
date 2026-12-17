@@ -769,9 +769,9 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_rocm_(void const *kernel, nk
         nk_cross_operand_t const key = nk_cross_operand_serial_(nk_##input_type_name##_k, keys, key_stride);           \
         nk_cross_operand_t const value = nk_cross_operand_serial_(nk_##input_type_name##_k, values, value_stride);     \
         return nk_attention_append_launch_rocm_(                                                                       \
-            (void const *)nk_attention_append_##input_type_name##_##isa_suffix##_kernel_, nk_cap_##isa_suffix##_k,     \
-            &key, &value, key_value_head_count, depth, append_counts, segment_count, key_stride, value_stride,         \
-            key_value_packed, tasks_begin, tasks_end, stream);                                                         \
+            (void const *)nk_attention_append_##input_type_name##_##isa_suffix##_kernel_, &key, &value,                \
+            key_value_head_count, depth, append_counts, segment_count, key_stride, value_stride, key_value_packed,     \
+            tasks_begin, tasks_end, stream);                                                                           \
     }
 
 /**
@@ -814,9 +814,6 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_rocm_(void const *kernel, nk
             nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, head_count * depth), key_value_packed, output,    \
             output_stride, log_sum_exp, stream);                                                                      \
         if (reached != nk_success_k) return reached;                                                                  \
-        if (nk_address_hosted_rocm_(key_value_packed) &&                                                              \
-            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                               \
-            return nk_pack_mismatch_k;                                                                                \
         return nk_attention_launch_rocm_(                                                                             \
             (void const *)nk_attention_packed_##input_type_name##_##isa_suffix##_kernel_, &query, key_value_packed,   \
             output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets, query_token_count,           \
@@ -860,9 +857,6 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_rocm_(void const *kernel, nk
         nk_status_t const reached = nk_attention_backward_accessible_rocm_(                                            \
             &arguments, sizeof(nk_##input_value_type##_t), NUMKONG_NULL, 0, stream);                                   \
         if (reached != nk_success_k) return reached;                                                                   \
-        if (nk_address_hosted_rocm_(key_value_packed) &&                                                               \
-            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                                \
-            return nk_pack_mismatch_k;                                                                                 \
         nk_unused_(workspace), nk_unused_(workspace_bytes);                                                            \
         return nk_attention_backward_launch_rocm_(                                                                     \
             (void const *)nk_attention_backward_keys_##input_type_name##_##isa_suffix##_kernel_,                       \
@@ -996,8 +990,6 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_rocm_(
     nk_size_t const directory_bytes = nk_attention_payload_offset_simt_(segment_count, row_bytes) -
                                       sizeof(nk_attention_packed_header_t);
     if (tasks_begin == 0) {
-        // Only host checks read the capability, so it lands now; the kernel rewrites it in order
-        if (nk_address_hosted_rocm_(packed)) ((nk_attention_packed_header_t *)packed)->capability = capability;
         void *directory_arguments[9] = {&packed,
                                         &key_value_head_count,
                                         &depth,
@@ -1027,14 +1019,15 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_rocm_(
 }
 
 /** Launches @p kernel over an append's window of whole segments, a block per task up to 65535, the
- *  block count its @ref nk_attention_append_finish_simt_ counts tickets to, into a pack of
- *  @p capability. Appends into one pack share the header's ticket, so they run one after another
- *  on a stream. */
-NUMKONG_INLINE nk_status_t nk_attention_append_launch_rocm_(
-    void const *kernel, nk_capability_t capability, nk_cross_operand_t const *keys, nk_cross_operand_t const *values,
-    nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *append_counts, nk_size_t segment_count,
-    nk_size_t key_stride, nk_size_t value_stride, void *packed, nk_size_t tasks_begin, nk_size_t tasks_end,
-    nk_stream_t stream) {
+ *  block count its @ref nk_attention_append_finish_simt_ counts tickets to. Appends into one pack
+ *  share the header's ticket, so they run one after another on a stream. */
+NUMKONG_INLINE nk_status_t nk_attention_append_launch_rocm_(void const *kernel, nk_cross_operand_t const *keys,
+                                                            nk_cross_operand_t const *values,
+                                                            nk_size_t key_value_head_count, nk_size_t depth,
+                                                            nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                            nk_size_t key_stride, nk_size_t value_stride, void *packed,
+                                                            nk_size_t tasks_begin, nk_size_t tasks_end,
+                                                            nk_stream_t stream) {
     if ((nk_size_t)packed & 15) return nk_misaligned_k;
     if (key_value_head_count == 0 || key_value_head_count > NUMKONG_U32_MAX || depth > NUMKONG_U32_MAX ||
         segment_count > NUMKONG_U32_MAX)
@@ -1047,8 +1040,6 @@ NUMKONG_INLINE nk_status_t nk_attention_append_launch_rocm_(
                         nk_memory_accessible_rocm_(packed, 1);
     nk_device_leave_rocm_(caller);
     if (!reached) return nk_device_memory_mismatch_k;
-    if (nk_address_hosted_rocm_(packed) && !nk_attention_packed_by_serial_(packed, capability))
-        return nk_pack_mismatch_k;
     nk_size_t const total_tasks = segment_count * key_value_head_count;
     if ((tasks_begin < total_tasks && tasks_begin % key_value_head_count != 0) ||
         (tasks_end < total_tasks && tasks_end % key_value_head_count != 0))
