@@ -17,7 +17,7 @@ import test from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { WASI } from "node:wasi";
-import { DType, Matrix } from "../javascript/dist/esm/types.js";
+import { DType, Matrix, DotsPackedMatrix } from "../javascript/dist/esm/types.js";
 import { Random, streamKey } from "./random.mjs";
 
 function resolveModule(candidates) {
@@ -30,6 +30,9 @@ function resolveModule(candidates) {
     }
   });
 }
+
+/** The Emscripten module's memory, holding the packs `dotsPack` returns; unset when native. */
+let wasmMemory;
 
 /** Runtime loader, adapting to different WASM execution environments. */
 async function loadNumKong(runtime) {
@@ -51,6 +54,7 @@ async function loadNumKong(runtime) {
       }
       const EmModule = await import(new URL(`.${emscriptenModule}`, import.meta.url).href);
       const wasmInstance = await EmModule.default();
+      wasmMemory = wasmInstance.wasmMemory;
       wasmWrapper.initWasm(wasmInstance);
       return wasmWrapper;
     }
@@ -60,6 +64,7 @@ async function loadNumKong(runtime) {
       const wasmWrapper64 = await import("../javascript/dist/esm/numkong-wasm.js");
       const EmModule64 = await import("../build_wasm64_emscripten/numkong-wasm64-v128relaxed.js");
       const wasmInstance64 = await EmModule64.default();
+      wasmMemory = wasmInstance64.wasmMemory;
       wasmWrapper64.initWasm(wasmInstance64);
       return wasmWrapper64;
     }
@@ -235,8 +240,23 @@ test(`[${runtime}] Capability detection`, () => {
 test(`[${runtime}] Packed and symmetric dots`, () => {
   const matrix = Matrix.fromTypedArray(new Float32Array([1, 2, 3, 4, 5, 6]), 2, 3, DType.F32);
   const expected = [14, 32, 32, 77];
-  const packed = numkong.dotsPacked(matrix, numkong.dotsPack(matrix)).toTypedArray();
-  for (const index of [0, 1, 2, 3]) assertAlmostEqual(packed[index], expected[index], 0.01);
+  const packed = numkong.dotsPack(matrix);
+  assert.deepStrictEqual(packed.shape(), { columns: 2, depth: 3 });
+  const dots = numkong.dotsPacked(matrix, packed).toTypedArray();
+  for (const index of [0, 1, 2, 3]) assertAlmostEqual(dots[index], expected[index], 0.01);
+  assert.throws(() => numkong.dotsPacked(new Matrix(1, 4, DType.F32), packed));
+  const bytes = packed instanceof DotsPackedMatrix
+    ? packed.buffer.slice(0)
+    : wasmMemory.buffer.slice(packed.heapPointer, packed.heapPointer + packed.byteLength);
+  const imported = new DotsPackedMatrix(bytes, matrix.dtype);
+  assert.deepStrictEqual(imported.shape(), { columns: 2, depth: 3 });
+  assert.deepStrictEqual(numkong.dotsPacked(matrix, imported).toTypedArray(), dots);
+  if (!(packed instanceof DotsPackedMatrix)) {
+    packed.dispose();
+    assert.strictEqual(packed.heapPointer, 0);
+    packed.dispose();
+    assert.throws(() => numkong.dotsPacked(matrix, packed));
+  }
   // The symmetric kernel fills the upper triangle only.
   const symmetric = numkong.dotsSymmetric(matrix).toTypedArray();
   for (const index of [0, 1, 3]) assertAlmostEqual(symmetric[index], expected[index], 0.01);

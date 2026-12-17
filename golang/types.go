@@ -37,10 +37,3 @@ func DimensionsPerValue(dtype string) int {
 func DimensionsToValues(dtype string, dimensions int) int {
 	return dimensions / DimensionsPerValue(dtype)
 }
-
-// validateDimensions panics unless dimensions is a multiple of [DimensionsPerValue] for dtype.
-func validateDimensions(dtype string, dimensions int) {
-	if dimensions%DimensionsPerValue(dtype) != 0 {
-		panic("dimension count must be a multiple of DimensionsPerValue(dtype)")
-	}
-}

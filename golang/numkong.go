@@ -9,7 +9,8 @@
 //   - Set similarities: [HammingU8], [HammingU1], [JaccardU1], [JaccardU16], [JaccardU32]
 //   - Divergences: [KullbackLeiblerF64], [KullbackLeiblerF32], [JensenShannonF64],
 //     [JensenShannonF32]
-//   - Geospatial distances: [HaversinesF64], [VincentysF64]
+//   - Geospatial distances: [HaversinesPackedF64], [VincentysPackedF64] over a
+//     [HaversinesPackedMatrix] or a [VincentysPackedMatrix]
 //
 // # Batch Operations
 //
@@ -49,8 +50,8 @@
 //
 // # Errors
 //
-// Every function panics on invalid inputs such as mismatched lengths or short slices. Scalar
-// functions return zero for empty inputs.
+// Every kernel returns an error for mismatched or short slices, zero-sized packs and kernel
+// failures. Scalar functions return zero for empty inputs.
 //
 // File: golang/numkong.go
 // Author: Ash Vardanian

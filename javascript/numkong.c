@@ -7,8 +7,6 @@
  *  @see NodeJS docs: https://nodejs.org/api/n-api.html
  */
 
-#include <string.h> // `strlen` function
-
 #include <node_api.h> // `napi_*` functions — N-API v6+ for BigInt (Node ≥ 10.20)
 
 #include <numkong/numkong.h>     // `nk_*` functions
@@ -25,8 +23,12 @@ static int check_status(napi_env env, nk_status_t status) {
     return 0;
 }
 
-/** Parses a dtype string, e.g. "f32", "f16", "bf16", into an nk_dtype_t enum value. */
-static nk_dtype_t parse_dtype_string(char const *str) { return nk_dtype_named(str, strlen(str)); }
+/** Reads a dtype argument, the @c nk_dtype_t value the TypeScript @c DType enum carries. */
+static nk_dtype_t get_dtype(napi_env env, napi_value value) {
+    uint32_t dtype = nk_dtype_unknown_k;
+    if (napi_get_value_uint32(env, value, &dtype) != napi_ok) return nk_dtype_unknown_k;
+    return (nk_dtype_t)dtype;
+}
 
 /** Validates that the N-API TypedArray type is compatible with the claimed dtype. */
 static int is_compatible_napi_type(napi_typedarray_type napi_type, nk_dtype_t dtype) {
@@ -125,16 +127,9 @@ static napi_value dense(napi_env env, napi_callback_info info, nk_kernel_kind_t 
     // When dtype is unknown, try to resolve from optional 3rd argument or auto-detect
     if (dtype == nk_dtype_unknown_k) {
         if (argc == 3) {
-            // Parse explicit dtype string from 3rd argument
-            char dtype_str[16];
-            size_t string_length;
-            if (napi_get_value_string_utf8(env, args[2], dtype_str, sizeof(dtype_str), &string_length) != napi_ok) {
-                napi_throw_error(env, NULL, "Third argument must be a dtype string");
-                return NULL;
-            }
-            dtype = parse_dtype_string(dtype_str);
+            dtype = get_dtype(env, args[2]);
             if (dtype == nk_dtype_unknown_k) {
-                napi_throw_error(env, NULL, "Unsupported dtype string");
+                napi_throw_error(env, NULL, "Unsupported dtype");
                 return NULL;
             }
             if (!is_compatible_napi_type(type_a, dtype)) {
@@ -149,7 +144,7 @@ static napi_value dense(napi_env env, napi_callback_info info, nk_kernel_kind_t 
                 napi_throw_error( //
                     env, NULL,
                     "Only f64, f32, i8, u8 arrays are auto-detected; " //
-                    "pass dtype string as 3rd argument for other types");
+                    "pass a DType as 3rd argument for other types");
                 return NULL;
             }
             switch (type_a) {
@@ -426,7 +421,7 @@ napi_value api_cast_f32_to_e5m2(napi_env env, napi_callback_info info) { return 
  *  @brief Buffer casting function using nk_cast_best.
  *
  *  @code{.ts}
- *  (source: TypedArray, sourceType: string, destination: TypedArray, destinationType: string)
+ *  (source: TypedArray, sourceType: DType, destination: TypedArray, destinationType: DType)
  *  @endcode
  *
  *  @param[in] env N-API environment.
@@ -451,18 +446,10 @@ napi_value api_cast(napi_env env, napi_callback_info info) {
     napi_get_typedarray_info(env, args[0], &src_type, &src_len, &src_data, NULL, NULL);
     napi_get_typedarray_info(env, args[2], &dst_type, &dst_len, &dst_data, NULL, NULL);
 
-    // Get dtype strings
-    char src_dtype_str[16], dst_dtype_str[16];
-    size_t string_length;
-    napi_get_value_string_utf8(env, args[1], src_dtype_str, sizeof(src_dtype_str), &string_length);
-    napi_get_value_string_utf8(env, args[3], dst_dtype_str, sizeof(dst_dtype_str), &string_length);
-
-    // Map dtype strings to nk_dtype_t
-    nk_dtype_t src_dtype = parse_dtype_string(src_dtype_str);
-    nk_dtype_t dst_dtype = parse_dtype_string(dst_dtype_str);
-
+    nk_dtype_t src_dtype = get_dtype(env, args[1]);
+    nk_dtype_t dst_dtype = get_dtype(env, args[3]);
     if (src_dtype == nk_dtype_unknown_k || dst_dtype == nk_dtype_unknown_k) {
-        napi_throw_error(env, NULL, "Unsupported dtype string");
+        napi_throw_error(env, NULL, "Unsupported dtype");
         return NULL;
     }
 
@@ -488,12 +475,9 @@ static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
     napi_get_value_uint32(env, args[0], &columns);
     napi_get_value_uint32(env, args[1], &depth);
 
-    char dtype_str[16];
-    size_t string_length;
-    napi_get_value_string_utf8(env, args[2], dtype_str, sizeof(dtype_str), &string_length);
-    nk_dtype_t dtype = parse_dtype_string(dtype_str);
+    nk_dtype_t dtype = get_dtype(env, args[2]);
     if (dtype == nk_dtype_unknown_k) {
-        napi_throw_error(env, NULL, "Unsupported dtype string");
+        napi_throw_error(env, NULL, "Unsupported dtype");
         return NULL;
     }
 
@@ -516,7 +500,7 @@ static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
 
 /** Packs matrix B, returning a packed ArrayBuffer for dotsPacked, angularsPacked, or
  *  euclideansPacked:
- *  dotsPack(data, columns, depth, stride, dtype) → { buffer, columns, depth, byteLength }. */
+ *  dotsPack(data, columns, depth, stride, dtype) → ArrayBuffer. */
 static napi_value api_dots_pack(napi_env env, napi_callback_info info) {
     size_t argc = 5;
     napi_value args[5];
@@ -536,12 +520,9 @@ static napi_value api_dots_pack(napi_env env, napi_callback_info info) {
     napi_get_value_uint32(env, args[2], &depth);
     napi_get_value_uint32(env, args[3], &stride);
 
-    char dtype_str[16];
-    size_t string_length;
-    napi_get_value_string_utf8(env, args[4], dtype_str, sizeof(dtype_str), &string_length);
-    nk_dtype_t dtype = parse_dtype_string(dtype_str);
+    nk_dtype_t dtype = get_dtype(env, args[4]);
     if (dtype == nk_dtype_unknown_k) {
-        napi_throw_error(env, NULL, "Unsupported dtype string");
+        napi_throw_error(env, NULL, "Unsupported dtype");
         return NULL;
     }
 
@@ -577,21 +558,52 @@ static napi_value api_dots_pack(napi_env env, napi_callback_info info) {
                                    (nk_size_t)0, (nk_size_t)columns, NULL)))
         return NULL;
 
-    // Return object { buffer, columns, depth, byteLength }
-    napi_value result_obj;
-    napi_create_object(env, &result_obj);
+    return arraybuffer;
+}
 
-    napi_value js_width, js_depth, js_byte_length;
-    napi_create_uint32(env, columns, &js_width);
-    napi_create_uint32(env, depth, &js_depth);
-    napi_create_double(env, (double)packed_byte_count, &js_byte_length);
+/** Reads the sizes back from a pack's header:
+ *  dotsPackedShape(packed, dtype) → { columns, depth }, behind @c DotsPackedMatrix.shape(). */
+static napi_value api_dots_packed_shape(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2];
+    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
+    if (argc != 2) {
+        napi_throw_error(env, NULL, "dotsPackedShape requires 2 arguments: (packed, dtype)");
+        return NULL;
+    }
 
-    napi_set_named_property(env, result_obj, "buffer", arraybuffer);
-    napi_set_named_property(env, result_obj, "columns", js_width);
-    napi_set_named_property(env, result_obj, "depth", js_depth);
-    napi_set_named_property(env, result_obj, "byteLength", js_byte_length);
+    void *packed_data;
+    size_t packed_len;
+    if (napi_get_arraybuffer_info(env, args[0], &packed_data, &packed_len) != napi_ok ||
+        packed_len < nk_default_alignment_k) {
+        napi_throw_error(env, NULL, "Invalid packed buffer");
+        return NULL;
+    }
 
-    return result_obj;
+    nk_dtype_t dtype = get_dtype(env, args[1]);
+    if (dtype == nk_dtype_unknown_k) {
+        napi_throw_error(env, NULL, "Unsupported dtype");
+        return NULL;
+    }
+
+    nk_dots_packed_shape_punned_t shape_fn = NULL;
+    nk_capability_t cap = nk_cap_serial_k;
+    nk_find_kernel_punned(nk_kernel_dots_packed_shape_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&shape_fn, &cap);
+    if (!shape_fn) {
+        napi_throw_error(env, NULL, "dots_packed_shape not available for this dtype");
+        return NULL;
+    }
+
+    nk_size_t columns = 0, depth = 0;
+    if (!check_status(env, shape_fn(packed_data, &columns, &depth, NULL))) return NULL;
+
+    napi_value result, js_columns, js_depth;
+    napi_create_object(env, &result);
+    napi_create_double(env, (double)columns, &js_columns);
+    napi_create_double(env, (double)depth, &js_depth);
+    napi_set_named_property(env, result, "columns", js_columns);
+    napi_set_named_property(env, result, "depth", js_depth);
+    return result;
 }
 
 /**
@@ -599,7 +611,7 @@ static napi_value api_dots_pack(napi_env env, napi_callback_info info) {
  *
  *  @code{.ts}
  *  (a: TypedArray, packed: ArrayBuffer, result: TypedArray, rows: number, columns: number,
- *      depth: number, aStride: number, resultStride: number, dtype: string, threads?: number)
+ *      depth: number, aStride: number, resultStride: number, dtype: DType, threads?: number)
  *  @endcode
  */
 static napi_value api_packed_common(napi_env env, napi_callback_info info, nk_kernel_kind_t kernel_kind) {
@@ -620,7 +632,11 @@ static napi_value api_packed_common(napi_env env, napi_callback_info info, nk_ke
     // arg[1]: ArrayBuffer packed
     void *packed_data;
     size_t packed_len;
-    napi_get_arraybuffer_info(env, args[1], &packed_data, &packed_len);
+    if (napi_get_arraybuffer_info(env, args[1], &packed_data, &packed_len) != napi_ok ||
+        packed_len < nk_default_alignment_k) {
+        napi_throw_error(env, NULL, "Invalid packed buffer");
+        return NULL;
+    }
 
     // arg[2]: TypedArray result
     void *result_data;
@@ -636,13 +652,9 @@ static napi_value api_packed_common(napi_env env, napi_callback_info info, nk_ke
     napi_get_value_uint32(env, args[6], &a_stride);
     napi_get_value_uint32(env, args[7], &result_stride);
 
-    // arg[8]: dtype string
-    char dtype_str[16];
-    size_t string_length;
-    napi_get_value_string_utf8(env, args[8], dtype_str, sizeof(dtype_str), &string_length);
-    nk_dtype_t dtype = parse_dtype_string(dtype_str);
+    nk_dtype_t dtype = get_dtype(env, args[8]);
     if (dtype == nk_dtype_unknown_k) {
-        napi_throw_error(env, NULL, "Unsupported dtype string");
+        napi_throw_error(env, NULL, "Unsupported dtype");
         return NULL;
     }
 
@@ -686,7 +698,7 @@ static napi_value api_euclideans_packed(napi_env env, napi_callback_info info) {
  *  @code{.ts}
  *  (vectors: TypedArray, result: TypedArray, nVectors: number, depth: number,
  *      vectorsStride: number, resultStride: number, rowsBegin: number, rowsEnd: number,
- *      dtype: string, threads?: number)
+ *      dtype: DType, threads?: number)
  *  @endcode
  */
 static napi_value api_symmetric_common(napi_env env, napi_callback_info info, nk_kernel_kind_t kernel_kind) {
@@ -719,13 +731,9 @@ static napi_value api_symmetric_common(napi_env env, napi_callback_info info, nk
     napi_get_value_uint32(env, args[6], &rows_begin);
     napi_get_value_uint32(env, args[7], &rows_end);
 
-    // arg[8]: dtype string
-    char dtype_str[16];
-    size_t string_length;
-    napi_get_value_string_utf8(env, args[8], dtype_str, sizeof(dtype_str), &string_length);
-    nk_dtype_t dtype = parse_dtype_string(dtype_str);
+    nk_dtype_t dtype = get_dtype(env, args[8]);
     if (dtype == nk_dtype_unknown_k) {
-        napi_throw_error(env, NULL, "Unsupported dtype string");
+        napi_throw_error(env, NULL, "Unsupported dtype");
         return NULL;
     }
 
@@ -802,6 +810,7 @@ napi_value Init(napi_env env, napi_value exports) {
         export_function(env, exports, "cast", api_cast) != napi_ok ||
         export_function(env, exports, "dotsPackedSize", api_dots_pack_size) != napi_ok ||
         export_function(env, exports, "dotsPack", api_dots_pack) != napi_ok ||
+        export_function(env, exports, "dotsPackedShape", api_dots_packed_shape) != napi_ok ||
         export_function(env, exports, "dotsPacked", api_dots_packed) != napi_ok ||
         export_function(env, exports, "angularsPacked", api_angulars_packed) != napi_ok ||
         export_function(env, exports, "euclideansPacked", api_euclideans_packed) != napi_ok ||

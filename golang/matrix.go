@@ -9,6 +9,7 @@ package numkong
 // #include "numkong/numkong.h"
 import "C"
 import (
+	"errors"
 	"runtime"
 	"sync"
 )
@@ -56,14 +57,14 @@ func (p *WorkerPool) Close() {
 	p.done.Wait()
 }
 
-// run splits [0, totalRows) across pool workers and blocks until all complete.
-func (p *WorkerPool) run(totalRows int, fn func(lo, hi int)) {
+// run splits [0, totalRows) across pool workers, blocks until all complete and joins their errors.
+func (p *WorkerPool) run(totalRows int, fn func(lo, hi int) error) error {
 	workers := min(len(p.tasks), totalRows)
 	if workers <= 0 {
-		fn(0, totalRows)
-		return
+		return fn(0, totalRows)
 	}
 	perWorker := divideRoundUp(totalRows, workers)
+	errs := make([]error, workers)
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
 		lo, hi := w*perWorker, min((w+1)*perWorker, totalRows)
@@ -73,10 +74,11 @@ func (p *WorkerPool) run(totalRows int, fn func(lo, hi int)) {
 		wg.Add(1)
 		p.tasks[w] <- func() {
 			defer wg.Done()
-			fn(lo, hi)
+			errs[w] = fn(lo, hi)
 		}
 	}
 	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // divideRoundUp divides rounding up, for tile and thread counts only.
@@ -84,131 +86,187 @@ func divideRoundUp(dividend, divisor int) int { return (dividend + divisor - 1) 
 
 // region DotsPackedMatrix WithPool methods
 
-// DotsF64WithPool is [DotsPackedF64] with the rows rows of a split across pool, each of
-// [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) DotsF64WithPool(a []float64, c []float64, rows int, pool *WorkerPool) {
-	pool.run(rows, func(lo, hi int) {
-		DotsPackedF64(a[lo*pm.depth:hi*pm.depth], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// DotsF64WithPool splits the input rows of [DotsPackedF64] across pool. For columns and depth from
+// [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least rows *
+// columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) DotsF64WithPool(a []float64, c []float64, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_f64_k, rows, len(a), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	return pool.run(rows, func(lo, hi int) error {
+		return DotsPackedF64(a[lo*depth:hi*depth], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// DotsF32WithPool is [DotsPackedF32] with the rows rows of a split across pool, each of
-// [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) DotsF32WithPool(a []float32, c []float64, rows int, pool *WorkerPool) {
-	pool.run(rows, func(lo, hi int) {
-		DotsPackedF32(a[lo*pm.depth:hi*pm.depth], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// DotsF32WithPool splits the input rows of [DotsPackedF32] across pool. For columns and depth from
+// [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least rows *
+// columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) DotsF32WithPool(a []float32, c []float64, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_f32_k, rows, len(a), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	return pool.run(rows, func(lo, hi int) error {
+		return DotsPackedF32(a[lo*depth:hi*depth], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// DotsI8WithPool is [DotsPackedI8] with the rows rows of a split across pool, each of
-// [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) DotsI8WithPool(a []int8, c []int32, rows int, pool *WorkerPool) {
-	pool.run(rows, func(lo, hi int) {
-		DotsPackedI8(a[lo*pm.depth:hi*pm.depth], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// DotsI8WithPool splits the input rows of [DotsPackedI8] across pool. For columns and depth from
+// [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least rows *
+// columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) DotsI8WithPool(a []int8, c []int32, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_i8_k, rows, len(a), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	return pool.run(rows, func(lo, hi int) error {
+		return DotsPackedI8(a[lo*depth:hi*depth], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// DotsU8WithPool is [DotsPackedU8] with the rows rows of a split across pool, each of
-// [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) DotsU8WithPool(a []uint8, c []uint32, rows int, pool *WorkerPool) {
-	pool.run(rows, func(lo, hi int) {
-		DotsPackedU8(a[lo*pm.depth:hi*pm.depth], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// DotsU8WithPool splits the input rows of [DotsPackedU8] across pool. For columns and depth from
+// [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least rows *
+// columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) DotsU8WithPool(a []uint8, c []uint32, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_u8_k, rows, len(a), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	return pool.run(rows, func(lo, hi int) error {
+		return DotsPackedU8(a[lo*depth:hi*depth], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// AngularsF64WithPool is [AngularsPackedF64] with the rows rows of a split across pool, each of
-// [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) AngularsF64WithPool(a []float64, c []float64, rows int, pool *WorkerPool) {
-	pool.run(rows, func(lo, hi int) {
-		AngularsPackedF64(a[lo*pm.depth:hi*pm.depth], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// AngularsF64WithPool splits the input rows of [AngularsPackedF64] across pool. For columns and
+// depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least
+// rows * columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) AngularsF64WithPool(a []float64, c []float64, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_f64_k, rows, len(a), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	return pool.run(rows, func(lo, hi int) error {
+		return AngularsPackedF64(a[lo*depth:hi*depth], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// AngularsF32WithPool is [AngularsPackedF32] with the rows rows of a split across pool, each of
-// [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) AngularsF32WithPool(a []float32, c []float64, rows int, pool *WorkerPool) {
-	pool.run(rows, func(lo, hi int) {
-		AngularsPackedF32(a[lo*pm.depth:hi*pm.depth], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// AngularsF32WithPool splits the input rows of [AngularsPackedF32] across pool. For columns and
+// depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least
+// rows * columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) AngularsF32WithPool(a []float32, c []float64, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_f32_k, rows, len(a), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	return pool.run(rows, func(lo, hi int) error {
+		return AngularsPackedF32(a[lo*depth:hi*depth], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// AngularsI8WithPool is [AngularsPackedI8] with the rows rows of a split across pool, each of
-// [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) AngularsI8WithPool(a []int8, c []float32, rows int, pool *WorkerPool) {
-	pool.run(rows, func(lo, hi int) {
-		AngularsPackedI8(a[lo*pm.depth:hi*pm.depth], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// AngularsI8WithPool splits the input rows of [AngularsPackedI8] across pool. For columns and depth
+// from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least rows *
+// columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) AngularsI8WithPool(a []int8, c []float32, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_i8_k, rows, len(a), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	return pool.run(rows, func(lo, hi int) error {
+		return AngularsPackedI8(a[lo*depth:hi*depth], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// AngularsU8WithPool is [AngularsPackedU8] with the rows rows of a split across pool, each of
-// [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) AngularsU8WithPool(a []uint8, c []float32, rows int, pool *WorkerPool) {
-	pool.run(rows, func(lo, hi int) {
-		AngularsPackedU8(a[lo*pm.depth:hi*pm.depth], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// AngularsU8WithPool splits the input rows of [AngularsPackedU8] across pool. For columns and depth
+// from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least rows *
+// columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) AngularsU8WithPool(a []uint8, c []float32, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_u8_k, rows, len(a), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	return pool.run(rows, func(lo, hi int) error {
+		return AngularsPackedU8(a[lo*depth:hi*depth], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// EuclideansF64WithPool is [EuclideansPackedF64] with the rows rows of a split across pool, each
-// of [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) EuclideansF64WithPool(a []float64, c []float64, rows int, pool *WorkerPool) {
-	pool.run(rows, func(lo, hi int) {
-		EuclideansPackedF64(a[lo*pm.depth:hi*pm.depth], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// EuclideansF64WithPool splits the input rows of [EuclideansPackedF64] across pool. For columns and
+// depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least
+// rows * columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) EuclideansF64WithPool(a []float64, c []float64, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_f64_k, rows, len(a), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	return pool.run(rows, func(lo, hi int) error {
+		return EuclideansPackedF64(a[lo*depth:hi*depth], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// EuclideansF32WithPool is [EuclideansPackedF32] with the rows rows of a split across pool, each
-// of [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) EuclideansF32WithPool(a []float32, c []float64, rows int, pool *WorkerPool) {
-	pool.run(rows, func(lo, hi int) {
-		EuclideansPackedF32(a[lo*pm.depth:hi*pm.depth], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// EuclideansF32WithPool splits the input rows of [EuclideansPackedF32] across pool. For columns and
+// depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least
+// rows * columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) EuclideansF32WithPool(a []float32, c []float64, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_f32_k, rows, len(a), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	return pool.run(rows, func(lo, hi int) error {
+		return EuclideansPackedF32(a[lo*depth:hi*depth], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// EuclideansI8WithPool is [EuclideansPackedI8] with the rows rows of a split across pool, each of
-// [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) EuclideansI8WithPool(a []int8, c []float32, rows int, pool *WorkerPool) {
-	pool.run(rows, func(lo, hi int) {
-		EuclideansPackedI8(a[lo*pm.depth:hi*pm.depth], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// EuclideansI8WithPool splits the input rows of [EuclideansPackedI8] across pool. For columns and
+// depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least
+// rows * columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) EuclideansI8WithPool(a []int8, c []float32, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_i8_k, rows, len(a), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	return pool.run(rows, func(lo, hi int) error {
+		return EuclideansPackedI8(a[lo*depth:hi*depth], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// EuclideansU8WithPool is [EuclideansPackedU8] with the rows rows of a split across pool, each of
-// [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) EuclideansU8WithPool(a []uint8, c []float32, rows int, pool *WorkerPool) {
-	pool.run(rows, func(lo, hi int) {
-		EuclideansPackedU8(a[lo*pm.depth:hi*pm.depth], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// EuclideansU8WithPool splits the input rows of [EuclideansPackedU8] across pool. For columns and
+// depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least
+// rows * columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) EuclideansU8WithPool(a []uint8, c []float32, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_u8_k, rows, len(a), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	return pool.run(rows, func(lo, hi int) error {
+		return EuclideansPackedU8(a[lo*depth:hi*depth], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// HammingsU1WithPool is [HammingsPackedU1] with the rows vectors of a split across pool, each of
-// [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) HammingsU1WithPool(vectors []byte, c []uint32, rows int, pool *WorkerPool) {
-	bytesPerVec := DimensionsToValues("u1", pm.depth)
-	pool.run(rows, func(lo, hi int) {
-		HammingsPackedU1(vectors[lo*bytesPerVec:hi*bytesPerVec], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// HammingsU1WithPool splits the input rows of [HammingsPackedU1] across pool. For columns and depth
+// from [DotsPackedMatrix.Shape], vectors holds at least rows * (depth / 8) bytes and c holds at
+// least rows * columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) HammingsU1WithPool(vectors []byte, c []uint32, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_u1_k, rows, len(vectors), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	bytesPerVec := depth / int(C.nk_dimensions_per_value(C.nk_u1_k))
+	return pool.run(rows, func(lo, hi int) error {
+		return HammingsPackedU1(vectors[lo*bytesPerVec:hi*bytesPerVec], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
-// JaccardsU1WithPool is [JaccardsPackedU1] with the rows vectors of a split across pool, each of
-// [DotsPackedMatrix.Depth] dimensions, while c holds at least rows * [DotsPackedMatrix.Columns]
-// entries.
-func (pm DotsPackedMatrix) JaccardsU1WithPool(vectors []byte, c []float32, rows int, pool *WorkerPool) {
-	bytesPerVec := DimensionsToValues("u1", pm.depth)
-	pool.run(rows, func(lo, hi int) {
-		JaccardsPackedU1(vectors[lo*bytesPerVec:hi*bytesPerVec], pm, c[lo*pm.columns:hi*pm.columns], hi-lo)
+// JaccardsU1WithPool splits the input rows of [JaccardsPackedU1] across pool. For columns and depth
+// from [DotsPackedMatrix.Shape], vectors holds at least rows * (depth / 8) bytes and c holds at
+// least rows * columns values. Each worker writes a disjoint range of rows.
+func (pm DotsPackedMatrix) JaccardsU1WithPool(vectors []byte, c []float32, rows int, pool *WorkerPool) error {
+	columns, depth, err := pm.checkedShape(C.nk_u1_k, rows, len(vectors), len(c))
+	if err != nil || rows == 0 {
+		return err
+	}
+	bytesPerVec := depth / int(C.nk_dimensions_per_value(C.nk_u1_k))
+	return pool.run(rows, func(lo, hi int) error {
+		return JaccardsPackedU1(vectors[lo*bytesPerVec:hi*bytesPerVec], pm, c[lo*columns:hi*columns], hi-lo)
 	})
 }
 
@@ -219,214 +277,168 @@ func (pm DotsPackedMatrix) JaccardsU1WithPool(vectors []byte, c []float32, rows 
 // DotsSymmetricF64WithPool is [DotsSymmetricF64] with the nVectors rows split across pool, the
 // vectors stored row-major; only entries with row <= column are written into result, which holds at
 // least nVectors * nVectors entries.
-func DotsSymmetricF64WithPool(vectors []float64, nVectors, depth int, result []float64, pool *WorkerPool) {
-	if len(vectors) < nVectors*depth {
-		panic("input slice too short for the given nVectors and depth")
+func DotsSymmetricF64WithPool(vectors []float64, nVectors, depth int, result []float64, pool *WorkerPool) error {
+	if err := checkRows(C.nk_f64_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		dotsSymmetricF64(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return dotsSymmetricF64(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // DotsSymmetricF32WithPool is [DotsSymmetricF32] with the nVectors rows split across pool, the
 // vectors stored row-major; only entries with row <= column are written into result, which holds at
 // least nVectors * nVectors entries.
-func DotsSymmetricF32WithPool(vectors []float32, nVectors, depth int, result []float64, pool *WorkerPool) {
-	if len(vectors) < nVectors*depth {
-		panic("input slice too short for the given nVectors and depth")
+func DotsSymmetricF32WithPool(vectors []float32, nVectors, depth int, result []float64, pool *WorkerPool) error {
+	if err := checkRows(C.nk_f32_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		dotsSymmetricF32(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return dotsSymmetricF32(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // DotsSymmetricI8WithPool is [DotsSymmetricI8] with the nVectors rows split across pool, the
 // vectors stored row-major; only entries with row <= column are written into result, which holds at
 // least nVectors * nVectors entries.
-func DotsSymmetricI8WithPool(vectors []int8, nVectors, depth int, result []int32, pool *WorkerPool) {
-	if len(vectors) < nVectors*depth {
-		panic("input slice too short for the given nVectors and depth")
+func DotsSymmetricI8WithPool(vectors []int8, nVectors, depth int, result []int32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_i8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		dotsSymmetricI8(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return dotsSymmetricI8(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // DotsSymmetricU8WithPool is [DotsSymmetricU8] with the nVectors rows split across pool, the
 // vectors stored row-major; only entries with row <= column are written into result, which holds at
 // least nVectors * nVectors entries.
-func DotsSymmetricU8WithPool(vectors []uint8, nVectors, depth int, result []uint32, pool *WorkerPool) {
-	if len(vectors) < nVectors*depth {
-		panic("input slice too short for the given nVectors and depth")
+func DotsSymmetricU8WithPool(vectors []uint8, nVectors, depth int, result []uint32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_u8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		dotsSymmetricU8(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return dotsSymmetricU8(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // AngularsSymmetricF64WithPool is [AngularsSymmetricF64] with the nVectors rows split across pool,
 // the vectors stored row-major; only entries with row <= column are written into result, which
 // holds at least nVectors * nVectors entries.
-func AngularsSymmetricF64WithPool(vectors []float64, nVectors, depth int, result []float64, pool *WorkerPool) {
-	if len(vectors) < nVectors*depth {
-		panic("input slice too short for the given nVectors and depth")
+func AngularsSymmetricF64WithPool(vectors []float64, nVectors, depth int, result []float64, pool *WorkerPool) error {
+	if err := checkRows(C.nk_f64_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		angularsSymmetricF64(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return angularsSymmetricF64(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // AngularsSymmetricF32WithPool is [AngularsSymmetricF32] with the nVectors rows split across pool,
 // the vectors stored row-major; only entries with row <= column are written into result, which
 // holds at least nVectors * nVectors entries.
-func AngularsSymmetricF32WithPool(vectors []float32, nVectors, depth int, result []float64, pool *WorkerPool) {
-	if len(vectors) < nVectors*depth {
-		panic("input slice too short for the given nVectors and depth")
+func AngularsSymmetricF32WithPool(vectors []float32, nVectors, depth int, result []float64, pool *WorkerPool) error {
+	if err := checkRows(C.nk_f32_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		angularsSymmetricF32(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return angularsSymmetricF32(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // AngularsSymmetricI8WithPool is [AngularsSymmetricI8] with the nVectors rows split across pool,
 // the vectors stored row-major; only entries with row <= column are written into result, which
 // holds at least nVectors * nVectors entries.
-func AngularsSymmetricI8WithPool(vectors []int8, nVectors, depth int, result []float32, pool *WorkerPool) {
-	if len(vectors) < nVectors*depth {
-		panic("input slice too short for the given nVectors and depth")
+func AngularsSymmetricI8WithPool(vectors []int8, nVectors, depth int, result []float32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_i8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		angularsSymmetricI8(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return angularsSymmetricI8(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // AngularsSymmetricU8WithPool is [AngularsSymmetricU8] with the nVectors rows split across pool,
 // the vectors stored row-major; only entries with row <= column are written into result, which
 // holds at least nVectors * nVectors entries.
-func AngularsSymmetricU8WithPool(vectors []uint8, nVectors, depth int, result []float32, pool *WorkerPool) {
-	if len(vectors) < nVectors*depth {
-		panic("input slice too short for the given nVectors and depth")
+func AngularsSymmetricU8WithPool(vectors []uint8, nVectors, depth int, result []float32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_u8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		angularsSymmetricU8(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return angularsSymmetricU8(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // EuclideansSymmetricF64WithPool is [EuclideansSymmetricF64] with the nVectors rows split across
 // pool, the vectors stored row-major; only entries with row <= column are written into result,
 // which holds at least nVectors * nVectors entries.
-func EuclideansSymmetricF64WithPool(vectors []float64, nVectors, depth int, result []float64, pool *WorkerPool) {
-	if len(vectors) < nVectors*depth {
-		panic("input slice too short for the given nVectors and depth")
+func EuclideansSymmetricF64WithPool(vectors []float64, nVectors, depth int, result []float64, pool *WorkerPool) error {
+	if err := checkRows(C.nk_f64_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		euclideansSymmetricF64(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return euclideansSymmetricF64(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // EuclideansSymmetricF32WithPool is [EuclideansSymmetricF32] with the nVectors rows split across
 // pool, the vectors stored row-major; only entries with row <= column are written into result,
 // which holds at least nVectors * nVectors entries.
-func EuclideansSymmetricF32WithPool(vectors []float32, nVectors, depth int, result []float64, pool *WorkerPool) {
-	if len(vectors) < nVectors*depth {
-		panic("input slice too short for the given nVectors and depth")
+func EuclideansSymmetricF32WithPool(vectors []float32, nVectors, depth int, result []float64, pool *WorkerPool) error {
+	if err := checkRows(C.nk_f32_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		euclideansSymmetricF32(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return euclideansSymmetricF32(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // EuclideansSymmetricI8WithPool is [EuclideansSymmetricI8] with the nVectors rows split across
 // pool, the vectors stored row-major; only entries with row <= column are written into result,
 // which holds at least nVectors * nVectors entries.
-func EuclideansSymmetricI8WithPool(vectors []int8, nVectors, depth int, result []float32, pool *WorkerPool) {
-	if len(vectors) < nVectors*depth {
-		panic("input slice too short for the given nVectors and depth")
+func EuclideansSymmetricI8WithPool(vectors []int8, nVectors, depth int, result []float32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_i8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		euclideansSymmetricI8(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return euclideansSymmetricI8(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // EuclideansSymmetricU8WithPool is [EuclideansSymmetricU8] with the nVectors rows split across
 // pool, the vectors stored row-major; only entries with row <= column are written into result,
 // which holds at least nVectors * nVectors entries.
-func EuclideansSymmetricU8WithPool(vectors []uint8, nVectors, depth int, result []float32, pool *WorkerPool) {
-	if len(vectors) < nVectors*depth {
-		panic("input slice too short for the given nVectors and depth")
+func EuclideansSymmetricU8WithPool(vectors []uint8, nVectors, depth int, result []float32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_u8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		euclideansSymmetricU8(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return euclideansSymmetricU8(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // HammingsSymmetricU1WithPool is [HammingsSymmetricU1] with the nVectors rows split across pool.
 // The depth is a multiple of 8, and only entries with row <= column are written into result, which
 // holds at least nVectors * nVectors entries.
-func HammingsSymmetricU1WithPool(vectors []byte, nVectors, depth int, result []uint32, pool *WorkerPool) {
-	validateDimensions("u1", depth)
-	bytesPerVec := DimensionsToValues("u1", depth)
-	if len(vectors) < nVectors*bytesPerVec {
-		panic("input slice too short for the given nVectors and depth")
+func HammingsSymmetricU1WithPool(vectors []byte, nVectors, depth int, result []uint32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_u1_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		hammingsSymmetricU1(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return hammingsSymmetricU1(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 
 // JaccardsSymmetricU1WithPool is [JaccardsSymmetricU1] with the nVectors rows split across pool.
 // The depth is a multiple of 8, and only entries with row <= column are written into result, which
 // holds at least nVectors * nVectors entries.
-func JaccardsSymmetricU1WithPool(vectors []byte, nVectors, depth int, result []float32, pool *WorkerPool) {
-	validateDimensions("u1", depth)
-	bytesPerVec := DimensionsToValues("u1", depth)
-	if len(vectors) < nVectors*bytesPerVec {
-		panic("input slice too short for the given nVectors and depth")
+func JaccardsSymmetricU1WithPool(vectors []byte, nVectors, depth int, result []float32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_u1_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	pool.run(nVectors, func(lo, hi int) {
-		jaccardsSymmetricU1(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(nVectors, func(lo, hi int) error {
+		return jaccardsSymmetricU1(vectors, nVectors, depth, result, lo, hi)
 	})
 }
 

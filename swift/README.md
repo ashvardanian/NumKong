@@ -31,7 +31,7 @@ __Owning tensors.__
 __Explicit matrix views.__
 `MatrixView` and `MatrixSpan` make strides and ownership visible.
 __Reusable packed matrices.__
-`PackedMatrix` owns its internal packed buffer and can be reused across repeated queries.
+`DotsPackedMatrix` owns its internal packed buffer and can be reused across repeated queries.
 __Binary metrics.__
 `U1x8` packs 8 bits per byte; Hamming and Jaccard kernels operate directly on those packed words.
 __MaxSim and ColBERT-style late interaction.__
@@ -50,7 +50,7 @@ Packing handles internal layout itself.
 | Operation families           | dots, distances and more ¹   | dots, distances, FFT, some BLAS   | matmul, elementwise, reductions, FFT |
 | Precision                    | sub-byte to Float64 ²        | Float32, Float64, limited Float16 | Float16, BFloat16 and Float32 ³      |
 | Runtime SIMD dispatch        | per call ⁴                   | Apple-only, no ISA selection      | GPU dispatch only                    |
-| Packed matrix, GEMM-like     | `PackedMatrix` ⁵             | BLAS GEMM                         | GEMM in a graph, cached              |
+| Packed matrix, GEMM-like     | `DotsPackedMatrix` ⁵         | BLAS GEMM                         | GEMM in a graph, cached              |
 | Symmetric kernels, SYRK-like | skips duplicate pairs ⁶      | `cblas_ssyrk`, rank-k updates     | no duplicate-pair skipping           |
 | Collection-based API         | any `RandomAccessCollection` | pointer-based vDSP                | `MLXArray`-based                     |
 | Memory model                 | caller-owned buffers ⁷       | `UnsafePointer`, caller-managed   | graph-managed, cached                |
@@ -61,7 +61,7 @@ Packing handles internal layout itself.
 > ⁴ The highest capability the CPU runs and the build holds, across x86, Arm and RISC-V.
 > ⁵ Packs once, then reused across query batches.
 > ⁶ `dotsSymmetric`, `angularsSymmetric` and their siblings, up to 2x faster.
-> ⁷ `Tensor` and `PackedMatrix` own their storage.
+> ⁷ `Tensor` and `DotsPackedMatrix` own their storage.
 
 [mlx]: https://github.com/ml-explore/mlx
 
@@ -196,10 +196,12 @@ The ownership model is explicit:
 
 - `MatrixView<Element>` is a non-owning immutable view.
 - `MatrixSpan<Element>` is a non-owning mutable view.
-- `PackedMatrix<Element>` owns one internal packed buffer and deallocates it on `deinit`.
+- `DotsPackedMatrix<Element>` and `MaxSimPackedMatrix<Element>` own one packed buffer each and deallocate it on `deinit`.
 - `Tensor<Element>` owns its element storage and deallocates it on `deinit`.
 
-`PackedMatrix` allocates its internal payload with `UnsafeMutableRawPointer.allocate(byteCount:alignment:)`.
+Both packed owners allocate their payload with `UnsafeMutableRawBufferPointer.allocate(byteCount:alignment:)`.
+They store no sizes of their own, and `shape()` reads them from the header.
+`withBytes` lends the packed bytes as a `RawSpan` for the duration of a closure.
 The alignment is 64 bytes for the owned packed buffer.
 That does _not_ mean your source matrix must be aligned.
 Packing accepts ordinary Swift-managed buffers and handles the internal layout itself.
@@ -215,7 +217,7 @@ try a.withUnsafeBufferPointer { aPtr in
             let aView = MatrixView(baseAddress: aPtr.baseAddress!, rows: 2, columns: 3)
             let bView = MatrixView(baseAddress: bPtr.baseAddress!, rows: 2, columns: 3)
             var cSpan = MatrixSpan(baseAddress: outPtr.baseAddress!, rows: 2, columns: 2)
-            let packed = try PackedMatrix<Float32>(packing: bView)
+            let packed = try DotsPackedMatrix<Float32>(packing: bView)
             try dotsPacked(aView, packed, &cSpan)
         }
     }
@@ -239,7 +241,8 @@ import NumKong
 let a = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6], rows: 2, columns: 3)
 let b = try Tensor<Float32>.fromArray([7, 8, 9, 1, 0, 1], rows: 2, columns: 3)
 
-let packed = try b.packForDots()           // PackedMatrix<Float32>, owned
+let packed = try b.packForDots()           // DotsPackedMatrix<Float32>, owned
+let shape  = try packed.shape()            // DotsPackedShape(columns: 2, depth: 3)
 let dots   = try a.dotsPacked(packed)      // Tensor<Float64>, 2x2
 let angs   = try a.angularsPacked(packed)  // Tensor<Float64>, 2x2
 let eucs   = try a.euclideansPacked(packed)// Tensor<Float64>, 2x2
@@ -247,7 +250,7 @@ let eucs   = try a.euclideansPacked(packed)// Tensor<Float64>, 2x2
 assert(dots.rows == 2 && dots.columns == 2)
 ```
 
-The free-function API (`dotsPacked`, `angularsPacked`, etc.) accepts `MatrixView`, `PackedMatrix`, and `MatrixSpan` directly for cases where you need manual buffer management — see the verbosity comparison in the Tensors section above.
+The free-function API (`dotsPacked`, `angularsPacked`, etc.) accepts `MatrixView`, `DotsPackedMatrix`, and `MatrixSpan` directly for cases where you need manual buffer management — see the verbosity comparison in the Tensors section above.
 
 ## Symmetric Matrix Kernels
 
@@ -290,7 +293,7 @@ let t = try rawBits.withUnsafeMutableBufferPointer { buf -> Tensor<U1x8> in
     return try Tensor<U1x8>.fromArray(data, rows: rows, columns: columns)
 }
 
-let packed = try PackedMatrix<U1x8>(packing: t.view())
+let packed = try DotsPackedMatrix<U1x8>(packing: t.view())
 
 // Cross-matrix Hamming distances: shape [8, 8]
 let hammings = try t.hammingsPacked(packed)  // Tensor<UInt32>
@@ -423,10 +426,10 @@ The matrix kernel output types follow a similar pattern but vary for the mini-fl
 
 ## Geospatial Metrics
 
-The Swift geospatial helpers operate on four coordinate arrays, two per point set.
-They score every point of the first set against every point of the second.
-Inputs are in radians.
-Outputs are in meters, row-major with one row per point of the first set.
+`HaversinesPackedMatrix` and `VincentysPackedMatrix` pack a set of points once, two coordinate spans in radians.
+`shape()` reads their point count back.
+`haversinesPacked` and `vincentysPacked` score every point of one pack against every point of another.
+Outputs are in meters, row-major with one row per point of the first pack.
 
 ```swift
 import NumKong
@@ -437,15 +440,12 @@ let libertyLongitudes: [Float64] = [-1.2923203180]
 let bigBenLatitudes: [Float64] = [0.8988567821]
 let bigBenLongitudes: [Float64] = [-0.0021746802]
 
-let ellipsoidal = vincentys(
-    aLatitudes: libertyLatitudes, aLongitudes: libertyLongitudes,
-    bLatitudes: bigBenLatitudes, bLongitudes: bigBenLongitudes) // ≈ [5,589,857] m
-let spherical = haversines(
-    aLatitudes: libertyLatitudes, aLongitudes: libertyLongitudes,
-    bLatitudes: bigBenLatitudes, bLongitudes: bigBenLongitudes) // ≈ [5,574,848] m
+let liberty = try VincentysPackedMatrix(latitudes: libertyLatitudes.span, longitudes: libertyLongitudes.span)
+let bigBen = try VincentysPackedMatrix(latitudes: bigBenLatitudes.span, longitudes: bigBenLongitudes.span)
+let ellipsoidal = try liberty.vincentysPacked(bigBen) // ≈ 5,589,857 m on WGS-84
 ```
 
-The low-level `UnsafeBufferPointer` static methods on `Float64` remain available for zero-copy use cases.
+The free functions `haversinesPacked(_:_:_:)` and `vincentysPacked(_:_:_:)` write into a caller-owned `MatrixSpan<Float64>`.
 
 ## Runtime Dispatch
 

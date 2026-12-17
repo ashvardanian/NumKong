@@ -2,6 +2,7 @@
 //
 // File: golang/sets_test.go
 // Author: Ash Vardanian
+// Date: September 25, 2026
 
 package numkong_test
 
@@ -17,7 +18,9 @@ func TestHammingsSymmetricU1(t *testing.T) {
 	n, depth := 3, 8
 	vectors := []byte{0xFF, 0x00, 0x0F} // all ones, all zeros, half
 	result := make([]uint32, n*n)
-	numkong.HammingsSymmetricU1(vectors, n, depth, result)
+	if err := numkong.HammingsSymmetricU1(vectors, n, depth, result); err != nil {
+		t.Fatal(err)
+	}
 
 	// Diagonal should be 0
 	for i := 0; i < n; i++ {
@@ -40,10 +43,15 @@ func TestHammingsPackedU1(t *testing.T) {
 	v := []byte{0xFF, 0x0F} // 2 row vectors
 	b := []byte{0x00, 0x0F} // 2 column vectors to pack
 
-	bPacked := numkong.NewDotsPackedMatrixU1(b, columns, depth)
+	bPacked, err := numkong.NewDotsPackedMatrixU1(b, columns, depth)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	result := make([]uint32, rows*columns)
-	numkong.HammingsPackedU1(v, bPacked, result, rows)
+	if err := numkong.HammingsPackedU1(v, bPacked, result, rows); err != nil {
+		t.Fatal(err)
+	}
 
 	// v[0]=0xFF vs b[0]=0x00: 8 bits differ
 	if result[0*columns+0] != 8 {
@@ -67,7 +75,9 @@ func TestJaccardsSymmetricU1(t *testing.T) {
 	n, depth := 3, 8
 	vectors := []byte{0xFF, 0x00, 0x0F}
 	result := make([]float32, n*n)
-	numkong.JaccardsSymmetricU1(vectors, n, depth, result)
+	if err := numkong.JaccardsSymmetricU1(vectors, n, depth, result); err != nil {
+		t.Fatal(err)
+	}
 
 	// Diagonal should be 0
 	for i := 0; i < n; i++ {
@@ -86,10 +96,15 @@ func TestJaccardsPackedU1(t *testing.T) {
 	v := []byte{0xFF, 0x0F}
 	b := []byte{0x00, 0xFF}
 
-	bPacked := numkong.NewDotsPackedMatrixU1(b, columns, depth)
+	bPacked, err := numkong.NewDotsPackedMatrixU1(b, columns, depth)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	result := make([]float32, rows*columns)
-	numkong.JaccardsPackedU1(v, bPacked, result, rows)
+	if err := numkong.JaccardsPackedU1(v, bPacked, result, rows); err != nil {
+		t.Fatal(err)
+	}
 
 	// v[0]=0xFF vs b[1]=0xFF: identical → Jaccard distance = 0
 	if math.Abs(float64(result[0*columns+1])) > 0.01 {

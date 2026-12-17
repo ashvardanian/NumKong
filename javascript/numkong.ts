@@ -32,7 +32,7 @@ import { createRequire } from "node:module";
 import * as path from "node:path";
 import { existsSync } from "node:fs";
 import { getFileName, getRoot } from "bindings";
-import { setConversionFunctions, Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, PackedMatrix, DType, dtypeToString, dimensionsToValues, outputDType, KernelFamily } from "./types.js";
+import { setConversionFunctions, Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, DotsPackedMatrix, DotsPackedShape, DType, dimensionsToValues, outputDType, KernelFamily, setPackedShapeReader } from "./types.js";
 
 function loadNativeAddon(): any {
   // Duplicate-libomp guard. We ship our own `libomp.dylib` next to
@@ -85,7 +85,8 @@ if (addon) {
   );
 }
 
-export { Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, PackedMatrix, outputDType };
+export { Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, DotsPackedMatrix, outputDType };
+export type { DotsPackedShape };
 
 /** Convert a single FP16 value, as uint16 bits, to FP32. */
 export const castF16ToF32 = addon.castF16ToF32;
@@ -116,7 +117,7 @@ export type NumericArray = Float64Array | Float32Array | Int8Array | Uint8Array;
 /** Extended array types supported by distance metrics with explicit dtype parameter.
  *
  *  Includes Uint16Array, the backing type for Float16Array and BFloat16Array, in addition to the
- *  auto-detected types. Pass a dtype string as the third argument to distance functions when using
+ *  auto-detected types. Pass a `DType` as the third argument to distance functions when using
  *  custom types. */
 export type DistanceArray = Float64Array | Float32Array | Int8Array | Uint8Array | Uint16Array;
 
@@ -228,75 +229,75 @@ export const Capability: Readonly<Record<string, bigint>> = Object.freeze(addon.
  *  Computes the squared Euclidean distance between two vectors.
  *  @param a - The first vector, as TypedArray or TensorBase.
  *  @param b - The second vector, matching the type and length of `a`.
- *  @param dtype - Optional dtype string for custom types, e.g. 'f16', 'bf16', 'e4m3'.
+ *  @param dtype - Optional dtype for custom types, e.g. `DType.F16`, `DType.BF16`, `DType.E4M3`.
  *  @returns The squared Euclidean distance between `a` and `b`.
  */
 export function sqeuclidean(a: NumericArray, b: NumericArray): number;
 export function sqeuclidean(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function sqeuclidean(a: TensorBase, b: TensorBase): number;
 export function sqeuclidean(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.sqeuclidean(u.arr, v.arr, dtypeToString(u.dtype)); }
-  return dtype !== undefined ? addon.sqeuclidean(a, b, dtypeToString(dtype)) : addon.sqeuclidean(a, b);
+  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.sqeuclidean(u.arr, v.arr, u.dtype); }
+  return dtype !== undefined ? addon.sqeuclidean(a, b, dtype) : addon.sqeuclidean(a, b);
 }
 
 /**
  *  Computes the Euclidean distance between two vectors.
  *  @param a - The first vector, as TypedArray or TensorBase.
  *  @param b - The second vector, matching the type and length of `a`.
- *  @param dtype - Optional dtype string for custom types, e.g. 'f16', 'bf16', 'e4m3'.
+ *  @param dtype - Optional dtype for custom types, e.g. `DType.F16`, `DType.BF16`, `DType.E4M3`.
  *  @returns The Euclidean distance between `a` and `b`.
  */
 export function euclidean(a: NumericArray, b: NumericArray): number;
 export function euclidean(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function euclidean(a: TensorBase, b: TensorBase): number;
 export function euclidean(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.euclidean(u.arr, v.arr, dtypeToString(u.dtype)); }
-  return dtype !== undefined ? addon.euclidean(a, b, dtypeToString(dtype)) : addon.euclidean(a, b);
+  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.euclidean(u.arr, v.arr, u.dtype); }
+  return dtype !== undefined ? addon.euclidean(a, b, dtype) : addon.euclidean(a, b);
 }
 
 /**
  *  Computes the angular distance between two vectors.
  *  @param a - The first vector, as TypedArray or TensorBase.
  *  @param b - The second vector, matching the type and length of `a`.
- *  @param dtype - Optional dtype string for custom types, e.g. 'f16', 'bf16', 'e4m3'.
+ *  @param dtype - Optional dtype for custom types, e.g. `DType.F16`, `DType.BF16`, `DType.E4M3`.
  *  @returns The angular distance between `a` and `b`.
  */
 export function angular(a: NumericArray, b: NumericArray): number;
 export function angular(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function angular(a: TensorBase, b: TensorBase): number;
 export function angular(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.angular(u.arr, v.arr, dtypeToString(u.dtype)); }
-  return dtype !== undefined ? addon.angular(a, b, dtypeToString(dtype)) : addon.angular(a, b);
+  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.angular(u.arr, v.arr, u.dtype); }
+  return dtype !== undefined ? addon.angular(a, b, dtype) : addon.angular(a, b);
 }
 
 /**
  *  Computes the inner product of two vectors, the same as the dot product.
  *  @param a - The first vector, as TypedArray or TensorBase.
  *  @param b - The second vector, matching the type and length of `a`.
- *  @param dtype - Optional dtype string for custom types, e.g. 'f16', 'bf16', 'e4m3'.
+ *  @param dtype - Optional dtype for custom types, e.g. `DType.F16`, `DType.BF16`, `DType.E4M3`.
  *  @returns The inner product of `a` and `b`.
  */
 export function inner(a: NumericArray, b: NumericArray): number;
 export function inner(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function inner(a: TensorBase, b: TensorBase): number;
 export function inner(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.inner(u.arr, v.arr, dtypeToString(u.dtype)); }
-  return dtype !== undefined ? addon.inner(a, b, dtypeToString(dtype)) : addon.inner(a, b);
+  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.inner(u.arr, v.arr, u.dtype); }
+  return dtype !== undefined ? addon.inner(a, b, dtype) : addon.inner(a, b);
 }
 
 /**
  *  Computes the dot product of two vectors, the same as the inner product.
  *  @param a - The first vector, as TypedArray or TensorBase.
  *  @param b - The second vector, matching the type and length of `a`.
- *  @param dtype - Optional dtype string for custom types, e.g. 'f16', 'bf16', 'e4m3'.
+ *  @param dtype - Optional dtype for custom types, e.g. `DType.F16`, `DType.BF16`, `DType.E4M3`.
  *  @returns The dot product of `a` and `b`.
  */
 export function dot(a: NumericArray, b: NumericArray): number;
 export function dot(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function dot(a: TensorBase, b: TensorBase): number;
 export function dot(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.dot(u.arr, v.arr, dtypeToString(u.dtype)); }
-  return dtype !== undefined ? addon.dot(a, b, dtypeToString(dtype)) : addon.dot(a, b);
+  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.dot(u.arr, v.arr, u.dtype); }
+  return dtype !== undefined ? addon.dot(a, b, dtype) : addon.dot(a, b);
 }
 
 /**
@@ -339,15 +340,15 @@ export const jaccard = (a: Uint8Array | BinaryArray | TensorBase, b: Uint8Array 
  *
  *  @param a - The first probability distribution, as Float32Array, Float64Array, or TensorBase.
  *  @param b - The second probability distribution, matching the type and length of `a`.
- *  @param dtype - Optional dtype string for custom types, e.g. 'f16', 'bf16'.
+ *  @param dtype - Optional dtype for custom types, e.g. `DType.F16`, `DType.BF16`.
  *  @returns The Kullback-Leibler divergence KL(a || b) = Σ a[i] · log(a[i] / b[i]).
  */
 export function kullbackleibler(a: Float64Array | Float32Array, b: Float64Array | Float32Array): number;
 export function kullbackleibler(a: Float64Array | Float32Array | Uint16Array, b: Float64Array | Float32Array | Uint16Array, dtype: DType): number;
 export function kullbackleibler(a: TensorBase, b: TensorBase): number;
 export function kullbackleibler(a: Float64Array | Float32Array | Uint16Array | TensorBase, b: Float64Array | Float32Array | Uint16Array | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.kullbackleibler(u.arr, v.arr, dtypeToString(u.dtype)); }
-  return dtype !== undefined ? addon.kullbackleibler(a, b, dtypeToString(dtype)) : addon.kullbackleibler(a, b);
+  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.kullbackleibler(u.arr, v.arr, u.dtype); }
+  return dtype !== undefined ? addon.kullbackleibler(a, b, dtype) : addon.kullbackleibler(a, b);
 }
 
 /**
@@ -360,15 +361,15 @@ export function kullbackleibler(a: Float64Array | Float32Array | Uint16Array | T
  *
  *  @param a - The first probability distribution, as Float32Array, Float64Array, or TensorBase.
  *  @param b - The second probability distribution, matching the type and length of `a`.
- *  @param dtype - Optional dtype string for custom types, e.g. 'f16', 'bf16'.
+ *  @param dtype - Optional dtype for custom types, e.g. `DType.F16`, `DType.BF16`.
  *  @returns The Jensen-Shannon distance between `a` and `b`.
  */
 export function jensenshannon(a: Float64Array | Float32Array, b: Float64Array | Float32Array): number;
 export function jensenshannon(a: Float64Array | Float32Array | Uint16Array, b: Float64Array | Float32Array | Uint16Array, dtype: DType): number;
 export function jensenshannon(a: TensorBase, b: TensorBase): number;
 export function jensenshannon(a: Float64Array | Float32Array | Uint16Array | TensorBase, b: Float64Array | Float32Array | Uint16Array | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.jensenshannon(u.arr, v.arr, dtypeToString(u.dtype)); }
-  return dtype !== undefined ? addon.jensenshannon(a, b, dtypeToString(dtype)) : addon.jensenshannon(a, b);
+  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.jensenshannon(u.arr, v.arr, u.dtype); }
+  return dtype !== undefined ? addon.jensenshannon(a, b, dtype) : addon.jensenshannon(a, b);
 }
 
 /**
@@ -439,35 +440,38 @@ function unwrapResultMatrix(matrix: Matrix): Float64Array | Float32Array | Int32
  *  @returns The byte count of the packed buffer.
  */
 export function dotsPackedSize(columns: number, depth: number, dtype: DType): number {
-  return addon.dotsPackedSize(columns, depth, dtypeToString(dtype));
+  return addon.dotsPackedSize(columns, depth, dtype);
 }
+
+setPackedShapeReader((packed: DotsPackedMatrix): DotsPackedShape => addon.dotsPackedShape(packed.buffer, packed.dtype));
 
 /**
  *  Packs a Matrix for use with packed GEMM-like operations, such as `dotsPacked`.
  *  @param matrix - The matrix to pack, __[rows,columns]__ shaped.
  *  @returns The packed matrix, sized via `dotsPackedSize`.
  */
-export function dotsPack(matrix: Matrix): PackedMatrix {
+export function dotsPack(matrix: Matrix): DotsPackedMatrix {
   const { array, dtype } = unwrapMatrix(matrix);
-  const result = addon.dotsPack(array, matrix.rows, matrix.columns, matrix.rowStride, dtypeToString(dtype));
-  return new PackedMatrix(result.buffer, result.columns, result.depth, matrix.dtype, result.byteLength);
+  const buffer = addon.dotsPack(array, matrix.rows, matrix.columns, matrix.rowStride, dtype);
+  return new DotsPackedMatrix(buffer, matrix.dtype);
 }
 
-function packedOperation(compiledName: string, family: KernelFamily, a: Matrix, packed: PackedMatrix, out?: Matrix): Matrix {
-  if (a.columns !== packed.depth) {
-    throw new Error(`Matrix columns (${a.columns}) must match packed depth (${packed.depth})`);
-  }
+function packedOperation(compiledName: string, family: KernelFamily, a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
   const outDType = outputDType(family, a.dtype);
   if (!out) {
-    out = new Matrix(a.rows, packed.columns, outDType);
+    out = new Matrix(a.rows, packed.shape().columns, outDType);
   }
+  if (packed.dtype !== a.dtype || out.dtype !== outDType || out.rows !== a.rows)
+    throw new Error('Incompatible packed matrix dtype or output shape');
+  if (packed.buffer.byteLength < dotsPackedSize(out.columns, a.columns, packed.dtype))
+    throw new RangeError('Packed buffer is too short');
   const aUnwrapped = unwrapMatrix(a);
   const resultArray = unwrapResultMatrix(out);
   (addon as any)[compiledName](
     aUnwrapped.array, packed.buffer, resultArray,
-    a.rows, packed.columns, a.columns,
+    a.rows, out.columns, a.columns,
     a.rowStride, out.rowStride,
-    dtypeToString(a.dtype),
+    a.dtype,
   );
   return out;
 }
@@ -485,7 +489,7 @@ function symmetricOperation(compiledName: string, family: KernelFamily, vectors:
     vectors.rows, vectors.columns,
     vectors.rowStride, out.rowStride,
     rowsBegin, resolvedRowsEnd,
-    dtypeToString(vectors.dtype),
+    vectors.dtype,
   );
   return out;
 }
@@ -494,10 +498,10 @@ function symmetricOperation(compiledName: string, family: KernelFamily, vectors:
  *  Computes the dot products between every row of `a` and every packed vector in `packed`.
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
  *  @param packed - The packed matrix produced by `dotsPack`.
- *  @param out - Optional output matrix to write into, __[a.rows,packed.columns]__ shaped.
+ *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function dotsPacked(a: Matrix, packed: PackedMatrix, out?: Matrix): Matrix {
+export function dotsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
   return packedOperation('dotsPacked', 'dots', a, packed, out);
 }
 
@@ -505,10 +509,10 @@ export function dotsPacked(a: Matrix, packed: PackedMatrix, out?: Matrix): Matri
  *  Computes the angular distances between every row of `a` and every packed vector in `packed`.
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
  *  @param packed - The packed matrix produced by `dotsPack`.
- *  @param out - Optional output matrix to write into, __[a.rows,packed.columns]__ shaped.
+ *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function angularsPacked(a: Matrix, packed: PackedMatrix, out?: Matrix): Matrix {
+export function angularsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
   return packedOperation('angularsPacked', 'angulars', a, packed, out);
 }
 
@@ -516,10 +520,10 @@ export function angularsPacked(a: Matrix, packed: PackedMatrix, out?: Matrix): M
  *  Computes the Euclidean distances between every row of `a` and every packed vector in `packed`.
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
  *  @param packed - The packed matrix produced by `dotsPack`.
- *  @param out - Optional output matrix to write into, __[a.rows,packed.columns]__ shaped.
+ *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function euclideansPacked(a: Matrix, packed: PackedMatrix, out?: Matrix): Matrix {
+export function euclideansPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
   return packedOperation('euclideansPacked', 'euclideans', a, packed, out);
 }
 
@@ -581,7 +585,7 @@ export default {
   Vector,
   MatrixBase,
   Matrix,
-  PackedMatrix,
+  DotsPackedMatrix,
   castF16ToF32,
   castF32ToF16,
   castBF16ToF32,

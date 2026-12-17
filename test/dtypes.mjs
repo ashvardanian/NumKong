@@ -94,7 +94,7 @@ function generateTestData(dtype, length, rng) {
       // 16-bit types: backing array is Uint16Array, convert from f32 via cast()
       const src = Float32Array.from({ length }, () => rng.next() * 2 - 1);
       const dst = new Uint16Array(length);
-      numkong.cast(src, "f32", dst, dtype);
+      numkong.cast(src, numkong.DType.F32, dst, numkong.DType[dtype.toUpperCase()]);
       return dst;
     }
 
@@ -105,7 +105,7 @@ function generateTestData(dtype, length, rng) {
       // 8-bit types: backing array is Uint8Array, convert from f32 via cast()
       const src = Float32Array.from({ length }, () => rng.next() * 2 - 1);
       const dst = new Uint8Array(length);
-      numkong.cast(src, "f32", dst, dtype);
+      numkong.cast(src, numkong.DType.F32, dst, numkong.DType[dtype.toUpperCase()]);
       return dst;
     }
 
@@ -142,7 +142,7 @@ function generateProbabilityData(dtype, length, rng) {
     case "f16":
     case "bf16": {
       const dst = new Uint16Array(length);
-      numkong.cast(Float32Array.from(probabilities), "f32", dst, dtype);
+      numkong.cast(Float32Array.from(probabilities), numkong.DType.F32, dst, numkong.DType[dtype.toUpperCase()]);
       return dst;
     }
 
@@ -233,7 +233,7 @@ function toleranceOf(funcName, dtype, reference) {
 
 /** Calls a distance function, passing the dtype as the 3rd argument for custom types. */
 function callFunc(funcName, a, b, dtype) {
-  return CUSTOM_DTYPES.has(dtype) ? numkong[funcName](a, b, dtype) : numkong[funcName](a, b);
+  return CUSTOM_DTYPES.has(dtype) ? numkong[funcName](a, b, numkong.DType[dtype.toUpperCase()]) : numkong[funcName](a, b);
 }
 
 /** Tests determinism: the same inputs should produce the same output, within its tolerance. */

@@ -2,6 +2,7 @@
 //
 // File: golang/matrix_test.go
 // Author: Ash Vardanian
+// Date: September 25, 2026
 
 package numkong_test
 
@@ -35,17 +36,24 @@ func TestPackedDotsF32WithPool(t *testing.T) {
 		a[i] = float32(i%7) + 1
 	}
 	b := []float32{7, 8, 9, 10, 11, 12, 1, 0, 1}
-	bPacked := numkong.NewDotsPackedMatrixF32(b, columns, depth)
+	bPacked, err := numkong.NewDotsPackedMatrixF32(b, columns, depth)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Single-threaded reference
 	ref := make([]float64, rows*columns)
-	numkong.DotsPackedF32(a, bPacked, ref, rows)
+	if err := numkong.DotsPackedF32(a, bPacked, ref, rows); err != nil {
+		t.Fatal(err)
+	}
 
 	// Pool-based
 	pool := numkong.NewWorkerPool(4)
 	defer pool.Close()
 	got := make([]float64, rows*columns)
-	bPacked.DotsF32WithPool(a, got, rows, pool)
+	if err := bPacked.DotsF32WithPool(a, got, rows, pool); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := range ref {
 		if math.Abs(got[i]-ref[i]) > 1e-6 {
@@ -61,15 +69,22 @@ func TestPackedAngularsF32WithPool(t *testing.T) {
 		a[i] = float32(i%5) + 1
 	}
 	b := []float32{1, 0, 0, 0, 1, 0}
-	bPacked := numkong.NewDotsPackedMatrixF32(b, columns, depth)
+	bPacked, err := numkong.NewDotsPackedMatrixF32(b, columns, depth)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	ref := make([]float64, rows*columns)
-	numkong.AngularsPackedF32(a, bPacked, ref, rows)
+	if err := numkong.AngularsPackedF32(a, bPacked, ref, rows); err != nil {
+		t.Fatal(err)
+	}
 
 	pool := numkong.NewWorkerPool(3)
 	defer pool.Close()
 	got := make([]float64, rows*columns)
-	bPacked.AngularsF32WithPool(a, got, rows, pool)
+	if err := bPacked.AngularsF32WithPool(a, got, rows, pool); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := range ref {
 		if math.Abs(got[i]-ref[i]) > 0.01 {
@@ -86,12 +101,16 @@ func TestSymmetricDotsF32WithPool(t *testing.T) {
 	}
 
 	ref := make([]float64, n*n)
-	numkong.DotsSymmetricF32(vectors, n, depth, ref)
+	if err := numkong.DotsSymmetricF32(vectors, n, depth, ref); err != nil {
+		t.Fatal(err)
+	}
 
 	pool := numkong.NewWorkerPool(3)
 	defer pool.Close()
 	got := make([]float64, n*n)
-	numkong.DotsSymmetricF32WithPool(vectors, n, depth, got, pool)
+	if err := numkong.DotsSymmetricF32WithPool(vectors, n, depth, got, pool); err != nil {
+		t.Fatal(err)
+	}
 
 	// Only upper triangle is defined for symmetric operations
 	for i := 0; i < n; i++ {
@@ -109,12 +128,16 @@ func TestSymmetricAngularsF64WithPool(t *testing.T) {
 	vectors := []float64{1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1}
 
 	ref := make([]float64, n*n)
-	numkong.AngularsSymmetricF64(vectors, n, depth, ref)
+	if err := numkong.AngularsSymmetricF64(vectors, n, depth, ref); err != nil {
+		t.Fatal(err)
+	}
 
 	pool := numkong.NewWorkerPool(2)
 	defer pool.Close()
 	got := make([]float64, n*n)
-	numkong.AngularsSymmetricF64WithPool(vectors, n, depth, got, pool)
+	if err := numkong.AngularsSymmetricF64WithPool(vectors, n, depth, got, pool); err != nil {
+		t.Fatal(err)
+	}
 
 	// Only upper triangle is defined for symmetric operations
 	for i := 0; i < n; i++ {
@@ -134,13 +157,20 @@ func TestPoolEdgeCases(t *testing.T) {
 		rows, columns, depth := 2, 2, 3
 		a := []float32{1, 2, 3, 4, 5, 6}
 		b := []float32{7, 8, 9, 10, 11, 12}
-		bPacked := numkong.NewDotsPackedMatrixF32(b, columns, depth)
+		bPacked, err := numkong.NewDotsPackedMatrixF32(b, columns, depth)
+		if err != nil {
+			t.Fatal(err)
+		}
 
 		ref := make([]float64, rows*columns)
-		numkong.DotsPackedF32(a, bPacked, ref, rows)
+		if err := numkong.DotsPackedF32(a, bPacked, ref, rows); err != nil {
+			t.Fatal(err)
+		}
 
 		got := make([]float64, rows*columns)
-		bPacked.DotsF32WithPool(a, got, rows, pool)
+		if err := bPacked.DotsF32WithPool(a, got, rows, pool); err != nil {
+			t.Fatal(err)
+		}
 
 		for i := range ref {
 			if math.Abs(got[i]-ref[i]) > 1e-6 {
@@ -155,13 +185,20 @@ func TestPoolEdgeCases(t *testing.T) {
 		rows, columns, depth := 1, 2, 3
 		a := []float32{1, 2, 3}
 		b := []float32{7, 8, 9, 10, 11, 12}
-		bPacked := numkong.NewDotsPackedMatrixF32(b, columns, depth)
+		bPacked, err := numkong.NewDotsPackedMatrixF32(b, columns, depth)
+		if err != nil {
+			t.Fatal(err)
+		}
 
 		ref := make([]float64, rows*columns)
-		numkong.DotsPackedF32(a, bPacked, ref, rows)
+		if err := numkong.DotsPackedF32(a, bPacked, ref, rows); err != nil {
+			t.Fatal(err)
+		}
 
 		got := make([]float64, rows*columns)
-		bPacked.DotsF32WithPool(a, got, rows, pool)
+		if err := bPacked.DotsF32WithPool(a, got, rows, pool); err != nil {
+			t.Fatal(err)
+		}
 
 		for i := range ref {
 			if math.Abs(got[i]-ref[i]) > 1e-6 {

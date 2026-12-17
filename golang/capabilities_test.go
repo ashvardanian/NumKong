@@ -81,7 +81,7 @@ func TestCapabilitiesEnabled(t *testing.T) {
 	if !enabled.Has(numkong.CapSerial) || enabled != detected&cpu.CapabilitiesCompiled() {
 		t.Fatalf("CapabilitiesEnabled() = %v, expected serial plus detected and compiled capabilities", enabled)
 	}
-	if got := numkong.DotF32([]float32{1, 2, 3}, []float32{4, 5, 6}); got != 32 {
+	if got, err := numkong.DotF32([]float32{1, 2, 3}, []float32{4, 5, 6}); err != nil || got != 32 {
 		t.Errorf("DotF32 on the enabled capabilities: expected 32, got %v", got)
 	}
 }

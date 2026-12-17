@@ -223,8 +223,8 @@ That is exactly when the `DType` tag becomes mandatory.
 `cast` converts many values between all supported types, naming both sides by their dtype string:
 
 ```ts
-numkong.cast(f32Source, "f32", bf16Dest, "bf16");
-numkong.cast(f32Source, "f32", e4m3Dest, "e4m3");
+numkong.cast(f32Source, DType.F32, bf16Dest, DType.BF16);
+numkong.cast(f32Source, DType.F32, e4m3Dest, DType.E4M3);
 ```
 
 ## Tensors and Views
@@ -235,6 +235,7 @@ The wrapper hierarchy exists to keep dtype and ownership explicit across addon a
 - `VectorBase` adds rank-1 semantics
 - `VectorView` is a zero-copy borrowed wrapper over existing memory
 - `Vector` owns its `ArrayBuffer`
+- `DotsPackedMatrix` holds the `ArrayBuffer` that `dotsPack` wrote, and its `shape()` reads `columns` and `depth` from the header
 
 ```ts
 import { VectorView, Vector, DType, dot } from "numkong";
@@ -258,6 +259,10 @@ Owned `Vector` and `Matrix` are fixed-capacity resizable.
 `tryResize(...)` reshapes within capacity without moving the `ArrayBuffer`, so a `toTypedArray()` result stays valid.
 `reserve(elements)` may allocate a new `ArrayBuffer` to grow, which __invalidates__ any `TypedArray` or `row()` handed out earlier.
 `clear()` empties the length while keeping capacity.
+
+In WebAssembly `dotsPack` returns a `WasmDotsPackedMatrix` on the module's heap, and the kernels read it there without a copy.
+`dispose()` frees it at once, and later calls with it throw.
+A `DotsPackedMatrix` from an `ArrayBuffer` works there too, copied in on each call.
 
 ## Runtime Dispatch
 

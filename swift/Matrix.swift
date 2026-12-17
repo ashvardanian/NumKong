@@ -49,33 +49,33 @@ public struct MatrixSpan<Element> {
     }
 }
 
-// MARK: - PackedMatrix
+// MARK: - DotsPackedMatrix
+
+/// The logical shape of a ``DotsPackedMatrix``.
+public struct DotsPackedShape: Equatable, Sendable {
+    /// Packed rows, each a column of the product.
+    public let columns: Int
+    /// Dimensions per packed row.
+    public let depth: Int
+}
 
 /// Owns a kernel-optimized packed copy of a matrix for batch distance computations.
-public final class PackedMatrix<Element>: @unchecked Sendable {
-    public let rows: Int
-    public let columns: Int
-    public let byteCount: Int
+public final class DotsPackedMatrix<Element>: @unchecked Sendable {
+    @usableFromInline
+    let storage: UnsafeMutableRawBufferPointer
 
     @usableFromInline
-    let rawPointer: UnsafeMutableRawPointer
-
-    @usableFromInline
-    init(rows: Int, columns: Int, byteCount: Int, rawPointer: UnsafeMutableRawPointer) {
-        self.rows = rows
-        self.columns = columns
-        self.byteCount = byteCount
-        self.rawPointer = rawPointer
+    init(storage: UnsafeMutableRawBufferPointer) {
+        self.storage = storage
     }
 
     deinit {
-        rawPointer.deallocate()
+        storage.deallocate()
     }
 
-    /// Provides read-only access to the underlying packed bytes.
-    @inlinable
-    public var rawBuffer: UnsafeRawBufferPointer {
-        UnsafeRawBufferPointer(start: rawPointer, count: byteCount)
+    /// Lends the packed bytes, header included, to `body`.
+    public func withBytes<Result>(_ body: (RawSpan) throws -> Result) rethrows -> Result {
+        try body(UnsafeRawBufferPointer(storage).bytes)
     }
 }
 
@@ -236,27 +236,25 @@ public protocol NumKongSetsMatrixElement: NumKongDotsMatrixElement {
     ) throws
 }
 
-// MARK: - PackedMatrix Packing
+// MARK: - DotsPackedMatrix Packing
 
-extension PackedMatrix where Element: NumKongDotsMatrixElement {
+extension DotsPackedMatrix where Element: NumKongDotsMatrixElement {
     /// Packs the given matrix view into a kernel-optimized layout for batch dot products.
     public convenience init(packing matrix: MatrixView<Element>) throws {
         try _nkValidateMatrixView(matrix)
         let bytes = try Element._nkDotsPackSize(matrix.rows, matrix.columns)
         guard bytes > 0 else { throw fail(.missingKernel, "no capability sized a pack") }
-        let ptr = UnsafeMutableRawPointer.allocate(byteCount: bytes, alignment: 64)
-        self.init(rows: matrix.rows, columns: matrix.columns, byteCount: bytes, rawPointer: ptr)
-        try Element._nkDotsPack(matrix.baseAddress, matrix.rows, matrix.columns, matrix.rowStrideBytes, ptr)
+        self.init(storage: .allocate(byteCount: bytes, alignment: Int(nk_default_alignment_k)))
+        try Element._nkDotsPack(
+            matrix.baseAddress, matrix.rows, matrix.columns, matrix.rowStrideBytes, storage.baseAddress!)
     }
 
-    /// Reads the packed matrix shape, __[rows,columns]__, from the buffer's self-describing header.
-    public var shape: (rows: Int, columns: Int) {
-        get throws {
-            var r = 0
-            var c = 0
-            try Element._nkDotsPackedShape(UnsafeRawPointer(rawPointer), &r, &c)
-            return (r, c)
-        }
+    /// Reads the packed columns and depth from the buffer's self-describing header.
+    public func shape() throws -> DotsPackedShape {
+        var columns = 0
+        var depth = 0
+        try Element._nkDotsPackedShape(storage.baseAddress!, &columns, &depth)
+        return DotsPackedShape(columns: columns, depth: depth)
     }
 }
 
@@ -266,23 +264,22 @@ extension PackedMatrix where Element: NumKongDotsMatrixElement {
 @inlinable
 public func dotsPacked<Element: NumKongDotsMatrixElement>(
     _ a: MatrixView<Element>,
-    _ bPacked: PackedMatrix<Element>,
+    _ bPacked: DotsPackedMatrix<Element>,
     _ result: inout MatrixSpan<Element.DotsOutput>
 ) throws {
     try _nkValidateMatrixView(a)
     try _nkValidateMatrixSpan(result)
 
-    guard a.columns == bPacked.columns else { throw fail(.unexpectedDimensions, "the operands differ in depth") }
-    guard result.rows == a.rows && result.columns == bPacked.rows else {
+    guard result.rows == a.rows else {
         throw fail(.unexpectedDimensions, "the result shape does not match the operands")
     }
 
     try Element._nkDotsPacked(
         a.baseAddress,
-        UnsafeRawPointer(bPacked.rawPointer),
+        bPacked.storage.baseAddress!,
         result.baseAddress,
         a.rows,
-        bPacked.rows,
+        result.columns,
         a.columns,
         a.rowStrideBytes,
         result.rowStrideBytes
@@ -327,23 +324,22 @@ public func dotsSymmetric<Element: NumKongDotsMatrixElement>(
 @inlinable
 public func angularsPacked<Element: NumKongSpatialsMatrixElement>(
     _ a: MatrixView<Element>,
-    _ bPacked: PackedMatrix<Element>,
+    _ bPacked: DotsPackedMatrix<Element>,
     _ result: inout MatrixSpan<Element.SpatialOutput>
 ) throws {
     try _nkValidateMatrixView(a)
     try _nkValidateMatrixSpan(result)
 
-    guard a.columns == bPacked.columns else { throw fail(.unexpectedDimensions, "the operands differ in depth") }
-    guard result.rows == a.rows && result.columns == bPacked.rows else {
+    guard result.rows == a.rows else {
         throw fail(.unexpectedDimensions, "the result shape does not match the operands")
     }
 
     try Element._nkAngularsPacked(
         a.baseAddress,
-        UnsafeRawPointer(bPacked.rawPointer),
+        bPacked.storage.baseAddress!,
         result.baseAddress,
         a.rows,
-        bPacked.rows,
+        result.columns,
         a.columns,
         a.rowStrideBytes,
         result.rowStrideBytes
@@ -354,23 +350,22 @@ public func angularsPacked<Element: NumKongSpatialsMatrixElement>(
 @inlinable
 public func euclideansPacked<Element: NumKongSpatialsMatrixElement>(
     _ a: MatrixView<Element>,
-    _ bPacked: PackedMatrix<Element>,
+    _ bPacked: DotsPackedMatrix<Element>,
     _ result: inout MatrixSpan<Element.SpatialOutput>
 ) throws {
     try _nkValidateMatrixView(a)
     try _nkValidateMatrixSpan(result)
 
-    guard a.columns == bPacked.columns else { throw fail(.unexpectedDimensions, "the operands differ in depth") }
-    guard result.rows == a.rows && result.columns == bPacked.rows else {
+    guard result.rows == a.rows else {
         throw fail(.unexpectedDimensions, "the result shape does not match the operands")
     }
 
     try Element._nkEuclideansPacked(
         a.baseAddress,
-        UnsafeRawPointer(bPacked.rawPointer),
+        bPacked.storage.baseAddress!,
         result.baseAddress,
         a.rows,
-        bPacked.rows,
+        result.columns,
         a.columns,
         a.rowStrideBytes,
         result.rowStrideBytes
@@ -447,23 +442,22 @@ public func euclideansSymmetric<Element: NumKongSpatialsMatrixElement>(
 @inlinable
 public func hammingsPacked<Element: NumKongSetsMatrixElement>(
     _ a: MatrixView<Element>,
-    _ bPacked: PackedMatrix<Element>,
+    _ bPacked: DotsPackedMatrix<Element>,
     _ result: inout MatrixSpan<Element.HammingOutput>
 ) throws {
     try _nkValidateMatrixView(a)
     try _nkValidateMatrixSpan(result)
 
-    guard a.columns == bPacked.columns else { throw fail(.unexpectedDimensions, "the operands differ in depth") }
-    guard result.rows == a.rows && result.columns == bPacked.rows else {
+    guard result.rows == a.rows else {
         throw fail(.unexpectedDimensions, "the result shape does not match the operands")
     }
 
     try Element._nkHammingsPacked(
         a.baseAddress,
-        UnsafeRawPointer(bPacked.rawPointer),
+        bPacked.storage.baseAddress!,
         result.baseAddress,
         a.rows,
-        bPacked.rows,
+        result.columns,
         a.columns,
         a.rowStrideBytes,
         result.rowStrideBytes
@@ -506,23 +500,22 @@ public func hammingsSymmetric<Element: NumKongSetsMatrixElement>(
 @inlinable
 public func jaccardsPacked<Element: NumKongSetsMatrixElement>(
     _ a: MatrixView<Element>,
-    _ bPacked: PackedMatrix<Element>,
+    _ bPacked: DotsPackedMatrix<Element>,
     _ result: inout MatrixSpan<Element.JaccardOutput>
 ) throws {
     try _nkValidateMatrixView(a)
     try _nkValidateMatrixSpan(result)
 
-    guard a.columns == bPacked.columns else { throw fail(.unexpectedDimensions, "the operands differ in depth") }
-    guard result.rows == a.rows && result.columns == bPacked.rows else {
+    guard result.rows == a.rows else {
         throw fail(.unexpectedDimensions, "the result shape does not match the operands")
     }
 
     try Element._nkJaccardsPacked(
         a.baseAddress,
-        UnsafeRawPointer(bPacked.rawPointer),
+        bPacked.storage.baseAddress!,
         result.baseAddress,
         a.rows,
-        bPacked.rows,
+        result.columns,
         a.columns,
         a.rowStrideBytes,
         result.rowStrideBytes
