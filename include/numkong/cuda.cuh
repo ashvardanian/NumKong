@@ -122,25 +122,20 @@ NUMKONG_INLINE nk_status_t nk_launch_resident_cuda_(void const *kernel, unsigned
 
 typedef CUresult (*nk_memory_access_cuda_t)(unsigned long long *, CUmemLocation const *, CUdeviceptr);
 
-/** The driver's @c cuMemGetAccess, resolved through the runtime so nothing links against the driver
- *  library, or null when the driver lacks it. */
-NUMKONG_INLINE nk_memory_access_cuda_t nk_memory_access_resolve_cuda_(void) {
+/** Whether @p address lies in a virtual-memory range another device owns that @p device may read
+ *  and write, as @c cuMemSetAccess grants for peer views. Resolves the driver's @c cuMemGetAccess
+ *  through the runtime, so nothing links against the driver library. */
+NUMKONG_INLINE int nk_mapped_read_write_cuda_(void const *address, int device) {
     void *entry = 0;
     enum cudaDriverEntryPointQueryResult found;
     if (cudaGetDriverEntryPointByVersion("cuMemGetAccess", &entry, 12000, cudaEnableDefault, &found) != cudaSuccess ||
         found != cudaDriverEntryPointSuccess)
         return 0;
-    return (nk_memory_access_cuda_t)entry;
-}
-
-/** Whether @p address lies in a virtual-memory range another device owns that @p device may read
- *  and write, as @c cuMemSetAccess grants for peer views. */
-NUMKONG_INLINE int nk_mapped_read_write_cuda_(void const *address, int device) {
-    static nk_memory_access_cuda_t const access = nk_memory_access_resolve_cuda_();
+    nk_memory_access_cuda_t const access = (nk_memory_access_cuda_t)entry;
     unsigned long long flags = 0;
     CUmemLocation location;
     location.type = CU_MEM_LOCATION_TYPE_DEVICE, location.id = device;
-    return access && access(&flags, &location, (CUdeviceptr)address) == CUDA_SUCCESS &&
+    return access(&flags, &location, (CUdeviceptr)address) == CUDA_SUCCESS &&
            flags == CU_MEM_ACCESS_FLAGS_PROT_READWRITE;
 }
 
