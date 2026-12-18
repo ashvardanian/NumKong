@@ -97,112 +97,75 @@ func checkRows(dtype C.nk_dtype_t, rows, depth, columns, input, output int) erro
 // NewDotsPackedMatrixF64 packs columns float64 vectors of depth dimensions for the Packed kernels.
 // The slice b holds at least columns * depth values.
 func NewDotsPackedMatrixF64(b []float64, columns, depth int) (DotsPackedMatrix, error) {
-	if columns <= 0 || depth <= 0 || checkRows(C.nk_f64_k, columns, depth, 0, len(b), 0) != nil {
-		return DotsPackedMatrix{}, statusError(C.nk_unexpected_dimensions_k)
-	}
-	var size C.nk_size_t
-	if err := statusError(C.nk_dots_pack_size_f64_best(
-		C.nk_size_t(columns), C.nk_size_t(depth), C.nk_cap_cpus_k, &size)); err != nil {
-		return DotsPackedMatrix{}, err
-	}
-	data := make([]byte, size)
-	if err := statusError(C.nk_dots_pack_f64_best(
-		(*C.nk_f64_t)(&b[0]),
-		C.nk_size_t(columns), C.nk_size_t(depth),
-		C.nk_size_t(depth*8),
-		unsafe.Pointer(&data[0]), C.nk_size_t(0), C.nk_size_t(columns), C.nk_cap_cpus_k, nil)); err != nil {
-		return DotsPackedMatrix{}, err
-	}
-	return DotsPackedMatrix{data: data, dtype: C.nk_f64_k}, nil
+	return newDotsPackedMatrix(C.nk_f64_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
 }
 
 // NewDotsPackedMatrixF32 packs columns float32 vectors of depth dimensions for the Packed kernels.
 // The slice b holds at least columns * depth values.
 func NewDotsPackedMatrixF32(b []float32, columns, depth int) (DotsPackedMatrix, error) {
-	if columns <= 0 || depth <= 0 || checkRows(C.nk_f32_k, columns, depth, 0, len(b), 0) != nil {
-		return DotsPackedMatrix{}, statusError(C.nk_unexpected_dimensions_k)
-	}
-	var size C.nk_size_t
-	if err := statusError(C.nk_dots_pack_size_f32_best(
-		C.nk_size_t(columns), C.nk_size_t(depth), C.nk_cap_cpus_k, &size)); err != nil {
-		return DotsPackedMatrix{}, err
-	}
-	data := make([]byte, size)
-	if err := statusError(C.nk_dots_pack_f32_best(
-		(*C.nk_f32_t)(&b[0]),
-		C.nk_size_t(columns), C.nk_size_t(depth),
-		C.nk_size_t(depth*4),
-		unsafe.Pointer(&data[0]), C.nk_size_t(0), C.nk_size_t(columns), C.nk_cap_cpus_k, nil)); err != nil {
-		return DotsPackedMatrix{}, err
-	}
-	return DotsPackedMatrix{data: data, dtype: C.nk_f32_k}, nil
+	return newDotsPackedMatrix(C.nk_f32_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
 }
 
 // NewDotsPackedMatrixI8 packs columns int8 vectors of depth dimensions for the Packed kernels. The
 // slice b holds at least columns * depth values.
 func NewDotsPackedMatrixI8(b []int8, columns, depth int) (DotsPackedMatrix, error) {
-	if columns <= 0 || depth <= 0 || checkRows(C.nk_i8_k, columns, depth, 0, len(b), 0) != nil {
-		return DotsPackedMatrix{}, statusError(C.nk_unexpected_dimensions_k)
-	}
-	var size C.nk_size_t
-	if err := statusError(C.nk_dots_pack_size_i8_best(
-		C.nk_size_t(columns), C.nk_size_t(depth), C.nk_cap_cpus_k, &size)); err != nil {
-		return DotsPackedMatrix{}, err
-	}
-	data := make([]byte, size)
-	if err := statusError(C.nk_dots_pack_i8_best(
-		(*C.nk_i8_t)(&b[0]),
-		C.nk_size_t(columns), C.nk_size_t(depth),
-		C.nk_size_t(depth),
-		unsafe.Pointer(&data[0]), C.nk_size_t(0), C.nk_size_t(columns), C.nk_cap_cpus_k, nil)); err != nil {
-		return DotsPackedMatrix{}, err
-	}
-	return DotsPackedMatrix{data: data, dtype: C.nk_i8_k}, nil
+	return newDotsPackedMatrix(C.nk_i8_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
 }
 
 // NewDotsPackedMatrixU8 packs columns uint8 vectors of depth dimensions for the Packed kernels. The
 // slice b holds at least columns * depth values.
 func NewDotsPackedMatrixU8(b []uint8, columns, depth int) (DotsPackedMatrix, error) {
-	if columns <= 0 || depth <= 0 || checkRows(C.nk_u8_k, columns, depth, 0, len(b), 0) != nil {
-		return DotsPackedMatrix{}, statusError(C.nk_unexpected_dimensions_k)
-	}
-	var size C.nk_size_t
-	if err := statusError(C.nk_dots_pack_size_u8_best(
-		C.nk_size_t(columns), C.nk_size_t(depth), C.nk_cap_cpus_k, &size)); err != nil {
-		return DotsPackedMatrix{}, err
-	}
-	data := make([]byte, size)
-	if err := statusError(C.nk_dots_pack_u8_best(
-		(*C.nk_u8_t)(&b[0]),
-		C.nk_size_t(columns), C.nk_size_t(depth),
-		C.nk_size_t(depth),
-		unsafe.Pointer(&data[0]), C.nk_size_t(0), C.nk_size_t(columns), C.nk_cap_cpus_k, nil)); err != nil {
-		return DotsPackedMatrix{}, err
-	}
-	return DotsPackedMatrix{data: data, dtype: C.nk_u8_k}, nil
+	return newDotsPackedMatrix(C.nk_u8_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
 }
 
 // NewDotsPackedMatrixU1 packs columns binary vectors of depth dimensions for the Packed kernels.
 // The depth is a multiple of 8, and b holds at least columns * [DimensionsToValues]("u1", depth)
 // bytes.
 func NewDotsPackedMatrixU1(b []byte, columns, depth int) (DotsPackedMatrix, error) {
-	if columns <= 0 || depth <= 0 || checkRows(C.nk_u1_k, columns, depth, 0, len(b), 0) != nil {
+	return newDotsPackedMatrix(C.nk_u1_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
+}
+
+func newDotsPackedMatrix(dtype C.nk_dtype_t, b unsafe.Pointer, length, columns, depth int) (DotsPackedMatrix, error) {
+	if columns <= 0 || depth <= 0 || checkRows(dtype, columns, depth, 0, length, 0) != nil {
 		return DotsPackedMatrix{}, statusError(C.nk_unexpected_dimensions_k)
 	}
+	n, k := C.nk_size_t(columns), C.nk_size_t(depth)
+	stride := k * C.nk_size_t(C.nk_dtype_bits(dtype)) / 8
 	var size C.nk_size_t
-	if err := statusError(C.nk_dots_pack_size_u1_best(
-		C.nk_size_t(columns), C.nk_size_t(depth), C.nk_cap_cpus_k, &size)); err != nil {
+	status := C.nk_status_t(C.nk_pack_mismatch_k)
+	switch dtype {
+	case C.nk_f64_k:
+		status = C.nk_dots_pack_size_f64_best(n, k, C.nk_cap_cpus_k, &size)
+	case C.nk_f32_k:
+		status = C.nk_dots_pack_size_f32_best(n, k, C.nk_cap_cpus_k, &size)
+	case C.nk_i8_k:
+		status = C.nk_dots_pack_size_i8_best(n, k, C.nk_cap_cpus_k, &size)
+	case C.nk_u8_k:
+		status = C.nk_dots_pack_size_u8_best(n, k, C.nk_cap_cpus_k, &size)
+	case C.nk_u1_k:
+		status = C.nk_dots_pack_size_u1_best(n, k, C.nk_cap_cpus_k, &size)
+	}
+	if err := statusError(status); err != nil {
 		return DotsPackedMatrix{}, err
 	}
 	data := make([]byte, size)
-	if err := statusError(C.nk_dots_pack_u1_best(
-		(*C.nk_u1x8_t)(&b[0]),
-		C.nk_size_t(columns), C.nk_size_t(depth),
-		C.nk_size_t(depth/8),
-		unsafe.Pointer(&data[0]), C.nk_size_t(0), C.nk_size_t(columns), C.nk_cap_cpus_k, nil)); err != nil {
+	packed := unsafe.Pointer(&data[0])
+	switch dtype {
+	case C.nk_f64_k:
+		status = C.nk_dots_pack_f64_best((*C.nk_f64_t)(b), n, k, stride, packed, 0, n, C.nk_cap_cpus_k, nil)
+	case C.nk_f32_k:
+		status = C.nk_dots_pack_f32_best((*C.nk_f32_t)(b), n, k, stride, packed, 0, n, C.nk_cap_cpus_k, nil)
+	case C.nk_i8_k:
+		status = C.nk_dots_pack_i8_best((*C.nk_i8_t)(b), n, k, stride, packed, 0, n, C.nk_cap_cpus_k, nil)
+	case C.nk_u8_k:
+		status = C.nk_dots_pack_u8_best((*C.nk_u8_t)(b), n, k, stride, packed, 0, n, C.nk_cap_cpus_k, nil)
+	case C.nk_u1_k:
+		status = C.nk_dots_pack_u1_best((*C.nk_u1x8_t)(b), n, k, stride, packed, 0, n, C.nk_cap_cpus_k, nil)
+	}
+	if err := statusError(status); err != nil {
 		return DotsPackedMatrix{}, err
 	}
-	return DotsPackedMatrix{data: data, dtype: C.nk_u1_k}, nil
+	return DotsPackedMatrix{data: data, dtype: dtype}, nil
 }
 
 // NewDotsPackedMatrixTransposedF32 packs the transpose of b, which holds depth rows of columns
@@ -267,71 +230,52 @@ func newDotsPackedMatrixTransposed(dtype C.nk_dtype_t, b unsafe.Pointer, length,
 // at least rows * columns values in row-major order. A short slice or a mismatched packed element
 // type returns an error before any result is written.
 func DotsPackedF64(a []float64, b DotsPackedMatrix, c []float64, rows int) error {
-	columns, depth, err := b.checkedShape(C.nk_f64_k, rows, len(a), len(c))
-	if err != nil || rows == 0 {
-		return err
-	}
-	return statusError(C.nk_dots_packed_f64_best(
-		(*C.nk_f64_t)(&a[0]),
-		unsafe.Pointer(&b.data[0]),
-		(*C.nk_f64_t)(&c[0]),
-		C.nk_size_t(rows), C.nk_size_t(columns), C.nk_size_t(depth),
-		C.nk_size_t(depth*8),
-		C.nk_size_t(columns*8), nil, 0, C.nk_cap_cpus_k, nil))
+	return dotsPacked(C.nk_f64_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), b, unsafe.Pointer(unsafe.SliceData(c)),
+		len(c), rows)
 }
 
-// DotsPackedF32 writes the dot products of the first rows of a with every row of b into c. For
-// columns and depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds
-// at least rows * columns values in row-major order. A short slice or a mismatched packed element
-// type returns an error before any result is written.
+// DotsPackedF32 is [DotsPackedF64] for float32 rows, with float64 results.
 func DotsPackedF32(a []float32, b DotsPackedMatrix, c []float64, rows int) error {
-	columns, depth, err := b.checkedShape(C.nk_f32_k, rows, len(a), len(c))
-	if err != nil || rows == 0 {
-		return err
-	}
-	return statusError(C.nk_dots_packed_f32_best(
-		(*C.nk_f32_t)(&a[0]),
-		unsafe.Pointer(&b.data[0]),
-		(*C.nk_f64_t)(&c[0]),
-		C.nk_size_t(rows), C.nk_size_t(columns), C.nk_size_t(depth),
-		C.nk_size_t(depth*4),
-		C.nk_size_t(columns*8), nil, 0, C.nk_cap_cpus_k, nil))
+	return dotsPacked(C.nk_f32_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), b, unsafe.Pointer(unsafe.SliceData(c)),
+		len(c), rows)
 }
 
-// DotsPackedI8 writes the dot products of the first rows of a with every row of b into c. For
-// columns and depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds
-// at least rows * columns values in row-major order. A short slice or a mismatched packed element
-// type returns an error before any result is written.
+// DotsPackedI8 is [DotsPackedF64] for int8 rows, with int32 results.
 func DotsPackedI8(a []int8, b DotsPackedMatrix, c []int32, rows int) error {
-	columns, depth, err := b.checkedShape(C.nk_i8_k, rows, len(a), len(c))
-	if err != nil || rows == 0 {
-		return err
-	}
-	return statusError(C.nk_dots_packed_i8_best(
-		(*C.nk_i8_t)(&a[0]),
-		unsafe.Pointer(&b.data[0]),
-		(*C.nk_i32_t)(&c[0]),
-		C.nk_size_t(rows), C.nk_size_t(columns), C.nk_size_t(depth),
-		C.nk_size_t(depth),
-		C.nk_size_t(columns*4), nil, 0, C.nk_cap_cpus_k, nil))
+	return dotsPacked(C.nk_i8_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), b, unsafe.Pointer(unsafe.SliceData(c)),
+		len(c), rows)
 }
 
-// DotsPackedU8 writes the dot products of the first rows of a with every row of b into c. For
-// columns and depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds
-// at least rows * columns values in row-major order. A short slice or a mismatched packed element
-// type returns an error before any result is written.
+// DotsPackedU8 is [DotsPackedF64] for uint8 rows, with uint32 results.
 func DotsPackedU8(a []uint8, b DotsPackedMatrix, c []uint32, rows int) error {
-	columns, depth, err := b.checkedShape(C.nk_u8_k, rows, len(a), len(c))
+	return dotsPacked(C.nk_u8_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), b, unsafe.Pointer(unsafe.SliceData(c)),
+		len(c), rows)
+}
+
+func dotsPacked(dtype C.nk_dtype_t, a unsafe.Pointer, aLength int, b DotsPackedMatrix, c unsafe.Pointer,
+	cLength, rows int) error {
+	columns, depth, err := b.checkedShape(dtype, rows, aLength, cLength)
 	if err != nil || rows == 0 {
 		return err
 	}
-	return statusError(C.nk_dots_packed_u8_best(
-		(*C.nk_u8_t)(&a[0]),
-		unsafe.Pointer(&b.data[0]),
-		(*C.nk_u32_t)(&c[0]),
-		C.nk_size_t(rows), C.nk_size_t(columns), C.nk_size_t(depth),
-		C.nk_size_t(depth),
-		C.nk_size_t(columns*4), nil, 0, C.nk_cap_cpus_k, nil))
+	packed := unsafe.Pointer(&b.data[0])
+	m, n, k := C.nk_size_t(rows), C.nk_size_t(columns), C.nk_size_t(depth)
+	status := C.nk_status_t(C.nk_pack_mismatch_k)
+	switch dtype {
+	case C.nk_f64_k:
+		status = C.nk_dots_packed_f64_best((*C.nk_f64_t)(a), packed, (*C.nk_f64_t)(c), m, n, k, k*8, n*8, nil, 0,
+			C.nk_cap_cpus_k, nil)
+	case C.nk_f32_k:
+		status = C.nk_dots_packed_f32_best((*C.nk_f32_t)(a), packed, (*C.nk_f64_t)(c), m, n, k, k*4, n*8, nil, 0,
+			C.nk_cap_cpus_k, nil)
+	case C.nk_i8_k:
+		status = C.nk_dots_packed_i8_best((*C.nk_i8_t)(a), packed, (*C.nk_i32_t)(c), m, n, k, k, n*4, nil, 0,
+			C.nk_cap_cpus_k, nil)
+	case C.nk_u8_k:
+		status = C.nk_dots_packed_u8_best((*C.nk_u8_t)(a), packed, (*C.nk_u32_t)(c), m, n, k, k, n*4, nil, 0,
+			C.nk_cap_cpus_k, nil)
+	}
+	return statusError(status)
 }
 
 // region Packed Gradients
