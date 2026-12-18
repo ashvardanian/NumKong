@@ -35,25 +35,16 @@
 use core::{ffi::c_void, mem::size_of, ptr::null};
 
 use crate::{
-    capabilities::{Capabilities, Scope, StatusCode, Stream, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Capabilities, Scope, StatusCode, Stream, Workspace, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Error, check_len},
 };
-
-/// The workspace record the C queries fill, public only so the sealed kernel constants may name it.
-#[repr(C)]
-#[derive(Default)]
-pub struct WorkspaceRecord {
-    fastest_bytes: nk_size_t,
-    smallest_bytes: nk_size_t,
-    bytes_per_slot: nk_size_t,
-}
 
 #[link(name = "numkong")]
 unsafe extern "C" {
     fn nk_alignment_workspace_f64_best(
         rows: nk_size_t,
         columns: nk_size_t,
-        workspace: *mut WorkspaceRecord,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -110,7 +101,7 @@ unsafe extern "C" {
     fn nk_alignment_workspace_f32_best(
         rows: nk_size_t,
         columns: nk_size_t,
-        workspace: *mut WorkspaceRecord,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -167,7 +158,7 @@ unsafe extern "C" {
 }
 
 type WorkspaceKernel =
-    unsafe extern "C" fn(nk_size_t, nk_size_t, *mut WorkspaceRecord, nk_capability_t, *mut c_void) -> nk_status_t;
+    unsafe extern "C" fn(nk_size_t, nk_size_t, *mut Workspace, nk_capability_t, *mut c_void) -> nk_status_t;
 type AlignmentKernel<Scalar> = unsafe extern "C" fn(
     *const Scalar,
     nk_size_t,
@@ -265,7 +256,7 @@ pub trait Alignments: private::Sealed {
     /// The workspace bytes [`Alignments::alignment`] and [`Alignments::warping`] take on the device
     /// of `stream`, and their `_on` twins on that stream.
     fn workspace_bytes(rows: usize, columns: usize, stream: &Stream) -> Result<usize, Error> {
-        let mut record = WorkspaceRecord::default();
+        let mut record = Workspace::default();
         unsafe { Self::WORKSPACE(rows, columns, &mut record, stream.capabilities().bits(), stream.as_raw()) }
             .check()?;
         Ok(record.fastest_bytes)

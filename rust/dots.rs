@@ -20,8 +20,8 @@ use core::{ffi::c_void, marker::PhantomData, ptr::null_mut};
 use forkunion as fu;
 
 use crate::{
-    capabilities::{Capabilities, Scope, StatusCode, Stream, nk_capability_t, nk_size_t, nk_status_t},
-    shapes::{Workspace, with_workspace},
+    capabilities::{Capabilities, Scope, StatusCode, Stream, Workspace, nk_capability_t, nk_size_t, nk_status_t},
+    shapes::with_workspace,
     tensor::{Allocator, Error, Global, PackedBuffer, Tensor, TensorMut, TensorRef, TensorView},
     types::{StorageElement, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
 };
@@ -3003,18 +3003,7 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
     where
         Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
     {
-        if matrix.ndim() != 2 {
-            return Err(Error::DimensionMismatch { expected: 2, got: matrix.ndim() });
-        }
-        if !matrix.has_contiguous_rows() {
-            return Err(Error::NonContiguousRows);
-        }
-        let &[columns, depth] = matrix.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: matrix.ndim() });
-        };
-        if matrix.stride_bytes(0) < 0 {
-            return Err(Error::InvalidShape { axis: 0, size: columns, reason: "non-negative row strides" });
-        }
+        let (columns, depth) = matrix_shape(matrix)?;
         let stride = matrix.stride_bytes(0) as usize;
         let size = Scalar::dots_pack_size(columns, depth, Capabilities::CPUS)?;
         let destination = self.buffer.reset_for_pack(size)?;

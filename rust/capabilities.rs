@@ -631,6 +631,20 @@ pub(crate) fn configure_cpu_thread() -> Result<(), Error> {
     Capabilities::enabled_cpu().configure_thread_cpu()
 }
 
+/// The scratch a verb accepts: `smallest_bytes`, any size from `fastest_bytes` up, and, when
+/// `bytes_per_slot` is not 0, every size between them. Allocating `fastest_bytes` runs at full
+/// speed.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Workspace {
+    /// The default to allocate; 0 when the call never takes scratch.
+    pub fastest_bytes: usize,
+    /// The least accepted; 0 when a slower path runs without scratch.
+    pub smallest_bytes: usize,
+    /// Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes.
+    pub bytes_per_slot: usize,
+}
+
 /// One GPU vendor's stream producer and the release of what it made.
 type StreamProducers = (
     unsafe extern "C" fn(nk_size_t, *mut *mut c_void) -> nk_status_t,

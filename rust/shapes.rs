@@ -60,27 +60,13 @@ use core::{alloc::Layout, ffi::c_void, marker::PhantomData, ptr::null_mut};
 use forkunion as fu;
 
 use crate::{
-    capabilities::{Capabilities, Scope, StatusCode, Stream, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Capabilities, Scope, StatusCode, Stream, Workspace, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Allocator, DEFAULT_ALIGNMENT, Error, Global, PackedBuffer, check_len},
     types::{StorageElement, f16},
 };
 
 #[cfg(feature = "parallel")]
 use crate::capabilities::WorkerStatus;
-
-/// The scratch a shape verb accepts: `smallest_bytes`, any size from `fastest_bytes` up, and, when
-/// `bytes_per_slot` is not 0, every size between them. Allocating `fastest_bytes` runs at full
-/// speed.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Workspace {
-    /// The default to allocate; 0 when the call never takes scratch.
-    pub fastest_bytes: usize,
-    /// The least accepted; 0 when a slower path runs without scratch.
-    pub smallest_bytes: usize,
-    /// Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes.
-    pub bytes_per_slot: usize,
-}
 
 // region: FFI
 

@@ -186,7 +186,7 @@ pub use curved::{Bilinear, Mahalanobis};
 
 // Re-export many-to-many shape distances
 pub use alignments::{Alignments, Superposition};
-pub use shapes::{Shapes, ShapesPackedMatrix, ShapesPackedShape, Workspace};
+pub use shapes::{Shapes, ShapesPackedMatrix, ShapesPackedShape};
 
 // Re-export geospatial
 pub use geospatial::{GeospatialPackedShape, HaversinesPackedMatrix, SqEuclideans3D, VincentysPackedMatrix};
@@ -203,7 +203,7 @@ pub use cast::{
 };
 
 // Re-export capabilities
-pub use capabilities::{Capabilities, Capability, Scope, Status, Stream, UnifiedAllocator};
+pub use capabilities::{Capabilities, Capability, Scope, Status, Stream, UnifiedAllocator, Workspace};
 
 // Re-export tensor types
 pub use tensor::{
