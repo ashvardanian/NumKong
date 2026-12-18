@@ -38,25 +38,7 @@ NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_bf16_neonbfdot_(nk_bf16_t const *da
 
 #pragma endregion Norms
 
-#if NUMKONG_TARGET_NEONBFDOT
-#if NUMKONG_FAMILY_DOTS
-#if NUMKONG_DTYPE_BF16
-/* BF16 GEMM: depth_simd_dimensions=8 (8 bf16s = 16 bytes = NEON register width) */
-nk_define_cross_pack_size_(dots, bf16, neonbfdot, bf16, bf16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/8,
-                           /*dimensions_per_value=*/1, /*scale_bytes=*/1)
-nk_define_cross_packed_shape_(dots, bf16, neonbfdot)
-nk_define_cross_pack_(dots, bf16, neonbfdot, bf16, bf16, nk_b128_vec_t, nk_load_b128_neon_, nk_partial_load_b16x8_neon_,
-                      nk_store_b128_neon_, nk_partial_store_b16x8_neon_,
-                      /*simd_width=*/8, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_bf16_neonbfdot_,
-                      /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, nk_cross_pack_scales_bytes_serial_,
-                      /*scale_bytes=*/1)
-nk_define_cross_symmetric_(dots, bf16, neonbfdot, bf16, f32, nk_b128_vec_t, nk_dot_bf16x8_state_neonbfdot_t,
-                           nk_b128_vec_t, nk_dot_bf16x8_init_neonbfdot, nk_load_b128_neon_, nk_partial_load_b16x8_neon_,
-                           nk_dot_bf16x8_update_neonbfdot, nk_dot_bf16x8_finalize_neonbfdot, nk_store_b128_neon_,
-                           nk_partial_store_b32x4_neon_,
-                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
-#endif
-#endif // NUMKONG_FAMILY_DOTS
+#pragma region Packed Tiles
 
 /** Loads the first @p count of at most 8 BF16 values at @p source, zero past them. */
 NUMKONG_INLINE bfloat16x8_t nk_dots_packed_load_bf16x8_neonbfdot_(nk_bf16_t const *source, nk_size_t count) {
@@ -236,15 +218,6 @@ NUMKONG_INLINE void nk_dots_packed_bf16_rows_columns8_neonbfdot_(nk_bf16_t const
     }
 }
 
-#if NUMKONG_FAMILY_DOTS
-NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_neonbfdot(nk_size_t rows, nk_size_t columns, nk_size_t depth,
-                                                                nk_workspace_t *workspace, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
-    return nk_success_k;
-}
-
 /** Writes @p tile_columns of at most 4 columns of C for @p block_count rows of @p a, walking depth
  *  in panels and carrying each output's accumulator in @p states from one panel to the next. */
 NUMKONG_INLINE void nk_dots_packed_bf16_columns4_neonbfdot_(nk_bf16_t const *a, nk_size_t a_stride,
@@ -283,6 +256,83 @@ NUMKONG_INLINE void nk_dots_packed_bf16_columns4_neonbfdot_(nk_bf16_t const *a, 
     }
 }
 
+NUMKONG_INLINE void nk_dots_packed_tile_bf16_neonbfdot_(nk_bf16_t const *a, void const *b_packed, nk_size_t a_stride,
+                                                        nk_size_t depth, nk_size_t first_row, nk_size_t rows,
+                                                        nk_size_t first_column, nk_size_t columns, nk_f32_t *tile,
+                                                        nk_size_t tile_stride) {
+    if (!rows || !columns) return;
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    nk_size_t const depth_padded = header->depth_padded_values;
+    nk_bf16_t const *packed = (nk_bf16_t const *)((nk_byte_t const *)b_packed +
+                                                  sizeof(nk_cross_packed_buffer_header_t));
+    nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
+    // 64 rows of 4 accumulators take 4 KiB of stack, and their 2048-deep A panel 256 KiB of L2
+    nk_dot_bf16x8_state_neonbfdot_t states[64 * 4];
+    nk_size_t const block_rows = sizeof(states) / sizeof(states[0]) / 4;
+    for (nk_size_t block_first = first_row; block_first < row_end; block_first += block_rows) {
+        nk_size_t const block_count = row_end - block_first < block_rows ? row_end - block_first : block_rows;
+        nk_bf16_t const *a_block = (nk_bf16_t const *)((nk_byte_t const *)a + block_first * a_stride);
+        nk_f32_t *c_block = (nk_f32_t *)((nk_byte_t *)tile + (block_first - first_row) * tile_stride);
+        nk_size_t column_first = first_column;
+        // Fewer than 4 rows share no depth panel, so 8 columns at a time reuse each load of A
+        for (; block_count < 4 && column_first + 8 <= column_end; column_first += 8) {
+            nk_bf16_t const *b_column = packed + column_first * depth_padded;
+            nk_f32_t *c_columns = c_block + (column_first - first_column);
+            // Constant row counts keep each variant's accumulators in registers
+            if (block_count == 1)
+                nk_dots_packed_bf16_rows_columns8_neonbfdot_(a_block, a_stride, 1, b_column, depth_padded, depth,
+                                                             c_columns, tile_stride);
+            else if (block_count == 2)
+                nk_dots_packed_bf16_rows_columns8_neonbfdot_(a_block, a_stride, 2, b_column, depth_padded, depth,
+                                                             c_columns, tile_stride);
+            else
+                nk_dots_packed_bf16_rows_columns8_neonbfdot_(a_block, a_stride, 3, b_column, depth_padded, depth,
+                                                             c_columns, tile_stride);
+        }
+        for (; column_first < column_end; column_first += 4) {
+            nk_size_t const tile_columns = column_end - column_first < 4 ? column_end - column_first : 4;
+            nk_bf16_t const *b_columns[4];
+            for (nk_size_t column = 0; column != 4; ++column)
+                b_columns[column] = packed + (column_first + (column < tile_columns ? column : 0)) * depth_padded;
+            nk_dots_packed_bf16_columns4_neonbfdot_(a_block, a_stride, b_columns, tile_columns, block_count, depth,
+                                                    c_block + (column_first - first_column), tile_stride, states);
+        }
+    }
+}
+
+#if NUMKONG_FAMILY_DOTS
+#if NUMKONG_DTYPE_BF16
+nk_define_cross_pack_rows_(dots, bf16, neonbfdot, bf16, bf16, nk_b128_vec_t, nk_load_b128_neon_,
+                           nk_partial_load_b16x8_neon_, nk_store_b128_neon_, nk_partial_store_b16x8_neon_,
+                           /*simd_width=*/8, /*dimensions_per_value=*/1, nk_cross_pack_scales_bytes_serial_)
+#endif
+#endif // NUMKONG_FAMILY_DOTS
+
+#pragma endregion Packed Tiles
+
+/* BF16 GEMM: depth_simd_dimensions=8 (8 bf16s = 16 bytes = NEON register width) */
+#if NUMKONG_TARGET_NEONBFDOT
+#if NUMKONG_FAMILY_DOTS
+#if NUMKONG_DTYPE_BF16
+nk_define_cross_pack_size_(dots, bf16, neonbfdot, bf16, bf16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/8,
+                           /*dimensions_per_value=*/1, /*scale_bytes=*/1)
+nk_define_cross_packed_shape_(dots, bf16, neonbfdot)
+nk_define_cross_pack_(dots, bf16, neonbfdot, bf16, bf16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_bf16_neonbfdot_,
+                      /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
+nk_define_cross_symmetric_(dots, bf16, neonbfdot, bf16, f32, nk_b128_vec_t, nk_dot_bf16x8_state_neonbfdot_t,
+                           nk_b128_vec_t, nk_dot_bf16x8_init_neonbfdot, nk_load_b128_neon_, nk_partial_load_b16x8_neon_,
+                           nk_dot_bf16x8_update_neonbfdot, nk_dot_bf16x8_finalize_neonbfdot, nk_store_b128_neon_,
+                           nk_partial_store_b32x4_neon_,
+                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+#endif
+NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_neonbfdot(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_dots_packed_bf16_neonbfdot(nk_bf16_t const *a, void const *b_packed, nk_f32_t *c,
                                                       nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                       nk_size_t a_stride, nk_size_t c_stride, void *workspace,
@@ -290,44 +340,9 @@ NUMKONG_API nk_status_t nk_dots_packed_bf16_neonbfdot(nk_bf16_t const *a, void c
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_status_t const packed_status = nk_cross_packed_validate_(header, columns, depth, nk_cap_neonbfdot_k);
+    nk_status_t const packed_status = nk_cross_packed_validate_(b_packed, columns, depth, nk_cap_neonbfdot_k);
     if (packed_status != nk_success_k) return packed_status;
-    nk_size_t const depth_padded = header->depth_padded_values;
-    nk_bf16_t const *packed = (nk_bf16_t const *)((nk_byte_t const *)b_packed +
-                                                  sizeof(nk_cross_packed_buffer_header_t));
-    // 64 rows of 4 accumulators take 4 KiB of stack, and their 2048-deep A panel 256 KiB of L2
-    nk_dot_bf16x8_state_neonbfdot_t states[64 * 4];
-    nk_size_t const block_rows = sizeof(states) / sizeof(states[0]) / 4;
-    for (nk_size_t block_first = 0; block_first < rows; block_first += block_rows) {
-        nk_size_t const block_count = rows - block_first < block_rows ? rows - block_first : block_rows;
-        nk_bf16_t const *a_block = (nk_bf16_t const *)((nk_byte_t const *)a + block_first * a_stride);
-        nk_f32_t *c_block = (nk_f32_t *)((nk_byte_t *)c + block_first * c_stride);
-        nk_size_t column_first = 0;
-        // Fewer than 4 rows share no depth panel, so 8 columns at a time reuse each load of A
-        for (; block_count < 4 && column_first + 8 <= columns; column_first += 8) {
-            nk_bf16_t const *b_column = packed + column_first * depth_padded;
-            nk_f32_t *c_columns = c_block + column_first;
-            // Constant row counts keep each variant's accumulators in registers
-            if (block_count == 1)
-                nk_dots_packed_bf16_rows_columns8_neonbfdot_(a_block, a_stride, 1, b_column, depth_padded, depth,
-                                                             c_columns, c_stride);
-            else if (block_count == 2)
-                nk_dots_packed_bf16_rows_columns8_neonbfdot_(a_block, a_stride, 2, b_column, depth_padded, depth,
-                                                             c_columns, c_stride);
-            else
-                nk_dots_packed_bf16_rows_columns8_neonbfdot_(a_block, a_stride, 3, b_column, depth_padded, depth,
-                                                             c_columns, c_stride);
-        }
-        for (; column_first < columns; column_first += 4) {
-            nk_size_t const tile_columns = columns - column_first < 4 ? columns - column_first : 4;
-            nk_bf16_t const *b_columns[4];
-            for (nk_size_t column = 0; column != 4; ++column)
-                b_columns[column] = packed + (column_first + (column < tile_columns ? column : 0)) * depth_padded;
-            nk_dots_packed_bf16_columns4_neonbfdot_(a_block, a_stride, b_columns, tile_columns, block_count, depth,
-                                                    c_block + column_first, c_stride, states);
-        }
-    }
+    nk_dots_packed_tile_bf16_neonbfdot_(a, b_packed, a_stride, depth, 0, rows, 0, columns, c, c_stride);
     return nk_success_k;
 }
 

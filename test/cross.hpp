@@ -1787,6 +1787,79 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
                                                   depth, a_stride, b_stride, special, c, c_stride / sizeof(result_t));
 }
 
+/** A tier's packed tile helper on blocks of C a caller stores itself, against @c dots_reference:
+ *  blocks from unaligned rows and columns into rows wider than the block, whose padding stays
+ *  untouched, and empty blocks, which write nothing, over a short depth and one deeper than a
+ *  depth chunk, whose partial sums the helper reloads. */
+template <typename scalar_type_, typename pack_size_kernel_type_, typename pack_kernel_type_,
+          typename tile_kernel_type_>
+error_stats_t test_dots_packed_tile(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
+                                    tile_kernel_type_ tile_fn) {
+    static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
+    using scalar_t = typename nk::type_for<format.element_dtype>::type;
+    using result_t = typename scalar_type_::dot_result_t;
+    using reference_t = bounded_reference_for<scalar_type_, result_t>;
+    error_stats_t stats(comparison_family_t::bounded_k);
+    host_backend_t backend = make_backend<host_backend_t>();
+    split_mix_generator_t generator(case_stream_key());
+    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>(),
+                      depth_multiple = nk::dimensions_per_value<scalar_type_>();
+    std::size_t const rows = 37, columns = 41, first_row = 5, first_column = 3;
+    for (std::size_t const depth_dimensions : {std::size_t {67}, std::size_t {8259}}) {
+        std::size_t const depth = nk::divide_round_up(depth_dimensions, depth_multiple) * depth_multiple;
+        stats.error_bound = nk_dot_error_bound(scalar_type_::dtype(), depth);
+        std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
+        auto a = make_vector<scalar_t>(backend, rows * depth), b = make_vector<scalar_t>(backend, columns * depth);
+        auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
+        fill_random(generator, a), fill_random(generator, b);
+        if constexpr (std::numeric_limits<scalar_type_>::max_exponent >= f64_t::max_exponent())
+            if (depth_dimensions == 8259)
+                fill_non_finite_f64({a.values_data() + first_row * depth, rows - first_row, depth},
+                                    {b.values_data() + first_column * depth, columns - first_column, depth});
+        bool const wide_mx = format.scale_dtype == nk_ue8m0_k && depth_dimensions == 8259;
+        auto a_scales = random_scales<scalar_type_>(backend, generator, rows, depth, row_bytes, 1.0f, wide_mx ? 20 : 1,
+                                                    wide_mx ? 100 : 0),
+             b_scales = random_scales<scalar_type_>(backend, generator, columns, depth, row_bytes, 1.0f,
+                                                    wide_mx ? 20 : 1, wide_mx ? -100 : 0);
+        if constexpr (format.scale_dtype == nk_ue8m0_k)
+            if (wide_mx) {
+                a_scales.blocks.operator[](first_row, 0) = ue8m0_t::positive_min();
+                a_scales.blocks.operator[](first_row, 1) = ue8m0_t::finite_max();
+            }
+        backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, row_bytes,
+                     packed.raw_values_data(), 0, columns);
+        if (!stats.expect_status(backend.synchronize())) return stats;
+        std::vector<reference_t> c_reference(rows * columns);
+        dots_reference(a_scales.view(a.values_data(), rows, depth, row_bytes),
+                       b_scales.view(b.values_data(), columns, depth, row_bytes),
+                       nk::matrix_span<reference_t> {c_reference.data(), rows, columns});
+
+        struct block_t {
+            std::size_t first_row, rows, first_column, columns;
+        };
+        for (block_t const block : {block_t {first_row, 19, first_column, 21}, block_t {33, 4, 35, 6},
+                                    block_t {1, 4, 5, 0}, block_t {5, 0, 3, 6}}) {
+            std::size_t const tile_stride = (block.columns + 7) * sizeof(result_t);
+            auto tile = make_vector<result_t>(backend, nk::max_of(block.rows, std::size_t {1}) * (block.columns + 7));
+            fill_canary(tile);
+            bool const empty = block.rows == 0 || block.columns == 0;
+            tile_fn(empty ? nullptr : a_scales.operand(a.raw_values_data()), empty ? nullptr : packed.raw_values_data(),
+                    row_bytes, depth, block.first_row, block.rows, block.first_column, block.columns,
+                    tile.raw_values_data(), tile_stride);
+            nk::byte_t const *const tile_bytes = reinterpret_cast<nk::byte_t const *>(tile.raw_values_data());
+            for (std::size_t cell = 0; cell != block.rows * block.columns; ++cell) {
+                result_t actual;
+                std::size_t const row = cell / block.columns, column = cell % block.columns;
+                std::memcpy(&actual, tile_bytes + row * tile_stride + column * sizeof(actual), sizeof(actual));
+                stats.accumulate(actual, c_reference[(block.first_row + row) * columns + block.first_column + column]);
+            }
+            expect_padding_untouched(stats, tile, nk::max_of(block.rows, std::size_t {1}),
+                                     block.rows ? block.columns * sizeof(result_t) : 0, tile_stride);
+        }
+    }
+    return stats;
+}
+
 /** Packed GEMM over @c dots_packed_cases through @c check_dots_packed_case, after the block-scale
  *  and BF16 edge contracts of the type. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename pack_size_kernel_type_,

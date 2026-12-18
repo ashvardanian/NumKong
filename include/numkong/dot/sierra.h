@@ -89,48 +89,12 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_SIERRA // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("avx2,f16c,fma,bmi,bmi2,avxvnni,avxvnniint8"))), apply_to = function)
 #elif defined(__GNUC__)
 #pragma GCC push_options
 #pragma GCC target("avx2", "f16c", "fma", "bmi", "bmi2", "avxvnni", "avxvnniint8")
 #endif
-
-#if NUMKONG_FAMILY_DOT
-NUMKONG_API nk_status_t nk_dot_i8_sierra(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
-                                         nk_i32_t *result, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    // Native i8 × i8 dot product using DPBSSD (signed × signed → i32).
-    // No algebraic transformation needed - dpbssd handles signed*signed directly.
-    __m256i sum_i32x8 = _mm256_setzero_si256();
-    __m256i a_i8x32, b_i8x32;
-
-nk_dot_i8_sierra_cycle:
-    if (count_scalars < 32) {
-        nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
-        a_i8x32 = _mm256_load_si256(&a_vec.ymm);
-        b_i8x32 = _mm256_load_si256(&b_vec.ymm);
-        count_scalars = 0;
-    }
-    else {
-        a_i8x32 = _mm256_loadu_si256((__m256i const *)a_scalars);
-        b_i8x32 = _mm256_loadu_si256((__m256i const *)b_scalars);
-        a_scalars += 32, b_scalars += 32, count_scalars -= 32;
-    }
-
-    // VPDPBSSD: signed i8 × signed i8 → i32 accumulation
-    sum_i32x8 = _mm256_dpbssd_epi32(sum_i32x8, a_i8x32, b_i8x32);
-
-    if (count_scalars) goto nk_dot_i8_sierra_cycle;
-
-    *result = nk_reduce_add_i32x8_haswell_(sum_i32x8);
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_DOT
 
 typedef struct nk_dot_i8x32_state_sierra_t {
     __m256i sum_i32x8; // DPBSSD accumulator: i8 × i8 → i32
@@ -175,42 +139,6 @@ NUMKONG_INLINE void nk_dot_i8x32_finalize_sierra(                               
     results->xmm = _mm_add_epi32(_mm_add_epi32(lane0_i32x4, lane1_i32x4), _mm_add_epi32(lane2_i32x4, lane3_i32x4));
 }
 
-#if NUMKONG_FAMILY_DOT
-NUMKONG_API nk_status_t nk_dot_u8_sierra(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
-                                         nk_u32_t *result, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    // Native u8 × u8 dot product using DPBUUD (unsigned × unsigned → u32).
-    // No algebraic transformation needed - dpbuud handles unsigned*unsigned directly.
-    __m256i sum_u32x8 = _mm256_setzero_si256();
-    __m256i a_u8x32, b_u8x32;
-
-nk_dot_u8_sierra_cycle:
-    if (count_scalars < 32) {
-        nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
-        a_u8x32 = _mm256_load_si256(&a_vec.ymm);
-        b_u8x32 = _mm256_load_si256(&b_vec.ymm);
-        count_scalars = 0;
-    }
-    else {
-        a_u8x32 = _mm256_loadu_si256((__m256i const *)a_scalars);
-        b_u8x32 = _mm256_loadu_si256((__m256i const *)b_scalars);
-        a_scalars += 32, b_scalars += 32, count_scalars -= 32;
-    }
-
-    // VPDPBUUD: unsigned u8 × unsigned u8 → u32 accumulation
-    sum_u32x8 = _mm256_dpbuud_epi32(sum_u32x8, a_u8x32, b_u8x32);
-
-    if (count_scalars) goto nk_dot_u8_sierra_cycle;
-
-    // Reduce u32x8 to scalar - reinterpret as i32 for reduction, cast back
-    *result = (nk_u32_t)(nk_i32_t)nk_reduce_add_i32x8_haswell_(sum_u32x8);
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_DOT
-
 typedef struct nk_dot_u8x32_state_sierra_t {
     __m256i sum_u32x8; // DPBUUD accumulator: u8 × u8 → u32
 } nk_dot_u8x32_state_sierra_t;
@@ -252,77 +180,6 @@ NUMKONG_INLINE void nk_dot_u8x32_finalize_sierra(                               
     __m128i lane3_i32x4 = _mm_unpackhi_epi64(transpose_ab_high_i32x4, transpose_cd_high_i32x4);
     result->xmm = _mm_add_epi32(_mm_add_epi32(lane0_i32x4, lane1_i32x4), _mm_add_epi32(lane2_i32x4, lane3_i32x4));
 }
-
-#if NUMKONG_FAMILY_DOT
-NUMKONG_API nk_status_t nk_dot_e2m3_sierra(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
-                                           nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    // Integer dot product for e2m3 using dual-VPSHUFB (LUT) + VPDPBSSD (signed*signed).
-    // Every e2m3 value * 16 is an exact integer in [-120, +120].
-    // Result = i32_dot / 256.0f (exact, no rounding error).
-    //
-    // Uses dpbssd instead of dpbusd — both operands are already signed i8 after
-    // LUT + sign application, so no unsigned conversion is needed.
-    //
-    __m256i const lut_low_u8x32 = _mm256_set_epi8(30, 28, 26, 24, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4, 2, 0, 30, 28, 26,
-                                                  24, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4, 2, 0);
-    __m256i const lut_high_u8x32 = _mm256_set_epi8(120, 112, 104, 96, 88, 80, 72, 64, 60, 56, 52, 48, 44, 40, 36, 32,
-                                                   120, 112, 104, 96, 88, 80, 72, 64, 60, 56, 52, 48, 44, 40, 36, 32);
-    __m256i const nibble_mask_u8x32 = _mm256_set1_epi8(0x0F);
-    __m256i const magnitude_mask_u8x32 = _mm256_set1_epi8(0x1F);
-    __m256i const half_select_u8x32 = _mm256_set1_epi8(0x10);
-    __m256i const sign_mask_u8x32 = _mm256_set1_epi8(0x20);
-    __m256i sum_i32x8 = _mm256_setzero_si256();
-    __m256i a_e2m3_u8x32, b_e2m3_u8x32;
-
-nk_dot_e2m3_sierra_cycle:
-    if (count_scalars < 32) {
-        nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
-        a_e2m3_u8x32 = a_vec.ymm;
-        b_e2m3_u8x32 = b_vec.ymm;
-        count_scalars = 0;
-    }
-    else {
-        a_e2m3_u8x32 = _mm256_loadu_si256((__m256i const *)a_scalars);
-        b_e2m3_u8x32 = _mm256_loadu_si256((__m256i const *)b_scalars);
-        a_scalars += 32, b_scalars += 32, count_scalars -= 32;
-    }
-
-    // Decode a: extract magnitude, dual-VPSHUFB LUT, apply sign
-    __m256i a_magnitude_u8x32 = _mm256_and_si256(a_e2m3_u8x32, magnitude_mask_u8x32);
-    __m256i a_shuffle_index_u8x32 = _mm256_and_si256(a_magnitude_u8x32, nibble_mask_u8x32);
-    __m256i a_high_select_u8x32 = _mm256_cmpeq_epi8(_mm256_and_si256(a_magnitude_u8x32, half_select_u8x32),
-                                                    half_select_u8x32);
-    __m256i a_unsigned_u8x32 = _mm256_blendv_epi8(_mm256_shuffle_epi8(lut_low_u8x32, a_shuffle_index_u8x32),
-                                                  _mm256_shuffle_epi8(lut_high_u8x32, a_shuffle_index_u8x32),
-                                                  a_high_select_u8x32);
-    __m256i a_negate_mask_u8x32 = _mm256_cmpeq_epi8(_mm256_and_si256(a_e2m3_u8x32, sign_mask_u8x32), sign_mask_u8x32);
-    __m256i a_signed_i8x32 = _mm256_blendv_epi8(
-        a_unsigned_u8x32, _mm256_sub_epi8(_mm256_setzero_si256(), a_unsigned_u8x32), a_negate_mask_u8x32);
-
-    // Decode b: same LUT decode + sign
-    __m256i b_magnitude_u8x32 = _mm256_and_si256(b_e2m3_u8x32, magnitude_mask_u8x32);
-    __m256i b_shuffle_index_u8x32 = _mm256_and_si256(b_magnitude_u8x32, nibble_mask_u8x32);
-    __m256i b_high_select_u8x32 = _mm256_cmpeq_epi8(_mm256_and_si256(b_magnitude_u8x32, half_select_u8x32),
-                                                    half_select_u8x32);
-    __m256i b_unsigned_u8x32 = _mm256_blendv_epi8(_mm256_shuffle_epi8(lut_low_u8x32, b_shuffle_index_u8x32),
-                                                  _mm256_shuffle_epi8(lut_high_u8x32, b_shuffle_index_u8x32),
-                                                  b_high_select_u8x32);
-    __m256i b_negate_mask_u8x32 = _mm256_cmpeq_epi8(_mm256_and_si256(b_e2m3_u8x32, sign_mask_u8x32), sign_mask_u8x32);
-    __m256i b_signed_i8x32 = _mm256_blendv_epi8(
-        b_unsigned_u8x32, _mm256_sub_epi8(_mm256_setzero_si256(), b_unsigned_u8x32), b_negate_mask_u8x32);
-
-    // VPDPBSSD: signed i8 × signed i8 → i32
-    sum_i32x8 = _mm256_dpbssd_epi32(sum_i32x8, a_signed_i8x32, b_signed_i8x32);
-
-    if (count_scalars) goto nk_dot_e2m3_sierra_cycle;
-    *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(sum_i32x8) / 256.0f;
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_DOT
 
 typedef struct nk_dot_e2m3x32_state_sierra_t {
     __m256i sum_i32x8; // DPBSSD accumulator: i8_signed × i8_signed → i32
@@ -464,6 +321,167 @@ NUMKONG_INLINE void nk_dot_e2m1x64_finalize_sierra(                             
     results->xmm = _mm_castps_si128(_mm_mul_ps(_mm_cvtepi32_ps(sum_i32x4), _mm_set1_ps(0.25f)));
 }
 
+/** VPDPBSSD multiplies signed by signed, so no sign transfer: lane j of a half sums block j / 2. */
+NUMKONG_INLINE void nk_dot_nvfp4x128_update_sierra(nk_dot_nvfp4x128_state_haswell_t *state,
+                                                   nk_dot_nvfp4x128_operand_haswell_t a,
+                                                   nk_dot_nvfp4x128_operand_haswell_t b, nk_size_t depth_offset,
+                                                   nk_size_t active_dimensions) {
+    nk_unused_(depth_offset), nk_unused_(active_dimensions);
+    __m256i const zero_i32x8 = _mm256_setzero_si256();
+    __m256i const leading_i32x8 = _mm256_dpbssd_epi32(_mm256_dpbssd_epi32(zero_i32x8, a.low_i8x32[0], b.low_i8x32[0]),
+                                                      a.high_i8x32[0], b.high_i8x32[0]);
+    __m256i const trailing_i32x8 = _mm256_dpbssd_epi32(_mm256_dpbssd_epi32(zero_i32x8, a.low_i8x32[1], b.low_i8x32[1]),
+                                                       a.high_i8x32[1], b.high_i8x32[1]);
+    __m256i const blocks_i32x8 = _mm256_hadd_epi32(leading_i32x8, trailing_i32x8);
+    __m256 const scales_f32x8 = _mm256_permutevar8x32_ps(_mm256_mul_ps(a.scales_f32x8, b.scales_f32x8),
+                                                         _mm256_setr_epi32(0, 1, 4, 5, 2, 3, 6, 7));
+    state->sum_f32x8 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(blocks_i32x8), scales_f32x8, state->sum_f32x8);
+}
+
+#if NUMKONG_TARGET_SIERRA
+
+#if NUMKONG_FAMILY_DOT
+NUMKONG_API nk_status_t nk_dot_i8_sierra(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
+                                         nk_i32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    // Native i8 × i8 dot product using DPBSSD (signed × signed → i32).
+    // No algebraic transformation needed - dpbssd handles signed*signed directly.
+    __m256i sum_i32x8 = _mm256_setzero_si256();
+    __m256i a_i8x32, b_i8x32;
+
+nk_dot_i8_sierra_cycle:
+    if (count_scalars < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
+        a_i8x32 = _mm256_load_si256(&a_vec.ymm);
+        b_i8x32 = _mm256_load_si256(&b_vec.ymm);
+        count_scalars = 0;
+    }
+    else {
+        a_i8x32 = _mm256_loadu_si256((__m256i const *)a_scalars);
+        b_i8x32 = _mm256_loadu_si256((__m256i const *)b_scalars);
+        a_scalars += 32, b_scalars += 32, count_scalars -= 32;
+    }
+
+    // VPDPBSSD: signed i8 × signed i8 → i32 accumulation
+    sum_i32x8 = _mm256_dpbssd_epi32(sum_i32x8, a_i8x32, b_i8x32);
+
+    if (count_scalars) goto nk_dot_i8_sierra_cycle;
+
+    *result = nk_reduce_add_i32x8_haswell_(sum_i32x8);
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_DOT
+
+#if NUMKONG_FAMILY_DOT
+NUMKONG_API nk_status_t nk_dot_u8_sierra(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
+                                         nk_u32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    // Native u8 × u8 dot product using DPBUUD (unsigned × unsigned → u32).
+    // No algebraic transformation needed - dpbuud handles unsigned*unsigned directly.
+    __m256i sum_u32x8 = _mm256_setzero_si256();
+    __m256i a_u8x32, b_u8x32;
+
+nk_dot_u8_sierra_cycle:
+    if (count_scalars < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
+        a_u8x32 = _mm256_load_si256(&a_vec.ymm);
+        b_u8x32 = _mm256_load_si256(&b_vec.ymm);
+        count_scalars = 0;
+    }
+    else {
+        a_u8x32 = _mm256_loadu_si256((__m256i const *)a_scalars);
+        b_u8x32 = _mm256_loadu_si256((__m256i const *)b_scalars);
+        a_scalars += 32, b_scalars += 32, count_scalars -= 32;
+    }
+
+    // VPDPBUUD: unsigned u8 × unsigned u8 → u32 accumulation
+    sum_u32x8 = _mm256_dpbuud_epi32(sum_u32x8, a_u8x32, b_u8x32);
+
+    if (count_scalars) goto nk_dot_u8_sierra_cycle;
+
+    // Reduce u32x8 to scalar - reinterpret as i32 for reduction, cast back
+    *result = (nk_u32_t)(nk_i32_t)nk_reduce_add_i32x8_haswell_(sum_u32x8);
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_DOT
+
+#if NUMKONG_FAMILY_DOT
+NUMKONG_API nk_status_t nk_dot_e2m3_sierra(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
+                                           nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    // Integer dot product for e2m3 using dual-VPSHUFB (LUT) + VPDPBSSD (signed*signed).
+    // Every e2m3 value * 16 is an exact integer in [-120, +120].
+    // Result = i32_dot / 256.0f (exact, no rounding error).
+    //
+    // Uses dpbssd instead of dpbusd — both operands are already signed i8 after
+    // LUT + sign application, so no unsigned conversion is needed.
+    //
+    __m256i const lut_low_u8x32 = _mm256_set_epi8(30, 28, 26, 24, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4, 2, 0, 30, 28, 26,
+                                                  24, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4, 2, 0);
+    __m256i const lut_high_u8x32 = _mm256_set_epi8(120, 112, 104, 96, 88, 80, 72, 64, 60, 56, 52, 48, 44, 40, 36, 32,
+                                                   120, 112, 104, 96, 88, 80, 72, 64, 60, 56, 52, 48, 44, 40, 36, 32);
+    __m256i const nibble_mask_u8x32 = _mm256_set1_epi8(0x0F);
+    __m256i const magnitude_mask_u8x32 = _mm256_set1_epi8(0x1F);
+    __m256i const half_select_u8x32 = _mm256_set1_epi8(0x10);
+    __m256i const sign_mask_u8x32 = _mm256_set1_epi8(0x20);
+    __m256i sum_i32x8 = _mm256_setzero_si256();
+    __m256i a_e2m3_u8x32, b_e2m3_u8x32;
+
+nk_dot_e2m3_sierra_cycle:
+    if (count_scalars < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
+        a_e2m3_u8x32 = a_vec.ymm;
+        b_e2m3_u8x32 = b_vec.ymm;
+        count_scalars = 0;
+    }
+    else {
+        a_e2m3_u8x32 = _mm256_loadu_si256((__m256i const *)a_scalars);
+        b_e2m3_u8x32 = _mm256_loadu_si256((__m256i const *)b_scalars);
+        a_scalars += 32, b_scalars += 32, count_scalars -= 32;
+    }
+
+    // Decode a: extract magnitude, dual-VPSHUFB LUT, apply sign
+    __m256i a_magnitude_u8x32 = _mm256_and_si256(a_e2m3_u8x32, magnitude_mask_u8x32);
+    __m256i a_shuffle_index_u8x32 = _mm256_and_si256(a_magnitude_u8x32, nibble_mask_u8x32);
+    __m256i a_high_select_u8x32 = _mm256_cmpeq_epi8(_mm256_and_si256(a_magnitude_u8x32, half_select_u8x32),
+                                                    half_select_u8x32);
+    __m256i a_unsigned_u8x32 = _mm256_blendv_epi8(_mm256_shuffle_epi8(lut_low_u8x32, a_shuffle_index_u8x32),
+                                                  _mm256_shuffle_epi8(lut_high_u8x32, a_shuffle_index_u8x32),
+                                                  a_high_select_u8x32);
+    __m256i a_negate_mask_u8x32 = _mm256_cmpeq_epi8(_mm256_and_si256(a_e2m3_u8x32, sign_mask_u8x32), sign_mask_u8x32);
+    __m256i a_signed_i8x32 = _mm256_blendv_epi8(
+        a_unsigned_u8x32, _mm256_sub_epi8(_mm256_setzero_si256(), a_unsigned_u8x32), a_negate_mask_u8x32);
+
+    // Decode b: same LUT decode + sign
+    __m256i b_magnitude_u8x32 = _mm256_and_si256(b_e2m3_u8x32, magnitude_mask_u8x32);
+    __m256i b_shuffle_index_u8x32 = _mm256_and_si256(b_magnitude_u8x32, nibble_mask_u8x32);
+    __m256i b_high_select_u8x32 = _mm256_cmpeq_epi8(_mm256_and_si256(b_magnitude_u8x32, half_select_u8x32),
+                                                    half_select_u8x32);
+    __m256i b_unsigned_u8x32 = _mm256_blendv_epi8(_mm256_shuffle_epi8(lut_low_u8x32, b_shuffle_index_u8x32),
+                                                  _mm256_shuffle_epi8(lut_high_u8x32, b_shuffle_index_u8x32),
+                                                  b_high_select_u8x32);
+    __m256i b_negate_mask_u8x32 = _mm256_cmpeq_epi8(_mm256_and_si256(b_e2m3_u8x32, sign_mask_u8x32), sign_mask_u8x32);
+    __m256i b_signed_i8x32 = _mm256_blendv_epi8(
+        b_unsigned_u8x32, _mm256_sub_epi8(_mm256_setzero_si256(), b_unsigned_u8x32), b_negate_mask_u8x32);
+
+    // VPDPBSSD: signed i8 × signed i8 → i32
+    sum_i32x8 = _mm256_dpbssd_epi32(sum_i32x8, a_signed_i8x32, b_signed_i8x32);
+
+    if (count_scalars) goto nk_dot_e2m3_sierra_cycle;
+    *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(sum_i32x8) / 256.0f;
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_DOT
+
 #if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m1_sierra(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n, nk_f32_t *result,
                                            nk_stream_t stream) {
@@ -486,23 +504,6 @@ NUMKONG_API nk_status_t nk_dot_e2m1_sierra(nk_e2m1x2_t const *a, nk_e2m1x2_t con
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_DOT
-
-/** VPDPBSSD multiplies signed by signed, so no sign transfer: lane j of a half sums block j / 2. */
-NUMKONG_INLINE void nk_dot_nvfp4x128_update_sierra(nk_dot_nvfp4x128_state_haswell_t *state,
-                                                   nk_dot_nvfp4x128_operand_haswell_t a,
-                                                   nk_dot_nvfp4x128_operand_haswell_t b, nk_size_t depth_offset,
-                                                   nk_size_t active_dimensions) {
-    nk_unused_(depth_offset), nk_unused_(active_dimensions);
-    __m256i const zero_i32x8 = _mm256_setzero_si256();
-    __m256i const leading_i32x8 = _mm256_dpbssd_epi32(_mm256_dpbssd_epi32(zero_i32x8, a.low_i8x32[0], b.low_i8x32[0]),
-                                                      a.high_i8x32[0], b.high_i8x32[0]);
-    __m256i const trailing_i32x8 = _mm256_dpbssd_epi32(_mm256_dpbssd_epi32(zero_i32x8, a.low_i8x32[1], b.low_i8x32[1]),
-                                                       a.high_i8x32[1], b.high_i8x32[1]);
-    __m256i const blocks_i32x8 = _mm256_hadd_epi32(leading_i32x8, trailing_i32x8);
-    __m256 const scales_f32x8 = _mm256_permutevar8x32_ps(_mm256_mul_ps(a.scales_f32x8, b.scales_f32x8),
-                                                         _mm256_setr_epi32(0, 1, 4, 5, 2, 3, 6, 7));
-    state->sum_f32x8 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(blocks_i32x8), scales_f32x8, state->sum_f32x8);
-}
 
 #if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_nvfp4_sierra(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
@@ -563,12 +564,13 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_sierra(             //
 }
 #endif // NUMKONG_FAMILY_REDUCE
 
+#endif // NUMKONG_TARGET_SIERRA
+
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_SIERRA
 
 #if defined(__cplusplus)
 } // extern "C"

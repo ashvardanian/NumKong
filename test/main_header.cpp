@@ -17,6 +17,7 @@
 #include "numkong/capabilities.h" // `nk_configure_thread_cpu`, `nk_find_kernel_punned`
 
 #include "harness.hpp" // `error_stats_t`, `run_kernel_case`
+#include "cross.hpp"   // `test_dots_packed_tile`
 
 using namespace ashvardanian::numkong::test;
 
@@ -227,6 +228,77 @@ static void run_dispatch_cases() {
 #endif
 }
 
+/** The packed tile helpers, which only a unit compiling the kernels inline sees. */
+static void run_dots_packed_tile_cases() {
+#if NUMKONG_TARGET_SERIAL
+    run_kernel_case("nk_dots_packed_tile_f32_serial", test_dots_packed_tile<f32_t>, nk_cap_serial_k,
+                    nk_dots_pack_size_f32_serial, nk_dots_pack_f32_serial, nk_dots_packed_tile_f32_serial_);
+    run_kernel_case("nk_dots_packed_tile_f64_serial", test_dots_packed_tile<f64_t>, nk_cap_serial_k,
+                    nk_dots_pack_size_f64_serial, nk_dots_pack_f64_serial, nk_dots_packed_tile_f64_serial_);
+    run_kernel_case("nk_dots_packed_tile_nvfp4_serial", test_dots_packed_tile<nvfp4_t>, nk_cap_serial_k,
+                    nk_dots_pack_size_nvfp4_serial, nk_dots_pack_nvfp4_serial, nk_dots_packed_tile_nvfp4_serial_);
+#endif
+#if NUMKONG_TARGET_SKYLAKE
+    run_kernel_case("nk_dots_packed_tile_bf16_skylake_", test_dots_packed_tile<bf16_t>, nk_cap_skylake_k,
+                    nk_dots_pack_size_bf16_skylake, nk_dots_pack_bf16_skylake, nk_dots_packed_tile_bf16_skylake_);
+    run_kernel_case("nk_dots_packed_tile_f64_skylake_", test_dots_packed_tile<f64_t>, nk_cap_skylake_k,
+                    nk_dots_pack_size_f64_skylake, nk_dots_pack_f64_skylake, nk_dots_packed_tile_f64_skylake_);
+    run_kernel_case("nk_dots_packed_tile_mxfp8e4m3_skylake_", test_dots_packed_tile<mxfp8e4m3_t>, nk_cap_skylake_k,
+                    nk_dots_pack_size_mxfp8e4m3_skylake, nk_dots_pack_mxfp8e4m3_skylake,
+                    nk_dots_packed_tile_mxfp8e4m3_skylake_);
+#endif
+#if NUMKONG_TARGET_ICELAKE
+    run_kernel_case("nk_dots_packed_tile_i8_icelake_", test_dots_packed_tile<i8_t>, nk_cap_icelake_k,
+                    nk_dots_pack_size_i8_icelake, nk_dots_pack_i8_icelake, nk_dots_packed_tile_i8_icelake_);
+#endif
+#if NUMKONG_TARGET_SAPPHIREAMX
+    run_kernel_case("nk_dots_packed_tile_bf16_sapphireamx_", test_dots_packed_tile<bf16_t>, nk_cap_sapphireamx_k,
+                    nk_dots_pack_size_bf16_sapphireamx, nk_dots_pack_bf16_sapphireamx,
+                    nk_dots_packed_tile_bf16_sapphireamx_);
+    run_kernel_case("nk_dots_packed_tile_i8_sapphireamx_", test_dots_packed_tile<i8_t>, nk_cap_sapphireamx_k,
+                    nk_dots_pack_size_i8_sapphireamx, nk_dots_pack_i8_sapphireamx, nk_dots_packed_tile_i8_sapphireamx_);
+    run_kernel_case("nk_dots_packed_tile_mxfp4_sapphireamx_", test_dots_packed_tile<mxfp4_t>, nk_cap_sapphireamx_k,
+                    nk_dots_pack_size_mxfp4_sapphireamx, nk_dots_pack_mxfp4_sapphireamx,
+                    nk_dots_packed_tile_mxfp4_sapphireamx_);
+#endif
+#if NUMKONG_TARGET_GRANITEAMX
+    run_kernel_case("nk_dots_packed_tile_f16_graniteamx_", test_dots_packed_tile<f16_t>, nk_cap_graniteamx_k,
+                    nk_dots_pack_size_f16_graniteamx, nk_dots_pack_f16_graniteamx, nk_dots_packed_tile_f16_graniteamx_);
+#endif
+#if NUMKONG_TARGET_NEONBFDOT
+    run_kernel_case("nk_dots_packed_tile_bf16_neonbfdot_", test_dots_packed_tile<bf16_t>, nk_cap_neonbfdot_k,
+                    nk_dots_pack_size_bf16_neonbfdot, nk_dots_pack_bf16_neonbfdot, nk_dots_packed_tile_bf16_neonbfdot_);
+#endif
+#if NUMKONG_TARGET_SME
+    run_kernel_case("nk_dots_packed_tile_bf16_sme_", test_dots_packed_tile<bf16_t>, nk_cap_sme_k,
+                    nk_dots_pack_size_bf16_sme, nk_dots_pack_bf16_sme, nk_dots_packed_tile_bf16_sme_);
+    run_kernel_case("nk_dots_packed_tile_i8_sme_", test_dots_packed_tile<i8_t>, nk_cap_sme_k, nk_dots_pack_size_i8_sme,
+                    nk_dots_pack_i8_sme, nk_dots_packed_tile_i8_sme_);
+#endif
+#if NUMKONG_TARGET_SMEF64
+    run_kernel_case("nk_dots_packed_tile_f32_smef64_", test_dots_packed_tile<f32_t>, nk_cap_smef64_k,
+                    nk_dots_pack_size_f32_smef64, nk_dots_pack_f32_smef64, nk_dots_packed_tile_f32_smef64_);
+    run_kernel_case("nk_dots_packed_tile_f64_smef64_", test_dots_packed_tile<f64_t>, nk_cap_smef64_k,
+                    nk_dots_pack_size_f64_smef64, nk_dots_pack_f64_smef64, nk_dots_packed_tile_f64_smef64_);
+#endif
+#if NUMKONG_TARGET_SMEBI32
+    run_kernel_case("nk_dots_packed_tile_u1_smebi32_", test_dots_packed_tile<u1x8_t>, nk_cap_smebi32_k,
+                    nk_dots_pack_size_u1_smebi32, nk_dots_pack_u1_smebi32, nk_dots_packed_tile_u1_smebi32_);
+#endif
+#if NUMKONG_TARGET_RVV
+    run_kernel_case("nk_dots_packed_tile_f32_rvv_", test_dots_packed_tile<f32_t>, nk_cap_rvv_k,
+                    nk_dots_pack_size_f32_rvv, nk_dots_pack_f32_rvv, nk_dots_packed_tile_f32_rvv_);
+    run_kernel_case("nk_dots_packed_tile_i8_rvv_", test_dots_packed_tile<i8_t>, nk_cap_rvv_k, nk_dots_pack_size_i8_rvv,
+                    nk_dots_pack_i8_rvv, nk_dots_packed_tile_i8_rvv_);
+#endif
+#if NUMKONG_TARGET_POWERMMA
+    run_kernel_case("nk_dots_packed_tile_bf16_powermma_", test_dots_packed_tile<bf16_t>, nk_cap_powermma_k,
+                    nk_dots_pack_size_bf16_powermma, nk_dots_pack_bf16_powermma, nk_dots_packed_tile_bf16_powermma_);
+    run_kernel_case("nk_dots_packed_tile_i8_powermma_", test_dots_packed_tile<i8_t>, nk_cap_powermma_k,
+                    nk_dots_pack_size_i8_powermma, nk_dots_pack_i8_powermma, nk_dots_packed_tile_i8_powermma_);
+#endif
+}
+
 int main(int argc, char **argv) {
     start_test_run(argc, argv);
     machine_t const machine = probe_machine();
@@ -234,6 +306,7 @@ int main(int argc, char **argv) {
     [[maybe_unused]] nk_status_t const configured = nk_configure_thread_cpu(machine.detected); // Also enables AMX
 
     run_dispatch_cases();
+    run_dots_packed_tile_cases();
     run_cross_serial_cases();
     run_shapes_fast_math_cases();
     run_cross_x8664_cases();

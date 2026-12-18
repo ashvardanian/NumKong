@@ -70,7 +70,6 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_NEONBFDOT // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=armv8.2-a+simd+bf16"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -78,6 +77,36 @@ extern "C" {
 #pragma GCC target("arch=armv8.2-a+simd+bf16")
 #endif
 
+/** Running state for 128-bit dot accumulation over bf16 scalars on NEON. */
+typedef struct nk_dot_bf16x8_state_neonbfdot_t {
+    float32x4_t sum_f32x4;
+} nk_dot_bf16x8_state_neonbfdot_t;
+
+NUMKONG_INLINE void nk_dot_bf16x8_init_neonbfdot(nk_dot_bf16x8_state_neonbfdot_t *state) {
+    state->sum_f32x4 = vdupq_n_f32(0);
+}
+
+NUMKONG_INLINE void nk_dot_bf16x8_update_neonbfdot(nk_dot_bf16x8_state_neonbfdot_t *state, nk_b128_vec_t a,
+                                                   nk_b128_vec_t b, nk_size_t depth_offset,
+                                                   nk_size_t active_dimensions) {
+    nk_unused_(depth_offset);
+    nk_unused_(active_dimensions);
+    bfloat16x8_t a_bf16x8 = vreinterpretq_bf16_u16(a.u16x8);
+    bfloat16x8_t b_bf16x8 = vreinterpretq_bf16_u16(b.u16x8);
+    state->sum_f32x4 = vbfdotq_f32(state->sum_f32x4, a_bf16x8, b_bf16x8);
+}
+
+NUMKONG_INLINE void nk_dot_bf16x8_finalize_neonbfdot(                                               //
+    nk_dot_bf16x8_state_neonbfdot_t const *state_a, nk_dot_bf16x8_state_neonbfdot_t const *state_b, //
+    nk_dot_bf16x8_state_neonbfdot_t const *state_c, nk_dot_bf16x8_state_neonbfdot_t const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_unused_(total_dimensions);
+    float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
+    float32x4_t cd_f32x4 = vpaddq_f32(state_c->sum_f32x4, state_d->sum_f32x4);
+    result->f32x4 = vpaddq_f32(ab_f32x4, cd_f32x4);
+}
+
+#if NUMKONG_TARGET_NEONBFDOT
 #if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_bf16_neonbfdot(nk_bf16_t const *a_scalars, nk_bf16_t const *b_scalars,
                                               nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
@@ -217,42 +246,13 @@ nk_dot_e5m2_neonbfdot_cycle:
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_DOT
-
-/** Running state for 128-bit dot accumulation over bf16 scalars on NEON. */
-typedef struct nk_dot_bf16x8_state_neonbfdot_t {
-    float32x4_t sum_f32x4;
-} nk_dot_bf16x8_state_neonbfdot_t;
-
-NUMKONG_INLINE void nk_dot_bf16x8_init_neonbfdot(nk_dot_bf16x8_state_neonbfdot_t *state) {
-    state->sum_f32x4 = vdupq_n_f32(0);
-}
-
-NUMKONG_INLINE void nk_dot_bf16x8_update_neonbfdot(nk_dot_bf16x8_state_neonbfdot_t *state, nk_b128_vec_t a,
-                                                   nk_b128_vec_t b, nk_size_t depth_offset,
-                                                   nk_size_t active_dimensions) {
-    nk_unused_(depth_offset);
-    nk_unused_(active_dimensions);
-    bfloat16x8_t a_bf16x8 = vreinterpretq_bf16_u16(a.u16x8);
-    bfloat16x8_t b_bf16x8 = vreinterpretq_bf16_u16(b.u16x8);
-    state->sum_f32x4 = vbfdotq_f32(state->sum_f32x4, a_bf16x8, b_bf16x8);
-}
-
-NUMKONG_INLINE void nk_dot_bf16x8_finalize_neonbfdot(                                               //
-    nk_dot_bf16x8_state_neonbfdot_t const *state_a, nk_dot_bf16x8_state_neonbfdot_t const *state_b, //
-    nk_dot_bf16x8_state_neonbfdot_t const *state_c, nk_dot_bf16x8_state_neonbfdot_t const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_unused_(total_dimensions);
-    float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
-    float32x4_t cd_f32x4 = vpaddq_f32(state_c->sum_f32x4, state_d->sum_f32x4);
-    result->f32x4 = vpaddq_f32(ab_f32x4, cd_f32x4);
-}
+#endif // NUMKONG_TARGET_NEONBFDOT
 
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_NEONBFDOT
 
 #if defined(__cplusplus)
 } // extern "C"

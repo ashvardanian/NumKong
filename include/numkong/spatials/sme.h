@@ -558,7 +558,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_f16_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_f16_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_f16_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_f16_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_f16_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                    c_stride_elements);
     nk_stop_sme_streaming_();
@@ -599,7 +599,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_f16_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_f16_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_f16_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_f16_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_f16_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                      c_stride_elements);
     nk_stop_sme_streaming_();
@@ -833,7 +833,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_bf16_sme( //
                                                  ((nk_dots_sme_packed_header_t const *)b_packed)->norms_offset);
     int const columns_in_range = nk_cross_all_in_range_bf16_serial_(b_norms, columns, depth);
     nk_start_sme_streaming_();
-    nk_dots_packed_bf16_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_bf16_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_bf16_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                     c_stride_elements, columns_in_range);
     nk_stop_sme_streaming_();
@@ -888,7 +888,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_bf16_sme( //
                                                  ((nk_dots_sme_packed_header_t const *)b_packed)->norms_offset);
     int const columns_in_range = nk_cross_all_in_range_bf16_serial_(b_norms, columns, depth);
     nk_start_sme_streaming_();
-    nk_dots_packed_bf16_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_bf16_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_bf16_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                       c_stride_elements, columns_in_range);
     nk_stop_sme_streaming_();
@@ -1105,7 +1105,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_e4m3_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e4m3_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_e4m3_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_e4m3_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_e4m3_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                     c_stride_elements);
     nk_stop_sme_streaming_();
@@ -1146,7 +1146,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e4m3_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e4m3_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_e4m3_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_e4m3_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_e4m3_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                       c_stride_elements);
     nk_stop_sme_streaming_();
@@ -1335,7 +1335,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_e5m2_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e5m2_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_e5m2_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_e5m2_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_e5m2_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                     c_stride_elements);
     nk_stop_sme_streaming_();
@@ -1376,7 +1376,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e5m2_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e5m2_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_e5m2_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_e5m2_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_e5m2_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                       c_stride_elements);
     nk_stop_sme_streaming_();
@@ -1565,7 +1565,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_e2m3_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e2m3_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_e2m3_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_e2m3_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_e2m3_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                     c_stride_elements);
     nk_stop_sme_streaming_();
@@ -1606,7 +1606,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e2m3_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e2m3_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_e2m3_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_e2m3_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_e2m3_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                       c_stride_elements);
     nk_stop_sme_streaming_();
@@ -1795,7 +1795,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_e2m1_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e2m1x2_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_e2m1_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_e2m1_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_e2m1_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                     c_stride_elements);
     nk_stop_sme_streaming_();
@@ -1836,7 +1836,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e2m1_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e2m1x2_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_e2m1_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_e2m1_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_e2m1_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                       c_stride_elements);
     nk_stop_sme_streaming_();
@@ -2025,7 +2025,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_e3m2_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e3m2_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_e3m2_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_e3m2_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_e3m2_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                     c_stride_elements);
     nk_stop_sme_streaming_();
@@ -2066,7 +2066,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e3m2_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e3m2_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_e3m2_sme_streaming_(a, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_e3m2_sme_streaming_(a, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_e3m2_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                       c_stride_elements);
     nk_stop_sme_streaming_();
@@ -2256,7 +2256,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_i8_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_i8_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_i8_sme_streaming_(a, a_stride, b_packed, (nk_i32_t *)c, rows, columns, depth, c_stride);
+    nk_dots_packed_i8_sme_streaming_(a, a_stride, b_packed, (nk_i32_t *)c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_i8_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                   c_stride_elements);
     nk_stop_sme_streaming_();
@@ -2289,7 +2289,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_i8_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_i8_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_i8_sme_streaming_(a, a_stride, b_packed, (nk_i32_t *)c, rows, columns, depth, c_stride);
+    nk_dots_packed_i8_sme_streaming_(a, a_stride, b_packed, (nk_i32_t *)c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_i8_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                     c_stride_elements);
     nk_stop_sme_streaming_();
@@ -2484,7 +2484,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_u8_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_u8_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_u8_sme_streaming_(a, a_stride, b_packed, (nk_u32_t *)c, rows, columns, depth, c_stride);
+    nk_dots_packed_u8_sme_streaming_(a, a_stride, b_packed, (nk_u32_t *)c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_u8_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                   c_stride_elements);
     nk_stop_sme_streaming_();
@@ -2517,7 +2517,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_u8_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_u8_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_u8_sme_streaming_(a, a_stride, b_packed, (nk_u32_t *)c, rows, columns, depth, c_stride);
+    nk_dots_packed_u8_sme_streaming_(a, a_stride, b_packed, (nk_u32_t *)c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_u8_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                     c_stride_elements);
     nk_stop_sme_streaming_();
@@ -2712,7 +2712,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_i4_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_i4x2_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_i4_sme_streaming_(a, a_stride, b_packed, (nk_i32_t *)c, rows, columns, depth, c_stride);
+    nk_dots_packed_i4_sme_streaming_(a, a_stride, b_packed, (nk_i32_t *)c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_i4_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                   c_stride_elements);
     nk_stop_sme_streaming_();
@@ -2745,7 +2745,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_i4_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_i4x2_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_i4_sme_streaming_(a, a_stride, b_packed, (nk_i32_t *)c, rows, columns, depth, c_stride);
+    nk_dots_packed_i4_sme_streaming_(a, a_stride, b_packed, (nk_i32_t *)c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_i4_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                     c_stride_elements);
     nk_stop_sme_streaming_();
@@ -2940,7 +2940,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_u4_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_u4x2_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_u4_sme_streaming_(a, a_stride, b_packed, (nk_u32_t *)c, rows, columns, depth, c_stride);
+    nk_dots_packed_u4_sme_streaming_(a, a_stride, b_packed, (nk_u32_t *)c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_u4_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                   c_stride_elements);
     nk_stop_sme_streaming_();
@@ -2973,7 +2973,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_u4_sme( //
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_u4x2_t);
     nk_size_t const c_stride_elements = c_stride / sizeof(nk_f32_t);
     nk_start_sme_streaming_();
-    nk_dots_packed_u4_sme_streaming_(a, a_stride, b_packed, (nk_u32_t *)c, rows, columns, depth, c_stride);
+    nk_dots_packed_u4_sme_streaming_(a, a_stride, b_packed, (nk_u32_t *)c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_u4_sme_streaming_(a, b_packed, c, rows, columns, depth, a_stride_elements,
                                                     c_stride_elements);
     nk_stop_sme_streaming_();
@@ -3258,7 +3258,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_nvfp4_sme(nk_nvfp4_cref_t const *a, v
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_nvfp4_k, a, a_stride);
     if (nk_dots_workspace_short_nvfp4_sme_(columns, depth, workspace_bytes)) return nk_unexpected_dimensions_k;
     nk_start_sme_streaming_();
-    nk_dots_packed_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride, workspace,
+    nk_dots_packed_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride, workspace,
                                         workspace_bytes);
     nk_angulars_packed_finalize_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
     nk_stop_sme_streaming_();
@@ -3293,7 +3293,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_nvfp4_sme(nk_nvfp4_cref_t const *a,
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_nvfp4_k, a, a_stride);
     if (nk_dots_workspace_short_nvfp4_sme_(columns, depth, workspace_bytes)) return nk_unexpected_dimensions_k;
     nk_start_sme_streaming_();
-    nk_dots_packed_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride, workspace,
+    nk_dots_packed_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride, workspace,
                                         workspace_bytes);
     nk_euclideans_packed_finalize_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
     nk_stop_sme_streaming_();
@@ -3499,7 +3499,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp4_sme(nk_mxfp4_cref_t const *a, v
     if (packed_status != nk_success_k) return packed_status;
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp4_k, a, a_stride);
     nk_start_sme_streaming_();
-    nk_dots_packed_mxfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_mxfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_mxfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
     nk_stop_sme_streaming_();
     return nk_success_k;
@@ -3533,7 +3533,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp4_sme(nk_mxfp4_cref_t const *a,
     if (packed_status != nk_success_k) return packed_status;
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp4_k, a, a_stride);
     nk_start_sme_streaming_();
-    nk_dots_packed_mxfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_mxfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_mxfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
     nk_stop_sme_streaming_();
     return nk_success_k;
@@ -3737,7 +3737,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp6e2m3_sme(nk_mxfp6e2m3_cref_t con
     if (packed_status != nk_success_k) return packed_status;
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp6e2m3_k, a, a_stride);
     nk_start_sme_streaming_();
-    nk_dots_packed_mxfp6e2m3_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_mxfp6e2m3_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_mxfp6e2m3_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
                                                          c_stride);
     nk_stop_sme_streaming_();
@@ -3773,7 +3773,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp6e2m3_sme(nk_mxfp6e2m3_cref_t c
     if (packed_status != nk_success_k) return packed_status;
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp6e2m3_k, a, a_stride);
     nk_start_sme_streaming_();
-    nk_dots_packed_mxfp6e2m3_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_mxfp6e2m3_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_mxfp6e2m3_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
                                                            c_stride);
     nk_stop_sme_streaming_();
@@ -3978,7 +3978,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp6e3m2_sme(nk_mxfp6e3m2_cref_t con
     if (packed_status != nk_success_k) return packed_status;
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp6e3m2_k, a, a_stride);
     nk_start_sme_streaming_();
-    nk_dots_packed_mxfp6e3m2_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_mxfp6e3m2_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_mxfp6e3m2_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
                                                          c_stride);
     nk_stop_sme_streaming_();
@@ -4014,7 +4014,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp6e3m2_sme(nk_mxfp6e3m2_cref_t c
     if (packed_status != nk_success_k) return packed_status;
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp6e3m2_k, a, a_stride);
     nk_start_sme_streaming_();
-    nk_dots_packed_mxfp6e3m2_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_mxfp6e3m2_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_mxfp6e3m2_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
                                                            c_stride);
     nk_stop_sme_streaming_();
@@ -4219,7 +4219,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp8e4m3_sme(nk_mxfp8e4m3_cref_t con
     if (packed_status != nk_success_k) return packed_status;
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp8e4m3_k, a, a_stride);
     nk_start_sme_streaming_();
-    nk_dots_packed_mxfp8e4m3_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_mxfp8e4m3_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_mxfp8e4m3_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
                                                          c_stride);
     nk_stop_sme_streaming_();
@@ -4255,7 +4255,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp8e4m3_sme(nk_mxfp8e4m3_cref_t c
     if (packed_status != nk_success_k) return packed_status;
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp8e4m3_k, a, a_stride);
     nk_start_sme_streaming_();
-    nk_dots_packed_mxfp8e4m3_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_mxfp8e4m3_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_mxfp8e4m3_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
                                                            c_stride);
     nk_stop_sme_streaming_();
@@ -4460,7 +4460,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp8e5m2_sme(nk_mxfp8e5m2_cref_t con
     if (packed_status != nk_success_k) return packed_status;
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp8e5m2_k, a, a_stride);
     nk_start_sme_streaming_();
-    nk_dots_packed_mxfp8e5m2_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_mxfp8e5m2_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_mxfp8e5m2_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
                                                          c_stride);
     nk_stop_sme_streaming_();
@@ -4496,7 +4496,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp8e5m2_sme(nk_mxfp8e5m2_cref_t c
     if (packed_status != nk_success_k) return packed_status;
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp8e5m2_k, a, a_stride);
     nk_start_sme_streaming_();
-    nk_dots_packed_mxfp8e5m2_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_mxfp8e5m2_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_mxfp8e5m2_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
                                                            c_stride);
     nk_stop_sme_streaming_();

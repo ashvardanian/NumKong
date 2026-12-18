@@ -201,20 +201,46 @@ NUMKONG_INLINE nk_size_t nk_dots_pack_header_f32_smef64_(void *b_packed, nk_size
     return norms_offset;
 }
 
-__arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_f32_smef64_streaming_( //
-    nk_f32_t const *a, void const *b_packed, nk_f64_t *c, nk_size_t rows, nk_size_t columns, nk_size_t depth,
-    nk_size_t a_stride, nk_size_t c_stride) NUMKONG_STREAMING_ {
+/** Stores @p values_f64x, the column tile at @p column_start, into @p c_row, which starts at
+ *  column @p column_floor, lanes limited to @p columns. A tile starting left of @p c_row shifts
+ *  its lanes down. */
+NUMKONG_INLINE void nk_store_tile_row_f64_smef64_(nk_f64_t *c_row, nk_size_t column_start, nk_size_t columns,
+                                                  nk_size_t column_floor, svfloat64_t values_f64x) NUMKONG_STREAMING_ {
+    if (column_start >= column_floor) {
+        svst1_f64(svwhilelt_b64_u64(column_start, columns), c_row + (column_start - column_floor), values_f64x);
+        return;
+    }
+    svbool_t const leading_b64x = svwhilelt_b64_u64(column_floor, nk_min_of_two(columns, column_start + svcntd()));
+    svst1_f64(leading_b64x, c_row, svtbl_f64(values_f64x, svindex_u64(column_floor - column_start, 1)));
+}
 
+/** Loads what @c nk_store_tile_row_f64_smef64_ stores, zeroing lanes left of @p column_floor. */
+NUMKONG_INLINE svfloat64_t nk_load_tile_row_f64_smef64_(nk_f64_t const *c_row, nk_size_t column_start,
+                                                        nk_size_t columns, nk_size_t column_floor) NUMKONG_STREAMING_ {
+    if (column_start >= column_floor)
+        return svld1_f64(svwhilelt_b64_u64(column_start, columns), c_row + (column_start - column_floor));
+    svbool_t const leading_b64x = svwhilelt_b64_u64(column_floor, nk_min_of_two(columns, column_start + svcntd()));
+    // Indices below the shift wrap past the vector, so svtbl zeroes the lanes left of the floor.
+    return svtbl_f64(svld1_f64(leading_b64x, c_row), svindex_u64(column_start - column_floor, 1));
+}
+
+__arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_f32_smef64_streaming_( //
+    nk_f32_t const *a, void const *b_packed, nk_f64_t *c, nk_size_t rows, nk_size_t first_column, nk_size_t columns,
+    nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) NUMKONG_STREAMING_ {
+    if (!rows || !columns) return;
     nk_dots_sme_packed_header_t const *header = (nk_dots_sme_packed_header_t const *)b_packed;
-    nk_size_t const column_tile_count = header->column_tile_count;
     nk_size_t const depth_tile_count = header->depth_tile_count;
 
     nk_size_t const tile_dimension = svcntd();  // 8 for 512-bit SVL
     nk_size_t const depth_tile_size = svcntw(); // 16 for 512-bit SVL
     nk_size_t const tile_elements = tile_dimension * depth_tile_size;
     nk_size_t const depth_steps_per_batch = tile_dimension; // 8 depth steps per ZA0.D load
+    nk_size_t const column_floor = first_column % tile_dimension;
+    nk_size_t const column_tile_count = nk_size_divide_round_up_(column_floor + columns, tile_dimension);
 
-    nk_f32_t const *b_tiles = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_dots_sme_packed_header_t));
+    nk_f32_t const *b_tiles = (nk_f32_t const *)((nk_byte_t const *)b_packed + sizeof(nk_dots_sme_packed_header_t)) +
+                              first_column / tile_dimension * depth_tile_count * tile_elements;
+    columns += column_floor;
 
     svbool_t const predicate_all_b64x = svptrue_b64();
 
@@ -341,36 +367,36 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_f32_smef64_streaming_( //
             }
 
             // Extract from ZA1-7 and store native f64 outputs.
-            svbool_t const predicate_tile_b64x = svwhilelt_b64_u64(0u, tile_dimension);
-            // The 7th tile (index 6) may be partial when it's the last column tile
-            nk_size_t const last_fast_col_start = (column_tile_index + 6) * tile_dimension;
-            nk_size_t const last_fast_columns = (last_fast_col_start + tile_dimension <= columns)
-                                                    ? tile_dimension
-                                                    : (columns - last_fast_col_start);
-            svbool_t const last_tile_pred_b64x = svwhilelt_b64_u64(0u, last_fast_columns);
             for (nk_size_t row_idx = 0; row_idx < rows_remaining; row_idx++) {
                 nk_f64_t *c_row = (nk_f64_t *)((nk_byte_t *)c + (row_start + row_idx) * c_stride);
 
                 svfloat64_t za_row_f64x = svread_hor_za64_f64_m(svdup_f64(0), predicate_all_b64x, 1, row_idx);
-                svst1_f64(predicate_tile_b64x, c_row + (column_tile_index + 0) * tile_dimension, za_row_f64x);
+                nk_store_tile_row_f64_smef64_(c_row, (column_tile_index + 0) * tile_dimension, columns, column_floor,
+                                              za_row_f64x);
 
                 za_row_f64x = svread_hor_za64_f64_m(svdup_f64(0), predicate_all_b64x, 2, row_idx);
-                svst1_f64(predicate_tile_b64x, c_row + (column_tile_index + 1) * tile_dimension, za_row_f64x);
+                nk_store_tile_row_f64_smef64_(c_row, (column_tile_index + 1) * tile_dimension, columns, column_floor,
+                                              za_row_f64x);
 
                 za_row_f64x = svread_hor_za64_f64_m(svdup_f64(0), predicate_all_b64x, 3, row_idx);
-                svst1_f64(predicate_tile_b64x, c_row + (column_tile_index + 2) * tile_dimension, za_row_f64x);
+                nk_store_tile_row_f64_smef64_(c_row, (column_tile_index + 2) * tile_dimension, columns, column_floor,
+                                              za_row_f64x);
 
                 za_row_f64x = svread_hor_za64_f64_m(svdup_f64(0), predicate_all_b64x, 4, row_idx);
-                svst1_f64(predicate_tile_b64x, c_row + (column_tile_index + 3) * tile_dimension, za_row_f64x);
+                nk_store_tile_row_f64_smef64_(c_row, (column_tile_index + 3) * tile_dimension, columns, column_floor,
+                                              za_row_f64x);
 
                 za_row_f64x = svread_hor_za64_f64_m(svdup_f64(0), predicate_all_b64x, 5, row_idx);
-                svst1_f64(predicate_tile_b64x, c_row + (column_tile_index + 4) * tile_dimension, za_row_f64x);
+                nk_store_tile_row_f64_smef64_(c_row, (column_tile_index + 4) * tile_dimension, columns, column_floor,
+                                              za_row_f64x);
 
                 za_row_f64x = svread_hor_za64_f64_m(svdup_f64(0), predicate_all_b64x, 6, row_idx);
-                svst1_f64(predicate_tile_b64x, c_row + (column_tile_index + 5) * tile_dimension, za_row_f64x);
+                nk_store_tile_row_f64_smef64_(c_row, (column_tile_index + 5) * tile_dimension, columns, column_floor,
+                                              za_row_f64x);
 
                 za_row_f64x = svread_hor_za64_f64_m(svdup_f64(0), predicate_all_b64x, 7, row_idx);
-                svst1_f64(last_tile_pred_b64x, c_row + (column_tile_index + 6) * tile_dimension, za_row_f64x);
+                nk_store_tile_row_f64_smef64_(c_row, (column_tile_index + 6) * tile_dimension, columns, column_floor,
+                                              za_row_f64x);
             }
         }
 
@@ -433,8 +459,8 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_f32_smef64_streaming_( //
             // Store native f64 outputs for the tail column tile.
             for (nk_size_t row_idx = 0; row_idx < rows_remaining; row_idx++) {
                 svfloat64_t za_row_f64x = svread_hor_za64_f64_m(svdup_f64(0), predicate_all_b64x, 1, row_idx);
-                nk_f64_t *c_row = (nk_f64_t *)((nk_byte_t *)c + (row_start + row_idx) * c_stride) + column_start;
-                svst1_f64(column_predicate_b64x, c_row, za_row_f64x);
+                nk_f64_t *c_row = (nk_f64_t *)((nk_byte_t *)c + (row_start + row_idx) * c_stride);
+                nk_store_tile_row_f64_smef64_(c_row, column_start, columns, column_floor, za_row_f64x);
             }
         }
     }
@@ -1239,10 +1265,12 @@ NUMKONG_INLINE nk_f64_t nk_dots_unpack_f64_smef64_(nk_f64_t const *slices,
 }
 
 /** Overwrites the outputs of A's rows against a packed column @p tile that sit in a row or column
- *  holding Inf or NaN, as their exponents flag, with the sum of their non-finite terms. */
+ *  holding Inf or NaN, as their exponents flag, with the sum of their non-finite terms. @p c
+ *  starts at column @p column_floor. */
 NUMKONG_INLINE void nk_dots_non_finite_packed_f64_smef64_( //
-    nk_f64_t const *a, nk_size_t a_stride, nk_f64_t const *tile, nk_size_t rows, nk_size_t columns, nk_size_t depth,
-    svint64_t row_exponents_i64x, svint64_t column_exponents_i64x, nk_f64_t *c, nk_size_t c_stride) NUMKONG_STREAMING_ {
+    nk_f64_t const *a, nk_size_t a_stride, nk_f64_t const *tile, nk_size_t rows, nk_size_t column_floor,
+    nk_size_t columns, nk_size_t depth, svint64_t row_exponents_i64x, svint64_t column_exponents_i64x, nk_f64_t *c,
+    nk_size_t c_stride) NUMKONG_STREAMING_ {
     nk_size_t const tile_dimension = svcntd();
     svbool_t const predicate_all_b64x = svptrue_b64();
     svbool_t const non_finite_b64x = svcmpeq_n_s64(
@@ -1254,7 +1282,7 @@ NUMKONG_INLINE void nk_dots_non_finite_packed_f64_smef64_( //
     svst1_s64(predicate_all_b64x, column_exponents, column_exponents_i64x);
     for (nk_size_t row = 0; row < rows; row++) {
         nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)c + row * c_stride);
-        for (nk_size_t column = 0; column < columns; column++) {
+        for (nk_size_t column = column_floor; column < columns; column++) {
             if (row_exponents[row] != nk_exponent_non_finite_f64_k &&
                 column_exponents[column] != nk_exponent_non_finite_f64_k)
                 continue;
@@ -1263,20 +1291,45 @@ NUMKONG_INLINE void nk_dots_non_finite_packed_f64_smef64_( //
                 nk_f64_non_finite_term_(
                     ((nk_f64_t const *)((nk_byte_t const *)a + row * a_stride))[index],
                     nk_dots_unpack_f64_smef64_(tile + (1 + 5 *index) *tile_dimension + column, tile_dimension), &sum);
-            result_row[column] = sum;
+            result_row[column - column_floor] = sum;
         }
     }
 }
 
-__arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_f64_smef64_streaming_( //
-    nk_f64_t const *a, void const *b_packed, nk_f64_t *c, nk_size_t rows, nk_size_t columns, nk_size_t depth,
-    nk_size_t a_stride, nk_size_t c_stride) NUMKONG_STREAMING_ {
+/** Folds the partial sums ZA holds for @p rows rows into @p sums, @p sums_stride values apart, and
+ *  their compensations into @p c_rows, on top of an earlier fold's when @p folded_before. */
+NUMKONG_INLINE void nk_dots_flush_rows_f64_smef64_(nk_f64_t *sums, nk_size_t sums_stride, nk_f64_t *c_rows,
+                                                   nk_size_t c_stride, nk_size_t rows, nk_size_t column_start,
+                                                   nk_size_t columns, nk_size_t column_floor,
+                                                   int folded_before) NUMKONG_STREAMING_ __arm_inout("za") {
+    svbool_t const predicate_all_b64x = svptrue_b64();
+    svfloat64_t const zeros_f64x = svdup_f64(0.0);
+    for (nk_size_t row = 0; row < rows; row++) {
+        nk_f64_t *c_row = (nk_f64_t *)((nk_byte_t *)c_rows + row * c_stride);
+        nk_f64_t *sums_row = sums + row * sums_stride;
+        svfloat64_t sum_f64x = folded_before ? svld1_f64(predicate_all_b64x, sums_row) : zeros_f64x;
+        svfloat64_t compensation_f64x = folded_before
+                                            ? nk_load_tile_row_f64_smef64_(c_row, column_start, columns, column_floor)
+                                            : zeros_f64x;
+        nk_dots_fold_f64_smef64_(row, &sum_f64x, &compensation_f64x);
+        svst1_f64(predicate_all_b64x, sums_row, sum_f64x);
+        nk_store_tile_row_f64_smef64_(c_row, column_start, columns, column_floor, compensation_f64x);
+    }
+}
 
-    nk_size_t const tile_dimension = svcntd();
+__arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_f64_smef64_streaming_( //
+    nk_f64_t const *a, void const *b_packed, nk_f64_t *c, nk_size_t rows, nk_size_t first_column, nk_size_t columns,
+    nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) NUMKONG_STREAMING_ {
+    if (!rows || !columns) return;
+    nk_dots_sme_packed_header_t const *header = (nk_dots_sme_packed_header_t const *)b_packed;
+    nk_size_t const tile_dimension = svcntd(), column_floor = first_column % tile_dimension;
     nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, tile_dimension);
     nk_size_t const tile_elements = tile_dimension * (1 + 5 * depth_padded);
-    nk_size_t const column_tile_count = nk_size_divide_round_up_(columns, tile_dimension);
-    nk_f64_t const *tiles = (nk_f64_t const *)((char const *)b_packed + nk_dots_tiles_offset_f64_smef64_(columns));
+    nk_size_t const column_tile_count = nk_size_divide_round_up_(column_floor + columns, tile_dimension);
+    nk_f64_t const *tiles = (nk_f64_t const *)((nk_byte_t const *)b_packed +
+                                               nk_dots_tiles_offset_f64_smef64_(header->columns)) +
+                            first_column / tile_dimension * tile_elements;
+    columns += column_floor;
     svbool_t const predicate_all_b64x = svptrue_b64();
     svfloat64_t const zeros_f64x = svdup_f64(0.0);
     nk_align_(64) nk_f64_t sums[nk_sme_max_tile_k / 2][nk_sme_max_tile_k / 2];
@@ -1291,10 +1344,10 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_f64_smef64_streaming_( //
         for (nk_size_t column_tile_index = 0; column_tile_index < column_tile_count; column_tile_index++) {
             nk_f64_t const *tile = tiles + column_tile_index * tile_elements;
             nk_size_t const column_start = column_tile_index * tile_dimension;
-            svbool_t const column_predicate_b64x = svwhilelt_b64_u64(column_start, columns);
             svint64_t const column_exponents_i64x = svcvt_s64_f64_x(predicate_all_b64x,
                                                                     svld1_f64(predicate_all_b64x, tile));
-            nk_f64_t *c_tile = (nk_f64_t *)((nk_byte_t *)c + row_start * c_stride) + column_start;
+            nk_f64_t *c_rows = (nk_f64_t *)((nk_byte_t *)c + row_start * c_stride);
+            nk_f64_t *c_tile = column_tile_index ? c_rows + (column_start - column_floor) : c_rows;
             svzero_za(); // staged rows past the tile's edge then read back as zeros
 
             for (nk_size_t row = 0; row < rows_remaining; row++)
@@ -1326,37 +1379,60 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_f64_smef64_streaming_( //
 
                 nk_size_t const steps_done = step + 1;
                 if (steps_done % nk_dots_flush_steps_f64_smef64_ != 0 || steps_done >= depth) continue;
-                for (nk_size_t row = 0; row < rows_remaining; row++) {
-                    nk_f64_t *c_row = (nk_f64_t *)((nk_byte_t *)c_tile + row * c_stride);
-                    int const folded_before = steps_done > nk_dots_flush_steps_f64_smef64_;
-                    svfloat64_t sum_f64x = folded_before ? svld1_f64(predicate_all_b64x, sums[row]) : zeros_f64x;
-                    svfloat64_t compensation_f64x = folded_before ? svld1_f64(column_predicate_b64x, c_row)
-                                                                  : zeros_f64x;
-                    nk_dots_fold_f64_smef64_(row, &sum_f64x, &compensation_f64x);
-                    svst1_f64(predicate_all_b64x, sums[row], sum_f64x);
-                    svst1_f64(column_predicate_b64x, c_row, compensation_f64x);
-                }
+                nk_dots_flush_rows_f64_smef64_(sums[0], sizeof(sums[0]) / sizeof(sums[0][0]), c_rows, c_stride,
+                                               rows_remaining, column_start, columns, column_floor,
+                                               steps_done > nk_dots_flush_steps_f64_smef64_);
                 svzero_mask_za(nk_sme_zero_za64_tiles_1_5_7_k);
             }
 
             for (nk_size_t row = 0; row < rows_remaining; row++) {
-                nk_f64_t *c_row = (nk_f64_t *)((nk_byte_t *)c_tile + row * c_stride);
+                nk_f64_t *c_row = (nk_f64_t *)((nk_byte_t *)c_rows + row * c_stride);
                 int const folded_before = depth > nk_dots_flush_steps_f64_smef64_;
                 svfloat64_t sum_f64x = folded_before ? svld1_f64(predicate_all_b64x, sums[row]) : zeros_f64x;
-                svfloat64_t compensation_f64x = folded_before ? svld1_f64(column_predicate_b64x, c_row) : zeros_f64x;
+                svfloat64_t compensation_f64x = folded_before ? nk_load_tile_row_f64_smef64_(c_row, column_start,
+                                                                                             columns, column_floor)
+                                                              : zeros_f64x;
                 nk_dots_fold_f64_smef64_(row, &sum_f64x, &compensation_f64x);
                 svint64_t const exponents_i64x = svadd_s64_x(predicate_all_b64x, column_exponents_i64x,
                                                              svdup_lane_s64(row_exponents_i64x, row));
-                svst1_f64(column_predicate_b64x, c_row,
-                          svscale_f64_x(predicate_all_b64x,
-                                        svadd_f64_x(predicate_all_b64x, sum_f64x, compensation_f64x), exponents_i64x));
+                nk_store_tile_row_f64_smef64_(
+                    c_row, column_start, columns, column_floor,
+                    svscale_f64_x(predicate_all_b64x, svadd_f64_x(predicate_all_b64x, sum_f64x, compensation_f64x),
+                                  exponents_i64x));
             }
             nk_dots_non_finite_packed_f64_smef64_(row_vectors, a_stride, tile, rows_remaining,
+                                                  column_tile_index ? 0 : column_floor,
                                                   nk_min_of_two(tile_dimension, columns - column_start), depth,
                                                   row_exponents_i64x, column_exponents_i64x, c_tile, c_stride);
         }
     }
 }
+
+#pragma region Packed Tiles
+
+/** Rows from @p first_row of A against packed columns from @p first_column, into @p tile. */
+NUMKONG_OUTLINED void nk_dots_packed_tile_f32_smef64_( //
+    nk_f32_t const *a, void const *b_packed, nk_size_t a_stride, nk_size_t depth, nk_size_t first_row, nk_size_t rows,
+    nk_size_t first_column, nk_size_t columns, nk_f64_t *tile, nk_size_t tile_stride) {
+    if (!rows || !columns) return;
+    nk_start_sme_streaming_();
+    nk_dots_packed_f32_smef64_streaming_((nk_f32_t const *)((nk_byte_t const *)a + first_row * a_stride), b_packed,
+                                         tile, rows, first_column, columns, depth, a_stride, tile_stride);
+    nk_stop_sme_streaming_();
+}
+
+/** Rows from @p first_row of A against packed columns from @p first_column, into @p tile. */
+NUMKONG_OUTLINED void nk_dots_packed_tile_f64_smef64_( //
+    nk_f64_t const *a, void const *b_packed, nk_size_t a_stride, nk_size_t depth, nk_size_t first_row, nk_size_t rows,
+    nk_size_t first_column, nk_size_t columns, nk_f64_t *tile, nk_size_t tile_stride) {
+    if (!rows || !columns) return;
+    nk_start_sme_streaming_();
+    nk_dots_packed_f64_smef64_streaming_((nk_f64_t const *)((nk_byte_t const *)a + first_row * a_stride), b_packed,
+                                         tile, rows, first_column, columns, depth, a_stride, tile_stride);
+    nk_stop_sme_streaming_();
+}
+
+#pragma endregion Packed Tiles
 
 #if NUMKONG_TARGET_SMEF64
 #if NUMKONG_FAMILY_DOTS
@@ -1433,7 +1509,7 @@ NUMKONG_API nk_status_t nk_dots_packed_f32_smef64( //
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
-    nk_dots_packed_f32_smef64_streaming_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
+    nk_dots_packed_f32_smef64_streaming_(a, b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     nk_stop_sme_streaming_();
     return nk_success_k;
 }
@@ -1565,7 +1641,7 @@ NUMKONG_API nk_status_t nk_dots_packed_f64_smef64( //
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
-    nk_dots_packed_f64_smef64_streaming_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
+    nk_dots_packed_f64_smef64_streaming_(a, b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     nk_stop_sme_streaming_();
     return nk_success_k;
 }

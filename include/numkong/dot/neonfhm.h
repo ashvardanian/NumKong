@@ -74,13 +74,105 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_NEONFHM // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=armv8.2-a+simd+fp16+fp16fml"))), apply_to = function)
 #elif defined(__GNUC__)
 #pragma GCC push_options
 #pragma GCC target("arch=armv8.2-a+simd+fp16+fp16fml")
 #endif
+
+typedef struct nk_dot_f16x8_state_neonfhm_t {
+    float32x4_t sum_f32x4;
+} nk_dot_f16x8_state_neonfhm_t;
+
+NUMKONG_INLINE void nk_dot_f16x8_init_neonfhm(nk_dot_f16x8_state_neonfhm_t *state) {
+    state->sum_f32x4 = vdupq_n_f32(0);
+}
+
+NUMKONG_INLINE void nk_dot_f16x8_update_neonfhm(nk_dot_f16x8_state_neonfhm_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+                                                nk_size_t depth_offset, nk_size_t active_dimensions) {
+    nk_unused_(depth_offset);
+    nk_unused_(active_dimensions);
+    float16x8_t a_f16x8 = vreinterpretq_f16_u16(a.u16x8);
+    float16x8_t b_f16x8 = vreinterpretq_f16_u16(b.u16x8);
+    // FMLAL: widening multiply-accumulate fp16 → f32
+    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_f16x8, b_f16x8);
+    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_f16x8, b_f16x8);
+}
+
+NUMKONG_INLINE void nk_dot_f16x8_finalize_neonfhm(                                            //
+    nk_dot_f16x8_state_neonfhm_t const *state_a, nk_dot_f16x8_state_neonfhm_t const *state_b, //
+    nk_dot_f16x8_state_neonfhm_t const *state_c, nk_dot_f16x8_state_neonfhm_t const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_unused_(total_dimensions);
+    float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
+    float32x4_t cd_f32x4 = vpaddq_f32(state_c->sum_f32x4, state_d->sum_f32x4);
+    result->f32x4 = vpaddq_f32(ab_f32x4, cd_f32x4);
+}
+
+/** Sums of FMLAL products over operands already widened to F16, 16 per depth step. */
+typedef struct nk_dot_through_f16_state_neonfhm_t_ {
+    float32x4_t sum_f32x4;
+} nk_dot_through_f16_state_neonfhm_t_;
+
+NUMKONG_INLINE void nk_dot_through_f16_init_neonfhm_(nk_dot_through_f16_state_neonfhm_t_ *state) {
+    state->sum_f32x4 = vdupq_n_f32(0);
+}
+
+NUMKONG_INLINE void nk_dot_through_f16_update_neonfhm_(nk_dot_through_f16_state_neonfhm_t_ *state, nk_b256_vec_t a,
+                                                       nk_b256_vec_t b, nk_size_t depth_offset,
+                                                       nk_size_t active_dimensions) {
+    nk_unused_(depth_offset), nk_unused_(active_dimensions);
+    float16x8_t const a_low_f16x8 = vreinterpretq_f16_u16(a.u16x8s[0]),
+                      a_high_f16x8 = vreinterpretq_f16_u16(a.u16x8s[1]);
+    float16x8_t const b_low_f16x8 = vreinterpretq_f16_u16(b.u16x8s[0]),
+                      b_high_f16x8 = vreinterpretq_f16_u16(b.u16x8s[1]);
+    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_low_f16x8, b_low_f16x8);
+    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_low_f16x8, b_low_f16x8);
+    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_high_f16x8, b_high_f16x8);
+    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_high_f16x8, b_high_f16x8);
+}
+
+/** Four sums of products of exactly widened values, as E5M2 widens. */
+NUMKONG_INLINE void nk_dot_through_f16_finalize_neonfhm_(                                                   //
+    nk_dot_through_f16_state_neonfhm_t_ const *state_a, nk_dot_through_f16_state_neonfhm_t_ const *state_b, //
+    nk_dot_through_f16_state_neonfhm_t_ const *state_c, nk_dot_through_f16_state_neonfhm_t_ const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_unused_(total_dimensions);
+    float32x4_t const ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
+    float32x4_t const cd_f32x4 = vpaddq_f32(state_c->sum_f32x4, state_d->sum_f32x4);
+    result->f32x4 = vpaddq_f32(ab_f32x4, cd_f32x4);
+}
+
+/** Four sums of E4M3 products decoded at 2⁻⁸ per side, scaled back by 2¹⁶. */
+NUMKONG_INLINE void nk_dot_e4m3_through_f16_finalize_neonfhm_(                                              //
+    nk_dot_through_f16_state_neonfhm_t_ const *state_a, nk_dot_through_f16_state_neonfhm_t_ const *state_b, //
+    nk_dot_through_f16_state_neonfhm_t_ const *state_c, nk_dot_through_f16_state_neonfhm_t_ const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_unused_(total_dimensions);
+    float32x4_t const ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
+    float32x4_t const cd_f32x4 = vpaddq_f32(state_c->sum_f32x4, state_d->sum_f32x4);
+    result->f32x4 = vmulq_n_f32(vpaddq_f32(ab_f32x4, cd_f32x4), 65536.0f);
+}
+
+/** One MXFP8 block: FMLAL products of E4M3 or E5M2 values are exact, the block sum rounds in F32,
+ *  and one F32 flush applies the scales. */
+NUMKONG_INLINE void nk_dot_scaled_f16x32_update_neonfhm(nk_dot_scaled_f32_state_neon_t *state,
+                                                        nk_dot_scaled_f16x32_operand_neon_t a,
+                                                        nk_dot_scaled_f16x32_operand_neon_t b) {
+    float32x4_t sums_f32x4 = vdupq_n_f32(0);
+    sums_f32x4 = vfmlalq_low_f16(sums_f32x4, a.values_f16x8[0], b.values_f16x8[0]);
+    sums_f32x4 = vfmlalq_high_f16(sums_f32x4, a.values_f16x8[0], b.values_f16x8[0]);
+    sums_f32x4 = vfmlalq_low_f16(sums_f32x4, a.values_f16x8[1], b.values_f16x8[1]);
+    sums_f32x4 = vfmlalq_high_f16(sums_f32x4, a.values_f16x8[1], b.values_f16x8[1]);
+    sums_f32x4 = vfmlalq_low_f16(sums_f32x4, a.values_f16x8[2], b.values_f16x8[2]);
+    sums_f32x4 = vfmlalq_high_f16(sums_f32x4, a.values_f16x8[2], b.values_f16x8[2]);
+    sums_f32x4 = vfmlalq_low_f16(sums_f32x4, a.values_f16x8[3], b.values_f16x8[3]);
+    sums_f32x4 = vfmlalq_high_f16(sums_f32x4, a.values_f16x8[3], b.values_f16x8[3]);
+    state->sum_f32x4 = vfmaq_f32(state->sum_f32x4, sums_f32x4, vmulq_f32(a.scales_f32x4, b.scales_f32x4));
+}
+
+#if NUMKONG_TARGET_NEONFHM
 
 #if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_f16_neonfhm(nk_f16_t const *a_scalars, nk_f16_t const *b_scalars,
@@ -112,35 +204,6 @@ nk_dot_f16_neonfhm_cycle:
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_DOT
-
-typedef struct nk_dot_f16x8_state_neonfhm_t {
-    float32x4_t sum_f32x4;
-} nk_dot_f16x8_state_neonfhm_t;
-
-NUMKONG_INLINE void nk_dot_f16x8_init_neonfhm(nk_dot_f16x8_state_neonfhm_t *state) {
-    state->sum_f32x4 = vdupq_n_f32(0);
-}
-
-NUMKONG_INLINE void nk_dot_f16x8_update_neonfhm(nk_dot_f16x8_state_neonfhm_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
-                                                nk_size_t depth_offset, nk_size_t active_dimensions) {
-    nk_unused_(depth_offset);
-    nk_unused_(active_dimensions);
-    float16x8_t a_f16x8 = vreinterpretq_f16_u16(a.u16x8);
-    float16x8_t b_f16x8 = vreinterpretq_f16_u16(b.u16x8);
-    // FMLAL: widening multiply-accumulate fp16 → f32
-    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_f16x8, b_f16x8);
-    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_f16x8, b_f16x8);
-}
-
-NUMKONG_INLINE void nk_dot_f16x8_finalize_neonfhm(                                            //
-    nk_dot_f16x8_state_neonfhm_t const *state_a, nk_dot_f16x8_state_neonfhm_t const *state_b, //
-    nk_dot_f16x8_state_neonfhm_t const *state_c, nk_dot_f16x8_state_neonfhm_t const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_unused_(total_dimensions);
-    float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
-    float32x4_t cd_f32x4 = vpaddq_f32(state_c->sum_f32x4, state_d->sum_f32x4);
-    result->f32x4 = vpaddq_f32(ab_f32x4, cd_f32x4);
-}
 
 #if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_f16c_neonfhm(nk_f16c_t const *a_pairs, nk_f16c_t const *b_pairs, nk_size_t count_pairs,
@@ -376,51 +439,6 @@ NUMKONG_INLINE void nk_dot_e5m2x16_finalize_neonfhm(                            
     result->f32x4 = vpaddq_f32(ab_f32x4, cd_f32x4);
 }
 
-/** Sums of FMLAL products over operands already widened to F16, 16 per depth step. */
-typedef struct nk_dot_through_f16_state_neonfhm_t_ {
-    float32x4_t sum_f32x4;
-} nk_dot_through_f16_state_neonfhm_t_;
-
-NUMKONG_INLINE void nk_dot_through_f16_init_neonfhm_(nk_dot_through_f16_state_neonfhm_t_ *state) {
-    state->sum_f32x4 = vdupq_n_f32(0);
-}
-
-NUMKONG_INLINE void nk_dot_through_f16_update_neonfhm_(nk_dot_through_f16_state_neonfhm_t_ *state, nk_b256_vec_t a,
-                                                       nk_b256_vec_t b, nk_size_t depth_offset,
-                                                       nk_size_t active_dimensions) {
-    nk_unused_(depth_offset), nk_unused_(active_dimensions);
-    float16x8_t const a_low_f16x8 = vreinterpretq_f16_u16(a.u16x8s[0]),
-                      a_high_f16x8 = vreinterpretq_f16_u16(a.u16x8s[1]);
-    float16x8_t const b_low_f16x8 = vreinterpretq_f16_u16(b.u16x8s[0]),
-                      b_high_f16x8 = vreinterpretq_f16_u16(b.u16x8s[1]);
-    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_low_f16x8, b_low_f16x8);
-    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_low_f16x8, b_low_f16x8);
-    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_high_f16x8, b_high_f16x8);
-    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_high_f16x8, b_high_f16x8);
-}
-
-/** Four sums of products of exactly widened values, as E5M2 widens. */
-NUMKONG_INLINE void nk_dot_through_f16_finalize_neonfhm_(                                                   //
-    nk_dot_through_f16_state_neonfhm_t_ const *state_a, nk_dot_through_f16_state_neonfhm_t_ const *state_b, //
-    nk_dot_through_f16_state_neonfhm_t_ const *state_c, nk_dot_through_f16_state_neonfhm_t_ const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_unused_(total_dimensions);
-    float32x4_t const ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
-    float32x4_t const cd_f32x4 = vpaddq_f32(state_c->sum_f32x4, state_d->sum_f32x4);
-    result->f32x4 = vpaddq_f32(ab_f32x4, cd_f32x4);
-}
-
-/** Four sums of E4M3 products decoded at 2⁻⁸ per side, scaled back by 2¹⁶. */
-NUMKONG_INLINE void nk_dot_e4m3_through_f16_finalize_neonfhm_(                                              //
-    nk_dot_through_f16_state_neonfhm_t_ const *state_a, nk_dot_through_f16_state_neonfhm_t_ const *state_b, //
-    nk_dot_through_f16_state_neonfhm_t_ const *state_c, nk_dot_through_f16_state_neonfhm_t_ const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_unused_(total_dimensions);
-    float32x4_t const ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
-    float32x4_t const cd_f32x4 = vpaddq_f32(state_c->sum_f32x4, state_d->sum_f32x4);
-    result->f32x4 = vmulq_n_f32(vpaddq_f32(ab_f32x4, cd_f32x4), 65536.0f);
-}
-
 #pragma region MX One To One
 
 /** FMLAL multiplies F16 pairs exactly into F32 lanes, 8 per lane per block, and two FADDP levels
@@ -591,31 +609,15 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_neonfhm(nk_mxfp8e5m2_cref_t const *a, n
 
 #pragma region Block Scaled Floats
 
-/** One MXFP8 block: FMLAL products of E4M3 or E5M2 values are exact, the block sum rounds in F32,
- *  and one F32 flush applies the scales. */
-NUMKONG_INLINE void nk_dot_scaled_f16x32_update_neonfhm(nk_dot_scaled_f32_state_neon_t *state,
-                                                        nk_dot_scaled_f16x32_operand_neon_t a,
-                                                        nk_dot_scaled_f16x32_operand_neon_t b) {
-    float32x4_t sums_f32x4 = vdupq_n_f32(0);
-    sums_f32x4 = vfmlalq_low_f16(sums_f32x4, a.values_f16x8[0], b.values_f16x8[0]);
-    sums_f32x4 = vfmlalq_high_f16(sums_f32x4, a.values_f16x8[0], b.values_f16x8[0]);
-    sums_f32x4 = vfmlalq_low_f16(sums_f32x4, a.values_f16x8[1], b.values_f16x8[1]);
-    sums_f32x4 = vfmlalq_high_f16(sums_f32x4, a.values_f16x8[1], b.values_f16x8[1]);
-    sums_f32x4 = vfmlalq_low_f16(sums_f32x4, a.values_f16x8[2], b.values_f16x8[2]);
-    sums_f32x4 = vfmlalq_high_f16(sums_f32x4, a.values_f16x8[2], b.values_f16x8[2]);
-    sums_f32x4 = vfmlalq_low_f16(sums_f32x4, a.values_f16x8[3], b.values_f16x8[3]);
-    sums_f32x4 = vfmlalq_high_f16(sums_f32x4, a.values_f16x8[3], b.values_f16x8[3]);
-    state->sum_f32x4 = vfmaq_f32(state->sum_f32x4, sums_f32x4, vmulq_f32(a.scales_f32x4, b.scales_f32x4));
-}
-
 #pragma endregion Block Scaled Floats
+
+#endif // NUMKONG_TARGET_NEONFHM
 
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_NEONFHM
 
 #if defined(__cplusplus)
 } // extern "C"

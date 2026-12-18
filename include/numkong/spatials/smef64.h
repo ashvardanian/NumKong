@@ -168,7 +168,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_f32_smef64( //
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
-    nk_dots_packed_f32_smef64_streaming_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
+    nk_dots_packed_f32_smef64_streaming_(a, b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     nk_angulars_packed_finalize_f32_smef64_streaming_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     nk_stop_sme_streaming_();
     return nk_success_k;
@@ -213,7 +213,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_f32_smef64( //
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
-    nk_dots_packed_f32_smef64_streaming_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
+    nk_dots_packed_f32_smef64_streaming_(a, b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     nk_euclideans_packed_finalize_f32_smef64_streaming_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     nk_stop_sme_streaming_();
     return nk_success_k;
@@ -424,7 +424,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_f64_smef64( //
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
-    nk_dots_packed_f64_smef64_streaming_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
+    nk_dots_packed_f64_smef64_streaming_(a, b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     nk_angulars_packed_finalize_f64_smef64_streaming_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     nk_stop_sme_streaming_();
     return nk_success_k;
@@ -469,7 +469,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_f64_smef64( //
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
-    nk_dots_packed_f64_smef64_streaming_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
+    nk_dots_packed_f64_smef64_streaming_(a, b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     nk_euclideans_packed_finalize_f64_smef64_streaming_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     nk_stop_sme_streaming_();
     return nk_success_k;

@@ -826,7 +826,7 @@ example(rejects = "kernels_store_no_function_pointers", path = "include/numkong/
 
 def _helpers_end_in_capability(c):
     capability = _capability(c)
-    ending = "_" + capability + "_((kernel|streaming)_)?$"
+    ending = "_(" + capability + "|##isa_suffix##)_((kernel|streaming)_)?$"
     shared = "nk_(" + "|".join([
         "(cross|maxsim|attention)_packed_(shape|validate)",
         "(maxsim|attention)_packed_by",
@@ -869,6 +869,9 @@ example(accepts = "helpers_end_in_capability", path = "include/numkong/probe/ser
 NUMKONG_INLINE int nk_alignments_validate_serial_(void) { return 1; }
 """))
 example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE int nk_attention_pack_validate_serial_(void) { return 1; }
+"""))
+example(accepts = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_cross_packed_(api_name, input_type_name, isa_suffix) \
+    NUMKONG_INLINE int nk_##api_name##_packed_tile_##input_type_name##_##isa_suffix##_(void) { return 1; }
 """))
 example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_shapes_sizes_(input_type, math_type, state_type, count_type) \
     NUMKONG_INLINE int nk_chamfers_workspace_validate_##input_type##_serial_(void) { return 1; }

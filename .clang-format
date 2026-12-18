@@ -156,17 +156,21 @@ StatementMacros:
   - nk_define_cross_pack_size_
   - nk_define_cross_packed_shape_
   - nk_define_cross_pack_
+  - nk_define_cross_pack_rows_
   - nk_define_cross_packed_
+  - nk_define_cross_packed_tile_
   - nk_define_cross_symmetric_
   - nk_define_cross_compensated_pack_size_
   - nk_define_cross_compensated_pack_
   - nk_define_cross_compensated_packed_
+  - nk_define_cross_compensated_packed_tile_
   - nk_define_cross_compensated_symmetric_
   - nk_define_cross_normalized_packed_
   - nk_define_cross_normalized_symmetric_
   - nk_define_cross_scaled_exact_
   - nk_define_cross_scaled_serial_
   - nk_define_cross_scaled_packed_
+  - nk_define_cross_scaled_packed_tile_
   - nk_define_cross_scaled_symmetric_
   - nk_define_cross_pack_size_simt_
   - nk_define_cross_packed_shape_cuda_

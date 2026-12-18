@@ -95,7 +95,8 @@ NUMKONG_API nk_status_t nk_angulars_packed_f16_graniteamx( //
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_f16_t);
-    nk_status_t const status = nk_gemm_packed_f16_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
+    nk_status_t const status = nk_gemm_packed_f16_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride, c_stride,
+                                                              0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_angulars_packed_finalize_f16_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
 
@@ -124,7 +125,8 @@ NUMKONG_API nk_status_t nk_euclideans_packed_f16_graniteamx( //
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_f16_t);
-    nk_status_t const status = nk_gemm_packed_f16_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
+    nk_status_t const status = nk_gemm_packed_f16_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride, c_stride,
+                                                              0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_euclideans_packed_finalize_f16_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
 
@@ -303,8 +305,8 @@ NUMKONG_API nk_status_t nk_angulars_packed_e5m2_graniteamx( //
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride;
-    nk_status_t const status = nk_gemm_packed_e5m2_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                               c_stride);
+    nk_status_t const status = nk_gemm_packed_e5m2_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride, c_stride,
+                                                               0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_angulars_packed_finalize_e5m2_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
 
@@ -334,8 +336,8 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e5m2_graniteamx( //
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride;
-    nk_status_t const status = nk_gemm_packed_e5m2_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                               c_stride);
+    nk_status_t const status = nk_gemm_packed_e5m2_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride, c_stride,
+                                                               0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_euclideans_packed_finalize_e5m2_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
 

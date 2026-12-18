@@ -155,8 +155,6 @@ NUMKONG_INLINE nk_f64_t nk_dot2_f64_rvv_(nk_f64_t const *a_scalars, nk_f64_t con
     return nk_dot_stable_sum_f64m1_rvv_(sum_f64m1, compensation_f64m1);
 }
 
-#if NUMKONG_TARGET_RVV
-
 #pragma region Block Scaled Floats
 
 /** Widens UE4M3 scales of @p count blocks, @p stride bytes apart, to F32 of value × 2⁻⁸.
@@ -177,6 +175,8 @@ NUMKONG_INLINE void nk_e2m1m1_to_i8m1x2_rvv_(vuint8m1_t codes_u8m1, vint8m1_t lu
     *low_i8m1 = __riscv_vrgather_vv_i8m1(lut_i8m1, __riscv_vand_vx_u8m1(codes_u8m1, 0x0F, count), count);
     *high_i8m1 = __riscv_vrgather_vv_i8m1(lut_i8m1, __riscv_vsrl_vx_u8m1(codes_u8m1, 4, count), count);
 }
+
+#if NUMKONG_TARGET_RVV
 
 /** Adds one code byte of every block, of both rows, to the block partials of their dot and squares:
  *  at most 16 doubled products of 144 per block, so the partials stay exact in i16. */

@@ -21,6 +21,160 @@
 extern "C" {
 #endif
 
+#pragma region Packed Tiles
+
+#if NUMKONG_FAMILY_SPATIALS
+#if NUMKONG_DTYPE_NVFP4 || NUMKONG_DTYPE_MXFP4 || NUMKONG_DTYPE_MXFP6E2M3 || NUMKONG_DTYPE_MXFP6E3M2 || \
+    NUMKONG_DTYPE_MXFP8E4M3 || NUMKONG_DTYPE_MXFP8E5M2
+#if defined(__clang__)
+#pragma clang attribute push(__attribute__((target("avx2,f16c,fma,bmi,bmi2,popcnt"))), apply_to = function)
+#elif defined(__GNUC__)
+#pragma GCC push_options
+#pragma GCC target("avx2", "f16c", "fma", "bmi", "bmi2", "popcnt")
+#endif
+
+#if NUMKONG_DTYPE_NVFP4
+nk_define_cross_scaled_packed_tile_(angulars, nvfp4, haswell, u16, nk_dot_nvfp4x128_operand_haswell_t,
+                                    nk_dot_nvfp4x128_state_haswell_t, nk_dot_scaled_nvfp4x128_init_haswell_,
+                                    nk_load_scaled_nvfp4x128_haswell_, nk_dot_scaled_nvfp4x128_update_haswell_,
+                                    nk_dot_scaled_nvfp4x128_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
+                                    nk_cross_scaled_exact_wide_nvfp4_haswell_, nk_angular_from_wide_f32_serial_,
+                                    nk_cross_scales_to_f32_serial_,
+                                    /*normalized=*/1, /*prepare_norms=*/1, /*depth_simd_dimensions=*/128,
+                                    /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
+                                    /*register_columns=*/4)
+
+nk_define_cross_scaled_packed_tile_(euclideans, nvfp4, haswell, u16, nk_dot_nvfp4x128_operand_haswell_t,
+                                    nk_dot_nvfp4x128_state_haswell_t, nk_dot_scaled_nvfp4x128_init_haswell_,
+                                    nk_load_scaled_nvfp4x128_haswell_, nk_dot_scaled_nvfp4x128_update_haswell_,
+                                    nk_dot_scaled_nvfp4x128_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
+                                    nk_cross_scaled_exact_wide_nvfp4_haswell_, nk_euclidean_from_wide_f32_serial_,
+                                    nk_cross_scales_to_f32_serial_,
+                                    /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/128,
+                                    /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
+                                    /*register_columns=*/4)
+#endif
+
+#if NUMKONG_DTYPE_MXFP4
+nk_define_cross_scaled_packed_tile_(angulars, mxfp4, haswell, u16, nk_dot_nvfp4x128_operand_haswell_t,
+                                    nk_dot_nvfp4x128_state_haswell_t, nk_dot_scaled_mxfp4x128_init_haswell_,
+                                    nk_load_scaled_mxfp4x128_haswell_, nk_dot_scaled_nvfp4x128_update_haswell_,
+                                    nk_dot_scaled_mxfp4x128_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
+                                    nk_cross_scaled_exact_wide_mxfp4_haswell_, nk_angular_from_wide_f32_serial_,
+                                    nk_cross_scales_to_f32_serial_,
+                                    /*normalized=*/1, /*prepare_norms=*/1, /*depth_simd_dimensions=*/128,
+                                    /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
+                                    /*register_columns=*/4)
+
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp4, haswell, u16, nk_dot_nvfp4x128_operand_haswell_t,
+                                    nk_dot_nvfp4x128_state_haswell_t, nk_dot_scaled_mxfp4x128_init_haswell_,
+                                    nk_load_scaled_mxfp4x128_haswell_, nk_dot_scaled_nvfp4x128_update_haswell_,
+                                    nk_dot_scaled_mxfp4x128_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
+                                    nk_cross_scaled_exact_wide_mxfp4_haswell_, nk_euclidean_from_wide_f32_serial_,
+                                    nk_cross_scales_to_f32_serial_,
+                                    /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/128,
+                                    /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
+                                    /*register_columns=*/4)
+#endif
+
+#if NUMKONG_DTYPE_MXFP6E2M3
+nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, haswell, i8, nk_dot_scaled_e2m3x32_operand_haswell_t,
+                                    nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
+                                    nk_load_scaled_mxfp6e2m3x32_haswell_, nk_dot_scaled_e2m3x32_update_haswell_,
+                                    nk_dot_scaled_f32_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
+                                    nk_cross_scaled_exact_wide_mxfp6e2m3_haswell_, nk_angular_from_wide_f32_serial_,
+                                    nk_cross_scales_to_f32_serial_,
+                                    /*normalized=*/1, /*prepare_norms=*/1, /*depth_simd_dimensions=*/32,
+                                    /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+                                    /*register_columns=*/4)
+
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e2m3, haswell, i8, nk_dot_scaled_e2m3x32_operand_haswell_t,
+                                    nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
+                                    nk_load_scaled_mxfp6e2m3x32_haswell_, nk_dot_scaled_e2m3x32_update_haswell_,
+                                    nk_dot_scaled_f32_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
+                                    nk_cross_scaled_exact_wide_mxfp6e2m3_haswell_, nk_euclidean_from_wide_f32_serial_,
+                                    nk_cross_scales_to_f32_serial_,
+                                    /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
+                                    /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+                                    /*register_columns=*/4)
+#endif
+
+#if NUMKONG_DTYPE_MXFP6E3M2
+nk_define_cross_scaled_packed_tile_(angulars, mxfp6e3m2, haswell, i16, nk_dot_scaled_e3m2x32_operand_haswell_t,
+                                    nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
+                                    nk_load_scaled_mxfp6e3m2x32_haswell_, nk_dot_scaled_e3m2x32_update_haswell_,
+                                    nk_dot_scaled_f32_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
+                                    nk_cross_scaled_exact_wide_mxfp6e3m2_haswell_, nk_angular_from_wide_f32_serial_,
+                                    nk_cross_scales_to_f32_serial_,
+                                    /*normalized=*/1, /*prepare_norms=*/1, /*depth_simd_dimensions=*/32,
+                                    /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+                                    /*register_columns=*/4)
+
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e3m2, haswell, i16, nk_dot_scaled_e3m2x32_operand_haswell_t,
+                                    nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
+                                    nk_load_scaled_mxfp6e3m2x32_haswell_, nk_dot_scaled_e3m2x32_update_haswell_,
+                                    nk_dot_scaled_f32_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
+                                    nk_cross_scaled_exact_wide_mxfp6e3m2_haswell_, nk_euclidean_from_wide_f32_serial_,
+                                    nk_cross_scales_to_f32_serial_,
+                                    /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
+                                    /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+                                    /*register_columns=*/4)
+#endif
+
+#if NUMKONG_DTYPE_MXFP8E4M3
+nk_define_cross_scaled_packed_tile_(angulars, mxfp8e4m3, haswell, f16, nk_dot_scaled_f32x32_operand_haswell_t,
+                                    nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
+                                    nk_load_scaled_f16x32_haswell_, nk_dot_scaled_f32x32_update_haswell_,
+                                    nk_dot_scaled_f32_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
+                                    nk_cross_scaled_exact_wide_mxfp8e4m3_haswell_, nk_angular_from_wide_f32_serial_,
+                                    nk_cross_scales_to_f32_serial_,
+                                    /*normalized=*/1, /*prepare_norms=*/1, /*depth_simd_dimensions=*/32,
+                                    /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+                                    /*register_columns=*/4)
+
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e4m3, haswell, f16, nk_dot_scaled_f32x32_operand_haswell_t,
+                                    nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
+                                    nk_load_scaled_f16x32_haswell_, nk_dot_scaled_f32x32_update_haswell_,
+                                    nk_dot_scaled_f32_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
+                                    nk_cross_scaled_exact_wide_mxfp8e4m3_haswell_, nk_euclidean_from_wide_f32_serial_,
+                                    nk_cross_scales_to_f32_serial_,
+                                    /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
+                                    /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+                                    /*register_columns=*/4)
+#endif
+
+#if NUMKONG_DTYPE_MXFP8E5M2
+nk_define_cross_scaled_packed_tile_(angulars, mxfp8e5m2, haswell, f16, nk_dot_scaled_f32x32_operand_haswell_t,
+                                    nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
+                                    nk_load_scaled_f16x32_haswell_, nk_dot_scaled_f32x32_update_haswell_,
+                                    nk_dot_scaled_f32_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
+                                    nk_cross_scaled_exact_wide_mxfp8e5m2_haswell_, nk_angular_from_wide_f32_serial_,
+                                    nk_cross_scales_to_f32_serial_,
+                                    /*normalized=*/1, /*prepare_norms=*/1, /*depth_simd_dimensions=*/32,
+                                    /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+                                    /*register_columns=*/4)
+
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e5m2, haswell, f16, nk_dot_scaled_f32x32_operand_haswell_t,
+                                    nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
+                                    nk_load_scaled_f16x32_haswell_, nk_dot_scaled_f32x32_update_haswell_,
+                                    nk_dot_scaled_f32_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
+                                    nk_cross_scaled_exact_wide_mxfp8e5m2_haswell_, nk_euclidean_from_wide_f32_serial_,
+                                    nk_cross_scales_to_f32_serial_,
+                                    /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
+                                    /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+                                    /*register_columns=*/4)
+#endif
+
+#if defined(__clang__)
+#pragma clang attribute pop
+#elif defined(__GNUC__)
+#pragma GCC pop_options
+#endif
+#endif
+#endif // NUMKONG_FAMILY_SPATIALS
+
+#pragma endregion Packed Tiles
+
 #if NUMKONG_TARGET_HASWELL // Kernels only: an empty pragma region would fail under -Werror
 #if NUMKONG_FAMILY_SPATIALS
 #if NUMKONG_DTYPE_F64 || NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_E4M3 ||  \
@@ -338,81 +492,33 @@ nk_define_cross_normalized_symmetric_(euclidean, u4, haswell, u4x2, u32, /*norm_
 
 /*  Block-scaled distances finish in the scaled kernels' epilogue, from relative dots and norms */
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_scaled_packed_(angulars, nvfp4, haswell, u16, nk_dot_nvfp4x128_operand_haswell_t,
-                               nk_dot_nvfp4x128_state_haswell_t, nk_dot_scaled_nvfp4x128_init_haswell_,
-                               nk_load_scaled_nvfp4x128_haswell_, nk_dot_scaled_nvfp4x128_update_haswell_,
-                               nk_dot_scaled_nvfp4x128_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
-                               nk_cross_scaled_exact_wide_nvfp4_haswell_, nk_angular_from_wide_f32_serial_,
-                               nk_cross_scales_to_f32_serial_,
-                               /*normalized=*/1, /*prepare_norms=*/1, /*depth_simd_dimensions=*/128,
-                               /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
-                               /*register_columns=*/4)
+nk_define_cross_scaled_packed_(angulars, nvfp4, haswell, u16, /*scale_bytes=*/1)
 nk_define_cross_scaled_symmetric_(angulars, nvfp4, haswell, u16, nk_angular_from_wide_f32_serial_, /*normalized=*/1,
                                   /*prepare_norms=*/1, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
                                   /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
-nk_define_cross_scaled_packed_(euclideans, nvfp4, haswell, u16, nk_dot_nvfp4x128_operand_haswell_t,
-                               nk_dot_nvfp4x128_state_haswell_t, nk_dot_scaled_nvfp4x128_init_haswell_,
-                               nk_load_scaled_nvfp4x128_haswell_, nk_dot_scaled_nvfp4x128_update_haswell_,
-                               nk_dot_scaled_nvfp4x128_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
-                               nk_cross_scaled_exact_wide_nvfp4_haswell_, nk_euclidean_from_wide_f32_serial_,
-                               nk_cross_scales_to_f32_serial_,
-                               /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/128,
-                               /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
-                               /*register_columns=*/4)
+nk_define_cross_scaled_packed_(euclideans, nvfp4, haswell, u16, /*scale_bytes=*/1)
 nk_define_cross_scaled_symmetric_(euclideans, nvfp4, haswell, u16, nk_euclidean_from_wide_f32_serial_, /*normalized=*/1,
                                   /*prepare_norms=*/0, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
                                   /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
 #endif
 
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_scaled_packed_(angulars, mxfp4, haswell, u16, nk_dot_nvfp4x128_operand_haswell_t,
-                               nk_dot_nvfp4x128_state_haswell_t, nk_dot_scaled_mxfp4x128_init_haswell_,
-                               nk_load_scaled_mxfp4x128_haswell_, nk_dot_scaled_nvfp4x128_update_haswell_,
-                               nk_dot_scaled_mxfp4x128_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
-                               nk_cross_scaled_exact_wide_mxfp4_haswell_, nk_angular_from_wide_f32_serial_,
-                               nk_cross_scales_to_f32_serial_,
-                               /*normalized=*/1, /*prepare_norms=*/1, /*depth_simd_dimensions=*/128,
-                               /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
-                               /*register_columns=*/4)
+nk_define_cross_scaled_packed_(angulars, mxfp4, haswell, u16, /*scale_bytes=*/1)
 nk_define_cross_scaled_symmetric_(angulars, mxfp4, haswell, u16, nk_angular_from_wide_f32_serial_, /*normalized=*/1,
                                   /*prepare_norms=*/1, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
                                   /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
-nk_define_cross_scaled_packed_(euclideans, mxfp4, haswell, u16, nk_dot_nvfp4x128_operand_haswell_t,
-                               nk_dot_nvfp4x128_state_haswell_t, nk_dot_scaled_mxfp4x128_init_haswell_,
-                               nk_load_scaled_mxfp4x128_haswell_, nk_dot_scaled_nvfp4x128_update_haswell_,
-                               nk_dot_scaled_mxfp4x128_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
-                               nk_cross_scaled_exact_wide_mxfp4_haswell_, nk_euclidean_from_wide_f32_serial_,
-                               nk_cross_scales_to_f32_serial_,
-                               /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/128,
-                               /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
-                               /*register_columns=*/4)
+nk_define_cross_scaled_packed_(euclideans, mxfp4, haswell, u16, /*scale_bytes=*/1)
 nk_define_cross_scaled_symmetric_(euclideans, mxfp4, haswell, u16, nk_euclidean_from_wide_f32_serial_, /*normalized=*/1,
                                   /*prepare_norms=*/0, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
                                   /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_scaled_packed_(angulars, mxfp6e2m3, haswell, i8, nk_dot_scaled_e2m3x32_operand_haswell_t,
-                               nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
-                               nk_load_scaled_mxfp6e2m3x32_haswell_, nk_dot_scaled_e2m3x32_update_haswell_,
-                               nk_dot_scaled_f32_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
-                               nk_cross_scaled_exact_wide_mxfp6e2m3_haswell_, nk_angular_from_wide_f32_serial_,
-                               nk_cross_scales_to_f32_serial_,
-                               /*normalized=*/1, /*prepare_norms=*/1, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
-                               /*register_columns=*/4)
+nk_define_cross_scaled_packed_(angulars, mxfp6e2m3, haswell, i8, /*scale_bytes=*/1)
 nk_define_cross_scaled_symmetric_(angulars, mxfp6e2m3, haswell, i8, nk_angular_from_wide_f32_serial_, /*normalized=*/1,
                                   /*prepare_norms=*/1, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
                                   /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
-nk_define_cross_scaled_packed_(euclideans, mxfp6e2m3, haswell, i8, nk_dot_scaled_e2m3x32_operand_haswell_t,
-                               nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
-                               nk_load_scaled_mxfp6e2m3x32_haswell_, nk_dot_scaled_e2m3x32_update_haswell_,
-                               nk_dot_scaled_f32_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
-                               nk_cross_scaled_exact_wide_mxfp6e2m3_haswell_, nk_euclidean_from_wide_f32_serial_,
-                               nk_cross_scales_to_f32_serial_,
-                               /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
-                               /*register_columns=*/4)
+nk_define_cross_scaled_packed_(euclideans, mxfp6e2m3, haswell, i8, /*scale_bytes=*/1)
 nk_define_cross_scaled_symmetric_(euclideans, mxfp6e2m3, haswell, i8, nk_euclidean_from_wide_f32_serial_,
                                   /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
                                   /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
@@ -420,27 +526,11 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp6e2m3, haswell, i8, nk_euclide
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E3M2
-nk_define_cross_scaled_packed_(angulars, mxfp6e3m2, haswell, i16, nk_dot_scaled_e3m2x32_operand_haswell_t,
-                               nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
-                               nk_load_scaled_mxfp6e3m2x32_haswell_, nk_dot_scaled_e3m2x32_update_haswell_,
-                               nk_dot_scaled_f32_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
-                               nk_cross_scaled_exact_wide_mxfp6e3m2_haswell_, nk_angular_from_wide_f32_serial_,
-                               nk_cross_scales_to_f32_serial_,
-                               /*normalized=*/1, /*prepare_norms=*/1, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
-                               /*register_columns=*/4)
+nk_define_cross_scaled_packed_(angulars, mxfp6e3m2, haswell, i16, /*scale_bytes=*/1)
 nk_define_cross_scaled_symmetric_(angulars, mxfp6e3m2, haswell, i16, nk_angular_from_wide_f32_serial_, /*normalized=*/1,
                                   /*prepare_norms=*/1, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
                                   /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
-nk_define_cross_scaled_packed_(euclideans, mxfp6e3m2, haswell, i16, nk_dot_scaled_e3m2x32_operand_haswell_t,
-                               nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
-                               nk_load_scaled_mxfp6e3m2x32_haswell_, nk_dot_scaled_e3m2x32_update_haswell_,
-                               nk_dot_scaled_f32_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
-                               nk_cross_scaled_exact_wide_mxfp6e3m2_haswell_, nk_euclidean_from_wide_f32_serial_,
-                               nk_cross_scales_to_f32_serial_,
-                               /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
-                               /*register_columns=*/4)
+nk_define_cross_scaled_packed_(euclideans, mxfp6e3m2, haswell, i16, /*scale_bytes=*/1)
 nk_define_cross_scaled_symmetric_(euclideans, mxfp6e3m2, haswell, i16, nk_euclidean_from_wide_f32_serial_,
                                   /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
                                   /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
@@ -448,27 +538,11 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp6e3m2, haswell, i16, nk_euclid
 #endif
 
 #if NUMKONG_DTYPE_MXFP8E4M3
-nk_define_cross_scaled_packed_(angulars, mxfp8e4m3, haswell, f16, nk_dot_scaled_f32x32_operand_haswell_t,
-                               nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
-                               nk_load_scaled_f16x32_haswell_, nk_dot_scaled_f32x32_update_haswell_,
-                               nk_dot_scaled_f32_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
-                               nk_cross_scaled_exact_wide_mxfp8e4m3_haswell_, nk_angular_from_wide_f32_serial_,
-                               nk_cross_scales_to_f32_serial_,
-                               /*normalized=*/1, /*prepare_norms=*/1, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
-                               /*register_columns=*/4)
+nk_define_cross_scaled_packed_(angulars, mxfp8e4m3, haswell, f16, /*scale_bytes=*/1)
 nk_define_cross_scaled_symmetric_(angulars, mxfp8e4m3, haswell, f16, nk_angular_from_wide_f32_serial_, /*normalized=*/1,
                                   /*prepare_norms=*/1, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
                                   /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
-nk_define_cross_scaled_packed_(euclideans, mxfp8e4m3, haswell, f16, nk_dot_scaled_f32x32_operand_haswell_t,
-                               nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
-                               nk_load_scaled_f16x32_haswell_, nk_dot_scaled_f32x32_update_haswell_,
-                               nk_dot_scaled_f32_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
-                               nk_cross_scaled_exact_wide_mxfp8e4m3_haswell_, nk_euclidean_from_wide_f32_serial_,
-                               nk_cross_scales_to_f32_serial_,
-                               /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
-                               /*register_columns=*/4)
+nk_define_cross_scaled_packed_(euclideans, mxfp8e4m3, haswell, f16, /*scale_bytes=*/1)
 nk_define_cross_scaled_symmetric_(euclideans, mxfp8e4m3, haswell, f16, nk_euclidean_from_wide_f32_serial_,
                                   /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
                                   /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
@@ -476,27 +550,11 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp8e4m3, haswell, f16, nk_euclid
 #endif
 
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_cross_scaled_packed_(angulars, mxfp8e5m2, haswell, f16, nk_dot_scaled_f32x32_operand_haswell_t,
-                               nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
-                               nk_load_scaled_f16x32_haswell_, nk_dot_scaled_f32x32_update_haswell_,
-                               nk_dot_scaled_f32_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
-                               nk_cross_scaled_exact_wide_mxfp8e5m2_haswell_, nk_angular_from_wide_f32_serial_,
-                               nk_cross_scales_to_f32_serial_,
-                               /*normalized=*/1, /*prepare_norms=*/1, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
-                               /*register_columns=*/4)
+nk_define_cross_scaled_packed_(angulars, mxfp8e5m2, haswell, f16, /*scale_bytes=*/1)
 nk_define_cross_scaled_symmetric_(angulars, mxfp8e5m2, haswell, f16, nk_angular_from_wide_f32_serial_, /*normalized=*/1,
                                   /*prepare_norms=*/1, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
                                   /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
-nk_define_cross_scaled_packed_(euclideans, mxfp8e5m2, haswell, f16, nk_dot_scaled_f32x32_operand_haswell_t,
-                               nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
-                               nk_load_scaled_f16x32_haswell_, nk_dot_scaled_f32x32_update_haswell_,
-                               nk_dot_scaled_f32_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
-                               nk_cross_scaled_exact_wide_mxfp8e5m2_haswell_, nk_euclidean_from_wide_f32_serial_,
-                               nk_cross_scales_to_f32_serial_,
-                               /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
-                               /*register_columns=*/4)
+nk_define_cross_scaled_packed_(euclideans, mxfp8e5m2, haswell, f16, /*scale_bytes=*/1)
 nk_define_cross_scaled_symmetric_(euclideans, mxfp8e5m2, haswell, f16, nk_euclidean_from_wide_f32_serial_,
                                   /*normalized=*/1, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
                                   /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,

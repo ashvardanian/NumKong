@@ -118,49 +118,12 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_NEONSDOT // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=armv8.2-a+dotprod"))), apply_to = function)
 #elif defined(__GNUC__)
 #pragma GCC push_options
 #pragma GCC target("arch=armv8.2-a+dotprod")
 #endif
-
-#if NUMKONG_FAMILY_DOT
-NUMKONG_API nk_status_t nk_dot_i8_neonsdot(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
-                                           nk_i32_t *result, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    int32x4_t sum_i32x4 = vdupq_n_s32(0);
-    nk_size_t idx_scalars = 0;
-    for (; idx_scalars + 16 <= count_scalars; idx_scalars += 16) {
-        int8x16_t a_i8x16 = vld1q_s8(a_scalars + idx_scalars);
-        int8x16_t b_i8x16 = vld1q_s8(b_scalars + idx_scalars);
-        sum_i32x4 = vdotq_s32(sum_i32x4, a_i8x16, b_i8x16);
-    }
-    nk_i32_t sum = vaddvq_s32(sum_i32x4);
-    for (; idx_scalars < count_scalars; ++idx_scalars) sum += (nk_i32_t)a_scalars[idx_scalars] * b_scalars[idx_scalars];
-    *result = sum;
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_dot_u8_neonsdot(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
-                                           nk_u32_t *result, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    uint32x4_t sum_u32x4 = vdupq_n_u32(0);
-    nk_size_t idx_scalars = 0;
-    for (; idx_scalars + 16 <= count_scalars; idx_scalars += 16) {
-        uint8x16_t a_u8x16 = vld1q_u8(a_scalars + idx_scalars);
-        uint8x16_t b_u8x16 = vld1q_u8(b_scalars + idx_scalars);
-        sum_u32x4 = vdotq_u32(sum_u32x4, a_u8x16, b_u8x16);
-    }
-    nk_u32_t sum = vaddvq_u32(sum_u32x4);
-    for (; idx_scalars < count_scalars; ++idx_scalars) sum += (nk_u32_t)a_scalars[idx_scalars] * b_scalars[idx_scalars];
-    *result = sum;
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_DOT
 
 /** Running state for 128-bit dot accumulation over i8 scalars on NEON. */
 typedef struct nk_dot_i8x16_state_neonsdot_t {
@@ -217,6 +180,276 @@ NUMKONG_INLINE void nk_dot_u8x16_finalize_neonsdot(                             
     uint32x4_t cd_u32x4 = vpaddq_u32(state_c->sum_u32x4, state_d->sum_u32x4);
     result->u32x4 = vpaddq_u32(ab_u32x4, cd_u32x4);
 }
+
+typedef struct nk_dot_i4x32_state_neonsdot_t {
+    int32x4_t product_sum_i32x4;
+} nk_dot_i4x32_state_neonsdot_t;
+
+NUMKONG_INLINE void nk_dot_i4x32_init_neonsdot(nk_dot_i4x32_state_neonsdot_t *state) {
+    state->product_sum_i32x4 = vdupq_n_s32(0);
+}
+
+NUMKONG_INLINE void nk_dot_i4x32_update_neonsdot(nk_dot_i4x32_state_neonsdot_t *state, nk_b128_vec_t a_i4x32,
+                                                 nk_b128_vec_t b_i4x32, nk_size_t depth_offset,
+                                                 nk_size_t active_dimensions) {
+    nk_unused_(depth_offset);
+    nk_unused_(active_dimensions);
+
+    // Sign-extend low nibbles: SHL 4 discards the high nibble, arithmetic SHR 4 sign-extends
+    int8x16_t a_low_i8x16 = vshrq_n_s8(vshlq_n_s8(vreinterpretq_s8_u8(a_i4x32.u8x16), 4), 4);
+    int8x16_t b_low_i8x16 = vshrq_n_s8(vshlq_n_s8(vreinterpretq_s8_u8(b_i4x32.u8x16), 4), 4);
+    // Sign-extend high nibbles: arithmetic SHR 4 directly sign-extends (1 op each)
+    int8x16_t a_high_i8x16 = vshrq_n_s8(vreinterpretq_s8_u8(a_i4x32.u8x16), 4);
+    int8x16_t b_high_i8x16 = vshrq_n_s8(vreinterpretq_s8_u8(b_i4x32.u8x16), 4);
+
+    // SDOT for signed dot product - no correction needed!
+    int32x4_t product_sum_i32x4 = state->product_sum_i32x4;
+    product_sum_i32x4 = vdotq_s32(product_sum_i32x4, a_low_i8x16, b_low_i8x16);
+    product_sum_i32x4 = vdotq_s32(product_sum_i32x4, a_high_i8x16, b_high_i8x16);
+    state->product_sum_i32x4 = product_sum_i32x4;
+}
+
+NUMKONG_INLINE void nk_dot_i4x32_finalize_neonsdot(                                             //
+    nk_dot_i4x32_state_neonsdot_t const *state_a, nk_dot_i4x32_state_neonsdot_t const *state_b, //
+    nk_dot_i4x32_state_neonsdot_t const *state_c, nk_dot_i4x32_state_neonsdot_t const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_unused_(total_dimensions);
+    // Simple reduction - no correction formula needed with sign-extension approach!
+    int32x4_t ab_i32x4 = vpaddq_s32(state_a->product_sum_i32x4, state_b->product_sum_i32x4);
+    int32x4_t cd_i32x4 = vpaddq_s32(state_c->product_sum_i32x4, state_d->product_sum_i32x4);
+    result->i32x4 = vpaddq_s32(ab_i32x4, cd_i32x4);
+}
+
+typedef struct nk_dot_u4x32_state_neonsdot_t {
+    uint32x4_t product_sum_u32x4;
+} nk_dot_u4x32_state_neonsdot_t;
+
+NUMKONG_INLINE void nk_dot_u4x32_init_neonsdot(nk_dot_u4x32_state_neonsdot_t *state) {
+    state->product_sum_u32x4 = vdupq_n_u32(0);
+}
+
+NUMKONG_INLINE void nk_dot_u4x32_update_neonsdot(nk_dot_u4x32_state_neonsdot_t *state, nk_b128_vec_t a_u4x32,
+                                                 nk_b128_vec_t b_u4x32, nk_size_t depth_offset,
+                                                 nk_size_t active_dimensions) {
+    nk_unused_(depth_offset);
+    nk_unused_(active_dimensions);
+    uint8x16_t const nibble_mask_u8x16 = vdupq_n_u8(0x0F);
+
+    // Extract nibbles - values in [0,15] work directly with UDOT
+    uint8x16_t a_low_u8x16 = vandq_u8(a_u4x32.u8x16, nibble_mask_u8x16);
+    uint8x16_t a_high_u8x16 = vshrq_n_u8(a_u4x32.u8x16, 4);
+    uint8x16_t b_low_u8x16 = vandq_u8(b_u4x32.u8x16, nibble_mask_u8x16);
+    uint8x16_t b_high_u8x16 = vshrq_n_u8(b_u4x32.u8x16, 4);
+
+    // UDOT directly on unsigned nibbles
+    uint32x4_t product_sum_u32x4 = state->product_sum_u32x4;
+    product_sum_u32x4 = vdotq_u32(product_sum_u32x4, a_low_u8x16, b_low_u8x16);
+    product_sum_u32x4 = vdotq_u32(product_sum_u32x4, a_high_u8x16, b_high_u8x16);
+    state->product_sum_u32x4 = product_sum_u32x4;
+}
+
+NUMKONG_INLINE void nk_dot_u4x32_finalize_neonsdot(                                             //
+    nk_dot_u4x32_state_neonsdot_t const *state_a, nk_dot_u4x32_state_neonsdot_t const *state_b, //
+    nk_dot_u4x32_state_neonsdot_t const *state_c, nk_dot_u4x32_state_neonsdot_t const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_unused_(total_dimensions);
+    // Simple reduction - no correction formula needed!
+    uint32x4_t ab_u32x4 = vpaddq_u32(state_a->product_sum_u32x4, state_b->product_sum_u32x4);
+    uint32x4_t cd_u32x4 = vpaddq_u32(state_c->product_sum_u32x4, state_d->product_sum_u32x4);
+    result->u32x4 = vpaddq_u32(ab_u32x4, cd_u32x4);
+}
+
+/**
+ *  @brief Running state for 128-bit dot accumulation over e2m3 scalars on NEON SDOT.
+ *
+ *  Uses SDOT on signed bytes. Every e2m3 value × 8 is an exact integer in [-60, +60], fitting i8.
+ *  Accumulator is i32; finalize divides by 64.0f.
+ */
+typedef struct nk_dot_e2m3x16_state_neonsdot_t {
+    int32x4_t sum_i32x4;
+} nk_dot_e2m3x16_state_neonsdot_t;
+
+NUMKONG_INLINE void nk_dot_e2m3x16_init_neonsdot(nk_dot_e2m3x16_state_neonsdot_t *state) {
+    state->sum_i32x4 = vdupq_n_s32(0);
+}
+
+/** Loads 16 E2M3 codes as the signed bytes @c nk_dot_e2m3x16_update_neonsdot multiplies. */
+NUMKONG_INLINE void nk_load_e2m3x16_to_i8x16_neonsdot_(void const *src, nk_b128_vec_t *dst) {
+    dst->i8x16 = nk_e2m3x16_to_i8x16_neon_(vld1q_u8((nk_u8_t const *)src));
+}
+
+NUMKONG_INLINE void nk_partial_load_e2m3x16_to_i8x16_neonsdot_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
+    nk_partial_load_b8x16_neon_(src, dst, n);
+    dst->i8x16 = nk_e2m3x16_to_i8x16_neon_(dst->u8x16);
+}
+
+NUMKONG_INLINE void nk_dot_e2m3x16_update_neonsdot(nk_dot_e2m3x16_state_neonsdot_t *state, nk_b128_vec_t a,
+                                                   nk_b128_vec_t b, nk_size_t depth_offset,
+                                                   nk_size_t active_dimensions) {
+    nk_unused_(depth_offset);
+    nk_unused_(active_dimensions);
+    state->sum_i32x4 = vdotq_s32(state->sum_i32x4, a.i8x16, b.i8x16);
+}
+
+NUMKONG_INLINE void nk_dot_e2m3x16_finalize_neonsdot(                                               //
+    nk_dot_e2m3x16_state_neonsdot_t const *state_a, nk_dot_e2m3x16_state_neonsdot_t const *state_b, //
+    nk_dot_e2m3x16_state_neonsdot_t const *state_c, nk_dot_e2m3x16_state_neonsdot_t const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_unused_(total_dimensions);
+    nk_f32_t const scale = 1.0f / 64.0f;
+    int32x4_t ab_i32x4 = vpaddq_s32(state_a->sum_i32x4, state_b->sum_i32x4);
+    int32x4_t cd_i32x4 = vpaddq_s32(state_c->sum_i32x4, state_d->sum_i32x4);
+    int32x4_t sums_i32x4 = vpaddq_s32(ab_i32x4, cd_i32x4);
+    result->f32x4 = vmulq_n_f32(vcvtq_f32_s32(sums_i32x4), scale);
+}
+
+/**
+ *  @brief Running state for 128-bit dot accumulation over e2m1 nibble pairs on NEON SDOT.
+ *
+ *  One signed LUT maps each nibble to twice its value, an exact i8 in [-12, +12].
+ *  Accumulator is i32; finalize multiplies by 0.25f.
+ */
+typedef struct nk_dot_e2m1x32_state_neonsdot_t {
+    int32x4_t sum_i32x4;
+} nk_dot_e2m1x32_state_neonsdot_t;
+
+NUMKONG_INLINE void nk_dot_e2m1x32_init_neonsdot(nk_dot_e2m1x32_state_neonsdot_t *state) {
+    state->sum_i32x4 = vdupq_n_s32(0);
+}
+
+NUMKONG_INLINE void nk_dot_e2m1x32_update_neonsdot(nk_dot_e2m1x32_state_neonsdot_t *state, nk_b128_vec_t a,
+                                                   nk_b128_vec_t b, nk_size_t depth_offset,
+                                                   nk_size_t active_dimensions) {
+    nk_unused_(depth_offset);
+    nk_unused_(active_dimensions);
+    static nk_i8_t const lut_data[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
+    int8x16_t lut_i8x16 = vld1q_s8(lut_data);
+    uint8x16_t nibble_mask_u8x16 = vdupq_n_u8(0x0F);
+
+    int8x16_t a_low_i8x16 = vqtbl1q_s8(lut_i8x16, vandq_u8(a.u8x16, nibble_mask_u8x16));
+    int8x16_t b_low_i8x16 = vqtbl1q_s8(lut_i8x16, vandq_u8(b.u8x16, nibble_mask_u8x16));
+    int8x16_t a_high_i8x16 = vqtbl1q_s8(lut_i8x16, vshrq_n_u8(a.u8x16, 4));
+    int8x16_t b_high_i8x16 = vqtbl1q_s8(lut_i8x16, vshrq_n_u8(b.u8x16, 4));
+    int32x4_t sum_i32x4 = vdotq_s32(state->sum_i32x4, a_low_i8x16, b_low_i8x16);
+    state->sum_i32x4 = vdotq_s32(sum_i32x4, a_high_i8x16, b_high_i8x16);
+}
+
+NUMKONG_INLINE void nk_dot_e2m1x32_finalize_neonsdot(                                               //
+    nk_dot_e2m1x32_state_neonsdot_t const *state_a, nk_dot_e2m1x32_state_neonsdot_t const *state_b, //
+    nk_dot_e2m1x32_state_neonsdot_t const *state_c, nk_dot_e2m1x32_state_neonsdot_t const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_unused_(total_dimensions);
+    int32x4_t ab_i32x4 = vpaddq_s32(state_a->sum_i32x4, state_b->sum_i32x4);
+    int32x4_t cd_i32x4 = vpaddq_s32(state_c->sum_i32x4, state_d->sum_i32x4);
+    int32x4_t sums_i32x4 = vpaddq_s32(ab_i32x4, cd_i32x4);
+    result->f32x4 = vmulq_n_f32(vcvtq_f32_s32(sums_i32x4), 0.25f);
+}
+
+/**
+ *  @brief Running state for 128-bit dot accumulation over e3m2 scalars on NEON SMLAL.
+ *
+ *  Uses i16 widening multiply (SMLAL) since e3m2 magnitudes reach 448, exceeding i8 range.
+ *  Loads decode each operand into two i16x8 halves, so the update carries no sign logic.
+ *  Finalize divides by 256.0f.
+ */
+typedef struct nk_dot_e3m2x16_state_neonsdot_t {
+    int32x4_t sum_i32x4;
+} nk_dot_e3m2x16_state_neonsdot_t;
+
+NUMKONG_INLINE void nk_dot_e3m2x16_init_neonsdot(nk_dot_e3m2x16_state_neonsdot_t *state) {
+    state->sum_i32x4 = vdupq_n_s32(0);
+}
+
+NUMKONG_INLINE void nk_dot_e3m2x16_update_neonsdot(nk_dot_e3m2x16_state_neonsdot_t *state, nk_b256_vec_t a,
+                                                   nk_b256_vec_t b, nk_size_t depth_offset,
+                                                   nk_size_t active_dimensions) {
+    nk_unused_(depth_offset);
+    nk_unused_(active_dimensions);
+    state->sum_i32x4 = vmlal_s16(state->sum_i32x4, vget_low_s16(a.i16x8s[0]), vget_low_s16(b.i16x8s[0]));
+    state->sum_i32x4 = vmlal_high_s16(state->sum_i32x4, a.i16x8s[0], b.i16x8s[0]);
+    state->sum_i32x4 = vmlal_s16(state->sum_i32x4, vget_low_s16(a.i16x8s[1]), vget_low_s16(b.i16x8s[1]));
+    state->sum_i32x4 = vmlal_high_s16(state->sum_i32x4, a.i16x8s[1], b.i16x8s[1]);
+}
+
+NUMKONG_INLINE void nk_dot_e3m2x16_finalize_neonsdot(                                               //
+    nk_dot_e3m2x16_state_neonsdot_t const *state_a, nk_dot_e3m2x16_state_neonsdot_t const *state_b, //
+    nk_dot_e3m2x16_state_neonsdot_t const *state_c, nk_dot_e3m2x16_state_neonsdot_t const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_unused_(total_dimensions);
+    nk_f32_t const scale = 1.0f / 256.0f;
+    int32x4_t ab_i32x4 = vpaddq_s32(state_a->sum_i32x4, state_b->sum_i32x4);
+    int32x4_t cd_i32x4 = vpaddq_s32(state_c->sum_i32x4, state_d->sum_i32x4);
+    int32x4_t sums_i32x4 = vpaddq_s32(ab_i32x4, cd_i32x4);
+    result->f32x4 = vmulq_n_f32(vcvtq_f32_s32(sums_i32x4), scale);
+}
+
+/** One 64-element NVFP4 step: 4 SDOT sum block j in lane j, and one F32 flush applies the block
+ *  scales, the conversion dividing by 4 for the doubled codes. */
+NUMKONG_INLINE void nk_dot_scaled_nvfp4x64_update_neonsdot(nk_dot_scaled_f32_state_neon_t *state,
+                                                           nk_dot_scaled_i8x64_operand_neon_t a,
+                                                           nk_dot_scaled_i8x64_operand_neon_t b) {
+    int32x4_t blocks_i32x4 = vdotq_s32(vdupq_n_s32(0), a.values_i8x16[0], b.values_i8x16[0]);
+    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[1], b.values_i8x16[1]);
+    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[2], b.values_i8x16[2]);
+    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[3], b.values_i8x16[3]);
+    state->sum_f32x4 = vfmaq_f32(state->sum_f32x4, vcvtq_n_f32_s32(blocks_i32x4, 2),
+                                 vmulq_f32(a.scales_f32x4, b.scales_f32x4));
+}
+
+/** One 128-element step of four MX blocks: 8 SDOT sum block j exactly in lane j, and one F32 flush
+ *  applies the block scales. */
+NUMKONG_INLINE void nk_dot_scaled_i8x128_update_neonsdot(nk_dot_scaled_f32_state_neon_t *state,
+                                                         nk_dot_scaled_i8x128_operand_neon_t a,
+                                                         nk_dot_scaled_i8x128_operand_neon_t b) {
+    int32x4_t blocks_i32x4 = vdotq_s32(vdupq_n_s32(0), a.values_i8x16[0], b.values_i8x16[0]);
+    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[1], b.values_i8x16[1]);
+    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[2], b.values_i8x16[2]);
+    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[3], b.values_i8x16[3]);
+    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[4], b.values_i8x16[4]);
+    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[5], b.values_i8x16[5]);
+    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[6], b.values_i8x16[6]);
+    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[7], b.values_i8x16[7]);
+    state->sum_f32x4 = vfmaq_f32(state->sum_f32x4, vcvtq_f32_s32(blocks_i32x4),
+                                 vmulq_f32(a.scales_f32x4, b.scales_f32x4));
+}
+
+#if NUMKONG_TARGET_NEONSDOT
+
+#if NUMKONG_FAMILY_DOT
+NUMKONG_API nk_status_t nk_dot_i8_neonsdot(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
+                                           nk_i32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    int32x4_t sum_i32x4 = vdupq_n_s32(0);
+    nk_size_t idx_scalars = 0;
+    for (; idx_scalars + 16 <= count_scalars; idx_scalars += 16) {
+        int8x16_t a_i8x16 = vld1q_s8(a_scalars + idx_scalars);
+        int8x16_t b_i8x16 = vld1q_s8(b_scalars + idx_scalars);
+        sum_i32x4 = vdotq_s32(sum_i32x4, a_i8x16, b_i8x16);
+    }
+    nk_i32_t sum = vaddvq_s32(sum_i32x4);
+    for (; idx_scalars < count_scalars; ++idx_scalars) sum += (nk_i32_t)a_scalars[idx_scalars] * b_scalars[idx_scalars];
+    *result = sum;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dot_u8_neonsdot(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
+                                           nk_u32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    uint32x4_t sum_u32x4 = vdupq_n_u32(0);
+    nk_size_t idx_scalars = 0;
+    for (; idx_scalars + 16 <= count_scalars; idx_scalars += 16) {
+        uint8x16_t a_u8x16 = vld1q_u8(a_scalars + idx_scalars);
+        uint8x16_t b_u8x16 = vld1q_u8(b_scalars + idx_scalars);
+        sum_u32x4 = vdotq_u32(sum_u32x4, a_u8x16, b_u8x16);
+    }
+    nk_u32_t sum = vaddvq_u32(sum_u32x4);
+    for (; idx_scalars < count_scalars; ++idx_scalars) sum += (nk_u32_t)a_scalars[idx_scalars] * b_scalars[idx_scalars];
+    *result = sum;
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_DOT
 
 #if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_i4_neonsdot(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_i32_t *result,
@@ -318,84 +551,6 @@ nk_dot_u4_neonsdot_cycle:
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_DOT
-
-typedef struct nk_dot_i4x32_state_neonsdot_t {
-    int32x4_t product_sum_i32x4;
-} nk_dot_i4x32_state_neonsdot_t;
-
-NUMKONG_INLINE void nk_dot_i4x32_init_neonsdot(nk_dot_i4x32_state_neonsdot_t *state) {
-    state->product_sum_i32x4 = vdupq_n_s32(0);
-}
-
-NUMKONG_INLINE void nk_dot_i4x32_update_neonsdot(nk_dot_i4x32_state_neonsdot_t *state, nk_b128_vec_t a_i4x32,
-                                                 nk_b128_vec_t b_i4x32, nk_size_t depth_offset,
-                                                 nk_size_t active_dimensions) {
-    nk_unused_(depth_offset);
-    nk_unused_(active_dimensions);
-
-    // Sign-extend low nibbles: SHL 4 discards high nibble, arithmetic SHR 4 sign-extends (2 ops each)
-    int8x16_t a_low_i8x16 = vshrq_n_s8(vshlq_n_s8(vreinterpretq_s8_u8(a_i4x32.u8x16), 4), 4);
-    int8x16_t b_low_i8x16 = vshrq_n_s8(vshlq_n_s8(vreinterpretq_s8_u8(b_i4x32.u8x16), 4), 4);
-    // Sign-extend high nibbles: arithmetic SHR 4 directly sign-extends (1 op each)
-    int8x16_t a_high_i8x16 = vshrq_n_s8(vreinterpretq_s8_u8(a_i4x32.u8x16), 4);
-    int8x16_t b_high_i8x16 = vshrq_n_s8(vreinterpretq_s8_u8(b_i4x32.u8x16), 4);
-
-    // SDOT for signed dot product - no correction needed!
-    int32x4_t product_sum_i32x4 = state->product_sum_i32x4;
-    product_sum_i32x4 = vdotq_s32(product_sum_i32x4, a_low_i8x16, b_low_i8x16);
-    product_sum_i32x4 = vdotq_s32(product_sum_i32x4, a_high_i8x16, b_high_i8x16);
-    state->product_sum_i32x4 = product_sum_i32x4;
-}
-
-NUMKONG_INLINE void nk_dot_i4x32_finalize_neonsdot(                                             //
-    nk_dot_i4x32_state_neonsdot_t const *state_a, nk_dot_i4x32_state_neonsdot_t const *state_b, //
-    nk_dot_i4x32_state_neonsdot_t const *state_c, nk_dot_i4x32_state_neonsdot_t const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_unused_(total_dimensions);
-    // Simple reduction - no correction formula needed with sign-extension approach!
-    int32x4_t ab_i32x4 = vpaddq_s32(state_a->product_sum_i32x4, state_b->product_sum_i32x4);
-    int32x4_t cd_i32x4 = vpaddq_s32(state_c->product_sum_i32x4, state_d->product_sum_i32x4);
-    result->i32x4 = vpaddq_s32(ab_i32x4, cd_i32x4);
-}
-
-typedef struct nk_dot_u4x32_state_neonsdot_t {
-    uint32x4_t product_sum_u32x4;
-} nk_dot_u4x32_state_neonsdot_t;
-
-NUMKONG_INLINE void nk_dot_u4x32_init_neonsdot(nk_dot_u4x32_state_neonsdot_t *state) {
-    state->product_sum_u32x4 = vdupq_n_u32(0);
-}
-
-NUMKONG_INLINE void nk_dot_u4x32_update_neonsdot(nk_dot_u4x32_state_neonsdot_t *state, nk_b128_vec_t a_u4x32,
-                                                 nk_b128_vec_t b_u4x32, nk_size_t depth_offset,
-                                                 nk_size_t active_dimensions) {
-    nk_unused_(depth_offset);
-    nk_unused_(active_dimensions);
-    uint8x16_t const nibble_mask_u8x16 = vdupq_n_u8(0x0F);
-
-    // Extract nibbles - values in [0,15] work directly with UDOT
-    uint8x16_t a_low_u8x16 = vandq_u8(a_u4x32.u8x16, nibble_mask_u8x16);
-    uint8x16_t a_high_u8x16 = vshrq_n_u8(a_u4x32.u8x16, 4);
-    uint8x16_t b_low_u8x16 = vandq_u8(b_u4x32.u8x16, nibble_mask_u8x16);
-    uint8x16_t b_high_u8x16 = vshrq_n_u8(b_u4x32.u8x16, 4);
-
-    // UDOT directly on unsigned nibbles
-    uint32x4_t product_sum_u32x4 = state->product_sum_u32x4;
-    product_sum_u32x4 = vdotq_u32(product_sum_u32x4, a_low_u8x16, b_low_u8x16);
-    product_sum_u32x4 = vdotq_u32(product_sum_u32x4, a_high_u8x16, b_high_u8x16);
-    state->product_sum_u32x4 = product_sum_u32x4;
-}
-
-NUMKONG_INLINE void nk_dot_u4x32_finalize_neonsdot(                                             //
-    nk_dot_u4x32_state_neonsdot_t const *state_a, nk_dot_u4x32_state_neonsdot_t const *state_b, //
-    nk_dot_u4x32_state_neonsdot_t const *state_c, nk_dot_u4x32_state_neonsdot_t const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_unused_(total_dimensions);
-    // Simple reduction - no correction formula needed!
-    uint32x4_t ab_u32x4 = vpaddq_u32(state_a->product_sum_u32x4, state_b->product_sum_u32x4);
-    uint32x4_t cd_u32x4 = vpaddq_u32(state_c->product_sum_u32x4, state_d->product_sum_u32x4);
-    result->u32x4 = vpaddq_u32(ab_u32x4, cd_u32x4);
-}
 
 #if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m3_neonsdot(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
@@ -524,50 +679,6 @@ nk_dot_e3m2_neonsdot_cycle:
 }
 #endif // NUMKONG_FAMILY_DOT
 
-/**
- *  @brief Running state for 128-bit dot accumulation over e2m3 scalars on NEON SDOT.
- *
- *  Uses SDOT on signed bytes. Every e2m3 value × 8 is an exact integer in [-60, +60], fitting i8.
- *  Accumulator is i32; finalize divides by 64.0f.
- */
-typedef struct nk_dot_e2m3x16_state_neonsdot_t {
-    int32x4_t sum_i32x4;
-} nk_dot_e2m3x16_state_neonsdot_t;
-
-NUMKONG_INLINE void nk_dot_e2m3x16_init_neonsdot(nk_dot_e2m3x16_state_neonsdot_t *state) {
-    state->sum_i32x4 = vdupq_n_s32(0);
-}
-
-/** Loads 16 E2M3 codes as the signed bytes @c nk_dot_e2m3x16_update_neonsdot multiplies. */
-NUMKONG_INLINE void nk_load_e2m3x16_to_i8x16_neonsdot_(void const *src, nk_b128_vec_t *dst) {
-    dst->i8x16 = nk_e2m3x16_to_i8x16_neon_(vld1q_u8((nk_u8_t const *)src));
-}
-
-NUMKONG_INLINE void nk_partial_load_e2m3x16_to_i8x16_neonsdot_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
-    nk_partial_load_b8x16_neon_(src, dst, n);
-    dst->i8x16 = nk_e2m3x16_to_i8x16_neon_(dst->u8x16);
-}
-
-NUMKONG_INLINE void nk_dot_e2m3x16_update_neonsdot(nk_dot_e2m3x16_state_neonsdot_t *state, nk_b128_vec_t a,
-                                                   nk_b128_vec_t b, nk_size_t depth_offset,
-                                                   nk_size_t active_dimensions) {
-    nk_unused_(depth_offset);
-    nk_unused_(active_dimensions);
-    state->sum_i32x4 = vdotq_s32(state->sum_i32x4, a.i8x16, b.i8x16);
-}
-
-NUMKONG_INLINE void nk_dot_e2m3x16_finalize_neonsdot(                                               //
-    nk_dot_e2m3x16_state_neonsdot_t const *state_a, nk_dot_e2m3x16_state_neonsdot_t const *state_b, //
-    nk_dot_e2m3x16_state_neonsdot_t const *state_c, nk_dot_e2m3x16_state_neonsdot_t const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_unused_(total_dimensions);
-    nk_f32_t const scale = 1.0f / 64.0f;
-    int32x4_t ab_i32x4 = vpaddq_s32(state_a->sum_i32x4, state_b->sum_i32x4);
-    int32x4_t cd_i32x4 = vpaddq_s32(state_c->sum_i32x4, state_d->sum_i32x4);
-    int32x4_t sums_i32x4 = vpaddq_s32(ab_i32x4, cd_i32x4);
-    result->f32x4 = vmulq_n_f32(vcvtq_f32_s32(sums_i32x4), scale);
-}
-
 #if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m1_neonsdot(nk_e2m1x2_t const *a_pairs, nk_e2m1x2_t const *b_pairs,
                                              nk_size_t count_dimensions, nk_f32_t *result, nk_stream_t stream) {
@@ -608,117 +719,7 @@ nk_dot_e2m1_neonsdot_cycle:
 }
 #endif // NUMKONG_FAMILY_DOT
 
-/**
- *  @brief Running state for 128-bit dot accumulation over e2m1 nibble pairs on NEON SDOT.
- *
- *  One signed LUT maps each nibble to twice its value, an exact i8 in [-12, +12].
- *  Accumulator is i32; finalize multiplies by 0.25f.
- */
-typedef struct nk_dot_e2m1x32_state_neonsdot_t {
-    int32x4_t sum_i32x4;
-} nk_dot_e2m1x32_state_neonsdot_t;
-
-NUMKONG_INLINE void nk_dot_e2m1x32_init_neonsdot(nk_dot_e2m1x32_state_neonsdot_t *state) {
-    state->sum_i32x4 = vdupq_n_s32(0);
-}
-
-NUMKONG_INLINE void nk_dot_e2m1x32_update_neonsdot(nk_dot_e2m1x32_state_neonsdot_t *state, nk_b128_vec_t a,
-                                                   nk_b128_vec_t b, nk_size_t depth_offset,
-                                                   nk_size_t active_dimensions) {
-    nk_unused_(depth_offset);
-    nk_unused_(active_dimensions);
-    static nk_i8_t const lut_data[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
-    int8x16_t lut_i8x16 = vld1q_s8(lut_data);
-    uint8x16_t nibble_mask_u8x16 = vdupq_n_u8(0x0F);
-
-    int8x16_t a_low_i8x16 = vqtbl1q_s8(lut_i8x16, vandq_u8(a.u8x16, nibble_mask_u8x16));
-    int8x16_t b_low_i8x16 = vqtbl1q_s8(lut_i8x16, vandq_u8(b.u8x16, nibble_mask_u8x16));
-    int8x16_t a_high_i8x16 = vqtbl1q_s8(lut_i8x16, vshrq_n_u8(a.u8x16, 4));
-    int8x16_t b_high_i8x16 = vqtbl1q_s8(lut_i8x16, vshrq_n_u8(b.u8x16, 4));
-    int32x4_t sum_i32x4 = vdotq_s32(state->sum_i32x4, a_low_i8x16, b_low_i8x16);
-    state->sum_i32x4 = vdotq_s32(sum_i32x4, a_high_i8x16, b_high_i8x16);
-}
-
-NUMKONG_INLINE void nk_dot_e2m1x32_finalize_neonsdot(                                               //
-    nk_dot_e2m1x32_state_neonsdot_t const *state_a, nk_dot_e2m1x32_state_neonsdot_t const *state_b, //
-    nk_dot_e2m1x32_state_neonsdot_t const *state_c, nk_dot_e2m1x32_state_neonsdot_t const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_unused_(total_dimensions);
-    int32x4_t ab_i32x4 = vpaddq_s32(state_a->sum_i32x4, state_b->sum_i32x4);
-    int32x4_t cd_i32x4 = vpaddq_s32(state_c->sum_i32x4, state_d->sum_i32x4);
-    int32x4_t sums_i32x4 = vpaddq_s32(ab_i32x4, cd_i32x4);
-    result->f32x4 = vmulq_n_f32(vcvtq_f32_s32(sums_i32x4), 0.25f);
-}
-
-/**
- *  @brief Running state for 128-bit dot accumulation over e3m2 scalars on NEON SMLAL.
- *
- *  Uses i16 widening multiply (SMLAL) since e3m2 magnitudes reach 448, exceeding i8 range.
- *  Loads decode each operand into two i16x8 halves, so the update carries no sign logic.
- *  Finalize divides by 256.0f.
- */
-typedef struct nk_dot_e3m2x16_state_neonsdot_t {
-    int32x4_t sum_i32x4;
-} nk_dot_e3m2x16_state_neonsdot_t;
-
-NUMKONG_INLINE void nk_dot_e3m2x16_init_neonsdot(nk_dot_e3m2x16_state_neonsdot_t *state) {
-    state->sum_i32x4 = vdupq_n_s32(0);
-}
-
-NUMKONG_INLINE void nk_dot_e3m2x16_update_neonsdot(nk_dot_e3m2x16_state_neonsdot_t *state, nk_b256_vec_t a,
-                                                   nk_b256_vec_t b, nk_size_t depth_offset,
-                                                   nk_size_t active_dimensions) {
-    nk_unused_(depth_offset);
-    nk_unused_(active_dimensions);
-    state->sum_i32x4 = vmlal_s16(state->sum_i32x4, vget_low_s16(a.i16x8s[0]), vget_low_s16(b.i16x8s[0]));
-    state->sum_i32x4 = vmlal_high_s16(state->sum_i32x4, a.i16x8s[0], b.i16x8s[0]);
-    state->sum_i32x4 = vmlal_s16(state->sum_i32x4, vget_low_s16(a.i16x8s[1]), vget_low_s16(b.i16x8s[1]));
-    state->sum_i32x4 = vmlal_high_s16(state->sum_i32x4, a.i16x8s[1], b.i16x8s[1]);
-}
-
-NUMKONG_INLINE void nk_dot_e3m2x16_finalize_neonsdot(                                               //
-    nk_dot_e3m2x16_state_neonsdot_t const *state_a, nk_dot_e3m2x16_state_neonsdot_t const *state_b, //
-    nk_dot_e3m2x16_state_neonsdot_t const *state_c, nk_dot_e3m2x16_state_neonsdot_t const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_unused_(total_dimensions);
-    nk_f32_t const scale = 1.0f / 256.0f;
-    int32x4_t ab_i32x4 = vpaddq_s32(state_a->sum_i32x4, state_b->sum_i32x4);
-    int32x4_t cd_i32x4 = vpaddq_s32(state_c->sum_i32x4, state_d->sum_i32x4);
-    int32x4_t sums_i32x4 = vpaddq_s32(ab_i32x4, cd_i32x4);
-    result->f32x4 = vmulq_n_f32(vcvtq_f32_s32(sums_i32x4), scale);
-}
-
 #pragma region Block Scaled Floats
-
-/** One 64-element NVFP4 step: 4 SDOT sum block j in lane j, and one F32 flush applies the block
- *  scales, the conversion dividing by 4 for the doubled codes. */
-NUMKONG_INLINE void nk_dot_scaled_nvfp4x64_update_neonsdot(nk_dot_scaled_f32_state_neon_t *state,
-                                                           nk_dot_scaled_i8x64_operand_neon_t a,
-                                                           nk_dot_scaled_i8x64_operand_neon_t b) {
-    int32x4_t blocks_i32x4 = vdotq_s32(vdupq_n_s32(0), a.values_i8x16[0], b.values_i8x16[0]);
-    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[1], b.values_i8x16[1]);
-    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[2], b.values_i8x16[2]);
-    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[3], b.values_i8x16[3]);
-    state->sum_f32x4 = vfmaq_f32(state->sum_f32x4, vcvtq_n_f32_s32(blocks_i32x4, 2),
-                                 vmulq_f32(a.scales_f32x4, b.scales_f32x4));
-}
-
-/** One 128-element step of four MX blocks: 8 SDOT sum block j exactly in lane j, and one F32 flush
- *  applies the block scales. */
-NUMKONG_INLINE void nk_dot_scaled_i8x128_update_neonsdot(nk_dot_scaled_f32_state_neon_t *state,
-                                                         nk_dot_scaled_i8x128_operand_neon_t a,
-                                                         nk_dot_scaled_i8x128_operand_neon_t b) {
-    int32x4_t blocks_i32x4 = vdotq_s32(vdupq_n_s32(0), a.values_i8x16[0], b.values_i8x16[0]);
-    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[1], b.values_i8x16[1]);
-    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[2], b.values_i8x16[2]);
-    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[3], b.values_i8x16[3]);
-    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[4], b.values_i8x16[4]);
-    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[5], b.values_i8x16[5]);
-    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[6], b.values_i8x16[6]);
-    blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[7], b.values_i8x16[7]);
-    state->sum_f32x4 = vfmaq_f32(state->sum_f32x4, vcvtq_f32_s32(blocks_i32x4),
-                                 vmulq_f32(a.scales_f32x4, b.scales_f32x4));
-}
 
 /** Adds a step's squared differences to @p squares_f32x4, squaring code differences with SDOT, as
  *  @c nk_dot_nvfp4x128_differences_update_neon does. */
@@ -895,12 +896,13 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_neonsdot(           //
 }
 #endif // NUMKONG_FAMILY_REDUCE
 
+#endif // NUMKONG_TARGET_NEONSDOT
+
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_NEONSDOT
 
 #if defined(__cplusplus)
 } // extern "C"

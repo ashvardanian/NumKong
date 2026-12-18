@@ -1075,7 +1075,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_bf16_sapphireamx( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_bf16_t);
     nk_status_t const status = nk_gemm_packed_bf16_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                                c_stride);
+                                                                c_stride, 0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_angulars_packed_finalize_bf16_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
     return nk_success_k;
@@ -1090,7 +1090,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_bf16_sapphireamx( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_bf16_t);
     nk_status_t const status = nk_gemm_packed_bf16_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                                c_stride);
+                                                                c_stride, 0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_euclideans_packed_finalize_bf16_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
     return nk_success_k;
@@ -1179,7 +1179,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_i8_sapphireamx( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_i8_t);
     nk_status_t const status = nk_gemm_packed_i8_sapphireamx_(a, b_packed, (nk_i32_t *)c, rows, columns, depth,
-                                                              a_stride, c_stride);
+                                                              a_stride, c_stride, 0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_angulars_packed_finalize_i8_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
     return nk_success_k;
@@ -1194,7 +1194,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_i8_sapphireamx( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_i8_t);
     nk_status_t const status = nk_gemm_packed_i8_sapphireamx_(a, b_packed, (nk_i32_t *)c, rows, columns, depth,
-                                                              a_stride, c_stride);
+                                                              a_stride, c_stride, 0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_euclideans_packed_finalize_i8_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
     return nk_success_k;
@@ -1283,7 +1283,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_u8_sapphireamx( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_u8_t);
     nk_status_t const status = nk_gemm_packed_u8_sapphireamx_(a, b_packed, (nk_u32_t *)c, rows, columns, depth,
-                                                              a_stride, c_stride);
+                                                              a_stride, c_stride, 0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_angulars_packed_finalize_u8_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
     return nk_success_k;
@@ -1298,7 +1298,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_u8_sapphireamx( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_u8_t);
     nk_status_t const status = nk_gemm_packed_u8_sapphireamx_(a, b_packed, (nk_u32_t *)c, rows, columns, depth,
-                                                              a_stride, c_stride);
+                                                              a_stride, c_stride, 0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_euclideans_packed_finalize_u8_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
     return nk_success_k;
@@ -1388,7 +1388,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_e4m3_sapphireamx( //
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const status = nk_gemm_packed_e4m3_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                                c_stride);
+                                                                c_stride, 0, columns);
     if (status != nk_success_k) return status;
     nk_f32_t const *b_norms = nk_dots_bf16_packed_norms_sapphireamx_(b_packed);
     for (nk_size_t row = 0; row < rows; row++)
@@ -1434,7 +1434,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e4m3_sapphireamx( //
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const status = nk_gemm_packed_e4m3_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                                c_stride);
+                                                                c_stride, 0, columns);
     if (status != nk_success_k) return status;
     nk_f32_t const *b_norms = nk_dots_bf16_packed_norms_sapphireamx_(b_packed);
     for (nk_size_t row = 0; row < rows; row++)
@@ -1518,7 +1518,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_e5m2_sapphireamx( //
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const status = nk_gemm_packed_e5m2_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                                c_stride);
+                                                                c_stride, 0, columns);
     if (status != nk_success_k) return status;
     nk_f32_t const *b_norms = nk_dots_bf16_packed_norms_sapphireamx_(b_packed);
     for (nk_size_t row = 0; row < rows; row++)
@@ -1564,7 +1564,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e5m2_sapphireamx( //
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const status = nk_gemm_packed_e5m2_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                                c_stride);
+                                                                c_stride, 0, columns);
     if (status != nk_success_k) return status;
     nk_f32_t const *b_norms = nk_dots_bf16_packed_norms_sapphireamx_(b_packed);
     for (nk_size_t row = 0; row < rows; row++)
@@ -1654,7 +1654,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_nvfp4_sapphireamx(nk_nvfp4_cref_t con
     nk_size_t const scales_stride = a_unpacked.scales_stride;
     nk_f32_t const tensor_scale = nk_cross_tensor_scale_serial_(a_unpacked.tensor_scale);
     nk_status_t const status = nk_gemm_packed_nvfp4_sapphireamx_(values, scales, b_packed, c, rows, columns, depth,
-                                                                 a_stride, scales_stride, c_stride);
+                                                                 a_stride, scales_stride, c_stride, 0, columns);
     if (status != nk_success_k) return status;
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     nk_dots_scaled_view_sapphireamx_t const b = nk_dots_scaled_view_nvfp4_sapphireamx_(b_packed, header->columns,
@@ -1747,7 +1747,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_nvfp4_sapphireamx(nk_nvfp4_cref_t c
     nk_size_t const scales_stride = a_unpacked.scales_stride;
     nk_f32_t const tensor_scale = nk_cross_tensor_scale_serial_(a_unpacked.tensor_scale);
     nk_status_t const status = nk_gemm_packed_nvfp4_sapphireamx_(values, scales, b_packed, c, rows, columns, depth,
-                                                                 a_stride, scales_stride, c_stride);
+                                                                 a_stride, scales_stride, c_stride, 0, columns);
     if (status != nk_success_k) return status;
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     nk_dots_scaled_view_sapphireamx_t const b = nk_dots_scaled_view_nvfp4_sapphireamx_(b_packed, header->columns,
@@ -1894,7 +1894,7 @@ NUMKONG_INLINE nk_status_t nk_spatials_packed_mxfp4_sapphireamx_(nk_kernel_kind_
     nk_ue8m0_t const *scales = (nk_ue8m0_t const *)a_unpacked.scales;
     nk_size_t const scales_stride = a_unpacked.scales_stride;
     nk_status_t const status = nk_gemm_packed_mxfp4_sapphireamx_(values, scales, b_packed, c, rows, columns, depth,
-                                                                 a_stride, scales_stride, c_stride);
+                                                                 a_stride, scales_stride, c_stride, 0, columns);
     if (status != nk_success_k) return status;
     nk_dots_scaled_view_sapphireamx_t const b = nk_dots_scaled_view_mxfp4_sapphireamx_(
         b_packed, ((nk_dots_amx_packed_header_t const *)b_packed)->columns, depth);
@@ -2037,7 +2037,7 @@ NUMKONG_INLINE nk_status_t nk_spatials_packed_ue8m0_sapphireamx_(nk_u16_t const 
                                                                  nk_size_t depth, nk_size_t a_stride,
                                                                  nk_size_t c_stride) {
     nk_status_t const status = nk_gemm_packed_ue8m0_sapphireamx_(lut, values, scales, b_packed, c, rows, columns, depth,
-                                                                 a_stride, scales_stride, c_stride);
+                                                                 a_stride, scales_stride, c_stride, 0, columns);
     if (status != nk_success_k) return status;
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     nk_dots_scaled_view_sapphireamx_t const b = nk_dots_scaled_view_ue8m0_sapphireamx_(b_packed, header->columns,
@@ -2134,7 +2134,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp8e4m3_sapphireamx(nk_mxfp8e4m3_cr
                                                                      c, rows, columns, depth, a_stride, c_stride);
     if (status != nk_success_k) return status;
     nk_cross_refine_packed_mxfp8e4m3_sapphireamx_(nk_kernel_angular_k, values, scales, a_unpacked.scales_stride,
-                                                  b_packed, c, rows, columns, depth, a_stride, c_stride);
+                                                  b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
 
@@ -2194,7 +2194,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp8e4m3_sapphireamx(nk_mxfp8e4m3_
         rows, columns, depth, a_stride, c_stride);
     if (status != nk_success_k) return status;
     nk_cross_refine_packed_mxfp8e4m3_sapphireamx_(nk_kernel_euclidean_k, values, scales, a_unpacked.scales_stride,
-                                                  b_packed, c, rows, columns, depth, a_stride, c_stride);
+                                                  b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
 
@@ -2253,7 +2253,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp8e5m2_sapphireamx(nk_mxfp8e5m2_cr
                                                                      c, rows, columns, depth, a_stride, c_stride);
     if (status != nk_success_k) return status;
     nk_cross_refine_packed_mxfp8e5m2_sapphireamx_(nk_kernel_angular_k, values, scales, a_unpacked.scales_stride,
-                                                  b_packed, c, rows, columns, depth, a_stride, c_stride);
+                                                  b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
 
@@ -2313,7 +2313,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp8e5m2_sapphireamx(nk_mxfp8e5m2_
         rows, columns, depth, a_stride, c_stride);
     if (status != nk_success_k) return status;
     nk_cross_refine_packed_mxfp8e5m2_sapphireamx_(nk_kernel_euclidean_k, values, scales, a_unpacked.scales_stride,
-                                                  b_packed, c, rows, columns, depth, a_stride, c_stride);
+                                                  b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
 
@@ -2372,7 +2372,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp6e2m3_sapphireamx(nk_mxfp6e2m3_cr
                                                                      c, rows, columns, depth, a_stride, c_stride);
     if (status != nk_success_k) return status;
     nk_cross_refine_packed_mxfp6e2m3_sapphireamx_(nk_kernel_angular_k, values, scales, a_unpacked.scales_stride,
-                                                  b_packed, c, rows, columns, depth, a_stride, c_stride);
+                                                  b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
 
@@ -2432,7 +2432,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp6e2m3_sapphireamx(nk_mxfp6e2m3_
         rows, columns, depth, a_stride, c_stride);
     if (status != nk_success_k) return status;
     nk_cross_refine_packed_mxfp6e2m3_sapphireamx_(nk_kernel_euclidean_k, values, scales, a_unpacked.scales_stride,
-                                                  b_packed, c, rows, columns, depth, a_stride, c_stride);
+                                                  b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
 
@@ -2491,7 +2491,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp6e3m2_sapphireamx(nk_mxfp6e3m2_cr
                                                                      c, rows, columns, depth, a_stride, c_stride);
     if (status != nk_success_k) return status;
     nk_cross_refine_packed_mxfp6e3m2_sapphireamx_(nk_kernel_angular_k, values, scales, a_unpacked.scales_stride,
-                                                  b_packed, c, rows, columns, depth, a_stride, c_stride);
+                                                  b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
 
@@ -2551,7 +2551,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp6e3m2_sapphireamx(nk_mxfp6e3m2_
         rows, columns, depth, a_stride, c_stride);
     if (status != nk_success_k) return status;
     nk_cross_refine_packed_mxfp6e3m2_sapphireamx_(nk_kernel_euclidean_k, values, scales, a_unpacked.scales_stride,
-                                                  b_packed, c, rows, columns, depth, a_stride, c_stride);
+                                                  b_packed, c, rows, 0, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
 
@@ -2623,7 +2623,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_e2m3_sapphireamx( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e2m3_t);
     nk_status_t const status = nk_gemm_packed_e2m3_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                                c_stride);
+                                                                c_stride, 0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_angulars_packed_finalize_e2m3_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
     return nk_success_k;
@@ -2638,7 +2638,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e2m3_sapphireamx( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e2m3_t);
     nk_status_t const status = nk_gemm_packed_e2m3_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                                c_stride);
+                                                                c_stride, 0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_euclideans_packed_finalize_e2m3_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
     return nk_success_k;
@@ -2729,7 +2729,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_e2m1_sapphireamx( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e2m1x2_t);
     nk_status_t const status = nk_gemm_packed_e2m1_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                                c_stride);
+                                                                c_stride, 0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_angulars_packed_finalize_e2m1_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
     return nk_success_k;
@@ -2744,7 +2744,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e2m1_sapphireamx( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e2m1x2_t);
     nk_status_t const status = nk_gemm_packed_e2m1_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                                c_stride);
+                                                                c_stride, 0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_euclideans_packed_finalize_e2m1_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
     return nk_success_k;
@@ -2835,7 +2835,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_e3m2_sapphireamx( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e3m2_t);
     nk_status_t const status = nk_gemm_packed_e3m2_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                                c_stride);
+                                                                c_stride, 0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_angulars_packed_finalize_e3m2_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
     return nk_success_k;
@@ -2850,7 +2850,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e3m2_sapphireamx( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const a_stride_elements = a_stride / sizeof(nk_e3m2_t);
     nk_status_t const status = nk_gemm_packed_e3m2_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride,
-                                                                c_stride);
+                                                                c_stride, 0, columns);
     if (status != nk_success_k || depth == 0) return status;
     nk_euclideans_packed_finalize_e3m2_sapphireamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
     return nk_success_k;

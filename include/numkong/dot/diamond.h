@@ -41,7 +41,6 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_DIAMOND // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__) && __clang_major__ >= 22
 #pragma clang attribute push(                                                                                \
     __attribute__((target("avx2,avx512f,avx512vl,avx512bw,avx512dq,avx512fp16,avx10.2,f16c,fma,bmi,bmi2"))), \
@@ -55,6 +54,42 @@ extern "C" {
 #pragma GCC target("avx2", "avx512f", "avx512vl", "avx512bw", "avx512dq", "avx512fp16", "avx10.2", "f16c", "fma", \
                    "bmi", "bmi2")
 #endif
+
+typedef nk_dot_through_f32_state_skylake_t_ nk_dot_through_f16_state_diamond_t_;
+
+NUMKONG_INLINE void nk_dot_through_f16_init_diamond_(nk_dot_through_f16_state_diamond_t_ *state) {
+    state->sum_f32x16 = _mm512_setzero();
+}
+
+NUMKONG_INLINE void nk_dot_through_f16_update_diamond_(nk_dot_through_f16_state_diamond_t_ *state, nk_b512_vec_t a,
+                                                       nk_b512_vec_t b, nk_size_t depth_offset,
+                                                       nk_size_t active_dimensions) {
+    nk_unused_(depth_offset);
+    nk_unused_(active_dimensions);
+    state->sum_f32x16 = _mm512_dpph_ps(state->sum_f32x16, nk_m512h_from_m512i_(a.zmm), nk_m512h_from_m512i_(b.zmm));
+}
+
+NUMKONG_INLINE void nk_dot_through_f16_finalize_diamond_(                                                   //
+    nk_dot_through_f16_state_diamond_t_ const *state_a, nk_dot_through_f16_state_diamond_t_ const *state_b, //
+    nk_dot_through_f16_state_diamond_t_ const *state_c, nk_dot_through_f16_state_diamond_t_ const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_dot_through_f32_finalize_skylake_(state_a, state_b, state_c, state_d, total_dimensions, result);
+}
+
+/** AVX10.2 VPDPBSSD at 512 bits, signed by signed: lane j sums the products of block j / 2. */
+NUMKONG_INLINE void nk_dot_nvfp4x128_update_diamond(nk_dot_nvfp4x128_state_skylake_t *state,
+                                                    nk_dot_nvfp4x128_operand_skylake_t a,
+                                                    nk_dot_nvfp4x128_operand_skylake_t b, nk_size_t depth_offset,
+                                                    nk_size_t active_dimensions) {
+    nk_unused_(depth_offset), nk_unused_(active_dimensions);
+    __m512i const blocks_i32x16 = _mm512_dpbssd_epi32(
+        _mm512_dpbssd_epi32(_mm512_setzero_si512(), a.low_i8x64, b.low_i8x64), a.high_i8x64, b.high_i8x64);
+    state->sum_f32x16 = _mm512_fmadd_ps(_mm512_cvtepi32_ps(blocks_i32x16),
+                                        nk_nvfp4x128_scales_f32x16_skylake_(a.scales_f32x8, b.scales_f32x8),
+                                        state->sum_f32x16);
+}
+
+#if NUMKONG_TARGET_DIAMOND
 
 #if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e4m3_diamond(nk_e4m3_t const *a_scalars, nk_e4m3_t const *b_scalars,
@@ -140,40 +175,6 @@ nk_dot_f16_diamond_cycle:
 }
 #endif // NUMKONG_FAMILY_DOT
 
-typedef nk_dot_through_f32_state_skylake_t_ nk_dot_through_f16_state_diamond_t_;
-
-NUMKONG_INLINE void nk_dot_through_f16_init_diamond_(nk_dot_through_f16_state_diamond_t_ *state) {
-    state->sum_f32x16 = _mm512_setzero();
-}
-
-NUMKONG_INLINE void nk_dot_through_f16_update_diamond_(nk_dot_through_f16_state_diamond_t_ *state, nk_b512_vec_t a,
-                                                       nk_b512_vec_t b, nk_size_t depth_offset,
-                                                       nk_size_t active_dimensions) {
-    nk_unused_(depth_offset);
-    nk_unused_(active_dimensions);
-    state->sum_f32x16 = _mm512_dpph_ps(state->sum_f32x16, nk_m512h_from_m512i_(a.zmm), nk_m512h_from_m512i_(b.zmm));
-}
-
-NUMKONG_INLINE void nk_dot_through_f16_finalize_diamond_(                                                   //
-    nk_dot_through_f16_state_diamond_t_ const *state_a, nk_dot_through_f16_state_diamond_t_ const *state_b, //
-    nk_dot_through_f16_state_diamond_t_ const *state_c, nk_dot_through_f16_state_diamond_t_ const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_f32_finalize_skylake_(state_a, state_b, state_c, state_d, total_dimensions, result);
-}
-
-/** AVX10.2 VPDPBSSD at 512 bits, signed by signed: lane j sums the products of block j / 2. */
-NUMKONG_INLINE void nk_dot_nvfp4x128_update_diamond(nk_dot_nvfp4x128_state_skylake_t *state,
-                                                    nk_dot_nvfp4x128_operand_skylake_t a,
-                                                    nk_dot_nvfp4x128_operand_skylake_t b, nk_size_t depth_offset,
-                                                    nk_size_t active_dimensions) {
-    nk_unused_(depth_offset), nk_unused_(active_dimensions);
-    __m512i const blocks_i32x16 = _mm512_dpbssd_epi32(
-        _mm512_dpbssd_epi32(_mm512_setzero_si512(), a.low_i8x64, b.low_i8x64), a.high_i8x64, b.high_i8x64);
-    state->sum_f32x16 = _mm512_fmadd_ps(_mm512_cvtepi32_ps(blocks_i32x16),
-                                        nk_nvfp4x128_scales_f32x16_skylake_(a.scales_f32x8, b.scales_f32x8),
-                                        state->sum_f32x16);
-}
-
 #if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_nvfp4_diamond(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                              nk_f32_t *result, nk_stream_t stream) {
@@ -233,12 +234,13 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_diamond(            //
 }
 #endif // NUMKONG_FAMILY_REDUCE
 
+#endif // NUMKONG_TARGET_DIAMOND
+
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_DIAMOND
 
 #if defined(__cplusplus)
 } // extern "C"
