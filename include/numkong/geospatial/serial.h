@@ -187,6 +187,47 @@ NUMKONG_INLINE int nk_terrain_outside_view_f32_serial_(nk_f64_t east, nk_f64_t n
     return along / slant < nk_cos_f64_serial_(half_field);
 }
 
+/** The bytes of a Haversine or Vincenty pack of @p points. */
+NUMKONG_INLINE nk_size_t nk_geodesics_pack_bytes_f64_serial_(nk_size_t points) {
+    return nk_default_alignment_k +
+           3 * nk_size_round_up_to_multiple_(points, nk_default_alignment_k / sizeof(nk_f64_t)) * sizeof(nk_f64_t);
+}
+
+/** Packs @p count points as unit vectors on the mean sphere. */
+NUMKONG_INLINE void nk_haversines_pack_f64_serial_(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                   nk_size_t count, void *packed) {
+    nk_size_t const axis_stride = nk_size_round_up_to_multiple_(count, nk_default_alignment_k / sizeof(nk_f64_t));
+    nk_geospatial_packed_header_t *header = (nk_geospatial_packed_header_t *)packed;
+    header->points = count, header->axis_stride = axis_stride;
+    nk_f64_t *packed_x = (nk_f64_t *)((nk_byte_t *)packed + nk_default_alignment_k);
+    nk_f64_t *packed_y = packed_x + axis_stride, *packed_z = packed_y + axis_stride;
+    for (nk_size_t point = 0; point != count; ++point) {
+        nk_f64_t const cos_latitude = nk_cos_f64_serial_(latitudes[point]);
+        packed_x[point] = cos_latitude * nk_cos_f64_serial_(longitudes[point]);
+        packed_y[point] = cos_latitude * nk_sin_f64_serial_(longitudes[point]);
+        packed_z[point] = nk_sin_f64_serial_(latitudes[point]);
+    }
+}
+
+/** Packs @p count points as longitudes and the sines and cosines of their reduced latitudes. */
+NUMKONG_INLINE void nk_vincentys_pack_f64_serial_(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                  nk_size_t count, void *packed) {
+    nk_f64_t const flattening = 1.0 / NUMKONG_EARTH_ELLIPSOID_INVERSE_FLATTENING;
+    nk_size_t const axis_stride = nk_size_round_up_to_multiple_(count, nk_default_alignment_k / sizeof(nk_f64_t));
+    nk_geospatial_packed_header_t *header = (nk_geospatial_packed_header_t *)packed;
+    header->points = count, header->axis_stride = axis_stride;
+    nk_f64_t *packed_longitudes = (nk_f64_t *)((nk_byte_t *)packed + nk_default_alignment_k);
+    nk_f64_t *packed_sines = packed_longitudes + axis_stride, *packed_cosines = packed_sines + axis_stride;
+    for (nk_size_t point = 0; point != count; ++point) {
+        // The reduced latitude through atan2 stays finite at the poles, where tan(φ) does not.
+        nk_f64_t const reduced = nk_atan2_f64_serial_((1.0 - flattening) * nk_sin_f64_serial_(latitudes[point]),
+                                                      nk_cos_f64_serial_(latitudes[point]));
+        packed_longitudes[point] = longitudes[point];
+        packed_sines[point] = nk_sin_f64_serial_(reduced);
+        packed_cosines[point] = nk_cos_f64_serial_(reduced);
+    }
+}
+
 #if NUMKONG_TARGET_SERIAL
 #if NUMKONG_FAMILY_GEOSPATIAL
 /*  Keep the serial instantiations below actually scalar, regardless of build type.
@@ -239,15 +280,13 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_serial(nk_f64_t const *a, nk_size_
 
 NUMKONG_API nk_status_t nk_haversines_pack_size_f64_serial(nk_size_t points, nk_size_t *bytes) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    *bytes = nk_default_alignment_k +
-             3 * nk_size_round_up_to_multiple_(points, nk_default_alignment_k / sizeof(nk_f64_t)) * sizeof(nk_f64_t);
+    *bytes = nk_geodesics_pack_bytes_f64_serial_(points);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_serial(nk_size_t points, nk_size_t *bytes) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    *bytes = nk_default_alignment_k +
-             3 * nk_size_round_up_to_multiple_(points, nk_default_alignment_k / sizeof(nk_f64_t)) * sizeof(nk_f64_t);
+    *bytes = nk_geodesics_pack_bytes_f64_serial_(points);
     return nk_success_k;
 }
 
@@ -255,17 +294,7 @@ NUMKONG_API nk_status_t nk_haversines_pack_f64_serial(nk_f64_t const *latitudes,
                                                       nk_size_t count, void *packed, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t const axis_stride = nk_size_round_up_to_multiple_(count, nk_default_alignment_k / sizeof(nk_f64_t));
-    nk_geospatial_packed_header_t *header = (nk_geospatial_packed_header_t *)packed;
-    header->points = count, header->axis_stride = axis_stride;
-    nk_f64_t *packed_x = (nk_f64_t *)((char *)packed + nk_default_alignment_k);
-    nk_f64_t *packed_y = packed_x + axis_stride, *packed_z = packed_y + axis_stride;
-    for (nk_size_t point = 0; point != count; ++point) {
-        nk_f64_t const cos_latitude = nk_cos_f64_serial_(latitudes[point]);
-        packed_x[point] = cos_latitude * nk_cos_f64_serial_(longitudes[point]);
-        packed_y[point] = cos_latitude * nk_sin_f64_serial_(longitudes[point]);
-        packed_z[point] = nk_sin_f64_serial_(latitudes[point]);
-    }
+    nk_haversines_pack_f64_serial_(latitudes, longitudes, count, packed);
     return nk_success_k;
 }
 
@@ -273,20 +302,7 @@ NUMKONG_API nk_status_t nk_vincentys_pack_f64_serial(nk_f64_t const *latitudes, 
                                                      nk_size_t count, void *packed, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_f64_t const flattening = 1.0 / NUMKONG_EARTH_ELLIPSOID_INVERSE_FLATTENING;
-    nk_size_t const axis_stride = nk_size_round_up_to_multiple_(count, nk_default_alignment_k / sizeof(nk_f64_t));
-    nk_geospatial_packed_header_t *header = (nk_geospatial_packed_header_t *)packed;
-    header->points = count, header->axis_stride = axis_stride;
-    nk_f64_t *packed_longitudes = (nk_f64_t *)((char *)packed + nk_default_alignment_k);
-    nk_f64_t *packed_sines = packed_longitudes + axis_stride, *packed_cosines = packed_sines + axis_stride;
-    for (nk_size_t point = 0; point != count; ++point) {
-        // The reduced latitude through atan2 stays finite at the poles, where tan(φ) does not.
-        nk_f64_t const reduced = nk_atan2_f64_serial_((1.0 - flattening) * nk_sin_f64_serial_(latitudes[point]),
-                                                      nk_cos_f64_serial_(latitudes[point]));
-        packed_longitudes[point] = longitudes[point];
-        packed_sines[point] = nk_sin_f64_serial_(reduced);
-        packed_cosines[point] = nk_cos_f64_serial_(reduced);
-    }
+    nk_vincentys_pack_f64_serial_(latitudes, longitudes, count, packed);
     return nk_success_k;
 }
 

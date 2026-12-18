@@ -166,9 +166,9 @@ void run_geospatial_cases() {
     run_kernel_case("nk_sqeuclideans3d_i32_neon", test_sqeuclideans3d_i32, neon, nk_sqeuclideans3d_i32_neon);
     run_kernel_case("nk_sqeuclideans3d_f64_neon", test_sqeuclideans3d_f64, neon, nk_sqeuclideans3d_f64_neon);
     run_kernel_case("nk_haversines_packed_f64_neon", test_geodesics_packed<f64_t, nk_kernel_haversines_packed_k>, neon,
-                    nk_haversines_pack_size_f64_serial, nk_haversines_pack_f64_serial, nk_haversines_packed_f64_neon);
+                    nk_haversines_pack_size_f64_neon, nk_haversines_pack_f64_neon, nk_haversines_packed_f64_neon);
     run_kernel_case("nk_vincentys_packed_f64_neon", test_geodesics_packed<f64_t, nk_kernel_vincentys_packed_k>, neon,
-                    nk_vincentys_pack_size_f64_serial, nk_vincentys_pack_f64_serial, nk_vincentys_packed_f64_neon);
+                    nk_vincentys_pack_size_f64_neon, nk_vincentys_pack_f64_neon, nk_vincentys_packed_f64_neon);
 #endif // NUMKONG_TARGET_NEON
 
 #if NUMKONG_TARGET_HASWELL
@@ -176,10 +176,10 @@ void run_geospatial_cases() {
     run_kernel_case("nk_sqeuclideans3d_i32_haswell", test_sqeuclideans3d_i32, haswell, nk_sqeuclideans3d_i32_haswell);
     run_kernel_case("nk_sqeuclideans3d_f64_haswell", test_sqeuclideans3d_f64, haswell, nk_sqeuclideans3d_f64_haswell);
     run_kernel_case("nk_haversines_packed_f64_haswell", test_geodesics_packed<f64_t, nk_kernel_haversines_packed_k>,
-                    haswell, nk_haversines_pack_size_f64_serial, nk_haversines_pack_f64_serial,
+                    haswell, nk_haversines_pack_size_f64_haswell, nk_haversines_pack_f64_haswell,
                     nk_haversines_packed_f64_haswell);
     run_kernel_case("nk_vincentys_packed_f64_haswell", test_geodesics_packed<f64_t, nk_kernel_vincentys_packed_k>,
-                    haswell, nk_vincentys_pack_size_f64_serial, nk_vincentys_pack_f64_serial,
+                    haswell, nk_vincentys_pack_size_f64_haswell, nk_vincentys_pack_f64_haswell,
                     nk_vincentys_packed_f64_haswell);
 #endif // NUMKONG_TARGET_HASWELL
 
@@ -188,10 +188,10 @@ void run_geospatial_cases() {
     run_kernel_case("nk_sqeuclideans3d_i32_skylake", test_sqeuclideans3d_i32, skylake, nk_sqeuclideans3d_i32_skylake);
     run_kernel_case("nk_sqeuclideans3d_f64_skylake", test_sqeuclideans3d_f64, skylake, nk_sqeuclideans3d_f64_skylake);
     run_kernel_case("nk_haversines_packed_f64_skylake", test_geodesics_packed<f64_t, nk_kernel_haversines_packed_k>,
-                    skylake, nk_haversines_pack_size_f64_serial, nk_haversines_pack_f64_serial,
+                    skylake, nk_haversines_pack_size_f64_skylake, nk_haversines_pack_f64_skylake,
                     nk_haversines_packed_f64_skylake);
     run_kernel_case("nk_vincentys_packed_f64_skylake", test_geodesics_packed<f64_t, nk_kernel_vincentys_packed_k>,
-                    skylake, nk_vincentys_pack_size_f64_serial, nk_vincentys_pack_f64_serial,
+                    skylake, nk_vincentys_pack_size_f64_skylake, nk_vincentys_pack_f64_skylake,
                     nk_vincentys_packed_f64_skylake);
 #endif // NUMKONG_TARGET_SKYLAKE
 
@@ -200,9 +200,9 @@ void run_geospatial_cases() {
     run_kernel_case("nk_sqeuclideans3d_i32_rvv", test_sqeuclideans3d_i32, rvv, nk_sqeuclideans3d_i32_rvv);
     run_kernel_case("nk_sqeuclideans3d_f64_rvv", test_sqeuclideans3d_f64, rvv, nk_sqeuclideans3d_f64_rvv);
     run_kernel_case("nk_haversines_packed_f64_rvv", test_geodesics_packed<f64_t, nk_kernel_haversines_packed_k>, rvv,
-                    nk_haversines_pack_size_f64_serial, nk_haversines_pack_f64_serial, nk_haversines_packed_f64_rvv);
+                    nk_haversines_pack_size_f64_rvv, nk_haversines_pack_f64_rvv, nk_haversines_packed_f64_rvv);
     run_kernel_case("nk_vincentys_packed_f64_rvv", test_geodesics_packed<f64_t, nk_kernel_vincentys_packed_k>, rvv,
-                    nk_vincentys_pack_size_f64_serial, nk_vincentys_pack_f64_serial, nk_vincentys_packed_f64_rvv);
+                    nk_vincentys_pack_size_f64_rvv, nk_vincentys_pack_f64_rvv, nk_vincentys_packed_f64_rvv);
 #endif // NUMKONG_TARGET_RVV
 
 #if NUMKONG_TARGET_V128RELAXED
@@ -212,10 +212,10 @@ void run_geospatial_cases() {
     run_kernel_case("nk_sqeuclideans3d_f64_v128relaxed", test_sqeuclideans3d_f64, v128relaxed,
                     nk_sqeuclideans3d_f64_v128relaxed);
     run_kernel_case("nk_haversines_packed_f64_v128relaxed", test_geodesics_packed<f64_t, nk_kernel_haversines_packed_k>,
-                    v128relaxed, nk_haversines_pack_size_f64_serial, nk_haversines_pack_f64_serial,
+                    v128relaxed, nk_haversines_pack_size_f64_v128relaxed, nk_haversines_pack_f64_v128relaxed,
                     nk_haversines_packed_f64_v128relaxed);
     run_kernel_case("nk_vincentys_packed_f64_v128relaxed", test_geodesics_packed<f64_t, nk_kernel_vincentys_packed_k>,
-                    v128relaxed, nk_vincentys_pack_size_f64_serial, nk_vincentys_pack_f64_serial,
+                    v128relaxed, nk_vincentys_pack_size_f64_v128relaxed, nk_vincentys_pack_f64_v128relaxed,
                     nk_vincentys_packed_f64_v128relaxed);
 #endif // NUMKONG_TARGET_V128RELAXED
 

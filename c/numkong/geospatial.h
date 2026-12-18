@@ -440,6 +440,16 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_neon(nk_i32_t const *a, nk_size_t 
 NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_neon(nk_f64_t const *a, nk_size_t rows, nk_f64_t const *b,
                                                    nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
                                                    nk_stream_t stream);
+/** @copydoc nk_haversines_pack_size_f64_best */
+NUMKONG_API nk_status_t nk_haversines_pack_size_f64_neon(nk_size_t points, nk_size_t *bytes);
+/** @copydoc nk_haversines_pack_size_f64_best */
+NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_neon(nk_size_t points, nk_size_t *bytes);
+/** @copydoc nk_haversines_pack_f64_best */
+NUMKONG_API nk_status_t nk_haversines_pack_f64_neon(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                    nk_size_t count, void *packed, nk_stream_t stream);
+/** @copydoc nk_vincentys_pack_f64_best */
+NUMKONG_API nk_status_t nk_vincentys_pack_f64_neon(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                   nk_size_t count, void *packed, nk_stream_t stream);
 /** @copydoc nk_haversines_packed_f64_best */
 NUMKONG_API nk_status_t nk_haversines_packed_f64_neon(void const *a_packed, nk_size_t rows, void const *b_packed,
                                                       nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
@@ -459,6 +469,16 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_haswell(nk_i32_t const *a, nk_size
 NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_haswell(nk_f64_t const *a, nk_size_t rows, nk_f64_t const *b,
                                                       nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
                                                       nk_stream_t stream);
+/** @copydoc nk_haversines_pack_size_f64_best */
+NUMKONG_API nk_status_t nk_haversines_pack_size_f64_haswell(nk_size_t points, nk_size_t *bytes);
+/** @copydoc nk_haversines_pack_size_f64_best */
+NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_haswell(nk_size_t points, nk_size_t *bytes);
+/** @copydoc nk_haversines_pack_f64_best */
+NUMKONG_API nk_status_t nk_haversines_pack_f64_haswell(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                       nk_size_t count, void *packed, nk_stream_t stream);
+/** @copydoc nk_vincentys_pack_f64_best */
+NUMKONG_API nk_status_t nk_vincentys_pack_f64_haswell(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                      nk_size_t count, void *packed, nk_stream_t stream);
 /** @copydoc nk_haversines_packed_f64_best */
 NUMKONG_API nk_status_t nk_haversines_packed_f64_haswell(void const *a_packed, nk_size_t rows, void const *b_packed,
                                                          nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
@@ -478,6 +498,16 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_skylake(nk_i32_t const *a, nk_size
 NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_skylake(nk_f64_t const *a, nk_size_t rows, nk_f64_t const *b,
                                                       nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
                                                       nk_stream_t stream);
+/** @copydoc nk_haversines_pack_size_f64_best */
+NUMKONG_API nk_status_t nk_haversines_pack_size_f64_skylake(nk_size_t points, nk_size_t *bytes);
+/** @copydoc nk_haversines_pack_size_f64_best */
+NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_skylake(nk_size_t points, nk_size_t *bytes);
+/** @copydoc nk_haversines_pack_f64_best */
+NUMKONG_API nk_status_t nk_haversines_pack_f64_skylake(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                       nk_size_t count, void *packed, nk_stream_t stream);
+/** @copydoc nk_vincentys_pack_f64_best */
+NUMKONG_API nk_status_t nk_vincentys_pack_f64_skylake(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                      nk_size_t count, void *packed, nk_stream_t stream);
 /** @copydoc nk_haversines_packed_f64_best */
 NUMKONG_API nk_status_t nk_haversines_packed_f64_skylake(void const *a_packed, nk_size_t rows, void const *b_packed,
                                                          nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
@@ -497,6 +527,16 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_v128relaxed(nk_i32_t const *a, nk_
 NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_v128relaxed(nk_f64_t const *a, nk_size_t rows, nk_f64_t const *b,
                                                           nk_size_t columns, nk_f64_t *results,
                                                           nk_size_t results_stride, nk_stream_t stream);
+/** @copydoc nk_haversines_pack_size_f64_best */
+NUMKONG_API nk_status_t nk_haversines_pack_size_f64_v128relaxed(nk_size_t points, nk_size_t *bytes);
+/** @copydoc nk_haversines_pack_size_f64_best */
+NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_v128relaxed(nk_size_t points, nk_size_t *bytes);
+/** @copydoc nk_haversines_pack_f64_best */
+NUMKONG_API nk_status_t nk_haversines_pack_f64_v128relaxed(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                           nk_size_t count, void *packed, nk_stream_t stream);
+/** @copydoc nk_vincentys_pack_f64_best */
+NUMKONG_API nk_status_t nk_vincentys_pack_f64_v128relaxed(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                          nk_size_t count, void *packed, nk_stream_t stream);
 /** @copydoc nk_haversines_packed_f64_best */
 NUMKONG_API nk_status_t nk_haversines_packed_f64_v128relaxed(void const *a_packed, nk_size_t rows, void const *b_packed,
                                                              nk_size_t columns, nk_f64_t *results,
@@ -516,6 +556,16 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_rvv(nk_i32_t const *a, nk_size_t r
 NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_rvv(nk_f64_t const *a, nk_size_t rows, nk_f64_t const *b,
                                                   nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
                                                   nk_stream_t stream);
+/** @copydoc nk_haversines_pack_size_f64_best */
+NUMKONG_API nk_status_t nk_haversines_pack_size_f64_rvv(nk_size_t points, nk_size_t *bytes);
+/** @copydoc nk_haversines_pack_size_f64_best */
+NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_rvv(nk_size_t points, nk_size_t *bytes);
+/** @copydoc nk_haversines_pack_f64_best */
+NUMKONG_API nk_status_t nk_haversines_pack_f64_rvv(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                   nk_size_t count, void *packed, nk_stream_t stream);
+/** @copydoc nk_vincentys_pack_f64_best */
+NUMKONG_API nk_status_t nk_vincentys_pack_f64_rvv(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                  nk_size_t count, void *packed, nk_stream_t stream);
 /** @copydoc nk_haversines_packed_f64_best */
 NUMKONG_API nk_status_t nk_haversines_packed_f64_rvv(void const *a_packed, nk_size_t rows, void const *b_packed,
                                                      nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,

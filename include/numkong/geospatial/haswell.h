@@ -345,6 +345,34 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_haswell(nk_f64_t const *a, nk_size
     return nk_success_k;
 }
 
+NUMKONG_API nk_status_t nk_haversines_pack_size_f64_haswell(nk_size_t points, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    *bytes = nk_geodesics_pack_bytes_f64_serial_(points);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_haswell(nk_size_t points, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    *bytes = nk_geodesics_pack_bytes_f64_serial_(points);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_haversines_pack_f64_haswell(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                       nk_size_t count, void *packed, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_haversines_pack_f64_serial_(latitudes, longitudes, count, packed);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_vincentys_pack_f64_haswell(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
+                                                      nk_size_t count, void *packed, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_vincentys_pack_f64_serial_(latitudes, longitudes, count, packed);
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_haversines_packed_f64_haswell(void const *a_packed, nk_size_t rows, void const *b_packed,
                                                          nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
                                                          nk_stream_t stream) {

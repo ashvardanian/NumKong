@@ -643,18 +643,15 @@ void run_alignments_cases() {
                     nk_alignment_f64_neon, nk_warping_f64_neon);
     run_kernel_case("nk_alignment_f32_neon", test_alignments<f32_t>, nk_cap_neon_k, nk_alignment_workspace_f32_neon,
                     nk_alignment_f32_neon, nk_warping_f32_neon);
-    run_kernel_case("nk_warpingprocrustes_packed_f64_best(neon)", test_warpingprocrustes_packed<f64_t>, nk_cap_neon_k,
-                    cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_f64_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f64_best>,
-                    capability_best<nk_cap_neon_k, nk_warpingprocrustes_packed_f64_best>);
-    run_kernel_case("nk_warpingprocrustes_packed_f32_best(neon)", test_warpingprocrustes_packed<f32_t>, nk_cap_neon_k,
-                    cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_f32_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f32_best>,
-                    capability_best<nk_cap_neon_k, nk_warpingprocrustes_packed_f32_best>);
-    run_kernel_case("nk_warpingprocrustes_packed_f16_best(neon)", test_warpingprocrustes_packed<f16_t>, nk_cap_neon_k,
-                    cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_f16_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f16_best>,
-                    capability_best<nk_cap_neon_k, nk_warpingprocrustes_packed_f16_best>);
+    run_kernel_case("nk_warpingprocrustes_packed_f64_neon", test_warpingprocrustes_packed<f64_t>, nk_cap_neon_k,
+                    nk_shapes_pack_size_f64_neon, nk_shapes_pack_f64_neon,
+                    nk_warpingprocrustes_packed_workspace_f64_neon, nk_warpingprocrustes_packed_f64_neon);
+    run_kernel_case("nk_warpingprocrustes_packed_f32_neon", test_warpingprocrustes_packed<f32_t>, nk_cap_neon_k,
+                    nk_shapes_pack_size_f32_neon, nk_shapes_pack_f32_neon,
+                    nk_warpingprocrustes_packed_workspace_f32_neon, nk_warpingprocrustes_packed_f32_neon);
+    run_kernel_case("nk_warpingprocrustes_packed_f16_neon", test_warpingprocrustes_packed<f16_t>, nk_cap_neon_k,
+                    nk_shapes_pack_size_f16_neon, nk_shapes_pack_f16_neon,
+                    nk_warpingprocrustes_packed_workspace_f16_neon, nk_warpingprocrustes_packed_f16_neon);
     run_kernel_case("nk_superposition_f64_neon", test_superposition<f64_t>, nk_cap_neon_k, nk_superposition_f64_neon);
     run_kernel_case("nk_superposition_f32_neon", test_superposition<f32_t>, nk_cap_neon_k, nk_superposition_f32_neon);
 #endif
@@ -663,18 +660,15 @@ void run_alignments_cases() {
                     nk_alignment_f64_rvv, nk_warping_f64_rvv);
     run_kernel_case("nk_alignment_f32_rvv", test_alignments<f32_t>, nk_cap_rvv_k, nk_alignment_workspace_f32_rvv,
                     nk_alignment_f32_rvv, nk_warping_f32_rvv);
-    run_kernel_case("nk_warpingprocrustes_packed_f64_best(rvv)", test_warpingprocrustes_packed<f64_t>, nk_cap_rvv_k,
-                    cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_f64_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f64_best>,
-                    capability_best<nk_cap_rvv_k, nk_warpingprocrustes_packed_f64_best>);
-    run_kernel_case("nk_warpingprocrustes_packed_f32_best(rvv)", test_warpingprocrustes_packed<f32_t>, nk_cap_rvv_k,
-                    cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_f32_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f32_best>,
-                    capability_best<nk_cap_rvv_k, nk_warpingprocrustes_packed_f32_best>);
-    run_kernel_case("nk_warpingprocrustes_packed_f16_best(rvv)", test_warpingprocrustes_packed<f16_t>, nk_cap_rvv_k,
-                    cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_f16_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f16_best>,
-                    capability_best<nk_cap_rvv_k, nk_warpingprocrustes_packed_f16_best>);
+    run_kernel_case("nk_warpingprocrustes_packed_f64_rvv", test_warpingprocrustes_packed<f64_t>, nk_cap_rvv_k,
+                    nk_shapes_pack_size_f64_rvv, nk_shapes_pack_f64_rvv, nk_warpingprocrustes_packed_workspace_f64_rvv,
+                    nk_warpingprocrustes_packed_f64_rvv);
+    run_kernel_case("nk_warpingprocrustes_packed_f32_rvv", test_warpingprocrustes_packed<f32_t>, nk_cap_rvv_k,
+                    nk_shapes_pack_size_f32_rvv, nk_shapes_pack_f32_rvv, nk_warpingprocrustes_packed_workspace_f32_rvv,
+                    nk_warpingprocrustes_packed_f32_rvv);
+    run_kernel_case("nk_warpingprocrustes_packed_f16_rvv", test_warpingprocrustes_packed<f16_t>, nk_cap_rvv_k,
+                    nk_shapes_pack_size_f16_rvv, nk_shapes_pack_f16_rvv, nk_warpingprocrustes_packed_workspace_f16_rvv,
+                    nk_warpingprocrustes_packed_f16_rvv);
     run_kernel_case("nk_superposition_f64_rvv", test_superposition<f64_t>, nk_cap_rvv_k, nk_superposition_f64_rvv);
     run_kernel_case("nk_superposition_f32_rvv", test_superposition<f32_t>, nk_cap_rvv_k, nk_superposition_f32_rvv);
 #endif
@@ -683,18 +677,15 @@ void run_alignments_cases() {
                     nk_alignment_workspace_f64_powervsx, nk_alignment_f64_powervsx, nk_warping_f64_powervsx);
     run_kernel_case("nk_alignment_f32_powervsx", test_alignments<f32_t>, nk_cap_powervsx_k,
                     nk_alignment_workspace_f32_powervsx, nk_alignment_f32_powervsx, nk_warping_f32_powervsx);
-    run_kernel_case("nk_warpingprocrustes_packed_f64_best(powervsx)", test_warpingprocrustes_packed<f64_t>,
-                    nk_cap_powervsx_k, cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_f64_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f64_best>,
-                    capability_best<nk_cap_powervsx_k, nk_warpingprocrustes_packed_f64_best>);
-    run_kernel_case("nk_warpingprocrustes_packed_f32_best(powervsx)", test_warpingprocrustes_packed<f32_t>,
-                    nk_cap_powervsx_k, cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_f32_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f32_best>,
-                    capability_best<nk_cap_powervsx_k, nk_warpingprocrustes_packed_f32_best>);
-    run_kernel_case("nk_warpingprocrustes_packed_f16_best(powervsx)", test_warpingprocrustes_packed<f16_t>,
-                    nk_cap_powervsx_k, cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_f16_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f16_best>,
-                    capability_best<nk_cap_powervsx_k, nk_warpingprocrustes_packed_f16_best>);
+    run_kernel_case("nk_warpingprocrustes_packed_f64_powervsx", test_warpingprocrustes_packed<f64_t>, nk_cap_powervsx_k,
+                    nk_shapes_pack_size_f64_powervsx, nk_shapes_pack_f64_powervsx,
+                    nk_warpingprocrustes_packed_workspace_f64_powervsx, nk_warpingprocrustes_packed_f64_powervsx);
+    run_kernel_case("nk_warpingprocrustes_packed_f32_powervsx", test_warpingprocrustes_packed<f32_t>, nk_cap_powervsx_k,
+                    nk_shapes_pack_size_f32_powervsx, nk_shapes_pack_f32_powervsx,
+                    nk_warpingprocrustes_packed_workspace_f32_powervsx, nk_warpingprocrustes_packed_f32_powervsx);
+    run_kernel_case("nk_warpingprocrustes_packed_f16_powervsx", test_warpingprocrustes_packed<f16_t>, nk_cap_powervsx_k,
+                    nk_shapes_pack_size_f16_powervsx, nk_shapes_pack_f16_powervsx,
+                    nk_warpingprocrustes_packed_workspace_f16_powervsx, nk_warpingprocrustes_packed_f16_powervsx);
     run_kernel_case("nk_superposition_f64_powervsx", test_superposition<f64_t>, nk_cap_powervsx_k,
                     nk_superposition_f64_powervsx);
     run_kernel_case("nk_superposition_f32_powervsx", test_superposition<f32_t>, nk_cap_powervsx_k,
@@ -705,18 +696,15 @@ void run_alignments_cases() {
                     nk_alignment_workspace_f64_v128relaxed, nk_alignment_f64_v128relaxed, nk_warping_f64_v128relaxed);
     run_kernel_case("nk_alignment_f32_v128relaxed", test_alignments<f32_t>, nk_cap_v128relaxed_k,
                     nk_alignment_workspace_f32_v128relaxed, nk_alignment_f32_v128relaxed, nk_warping_f32_v128relaxed);
-    run_kernel_case("nk_warpingprocrustes_packed_f64_best(v128relaxed)", test_warpingprocrustes_packed<f64_t>,
-                    nk_cap_v128relaxed_k, cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_f64_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f64_best>,
-                    capability_best<nk_cap_v128relaxed_k, nk_warpingprocrustes_packed_f64_best>);
-    run_kernel_case("nk_warpingprocrustes_packed_f32_best(v128relaxed)", test_warpingprocrustes_packed<f32_t>,
-                    nk_cap_v128relaxed_k, cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_f32_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f32_best>,
-                    capability_best<nk_cap_v128relaxed_k, nk_warpingprocrustes_packed_f32_best>);
-    run_kernel_case("nk_warpingprocrustes_packed_f16_best(v128relaxed)", test_warpingprocrustes_packed<f16_t>,
-                    nk_cap_v128relaxed_k, cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_f16_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f16_best>,
-                    capability_best<nk_cap_v128relaxed_k, nk_warpingprocrustes_packed_f16_best>);
+    run_kernel_case("nk_warpingprocrustes_packed_f64_v128relaxed", test_warpingprocrustes_packed<f64_t>,
+                    nk_cap_v128relaxed_k, nk_shapes_pack_size_f64_v128relaxed, nk_shapes_pack_f64_v128relaxed,
+                    nk_warpingprocrustes_packed_workspace_f64_v128relaxed, nk_warpingprocrustes_packed_f64_v128relaxed);
+    run_kernel_case("nk_warpingprocrustes_packed_f32_v128relaxed", test_warpingprocrustes_packed<f32_t>,
+                    nk_cap_v128relaxed_k, nk_shapes_pack_size_f32_v128relaxed, nk_shapes_pack_f32_v128relaxed,
+                    nk_warpingprocrustes_packed_workspace_f32_v128relaxed, nk_warpingprocrustes_packed_f32_v128relaxed);
+    run_kernel_case("nk_warpingprocrustes_packed_f16_v128relaxed", test_warpingprocrustes_packed<f16_t>,
+                    nk_cap_v128relaxed_k, nk_shapes_pack_size_f16_v128relaxed, nk_shapes_pack_f16_v128relaxed,
+                    nk_warpingprocrustes_packed_workspace_f16_v128relaxed, nk_warpingprocrustes_packed_f16_v128relaxed);
     run_kernel_case("nk_superposition_f64_v128relaxed", test_superposition<f64_t>, nk_cap_v128relaxed_k,
                     nk_superposition_f64_v128relaxed);
     run_kernel_case("nk_superposition_f32_v128relaxed", test_superposition<f32_t>, nk_cap_v128relaxed_k,
@@ -727,18 +715,15 @@ void run_alignments_cases() {
                     nk_alignment_workspace_f64_haswell, nk_alignment_f64_haswell, nk_warping_f64_haswell);
     run_kernel_case("nk_alignment_f32_haswell", test_alignments<f32_t>, nk_cap_haswell_k,
                     nk_alignment_workspace_f32_haswell, nk_alignment_f32_haswell, nk_warping_f32_haswell);
-    run_kernel_case("nk_warpingprocrustes_packed_f64_best(haswell)", test_warpingprocrustes_packed<f64_t>,
-                    nk_cap_haswell_k, cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_f64_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f64_best>,
-                    capability_best<nk_cap_haswell_k, nk_warpingprocrustes_packed_f64_best>);
-    run_kernel_case("nk_warpingprocrustes_packed_f32_best(haswell)", test_warpingprocrustes_packed<f32_t>,
-                    nk_cap_haswell_k, cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_f32_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f32_best>,
-                    capability_best<nk_cap_haswell_k, nk_warpingprocrustes_packed_f32_best>);
-    run_kernel_case("nk_warpingprocrustes_packed_f16_best(haswell)", test_warpingprocrustes_packed<f16_t>,
-                    nk_cap_haswell_k, cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_f16_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f16_best>,
-                    capability_best<nk_cap_haswell_k, nk_warpingprocrustes_packed_f16_best>);
+    run_kernel_case("nk_warpingprocrustes_packed_f64_haswell", test_warpingprocrustes_packed<f64_t>, nk_cap_haswell_k,
+                    nk_shapes_pack_size_f64_haswell, nk_shapes_pack_f64_haswell,
+                    nk_warpingprocrustes_packed_workspace_f64_haswell, nk_warpingprocrustes_packed_f64_haswell);
+    run_kernel_case("nk_warpingprocrustes_packed_f32_haswell", test_warpingprocrustes_packed<f32_t>, nk_cap_haswell_k,
+                    nk_shapes_pack_size_f32_haswell, nk_shapes_pack_f32_haswell,
+                    nk_warpingprocrustes_packed_workspace_f32_haswell, nk_warpingprocrustes_packed_f32_haswell);
+    run_kernel_case("nk_warpingprocrustes_packed_f16_haswell", test_warpingprocrustes_packed<f16_t>, nk_cap_haswell_k,
+                    nk_shapes_pack_size_f16_haswell, nk_shapes_pack_f16_haswell,
+                    nk_warpingprocrustes_packed_workspace_f16_haswell, nk_warpingprocrustes_packed_f16_haswell);
     run_kernel_case("nk_superposition_f64_haswell", test_superposition<f64_t>, nk_cap_haswell_k,
                     nk_superposition_f64_haswell);
     run_kernel_case("nk_superposition_f32_haswell", test_superposition<f32_t>, nk_cap_haswell_k,
@@ -749,18 +734,15 @@ void run_alignments_cases() {
                     nk_alignment_workspace_f64_skylake, nk_alignment_f64_skylake, nk_warping_f64_skylake);
     run_kernel_case("nk_alignment_f32_skylake", test_alignments<f32_t>, nk_cap_skylake_k,
                     nk_alignment_workspace_f32_skylake, nk_alignment_f32_skylake, nk_warping_f32_skylake);
-    run_kernel_case("nk_warpingprocrustes_packed_f64_best(skylake)", test_warpingprocrustes_packed<f64_t>,
-                    nk_cap_skylake_k, cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_f64_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f64_best>,
-                    capability_best<nk_cap_skylake_k, nk_warpingprocrustes_packed_f64_best>);
-    run_kernel_case("nk_warpingprocrustes_packed_f32_best(skylake)", test_warpingprocrustes_packed<f32_t>,
-                    nk_cap_skylake_k, cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_f32_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f32_best>,
-                    capability_best<nk_cap_skylake_k, nk_warpingprocrustes_packed_f32_best>);
-    run_kernel_case("nk_warpingprocrustes_packed_f16_best(skylake)", test_warpingprocrustes_packed<f16_t>,
-                    nk_cap_skylake_k, cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_f16_best>,
-                    cpu_best<nk_warpingprocrustes_packed_workspace_f16_best>,
-                    capability_best<nk_cap_skylake_k, nk_warpingprocrustes_packed_f16_best>);
+    run_kernel_case("nk_warpingprocrustes_packed_f64_skylake", test_warpingprocrustes_packed<f64_t>, nk_cap_skylake_k,
+                    nk_shapes_pack_size_f64_skylake, nk_shapes_pack_f64_skylake,
+                    nk_warpingprocrustes_packed_workspace_f64_skylake, nk_warpingprocrustes_packed_f64_skylake);
+    run_kernel_case("nk_warpingprocrustes_packed_f32_skylake", test_warpingprocrustes_packed<f32_t>, nk_cap_skylake_k,
+                    nk_shapes_pack_size_f32_skylake, nk_shapes_pack_f32_skylake,
+                    nk_warpingprocrustes_packed_workspace_f32_skylake, nk_warpingprocrustes_packed_f32_skylake);
+    run_kernel_case("nk_warpingprocrustes_packed_f16_skylake", test_warpingprocrustes_packed<f16_t>, nk_cap_skylake_k,
+                    nk_shapes_pack_size_f16_skylake, nk_shapes_pack_f16_skylake,
+                    nk_warpingprocrustes_packed_workspace_f16_skylake, nk_warpingprocrustes_packed_f16_skylake);
     run_kernel_case("nk_superposition_f64_skylake", test_superposition<f64_t>, nk_cap_skylake_k,
                     nk_superposition_f64_skylake);
     run_kernel_case("nk_superposition_f32_skylake", test_superposition<f32_t>, nk_cap_skylake_k,

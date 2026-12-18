@@ -1659,6 +1659,35 @@ NUMKONG_API nk_status_t nk_shapes_pack_normalized_f32_rvv(nk_f32_t const *points
     return nk_success_k;
 }
 
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_rvv(nk_size_t points, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    *bytes = nk_shapes_packed_bytes_f64_serial_(points);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_f64_rvv(nk_f64_t const *points, nk_size_t count, void *packed,
+                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_f64_t centroid[3], covariance[6];
+    nk_shapes_moments_f64_serial_(points, count, centroid, covariance);
+    nk_shapes_pack_f64_serial_(points, count, centroid, covariance, 1, packed);
+    nk_f64_t const scale = nk_shapes_safe_scale_f64_serial_(points, count, centroid, packed);
+    if (scale != 1) nk_shapes_pack_f64_serial_(points, count, centroid, covariance, scale, packed);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_normalized_f64_rvv(nk_f64_t const *points, nk_size_t count, void *packed,
+                                                          nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_f64_t centroid[3], covariance[6];
+    nk_f64_t const radius = nk_shapes_moments_f64_serial_(points, count, centroid, covariance);
+    nk_shapes_pack_f64_serial_(points, count, centroid, covariance, nk_shapes_normalized_scale_f64_serial_(radius),
+                               packed);
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_chamfers_packed_f16_rvv(void const *const *a_packed, nk_size_t rows,
                                                    void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
                                                    nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride,
@@ -2353,6 +2382,27 @@ NUMKONG_INLINE void nk_warpingprocrustes_search_f32_rvv_(nk_warpingprocrustes_vi
         }
         nk_warpingprocrustes_round_close_f32_serial_(views, pair);
     }
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f64_rvv(nk_size_t row_points, nk_size_t column_points,
+                                                                      nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    nk_unused_(stream);
+    return nk_warpingprocrustes_workspace_f64_serial_(row_points, column_points, workspace);
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f32_rvv(nk_size_t row_points, nk_size_t column_points,
+                                                                      nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    nk_unused_(stream);
+    return nk_warpingprocrustes_workspace_f64_serial_(row_points, column_points, workspace);
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_rvv(nk_size_t row_points, nk_size_t column_points,
+                                                                      nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(stream);
+    return nk_warpingprocrustes_workspace_f32_serial_(row_points, column_points, workspace);
 }
 
 NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_rvv(void const *const *a_packed, nk_size_t rows,

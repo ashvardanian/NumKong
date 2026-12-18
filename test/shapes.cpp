@@ -2055,8 +2055,8 @@ void run_shapes_cases() {
 
 #if NUMKONG_TARGET_NEON
     auto const neon = nk_cap_neon_k;
-    run_kernel_case("nk_rmsds_packed_f64_neon", test_rmsds_packed<f64_t>, neon, dispatched_pack_size<f64_t>,
-                    dispatched_pack<f64_t>, nk_rmsds_packed_f64_neon);
+    run_kernel_case("nk_rmsds_packed_f64_neon", test_rmsds_packed<f64_t>, neon, nk_shapes_pack_size_f64_neon,
+                    nk_shapes_pack_f64_neon, nk_rmsds_packed_f64_neon);
     run_kernel_case("nk_rmsds_packed_f32_neon", test_rmsds_packed<f32_t>, neon, nk_shapes_pack_size_f32_neon,
                     nk_shapes_pack_f32_neon, nk_rmsds_packed_f32_neon);
     run_kernel_case("nk_rmsds_packed_f16_neon", test_rmsds_packed<f16_t>, neon, nk_shapes_pack_size_f16_neon,
@@ -2111,8 +2111,8 @@ void run_shapes_cases() {
 
 #if NUMKONG_TARGET_HASWELL
     auto const haswell = nk_cap_haswell_k;
-    run_kernel_case("nk_rmsds_packed_f64_haswell", test_rmsds_packed<f64_t>, haswell, dispatched_pack_size<f64_t>,
-                    dispatched_pack<f64_t>, nk_rmsds_packed_f64_haswell);
+    run_kernel_case("nk_rmsds_packed_f64_haswell", test_rmsds_packed<f64_t>, haswell, nk_shapes_pack_size_f64_haswell,
+                    nk_shapes_pack_f64_haswell, nk_rmsds_packed_f64_haswell);
     run_kernel_case("nk_rmsds_packed_f32_haswell", test_rmsds_packed<f32_t>, haswell, nk_shapes_pack_size_f32_haswell,
                     nk_shapes_pack_f32_haswell, nk_rmsds_packed_f32_haswell);
     run_kernel_case("nk_rmsds_packed_f16_haswell", test_rmsds_packed<f16_t>, haswell, nk_shapes_pack_size_f16_haswell,
@@ -2159,14 +2159,14 @@ void run_shapes_cases() {
 
 #if NUMKONG_TARGET_SKYLAKE
     auto const skylake = nk_cap_skylake_k;
-    run_kernel_case("nk_rmsds_packed_f64_skylake", test_rmsds_packed<f64_t>, skylake, dispatched_pack_size<f64_t>,
-                    dispatched_pack<f64_t>, nk_rmsds_packed_f64_skylake);
+    run_kernel_case("nk_rmsds_packed_f64_skylake", test_rmsds_packed<f64_t>, skylake, nk_shapes_pack_size_f64_skylake,
+                    nk_shapes_pack_f64_skylake, nk_rmsds_packed_f64_skylake);
     run_kernel_case("nk_rmsds_packed_f32_skylake", test_rmsds_packed<f32_t>, skylake, nk_shapes_pack_size_f32_skylake,
                     nk_shapes_pack_f32_skylake, nk_rmsds_packed_f32_skylake);
     run_kernel_case("nk_rmsds_packed_f16_skylake", test_rmsds_packed<f16_t>, skylake, nk_shapes_pack_size_f16_skylake,
                     nk_shapes_pack_f16_skylake, nk_rmsds_packed_f16_skylake);
     run_kernel_case("nk_hausdorffs_packed_f64_skylake", test_hausdorffs_packed<f64_t>, skylake,
-                    dispatched_pack_size<f64_t>, dispatched_pack<f64_t>, dispatched_pack_normalized<f64_t>,
+                    nk_shapes_pack_size_f64_skylake, nk_shapes_pack_f64_skylake, nk_shapes_pack_normalized_f64_skylake,
                     nk_hausdorffs_packed_f64_skylake);
     run_kernel_case("nk_hausdorffs_packed_f32_skylake", test_hausdorffs_packed<f32_t>, skylake,
                     nk_shapes_pack_size_f32_skylake, nk_shapes_pack_f32_skylake, nk_shapes_pack_normalized_f32_skylake,
@@ -2174,9 +2174,9 @@ void run_shapes_cases() {
     run_kernel_case("nk_hausdorffs_packed_f16_skylake", test_hausdorffs_packed<f16_t>, skylake,
                     nk_shapes_pack_size_f16_skylake, nk_shapes_pack_f16_skylake, nk_shapes_pack_normalized_f16_skylake,
                     nk_hausdorffs_packed_f16_skylake);
-    run_kernel_case("nk_chamfers_packed_f64_skylake", test_chamfers_packed<f64_t>, skylake, dispatched_pack_size<f64_t>,
-                    dispatched_pack<f64_t>, dispatched_pack_normalized<f64_t>, nk_chamfers_packed_workspace_f64_skylake,
-                    nk_chamfers_packed_f64_skylake);
+    run_kernel_case("nk_chamfers_packed_f64_skylake", test_chamfers_packed<f64_t>, skylake,
+                    nk_shapes_pack_size_f64_skylake, nk_shapes_pack_f64_skylake, nk_shapes_pack_normalized_f64_skylake,
+                    nk_chamfers_packed_workspace_f64_skylake, nk_chamfers_packed_f64_skylake);
     run_kernel_case("nk_chamfers_packed_f32_skylake", test_chamfers_packed<f32_t>, skylake,
                     nk_shapes_pack_size_f32_skylake, nk_shapes_pack_f32_skylake, nk_shapes_pack_normalized_f32_skylake,
                     nk_chamfers_packed_workspace_f32_skylake, nk_chamfers_packed_f32_skylake);
@@ -2185,8 +2185,8 @@ void run_shapes_cases() {
                     nk_chamfers_packed_workspace_f16_skylake, nk_chamfers_packed_f16_skylake);
     run_kernel_case(
         "test_shapes_packed_workspace<f64_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f64_skylake)",
-        test_shapes_packed_workspace<f64_t, wassersteinprocrustes_k>, skylake, dispatched_pack_size<f64_t>,
-        dispatched_pack<f64_t>, dispatched_pack_normalized<f64_t>,
+        test_shapes_packed_workspace<f64_t, wassersteinprocrustes_k>, skylake, nk_shapes_pack_size_f64_skylake,
+        nk_shapes_pack_f64_skylake, nk_shapes_pack_normalized_f64_skylake,
         nk_wassersteinprocrustes_packed_workspace_f64_skylake, nk_wassersteinprocrustes_packed_f64_skylake);
     run_kernel_case(
         "test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f32_skylake)",
@@ -2199,7 +2199,7 @@ void run_shapes_cases() {
         nk_shapes_pack_f16_skylake, nk_shapes_pack_normalized_f16_skylake,
         nk_wassersteinprocrustes_packed_workspace_f16_skylake, nk_wassersteinprocrustes_packed_f16_skylake);
     run_kernel_case("test_shapes_kabsch<f64_t>(nk_wassersteinprocrustes_packed_f64_skylake)", test_shapes_kabsch<f64_t>,
-                    skylake, dispatched_pack_size<f64_t>, dispatched_pack<f64_t>,
+                    skylake, nk_shapes_pack_size_f64_skylake, nk_shapes_pack_f64_skylake,
                     nk_wassersteinprocrustes_packed_workspace_f64_skylake, nk_wassersteinprocrustes_packed_f64_skylake);
     run_kernel_case("test_shapes_kabsch<f32_t>(nk_wassersteinprocrustes_packed_f32_skylake)", test_shapes_kabsch<f32_t>,
                     skylake, nk_shapes_pack_size_f32_skylake, nk_shapes_pack_f32_skylake,
@@ -2209,9 +2209,9 @@ void run_shapes_cases() {
                     nk_wassersteinprocrustes_packed_workspace_f16_skylake, nk_wassersteinprocrustes_packed_f16_skylake);
     run_kernel_case(
         "test_shapes_packed_workspace<f64_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f64_skylake)",
-        test_shapes_packed_workspace<f64_t, gromovwassersteins_k>, skylake, dispatched_pack_size<f64_t>,
-        dispatched_pack<f64_t>, dispatched_pack_normalized<f64_t>, nk_gromovwassersteins_packed_workspace_f64_skylake,
-        nk_gromovwassersteins_packed_f64_skylake);
+        test_shapes_packed_workspace<f64_t, gromovwassersteins_k>, skylake, nk_shapes_pack_size_f64_skylake,
+        nk_shapes_pack_f64_skylake, nk_shapes_pack_normalized_f64_skylake,
+        nk_gromovwassersteins_packed_workspace_f64_skylake, nk_gromovwassersteins_packed_f64_skylake);
     run_kernel_case(
         "test_shapes_packed_workspace<f32_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f32_skylake)",
         test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, skylake, nk_shapes_pack_size_f32_skylake,
@@ -2226,8 +2226,8 @@ void run_shapes_cases() {
 
 #if NUMKONG_TARGET_RVV
     auto const rvv = nk_cap_rvv_k;
-    run_kernel_case("nk_rmsds_packed_f64_rvv", test_rmsds_packed<f64_t>, rvv, dispatched_pack_size<f64_t>,
-                    dispatched_pack<f64_t>, nk_rmsds_packed_f64_rvv);
+    run_kernel_case("nk_rmsds_packed_f64_rvv", test_rmsds_packed<f64_t>, rvv, nk_shapes_pack_size_f64_rvv,
+                    nk_shapes_pack_f64_rvv, nk_rmsds_packed_f64_rvv);
     run_kernel_case("nk_rmsds_packed_f32_rvv", test_rmsds_packed<f32_t>, rvv, nk_shapes_pack_size_f32_rvv,
                     nk_shapes_pack_f32_rvv, nk_rmsds_packed_f32_rvv);
     run_kernel_case("nk_rmsds_packed_f16_rvv", test_rmsds_packed<f16_t>, rvv, nk_shapes_pack_size_f16_rvv,
@@ -2271,7 +2271,8 @@ void run_shapes_cases() {
 #if NUMKONG_TARGET_V128RELAXED
     auto const v128relaxed = nk_cap_v128relaxed_k;
     run_kernel_case("nk_rmsds_packed_f64_v128relaxed", test_rmsds_packed<f64_t>, v128relaxed,
-                    dispatched_pack_size<f64_t>, dispatched_pack<f64_t>, nk_rmsds_packed_f64_v128relaxed);
+                    nk_shapes_pack_size_f64_v128relaxed, nk_shapes_pack_f64_v128relaxed,
+                    nk_rmsds_packed_f64_v128relaxed);
     run_kernel_case("nk_rmsds_packed_f32_v128relaxed", test_rmsds_packed<f32_t>, v128relaxed,
                     nk_shapes_pack_size_f32_v128relaxed, nk_shapes_pack_f32_v128relaxed,
                     nk_rmsds_packed_f32_v128relaxed);
@@ -2324,8 +2325,8 @@ void run_shapes_cases() {
 
 #if NUMKONG_TARGET_POWERVSX
     auto const powervsx = nk_cap_powervsx_k;
-    run_kernel_case("nk_rmsds_packed_f64_powervsx", test_rmsds_packed<f64_t>, powervsx, dispatched_pack_size<f64_t>,
-                    dispatched_pack<f64_t>, nk_rmsds_packed_f64_powervsx);
+    run_kernel_case("nk_rmsds_packed_f64_powervsx", test_rmsds_packed<f64_t>, powervsx,
+                    nk_shapes_pack_size_f64_powervsx, nk_shapes_pack_f64_powervsx, nk_rmsds_packed_f64_powervsx);
     run_kernel_case("nk_rmsds_packed_f32_powervsx", test_rmsds_packed<f32_t>, powervsx,
                     nk_shapes_pack_size_f32_powervsx, nk_shapes_pack_f32_powervsx, nk_rmsds_packed_f32_powervsx);
     run_kernel_case("nk_rmsds_packed_f16_powervsx", test_rmsds_packed<f16_t>, powervsx,
