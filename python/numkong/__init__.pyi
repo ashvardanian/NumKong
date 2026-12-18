@@ -2762,7 +2762,10 @@ def dots_packed_workspace(
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` dots_packed() takes for these rows of `a`, on the mask it would run."""
+    """Return the `workspace` dots_packed() takes for these rows of `a`, on the mask it would run.
+
+    On a GPU, `columns` is required, as the query never reads a device pack.
+    """
     ...
 
 def hammings_packed_workspace(
@@ -2775,7 +2778,10 @@ def hammings_packed_workspace(
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` hammings_packed() takes for these rows of `a`, on the mask it would run."""
+    """Return the `workspace` hammings_packed() takes for these rows of `a`, on the mask it would run.
+
+    On a GPU, `columns` is required, as the query never reads a device pack.
+    """
     ...
 
 def jaccards_packed_workspace(
@@ -2788,7 +2794,10 @@ def jaccards_packed_workspace(
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` jaccards_packed() takes for these rows of `a`, on the mask it would run."""
+    """Return the `workspace` jaccards_packed() takes for these rows of `a`, on the mask it would run.
+
+    On a GPU, `columns` is required, as the query never reads a device pack.
+    """
     ...
 
 def angulars_packed_workspace(
@@ -2801,7 +2810,10 @@ def angulars_packed_workspace(
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` angulars_packed() takes for these rows of `a`, on the mask it would run."""
+    """Return the `workspace` angulars_packed() takes for these rows of `a`, on the mask it would run.
+
+    On a GPU, `columns` is required, as the query never reads a device pack.
+    """
     ...
 
 def euclideans_packed_workspace(
@@ -2814,7 +2826,10 @@ def euclideans_packed_workspace(
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` euclideans_packed() takes for these rows of `a`, on the mask it would run."""
+    """Return the `workspace` euclideans_packed() takes for these rows of `a`, on the mask it would run.
+
+    On a GPU, `columns` is required, as the query never reads a device pack.
+    """
     ...
 
 # endregion Packed Matrix Operations

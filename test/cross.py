@@ -400,13 +400,23 @@ def test_gpu_dots_score_alike_on_a_caller_workspace_and_their_own(np_rng: np.ran
     a_gpu = a.copy(capabilities=GPU)
     storage = nk.zeros((nk.DotsPackedMatrix.pack_size(columns, depth, "float64", capabilities=GPU),), dtype="uint8")
     packed = nk.dots_pack(b.copy(capabilities=GPU), out=storage.copy(capabilities=GPU), capabilities=GPU)
+    sizes = {"columns": columns}  # a GPU query never reads the device pack
     calls = [
-        (nk.dots_packed(a, nk.dots_pack(b)), nk.dots_packed_workspace, nk.dots_packed, (a_gpu, packed)),
-        (nk.angulars_packed(a, nk.dots_pack(b)), nk.angulars_packed_workspace, nk.angulars_packed, (a_gpu, packed)),
-        (nk.dots_symmetric(a), nk.dots_symmetric_workspace, nk.dots_symmetric, (a_gpu,)),
+        (nk.dots_packed(a, nk.dots_pack(b)), nk.dots_packed_workspace, nk.dots_packed, (a_gpu, packed), sizes),
+        (
+            nk.angulars_packed(a, nk.dots_pack(b)),
+            nk.angulars_packed_workspace,
+            nk.angulars_packed,
+            (a_gpu, packed),
+            sizes,
+        ),
+        (nk.dots_symmetric(a), nk.dots_symmetric_workspace, nk.dots_symmetric, (a_gpu,), {}),
     ]
-    for expected, query, kernel, operands in calls:
-        workspace = query(*operands, capabilities=GPU)
+    for expected, query, kernel, operands, keywords in calls:
+        workspace = query(*operands, capabilities=GPU, **keywords)
+        if keywords:
+            with pytest.raises(ValueError, match="columns="):
+                query(*operands, capabilities=GPU)
         scratch = nk.zeros((max(workspace.fastest_bytes, 1),), dtype="uint8").copy(capabilities=GPU)
         outs = [nk.zeros(expected.shape, dtype=expected.dtype).copy(capabilities=GPU) for _ in range(2)]
         kernel(*operands, out=outs[0], workspace=scratch, capabilities=GPU)

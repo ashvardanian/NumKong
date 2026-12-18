@@ -812,6 +812,11 @@ static PyObject *packed_workspace_common( //
         columns = PyLong_AsSize_t(columns_object);
         if (PyErr_Occurred()) return NULL;
     }
+    else if (gpu) {
+        PyErr_Format(PyExc_ValueError, "%s_packed_workspace on a GPU needs columns=, the packed vector count",
+                     spec->name);
+        return NULL;
+    }
     else if (!dots_packed_shape(packed, capabilities, stream, &columns, &packed_depth)) return NULL;
     if (!check_status(query((nk_size_t)(rows_end - rows_begin), columns, depth, &workspace, stream))) return NULL;
     return workspace_from_record(&workspace, 1);
@@ -1703,15 +1708,15 @@ PyObject *api_euclideans_packed(PyObject *self, PyObject *const *args, Py_ssize_
     return api_packed_common(args, nargs, kwnames, &spec_euclideans);
 }
 
-char const doc_dots_packed_workspace[] =                                                          //
-    "dots_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n"           //
-    "capabilities=None, stream=None) -> Workspace\n\n"                                            //
-    "The workspace= that dots_packed(a, b) takes for the same rows, as a Workspace of\n"          //
-    "fastest_bytes, smallest_bytes and bytes_per_slot. Pass columns= to skip reading b.\n"        //
-    "capabilities= is the mask b was packed with, as dots_packed() takes it.\n"                   //
-    "Every CPU kernel reports Workspace(0, 0, 0).\n\n"                                            //
-    "Signature:\n"                                                                                //
-    "  >>> def dots_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n" //
+char const doc_dots_packed_workspace[] =                                                                //
+    "dots_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n"                 //
+    "capabilities=None, stream=None) -> Workspace\n\n"                                                  //
+    "The workspace= that dots_packed(a, b) takes for the same rows, as a Workspace of fastest_bytes,\n" //
+    "smallest_bytes and bytes_per_slot. Pass columns= on a GPU, or to skip reading b.\n"                //
+    "capabilities= is the mask b was packed with, as dots_packed() takes it.\n"                         //
+    "Every CPU kernel reports Workspace(0, 0, 0).\n\n"                                                  //
+    "Signature:\n"                                                                                      //
+    "  >>> def dots_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n"       //
     "  ...                           capabilities=None, stream=None) -> Workspace: ...";
 
 PyObject *api_dots_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
