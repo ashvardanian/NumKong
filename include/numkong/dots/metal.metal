@@ -1073,13 +1073,55 @@ nk_define_cross_tile_metal_(dot, e2m1, metal)
 
 #pragma clang fp contract(off) reassociate(off)
 
-uint nk_cross_tensor_product_metal_(float a, float b) {
+/** The product of @p a and @p b as F32 bits, rounded once, subnormals included. */
+uint nk_cross_product_bits_metal_(float a, float b) {
     int a_exponent, b_exponent;
     float const a_mantissa = nk_cross_float_mantissa_metal_(a, a_exponent);
     float const b_mantissa = nk_cross_float_mantissa_metal_(b, b_exponent);
     float const product = a_mantissa * b_mantissa;
     return nk_cross_scaled_bits_metal_(float2(product, isfinite(product) ? fma(a_mantissa, b_mantissa, -product) : 0),
                                        a_exponent + b_exponent);
+}
+
+/** The product of two F32 tensor scales as a mantissa product and a power of two, as
+ *  @c nk_cross_tensor_factor_t is on the CPUs and CUDA, so tiny or huge scales never round through
+ *  a subnormal or overflow before the result does. */
+struct nk_cross_tensor_factor_metal_t {
+    float mantissa;
+    int exponent;
+};
+
+/** The factor of a format without tensor scales. */
+constant nk_cross_tensor_factor_metal_t nk_cross_tensor_factor_unit_metal_k = {1, 0};
+
+nk_cross_tensor_factor_metal_t nk_cross_tensor_factor_metal_(float first, float second) {
+    int first_exponent, second_exponent;
+    float const first_mantissa = nk_cross_float_mantissa_metal_(first, first_exponent);
+    nk_cross_tensor_factor_metal_t factor;
+    factor.mantissa = first_mantissa * nk_cross_float_mantissa_metal_(second, second_exponent);
+    factor.exponent = first_exponent + second_exponent;
+    return factor;
+}
+
+/** Whether @p factor multiplies by exactly one, so sums pass it untouched. */
+inline bool nk_cross_tensor_factor_unit_metal_(nk_cross_tensor_factor_metal_t factor) {
+    return factor.mantissa == 1 && factor.exponent == 0;
+}
+
+/** @p state times a tensor @p factor , rounded once, as @c nk_cross_wide_times_serial_ multiplies:
+ *  the factor's power joins the state's before that rounding, so a sum past F32 that the factor
+ *  brings back stays finite. */
+float nk_cross_scaled_times_metal_(nk_cross_scaled_sum_metal_t state, nk_cross_tensor_factor_metal_t factor) {
+#pragma clang fp contract(off) reassociate(off)
+    int exponent;
+    float const high = nk_cross_float_mantissa_metal_(state.sum.x, exponent);
+    float const low = isfinite(high) && high != 0 ? ldexp(state.sum.y, -exponent) : 0.0f;
+    float const product = high * factor.mantissa;
+    float const error = isfinite(product) ? fma(high, factor.mantissa, -product) + low * factor.mantissa : 0.0f;
+    float const rounded = error != 0 ? product + error : product;
+    return as_type<float>(nk_cross_scaled_bits_metal_(
+        float2(rounded, error != 0 && isfinite(rounded) ? error - (rounded - product) : 0.0f),
+        exponent + state.exponent + factor.exponent));
 }
 
 float nk_f32_angular_subnormal_metal_(float dot, float a_norm, float b_norm) {
@@ -1094,7 +1136,7 @@ float nk_f32_angular_subnormal_metal_(float dot, float a_norm, float b_norm) {
     nk_cross_scaled_sum_metal_t state;
     state.sum = float2(nk_cross_float_mantissa_metal_(dot, dot_exponent), 0);
     state.exponent = dot_exponent;
-    float const normalized = nk_cross_scaled_dot_metal_(state, nk_cross_tensor_product_metal_(a_inverse, b_inverse));
+    float const normalized = nk_cross_scaled_times_metal_(state, nk_cross_tensor_factor_metal_(a_inverse, b_inverse));
     float const distance = 1 - normalized;
     return distance < 0 ? 0.0f : distance;
 }
@@ -1107,7 +1149,7 @@ float nk_f32_euclidean_subnormal_metal_(float dot, float a_norm, float b_norm) {
     nk_cross_scaled_add_metal_(state, a_mantissa, a_exponent);
     nk_cross_scaled_add_metal_(state, b_mantissa, b_exponent);
     float const rounded_norms = as_type<float>(nk_cross_scaled_bits_metal_(state.sum, state.exponent));
-    float const doubled_dot = as_type<float>(nk_cross_tensor_product_metal_(dot, 2));
+    float const doubled_dot = as_type<float>(nk_cross_product_bits_metal_(dot, 2));
     state = {float2(0), 0};
     float const rounded_mantissa = nk_cross_float_mantissa_metal_(rounded_norms, a_exponent);
     float const doubled_mantissa = nk_cross_float_mantissa_metal_(doubled_dot, b_exponent);
@@ -1535,7 +1577,8 @@ void nk_cross_rebase_tile_ue8m0_metal_(constant nk_cross_arguments_metal_t &argu
  *  line: inlined, it slowed the apple9 tile's main loop threefold. */
 template <typename element_type_>
 __attribute__((noinline)) float nk_cross_exact_dot_ue8m0_metal_(constant nk_cross_arguments_metal_t &arguments,
-                                                                uint row, uint column, uint tensor_product) {
+                                                                uint row, uint column,
+                                                                nk_cross_tensor_factor_metal_t factor) {
     constexpr uint block_dimensions = 32;
     device uchar const *a = (device uchar const *)(arguments.a + row * arguments.a_stride);
     device uchar const *b = (device uchar const *)(arguments.b + column * arguments.b_stride);
@@ -1548,27 +1591,28 @@ __attribute__((noinline)) float nk_cross_exact_dot_ue8m0_metal_(constant nk_cros
             dot = fma(element_type_::load(a, dimension), element_type_::load(b, dimension), dot);
         nk_cross_scaled_block_add_ue8m0_metal_(sum, dot, a_scales[block], b_scales[block]);
     }
-    return nk_cross_scaled_dot_metal_(sum, tensor_product);
+    return nk_cross_scaled_times_metal_(sum, factor);
 }
 
 /** The dot of output @p row, @p column of an MX tile from its rebased F32 @p total: both bases and
- *  the tensor scales' @p tensor_product applied, rounding once each, or the exact block sum where
- *  the row and column spread past the window. A template only over the element type. */
+ *  the tensor @p factor applied, rounding once each, or the exact block sum where the row and
+ *  column spread past the window. A template only over the element type. */
 template <typename element_type_>
 float nk_cross_rebased_dot_ue8m0_metal_(constant nk_cross_arguments_metal_t &arguments,
                                         threadgroup nk_cross_rebase_metal_t const &rebase, uint first_row,
-                                        uint first_column, uint row, uint column, float total, uint tensor_product) {
+                                        uint first_column, uint row, uint column, float total,
+                                        nk_cross_tensor_factor_metal_t factor) {
     uint const tile_row = row - first_row, tile_column = column - first_column;
     if (rebase.spreads[0][tile_row] + rebase.spreads[1][tile_column] > nk_cross_scaled_spread_metal_k)
-        return nk_cross_exact_dot_ue8m0_metal_<element_type_>(arguments, row, column, tensor_product);
+        return nk_cross_exact_dot_ue8m0_metal_<element_type_>(arguments, row, column, factor);
     int const exponent = rebase.bases[0][tile_row] + rebase.bases[1][tile_column];
     // A normal sum staying normal takes the bases into its exponent bits, exactly
     uint const bits = as_type<uint>(total);
     int const biased = int((bits >> 23) & 0xFF) + exponent;
-    if (tensor_product == 0x3F800000 && (bits & 0x7F800000) != 0 && (bits & 0x7F800000) != 0x7F800000 && biased >= 1 &&
-        biased <= 254)
+    if (nk_cross_tensor_factor_unit_metal_(factor) && (bits & 0x7F800000) != 0 && (bits & 0x7F800000) != 0x7F800000 &&
+        biased >= 1 && biased <= 254)
         return as_type<float>(bits + (uint(exponent) << 23));
-    return nk_cross_scaled_dot_metal_({float2(total, 0), exponent}, tensor_product);
+    return nk_cross_scaled_times_metal_({float2(total, 0), exponent}, factor);
 }
 
 /** Turns a thread's 4 × 4 rebased sums into dots in place, as @c nk_cross_rebased_dot_ue8m0_metal_
@@ -1576,7 +1620,8 @@ float nk_cross_rebased_dot_ue8m0_metal_(constant nk_cross_arguments_metal_t &arg
 template <typename element_type_>
 void nk_cross_rebased_dots_metal_(constant nk_cross_arguments_metal_t &arguments,
                                   threadgroup nk_cross_rebase_metal_t const &rebase, uint first_row, uint first_column,
-                                  uint thread_index, thread float (&sums)[4][4], uint tensor_product) {
+                                  uint thread_index, thread float (&sums)[4][4],
+                                  nk_cross_tensor_factor_metal_t factor) {
     uint const thread_column = thread_index & 15, thread_row = thread_index >> 4;
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step) {
@@ -1586,7 +1631,7 @@ void nk_cross_rebased_dots_metal_(constant nk_cross_arguments_metal_t &arguments
                 (arguments.upper_triangle && column < row))
                 continue;
             sums[row_step][column_step] = nk_cross_rebased_dot_ue8m0_metal_<element_type_>(
-                arguments, rebase, first_row, first_column, row, column, sums[row_step][column_step], tensor_product);
+                arguments, rebase, first_row, first_column, row, column, sums[row_step][column_step], factor);
         }
 }
 
@@ -1650,7 +1695,7 @@ void nk_cross_tile_mxfp8e4m3_metal_(nk_cross_metric_metal_t metric, constant nk_
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     nk_cross_rebased_dots_metal_<nk::e4m3_t>(arguments, shared.rebase, first_row, first_column, thread_index, sums,
-                                             nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+                                             nk_cross_tensor_factor_metal_(a_tensor, b_tensor));
     nk_cross_store_tile_f32_metal_(metric, arguments, shared.tile, first_row, first_column, thread_index, sums);
 }
 
@@ -1696,7 +1741,7 @@ void nk_cross_tile_mxfp8e5m2_metal_(nk_cross_metric_metal_t metric, constant nk_
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     nk_cross_rebased_dots_metal_<nk::e5m2_t>(arguments, shared.rebase, first_row, first_column, thread_index, sums,
-                                             nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+                                             nk_cross_tensor_factor_metal_(a_tensor, b_tensor));
     nk_cross_store_tile_f32_metal_(metric, arguments, shared.tile, first_row, first_column, thread_index, sums);
 }
 
@@ -1742,7 +1787,7 @@ void nk_cross_tile_mxfp6e2m3_metal_(nk_cross_metric_metal_t metric, constant nk_
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     nk_cross_rebased_dots_metal_<nk::e2m3_t>(arguments, shared.rebase, first_row, first_column, thread_index, sums,
-                                             nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+                                             nk_cross_tensor_factor_metal_(a_tensor, b_tensor));
     nk_cross_store_tile_f32_metal_(metric, arguments, shared.tile, first_row, first_column, thread_index, sums);
 }
 
@@ -1788,7 +1833,7 @@ void nk_cross_tile_mxfp6e3m2_metal_(nk_cross_metric_metal_t metric, constant nk_
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     nk_cross_rebased_dots_metal_<nk::e3m2_t>(arguments, shared.rebase, first_row, first_column, thread_index, sums,
-                                             nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+                                             nk_cross_tensor_factor_metal_(a_tensor, b_tensor));
     nk_cross_store_tile_f32_metal_(metric, arguments, shared.tile, first_row, first_column, thread_index, sums);
 }
 
@@ -1834,7 +1879,7 @@ void nk_cross_tile_mxfp4_metal_(nk_cross_metric_metal_t metric, constant nk_cros
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     nk_cross_rebased_dots_metal_<nk::e2m1x2_t>(arguments, shared.rebase, first_row, first_column, thread_index, sums,
-                                               nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+                                               nk_cross_tensor_factor_metal_(a_tensor, b_tensor));
     nk_cross_store_tile_f32_metal_(metric, arguments, shared.tile, first_row, first_column, thread_index, sums);
 }
 
@@ -1881,12 +1926,12 @@ void nk_cross_tile_nvfp4_metal_(nk_cross_metric_metal_t metric, constant nk_cros
         nk_cross_fold_slab_f32_metal_(nk_cross_dot_metal_k, arguments, shared, thread_index, sums, unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    uint const tensor_product = nk_cross_tensor_product_metal_(a_tensor, b_tensor);
-    if (tensor_product != 0x3F800000)
+    nk_cross_tensor_factor_metal_t const factor = nk_cross_tensor_factor_metal_(a_tensor, b_tensor);
+    if (!nk_cross_tensor_factor_unit_metal_(factor))
         for (uint row_step = 0; row_step != 4; ++row_step)
             for (uint column_step = 0; column_step != 4; ++column_step)
-                sums[row_step][column_step] = nk_cross_scaled_dot_metal_({float2(sums[row_step][column_step], 0), 0},
-                                                                         tensor_product);
+                sums[row_step][column_step] = nk_cross_scaled_times_metal_({float2(sums[row_step][column_step], 0), 0},
+                                                                           factor);
     nk_cross_store_tile_f32_metal_(metric, arguments, shared, first_row, first_column, thread_index, sums);
 }
 

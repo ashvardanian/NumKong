@@ -492,17 +492,18 @@ void nk_cross_tile_bf16_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
 }
 
 /** Multiplies a tile of sums of shifted halves back by 2 to the power of @p exponent, exactly, as
- *  every nonzero sum is a normal F32 at least the format's smallest product, then by the F32 of
- *  bits @p tensor_product through the rounding-once epilogue, subnormal results included. A
- *  template only over the cooperative tensor type @c matmul2d returns. */
+ *  every nonzero sum is a normal F32 at least the format's smallest product, then by the tensor
+ *  @p factor through the rounding-once epilogue, subnormal results included. A template only over
+ *  the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_cross_unshift_tile_apple10_(thread tile_type_ &tile, int exponent, uint tensor_product) {
+void nk_cross_unshift_tile_apple10_(thread tile_type_ &tile, int exponent, nk_cross_tensor_factor_metal_t factor) {
     float const power = as_type<float>(uint(127 + exponent) << 23);
     for (uint16_t index = 0; index < tile.get_capacity(); ++index) {
         if (!tile.is_valid_element(index)) continue;
         float const dot = tile[index] * power;
-        tile[index] = tensor_product == 0x3F800000 ? dot
-                                                   : nk_cross_scaled_dot_metal_({float2(dot, 0), 0}, tensor_product);
+        tile[index] = nk_cross_tensor_factor_unit_metal_(factor)
+                          ? dot
+                          : nk_cross_scaled_times_metal_({float2(dot, 0), 0}, factor);
     }
 }
 
@@ -555,7 +556,7 @@ void nk_cross_tile_e4m3_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
         multiply.run(a_tile, b_tile, tile);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    nk_cross_unshift_tile_apple10_(tile, 16, 0x3F800000);
+    nk_cross_unshift_tile_apple10_(tile, 16, nk_cross_tensor_factor_unit_metal_k);
     if (metric != nk_cross_dot_metal_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side,
                                 (threadgroup float const *)&shared.norms[0][0]);
@@ -651,7 +652,7 @@ void nk_cross_tile_e3m2_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
         multiply.run(a_tile, b_tile, tile);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    nk_cross_unshift_tile_apple10_(tile, 24, 0x3F800000);
+    nk_cross_unshift_tile_apple10_(tile, 24, nk_cross_tensor_factor_unit_metal_k);
     if (metric != nk_cross_dot_metal_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side,
                                 (threadgroup float const *)&shared.norms[0][0]);
@@ -700,7 +701,7 @@ void nk_cross_tile_e2m3_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
         multiply.run(a_tile, b_tile, tile);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    nk_cross_unshift_tile_apple10_(tile, 28, 0x3F800000);
+    nk_cross_unshift_tile_apple10_(tile, 28, nk_cross_tensor_factor_unit_metal_k);
     if (metric != nk_cross_dot_metal_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side,
                                 (threadgroup float const *)&shared.norms[0][0]);
@@ -744,7 +745,7 @@ void nk_cross_tile_e2m1_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
         multiply.run(a_tile, b_tile, tile);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    nk_cross_unshift_tile_apple10_(tile, 28, 0x3F800000);
+    nk_cross_unshift_tile_apple10_(tile, 28, nk_cross_tensor_factor_unit_metal_k);
     if (metric != nk_cross_dot_metal_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
@@ -907,7 +908,7 @@ void nk_cross_tile_small_u4_apple10_(nk_cross_metric_metal_t metric, constant nk
 template <typename element_type_, typename tile_type_>
 void nk_cross_rebased_dots_apple10_(thread tile_type_ &tile, constant nk_cross_arguments_metal_t &arguments,
                                     threadgroup nk_cross_rebase_metal_t const &rebase, uint first_row,
-                                    uint first_column, uint tensor_product) {
+                                    uint first_column, nk_cross_tensor_factor_metal_t factor) {
     for (uint16_t index = 0; index < tile.get_capacity(); ++index) {
         if (!tile.is_valid_element(index)) continue;
         auto const cell = tile.get_multidimensional_index(index);
@@ -915,7 +916,7 @@ void nk_cross_rebased_dots_apple10_(thread tile_type_ &tile, constant nk_cross_a
         if (row >= arguments.rows_end || column >= arguments.column_count || (arguments.upper_triangle && column < row))
             continue;
         tile[index] = nk_cross_rebased_dot_ue8m0_metal_<element_type_>(arguments, rebase, first_row, first_column, row,
-                                                                       column, tile[index], tensor_product);
+                                                                       column, tile[index], factor);
     }
 }
 
@@ -986,7 +987,7 @@ void nk_cross_tile_mxfp8e4m3_apple10_(nk_cross_metric_metal_t metric, constant n
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     nk_cross_rebased_dots_apple10_<nk::e4m3_t>(tile, arguments, shared.rebase, first_row, first_column,
-                                               nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+                                               nk_cross_tensor_factor_metal_(a_tensor, b_tensor));
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 
@@ -1049,7 +1050,7 @@ void nk_cross_tile_mxfp8e5m2_apple10_(nk_cross_metric_metal_t metric, constant n
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     nk_cross_rebased_dots_apple10_<nk::e5m2_t>(tile, arguments, shared.rebase, first_row, first_column,
-                                               nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+                                               nk_cross_tensor_factor_metal_(a_tensor, b_tensor));
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 
@@ -1112,7 +1113,7 @@ void nk_cross_tile_mxfp6e2m3_apple10_(nk_cross_metric_metal_t metric, constant n
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     nk_cross_rebased_dots_apple10_<nk::e2m3_t>(tile, arguments, shared.rebase, first_row, first_column,
-                                               nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+                                               nk_cross_tensor_factor_metal_(a_tensor, b_tensor));
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 
@@ -1175,7 +1176,7 @@ void nk_cross_tile_mxfp6e3m2_apple10_(nk_cross_metric_metal_t metric, constant n
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     nk_cross_rebased_dots_apple10_<nk::e3m2_t>(tile, arguments, shared.rebase, first_row, first_column,
-                                               nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+                                               nk_cross_tensor_factor_metal_(a_tensor, b_tensor));
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 
@@ -1233,7 +1234,7 @@ void nk_cross_tile_mxfp4_apple10_(nk_cross_metric_metal_t metric, constant nk_cr
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     nk_cross_rebased_dots_apple10_<nk::e2m1x2_t>(tile, arguments, shared.rebase, first_row, first_column,
-                                                 nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+                                                 nk_cross_tensor_factor_metal_(a_tensor, b_tensor));
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 
@@ -1291,7 +1292,7 @@ void nk_cross_tile_nvfp4_apple10_(nk_cross_metric_metal_t metric, constant nk_cr
         multiply.run(a_tile, b_tile, tile);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    nk_cross_unshift_tile_apple10_(tile, 28, nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+    nk_cross_unshift_tile_apple10_(tile, 28, nk_cross_tensor_factor_metal_(a_tensor, b_tensor));
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 

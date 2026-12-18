@@ -2658,6 +2658,27 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
         if (!stats.expect_status(backend.synchronize())) return stats;
         stats.expect_true(static_cast<float>(result[0]) == 1,
                           "orthogonal block-scaled vectors whose norms pass F32 range are not 1 apart");
+        // Ones and each half of them under 2⁻⁷⁵: subnormal norms whose inverses' product overflows
+        auto rows = make_vector<scalar_t>(backend, 96);
+        auto *row_codes = reinterpret_cast<nk_u8_t *>(rows.raw_values_data());
+        std::memset(row_codes, 0, 96);
+        std::memset(row_codes, 0x3c, 48);
+        std::memset(row_codes + 80, 0x3c, 16);
+        auto row_scales = make_vector<ue8m0_t>(backend, 3);
+        std::memset(row_scales.raw_values_data(), 127 - 75, 3);
+        nk_mxfp8e5m2_cref_t const tiny {rows.raw_values_data(), row_scales.raw_values_data()};
+        auto tiny_packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, 3, 32));
+        auto angles = make_vector<result_t>(backend, 9);
+        backend.call(pack_fn, &tiny, 3, 32, 32, tiny_packed.raw_values_data(), 0, 3);
+        backend.call(kernel_of(spatials_fn), &tiny, tiny_packed.raw_values_data(), angles.raw_values_data(), 3, 3, 32,
+                     32, 3 * sizeof(result_t), nullptr, 0);
+        if (!stats.expect_status(backend.synchronize())) return stats;
+        double const ones[3] = {32, 16, 16}, shared_ones[3][3] = {{32, 16, 16}, {16, 16, 0}, {16, 0, 16}};
+        for (std::size_t i = 0; i != 3; ++i)
+            for (std::size_t j = 0; j != 3; ++j)
+                stats.expect_true(std::fabs(static_cast<float>(angles[i * 3 + j]) -
+                                            (1 - shared_ones[i][j] / std::sqrt(ones[i] * ones[j]))) <= 0x1p-20,
+                                  "block-scaled vectors of subnormal norms miss their angle");
     }
     split_mix_generator_t generator(case_stream_key());
     constexpr nk_kernel_kind_t packed_kind = angular ? nk_kernel_angulars_packed_k : nk_kernel_euclideans_packed_k;
