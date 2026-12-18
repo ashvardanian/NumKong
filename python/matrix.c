@@ -148,7 +148,7 @@ static PyType_Slot DotsPackedMatrix_slots[] = {
 PyType_Spec DotsPackedMatrix_spec = {
     .name = "numkong.DotsPackedMatrix",
     .basicsize = sizeof(PackedBuffer),
-    .itemsize = sizeof(char),
+    .itemsize = sizeof(nk_byte_t),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     .slots = DotsPackedMatrix_slots,
 };
@@ -310,7 +310,7 @@ static matrix_metric_spec_t const spec_jaccards = {
 
 static int resolve_output_tensor(                                               //
     PyObject *out_obj, nk_size_t rows, nk_size_t columns, nk_dtype_t out_dtype, //
-    Tensor **result, char **out_data, nk_size_t *row_stride, int *owns_result) {
+    Tensor **result, nk_byte_t **out_data, nk_size_t *row_stride, int *owns_result) {
 
     if (out_obj && out_obj != Py_None) {
         if (!PyObject_TypeCheck(out_obj, TensorType)) {
@@ -506,7 +506,7 @@ static PyObject *api_packed_common( //
 
     Tensor *result = NULL;
     int owns_result = 0;
-    char *out_data = NULL;
+    nk_byte_t *out_data = NULL;
     nk_size_t output_row_stride = 0;
     if (!resolve_output_tensor(out_obj, rows, columns, out_dtype, &result, &out_data, &output_row_stride,
                                &owns_result)) {
@@ -526,8 +526,8 @@ static PyObject *api_packed_common( //
         goto cleanup;
     }
     {
-        char *a_ptr = (char *)a_buffer.buf + rows_begin * (Py_ssize_t)input_row_stride;
-        char *out_ptr = out_data + rows_begin * (Py_ssize_t)output_row_stride;
+        nk_byte_t *a_ptr = a_buffer.buf + rows_begin * (Py_ssize_t)input_row_stride;
+        nk_byte_t *out_ptr = out_data + rows_begin * (Py_ssize_t)output_row_stride;
         nk_size_t slice_height = (nk_size_t)(rows_end - rows_begin);
         nk_dots_packed_workspace_punned_t query = NULL;
         nk_capability_t query_capability = nk_cap_serial_k;
@@ -536,14 +536,9 @@ static PyObject *api_packed_common( //
                                   (nk_kernel_punned_t *)&query, &query_capability);
         nk_workspace_t record = {0, 0, 0};
         if ((query && !check_status(query(slice_height, columns, depth, &record, stream))) ||
-            !nk_py_workspace_open(&scratch, workspace_object, on_gpu))
+            !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(record.smallest_bytes, 1),
+                                  capabilities))
             goto cleanup;
-        nk_size_t const needed = nk_py_workspace_span(record.smallest_bytes, 1);
-        if (scratch.bytes < needed && workspace_object) {
-            PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu", (size_t)needed,
-                         (size_t)scratch.bytes);
-            goto cleanup;
-        }
         PyThreadState *save = PyEval_SaveThread();
         nk_status_t status = nk_py_workspace_begin(&scratch, record, 1, capabilities, stream);
         nk_dots_packed_task_t const task = {.kernel = kernel,
@@ -561,7 +556,7 @@ static PyObject *api_packed_common( //
             status = on_gpu ? kernel(task.a, task.b_packed, task.c, task.rows, task.columns, task.depth, task.a_stride,
                                      task.c_stride, scratch.data, scratch.slot_bytes, stream)
                             : nk_parallel_dots_packed(&task, threads);
-        nk_status_t const ended = nk_py_workspace_end(&scratch, capabilities, stream);
+        nk_status_t const ended = nk_py_workspace_end(&scratch, stream);
         if (status == nk_success_k) status = ended;
         PyEval_RestoreThread(save);
         if (!check_status(status)) goto cleanup;
@@ -679,7 +674,7 @@ static PyObject *api_symmetric_common( //
 
     Tensor *result = NULL;
     int owns_result = 0;
-    char *out_data = NULL;
+    nk_byte_t *out_data = NULL;
     nk_size_t result_stride = 0;
     if (!resolve_output_tensor(out_obj, vector_count, vector_count, out_dtype, &result, &out_data, &result_stride,
                                &owns_result))
@@ -702,14 +697,8 @@ static PyObject *api_symmetric_common( //
                                   &query_capability);
         nk_workspace_t record = {0, 0, 0};
         if ((query && !check_status(query(vector_count, depth, window_begin, window_end, &record, stream))) ||
-            !nk_py_workspace_open(&scratch, workspace_object, on_gpu)) {
-            if (owns_result) Py_DECREF(result);
-            goto cleanup;
-        }
-        nk_size_t const needed = nk_py_workspace_span(record.smallest_bytes, 1);
-        if (scratch.bytes < needed && workspace_object) {
-            PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu", (size_t)needed,
-                         (size_t)scratch.bytes);
+            !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(record.smallest_bytes, 1),
+                                  capabilities)) {
             if (owns_result) Py_DECREF(result);
             goto cleanup;
         }
@@ -730,7 +719,7 @@ static PyObject *api_symmetric_common( //
                                      task.result_stride, task.rows_begin, task.rows_end, scratch.data,
                                      scratch.slot_bytes, stream)
                             : nk_parallel_dots_symmetric(&task, threads);
-        nk_status_t const ended = nk_py_workspace_end(&scratch, capabilities, stream);
+        nk_status_t const ended = nk_py_workspace_end(&scratch, stream);
         if (status == nk_success_k) status = ended;
         PyEval_RestoreThread(save);
         if (!check_status(status)) {
@@ -1173,10 +1162,10 @@ typedef struct {
     nk_dots_packed_gradients_workspace_punned_t b_workspace_kernel;
     nk_kernel_cast_punned_t cast_kernel;
     void const *b_transposed_packed;
-    char const *a;
-    char const *c_gradient;
-    char *a_gradient;
-    char *b_gradient;
+    nk_byte_t const *a;
+    nk_byte_t const *c_gradient;
+    nk_byte_t *a_gradient;
+    nk_byte_t *b_gradient;
     nk_byte_t *wide_rows;
     nk_byte_t *b_workspace;
     nk_size_t b_workspace_bytes;
@@ -1273,7 +1262,7 @@ static int dots_gradients_overlap_(Py_buffer const *first, Py_buffer const *seco
 
 /** Acquires @p given as a writable f32 output of @p rows by @p columns, or allocates one. */
 static int dots_gradients_out_(PyObject *given, nk_size_t rows, nk_size_t columns, char const *name, Py_buffer *view,
-                               nk_buffer_backing_t *backing, PyObject **object, char **data, nk_size_t *stride) {
+                               nk_buffer_backing_t *backing, PyObject **object, nk_byte_t **data, nk_size_t *stride) {
     if (given && given != Py_None) {
         if (!nk_get_buffer(given, view, PyBUF_WRITABLE | PyBUF_STRIDES | PyBUF_FORMAT, backing) ||
             !dots_gradients_matrix_(view, nk_f32_k, rows, columns, name))
@@ -1285,7 +1274,7 @@ static int dots_gradients_out_(PyObject *given, nk_size_t rows, nk_size_t column
         }
         Py_INCREF(given);
         *object = given;
-        *data = (char *)view->buf;
+        *data = view->buf;
         *stride = (nk_size_t)view->strides[0];
         return 1;
     }
@@ -1409,9 +1398,9 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
     if (!dots_gradients_matrix_(&a_buffer, task.dtype, task.rows, task.depth, "a") ||
         !dots_gradients_matrix_(&c_gradient_buffer, nk_f32_k, task.rows, task.columns, "c_gradient"))
         goto cleanup;
-    task.a = (char const *)a_buffer.buf;
+    task.a = a_buffer.buf;
     task.a_stride = (nk_size_t)a_buffer.strides[0];
-    task.c_gradient = (char const *)c_gradient_buffer.buf;
+    task.c_gradient = c_gradient_buffer.buf;
     task.c_gradient_stride = (nk_size_t)c_gradient_buffer.strides[0];
 
     // dA runs on the tier that packs for `capabilities=`, whose stamp the pack must carry
@@ -1451,14 +1440,9 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
     nk_workspace_t b_slice;
     nk_size_t b_slots;
     if (!dots_gradients_plan_(&task, workers, &b_slice, &b_slots) ||
-        !nk_py_workspace_open(&scratch, workspace_given, 0))
+        !nk_py_workspace_open(&scratch, workspace_given, nk_py_workspace_span(b_slice.smallest_bytes, b_slots),
+                              capabilities))
         goto cleanup;
-    nk_size_t const needed = nk_py_workspace_span(b_slice.smallest_bytes, b_slots);
-    if (scratch.bytes < needed && workspace_given) {
-        PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu", (size_t)needed,
-                     (size_t)scratch.bytes);
-        goto cleanup;
-    }
     nk_size_t const narrowed_stride = task.columns * nk_dtype_bytes_per_value(task.dtype);
     if (a_tiles && narrowed_stride > dots_gradients_narrowed_bytes_k) {
         // No more workers run than there are tiles
@@ -1467,7 +1451,7 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
             PyErr_SetString(PyExc_OverflowError, "dots_packed_gradients() scratch rows overflow the address space");
             goto cleanup;
         }
-        task.wide_rows = (nk_byte_t *)PyMem_Malloc(wide_bytes);
+        task.wide_rows = PyMem_Malloc(wide_bytes);
         if (!task.wide_rows) {
             PyErr_NoMemory();
             goto cleanup;
@@ -1479,7 +1463,7 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
         task.b_workspace = scratch.data, task.b_workspace_bytes = scratch.slot_bytes;
         if (status == nk_success_k)
             status = nk_parallel_for_tiles(task.b_tiles + a_tiles, workers, dots_gradients_tile_, &task);
-        nk_status_t const ended = nk_py_workspace_end(&scratch, capabilities, NULL);
+        nk_status_t const ended = nk_py_workspace_end(&scratch, NULL);
         if (status == nk_success_k) status = ended;
         PyEval_RestoreThread(save);
         if (check_status(status)) result = PyTuple_Pack(2, a_gradient_object, b_gradient_object);

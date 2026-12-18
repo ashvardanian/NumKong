@@ -73,8 +73,7 @@ def test_warping_and_alignment_match_numpy(dtype: str, np_rng: np.random.Generat
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("capabilities", [None, pytest.param(GPU, marks=requires_cuda_or_rocm)], ids=["host", "gpu"])
 def test_alignments_fill_out_as_the_kernels_lay_it_out(capabilities, np_rng: np.random.Generator):
-    """With `out=`, the verbs fill the index vectors and scalars the kernels write, as their returns hold, alike in a
-    caller `workspace` and in the one they allocate without it, and refuse a shorter one."""
+    """With `out=`, the verbs fill what the kernels write, alike with and without a caller workspace."""
     rows, columns = 9, 7
     place = (lambda tensor: tensor.copy(capabilities=capabilities)) if capabilities else (lambda tensor: tensor)
     matrix = np_rng.standard_normal((rows, columns))

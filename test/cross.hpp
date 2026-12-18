@@ -77,7 +77,7 @@ bool multiply_packed(error_stats_t &stats, backend_type_ &backend, pack_size_ker
                      output_vector_type_ &c, std::size_t c_pitch) {
     // A padded output pitch need not be a multiple of the result, so outputs may arrive as bytes
     auto *const output = reinterpret_cast<typename scalar_type_::dot_result_t::raw_t *>(c.raw_values_data());
-    auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, b.rows(), b.columns()));
+    auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, b.rows(), b.columns()));
     backend.call(pack_fn, &b.cref(), b.rows(), b.columns(), b.row_stride_bytes(), packed.raw_values_data(), 0,
                  b.rows());
     backend.call(kernel_of(dots_fn), &a.cref(), packed.raw_values_data(), output, a.rows(), b.rows(), a.columns(),
@@ -1168,8 +1168,8 @@ void expect_dots_pack_transposed(error_stats_t &stats, backend_type_ &backend, p
     using angular_result_t = typename scalar_type_::angular_result_t;
     std::size_t const transposed_pitch = (columns + 3) * sizeof(scalar_t) + 1,
                       b_stride_values = b_stride / sizeof(scalar_t);
-    auto b_transposed = make_vector<std::byte>(backend, depth * transposed_pitch);
-    auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
+    auto b_transposed = make_vector<nk::byte_t>(backend, depth * transposed_pitch);
+    auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
     auto c = make_vector<result_t>(backend, rows * columns);
     auto angulars = make_vector<angular_result_t>(backend, rows * columns),
          angulars_transposed = make_vector<angular_result_t>(backend, rows * columns);
@@ -1248,7 +1248,7 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
             a[256 * term] = narrow<bf16_t>(bf16_terms_near_max_k[term] * query_scale);
             b[256 * term] = narrow<bf16_t>(bf16_terms_near_max_k[term] * column_scale);
         }
-        backend_vector<std::byte, backend_type_> const packed = pack(b, depth);
+        backend_vector<nk::byte_t, backend_type_> const packed = pack(b, depth);
         backend.call(kernel_of(angulars_fn), a.raw_values_data(), packed.raw_values_data(), angular.raw_values_data(),
                      1, 1, depth, a_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
         if (!stats.expect_status(backend.synchronize())) return;
@@ -1265,7 +1265,7 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
         auto a = make_vector<bf16_t>(backend, tiny_stride / sizeof(bf16_t)), b = make_vector<bf16_t>(backend, 4);
         for (std::size_t index = 0; index < 4; ++index)
             a[index] = narrow<bf16_t>(query[index]), b[index] = narrow<bf16_t>(column[index]);
-        backend_vector<std::byte, backend_type_> const packed = pack(b, 4);
+        backend_vector<nk::byte_t, backend_type_> const packed = pack(b, 4);
         backend.call(kernel_of(angulars_fn), a.raw_values_data(), packed.raw_values_data(), angular.raw_values_data(),
                      1, 1, 4, tiny_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
         if (!stats.expect_status(backend.synchronize())) return;
@@ -1276,7 +1276,7 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
     backend_vector<bf16_t, backend_type_> a = make_vector<bf16_t>(backend, infinite_stride / sizeof(bf16_t)),
                                           b = make_vector<bf16_t>(backend, 2);
     a[0] = narrow<bf16_t>(infinity), b[0] = narrow<bf16_t>(-infinity), a[1] = b[1] = narrow<bf16_t>(0.0);
-    backend_vector<std::byte, backend_type_> const packed = pack(b, 2);
+    backend_vector<nk::byte_t, backend_type_> const packed = pack(b, 2);
     backend.call(kernel_of(angulars_fn), a.raw_values_data(), packed.raw_values_data(), angular.raw_values_data(), 1, 1,
                  2, infinite_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
     if (!stats.expect_status(backend.synchronize())) return;
@@ -1373,8 +1373,8 @@ void expect_dots_pack_norms_near_max(error_stats_t &stats, backend_type_ &backen
         expect_packed_norm_near_max_bf16(
             stats, backend,
             [&](backend_vector<bf16_t, backend_type_> const &b,
-                std::size_t depth) -> backend_vector<std::byte, backend_type_> {
-                backend_vector<std::byte, backend_type_> packed = make_vector<std::byte>(
+                std::size_t depth) -> backend_vector<nk::byte_t, backend_type_> {
+                backend_vector<nk::byte_t, backend_type_> packed = make_vector<nk::byte_t>(
                     backend, pack_size_bytes(stats, packed_size_fn, 1, depth));
                 if (transposed)
                     backend.call(pack_transposed_fn, b.raw_values_data(), 1, depth, sizeof(bf16_t),
@@ -1424,7 +1424,7 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
         typename scalar_type_::cref_t const first {codes.raw_values_data(), scales.raw_values_data(),
                                                    tensor.raw_values_data()};
         nk::scaled_matrix_view<scalar_type_> const a {first, rows, 0, 0}, b {first, columns, 0, 0};
-        backend_vector<std::byte, backend_type_> result = make_vector<std::byte>(backend, rows * pitch);
+        backend_vector<nk::byte_t, backend_type_> result = make_vector<nk::byte_t>(backend, rows * pitch);
         fill_padding_canary(result, rows, row_bytes, pitch);
         if (!multiply_packed(stats, backend, packed_size_fn, pack_fn, dots_fn, a, b, result, pitch)) return;
         for (std::size_t row = 0; row < rows; ++row)
@@ -1623,7 +1623,7 @@ void expect_dots_bf16_edges(error_stats_t &stats, backend_type_ &backend, pack_s
     auto a = make_vector<scalar_t>(backend, a_stride / sizeof(scalar_t));
     auto b = make_vector<scalar_t>(backend, columns * depth);
     auto c = make_vector<result_t>(backend, columns);
-    auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
+    auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
     for (std::size_t index = 0; index < depth; ++index) a[index] = narrow<scalar_t>(index == 7 ? 0.0 : 1.0);
     nk::matrix_span<scalar_t> const inputs {b.data(), columns, depth};
     for (std::size_t column = 0; column < columns; ++column)
@@ -1685,8 +1685,8 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
          b = make_vector<scalar_t>(backend, columns * b_stride_values * dimensions_per_value);
     auto c = make_vector<result_t>(backend, nk::divide_round_up(rows * c_stride, sizeof(result_t)));
     std::size_t const packed_bytes = pack_size_bytes(stats, packed_size_fn, columns, depth);
-    auto b_packed = make_vector<std::byte>(backend, packed_bytes),
-         b_windows = make_vector<std::byte>(backend, packed_bytes);
+    auto b_packed = make_vector<nk::byte_t>(backend, packed_bytes),
+         b_windows = make_vector<nk::byte_t>(backend, packed_bytes);
     nk_workspace_t const workspace = workspace_of(stats, backend, dots_fn, rows, columns, depth);
     auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
 
@@ -1746,7 +1746,7 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
                     strided_matrix(a.data(), rows, depth, a_stride_values),
                     strided_matrix(b.data(), columns, depth, b_stride_values));
         }
-        std::byte const *const c_bytes = reinterpret_cast<std::byte const *>(c.raw_values_data());
+        nk::byte_t const *const c_bytes = reinterpret_cast<nk::byte_t const *>(c.raw_values_data());
         for (std::size_t cell = 0; !special && cell != rows * columns; ++cell) {
             result_t actual;
             std::memcpy(&actual, c_bytes + cell / columns * c_stride + cell % columns * sizeof(actual), sizeof(actual));
@@ -1989,9 +1989,9 @@ error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
         // Odd byte strides deliberately misalign typed reads and writes.
         constexpr std::size_t rows = 3, c_pitch = sizeof(gradient_t) + 1, a_pitch = sizeof(scalar_t) + 1,
                               b_pitch = c_pitch;
-        auto c_gradient = make_vector<std::byte>(backend, rows * c_pitch);
-        auto a = make_vector<std::byte>(backend, rows * a_pitch);
-        auto b_gradient = make_vector<std::byte>(backend, b_pitch + sizeof(raw_gradient_t));
+        auto c_gradient = make_vector<nk::byte_t>(backend, rows * c_pitch);
+        auto a = make_vector<nk::byte_t>(backend, rows * a_pitch);
+        auto b_gradient = make_vector<nk::byte_t>(backend, b_pitch + sizeof(raw_gradient_t));
         double expected = 0;
         for (std::size_t row = 0; row < rows; ++row) {
             gradient_t const gradient = narrow<gradient_t>(0.5 + row);
@@ -2000,7 +2000,7 @@ error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
             std::memcpy(a.raw_values_data() + row * a_pitch, &value, sizeof(value));
             expected += to_double(gradient) * to_double(value);
         }
-        std::byte *const output = b_gradient.raw_values_data() + 1;
+        nk::byte_t *const output = b_gradient.raw_values_data() + 1;
         if (!stats.expect_status(gradients(reinterpret_cast<raw_gradient_t const *>(c_gradient.raw_values_data()),
                                            reinterpret_cast<typename scalar_t::raw_t const *>(a.raw_values_data()),
                                            reinterpret_cast<raw_gradient_t *>(output), rows, 1, 1, c_pitch, a_pitch,
@@ -2087,7 +2087,7 @@ void check_dots_symmetric_case(error_stats_t &stats, backend_type_ &backend, sym
     std::size_t const stride_values = stride / sizeof(scalar_t);
 
     auto a = make_vector<scalar_t>(backend, count * stride_values * dimensions_per_value);
-    backend_vector<std::byte, backend_type_> c = make_vector<std::byte>(backend, count * c_stride);
+    backend_vector<nk::byte_t, backend_type_> c = make_vector<nk::byte_t>(backend, count * c_stride);
     fill_random(generator, a);
     // A NaN in a vector past an interior row window still reaches the window's last column
     if constexpr (std::numeric_limits<scalar_t>::has_quiet_NaN)
@@ -2197,8 +2197,8 @@ error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_
     std::size_t const odd_stride = row_bytes % 16 == 15 ? row_bytes + 2 : row_bytes + 1;
     operand_scales<scalar_type_, backend_type_> scales = random_scales<scalar_type_>(backend, generator, count, depth,
                                                                                      aligned_stride, 1.5f);
-    auto rows = make_vector<std::byte>(backend, count * (aligned_stride + odd_stride) + 16);
-    auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, count, depth));
+    auto rows = make_vector<nk::byte_t>(backend, count * (aligned_stride + odd_stride) + 16);
+    auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, count, depth));
     auto output = make_vector<result_t>(backend, count * 2 * count);
     fill_canary(output);
 
@@ -2313,7 +2313,7 @@ void check_sets_packed_case(error_stats_t &stats, pack_size_kernel_type_ packed_
 
     auto a = make_vector<scalar_t>(rows * stride_dimensions), b = make_vector<scalar_t>(columns * stride_dimensions);
     auto c = make_vector<result_t>(rows * columns), c_reference = make_vector<result_t>(rows * columns);
-    nk::vector<std::byte> b_packed = make_vector<std::byte>(pack_size_bytes(stats, packed_size_fn, columns, depth));
+    nk::vector<nk::byte_t> b_packed = make_vector<nk::byte_t>(pack_size_bytes(stats, packed_size_fn, columns, depth));
     fill_random(generator, a);
     fill_random(generator, b);
     if constexpr (jaccard) std::memset(a.raw_values_data(), 0, stride), std::memset(b.raw_values_data(), 0, stride);
@@ -2577,7 +2577,7 @@ void check_spatials_packed_case(error_stats_t &stats, backend_type_ &backend, pa
     auto a = make_vector<scalar_t>(backend, rows * stride_values * dimensions_per_value),
          b = make_vector<scalar_t>(backend, columns * stride_values * dimensions_per_value);
     auto c = make_vector<result_t>(backend, rows * columns);
-    auto b_packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
+    auto b_packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
     fill_random(generator, a);
     fill_random(generator, b);
     if constexpr (!angular) std::memset(a.raw_values_data(), 0, stride);
@@ -2665,7 +2665,7 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
         scale_codes[0] = 253, scale_codes[1] = 1;
         nk_mxfp8e5m2_cref_t const a {codes.raw_values_data(), scales.raw_values_data()};
         nk_mxfp8e5m2_cref_t const b {codes.raw_values_data() + 32, scales.raw_values_data() + 1};
-        auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, 1, 32));
+        auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, 1, 32));
         auto result = make_vector<result_t>(backend, 1);
         backend.call(pack_fn, &b, 1, 32, 32, packed.raw_values_data(), 0, 1);
         backend.call(kernel_of(spatials_fn), &a, packed.raw_values_data(), result.raw_values_data(), 1, 1, 32, 32,
@@ -2678,7 +2678,7 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
     constexpr nk_kernel_kind_t packed_kind = angular ? nk_kernel_angulars_packed_k : nk_kernel_euclideans_packed_k;
     auto const launch = [&](auto operand, std::size_t rows, std::size_t depth, std::size_t stride, auto c,
                             std::size_t c_stride) {
-        auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, rows, depth));
+        auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, rows, depth));
         backend.call(pack_fn, operand, rows, depth, stride, packed.raw_values_data(), 0, rows);
         backend.call(kernel_of(spatials_fn), operand, packed.raw_values_data(), c, rows, rows, depth, stride, c_stride,
                      nullptr, 0);
@@ -2689,8 +2689,8 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
                   std::numeric_limits<scalar_type_>::max_exponent == std::numeric_limits<float>::max_exponent &&
                   std::numeric_limits<scalar_type_>::digits < std::numeric_limits<float>::digits) {
         auto const pack_row = [&](backend_vector<bf16_t, backend_type_> const &b,
-                                  std::size_t depth) -> backend_vector<std::byte, backend_type_> {
-            backend_vector<std::byte, backend_type_> packed = make_vector<std::byte>(
+                                  std::size_t depth) -> backend_vector<nk::byte_t, backend_type_> {
+            backend_vector<nk::byte_t, backend_type_> packed = make_vector<nk::byte_t>(
                 backend, pack_size_bytes(stats, packed_size_fn, 1, depth));
             backend.call(pack_fn, b.raw_values_data(), 1, depth, depth * sizeof(bf16_t), packed.raw_values_data(), 0,
                          1);
@@ -3103,7 +3103,7 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
                     blocks[crossed.high] = narrow<ue8m0_t>(0x1p97f);
                 }
     }
-    auto key_value_packed = make_vector<std::byte>(
+    auto key_value_packed = make_vector<nk::byte_t>(
         backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
                                  segments.count()));
     // Allocated before any launch: Windows faults on host writes to managed memory then
@@ -3250,8 +3250,8 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, packe
         }
     std::size_t const bytes = pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth,
                                               key_tokens, segments.count());
-    auto packed = make_vector<std::byte>(backend, bytes), expected = make_vector<std::byte>(backend, bytes);
-    auto const pack = [&](std::vector<nk_u32_t> const &lengths, backend_vector<std::byte, backend_type_> &into,
+    auto packed = make_vector<nk::byte_t>(backend, bytes), expected = make_vector<nk::byte_t>(backend, bytes);
+    auto const pack = [&](std::vector<nk_u32_t> const &lengths, backend_vector<nk::byte_t, backend_type_> &into,
                           std::size_t tasks_end) {
         auto const grown = make_attention_segments(backend, lengths, queries, spare(lengths));
         backend.call(pack_fn, layout.key_value_head_count, layout.depth, grown.key_offsets.values_data(),
@@ -3434,7 +3434,7 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
     auto query_gradient = make_vector<gradient_t>(backend, query_tokens * query_gradient_width);
     auto key_gradient = make_vector<gradient_t>(backend, key_tokens * layout.key_value_width()),
          value_gradient = make_vector<gradient_t>(backend, key_tokens * layout.key_value_width());
-    auto key_value_packed = make_vector<std::byte>(
+    auto key_value_packed = make_vector<nk::byte_t>(
         backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
                                  segments.count()));
     nk_workspace_t const workspace_record = workspace_of(stats, backend, gradients_fn, layout.head_count,

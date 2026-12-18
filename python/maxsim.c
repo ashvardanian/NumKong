@@ -152,7 +152,7 @@ static PyType_Slot MaxSimPackedMatrix_slots[] = {
 PyType_Spec MaxSimPackedMatrix_spec = {
     .name = "numkong.MaxSimPackedMatrix",
     .basicsize = sizeof(MaxSimPackedMatrix),
-    .itemsize = sizeof(char),
+    .itemsize = sizeof(nk_byte_t),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     .slots = MaxSimPackedMatrix_slots,
 };

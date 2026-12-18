@@ -1071,20 +1071,23 @@ PyObject *workspace_from_record(nk_workspace_t const *record, nk_size_t slots) {
     return named_sizes(WorkspaceType, fields);
 }
 
-int nk_py_workspace_open(nk_py_workspace_t *workspace, PyObject *object, int on_gpu) {
+int nk_py_workspace_open(nk_py_workspace_t *workspace, PyObject *object, nk_size_t needed,
+                         nk_capability_t capabilities) {
     nk_buffer_backing_t backing;
     workspace->view.obj = NULL, workspace->data = workspace->allocated = NULL;
     workspace->bytes = workspace->allocated_bytes = workspace->slot_bytes = 0;
+    workspace->capabilities = capabilities;
     if (!object) return 1;
     // A view's parent is its unified root, which alone records the capabilities it came from
     Tensor const *tensor = PyObject_TypeCheck(object, TensorType) ? (Tensor const *)object : NULL;
     if (tensor && tensor->parent && PyObject_TypeCheck(tensor->parent, TensorType))
         tensor = (Tensor const *)tensor->parent;
-    if (on_gpu && (!tensor || (tensor->device.device_type == kDLCPU && !(tensor->capabilities & nk_cap_gpus_k)))) {
+    if ((capabilities & nk_cap_gpus_k) &&
+        (!tensor || (tensor->device.device_type == kDLCPU && !(tensor->capabilities & nk_cap_gpus_k)))) {
         PyErr_SetString(PyExc_ValueError, "workspace on a GPU must be a Tensor its device reaches");
         return 0;
     }
-    if (!nk_get_writable_buffer(object, &workspace->view, &backing, on_gpu)) {
+    if (!nk_get_writable_buffer(object, &workspace->view, &backing, (capabilities & nk_cap_gpus_k) != 0)) {
         workspace->view.obj = NULL;
         return 0;
     }
@@ -1094,12 +1097,17 @@ int nk_py_workspace_open(nk_py_workspace_t *workspace, PyObject *object, int on_
         return 0;
     }
     workspace->data = workspace->view.buf, workspace->bytes = (nk_size_t)workspace->view.len;
-    return 1;
+    if (workspace->bytes >= needed) return 1;
+    PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu", (size_t)needed,
+                 (size_t)workspace->bytes);
+    nk_py_workspace_close(workspace);
+    return 0;
 }
 
 nk_status_t nk_py_workspace_begin(nk_py_workspace_t *workspace, nk_workspace_t record, nk_size_t slots,
                                   nk_capability_t capabilities, nk_stream_t stream) {
     nk_size_t const stride = nk_size_round_up_to_multiple_(record.fastest_bytes, nk_default_alignment_k);
+    workspace->capabilities = capabilities;
     if (!record.fastest_bytes || !slots) {
         workspace->data = NULL, workspace->slot_bytes = 0;
         return nk_success_k;
@@ -1111,7 +1119,6 @@ nk_status_t nk_py_workspace_begin(nk_py_workspace_t *workspace, nk_workspace_t r
         workspace->data = workspace->allocated, workspace->slot_bytes = stride;
         return status;
     }
-    if (workspace->bytes < nk_py_workspace_span(record.smallest_bytes, slots)) return nk_unexpected_dimensions_k;
     nk_size_t const padding = (nk_default_alignment_k - (uintptr_t)workspace->data % nk_default_alignment_k) %
                               nk_default_alignment_k;
     nk_size_t const usable = workspace->bytes > padding ? workspace->bytes - padding : 0;
@@ -1120,10 +1127,10 @@ nk_status_t nk_py_workspace_begin(nk_py_workspace_t *workspace, nk_workspace_t r
     return nk_success_k;
 }
 
-nk_status_t nk_py_workspace_end(nk_py_workspace_t *workspace, nk_capability_t capabilities, nk_stream_t stream) {
+nk_status_t nk_py_workspace_end(nk_py_workspace_t *workspace, nk_stream_t stream) {
     nk_status_t const status = workspace->allocated
                                    ? nk_memory_free_unified_best(workspace->allocated, workspace->allocated_bytes,
-                                                                 capabilities, stream)
+                                                                 workspace->capabilities, stream)
                                    : nk_success_k;
     workspace->allocated = NULL;
     return status;

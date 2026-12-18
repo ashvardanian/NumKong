@@ -178,7 +178,7 @@ static PyObject *implement_dense_metric( //
     // We take the maximum of the two counts, because if only one entry is present in one of the arrays,
     // all distances will be computed against that single entry.
     size_t const count_pairs = a_parsed.rows > b_parsed.rows ? a_parsed.rows : b_parsed.rows;
-    char *distances_start = NULL;
+    nk_byte_t *distances_start = NULL;
     size_t distances_stride = 0;
 
     // Allocate the output matrix if it wasn't provided
@@ -467,13 +467,13 @@ static int metric_to_batch_kinds( //
 }
 
 /** Pairwise loop fallback: one pair at a time through a scalar metric kernel, until one fails. */
-static nk_status_t cdist_pairwise_loop(                            //
-    nk_metric_dense_punned_t metric, nk_stream_t stream,           //
-    char const *a_start, nk_size_t a_count, nk_size_t a_stride,    //
-    char const *b_start, nk_size_t b_count, nk_size_t b_stride,    //
-    nk_size_t dimensions,                                          //
-    nk_dtype_t kernel_out_dtype, nk_dtype_t out_dtype,             //
-    char *out, nk_size_t out_row_stride, nk_size_t out_col_stride, //
+static nk_status_t cdist_pairwise_loop(                                 //
+    nk_metric_dense_punned_t metric, nk_stream_t stream,                //
+    nk_byte_t const *a_start, nk_size_t a_count, nk_size_t a_stride,    //
+    nk_byte_t const *b_start, nk_size_t b_count, nk_size_t b_stride,    //
+    nk_size_t dimensions,                                               //
+    nk_dtype_t kernel_out_dtype, nk_dtype_t out_dtype,                  //
+    nk_byte_t *out, nk_size_t out_row_stride, nk_size_t out_col_stride, //
     int const is_symmetric) {
     for (nk_size_t i = 0; i < a_count; ++i)
         for (nk_size_t j = 0; j < b_count; ++j) {
@@ -482,10 +482,10 @@ static nk_status_t cdist_pairwise_loop(                            //
             nk_status_t const status = metric(a_start + i * a_stride, b_start + j * b_stride, dimensions, &result,
                                               stream);
             if (status != nk_success_k) return status;
-            char *ptr_ij = out + i * out_row_stride + j * out_col_stride;
+            nk_byte_t *ptr_ij = out + i * out_row_stride + j * out_col_stride;
             nk_scalar_buffer_export(&result, kernel_out_dtype, ptr_ij, out_dtype);
             if (is_symmetric) {
-                char *ptr_ji = out + j * out_row_stride + i * out_col_stride;
+                nk_byte_t *ptr_ji = out + j * out_row_stride + i * out_col_stride;
                 nk_scalar_buffer_export(&result, kernel_out_dtype, ptr_ji, out_dtype);
             }
         }
@@ -493,11 +493,11 @@ static nk_status_t cdist_pairwise_loop(                            //
 }
 
 /** Batch symmetric path: compute C = A × Aᵀ via a SIMD-optimized symmetric kernel. */
-static nk_status_t cdist_batch_symmetric(                            //
-    nk_kernel_kind_t symmetric_kind, nk_dtype_t dtype,               //
-    nk_capability_t capabilities, nk_stream_t stream,                //
-    char const *vectors, nk_size_t vector_count, nk_size_t depth,    //
-    nk_size_t vectors_stride, char *result, nk_size_t result_stride, //
+static nk_status_t cdist_batch_symmetric(                                 //
+    nk_kernel_kind_t symmetric_kind, nk_dtype_t dtype,                    //
+    nk_capability_t capabilities, nk_stream_t stream,                     //
+    nk_byte_t const *vectors, nk_size_t vector_count, nk_size_t depth,    //
+    nk_size_t vectors_stride, nk_byte_t *result, nk_size_t result_stride, //
     nk_size_t threads) {
     nk_dots_symmetric_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
@@ -518,12 +518,12 @@ static nk_status_t cdist_batch_symmetric(                            //
 }
 
 /** Batch packed path: pack B, then compute C = A × Bᵀ via a SIMD-optimized kernel. */
-static nk_status_t cdist_batch_packed(                                     //
-    nk_kernel_kind_t packed_kind, nk_dtype_t dtype,                        //
-    nk_capability_t capabilities, nk_stream_t stream,                      //
-    char const *a, nk_size_t rows, nk_size_t a_stride,                     //
-    char const *b, nk_size_t columns, nk_size_t b_stride, nk_size_t depth, //
-    char *c, nk_size_t c_stride, nk_size_t threads) {
+static nk_status_t cdist_batch_packed(                                          //
+    nk_kernel_kind_t packed_kind, nk_dtype_t dtype,                             //
+    nk_capability_t capabilities, nk_stream_t stream,                           //
+    nk_byte_t const *a, nk_size_t rows, nk_size_t a_stride,                     //
+    nk_byte_t const *b, nk_size_t columns, nk_size_t b_stride, nk_size_t depth, //
+    nk_byte_t *c, nk_size_t c_stride, nk_size_t threads) {
 
     // All metric families reuse the dots pack_size / pack kernels
     nk_dots_pack_size_punned_t size_fn = NULL;
@@ -685,7 +685,7 @@ static PyObject *implement_cdist(                        //
         PyErr_SetString(PyExc_OverflowError, "cdist result size (a_rows * b_rows) overflows size_t");
         goto cleanup;
     }
-    char *distances_start = NULL;
+    nk_byte_t *distances_start = NULL;
     size_t distances_rows_stride = 0;
     size_t distances_columns_stride = 0;
 

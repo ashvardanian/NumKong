@@ -34,7 +34,7 @@ extern "C" {
 typedef struct {
 
     /** Pointer to the first element. */
-    char *data;
+    nk_byte_t *data;
 
     /** Vector size for 1D, or column count for 2D. */
     size_t columns;
@@ -72,7 +72,7 @@ typedef struct {
     Py_ssize_t const *strides;
 
     /** Data pointer. */
-    char *data;
+    nk_byte_t *data;
 } nk_tensor_view_t;
 
 /** Metadata for a single dtype. */
@@ -251,17 +251,22 @@ typedef struct {
     nk_byte_t *data;
     void *allocated;
     nk_size_t bytes, allocated_bytes, slot_bytes;
+
+    /** The mask @c nk_py_workspace_begin allocated with, and @c nk_py_workspace_end frees with. */
+    nk_capability_t capabilities;
 } nk_py_workspace_t;
 
-/** Takes @p object, or nothing for NULL, as a buffer the call reaches; with the GIL, 0 raises. */
-int nk_py_workspace_open(nk_py_workspace_t *workspace, PyObject *object, int on_gpu);
+/** Takes @p object, or nothing for NULL, as a buffer of at least @p needed bytes the devices of
+ *  @p capabilities reach; with the GIL, 0 raises. */
+int nk_py_workspace_open(nk_py_workspace_t *workspace, PyObject *object, nk_size_t needed,
+                         nk_capability_t capabilities);
 
 /** Cuts @p slots slots of @p record from the opened buffer, or allocates them; without the GIL. */
 nk_status_t nk_py_workspace_begin(nk_py_workspace_t *workspace, nk_workspace_t record, nk_size_t slots,
                                   nk_capability_t capabilities, nk_stream_t stream);
 
 /** Frees what @c nk_py_workspace_begin allocated, in @p stream order; without the GIL. */
-nk_status_t nk_py_workspace_end(nk_py_workspace_t *workspace, nk_capability_t capabilities, nk_stream_t stream);
+nk_status_t nk_py_workspace_end(nk_py_workspace_t *workspace, nk_stream_t stream);
 
 /** Releases the view @c nk_py_workspace_open took; holds the GIL. */
 void nk_py_workspace_close(nk_py_workspace_t *workspace);

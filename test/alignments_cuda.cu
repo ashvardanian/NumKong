@@ -323,7 +323,7 @@ static nk_status_t warpingprocrustes_warps_(
     std::size_t const slot_bytes = nk_size_round_up_to_multiple_(scratch_bytes, 256);
     auto scratch = make_vector<nk::byte_t>(backend, chains * chains * slot_bytes);
     kernel<<<static_cast<unsigned>(chains * chains), 32, 0, reinterpret_cast<alignments_stream_t>(backend.stream)>>>(
-        packs, chains, std::span<nk::byte_t> scratch, results);
+        packs, chains, scratch, results);
     return backend.synchronize();
 }
 

@@ -378,7 +378,7 @@ static PyObject *ShapesPackedMatrix_copy(PyObject *self, PyObject *const *args, 
 
     nk_status_t status = nk_success_k;
     PyThreadState *save = PyEval_SaveThread();
-    char *pack = storage->data + table_bytes;
+    nk_byte_t *pack = storage->data + table_bytes;
     for (nk_size_t index = 0; index != source->clouds; ++index) {
         nk_size_t bytes, points;
         status = shapes_packed_points(source, index, &points);
@@ -422,7 +422,7 @@ static PyType_Slot ShapesPackedMatrix_slots[] = {
 PyType_Spec ShapesPackedMatrix_spec = {
     .name = "numkong.ShapesPackedMatrix",
     .basicsize = sizeof(ShapesPackedMatrix),
-    .itemsize = sizeof(char),
+    .itemsize = sizeof(nk_byte_t),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     .slots = ShapesPackedMatrix_slots,
 };
@@ -446,7 +446,7 @@ static int shapes_cloud_buffer(PyObject *cloud, Py_buffer *buffer, nk_buffer_bac
 /** One cloud of a pack: its acquired buffer, its points as the kernel reads them, and its pack. */
 typedef struct shapes_pack_source_t {
     Py_buffer buffer;
-    char *points;
+    nk_byte_t *points;
     nk_size_t count;
     int owns_points;
     void *pack;
@@ -565,7 +565,7 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
     packed->storage = NULL;
     packed->packs = packed->table;
 
-    char *pack = (char *)packed->table + pointers_bytes;
+    nk_byte_t *pack = (nk_byte_t *)packed->table + pointers_bytes;
     pack += (nk_default_alignment_k - (uintptr_t)pack % nk_default_alignment_k) % nk_default_alignment_k;
     for (Py_ssize_t index = 0; index != count; ++index) {
         nk_size_t bytes = 0;
@@ -688,7 +688,7 @@ typedef struct shapes_packed_task_t {
     nk_size_t columns;
     nk_size_t row_points;
     nk_size_t column_points;
-    char *results;
+    nk_byte_t *results;
     nk_size_t results_stride;
     nk_f32_t *rotations;
     nk_byte_t *workspace;
@@ -703,7 +703,7 @@ static nk_status_t shapes_packed_block_(shapes_packed_task_t const *task, nk_siz
                                         nk_size_t first, nk_size_t columns, void *workspace) {
     void const *const *a_packed = task->a_packed + row, *const *b_packed = task->b_packed + first;
     nk_size_t const row_points = task->row_points, column_points = task->column_points;
-    char *results = task->results + row * task->results_stride + first * (task->results_stride / task->columns);
+    nk_byte_t *results = task->results + row * task->results_stride + first * (task->results_stride / task->columns);
     nk_f32_t *rotations = task->rotations ? task->rotations + (row * task->columns + first) * 9 : NULL;
     if (task->kind == nk_kernel_rmsds_packed_k)
         return ((nk_rmsds_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, row_points, column_points,
@@ -838,13 +838,9 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
     // Each window solves in its own workspace, so there are no more windows than workers, and a
     // GPU parallelizes every pair itself in one launch rather than the thread pool
     nk_size_t const windows = on_gpu ? 1 : shapes_windows(threads, a->clouds * b->clouds);
-    if (!nk_py_workspace_open(&scratch, workspace_object, on_gpu)) goto cleanup;
-    nk_size_t const needed = nk_py_workspace_span(record.smallest_bytes, windows);
-    if (scratch.bytes < needed && workspace_object) {
-        PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu", (size_t)needed,
-                     (size_t)scratch.bytes);
+    if (!nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(record.smallest_bytes, windows),
+                              capabilities))
         goto cleanup;
-    }
 
     // An empty Tensor holds no data pointer for the kernel to write through
     if (a->clouds && b->clouds) {
@@ -871,7 +867,7 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
         if (status == nk_success_k)
             status = on_gpu ? shapes_packed_tile_(0, 0, &task)
                             : nk_parallel_for_tiles(windows, threads, shapes_packed_tile_, &task);
-        nk_status_t const ended = nk_py_workspace_end(&scratch, capabilities, stream);
+        nk_status_t const ended = nk_py_workspace_end(&scratch, stream);
         if (status == nk_success_k) status = ended;
         PyEval_RestoreThread(save);
     }

@@ -61,9 +61,9 @@ typedef struct {
 /** One C = A × Bᵀ against a packed B, for plain dtypes, named as the kernel names its arguments. */
 typedef struct {
     nk_dots_packed_punned_t kernel;
-    char const *a;
+    nk_byte_t const *a;
     void const *b_packed;
-    char *c;
+    nk_byte_t *c;
     nk_size_t rows;
     nk_size_t columns;
     nk_size_t depth;
@@ -77,11 +77,11 @@ typedef struct {
 /** One Gram matrix C = A × Aᵀ over rows [rows_begin, rows_end), for plain dtypes. */
 typedef struct {
     nk_dots_symmetric_punned_t kernel;
-    char const *vectors;
+    nk_byte_t const *vectors;
     nk_size_t vector_count;
     nk_size_t depth;
     nk_size_t vectors_stride;
-    char *result;
+    nk_byte_t *result;
     nk_size_t result_stride;
     nk_size_t rows_begin;
     nk_size_t rows_end;

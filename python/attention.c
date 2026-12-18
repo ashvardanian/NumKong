@@ -109,7 +109,7 @@ static nk_status_t attention_gradients_tile_(nk_size_t tile_index, nk_size_t wor
         arguments->head_count, arguments->key_value_head_count, arguments->depth, arguments->query_offsets,
         arguments->query_token_count, arguments->scale, arguments->keys_before, arguments->keys_after,
         arguments->queries, arguments->query_stride, arguments->key_value_packed, task->output, task->output_gradient,
-        arguments->output_stride, arguments->log_sum_exp, (nk_f32_t *)arguments->output, task->query_gradient_stride,
+        arguments->output_stride, arguments->log_sum_exp, arguments->output, task->query_gradient_stride,
         task->key_gradient, task->value_gradient, task->key_value_gradient_stride, tasks_begin,
         tasks_begin + task->tasks_per_tile, arguments->workspace + worker_index * arguments->workspace_bytes,
         arguments->workspace_bytes, arguments->stream);
@@ -243,7 +243,7 @@ static PyType_Slot AttentionPackedMatrix_slots[] = {
 PyType_Spec AttentionPackedMatrix_spec = {
     .name = "numkong.AttentionPackedMatrix",
     .basicsize = sizeof(PackedBuffer),
-    .itemsize = sizeof(char),
+    .itemsize = sizeof(nk_byte_t),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     .slots = AttentionPackedMatrix_slots,
 };
@@ -863,15 +863,9 @@ PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t
     nk_py_workspace_t scratch;
     if (!attention_workspace_record_(nk_kernel_attention_packed_workspace_k, packed->dtype, capabilities,
                                      &task.arguments, &record) ||
-        !nk_py_workspace_open(&scratch, workspace_object, on_gpu))
+        !nk_py_workspace_open(&scratch, workspace_object,
+                              nk_py_workspace_span(record.smallest_bytes, on_gpu ? 1 : threads), capabilities))
         return attention_buffers_release_(&buffers);
-    nk_size_t const needed = nk_py_workspace_span(record.smallest_bytes, on_gpu ? 1 : threads);
-    if (scratch.bytes < needed && workspace_object) {
-        PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu", (size_t)needed,
-                     (size_t)scratch.bytes);
-        nk_py_workspace_close(&scratch);
-        return attention_buffers_release_(&buffers);
-    }
     nk_u32_t const *query_offsets = task.arguments.query_offsets;
     task.tasks_begin = query_offsets[0] * task.arguments.head_count;
     task.task_count = task.arguments.query_token_count * task.arguments.head_count - task.tasks_begin;
@@ -884,7 +878,7 @@ PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t
     if (status == nk_success_k)
         status = on_gpu ? attention_tile_(0, 0, &task)
                         : nk_parallel_for_tiles(task.window_count, threads, attention_tile_, &task);
-    nk_status_t const ended = nk_py_workspace_end(&scratch, capabilities, stream);
+    nk_status_t const ended = nk_py_workspace_end(&scratch, stream);
     if (status == nk_success_k) status = ended;
     PyEval_RestoreThread(save);
     nk_py_workspace_close(&scratch);
@@ -1083,17 +1077,12 @@ PyObject *api_attention_packed_gradients(PyObject *self, PyObject *const *args, 
     task.value_gradient = (nk_f32_t *)value_gradient->data;
     task.key_value_gradient_stride = key_row_values * sizeof(nk_f32_t);
     nk_workspace_t record;
+    nk_size_t const slots = on_gpu ? 1 : threads ? threads : nk_parallel_concurrency();
     if (!attention_workspace_record_(nk_kernel_attention_packed_gradients_workspace_k, packed->dtype, capabilities,
                                      &task.arguments, &record) ||
-        !nk_py_workspace_open(&scratch, workspace_object, on_gpu))
+        !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(record.smallest_bytes, slots),
+                              capabilities))
         goto release;
-    nk_size_t const slots = on_gpu ? 1 : threads ? threads : nk_parallel_concurrency();
-    nk_size_t const needed = nk_py_workspace_span(record.smallest_bytes, slots);
-    if (scratch.bytes < needed && workspace_object) {
-        PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu", (size_t)needed,
-                     (size_t)scratch.bytes);
-        goto release;
-    }
 
     // A GPU covers the whole segment*kv_head grid itself, in one launch
     nk_size_t const task_count = task.arguments.segment_count * task.arguments.key_value_head_count;
@@ -1104,7 +1093,7 @@ PyObject *api_attention_packed_gradients(PyObject *self, PyObject *const *args, 
     if (status == nk_success_k)
         status = on_gpu ? attention_gradients_tile_(0, 0, &task)
                         : nk_parallel_for_tiles(task_count, threads, attention_gradients_tile_, &task);
-    nk_status_t const ended = nk_py_workspace_end(&scratch, capabilities, stream);
+    nk_status_t const ended = nk_py_workspace_end(&scratch, stream);
     if (status == nk_success_k) status = ended;
     PyEval_RestoreThread(save);
     if (check_status(status))

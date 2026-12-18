@@ -188,7 +188,7 @@ error_stats_t test_scale(typename scalar_type_::scale_kernel_t kernel) {
     split_mix_generator_t generator(case_stream_key());
     std::size_t const count = test_run.settings.dense_dimensions;
     auto input = make_vector<scalar_t>(backend, count), result = make_vector<scalar_t>(backend, count);
-    auto coefficients = make_vector<std::byte>(backend, 2 * sizeof(scale_t));
+    auto coefficients = make_vector<nk::byte_t>(backend, 2 * sizeof(scale_t));
     scale_t *alpha = reinterpret_cast<scale_t *>(coefficients.raw_values_data()), *beta = alpha + 1;
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
@@ -223,7 +223,7 @@ error_stats_t test_blend(typename scalar_type_::blend_kernel_t kernel) {
     std::size_t const count = test_run.settings.dense_dimensions;
     auto a = make_vector<scalar_t>(backend, count), b = make_vector<scalar_t>(backend, count);
     auto result = make_vector<scalar_t>(backend, count);
-    auto coefficients = make_vector<std::byte>(backend, 2 * sizeof(scale_t));
+    auto coefficients = make_vector<nk::byte_t>(backend, 2 * sizeof(scale_t));
     scale_t *alpha = reinterpret_cast<scale_t *>(coefficients.raw_values_data()), *beta = alpha + 1;
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
@@ -260,7 +260,7 @@ error_stats_t test_fma(typename scalar_type_::fma_kernel_t kernel) {
     std::size_t const count = test_run.settings.dense_dimensions;
     auto a = make_vector<scalar_t>(backend, count), b = make_vector<scalar_t>(backend, count);
     auto c = make_vector<scalar_t>(backend, count), result = make_vector<scalar_t>(backend, count);
-    auto coefficients = make_vector<std::byte>(backend, 2 * sizeof(scale_t));
+    auto coefficients = make_vector<nk::byte_t>(backend, 2 * sizeof(scale_t));
     scale_t *alpha = reinterpret_cast<scale_t *>(coefficients.raw_values_data()), *beta = alpha + 1;
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {

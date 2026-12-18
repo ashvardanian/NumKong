@@ -66,7 +66,7 @@ typedef struct Tensor {
     PyObject *parent;
 
     /** Data pointer: owned heap buffer when `parent == NULL`, else into parent's memory. */
-    char *data;
+    nk_byte_t *data;
 
     /** Allocated element capacity of the owned buffer (>= numel); equals numel for views. */
     size_t capacity;
@@ -212,7 +212,7 @@ Tensor *Tensor_new_unified(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shap
  *  @param[in] strides Array of byte strides.
  *  @return New Tensor view, or NULL on failure.
  */
-Tensor *Tensor_view(Tensor *source, char *data, nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape,
+Tensor *Tensor_view(Tensor *source, nk_byte_t *data, nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape,
                     Py_ssize_t const *strides);
 
 /** The device @p object's memory lives on: a Tensor's own, the CPU for any other object. */
@@ -293,7 +293,7 @@ int strides_are_c_contiguous(nk_dtype_t dtype, size_t rank, Py_ssize_t const *sh
  *  Walks the source tensor's strides recursively. For each contiguous inner slice, calls
  *  nk_cast_best, or memcpy if same dtype, directly into @p dest_data. Zero allocations.
  */
-void linearize_cast_into(char const *src_data, nk_dtype_t src_dtype, char *dest_data, nk_dtype_t dest_dtype,
+void linearize_cast_into(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data, nk_dtype_t dest_dtype,
                          size_t rank, Py_ssize_t const *shape, Py_ssize_t const *strides, size_t total_elements);
 
 /**
@@ -302,17 +302,17 @@ void linearize_cast_into(char const *src_data, nk_dtype_t src_dtype, char *dest_
  *
  *  Collapses to a single nk_cast_best when the destination is fully packed. Zero allocations.
  */
-void cast_into_strided(char const *src_data, nk_dtype_t src_dtype, char *dest_data, nk_dtype_t dest_dtype, size_t rank,
-                       Py_ssize_t const *shape, Py_ssize_t const *dest_strides);
+void cast_into_strided(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data, nk_dtype_t dest_dtype,
+                       size_t rank, Py_ssize_t const *shape, Py_ssize_t const *dest_strides);
 
 /**
  *  @brief Produce a contiguous buffer in the target dtype from arbitrary-strided input.
  *  @return Contiguous data pointer, or NULL on error. The caller must PyMem_Free it
  *      whenever @p needs_free is set.
  */
-char *ensure_contiguous_buffer(char const *src_data, nk_dtype_t src_dtype, nk_dtype_t target_dtype, size_t rank,
-                               Py_ssize_t const *shape, Py_ssize_t const *strides, size_t total_elements,
-                               int *needs_free);
+nk_byte_t *ensure_contiguous_buffer(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_dtype_t target_dtype,
+                                    size_t rank, Py_ssize_t const *shape, Py_ssize_t const *strides,
+                                    size_t total_elements, int *needs_free);
 
 /**
  *  @brief Validate that two buffers have identical shapes (element-wise compatibility).
@@ -329,51 +329,52 @@ int buffers_shapes_match(Py_buffer const *first, Py_buffer const *second);
  *
  *  @return The output base pointer, or NULL on error with a Python exception set.
  */
-char *validate_out_py_buffer(Py_buffer const *out_buffer, Py_buffer const *input_buffer, nk_dtype_t expected_dtype);
+nk_byte_t *validate_out_py_buffer(Py_buffer const *out_buffer, Py_buffer const *input_buffer,
+                                  nk_dtype_t expected_dtype);
 
 /** Compute the number of trailing contiguous dimensions shared across multiple buffers. */
 size_t shared_contiguous_tail_dimensions(Py_buffer const *buffers[], size_t buffer_count, size_t rank);
 
 /** Recursively apply a binary sum kernel to N-D tensors, stopping at the first failure. */
-nk_status_t each_sum_recursive(                                    //
-    nk_each_sum_punned_t kernel, nk_stream_t stream,               //
-    char const *a_data, char const *b_data, char *result_data,     //
-    Py_ssize_t const *shape, Py_ssize_t const *a_strides,          //
-    Py_ssize_t const *b_strides, Py_ssize_t const *result_strides, //
+nk_status_t each_sum_recursive(                                               //
+    nk_each_sum_punned_t kernel, nk_stream_t stream,                          //
+    nk_byte_t const *a_data, nk_byte_t const *b_data, nk_byte_t *result_data, //
+    Py_ssize_t const *shape, Py_ssize_t const *a_strides,                     //
+    Py_ssize_t const *b_strides, Py_ssize_t const *result_strides,            //
     size_t remaining_dims, size_t contiguous_tail_dims);
 
 /** Recursively apply a unary scale kernel to an N-D tensor, stopping at the first failure. */
 nk_status_t each_scale_recursive(                                    //
     nk_each_scale_punned_t kernel, nk_stream_t stream,               //
-    char const *a_data, char *result_data,                           //
+    nk_byte_t const *a_data, nk_byte_t *result_data,                 //
     nk_scalar_buffer_t const *alpha, nk_scalar_buffer_t const *beta, //
     Py_ssize_t const *shape, Py_ssize_t const *a_strides,            //
     Py_ssize_t const *result_strides,                                //
     size_t remaining_dims, size_t contiguous_tail_dims);
 
 /** Recursively apply a ternary FMA kernel to N-D tensors, stopping at the first failure. */
-nk_status_t each_fma_recursive(                                                    //
-    nk_each_fma_punned_t kernel, nk_stream_t stream,                               //
-    char const *a_data, char const *b_data, char const *c_data, char *result_data, //
-    nk_scalar_buffer_t const *alpha, nk_scalar_buffer_t const *beta,               //
-    Py_ssize_t const *shape, Py_ssize_t const *a_strides,                          //
-    Py_ssize_t const *b_strides, Py_ssize_t const *c_strides,                      //
-    Py_ssize_t const *result_strides,                                              //
+nk_status_t each_fma_recursive(                                                                        //
+    nk_each_fma_punned_t kernel, nk_stream_t stream,                                                   //
+    nk_byte_t const *a_data, nk_byte_t const *b_data, nk_byte_t const *c_data, nk_byte_t *result_data, //
+    nk_scalar_buffer_t const *alpha, nk_scalar_buffer_t const *beta,                                   //
+    Py_ssize_t const *shape, Py_ssize_t const *a_strides,                                              //
+    Py_ssize_t const *b_strides, Py_ssize_t const *c_strides,                                          //
+    Py_ssize_t const *result_strides,                                                                  //
     size_t remaining_dims, size_t contiguous_tail_dims);
 
 /** Recursively apply a binary blend kernel to N-D tensors, stopping at the first failure. */
-nk_status_t each_blend_recursive(                                    //
-    nk_each_blend_punned_t kernel, nk_stream_t stream,               //
-    char const *a_data, char const *b_data, char *result_data,       //
-    nk_scalar_buffer_t const *alpha, nk_scalar_buffer_t const *beta, //
-    Py_ssize_t const *shape, Py_ssize_t const *a_strides,            //
-    Py_ssize_t const *b_strides, Py_ssize_t const *result_strides,   //
+nk_status_t each_blend_recursive(                                             //
+    nk_each_blend_punned_t kernel, nk_stream_t stream,                        //
+    nk_byte_t const *a_data, nk_byte_t const *b_data, nk_byte_t *result_data, //
+    nk_scalar_buffer_t const *alpha, nk_scalar_buffer_t const *beta,          //
+    Py_ssize_t const *shape, Py_ssize_t const *a_strides,                     //
+    Py_ssize_t const *b_strides, Py_ssize_t const *result_strides,            //
     size_t remaining_dims, size_t contiguous_tail_dims);
 
 /** Recursively apply a trigonometric kernel to an N-D tensor, stopping at the first failure. */
 nk_status_t each_unary_recursive(                         //
     nk_kernel_trig_punned_t kernel, nk_stream_t stream,   //
-    char const *a_data, char *result_data,                //
+    nk_byte_t const *a_data, nk_byte_t *result_data,      //
     Py_ssize_t const *shape, Py_ssize_t const *a_strides, //
     Py_ssize_t const *result_strides,                     //
     size_t remaining_dims, size_t contiguous_tail_dims);
@@ -400,7 +401,7 @@ PyObject *api_argmax(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
 int elementwise_prepare_out(                                                    //
     PyObject *out_obj, Py_buffer *out_buffer, nk_buffer_backing_t *out_backing, //
     Py_buffer const **inputs, size_t input_count, nk_dtype_t dtype,             //
-    char **result_data, Py_ssize_t *result_strides, int *contiguous_tail,       //
+    nk_byte_t **result_data, Py_ssize_t *result_strides, int *contiguous_tail,  //
     PyObject **return_obj, int on_gpu);
 
 extern char const doc_from_pointer[];

@@ -773,8 +773,7 @@ def test_workspace_matches_the_allocated_one(capabilities, kind: str, threads: i
 @requires_cuda_or_rocm
 @pytest.mark.parametrize("kind", ["chamfers", "wassersteinprocrustes", "gromovwassersteins"])
 def test_gpu_workspace_matches_the_allocated_one(kind: str, np_rng: np.random.Generator):
-    """A GPU call scores alike in a device `workspace` of the queried bytes and in the one it allocates without it,
-    and refuses a shorter one or host memory."""
+    """A GPU call scores alike in a caller workspace and its own, and refuses a short one."""
     packs = nk.shapes_pack([random_cloud(np_rng, size) for size in (9, 21, 14)], dtype="float32").copy(GPU)
     packed = getattr(nk, f"{kind}_packed")
     record = getattr(nk, f"{kind}_packed_workspace")(packs, packs, capabilities=GPU)

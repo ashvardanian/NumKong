@@ -83,20 +83,6 @@ static napi_value nk_scalar_buffer_to_js_number(napi_env env, nk_scalar_buffer_t
     return js_result;
 }
 
-/** Returns the byte width for a given dtype. */
-static inline size_t dtype_byte_width(nk_dtype_t dtype) { return nk_dtype_bits(dtype) / NUMKONG_BITS_PER_BYTE; }
-
-/** Returns the N-API typed array type for a given output dtype. */
-static inline napi_typedarray_type napi_type_for_dtype(nk_dtype_t dtype) {
-    switch (dtype) {
-    case nk_f64_k: return napi_float64_array;
-    case nk_f32_k: return napi_float32_array;
-    case nk_i32_k: return napi_int32_array;
-    case nk_u32_k: return napi_uint32_array;
-    default: return napi_float32_array;
-    }
-}
-
 #pragma endregion Helpers
 
 #pragma region Distance API
@@ -243,7 +229,7 @@ static int read_device_arguments(napi_env env, napi_callback_info info, size_t c
 static napi_value capabilities_or_throw(napi_env env, nk_status_t status, nk_capability_t capabilities) {
     if (!check_status(env, status)) return NULL;
     napi_value result;
-    napi_create_bigint_uint64(env, (uint64_t)capabilities, &result);
+    if (napi_create_bigint_uint64(env, (uint64_t)capabilities, &result) != napi_ok) return NULL;
     return result;
 }
 
@@ -262,7 +248,7 @@ napi_value api_device_count(napi_env env, napi_callback_info info) {
     }
     if (!check_status(env, status)) return NULL;
     napi_value result;
-    napi_create_uint32(env, (uint32_t)count, &result);
+    if (napi_create_uint32(env, (uint32_t)count, &result) != napi_ok) return NULL;
     return result;
 }
 
@@ -348,8 +334,7 @@ static napi_status export_capability_names(napi_env env, napi_value exports) {
 static napi_value cast_to_f32(napi_env env, napi_callback_info info, nk_dtype_t src_dtype) {
     size_t argc = 1;
     napi_value args[1];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-    if (argc != 1) {
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 1) {
         napi_throw_error(env, NULL, "Expected 1 argument");
         return NULL;
     }
@@ -365,7 +350,7 @@ static napi_value cast_to_f32(napi_env env, napi_callback_info info, nk_dtype_t 
         return NULL;
 
     napi_value result;
-    napi_create_double(env, (double)f32_val, &result);
+    if (napi_create_double(env, (double)f32_val, &result) != napi_ok) return NULL;
     return result;
 }
 
@@ -373,8 +358,7 @@ static napi_value cast_to_f32(napi_env env, napi_callback_info info, nk_dtype_t 
 static napi_value cast_from_f32(napi_env env, napi_callback_info info, nk_dtype_t dst_dtype) {
     size_t argc = 1;
     napi_value args[1];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-    if (argc != 1) {
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 1) {
         napi_throw_error(env, NULL, "Expected 1 argument");
         return NULL;
     }
@@ -391,7 +375,7 @@ static napi_value cast_from_f32(napi_env env, napi_callback_info info, nk_dtype_
         return NULL;
 
     napi_value result;
-    napi_create_uint32(env, bits, &result);
+    if (napi_create_uint32(env, bits, &result) != napi_ok) return NULL;
     return result;
 }
 
@@ -433,20 +417,19 @@ napi_value api_cast_f32_to_e5m2(napi_env env, napi_callback_info info) { return 
 napi_value api_cast(napi_env env, napi_callback_info info) {
     size_t argc = 4;
     napi_value args[4];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-
-    if (argc != 4) {
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 4) {
         napi_throw_error(env, NULL, "cast requires 4 arguments: (src, srcType, dst, dstType)");
         return NULL;
     }
 
-    // Get source and destination arrays
     void *src_data, *dst_data;
     size_t src_len, dst_len;
     napi_typedarray_type src_type, dst_type;
-
-    napi_get_typedarray_info(env, args[0], &src_type, &src_len, &src_data, NULL, NULL);
-    napi_get_typedarray_info(env, args[2], &dst_type, &dst_len, &dst_data, NULL, NULL);
+    if (napi_get_typedarray_info(env, args[0], &src_type, &src_len, &src_data, NULL, NULL) != napi_ok ||
+        napi_get_typedarray_info(env, args[2], &dst_type, &dst_len, &dst_data, NULL, NULL) != napi_ok) {
+        napi_throw_error(env, NULL, "cast takes a source and a destination TypedArray");
+        return NULL;
+    }
 
     nk_dtype_t src_dtype = get_dtype(env, args[1]);
     nk_dtype_t dst_dtype = get_dtype(env, args[3]);
@@ -467,15 +450,13 @@ napi_value api_cast(napi_env env, napi_callback_info info) {
 static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
     size_t argc = 3;
     napi_value args[3];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-    if (argc != 3) {
+    uint32_t columns, depth;
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 3 ||
+        napi_get_value_uint32(env, args[0], &columns) != napi_ok ||
+        napi_get_value_uint32(env, args[1], &depth) != napi_ok) {
         napi_throw_error(env, NULL, "dotsPackedSize requires 3 arguments: (columns, depth, dtype)");
         return NULL;
     }
-
-    uint32_t columns, depth;
-    napi_get_value_uint32(env, args[0], &columns);
-    napi_get_value_uint32(env, args[1], &depth);
 
     nk_dtype_t dtype = get_dtype(env, args[2]);
     if (dtype == nk_dtype_unknown_k) {
@@ -496,7 +477,7 @@ static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
     if (!check_status(env, size_fn((nk_size_t)columns, (nk_size_t)depth, &byte_count))) return NULL;
 
     napi_value result;
-    napi_create_double(env, (double)byte_count, &result);
+    if (napi_create_double(env, (double)byte_count, &result) != napi_ok) return NULL;
     return result;
 }
 
@@ -507,21 +488,18 @@ static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
 static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk_kernel_kind_t pack_kind) {
     size_t argc = 5;
     napi_value args[5];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-    if (argc != 5) {
-        napi_throw_error(env, NULL, "Packing requires 5 arguments: (data, columns, depth, stride, dtype)");
-        return NULL;
-    }
-
     void *data;
     size_t data_len;
     napi_typedarray_type arr_type;
-    napi_get_typedarray_info(env, args[0], &arr_type, &data_len, &data, NULL, NULL);
-
     uint32_t columns, depth, stride;
-    napi_get_value_uint32(env, args[1], &columns);
-    napi_get_value_uint32(env, args[2], &depth);
-    napi_get_value_uint32(env, args[3], &stride);
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 5 ||
+        napi_get_typedarray_info(env, args[0], &arr_type, &data_len, &data, NULL, NULL) != napi_ok ||
+        napi_get_value_uint32(env, args[1], &columns) != napi_ok ||
+        napi_get_value_uint32(env, args[2], &depth) != napi_ok ||
+        napi_get_value_uint32(env, args[3], &stride) != napi_ok) {
+        napi_throw_error(env, NULL, "Packing requires 5 arguments: (data, columns, depth, stride, dtype)");
+        return NULL;
+    }
 
     nk_dtype_t dtype = get_dtype(env, args[4]);
     if (dtype == nk_dtype_unknown_k) {
@@ -569,8 +547,7 @@ static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk
 static napi_value api_dots_packed_shape(napi_env env, napi_callback_info info) {
     size_t argc = 2;
     napi_value args[2];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-    if (argc != 2) {
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 2) {
         napi_throw_error(env, NULL, "dotsPackedShape requires 2 arguments: (packed, dtype)");
         return NULL;
     }
@@ -601,11 +578,12 @@ static napi_value api_dots_packed_shape(napi_env env, napi_callback_info info) {
     if (!check_status(env, shape_fn(packed_data, &columns, &depth, NULL))) return NULL;
 
     napi_value result, js_columns, js_depth;
-    napi_create_object(env, &result);
-    napi_create_double(env, (double)columns, &js_columns);
-    napi_create_double(env, (double)depth, &js_depth);
-    napi_set_named_property(env, result, "columns", js_columns);
-    napi_set_named_property(env, result, "depth", js_depth);
+    if (napi_create_object(env, &result) != napi_ok ||
+        napi_create_double(env, (double)columns, &js_columns) != napi_ok ||
+        napi_create_double(env, (double)depth, &js_depth) != napi_ok ||
+        napi_set_named_property(env, result, "columns", js_columns) != napi_ok ||
+        napi_set_named_property(env, result, "depth", js_depth) != napi_ok)
+        return NULL;
     return result;
 }
 
@@ -627,19 +605,26 @@ static napi_value api_dots_pack_transposed(napi_env env, napi_callback_info info
 static napi_value api_packed_common(napi_env env, napi_callback_info info, nk_kernel_kind_t kernel_kind) {
     size_t argc = 10;
     napi_value args[10];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-    if (argc < 9 || argc > 10) {
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc < 9 || argc > 10) {
         napi_throw_error(env, NULL, "Packed operation requires 9-10 arguments (last is optional threads)");
         return NULL;
     }
 
-    // arg[0]: TypedArray a
-    void *a_data;
-    size_t a_len;
-    napi_typedarray_type a_type;
-    napi_get_typedarray_info(env, args[0], &a_type, &a_len, &a_data, NULL, NULL);
+    void *a_data, *result_data;
+    size_t a_len, result_len;
+    napi_typedarray_type a_type, result_type;
+    uint32_t rows, columns, depth, a_stride, result_stride;
+    if (napi_get_typedarray_info(env, args[0], &a_type, &a_len, &a_data, NULL, NULL) != napi_ok ||
+        napi_get_typedarray_info(env, args[2], &result_type, &result_len, &result_data, NULL, NULL) != napi_ok ||
+        napi_get_value_uint32(env, args[3], &rows) != napi_ok ||
+        napi_get_value_uint32(env, args[4], &columns) != napi_ok ||
+        napi_get_value_uint32(env, args[5], &depth) != napi_ok ||
+        napi_get_value_uint32(env, args[6], &a_stride) != napi_ok ||
+        napi_get_value_uint32(env, args[7], &result_stride) != napi_ok) {
+        napi_throw_error(env, NULL, "Packed operation takes typed arrays a and result, then integer sizes");
+        return NULL;
+    }
 
-    // arg[1]: ArrayBuffer packed
     void *packed_data;
     size_t packed_len;
     // Every pack opens with a 64-byte header, as `DotsPackedMatrix` checks, whatever its payload
@@ -647,20 +632,6 @@ static napi_value api_packed_common(napi_env env, napi_callback_info info, nk_ke
         napi_throw_error(env, NULL, "Invalid packed buffer");
         return NULL;
     }
-
-    // arg[2]: TypedArray result
-    void *result_data;
-    size_t result_len;
-    napi_typedarray_type result_type;
-    napi_get_typedarray_info(env, args[2], &result_type, &result_len, &result_data, NULL, NULL);
-
-    // args[3..7]: rows, columns, depth, aStride, resultStride
-    uint32_t rows, columns, depth, a_stride, result_stride;
-    napi_get_value_uint32(env, args[3], &rows);
-    napi_get_value_uint32(env, args[4], &columns);
-    napi_get_value_uint32(env, args[5], &depth);
-    napi_get_value_uint32(env, args[6], &a_stride);
-    napi_get_value_uint32(env, args[7], &result_stride);
 
     nk_dtype_t dtype = get_dtype(env, args[8]);
     if (dtype == nk_dtype_unknown_k) {
@@ -677,7 +648,10 @@ static napi_value api_packed_common(napi_env env, napi_callback_info info, nk_ke
     }
 
     uint32_t threads = 1;
-    if (argc == 10) napi_get_value_uint32(env, args[9], &threads);
+    if (argc == 10 && napi_get_value_uint32(env, args[9], &threads) != napi_ok) {
+        napi_throw_error(env, NULL, "threads must be an integer");
+        return NULL;
+    }
 
     nk_dots_packed_task_t const task = {.kernel = kernel,
                                         .a = a_data,
@@ -711,8 +685,7 @@ static napi_value api_dots_packed(napi_env env, napi_callback_info info) {
 static napi_value api_dots_packed_gradients(napi_env env, napi_callback_info info) {
     size_t argc = 13;
     napi_value args[13];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-    if (argc != 13) {
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 13) {
         napi_throw_error(env, NULL, "dotsPackedGradients requires 13 arguments, in the order numkong.ts passes");
         return NULL;
     }
@@ -810,32 +783,26 @@ static napi_value api_euclideans_packed(napi_env env, napi_callback_info info) {
 static napi_value api_symmetric_common(napi_env env, napi_callback_info info, nk_kernel_kind_t kernel_kind) {
     size_t argc = 10;
     napi_value args[10];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-    if (argc < 9 || argc > 10) {
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc < 9 || argc > 10) {
         napi_throw_error(env, NULL, "Symmetric operation requires 9-10 arguments (last is optional threads)");
         return NULL;
     }
 
-    // arg[0]: TypedArray vectors
-    void *vectors_data;
-    size_t vectors_len;
-    napi_typedarray_type vectors_type;
-    napi_get_typedarray_info(env, args[0], &vectors_type, &vectors_len, &vectors_data, NULL, NULL);
-
-    // arg[1]: TypedArray result
-    void *result_data;
-    size_t result_len;
-    napi_typedarray_type result_type;
-    napi_get_typedarray_info(env, args[1], &result_type, &result_len, &result_data, NULL, NULL);
-
-    // args[2..7]: vectorsCount, depth, vectorsStride, resultStride, rowsBegin, rowsEnd
+    void *vectors_data, *result_data;
+    size_t vectors_len, result_len;
+    napi_typedarray_type vectors_type, result_type;
     uint32_t vector_count, depth, vectors_stride, result_stride, rows_begin, rows_end;
-    napi_get_value_uint32(env, args[2], &vector_count);
-    napi_get_value_uint32(env, args[3], &depth);
-    napi_get_value_uint32(env, args[4], &vectors_stride);
-    napi_get_value_uint32(env, args[5], &result_stride);
-    napi_get_value_uint32(env, args[6], &rows_begin);
-    napi_get_value_uint32(env, args[7], &rows_end);
+    if (napi_get_typedarray_info(env, args[0], &vectors_type, &vectors_len, &vectors_data, NULL, NULL) != napi_ok ||
+        napi_get_typedarray_info(env, args[1], &result_type, &result_len, &result_data, NULL, NULL) != napi_ok ||
+        napi_get_value_uint32(env, args[2], &vector_count) != napi_ok ||
+        napi_get_value_uint32(env, args[3], &depth) != napi_ok ||
+        napi_get_value_uint32(env, args[4], &vectors_stride) != napi_ok ||
+        napi_get_value_uint32(env, args[5], &result_stride) != napi_ok ||
+        napi_get_value_uint32(env, args[6], &rows_begin) != napi_ok ||
+        napi_get_value_uint32(env, args[7], &rows_end) != napi_ok) {
+        napi_throw_error(env, NULL, "Symmetric operation takes typed arrays vectors and result, then integer sizes");
+        return NULL;
+    }
 
     nk_dtype_t dtype = get_dtype(env, args[8]);
     if (dtype == nk_dtype_unknown_k) {
@@ -852,7 +819,10 @@ static napi_value api_symmetric_common(napi_env env, napi_callback_info info, nk
     }
 
     uint32_t threads = 1;
-    if (argc == 10) napi_get_value_uint32(env, args[9], &threads);
+    if (argc == 10 && napi_get_value_uint32(env, args[9], &threads) != napi_ok) {
+        napi_throw_error(env, NULL, "threads must be an integer");
+        return NULL;
+    }
 
     nk_dots_symmetric_task_t const task = {.kernel = kernel,
                                            .vectors = vectors_data,

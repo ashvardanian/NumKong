@@ -125,7 +125,7 @@ static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *
         goto cleanup;
     }
 
-    char *result_data = NULL;
+    nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&a_buffer};

@@ -751,7 +751,7 @@ PyObject *api_from_dlpack(PyObject *self, PyObject *obj) {
     }
     else if (view->rank > 0) { compute_contiguous_strides(view->rank, view->shape, dtype, view->strides); }
     view->parent = (PyObject *)owner; // steals the owner's reference
-    view->data = (char *)dl_tensor->data + dl_tensor->byte_offset;
+    view->data = (nk_byte_t *)dl_tensor->data + dl_tensor->byte_offset;
     view->capacity = 1; // a view owns no storage; capacity == numel (informational)
     for (size_t i = 0; i < view->rank; i++) view->capacity *= (size_t)view->shape[i];
 

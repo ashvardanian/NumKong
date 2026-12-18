@@ -113,14 +113,8 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
     }
     nk_workspace_t record;
     if (!check_status(((nk_alignment_workspace_punned_t)workspace_kernel)(rows, columns, &record, stream)) ||
-        !nk_py_workspace_open(&scratch, workspace_object, on_gpu))
+        !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(record.smallest_bytes, 1), capabilities))
         goto cleanup;
-    nk_size_t const needed = nk_py_workspace_span(record.smallest_bytes, 1);
-    if (scratch.bytes < needed && workspace_object) {
-        PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu", (size_t)needed,
-                     (size_t)scratch.bytes);
-        goto cleanup;
-    }
     nk_u32_t *path_rows, *path_columns;
     nk_size_t capacity = rows + columns, count = 0, *count_pointer = &count;
     nk_f64_t result = 0, *result_pointer = &result;
@@ -154,7 +148,7 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
         status = ((nk_warping_punned_t)kernel)(matrix.buf, rows, columns, stride, NULL, NULL, path_rows, path_columns,
                                                capacity, count_pointer, result_pointer, scratch.data,
                                                scratch.slot_bytes, stream);
-    nk_status_t const ended = nk_py_workspace_end(&scratch, capabilities, stream);
+    nk_status_t const ended = nk_py_workspace_end(&scratch, stream);
     if (status == nk_success_k) status = ended;
     PyEval_RestoreThread(save);
     if (!check_status(status)) goto cleanup;
@@ -317,7 +311,7 @@ PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t na
             goto cleanup;
         }
         for (nk_size_t index = 0; index != count; ++index) {
-            char const *row = (char const *)path.buf + index * path.strides[0];
+            nk_byte_t const *row = (nk_byte_t const *)path.buf + index * path.strides[0];
             pairs[index] = *(nk_u32_t const *)row, pairs[count + index] = *(nk_u32_t const *)(row + path.strides[1]);
         }
         pairs_a = pairs, pairs_b = pairs + count;

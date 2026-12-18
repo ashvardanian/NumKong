@@ -228,7 +228,7 @@ static void nk_np_copyswapn_generic(void *dst, npy_intp dstride, void *src, npy_
     if (!src) return;
     if (dstride == (npy_intp)elem_size && sstride == (npy_intp)elem_size) { memcpy(dst, src, (size_t)n * elem_size); }
     else {
-        char *d = (char *)dst, *s = (char *)src;
+        nk_byte_t *d = dst, *s = src;
         for (npy_intp i = 0; i < n; i++, d += dstride, s += sstride) memcpy(d, s, elem_size);
     }
 }

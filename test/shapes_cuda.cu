@@ -150,7 +150,7 @@ static nk_status_t warp_walkers_(backend_type_ &backend,
                                  std::size_t pairs, distance_type_ *scores) noexcept {
     auto scratch = make_vector<nk::byte_t>(backend, pairs * scratch_bytes);
     kernel<<<static_cast<unsigned>(pairs), 32, 0, reinterpret_cast<shapes_stream_t>(backend.stream)>>>(
-        a_packed, b_packed, std::span<nk::byte_t> scratch, scores);
+        a_packed, b_packed, scratch, scores);
     return backend.synchronize();
 }
 

@@ -161,7 +161,7 @@ static PyType_Slot HaversinesPackedMatrix_slots[] = {
 PyType_Spec HaversinesPackedMatrix_spec = {
     .name = "numkong.HaversinesPackedMatrix",
     .basicsize = sizeof(PackedBuffer),
-    .itemsize = sizeof(char),
+    .itemsize = sizeof(nk_byte_t),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     .slots = HaversinesPackedMatrix_slots,
 };
@@ -182,7 +182,7 @@ static PyType_Slot VincentysPackedMatrix_slots[] = {
 PyType_Spec VincentysPackedMatrix_spec = {
     .name = "numkong.VincentysPackedMatrix",
     .basicsize = sizeof(PackedBuffer),
-    .itemsize = sizeof(char),
+    .itemsize = sizeof(nk_byte_t),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
     .slots = VincentysPackedMatrix_slots,
 };
@@ -250,7 +250,7 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     }
 
     PackedBuffer *packed = NULL;
-    char *latitudes_data = NULL, *longitudes_data = NULL;
+    nk_byte_t *latitudes_data = NULL, *longitudes_data = NULL;
     int latitudes_free = 0, longitudes_free = 0;
     nk_size_t const count = (nk_size_t)latitudes.shape[0];
     nk_size_t bytes = 0;
@@ -276,7 +276,7 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     Tensor *storage = on_gpu ? Tensor_new_unified(nk_u8_k, 1, &storage_bytes, capabilities, stream) : NULL;
     if (on_gpu && !storage) goto cleanup;
     packed = PackedBuffer_new(type, nk_f64_k, bytes, storage);
-    Py_XDECREF(storage);
+    Py_XDECREF((PyObject *)storage);
     if (!packed) goto cleanup;
     PyThreadState *save = PyEval_SaveThread();
     nk_status_t const status = pack_fn(latitudes_data, longitudes_data, count, PackedBuffer_data(packed), stream);
@@ -383,7 +383,7 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
     Py_buffer out = {.obj = NULL};
     nk_buffer_backing_t out_backing;
     PyObject *distances = NULL;
-    char *results = NULL;
+    nk_byte_t *results = NULL;
     nk_size_t results_stride = columns * sizeof(nk_f64_t);
     if (out_object) {
         if (!nk_get_writable_buffer(out_object, &out, &out_backing, on_gpu)) return NULL;
@@ -394,7 +394,7 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
             return NULL;
         }
         rows = (nk_size_t)out.shape[0], columns = (nk_size_t)out.shape[1];
-        distances = Py_NewRef(out_object), results = (char *)out.buf, results_stride = (nk_size_t)out.strides[0];
+        distances = Py_NewRef(out_object), results = out.buf, results_stride = (nk_size_t)out.strides[0];
     }
     else {
         Py_ssize_t const shape[2] = {(Py_ssize_t)rows, (Py_ssize_t)columns};
@@ -470,12 +470,12 @@ PyObject *api_vincentys_packed(PyObject *self, PyObject *const *args, Py_ssize_t
  *  `nk_sqeuclideans3d_*`, with @c a_stride the bytes of one row point. */
 typedef struct sqeuclideans3d_task_t {
     nk_sqeuclideans3d_punned_t kernel;
-    char const *a;
+    nk_byte_t const *a;
     nk_size_t rows;
     nk_size_t a_stride;
-    char const *b;
+    nk_byte_t const *b;
     nk_size_t columns;
-    char *results;
+    nk_byte_t *results;
     nk_size_t results_stride;
     nk_stream_t stream;
 } sqeuclideans3d_task_t;
@@ -536,7 +536,7 @@ PyObject *api_sqeuclideans3d(PyObject *self, PyObject *const *args, Py_ssize_t n
     }
 
     Tensor *distances = NULL;
-    char *a_data = NULL, *b_data = NULL;
+    nk_byte_t *a_data = NULL, *b_data = NULL;
     int a_free = 0, b_free = 0;
     nk_size_t const rows = (nk_size_t)a.shape[0], columns = (nk_size_t)b.shape[0];
     nk_sqeuclideans3d_punned_t kernel = NULL;

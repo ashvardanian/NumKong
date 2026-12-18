@@ -135,8 +135,8 @@ void check_maxsim_case(error_stats_t &stats, pack_size_kernel_type_ packed_size_
     nk_size_t query_pack_size = 0, document_pack_size = 0;
     stats.expect_status(packed_size_fn(query_count, depth, &query_pack_size));
     stats.expect_status(packed_size_fn(document_count, depth, &document_pack_size));
-    auto query_packed = make_vector<std::byte>(query_pack_size);
-    auto document_packed = make_vector<std::byte>(document_pack_size);
+    auto query_packed = make_vector<nk::byte_t>(query_pack_size);
+    auto document_packed = make_vector<nk::byte_t>(document_pack_size);
     stats.expect_status(
         pack_fn(queries.raw_values_data(), query_count, depth, stride, query_packed.raw_values_data(), nullptr));
     stats.expect_status(pack_fn(documents.raw_values_data(), document_count, depth, stride,

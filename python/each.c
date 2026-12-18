@@ -39,7 +39,7 @@ static nk_status_t each_split_run_(each_split_t const *split, nk_size_t threads)
 
 /** An operand of a row-tiled call: @c rows rows of @c width bytes, @c stride bytes apart. */
 typedef struct {
-    char const *data;
+    nk_byte_t const *data;
     nk_size_t rows, width;
     Py_ssize_t stride;
 } each_rows_span_t;
@@ -121,13 +121,13 @@ typedef struct {
     nk_scalar_buffer_t const *beta;
     Py_ssize_t const *shape;
     Py_ssize_t const *strides[4];
-    char *data[4];
+    nk_byte_t *data[4];
     size_t rank;
     size_t contiguous_tail;
 } each_nd_t;
 
 /** The shape and operand pointers of positions [begin, end) of the outermost axis of @p nd. */
-static void each_nd_window_(each_nd_t const *nd, nk_size_t begin, nk_size_t end, Py_ssize_t *shape, char **data) {
+static void each_nd_window_(each_nd_t const *nd, nk_size_t begin, nk_size_t end, Py_ssize_t *shape, nk_byte_t **data) {
     for (size_t dimension = 0; dimension < nd->rank; ++dimension) shape[dimension] = nd->shape[dimension];
     for (size_t operand = 0; operand < 4; ++operand) data[operand] = nd->data[operand];
     if (!nd->rank) return;
@@ -139,7 +139,7 @@ static void each_nd_window_(each_nd_t const *nd, nk_size_t begin, nk_size_t end,
 static nk_status_t each_fma_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
     each_nd_t const *nd = (each_nd_t const *)split;
     Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
-    char *data[4];
+    nk_byte_t *data[4];
     each_nd_window_(nd, begin, end, shape, data);
     return each_fma_recursive((nk_each_fma_punned_t)nd->kernel, nd->stream, data[0], data[1], data[2], data[3],
                               nd->alpha, nd->beta, shape, nd->strides[0], nd->strides[1], nd->strides[2],
@@ -149,7 +149,7 @@ static nk_status_t each_fma_slice_(each_split_t const *split, nk_size_t begin, n
 static nk_status_t each_blend_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
     each_nd_t const *nd = (each_nd_t const *)split;
     Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
-    char *data[4];
+    nk_byte_t *data[4];
     each_nd_window_(nd, begin, end, shape, data);
     return each_blend_recursive((nk_each_blend_punned_t)nd->kernel, nd->stream, data[0], data[1], data[2], nd->alpha,
                                 nd->beta, shape, nd->strides[0], nd->strides[1], nd->strides[2], nd->rank,
@@ -159,7 +159,7 @@ static nk_status_t each_blend_slice_(each_split_t const *split, nk_size_t begin,
 static nk_status_t each_scale_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
     each_nd_t const *nd = (each_nd_t const *)split;
     Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
-    char *data[4];
+    nk_byte_t *data[4];
     each_nd_window_(nd, begin, end, shape, data);
     return each_scale_recursive((nk_each_scale_punned_t)nd->kernel, nd->stream, data[0], data[1], nd->alpha, nd->beta,
                                 shape, nd->strides[0], nd->strides[1], nd->rank, nd->contiguous_tail);
@@ -168,7 +168,7 @@ static nk_status_t each_scale_slice_(each_split_t const *split, nk_size_t begin,
 static nk_status_t each_sum_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
     each_nd_t const *nd = (each_nd_t const *)split;
     Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
-    char *data[4];
+    nk_byte_t *data[4];
     each_nd_window_(nd, begin, end, shape, data);
     return each_sum_recursive((nk_each_sum_punned_t)nd->kernel, nd->stream, data[0], data[1], data[2], shape,
                               nd->strides[0], nd->strides[1], nd->strides[2], nd->rank, nd->contiguous_tail);
@@ -225,7 +225,7 @@ static int get_out_buffer(PyObject *out_obj, Py_buffer *out_buffer, nk_buffer_ba
 }
 
 /** Convert the compute-dtype staging buffer into the caller's possibly-strided output. */
-static void flush_cast_staging(char const *staging, nk_dtype_t compute_dtype, Py_buffer const *out_buffer,
+static void flush_cast_staging(nk_byte_t const *staging, nk_dtype_t compute_dtype, Py_buffer const *out_buffer,
                                nk_dtype_t out_dtype) {
     cast_into_strided(staging, compute_dtype, out_buffer->buf, out_dtype, (size_t)out_buffer->ndim, out_buffer->shape,
                       out_buffer->strides);
@@ -274,9 +274,9 @@ static int each_rows_of_(Py_buffer const *buffer, nk_dtype_t dtype, char const *
 typedef struct {
     each_split_t split;
     nk_each_rmsnorm_punned_t kernel;
-    char const *x;
+    nk_byte_t const *x;
     nk_f32_t const *gamma;
-    char *y;
+    nk_byte_t *y;
     nk_size_t groups, columns, x_stride, y_stride;
     nk_f32_t epsilon;
     nk_stream_t stream;
@@ -292,9 +292,9 @@ static nk_status_t each_rmsnorm_slice_(each_split_t const *split, nk_size_t begi
 typedef struct {
     each_split_t split;
     nk_each_swiglu_punned_t kernel;
-    char const *gate;
-    char const *up;
-    char *y;
+    nk_byte_t const *gate;
+    nk_byte_t const *up;
+    nk_byte_t *y;
     nk_size_t columns, gate_stride, up_stride, y_stride;
     nk_f32_t gate_scale, output_scale;
     nk_stream_t stream;
@@ -463,7 +463,7 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
         goto cleanup;
     }
 
-    char *result_data = NULL;
+    nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&a_buffer, &b_buffer, &c_buffer};
@@ -634,7 +634,7 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
         goto cleanup;
     }
 
-    char *result_data = NULL;
+    nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&a_buffer, &b_buffer};
@@ -792,7 +792,7 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
         goto cleanup;
     }
 
-    char *result_data = NULL;
+    nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&a_buffer};
@@ -948,7 +948,7 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
         goto cleanup;
     }
 
-    char *result_data = NULL;
+    nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&x_buffer};
@@ -964,7 +964,7 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
     {
         each_rmsnorm_t const call = {.split = {each_rmsnorm_slice_, rows, each_rows_tile_(groups * columns)},
                                      .kernel = kernel,
-                                     .x = (char const *)x_buffer.buf,
+                                     .x = x_buffer.buf,
                                      .gamma = gamma_ptr,
                                      .y = result_data,
                                      .groups = groups,
@@ -976,7 +976,7 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
         // An output whose rows share bytes with another row keeps the tiles on one thread
         nk_size_t const output_value_bytes = nk_max_of_two((nk_size_t)nk_dtype_bytes_per_value(dtype), (nk_size_t)1);
         each_rows_span_t const input_spans[] = {{call.x, rows, groups * columns * elem, (Py_ssize_t)x_stride},
-                                                {(char const *)call.gamma, 1, columns * sizeof(nk_f32_t), 0}};
+                                                {(nk_byte_t const *)call.gamma, 1, columns * sizeof(nk_f32_t), 0}};
         each_rows_span_t const output_span = {call.y, rows, groups * columns * output_value_bytes,
                                               (Py_ssize_t)y_stride};
         // Every row reads the whole gain, so no row may write over it
@@ -1140,7 +1140,7 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
         goto cleanup;
     }
 
-    char *result_data = NULL;
+    nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&x_buffer};
@@ -1156,7 +1156,7 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
     {
         each_rmsnorm_t const call = {.split = {each_rmsnorm_slice_, rows, each_rows_tile_(groups * columns)},
                                      .kernel = kernel,
-                                     .x = (char const *)x_buffer.buf,
+                                     .x = x_buffer.buf,
                                      .gamma = gamma_ptr,
                                      .y = result_data,
                                      .groups = groups,
@@ -1168,7 +1168,7 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
         // An output whose rows share bytes with another row keeps the tiles on one thread
         nk_size_t const output_value_bytes = nk_max_of_two((nk_size_t)nk_dtype_bytes_per_value(dtype), (nk_size_t)1);
         each_rows_span_t const input_spans[] = {{call.x, rows, groups * columns * elem, (Py_ssize_t)x_stride},
-                                                {(char const *)call.gamma, 1, columns * sizeof(nk_f32_t), 0}};
+                                                {(nk_byte_t const *)call.gamma, 1, columns * sizeof(nk_f32_t), 0}};
         each_rows_span_t const output_span = {call.y, rows, groups * columns * output_value_bytes,
                                               (Py_ssize_t)y_stride};
         // Every row reads the whole gain, so no row may write over it
@@ -1302,7 +1302,7 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
         goto cleanup;
     }
 
-    char *result_data = NULL;
+    nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&gate_buffer};
@@ -1319,8 +1319,8 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
     {
         each_swiglu_t const call = {.split = {each_swiglu_slice_, rows, each_rows_tile_(columns)},
                                     .kernel = kernel,
-                                    .gate = (char const *)gate_buffer.buf,
-                                    .up = (char const *)up_ptr,
+                                    .gate = gate_buffer.buf,
+                                    .up = up_ptr,
                                     .y = result_data,
                                     .columns = columns,
                                     .gate_stride = gate_stride,
@@ -1367,7 +1367,7 @@ char const doc_add[] =                                                          
 static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyObject *out_obj, PyObject *out_dtype_obj,
                                   nk_capability_t capabilities, nk_stream_t stream, nk_size_t threads) {
     PyObject *return_obj = NULL;
-    char *cast_staging = NULL;
+    nk_byte_t *cast_staging = NULL;
     Py_buffer a_buffer, out_buffer;
     nk_buffer_backing_t a_backing, out_backing;
     memset(&a_buffer, 0, sizeof(Py_buffer));
@@ -1413,7 +1413,7 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
             goto cleanup;
         }
 
-    char *result_data = NULL;
+    nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     nk_dtype_t out_buffer_dtype = nk_dtype_unknown_k;
     Py_buffer const *input_buffers[] = {&a_buffer};
@@ -1480,9 +1480,9 @@ cleanup:
 static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out_obj, PyObject *out_dtype_obj,
                                  nk_capability_t capabilities, nk_stream_t stream, nk_size_t threads, int on_gpu) {
     PyObject *return_obj = NULL;
-    char *a_promoted = NULL;
-    char *b_promoted = NULL;
-    char *cast_staging = NULL;
+    nk_byte_t *a_promoted = NULL;
+    nk_byte_t *b_promoted = NULL;
+    nk_byte_t *cast_staging = NULL;
     int a_needs_free = 0, b_needs_free = 0;
 
     Py_buffer a_buffer, b_buffer, out_buffer;
@@ -1562,7 +1562,7 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
     Py_ssize_t promoted_strides[NUMKONG_TENSOR_MAX_RANK];
     compute_contiguous_strides((size_t)rank, a_buffer.shape, dtype, promoted_strides);
 
-    char *result_data = NULL;
+    nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     nk_dtype_t out_buffer_dtype = nk_dtype_unknown_k;
     int contiguous_tail = rank;
@@ -1711,7 +1711,7 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
                                        PyObject *out_dtype_obj, nk_capability_t capabilities, nk_stream_t stream,
                                        nk_size_t threads) {
     PyObject *return_obj = NULL;
-    char *cast_staging = NULL;
+    nk_byte_t *cast_staging = NULL;
     Py_buffer a_buffer, out_buffer;
     nk_buffer_backing_t a_backing, out_backing;
     memset(&a_buffer, 0, sizeof(Py_buffer));
@@ -1757,7 +1757,7 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
             goto cleanup;
         }
 
-    char *result_data = NULL;
+    nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     nk_dtype_t out_buffer_dtype = nk_dtype_unknown_k;
     Py_buffer const *input_buffers[] = {&a_buffer};
@@ -1821,8 +1821,8 @@ cleanup:
 }
 
 /** Whether @p out_buffer can be zeroed: it is contiguous and overlaps neither operand. */
-static int out_zeroes_apart(Py_buffer const *out_buffer, char const *a, char const *b, size_t bytes) {
-    char const *out = out_buffer->buf;
+static int out_zeroes_apart(Py_buffer const *out_buffer, nk_byte_t const *a, nk_byte_t const *b, size_t bytes) {
+    nk_byte_t const *out = out_buffer->buf;
     return PyBuffer_IsContiguous(out_buffer, 'C') && (a + bytes <= out || out + bytes <= a) &&
            (b + bytes <= out || out + bytes <= b);
 }
@@ -1831,9 +1831,9 @@ static int out_zeroes_apart(Py_buffer const *out_buffer, char const *a, char con
 static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out_obj, PyObject *out_dtype_obj,
                                       nk_capability_t capabilities, nk_stream_t stream, nk_size_t threads) {
     PyObject *return_obj = NULL;
-    char *a_promoted = NULL;
-    char *b_promoted = NULL;
-    char *cast_staging = NULL;
+    nk_byte_t *a_promoted = NULL;
+    nk_byte_t *b_promoted = NULL;
+    nk_byte_t *cast_staging = NULL;
     int a_needs_free = 0, b_needs_free = 0;
 
     Py_buffer a_buffer, b_buffer, out_buffer;
@@ -1912,7 +1912,7 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
     Py_ssize_t promoted_strides[NUMKONG_TENSOR_MAX_RANK];
     compute_contiguous_strides((size_t)rank, a_buffer.shape, dtype, promoted_strides);
 
-    char *result_data = NULL;
+    nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     nk_dtype_t out_buffer_dtype = nk_dtype_unknown_k;
     int contiguous_tail = rank;
@@ -2047,7 +2047,7 @@ PyObject *api_multiply(PyObject *self, PyObject *const *args, Py_ssize_t const p
 
 /** Acquires @p given as an f32 output shaped like @p like, or allocates one, as a new reference. */
 static int each_f32_rows_out_(PyObject *given, Py_buffer const *like, char const *name, Py_buffer *view,
-                              nk_buffer_backing_t *backing, PyObject **object, char **data, nk_size_t *stride) {
+                              nk_buffer_backing_t *backing, PyObject **object, nk_byte_t **data, nk_size_t *stride) {
     if (given && given != Py_None) {
         nk_size_t rows, columns;
         if (!nk_get_buffer(given, view, PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE, backing)) return 0;
@@ -2055,7 +2055,7 @@ static int each_f32_rows_out_(PyObject *given, Py_buffer const *like, char const
             return 0;
         Py_INCREF(given);
         *object = given;
-        *data = (char *)view->buf;
+        *data = view->buf;
         return 1;
     }
     Tensor *tensor = Tensor_new(nk_f32_k, (size_t)like->ndim, like->shape);
@@ -2100,11 +2100,11 @@ static int each_parse_f32_(PyObject *value, nk_f32_t *result) {
 typedef struct {
     each_split_t split;
     nk_each_swiglu_gradients_punned_t kernel;
-    char const *gate;
-    char const *up;
-    char const *y_gradient;
-    char *gate_gradient;
-    char *up_gradient;
+    nk_byte_t const *gate;
+    nk_byte_t const *up;
+    nk_byte_t const *y_gradient;
+    nk_byte_t *gate_gradient;
+    nk_byte_t *up_gradient;
     nk_size_t columns, gate_stride, up_stride, y_gradient_stride, gate_gradient_stride, up_gradient_stride;
     nk_f32_t gate_scale, output_scale;
     nk_stream_t stream;
@@ -2185,7 +2185,7 @@ PyObject *api_swiglu_gradients(PyObject *self, PyObject *const *args, Py_ssize_t
             !buffers_shapes_match(&gate_buffer, &up_buffer) ||
             !each_rows_of_(&up_buffer, dtype, "up", &other_rows, &other_columns, &call.up_stride))
             goto cleanup;
-        call.up = (char const *)up_buffer.buf;
+        call.up = up_buffer.buf;
     }
     if (!nk_get_buffer(args[2], &y_gradient_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &y_gradient_backing) ||
         !buffers_shapes_match(&gate_buffer, &y_gradient_buffer) ||
@@ -2208,8 +2208,8 @@ PyObject *api_swiglu_gradients(PyObject *self, PyObject *const *args, Py_ssize_t
         goto cleanup;
 
     call.split = (each_split_t) {each_swiglu_gradients_slice_, rows, each_rows_tile_(columns)};
-    call.gate = (char const *)gate_buffer.buf;
-    call.y_gradient = (char const *)y_gradient_buffer.buf;
+    call.gate = gate_buffer.buf;
+    call.y_gradient = y_gradient_buffer.buf;
     call.columns = columns;
     {
         nk_size_t const input_width = columns * nk_dtype_bytes_per_value(dtype), output_width = columns * 4;
@@ -2255,10 +2255,10 @@ enum { each_gamma_partials_bytes_k = 16 * 1024 };
 typedef struct {
     each_split_t split;
     nk_each_rmsnorm_gradients_punned_t kernel;
-    char const *x;
+    nk_byte_t const *x;
     nk_f32_t const *gamma;
-    char const *y_gradient;
-    char *x_gradient;
+    nk_byte_t const *y_gradient;
+    nk_byte_t *x_gradient;
     nk_f32_t *gamma_gradient;
     nk_f32_t *gamma_partials;
     nk_size_t first_tile, first_partial;
@@ -2412,16 +2412,16 @@ PyObject *api_rmsnorm_gradients(PyObject *self, PyObject *const *args, Py_ssize_
         goto cleanup;
 
     call.split = (each_split_t) {each_rmsnorm_gradients_slice_, rows, tile};
-    call.x = (char const *)x_buffer.buf;
-    call.y_gradient = (char const *)y_gradient_buffer.buf;
+    call.x = x_buffer.buf;
+    call.y_gradient = y_gradient_buffer.buf;
     {
         nk_size_t const input_width = width * nk_dtype_bytes_per_value(dtype), output_width = width * 4;
         each_rows_span_t const x_gradient_span = {call.x_gradient, rows, output_width,
                                                   (Py_ssize_t)call.x_gradient_stride};
         each_rows_span_t const inputs[] = {{call.x, rows, input_width, (Py_ssize_t)call.x_stride},
                                            {call.y_gradient, rows, output_width, (Py_ssize_t)call.y_gradient_stride},
-                                           {(char const *)call.gamma, 1, call.columns * sizeof(nk_f32_t), 0}};
-        each_rows_span_t const gamma_gradient_span = {(char const *)call.gamma_gradient, 1,
+                                           {(nk_byte_t const *)call.gamma, 1, call.columns * sizeof(nk_f32_t), 0}};
+        each_rows_span_t const gamma_gradient_span = {(nk_byte_t const *)call.gamma_gradient, 1,
                                                       call.columns * sizeof(nk_f32_t), 0};
         // Every row reads the whole gain, and the gain's gradient is zeroed before the first row
         if (each_rows_overlap_(x_gradient_span, inputs[2]) ||
@@ -2485,11 +2485,11 @@ cleanup:
 typedef struct {
     each_split_t split;
     nk_each_crossentropy_punned_t kernel;
-    char const *logits;
+    nk_byte_t const *logits;
     nk_u32_t const *targets;
     nk_f32_t *losses;
     nk_f32_t *log_sum_exp;
-    char *logits_gradient;
+    nk_byte_t *logits_gradient;
     nk_size_t classes, logits_stride, logits_gradient_stride;
     nk_f32_t gradient_scale;
     nk_stream_t stream;
@@ -2571,14 +2571,14 @@ static PyObject *each_crossentropy_(PyObject *const *args, Py_ssize_t const posi
         goto cleanup;
 
     call.split = (each_split_t) {each_crossentropy_slice_, rows, each_rows_tile_(call.classes)};
-    call.logits = (char const *)logits_buffer.buf;
+    call.logits = logits_buffer.buf;
     {
         each_rows_span_t const spans[] = {
             {call.logits, rows, call.classes * nk_dtype_bytes_per_value(dtype), (Py_ssize_t)call.logits_stride},
-            {(char const *)call.targets, rows, sizeof(nk_u32_t), sizeof(nk_u32_t)},
+            {(nk_byte_t const *)call.targets, rows, sizeof(nk_u32_t), sizeof(nk_u32_t)},
             {call.logits_gradient, rows, call.classes * sizeof(nk_f32_t), (Py_ssize_t)call.logits_gradient_stride},
-            {(char const *)call.losses, rows, sizeof(nk_f32_t), sizeof(nk_f32_t)},
-            {(char const *)call.log_sum_exp, rows, sizeof(nk_f32_t), sizeof(nk_f32_t)}};
+            {(nk_byte_t const *)call.losses, rows, sizeof(nk_f32_t), sizeof(nk_f32_t)},
+            {(nk_byte_t const *)call.log_sum_exp, rows, sizeof(nk_f32_t), sizeof(nk_f32_t)}};
         for (nk_size_t output = 2; output != 5; ++output) {
             each_rows_span_t others[4];
             for (nk_size_t index = 0, kept = 0; index != 5; ++index)

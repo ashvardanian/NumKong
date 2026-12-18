@@ -19,7 +19,7 @@ static error_stats_t test_metal_bound_lifetime() {
     error_stats_t stats(comparison_family_t::exact_k);
     auto origin = make_backend<metal_backend_t>();
     auto consumer = make_backend<metal_backend_t>();
-    auto packed = make_vector<std::byte>(consumer, pack_size_bytes(stats, nk_dots_pack_size_i8_metal, 1, 16));
+    auto packed = make_vector<nk::byte_t>(consumer, pack_size_bytes(stats, nk_dots_pack_size_i8_metal, 1, 16));
     {
         auto input = make_vector<i8_t>(origin, 16);
         std::fill_n(input.data(), 16, i8_t(1));
@@ -44,7 +44,7 @@ static error_stats_t test_metal_repacks_pass_host_checks() {
     auto rows = make_vector<bf16_t>(backend, segments * depth);
     auto output = make_vector<f32_t>(backend, segments * depth);
     auto offsets = make_vector<u32_t>(backend, segments + 1);
-    auto packed = make_vector<std::byte>(
+    auto packed = make_vector<nk::byte_t>(
         backend, pack_size_bytes(stats, nk_attention_pack_size_bf16_metal, 1, depth, segments, segments));
     for (std::size_t segment = 0; segment <= segments; ++segment) offsets[segment] = u32_t(nk_u32_t(segment));
     for (std::size_t repack = 0; repack != 1024; ++repack) {
