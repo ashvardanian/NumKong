@@ -2166,10 +2166,11 @@ error_stats_t test_dots_symmetric(symmetric_kernel_type_ symmetric_fn) {
  *  in: pack sizes over @c dots_packed_cases hold a 64-byte header, every B row and one norm per
  *  column, and an A or vectors pointer or stride off 16 bytes, or a C stride off the result size,
  *  is refused before launch with its output untouched. A NaN input comes out NaN. */
-template <typename scalar_type_, typename backend_type_, typename pack_size_kernel_type_, typename dots_kernel_type_,
-          typename symmetric_kernel_type_>
+template <typename scalar_type_, typename backend_type_, typename pack_size_kernel_type_, typename pack_kernel_type_,
+          typename dots_kernel_type_, typename symmetric_kernel_type_>
 error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_type_ packed_size_fn,
-                                        dots_kernel_type_ dots_fn, symmetric_kernel_type_ symmetric_fn) {
+                                        pack_kernel_type_ pack_fn, dots_kernel_type_ dots_fn,
+                                        symmetric_kernel_type_ symmetric_fn) {
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
     using raw_t = typename scalar_t::raw_t;
@@ -2206,25 +2207,9 @@ error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_
     auto const *shifted = reinterpret_cast<raw_t const *>(rows.raw_values_data() + 1);
     auto *cells = output.raw_values_data();
     void const *b_packed = packed.raw_values_data();
-    // A pack of another capability is refused before its operands, so dots_fn's own packs B
-    using operand_t = typename operand_scales<scalar_type_, backend_type_>::template operand_t<raw_t const *>;
-    using pack_t = nk_status_t (*)(operand_t, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t, nk_size_t,
-                                   nk_stream_t);
-    nk_capability_t packed_by = 0;
-    for (nk_capability_t bit = 1; bit; bit <<= 1) {
-        nk_kernel_punned_t found = nullptr, pack = nullptr;
-        nk_capability_t capability = 0;
-        if (nk_find_kernel_punned(nk_kernel_dots_packed_k, scalar_type_::dtype(), test_run.settings.capabilities & bit,
-                                  &found, &capability) != nk_success_k ||
-            found != reinterpret_cast<nk_kernel_punned_t>(dots_fn) ||
-            !stats.expect_status(
-                nk_find_kernel_punned(nk_kernel_dots_pack_k, scalar_type_::dtype(), capability, &pack, &capability)))
-            continue;
-        backend.call(reinterpret_cast<pack_t>(pack), scales.operand(aligned), count, depth, aligned_stride,
-                     packed.raw_values_data(), 0, count);
-        packed_by |= capability;
-    }
-    if (!stats.expect_true(packed_by != 0, "dots_fn is not dispatchable in this build")) return stats;
+    // A pack of another capability is refused before its operands, so dots_fn's own tier packs B
+    backend.call(pack_fn, scales.operand(aligned), count, depth, aligned_stride, packed.raw_values_data(), 0, count);
+    if (!stats.expect_status(backend.synchronize())) return stats;
     stats.expect_true(backend.refuses_misaligned(dots_fn, scales.operand(shifted), b_packed, cells, count, count, depth,
                                                  aligned_stride, output_stride, nullptr, 0),
                       "packed took an A off 16 bytes");
@@ -2262,12 +2247,12 @@ error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_
 }
 
 /** @c test_dots_launch_contract on a default-constructed @p backend_type_. */
-template <typename scalar_type_, typename backend_type_, typename pack_size_kernel_type_, typename dots_kernel_type_,
-          typename symmetric_kernel_type_>
-error_stats_t test_dots_launch_contract(pack_size_kernel_type_ packed_size_fn, dots_kernel_type_ dots_fn,
-                                        symmetric_kernel_type_ symmetric_fn) {
+template <typename scalar_type_, typename backend_type_, typename pack_size_kernel_type_, typename pack_kernel_type_,
+          typename dots_kernel_type_, typename symmetric_kernel_type_>
+error_stats_t test_dots_launch_contract(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
+                                        dots_kernel_type_ dots_fn, symmetric_kernel_type_ symmetric_fn) {
     return test_dots_launch_contract<scalar_type_, backend_type_>(make_backend<backend_type_>(), packed_size_fn,
-                                                                  dots_fn, symmetric_fn);
+                                                                  pack_fn, dots_fn, symmetric_fn);
 }
 
 #pragma endregion Dots
