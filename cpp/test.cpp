@@ -114,15 +114,32 @@ static void test_scalar_verbs() noexcept {
     expect_true(nk::sqrt(nk::f32_t {4.0f}, 0, nullptr).status == nk::status_t::missing_kernel_k);
 }
 
-/** Small integers and halves survive an @c f32 → @c bf16 → @c f32 round trip exactly. */
+/** Small integers and halves survive an @c f32 → @c bf16 → @c f32 round trip exactly, and an @c f64
+ *  → @c bf16 cast over raw storage that names both dtypes rounds them alike. Ones survive an @c f32
+ *  → MXFP8 → MXFP4 → @c f32 round trip through block-scaled tensors of a narrower rank. */
 static void test_cast() noexcept {
     std::vector<nk::f32_t> const source {1, -2, 0.5f, 3, 0, 256};
     std::vector<nk::bf16_t> narrow(source.size());
     std::vector<nk::f32_t> wide(source.size());
     expect_true(nk::succeeded(nk::cast(source, narrow)));
     expect_true(nk::succeeded(nk::cast(narrow, wide)));
+    std::vector<double> const raw_source {1, -2, 0.5, 3, 0, 256};
+    std::vector<nk_bf16_t> raw_narrow(raw_source.size());
+    expect_true(nk::succeeded(nk::cast<nk::f64_t, nk::bf16_t>(std::span(raw_source), std::span(raw_narrow))));
     for (std::size_t index = 0; index != source.size(); ++index)
-        expect_true(float(wide[index]) == float(source[index]) && nk::to_f32(narrow[index]) == float(source[index]));
+        expect_true(float(wide[index]) == float(source[index]) && nk::to_f32(narrow[index]) == float(source[index]) &&
+                    raw_narrow[index] == narrow[index].to_bits());
+    using mxfp8_rank2_t = nk::scaled_tensor<nk::mxfp8e4m3_t, nk::aligned_allocator<nk::mxfp8e4m3_t::element_t>,
+                                            nk::aligned_allocator<nk::mxfp8e4m3_t::scale_t>, 2>;
+    using mxfp4_rank2_t = nk::scaled_tensor<nk::mxfp4_t, nk::aligned_allocator<nk::mxfp4_t::element_t>,
+                                            nk::aligned_allocator<nk::mxfp4_t::scale_t>, 2>;
+    std::vector<nk::f32_t> const ones(32, nk::f32_t {1});
+    std::vector<nk::f32_t> decoded(ones.size());
+    auto [mxfp8, mxfp8_status] = mxfp8_rank2_t::uninitialized({ones.size()});
+    auto [mxfp4, mxfp4_status] = mxfp4_rank2_t::uninitialized({ones.size()});
+    expect_true(nk::succeeded(mxfp8_status) && nk::succeeded(nk::cast(ones, mxfp8.span())));
+    expect_true(nk::succeeded(mxfp4_status) && nk::succeeded(nk::cast(mxfp8.view(), mxfp4.span())));
+    expect_true(nk::succeeded(nk::cast(mxfp4.view(), decoded)) && float(decoded.back()) == 1.0f);
 }
 
 /** Ones times a packed matrix of twos over a depth of 4 is a matrix of eights, one row per

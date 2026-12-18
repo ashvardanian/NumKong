@@ -234,11 +234,9 @@ nvfp4_t encode_from(std::span<float const, 16> source, float tensor_scale) noexc
  *  For GPU work keep every plane and scale slot device-accessible until the stream finishes.
  *  Supply a zeroed tensor scale there to derive it, or a nonzero scale to use it unchanged.
  */
-template <a_vector_operand<f32_t> from_type_, typename to_type_,
-          a_block_scaled_dtype format_ = typename to_type_::format_type>
-    requires std::is_same_v<to_type_, scaled_tensor_span<format_>>
-status_t cast(from_type_ const &from, to_type_ to, nk_capability_t capabilities = default_capabilities(),
-              nk_stream_t stream = nullptr) noexcept {
+template <a_vector_operand<f32_t> from_type_, a_block_scaled_dtype format_, std::size_t max_rank_>
+status_t cast(from_type_ const &from, scaled_tensor_span<format_, max_rank_> to,
+              nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
     auto const [from_view, from_status] = view_of<f32_t>(from);
     if (failed(from_status) || !shapes_match_out_(from_view, to.elements()) || !to.is_packed())
         return status_t::unexpected_dimensions_k;
@@ -262,10 +260,10 @@ status_t cast(from_type_ const &from, to_type_ to, nk_capability_t capabilities 
  *  Contiguous tensors decode in a single kernel call; a strided view, such as a block-aligned
  *  column tile, decodes row by row, since each row is a contiguous run even when the tile is not.
  */
-template <a_block_scaled_dtype format_, typename to_type_>
+template <a_block_scaled_dtype format_, typename to_type_, std::size_t max_rank_>
     requires a_mutable_vector_of<to_type_, f32_t>
-status_t cast(scaled_tensor_view<format_> from, to_type_ &&to, nk_capability_t capabilities = default_capabilities(),
-              nk_stream_t stream = nullptr) noexcept {
+status_t cast(scaled_tensor_view<format_, max_rank_> from, to_type_ &&to,
+              nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
     auto const [to_span, to_status] = span_of<f32_t>(to);
     if (failed(to_status) || !shapes_match_out_(from.elements(), to_span) || !from.is_packed())
         return status_t::unexpected_dimensions_k;
@@ -292,12 +290,10 @@ status_t cast(scaled_tensor_view<format_> from, to_type_ &&to, nk_capability_t c
  *  tensor and written back through its scale slot. As for encoding, every GPU scale slot must stay
  *  device-accessible until the stream finishes.
  */
-template <typename from_type_, typename to_type_, a_block_scaled_dtype from_format_ = typename from_type_::value_type,
-          a_block_scaled_dtype to_format_ = typename to_type_::format_type>
-    requires std::is_same_v<from_type_, scaled_tensor_view<from_format_>> &&
-             std::is_same_v<to_type_, scaled_tensor_span<to_format_>>
-status_t cast(from_type_ from, to_type_ to, nk_capability_t capabilities = default_capabilities(),
-              nk_stream_t stream = nullptr) noexcept {
+template <a_block_scaled_dtype from_format_, a_block_scaled_dtype to_format_, std::size_t from_max_rank_,
+          std::size_t to_max_rank_>
+status_t cast(scaled_tensor_view<from_format_, from_max_rank_> from, scaled_tensor_span<to_format_, to_max_rank_> to,
+              nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
     if (!shapes_match_out_(from.elements(), to.elements()) || !from.is_packed() || !to.is_packed())
         return status_t::unexpected_dimensions_k;
     if (!from.elements().is_contiguous() || !from.block_scales().is_contiguous() || !to.elements().is_contiguous() ||

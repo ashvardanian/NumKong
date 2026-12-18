@@ -2637,8 +2637,8 @@ bool shapes_match_(tensor_view<value_type_, max_rank_> a, tensor_view<value_type
 }
 
 /** Validate shape match between view and span. */
-template <typename in_type_, typename out_type_, std::size_t max_rank_>
-bool shapes_match_out_(tensor_view<in_type_, max_rank_> a, tensor_span<out_type_, max_rank_> out) noexcept {
+template <typename in_type_, typename out_type_, std::size_t in_max_rank_, std::size_t out_max_rank_>
+bool shapes_match_out_(tensor_view<in_type_, in_max_rank_> a, tensor_span<out_type_, out_max_rank_> out) noexcept {
     if (a.rank() != out.rank()) return false;
     for (std::size_t i = 0; i < a.rank(); ++i)
         if (a.extent(i) != out.extent(i)) return false;
