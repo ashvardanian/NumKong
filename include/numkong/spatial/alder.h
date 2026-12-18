@@ -69,47 +69,55 @@ NUMKONG_API nk_status_t nk_angular_i8_alder(nk_i8_t const *a, nk_i8_t const *b, 
     __m256i sum_a_biased_i64x4 = _mm256_setzero_si256();
     __m256i sum_b_biased_i64x4 = _mm256_setzero_si256();
 
-    nk_size_t i = 0;
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_i8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
-        __m256i b_i8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
+    nk_size_t count_padded = 0;
+    __m256i a_i8x32, b_i8x32;
 
-        // Convert to unsigned for dpbusd
-        __m256i a_unsigned_u8x32 = _mm256_xor_si256(a_i8x32, xor_mask_u8x32);
-        __m256i b_unsigned_u8x32 = _mm256_xor_si256(b_i8x32, xor_mask_u8x32);
-
-        // dpbusd: (a+128)*b, (a+128)*a, (b+128)*b
-        dot_product_i32x8 = _mm256_dpbusd_avx_epi32(dot_product_i32x8, a_unsigned_u8x32, b_i8x32);
-        a_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(a_norm_sq_i32x8, a_unsigned_u8x32, a_i8x32);
-        b_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(b_norm_sq_i32x8, b_unsigned_u8x32, b_i8x32);
-
-        // Accumulate biased sums for correction: sum(a+128), sum(b+128) via SAD
-        sum_a_biased_i64x4 = _mm256_add_epi64(sum_a_biased_i64x4, _mm256_sad_epu8(a_unsigned_u8x32, zeros_u8x32));
-        sum_b_biased_i64x4 = _mm256_add_epi64(sum_b_biased_i64x4, _mm256_sad_epu8(b_unsigned_u8x32, zeros_u8x32));
+nk_angular_i8_alder_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a, &a_vec, n);
+        nk_partial_load_b8x32_haswell_(b, &b_vec, n);
+        a_i8x32 = a_vec.ymm;
+        b_i8x32 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_i8x32 = _mm256_loadu_si256((__m256i const *)a);
+        b_i8x32 = _mm256_loadu_si256((__m256i const *)b);
+        a += 32, b += 32, n -= 32;
+    }
+    count_padded += 32;
+
+    // Convert to unsigned for dpbusd
+    __m256i a_unsigned_u8x32 = _mm256_xor_si256(a_i8x32, xor_mask_u8x32);
+    __m256i b_unsigned_u8x32 = _mm256_xor_si256(b_i8x32, xor_mask_u8x32);
+
+    // dpbusd: (a+128)*b, (a+128)*a, (b+128)*b
+    dot_product_i32x8 = _mm256_dpbusd_avx_epi32(dot_product_i32x8, a_unsigned_u8x32, b_i8x32);
+    a_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(a_norm_sq_i32x8, a_unsigned_u8x32, a_i8x32);
+    b_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(b_norm_sq_i32x8, b_unsigned_u8x32, b_i8x32);
+
+    // Accumulate biased sums for correction: sum(a+128), sum(b+128) via SAD
+    sum_a_biased_i64x4 = _mm256_add_epi64(sum_a_biased_i64x4, _mm256_sad_epu8(a_unsigned_u8x32, zeros_u8x32));
+    sum_b_biased_i64x4 = _mm256_add_epi64(sum_b_biased_i64x4, _mm256_sad_epu8(b_unsigned_u8x32, zeros_u8x32));
+
+    if (n) goto nk_angular_i8_alder_cycle;
 
     // Reduce and apply corrections inline:
     // correction_x = 128 * sum_x_biased - 16384 * elements_processed
     // value = reduce(accumulator) - correction
     nk_i64_t sum_a_biased = nk_reduce_add_i64x4_haswell_(sum_a_biased_i64x4);
     nk_i64_t sum_b_biased = nk_reduce_add_i64x4_haswell_(sum_b_biased_i64x4);
-    nk_i64_t correction_a = 128LL * sum_a_biased - 16384LL * (nk_i64_t)i;
-    nk_i64_t correction_b = 128LL * sum_b_biased - 16384LL * (nk_i64_t)i;
+    nk_i64_t correction_a = 128LL * sum_a_biased - 16384LL * (nk_i64_t)count_padded;
+    nk_i64_t correction_b = 128LL * sum_b_biased - 16384LL * (nk_i64_t)count_padded;
 
-    nk_i32_t dot_product_i32 = nk_reduce_add_i32x8_haswell_(dot_product_i32x8) - (nk_i32_t)correction_b;
-    nk_i32_t a_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8) - (nk_i32_t)correction_a;
-    nk_i32_t b_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8) - (nk_i32_t)correction_b;
+    nk_i32_t dot_product_i32 = (nk_i32_t)((nk_u32_t)nk_reduce_add_i32x8_haswell_(dot_product_i32x8) -
+                                          (nk_u32_t)correction_b);
+    nk_u32_t a_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8) - (nk_u32_t)correction_a;
+    nk_u32_t b_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8) - (nk_u32_t)correction_b;
 
-    // Scalar tail
-    for (; i < n; ++i) {
-        nk_i32_t a_element_i32 = a[i], b_element_i32 = b[i];
-        dot_product_i32 += a_element_i32 * b_element_i32;
-        a_norm_sq_i32 += a_element_i32 * a_element_i32;
-        b_norm_sq_i32 += b_element_i32 * b_element_i32;
-    }
-
-    *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_i32,
-                                                (nk_f32_t)b_norm_sq_i32);
+    *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_u32,
+                                                (nk_f32_t)b_norm_sq_u32);
 
     return nk_success_k;
 }
@@ -127,40 +135,47 @@ NUMKONG_INLINE void nk_squared_distance_i8_alder_(nk_i8_t const *a, nk_i8_t cons
     __m256i sum_a_biased_i64x4 = _mm256_setzero_si256();
     __m256i sum_b_biased_i64x4 = _mm256_setzero_si256();
 
-    nk_size_t i = 0;
+    nk_size_t count_padded = 0;
+    __m256i a_i8x32, b_i8x32;
 
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_i8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
-        __m256i b_i8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
-        __m256i a_unsigned_u8x32 = _mm256_xor_si256(a_i8x32, xor_mask_u8x32);
-        __m256i b_unsigned_u8x32 = _mm256_xor_si256(b_i8x32, xor_mask_u8x32);
-
-        dot_product_i32x8 = _mm256_dpbusd_avx_epi32(dot_product_i32x8, a_unsigned_u8x32, b_i8x32);
-        a_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(a_norm_sq_i32x8, a_unsigned_u8x32, a_i8x32);
-        b_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(b_norm_sq_i32x8, b_unsigned_u8x32, b_i8x32);
-
-        sum_a_biased_i64x4 = _mm256_add_epi64(sum_a_biased_i64x4, _mm256_sad_epu8(a_unsigned_u8x32, zeros_u8x32));
-        sum_b_biased_i64x4 = _mm256_add_epi64(sum_b_biased_i64x4, _mm256_sad_epu8(b_unsigned_u8x32, zeros_u8x32));
+nk_sqeuclidean_i8_alder_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a, &a_vec, n);
+        nk_partial_load_b8x32_haswell_(b, &b_vec, n);
+        a_i8x32 = a_vec.ymm;
+        b_i8x32 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_i8x32 = _mm256_loadu_si256((__m256i const *)a);
+        b_i8x32 = _mm256_loadu_si256((__m256i const *)b);
+        a += 32, b += 32, n -= 32;
+    }
+    count_padded += 32;
+    __m256i a_unsigned_u8x32 = _mm256_xor_si256(a_i8x32, xor_mask_u8x32);
+    __m256i b_unsigned_u8x32 = _mm256_xor_si256(b_i8x32, xor_mask_u8x32);
+
+    dot_product_i32x8 = _mm256_dpbusd_avx_epi32(dot_product_i32x8, a_unsigned_u8x32, b_i8x32);
+    a_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(a_norm_sq_i32x8, a_unsigned_u8x32, a_i8x32);
+    b_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(b_norm_sq_i32x8, b_unsigned_u8x32, b_i8x32);
+
+    sum_a_biased_i64x4 = _mm256_add_epi64(sum_a_biased_i64x4, _mm256_sad_epu8(a_unsigned_u8x32, zeros_u8x32));
+    sum_b_biased_i64x4 = _mm256_add_epi64(sum_b_biased_i64x4, _mm256_sad_epu8(b_unsigned_u8x32, zeros_u8x32));
+
+    if (n) goto nk_sqeuclidean_i8_alder_cycle;
 
     nk_i64_t sum_a_biased = nk_reduce_add_i64x4_haswell_(sum_a_biased_i64x4);
     nk_i64_t sum_b_biased = nk_reduce_add_i64x4_haswell_(sum_b_biased_i64x4);
-    nk_i64_t correction_a = 128LL * sum_a_biased - 16384LL * (nk_i64_t)i;
-    nk_i64_t correction_b = 128LL * sum_b_biased - 16384LL * (nk_i64_t)i;
+    nk_i64_t correction_a = 128LL * sum_a_biased - 16384LL * (nk_i64_t)count_padded;
+    nk_i64_t correction_b = 128LL * sum_b_biased - 16384LL * (nk_i64_t)count_padded;
 
-    nk_i32_t dot_product_i32 = nk_reduce_add_i32x8_haswell_(dot_product_i32x8) - (nk_i32_t)correction_b;
-    nk_i32_t a_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8) - (nk_i32_t)correction_a;
-    nk_i32_t b_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8) - (nk_i32_t)correction_b;
-
-    for (; i < n; ++i) {
-        nk_i32_t a_element_i32 = a[i], b_element_i32 = b[i];
-        dot_product_i32 += a_element_i32 * b_element_i32;
-        a_norm_sq_i32 += a_element_i32 * a_element_i32;
-        b_norm_sq_i32 += b_element_i32 * b_element_i32;
-    }
+    nk_u32_t dot_product_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(dot_product_i32x8) - (nk_u32_t)correction_b;
+    nk_u32_t a_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8) - (nk_u32_t)correction_a;
+    nk_u32_t b_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8) - (nk_u32_t)correction_b;
 
     // ||a-b||^2 = ||a||^2 + ||b||^2 - 2*dot(a,b)
-    *result = (nk_u32_t)(a_norm_sq_i32 + b_norm_sq_i32 - 2 * dot_product_i32);
+    *result = a_norm_sq_u32 + b_norm_sq_u32 - 2 * dot_product_u32;
 }
 
 NUMKONG_API nk_status_t nk_sqeuclidean_i8_alder(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result,
@@ -197,40 +212,45 @@ NUMKONG_INLINE void nk_squared_distance_u8_alder_(nk_u8_t const *a, nk_u8_t cons
     __m256i b_norm_sq_i32x8 = _mm256_setzero_si256();
     __m256i sum_a_u64x4 = _mm256_setzero_si256();
     __m256i sum_b_u64x4 = _mm256_setzero_si256();
+    __m256i a_u8x32, b_u8x32;
 
-    nk_size_t i = 0;
-
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_u8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
-        __m256i b_u8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
-        __m256i a_signed_i8x32 = _mm256_xor_si256(a_u8x32, xor_mask_u8x32);
-        __m256i b_signed_i8x32 = _mm256_xor_si256(b_u8x32, xor_mask_u8x32);
-
-        // dpbusd(a, b-128) = a*(b-128), dpbusd(a, a-128) = a*(a-128), etc.
-        dot_product_i32x8 = _mm256_dpbusd_avx_epi32(dot_product_i32x8, a_u8x32, b_signed_i8x32);
-        a_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(a_norm_sq_i32x8, a_u8x32, a_signed_i8x32);
-        b_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(b_norm_sq_i32x8, b_u8x32, b_signed_i8x32);
-
-        sum_a_u64x4 = _mm256_add_epi64(sum_a_u64x4, _mm256_sad_epu8(a_u8x32, zeros_u8x32));
-        sum_b_u64x4 = _mm256_add_epi64(sum_b_u64x4, _mm256_sad_epu8(b_u8x32, zeros_u8x32));
+nk_sqeuclidean_u8_alder_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a, &a_vec, n);
+        nk_partial_load_b8x32_haswell_(b, &b_vec, n);
+        a_u8x32 = a_vec.ymm;
+        b_u8x32 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_u8x32 = _mm256_loadu_si256((__m256i const *)a);
+        b_u8x32 = _mm256_loadu_si256((__m256i const *)b);
+        a += 32, b += 32, n -= 32;
+    }
+
+    __m256i a_signed_i8x32 = _mm256_xor_si256(a_u8x32, xor_mask_u8x32);
+    __m256i b_signed_i8x32 = _mm256_xor_si256(b_u8x32, xor_mask_u8x32);
+
+    // dpbusd(a, b-128) = a*(b-128), dpbusd(a, a-128) = a*(a-128), etc.
+    dot_product_i32x8 = _mm256_dpbusd_avx_epi32(dot_product_i32x8, a_u8x32, b_signed_i8x32);
+    a_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(a_norm_sq_i32x8, a_u8x32, a_signed_i8x32);
+    b_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(b_norm_sq_i32x8, b_u8x32, b_signed_i8x32);
+
+    sum_a_u64x4 = _mm256_add_epi64(sum_a_u64x4, _mm256_sad_epu8(a_u8x32, zeros_u8x32));
+    sum_b_u64x4 = _mm256_add_epi64(sum_b_u64x4, _mm256_sad_epu8(b_u8x32, zeros_u8x32));
+
+    if (n) goto nk_sqeuclidean_u8_alder_cycle;
 
     // Corrections: x*(y-128) + 128*sum(x) = x*y
     nk_i64_t sum_a_i64 = nk_reduce_add_i64x4_haswell_(sum_a_u64x4);
     nk_i64_t sum_b_i64 = nk_reduce_add_i64x4_haswell_(sum_b_u64x4);
-    nk_i32_t dot_product_i32 = (nk_i32_t)((nk_i64_t)nk_reduce_add_i32x8_haswell_(dot_product_i32x8) +
-                                          128LL * sum_a_i64);
-    nk_i32_t a_norm_sq_i32 = (nk_i32_t)((nk_i64_t)nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8) + 128LL * sum_a_i64);
-    nk_i32_t b_norm_sq_i32 = (nk_i32_t)((nk_i64_t)nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8) + 128LL * sum_b_i64);
+    nk_u32_t dot_product_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(dot_product_i32x8) +
+                               (nk_u32_t)(128LL * sum_a_i64);
+    nk_u32_t a_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8) + (nk_u32_t)(128LL * sum_a_i64);
+    nk_u32_t b_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8) + (nk_u32_t)(128LL * sum_b_i64);
 
-    for (; i < n; ++i) {
-        nk_i32_t a_element_i32 = a[i], b_element_i32 = b[i];
-        dot_product_i32 += a_element_i32 * b_element_i32;
-        a_norm_sq_i32 += a_element_i32 * a_element_i32;
-        b_norm_sq_i32 += b_element_i32 * b_element_i32;
-    }
-
-    *result = (nk_u32_t)(a_norm_sq_i32 + b_norm_sq_i32 - 2 * dot_product_i32);
+    *result = a_norm_sq_u32 + b_norm_sq_u32 - 2 * dot_product_u32;
 }
 
 NUMKONG_API nk_status_t nk_sqeuclidean_u8_alder(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
@@ -265,38 +285,44 @@ NUMKONG_API nk_status_t nk_angular_u8_alder(nk_u8_t const *a, nk_u8_t const *b, 
     __m256i b_norm_sq_i32x8 = _mm256_setzero_si256();
     __m256i sum_a_u64x4 = _mm256_setzero_si256();
     __m256i sum_b_u64x4 = _mm256_setzero_si256();
+    __m256i a_u8x32, b_u8x32;
 
-    nk_size_t i = 0;
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_u8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
-        __m256i b_u8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
-        __m256i a_signed_i8x32 = _mm256_xor_si256(a_u8x32, xor_mask_u8x32);
-        __m256i b_signed_i8x32 = _mm256_xor_si256(b_u8x32, xor_mask_u8x32);
-
-        dot_product_i32x8 = _mm256_dpbusd_avx_epi32(dot_product_i32x8, a_u8x32, b_signed_i8x32);
-        a_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(a_norm_sq_i32x8, a_u8x32, a_signed_i8x32);
-        b_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(b_norm_sq_i32x8, b_u8x32, b_signed_i8x32);
-
-        sum_a_u64x4 = _mm256_add_epi64(sum_a_u64x4, _mm256_sad_epu8(a_u8x32, zeros_u8x32));
-        sum_b_u64x4 = _mm256_add_epi64(sum_b_u64x4, _mm256_sad_epu8(b_u8x32, zeros_u8x32));
+nk_angular_u8_alder_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a, &a_vec, n);
+        nk_partial_load_b8x32_haswell_(b, &b_vec, n);
+        a_u8x32 = a_vec.ymm;
+        b_u8x32 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_u8x32 = _mm256_loadu_si256((__m256i const *)a);
+        b_u8x32 = _mm256_loadu_si256((__m256i const *)b);
+        a += 32, b += 32, n -= 32;
+    }
+
+    __m256i a_signed_i8x32 = _mm256_xor_si256(a_u8x32, xor_mask_u8x32);
+    __m256i b_signed_i8x32 = _mm256_xor_si256(b_u8x32, xor_mask_u8x32);
+
+    dot_product_i32x8 = _mm256_dpbusd_avx_epi32(dot_product_i32x8, a_u8x32, b_signed_i8x32);
+    a_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(a_norm_sq_i32x8, a_u8x32, a_signed_i8x32);
+    b_norm_sq_i32x8 = _mm256_dpbusd_avx_epi32(b_norm_sq_i32x8, b_u8x32, b_signed_i8x32);
+
+    sum_a_u64x4 = _mm256_add_epi64(sum_a_u64x4, _mm256_sad_epu8(a_u8x32, zeros_u8x32));
+    sum_b_u64x4 = _mm256_add_epi64(sum_b_u64x4, _mm256_sad_epu8(b_u8x32, zeros_u8x32));
+
+    if (n) goto nk_angular_u8_alder_cycle;
 
     nk_i64_t sum_a_i64 = nk_reduce_add_i64x4_haswell_(sum_a_u64x4);
     nk_i64_t sum_b_i64 = nk_reduce_add_i64x4_haswell_(sum_b_u64x4);
-    nk_i32_t dot_product_i32 = (nk_i32_t)((nk_i64_t)nk_reduce_add_i32x8_haswell_(dot_product_i32x8) +
-                                          128LL * sum_a_i64);
-    nk_i32_t a_norm_sq_i32 = (nk_i32_t)((nk_i64_t)nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8) + 128LL * sum_a_i64);
-    nk_i32_t b_norm_sq_i32 = (nk_i32_t)((nk_i64_t)nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8) + 128LL * sum_b_i64);
+    nk_u32_t dot_product_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(dot_product_i32x8) +
+                               (nk_u32_t)(128LL * sum_a_i64);
+    nk_u32_t a_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8) + (nk_u32_t)(128LL * sum_a_i64);
+    nk_u32_t b_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8) + (nk_u32_t)(128LL * sum_b_i64);
 
-    for (; i < n; ++i) {
-        nk_i32_t a_element_i32 = a[i], b_element_i32 = b[i];
-        dot_product_i32 += a_element_i32 * b_element_i32;
-        a_norm_sq_i32 += a_element_i32 * a_element_i32;
-        b_norm_sq_i32 += b_element_i32 * b_element_i32;
-    }
-
-    *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_i32,
-                                                (nk_f32_t)b_norm_sq_i32);
+    *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_product_u32, (nk_f32_t)a_norm_sq_u32,
+                                                (nk_f32_t)b_norm_sq_u32);
     return nk_success_k;
 }
 

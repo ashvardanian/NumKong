@@ -390,42 +390,47 @@ NUMKONG_INLINE void nk_squared_distance_i8_haswell_(nk_i8_t const *a, nk_i8_t co
     __m256i a_i8x32, b_i8x32, diff_u8x32;
 
     // Process 32 elements per iteration with 256-bit loads
-    nk_size_t i = 0;
-    for (; i + 32 <= n; i += 32) {
-        a_i8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
-        b_i8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
 
-        // Reinterpret signed i8 as unsigned u8 by flipping the sign bit
-        a_i8x32 = _mm256_xor_si256(a_i8x32, bias_i8x32);
-        b_i8x32 = _mm256_xor_si256(b_i8x32, bias_i8x32);
-
-        // Compute |a-b| using unsigned saturating subtraction
-        // subs_epu8 saturates to 0 if result would be negative
-        // OR-ing both directions gives absolute difference as unsigned
-        diff_u8x32 = _mm256_or_si256(_mm256_subs_epu8(a_i8x32, b_i8x32), _mm256_subs_epu8(b_i8x32, a_i8x32));
-
-        // Zero-extend to i16 using unpack (1cy @ p5, much faster than cvtepi8_epi16)
-        diff_low_i16x16 = _mm256_unpacklo_epi8(diff_u8x32, zeros_i8x32);
-        diff_high_i16x16 = _mm256_unpackhi_epi8(diff_u8x32, zeros_i8x32);
-
-        // Multiply and accumulate at i16 level, accumulate at i32 level
-        distance_sq_low_i32x8 = _mm256_add_epi32(distance_sq_low_i32x8,
-                                                 _mm256_madd_epi16(diff_low_i16x16, diff_low_i16x16));
-        distance_sq_high_i32x8 = _mm256_add_epi32(distance_sq_high_i32x8,
-                                                  _mm256_madd_epi16(diff_high_i16x16, diff_high_i16x16));
+nk_sqeuclidean_i8_haswell_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a, &a_vec, n);
+        nk_partial_load_b8x32_haswell_(b, &b_vec, n);
+        a_i8x32 = a_vec.ymm;
+        b_i8x32 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_i8x32 = _mm256_loadu_si256((__m256i const *)a);
+        b_i8x32 = _mm256_loadu_si256((__m256i const *)b);
+        a += 32, b += 32, n -= 32;
+    }
+
+    // Reinterpret signed i8 as unsigned u8 by flipping the sign bit
+    a_i8x32 = _mm256_xor_si256(a_i8x32, bias_i8x32);
+    b_i8x32 = _mm256_xor_si256(b_i8x32, bias_i8x32);
+
+    // Unsigned saturating subtraction clamps each direction to 0 where it would be negative, so
+    // OR-ing both directions gives the absolute difference as unsigned
+    diff_u8x32 = _mm256_or_si256(_mm256_subs_epu8(a_i8x32, b_i8x32), _mm256_subs_epu8(b_i8x32, a_i8x32));
+
+    // Zero-extend to i16 using unpack (1cy @ p5, much faster than cvtepi8_epi16)
+    diff_low_i16x16 = _mm256_unpacklo_epi8(diff_u8x32, zeros_i8x32);
+    diff_high_i16x16 = _mm256_unpackhi_epi8(diff_u8x32, zeros_i8x32);
+
+    // Multiply and accumulate at i16 level, accumulate at i32 level
+    distance_sq_low_i32x8 = _mm256_add_epi32(distance_sq_low_i32x8,
+                                             _mm256_madd_epi16(diff_low_i16x16, diff_low_i16x16));
+    distance_sq_high_i32x8 = _mm256_add_epi32(distance_sq_high_i32x8,
+                                              _mm256_madd_epi16(diff_high_i16x16, diff_high_i16x16));
+
+    if (n) goto nk_sqeuclidean_i8_haswell_cycle;
 
     // Reduce to scalar
-    nk_i32_t distance_sq_i32 = nk_reduce_add_i32x8_haswell_(
+    nk_u32_t distance_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(
         _mm256_add_epi32(distance_sq_low_i32x8, distance_sq_high_i32x8));
 
-    // Take care of the tail:
-    for (; i < n; ++i) {
-        nk_i32_t diff_i32 = (nk_i32_t)(a[i]) - b[i];
-        distance_sq_i32 += diff_i32 * diff_i32;
-    }
-
-    *result = (nk_u32_t)distance_sq_i32;
+    *result = distance_sq_u32;
 }
 
 /** Squared Euclidean distance between two u8 vectors, accumulated in i32. */
@@ -434,37 +439,44 @@ NUMKONG_INLINE void nk_squared_distance_u8_haswell_(nk_u8_t const *a, nk_u8_t co
     __m256i distance_sq_high_i32x8 = _mm256_setzero_si256();
     __m256i const zeros_i8x32 = _mm256_setzero_si256();
 
-    nk_size_t i = 0;
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_u8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
-        __m256i b_u8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
+    __m256i a_u8x32, b_u8x32;
 
-        // Subtracting unsigned vectors in AVX2 is done by saturating subtraction:
-        __m256i diff_u8x32 = _mm256_or_si256(_mm256_subs_epu8(a_u8x32, b_u8x32), _mm256_subs_epu8(b_u8x32, a_u8x32));
-
-        // Upcast `uint8` to `int16`. Unlike the signed version, we can use the unpacking
-        // instructions instead of extracts, as they are much faster and more efficient.
-        __m256i diff_low_i16x16 = _mm256_unpacklo_epi8(diff_u8x32, zeros_i8x32);
-        __m256i diff_high_i16x16 = _mm256_unpackhi_epi8(diff_u8x32, zeros_i8x32);
-
-        // Multiply and accumulate at `int16` level, accumulate at `int32` level:
-        distance_sq_low_i32x8 = _mm256_add_epi32(distance_sq_low_i32x8,
-                                                 _mm256_madd_epi16(diff_low_i16x16, diff_low_i16x16));
-        distance_sq_high_i32x8 = _mm256_add_epi32(distance_sq_high_i32x8,
-                                                  _mm256_madd_epi16(diff_high_i16x16, diff_high_i16x16));
+nk_sqeuclidean_u8_haswell_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a, &a_vec, n);
+        nk_partial_load_b8x32_haswell_(b, &b_vec, n);
+        a_u8x32 = a_vec.ymm;
+        b_u8x32 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_u8x32 = _mm256_loadu_si256((__m256i const *)a);
+        b_u8x32 = _mm256_loadu_si256((__m256i const *)b);
+        a += 32, b += 32, n -= 32;
+    }
+
+    // Subtracting unsigned vectors in AVX2 is done by saturating subtraction:
+    __m256i diff_u8x32 = _mm256_or_si256(_mm256_subs_epu8(a_u8x32, b_u8x32), _mm256_subs_epu8(b_u8x32, a_u8x32));
+
+    // Upcast `uint8` to `int16`. Unlike the signed version, we can use the unpacking
+    // instructions instead of extracts, as they are much faster and more efficient.
+    __m256i diff_low_i16x16 = _mm256_unpacklo_epi8(diff_u8x32, zeros_i8x32);
+    __m256i diff_high_i16x16 = _mm256_unpackhi_epi8(diff_u8x32, zeros_i8x32);
+
+    // Multiply and accumulate at `int16` level, accumulate at `int32` level:
+    distance_sq_low_i32x8 = _mm256_add_epi32(distance_sq_low_i32x8,
+                                             _mm256_madd_epi16(diff_low_i16x16, diff_low_i16x16));
+    distance_sq_high_i32x8 = _mm256_add_epi32(distance_sq_high_i32x8,
+                                              _mm256_madd_epi16(diff_high_i16x16, diff_high_i16x16));
+
+    if (n) goto nk_sqeuclidean_u8_haswell_cycle;
 
     // Accumulate the 32-bit integers from `distance_sq_high_i32x8` and `distance_sq_low_i32x8`
-    nk_i32_t distance_sq_i32 = nk_reduce_add_i32x8_haswell_(
+    nk_u32_t distance_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(
         _mm256_add_epi32(distance_sq_low_i32x8, distance_sq_high_i32x8));
 
-    // Take care of the tail:
-    for (; i < n; ++i) {
-        nk_i32_t diff_i32 = (nk_i32_t)(a[i]) - b[i];
-        distance_sq_i32 += diff_i32 * diff_i32;
-    }
-
-    *result = (nk_u32_t)distance_sq_i32;
+    *result = distance_sq_u32;
 }
 
 #pragma endregion I8 and U8 Integers
@@ -799,36 +811,41 @@ NUMKONG_API nk_status_t nk_angular_i8_haswell(nk_i8_t const *a, nk_i8_t const *b
     // The problem with this approach, however, is the `-128` value in the second vector.
     // Flipping its sign will do nothing, and the result will be incorrect.
     // This can easily lead to noticeable numerical errors in the final result.
-    nk_size_t i = 0;
-    for (; i + 16 <= n; i += 16) {
-        __m128i a_i8x16 = _mm_loadu_si128((__m128i const *)(a + i));
-        __m128i b_i8x16 = _mm_loadu_si128((__m128i const *)(b + i));
+    __m128i a_i8x16, b_i8x16;
 
-        // Sign extend i8 → i16 directly (128-bit → 256-bit, no port 5 pressure)
-        __m256i a_i16x16 = _mm256_cvtepi8_epi16(a_i8x16);
-        __m256i b_i16x16 = _mm256_cvtepi8_epi16(b_i8x16);
-
-        // Multiply and accumulate as i16 pairs, accumulate products as i32:
-        dot_product_i32x8 = _mm256_add_epi32(dot_product_i32x8, _mm256_madd_epi16(a_i16x16, b_i16x16));
-        a_norm_sq_i32x8 = _mm256_add_epi32(a_norm_sq_i32x8, _mm256_madd_epi16(a_i16x16, a_i16x16));
-        b_norm_sq_i32x8 = _mm256_add_epi32(b_norm_sq_i32x8, _mm256_madd_epi16(b_i16x16, b_i16x16));
+nk_angular_i8_haswell_cycle:
+    if (n < 16) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_haswell_(a, &a_vec, n);
+        nk_partial_load_b8x16_haswell_(b, &b_vec, n);
+        a_i8x16 = a_vec.xmm;
+        b_i8x16 = b_vec.xmm;
+        n = 0;
     }
+    else {
+        a_i8x16 = _mm_loadu_si128((__m128i const *)a);
+        b_i8x16 = _mm_loadu_si128((__m128i const *)b);
+        a += 16, b += 16, n -= 16;
+    }
+
+    // Sign extend i8 → i16 directly (128-bit → 256-bit, no port 5 pressure)
+    __m256i a_i16x16 = _mm256_cvtepi8_epi16(a_i8x16);
+    __m256i b_i16x16 = _mm256_cvtepi8_epi16(b_i8x16);
+
+    // Multiply and accumulate as i16 pairs, accumulate products as i32:
+    dot_product_i32x8 = _mm256_add_epi32(dot_product_i32x8, _mm256_madd_epi16(a_i16x16, b_i16x16));
+    a_norm_sq_i32x8 = _mm256_add_epi32(a_norm_sq_i32x8, _mm256_madd_epi16(a_i16x16, a_i16x16));
+    b_norm_sq_i32x8 = _mm256_add_epi32(b_norm_sq_i32x8, _mm256_madd_epi16(b_i16x16, b_i16x16));
+
+    if (n) goto nk_angular_i8_haswell_cycle;
 
     // Reduce to scalar
     nk_i32_t dot_product_i32 = nk_reduce_add_i32x8_haswell_(dot_product_i32x8);
-    nk_i32_t a_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8);
-    nk_i32_t b_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8);
+    nk_u32_t a_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8);
+    nk_u32_t b_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8);
 
-    // Take care of the tail:
-    for (; i < n; ++i) {
-        nk_i32_t a_element_i32 = a[i], b_element_i32 = b[i];
-        dot_product_i32 += a_element_i32 * b_element_i32;
-        a_norm_sq_i32 += a_element_i32 * a_element_i32;
-        b_norm_sq_i32 += b_element_i32 * b_element_i32;
-    }
-
-    *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_i32,
-                                                (nk_f32_t)b_norm_sq_i32);
+    *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_u32,
+                                                (nk_f32_t)b_norm_sq_u32);
     return nk_success_k;
 }
 
@@ -875,44 +892,50 @@ NUMKONG_API nk_status_t nk_angular_u8_haswell(nk_u8_t const *a, nk_u8_t const *b
     // The problem with this approach, however, is the `-128` value in the second vector.
     // Flipping its sign will do nothing, and the result will be incorrect.
     // This can easily lead to noticeable numerical errors in the final result.
-    nk_size_t i = 0;
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_u8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
-        __m256i b_u8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
+    __m256i a_u8x32, b_u8x32;
 
-        // Upcast `uint8` to `int16`. Unlike the signed version, we can use the unpacking
-        // instructions instead of extracts, as they are much faster and more efficient.
-        __m256i a_low_i16x16 = _mm256_unpacklo_epi8(a_u8x32, zeros_i8x32);
-        __m256i a_high_i16x16 = _mm256_unpackhi_epi8(a_u8x32, zeros_i8x32);
-        __m256i b_low_i16x16 = _mm256_unpacklo_epi8(b_u8x32, zeros_i8x32);
-        __m256i b_high_i16x16 = _mm256_unpackhi_epi8(b_u8x32, zeros_i8x32);
-
-        // Multiply and accumulate as `int16`, accumulate products as `int32`
-        dot_product_low_i32x8 = _mm256_add_epi32(dot_product_low_i32x8, _mm256_madd_epi16(a_low_i16x16, b_low_i16x16));
-        dot_product_high_i32x8 = _mm256_add_epi32(dot_product_high_i32x8,
-                                                  _mm256_madd_epi16(a_high_i16x16, b_high_i16x16));
-        a_norm_sq_low_i32x8 = _mm256_add_epi32(a_norm_sq_low_i32x8, _mm256_madd_epi16(a_low_i16x16, a_low_i16x16));
-        a_norm_sq_high_i32x8 = _mm256_add_epi32(a_norm_sq_high_i32x8, _mm256_madd_epi16(a_high_i16x16, a_high_i16x16));
-        b_norm_sq_low_i32x8 = _mm256_add_epi32(b_norm_sq_low_i32x8, _mm256_madd_epi16(b_low_i16x16, b_low_i16x16));
-        b_norm_sq_high_i32x8 = _mm256_add_epi32(b_norm_sq_high_i32x8, _mm256_madd_epi16(b_high_i16x16, b_high_i16x16));
+nk_angular_u8_haswell_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a, &a_vec, n);
+        nk_partial_load_b8x32_haswell_(b, &b_vec, n);
+        a_u8x32 = a_vec.ymm;
+        b_u8x32 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_u8x32 = _mm256_loadu_si256((__m256i const *)a);
+        b_u8x32 = _mm256_loadu_si256((__m256i const *)b);
+        a += 32, b += 32, n -= 32;
+    }
+
+    // Upcast `uint8` to `int16`. Unlike the signed version, we can use the unpacking
+    // instructions instead of extracts, as they are much faster and more efficient.
+    __m256i a_low_i16x16 = _mm256_unpacklo_epi8(a_u8x32, zeros_i8x32);
+    __m256i a_high_i16x16 = _mm256_unpackhi_epi8(a_u8x32, zeros_i8x32);
+    __m256i b_low_i16x16 = _mm256_unpacklo_epi8(b_u8x32, zeros_i8x32);
+    __m256i b_high_i16x16 = _mm256_unpackhi_epi8(b_u8x32, zeros_i8x32);
+
+    // Multiply and accumulate as `int16`, accumulate products as `int32`
+    dot_product_low_i32x8 = _mm256_add_epi32(dot_product_low_i32x8, _mm256_madd_epi16(a_low_i16x16, b_low_i16x16));
+    dot_product_high_i32x8 = _mm256_add_epi32(dot_product_high_i32x8, _mm256_madd_epi16(a_high_i16x16, b_high_i16x16));
+    a_norm_sq_low_i32x8 = _mm256_add_epi32(a_norm_sq_low_i32x8, _mm256_madd_epi16(a_low_i16x16, a_low_i16x16));
+    a_norm_sq_high_i32x8 = _mm256_add_epi32(a_norm_sq_high_i32x8, _mm256_madd_epi16(a_high_i16x16, a_high_i16x16));
+    b_norm_sq_low_i32x8 = _mm256_add_epi32(b_norm_sq_low_i32x8, _mm256_madd_epi16(b_low_i16x16, b_low_i16x16));
+    b_norm_sq_high_i32x8 = _mm256_add_epi32(b_norm_sq_high_i32x8, _mm256_madd_epi16(b_high_i16x16, b_high_i16x16));
+
+    if (n) goto nk_angular_u8_haswell_cycle;
 
     // Further reduce to a single sum for each vector
-    nk_i32_t dot_product_i32 = nk_reduce_add_i32x8_haswell_(
+    nk_u32_t dot_product_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(
         _mm256_add_epi32(dot_product_low_i32x8, dot_product_high_i32x8));
-    nk_i32_t a_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(_mm256_add_epi32(a_norm_sq_low_i32x8, a_norm_sq_high_i32x8));
-    nk_i32_t b_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(_mm256_add_epi32(b_norm_sq_low_i32x8, b_norm_sq_high_i32x8));
+    nk_u32_t a_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(
+        _mm256_add_epi32(a_norm_sq_low_i32x8, a_norm_sq_high_i32x8));
+    nk_u32_t b_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(
+        _mm256_add_epi32(b_norm_sq_low_i32x8, b_norm_sq_high_i32x8));
 
-    // Take care of the tail:
-    for (; i < n; ++i) {
-        nk_i32_t a_element_i32 = a[i], b_element_i32 = b[i];
-        dot_product_i32 += a_element_i32 * b_element_i32;
-        a_norm_sq_i32 += a_element_i32 * a_element_i32;
-        b_norm_sq_i32 += b_element_i32 * b_element_i32;
-    }
-
-    *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_i32,
-                                                (nk_f32_t)b_norm_sq_i32);
+    *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_product_u32, (nk_f32_t)a_norm_sq_u32,
+                                                (nk_f32_t)b_norm_sq_u32);
     return nk_success_k;
 }
 
@@ -926,21 +949,29 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f32_haswell(nk_f32_t const *a, nk_f32_t c
     if (stream) return nk_device_memory_mismatch_k;
     // Upcast to f64 for higher precision accumulation
     __m256d sum_f64x4 = _mm256_setzero_pd();
-    nk_size_t i = 0;
-    for (; i + 4 <= n; i += 4) {
-        __m128 a_f32x4 = _mm_loadu_ps(a + i);
-        __m128 b_f32x4 = _mm_loadu_ps(b + i);
-        __m256d a_f64x4 = _mm256_cvtps_pd(a_f32x4);
-        __m256d b_f64x4 = _mm256_cvtps_pd(b_f32x4);
-        __m256d diff_f64x4 = _mm256_sub_pd(a_f64x4, b_f64x4);
-        sum_f64x4 = _mm256_fmadd_pd(diff_f64x4, diff_f64x4, sum_f64x4);
+    __m128 a_f32x4, b_f32x4;
+
+nk_sqeuclidean_f32_haswell_cycle:
+    if (n < 4) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b32x4_haswell_(a, &a_vec, n);
+        nk_partial_load_b32x4_haswell_(b, &b_vec, n);
+        a_f32x4 = a_vec.xmm_ps;
+        b_f32x4 = b_vec.xmm_ps;
+        n = 0;
     }
+    else {
+        a_f32x4 = _mm_loadu_ps(a);
+        b_f32x4 = _mm_loadu_ps(b);
+        a += 4, b += 4, n -= 4;
+    }
+    __m256d a_f64x4 = _mm256_cvtps_pd(a_f32x4);
+    __m256d b_f64x4 = _mm256_cvtps_pd(b_f32x4);
+    __m256d diff_f64x4 = _mm256_sub_pd(a_f64x4, b_f64x4);
+    sum_f64x4 = _mm256_fmadd_pd(diff_f64x4, diff_f64x4, sum_f64x4);
+    if (n) goto nk_sqeuclidean_f32_haswell_cycle;
 
     nk_f64_t sum_f64 = nk_reduce_add_f64x4_haswell_(sum_f64x4);
-    for (; i < n; ++i) {
-        nk_f64_t diff_f64 = (nk_f64_t)a[i] - b[i];
-        sum_f64 += diff_f64 * diff_f64;
-    }
 
     *result = sum_f64;
     return nk_success_k;
@@ -952,21 +983,29 @@ NUMKONG_API nk_status_t nk_euclidean_f32_haswell(nk_f32_t const *a, nk_f32_t con
     if (stream) return nk_device_memory_mismatch_k;
     // Upcast to f64 for higher precision accumulation, use f64 sqrt before downcasting
     __m256d sum_f64x4 = _mm256_setzero_pd();
-    nk_size_t i = 0;
-    for (; i + 4 <= n; i += 4) {
-        __m128 a_f32x4 = _mm_loadu_ps(a + i);
-        __m128 b_f32x4 = _mm_loadu_ps(b + i);
-        __m256d a_f64x4 = _mm256_cvtps_pd(a_f32x4);
-        __m256d b_f64x4 = _mm256_cvtps_pd(b_f32x4);
-        __m256d diff_f64x4 = _mm256_sub_pd(a_f64x4, b_f64x4);
-        sum_f64x4 = _mm256_fmadd_pd(diff_f64x4, diff_f64x4, sum_f64x4);
+    __m128 a_f32x4, b_f32x4;
+
+nk_euclidean_f32_haswell_cycle:
+    if (n < 4) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b32x4_haswell_(a, &a_vec, n);
+        nk_partial_load_b32x4_haswell_(b, &b_vec, n);
+        a_f32x4 = a_vec.xmm_ps;
+        b_f32x4 = b_vec.xmm_ps;
+        n = 0;
     }
+    else {
+        a_f32x4 = _mm_loadu_ps(a);
+        b_f32x4 = _mm_loadu_ps(b);
+        a += 4, b += 4, n -= 4;
+    }
+    __m256d a_f64x4 = _mm256_cvtps_pd(a_f32x4);
+    __m256d b_f64x4 = _mm256_cvtps_pd(b_f32x4);
+    __m256d diff_f64x4 = _mm256_sub_pd(a_f64x4, b_f64x4);
+    sum_f64x4 = _mm256_fmadd_pd(diff_f64x4, diff_f64x4, sum_f64x4);
+    if (n) goto nk_euclidean_f32_haswell_cycle;
 
     nk_f64_t sum_f64 = nk_reduce_add_f64x4_haswell_(sum_f64x4);
-    for (; i < n; ++i) {
-        nk_f64_t diff_f64 = (nk_f64_t)a[i] - b[i];
-        sum_f64 += diff_f64 * diff_f64;
-    }
 
     *result = _mm_cvtsd_f64(_mm_sqrt_pd(_mm_set_sd(sum_f64)));
     return nk_success_k;
@@ -980,26 +1019,32 @@ NUMKONG_API nk_status_t nk_angular_f32_haswell(nk_f32_t const *a, nk_f32_t const
     __m256d dot_f64x4 = _mm256_setzero_pd();
     __m256d a_norm_sq_f64x4 = _mm256_setzero_pd();
     __m256d b_norm_sq_f64x4 = _mm256_setzero_pd();
-    nk_size_t i = 0;
-    for (; i + 4 <= n; i += 4) {
-        __m128 a_f32x4 = _mm_loadu_ps(a + i);
-        __m128 b_f32x4 = _mm_loadu_ps(b + i);
-        __m256d a_f64x4 = _mm256_cvtps_pd(a_f32x4);
-        __m256d b_f64x4 = _mm256_cvtps_pd(b_f32x4);
-        dot_f64x4 = _mm256_fmadd_pd(a_f64x4, b_f64x4, dot_f64x4);
-        a_norm_sq_f64x4 = _mm256_fmadd_pd(a_f64x4, a_f64x4, a_norm_sq_f64x4);
-        b_norm_sq_f64x4 = _mm256_fmadd_pd(b_f64x4, b_f64x4, b_norm_sq_f64x4);
+    __m128 a_f32x4, b_f32x4;
+
+nk_angular_f32_haswell_cycle:
+    if (n < 4) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b32x4_haswell_(a, &a_vec, n);
+        nk_partial_load_b32x4_haswell_(b, &b_vec, n);
+        a_f32x4 = a_vec.xmm_ps;
+        b_f32x4 = b_vec.xmm_ps;
+        n = 0;
     }
+    else {
+        a_f32x4 = _mm_loadu_ps(a);
+        b_f32x4 = _mm_loadu_ps(b);
+        a += 4, b += 4, n -= 4;
+    }
+    __m256d a_f64x4 = _mm256_cvtps_pd(a_f32x4);
+    __m256d b_f64x4 = _mm256_cvtps_pd(b_f32x4);
+    dot_f64x4 = _mm256_fmadd_pd(a_f64x4, b_f64x4, dot_f64x4);
+    a_norm_sq_f64x4 = _mm256_fmadd_pd(a_f64x4, a_f64x4, a_norm_sq_f64x4);
+    b_norm_sq_f64x4 = _mm256_fmadd_pd(b_f64x4, b_f64x4, b_norm_sq_f64x4);
+    if (n) goto nk_angular_f32_haswell_cycle;
 
     nk_f64_t dot_f64 = nk_reduce_add_f64x4_haswell_(dot_f64x4);
     nk_f64_t a_norm_sq_f64 = nk_reduce_add_f64x4_haswell_(a_norm_sq_f64x4);
     nk_f64_t b_norm_sq_f64 = nk_reduce_add_f64x4_haswell_(b_norm_sq_f64x4);
-    for (; i < n; ++i) {
-        nk_f64_t a_f64 = a[i], b_f64 = b[i];
-        dot_f64 += a_f64 * b_f64;
-        a_norm_sq_f64 += a_f64 * a_f64;
-        b_norm_sq_f64 += b_f64 * b_f64;
-    }
     *result = nk_angular_normalize_f64_haswell_(dot_f64, a_norm_sq_f64, b_norm_sq_f64);
     return nk_success_k;
 }

@@ -54,8 +54,9 @@ extern "C" {
         return nk_success_k;                                                                                       \
     }
 
-/** Generates @c nk_angular_<input_type>_serial, an angular distance with simple accumulation. */
-#define nk_define_angular_(input_type, accumulator_type, output_type, load_and_convert, compute_rsqrt)           \
+/** Generates @c nk_angular_<input_type>_serial, an angular distance with simple accumulation, its
+ *  dot product read back from @p accumulator_type as @p dot_type. */
+#define nk_define_angular_(input_type, accumulator_type, dot_type, output_type, load_and_convert, compute_rsqrt) \
     NUMKONG_API nk_status_t nk_angular_##input_type##_serial(nk_##input_type##_t const *a,                       \
                                                              nk_##input_type##_t const *b, nk_size_t n,          \
                                                              nk_##output_type##_t *result, nk_stream_t stream) { \
@@ -68,11 +69,12 @@ extern "C" {
             a_norm_sq += a_value * a_value;                                                                      \
             b_norm_sq += b_value * b_value;                                                                      \
         }                                                                                                        \
+        nk_##dot_type##_t const dot = (nk_##dot_type##_t)dot_product;                                            \
         if (a_norm_sq == 0 && b_norm_sq == 0) { *result = 0; }                                                   \
-        else if (dot_product == 0) { *result = 1; }                                                              \
+        else if (dot == 0) { *result = 1; }                                                                      \
         else {                                                                                                   \
             nk_##output_type##_t unclipped_distance = (nk_##output_type##_t)(                                    \
-                1 - (nk_##output_type##_t)dot_product * compute_rsqrt((nk_##output_type##_t)a_norm_sq) *         \
+                1 - (nk_##output_type##_t)dot * compute_rsqrt((nk_##output_type##_t)a_norm_sq) *                 \
                         compute_rsqrt((nk_##output_type##_t)b_norm_sq));                                         \
             *result = unclipped_distance < 0 ? 0 : unclipped_distance;                                           \
         }                                                                                                        \
@@ -93,7 +95,7 @@ nk_define_sqeuclidean_(e4m3, f32, f32, nk_e4m3_to_f32_serial_) // nk_sqeuclidean
 nk_define_sqeuclidean_(e5m2, f32, f32, nk_e5m2_to_f32_serial_) // nk_sqeuclidean_e5m2_serial_
 nk_define_sqeuclidean_(e2m3, f32, f32, nk_e2m3_to_f32_serial_) // nk_sqeuclidean_e2m3_serial_
 nk_define_sqeuclidean_(e3m2, f32, f32, nk_e3m2_to_f32_serial_) // nk_sqeuclidean_e3m2_serial_
-nk_define_sqeuclidean_(i8, i32, u32, nk_assign_from_to_)       // nk_sqeuclidean_i8_serial_
+nk_define_sqeuclidean_(i8, u32, u32, nk_assign_from_to_)       // nk_sqeuclidean_i8_serial_
 nk_define_sqeuclidean_(u8, u32, u32, nk_assign_from_to_)       // nk_sqeuclidean_u8_serial_
 
 #undef nk_define_sqeuclidean_
@@ -286,22 +288,22 @@ NUMKONG_INLINE nk_f32_t nk_angular_rescan_bf16_serial_(nk_bf16_t const *a, nk_bf
                : nk_angular_rescaled_bf16_serial_(a, b_values, n);
 }
 
-/** Squared Euclidean distance between @p n packed I4 values, exact in I32. */
+/** Squared Euclidean distance between @p n packed I4 values, exact in U32. */
 NUMKONG_INLINE void nk_sqeuclidean_i4_serial_(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_u32_t *result) {
     nk_assert_dims_(n, nk_i4_k);
     // i4 values are packed as nibbles: two 4-bit signed values per byte.
     // Sign extension: (nibble ^ 8) - 8 maps [0,15] to [-8,7]
     nk_size_t const n_bytes = n / NUMKONG_NIBBLES_PER_BYTE;
-    nk_i32_t sum = 0;
+    nk_u32_t sum = 0;
     for (nk_size_t i = 0; i < n_bytes; ++i) {
-        nk_i32_t a_low = (nk_i32_t)nk_i4x2_low_(a[i]);
-        nk_i32_t b_low = (nk_i32_t)nk_i4x2_low_(b[i]);
-        nk_i32_t a_high = (nk_i32_t)nk_i4x2_high_(a[i]);
-        nk_i32_t b_high = (nk_i32_t)nk_i4x2_high_(b[i]);
-        nk_i32_t diff_low = a_low - b_low, diff_high = a_high - b_high;
+        nk_u32_t a_low = (nk_u32_t)nk_i4x2_low_(a[i]);
+        nk_u32_t b_low = (nk_u32_t)nk_i4x2_low_(b[i]);
+        nk_u32_t a_high = (nk_u32_t)nk_i4x2_high_(a[i]);
+        nk_u32_t b_high = (nk_u32_t)nk_i4x2_high_(b[i]);
+        nk_u32_t diff_low = a_low - b_low, diff_high = a_high - b_high;
         sum += diff_low * diff_low + diff_high * diff_high;
     }
-    *result = (nk_u32_t)sum;
+    *result = sum;
 }
 
 /** Squared Euclidean distance between @p n packed U4 values, exact in U32. */
@@ -371,13 +373,13 @@ NUMKONG_API nk_status_t nk_euclidean_f64_serial(nk_f64_t const *a, nk_f64_t cons
 }
 
 #if NUMKONG_DTYPE_F32
-nk_define_angular_(f32, f64, f64, nk_assign_from_to_, nk_rsqrt_f64_serial_) // nk_angular_f32_serial
+nk_define_angular_(f32, f64, f64, f64, nk_assign_from_to_, nk_rsqrt_f64_serial_) // nk_angular_f32_serial
 nk_define_sqeuclidean_serial_(f32, f64)                                    // nk_sqeuclidean_f32_serial
 nk_define_euclidean_(f32, f64, f64, f64, nk_assign_from_to_, nk_sqrt_f64_serial_) // nk_euclidean_f32_serial
 #endif
 
 #if NUMKONG_DTYPE_F16
-nk_define_angular_(f16, f32, f32, nk_f16_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_f16_serial
+nk_define_angular_(f16, f32, f32, f32, nk_f16_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_f16_serial
 nk_define_sqeuclidean_serial_(f16, f32)                                // nk_sqeuclidean_f16_serial
 nk_define_euclidean_(f16, f32, f32, f32, nk_f16_to_f32_serial_, nk_sqrt_f32_serial_) // nk_euclidean_f16_serial
 #endif
@@ -413,37 +415,37 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_serial(nk_bf16_t const *a, nk_bf16_t c
 }
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_angular_(e4m3, f32, f32, nk_e4m3_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e4m3_serial
+nk_define_angular_(e4m3, f32, f32, f32, nk_e4m3_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e4m3_serial
 nk_define_sqeuclidean_serial_(e4m3, f32)                                 // nk_sqeuclidean_e4m3_serial
 nk_define_euclidean_(e4m3, f32, f32, f32, nk_e4m3_to_f32_serial_, nk_sqrt_f32_serial_) // nk_euclidean_e4m3_serial
 #endif
 
 #if NUMKONG_DTYPE_E5M2
-nk_define_angular_(e5m2, f32, f32, nk_e5m2_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e5m2_serial
+nk_define_angular_(e5m2, f32, f32, f32, nk_e5m2_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e5m2_serial
 nk_define_sqeuclidean_serial_(e5m2, f32)                                 // nk_sqeuclidean_e5m2_serial
 nk_define_euclidean_(e5m2, f32, f32, f32, nk_e5m2_to_f32_serial_, nk_sqrt_f32_serial_) // nk_euclidean_e5m2_serial
 #endif
 
 #if NUMKONG_DTYPE_E2M3
-nk_define_angular_(e2m3, f32, f32, nk_e2m3_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e2m3_serial
+nk_define_angular_(e2m3, f32, f32, f32, nk_e2m3_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e2m3_serial
 nk_define_sqeuclidean_serial_(e2m3, f32)                                 // nk_sqeuclidean_e2m3_serial
 nk_define_euclidean_(e2m3, f32, f32, f32, nk_e2m3_to_f32_serial_, nk_sqrt_f32_serial_) // nk_euclidean_e2m3_serial
 #endif
 
 #if NUMKONG_DTYPE_E3M2
-nk_define_angular_(e3m2, f32, f32, nk_e3m2_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e3m2_serial
+nk_define_angular_(e3m2, f32, f32, f32, nk_e3m2_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e3m2_serial
 nk_define_sqeuclidean_serial_(e3m2, f32)                                 // nk_sqeuclidean_e3m2_serial
 nk_define_euclidean_(e3m2, f32, f32, f32, nk_e3m2_to_f32_serial_, nk_sqrt_f32_serial_) // nk_euclidean_e3m2_serial
 #endif
 
 #if NUMKONG_DTYPE_I8
-nk_define_angular_(i8, i32, f32, nk_assign_from_to_, nk_rsqrt_f32_serial_) // nk_angular_i8_serial
+nk_define_angular_(i8, u32, i32, f32, nk_assign_from_to_, nk_rsqrt_f32_serial_) // nk_angular_i8_serial
 nk_define_sqeuclidean_serial_(i8, u32)                                    // nk_sqeuclidean_i8_serial
 nk_define_euclidean_(i8, i32, u32, f32, nk_assign_from_to_, nk_sqrt_f32_serial_) // nk_euclidean_i8_serial
 #endif
 
 #if NUMKONG_DTYPE_U8
-nk_define_angular_(u8, u32, f32, nk_assign_from_to_, nk_rsqrt_f32_serial_) // nk_angular_u8_serial
+nk_define_angular_(u8, u32, u32, f32, nk_assign_from_to_, nk_rsqrt_f32_serial_) // nk_angular_u8_serial
 nk_define_sqeuclidean_serial_(u8, u32)                                    // nk_sqeuclidean_u8_serial
 nk_define_euclidean_(u8, u32, u32, f32, nk_assign_from_to_, nk_sqrt_f32_serial_) // nk_euclidean_u8_serial
 #endif
@@ -472,20 +474,21 @@ NUMKONG_API nk_status_t nk_angular_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_i4_k);
     nk_size_t const n_bytes = n / NUMKONG_NIBBLES_PER_BYTE;
-    nk_i32_t dot_sum = 0, a_norm_sq = 0, b_norm_sq = 0;
+    nk_u32_t dot_sum = 0, a_norm_sq = 0, b_norm_sq = 0;
     for (nk_size_t i = 0; i < n_bytes; ++i) {
-        nk_i32_t a_low = (nk_i32_t)nk_i4x2_low_(a[i]);
-        nk_i32_t b_low = (nk_i32_t)nk_i4x2_low_(b[i]);
-        nk_i32_t a_high = (nk_i32_t)nk_i4x2_high_(a[i]);
-        nk_i32_t b_high = (nk_i32_t)nk_i4x2_high_(b[i]);
+        nk_u32_t a_low = (nk_u32_t)nk_i4x2_low_(a[i]);
+        nk_u32_t b_low = (nk_u32_t)nk_i4x2_low_(b[i]);
+        nk_u32_t a_high = (nk_u32_t)nk_i4x2_high_(a[i]);
+        nk_u32_t b_high = (nk_u32_t)nk_i4x2_high_(b[i]);
         dot_sum += a_low * b_low + a_high * b_high;
         a_norm_sq += a_low * a_low + a_high * a_high;
         b_norm_sq += b_low * b_low + b_high * b_high;
     }
+    nk_i32_t const dot = (nk_i32_t)dot_sum;
     if (a_norm_sq == 0 && b_norm_sq == 0) { *result = 0; }
-    else if (dot_sum == 0) { *result = 1; }
+    else if (dot == 0) { *result = 1; }
     else {
-        nk_f32_t unclipped = 1.0f - (nk_f32_t)dot_sum * nk_rsqrt_f32_serial_((nk_f32_t)a_norm_sq) *
+        nk_f32_t unclipped = 1.0f - (nk_f32_t)dot * nk_rsqrt_f32_serial_((nk_f32_t)a_norm_sq) *
                                         nk_rsqrt_f32_serial_((nk_f32_t)b_norm_sq);
         *result = unclipped < 0 ? 0 : unclipped;
     }

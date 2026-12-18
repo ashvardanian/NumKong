@@ -62,18 +62,29 @@ NUMKONG_INLINE void nk_squared_distance_i8_neonsdot_(nk_i8_t const *a, nk_i8_t c
     // Luckily we can use the `vabdq_s8` which technically returns `i8` values, but it's a
     // matter of reinterpret-casting! That approach boosts us to 33 GB/s of throughput.
     uint32x4_t distance_sq_u32x4 = vdupq_n_u32(0);
-    nk_size_t i = 0;
-    for (; i + 16 <= n; i += 16) {
-        int8x16_t a_i8x16 = vld1q_s8(a + i);
-        int8x16_t b_i8x16 = vld1q_s8(b + i);
-        uint8x16_t diff_u8x16 = vreinterpretq_u8_s8(vabdq_s8(a_i8x16, b_i8x16));
-        distance_sq_u32x4 = vdotq_u32(distance_sq_u32x4, diff_u8x16, diff_u8x16);
+    int8x16_t a_i8x16, b_i8x16;
+
+nk_sqeuclidean_i8_neonsdot_cycle:
+    if (n < 16) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_neon_(a, &a_vec, n);
+        nk_partial_load_b8x16_neon_(b, &b_vec, n);
+        a_i8x16 = a_vec.i8x16;
+        b_i8x16 = b_vec.i8x16;
+        n = 0;
     }
+    else {
+        a_i8x16 = vld1q_s8(a);
+        b_i8x16 = vld1q_s8(b);
+        a += 16, b += 16, n -= 16;
+    }
+
+    uint8x16_t diff_u8x16 = vreinterpretq_u8_s8(vabdq_s8(a_i8x16, b_i8x16));
+    distance_sq_u32x4 = vdotq_u32(distance_sq_u32x4, diff_u8x16, diff_u8x16);
+
+    if (n) goto nk_sqeuclidean_i8_neonsdot_cycle;
+
     nk_u32_t distance_sq_u32 = vaddvq_u32(distance_sq_u32x4);
-    for (; i < n; ++i) {
-        nk_i32_t diff_i32 = (nk_i32_t)a[i] - b[i];
-        distance_sq_u32 += (nk_u32_t)(diff_i32 * diff_i32);
-    }
     *result = distance_sq_u32;
 }
 
@@ -101,8 +112,6 @@ NUMKONG_API nk_status_t nk_angular_i8_neonsdot(nk_i8_t const *a, nk_i8_t const *
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-
-    nk_size_t i = 0;
 
     // Variant 1.
     // If the 128-bit `vdot_s32` intrinsic is unavailable, we can use the 64-bit `vdot_s32`.
@@ -198,27 +207,35 @@ NUMKONG_API nk_status_t nk_angular_i8_neonsdot(nk_i8_t const *a, nk_i8_t const *
     int32x4_t dot_product_i32x4 = vdupq_n_s32(0);
     int32x4_t a_norm_sq_i32x4 = vdupq_n_s32(0);
     int32x4_t b_norm_sq_i32x4 = vdupq_n_s32(0);
-    for (; i + 16 <= n; i += 16) {
-        int8x16_t a_i8x16 = vld1q_s8(a + i);
-        int8x16_t b_i8x16 = vld1q_s8(b + i);
-        dot_product_i32x4 = vdotq_s32(dot_product_i32x4, a_i8x16, b_i8x16);
-        a_norm_sq_i32x4 = vdotq_s32(a_norm_sq_i32x4, a_i8x16, a_i8x16);
-        b_norm_sq_i32x4 = vdotq_s32(b_norm_sq_i32x4, b_i8x16, b_i8x16);
+    int8x16_t a_i8x16, b_i8x16;
+
+nk_angular_i8_neonsdot_cycle:
+    if (n < 16) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_neon_(a, &a_vec, n);
+        nk_partial_load_b8x16_neon_(b, &b_vec, n);
+        a_i8x16 = a_vec.i8x16;
+        b_i8x16 = b_vec.i8x16;
+        n = 0;
     }
+    else {
+        a_i8x16 = vld1q_s8(a);
+        b_i8x16 = vld1q_s8(b);
+        a += 16, b += 16, n -= 16;
+    }
+
+    dot_product_i32x4 = vdotq_s32(dot_product_i32x4, a_i8x16, b_i8x16);
+    a_norm_sq_i32x4 = vdotq_s32(a_norm_sq_i32x4, a_i8x16, a_i8x16);
+    b_norm_sq_i32x4 = vdotq_s32(b_norm_sq_i32x4, b_i8x16, b_i8x16);
+
+    if (n) goto nk_angular_i8_neonsdot_cycle;
+
     nk_i32_t dot_product_i32 = vaddvq_s32(dot_product_i32x4);
-    nk_i32_t a_norm_sq_i32 = vaddvq_s32(a_norm_sq_i32x4);
-    nk_i32_t b_norm_sq_i32 = vaddvq_s32(b_norm_sq_i32x4);
+    nk_u32_t a_norm_sq_u32 = (nk_u32_t)vaddvq_s32(a_norm_sq_i32x4);
+    nk_u32_t b_norm_sq_u32 = (nk_u32_t)vaddvq_s32(b_norm_sq_i32x4);
 
-    // Take care of the tail:
-    for (; i < n; ++i) {
-        nk_i32_t a_element_i32 = a[i], b_element_i32 = b[i];
-        dot_product_i32 += a_element_i32 * b_element_i32;
-        a_norm_sq_i32 += a_element_i32 * a_element_i32;
-        b_norm_sq_i32 += b_element_i32 * b_element_i32;
-    }
-
-    *result = nk_angular_normalize_f32_neon_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_i32,
-                                             (nk_f32_t)b_norm_sq_i32);
+    *result = nk_angular_normalize_f32_neon_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_u32,
+                                             (nk_f32_t)b_norm_sq_u32);
     return nk_success_k;
 }
 
@@ -226,20 +243,29 @@ NUMKONG_API nk_status_t nk_angular_i8_neonsdot(nk_i8_t const *a, nk_i8_t const *
 NUMKONG_INLINE void nk_squared_distance_u8_neonsdot_(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n,
                                                      nk_u32_t *result) {
     uint32x4_t distance_sq_u32x4 = vdupq_n_u32(0);
-    nk_size_t i = 0;
+    uint8x16_t a_u8x16, b_u8x16;
 
-    for (; i + 16 <= n; i += 16) {
-        uint8x16_t a_u8x16 = vld1q_u8(a + i);
-        uint8x16_t b_u8x16 = vld1q_u8(b + i);
-        uint8x16_t diff_u8x16 = vabdq_u8(a_u8x16, b_u8x16);
-        distance_sq_u32x4 = vdotq_u32(distance_sq_u32x4, diff_u8x16, diff_u8x16);
+nk_sqeuclidean_u8_neonsdot_cycle:
+    if (n < 16) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_neon_(a, &a_vec, n);
+        nk_partial_load_b8x16_neon_(b, &b_vec, n);
+        a_u8x16 = a_vec.u8x16;
+        b_u8x16 = b_vec.u8x16;
+        n = 0;
     }
+    else {
+        a_u8x16 = vld1q_u8(a);
+        b_u8x16 = vld1q_u8(b);
+        a += 16, b += 16, n -= 16;
+    }
+
+    uint8x16_t diff_u8x16 = vabdq_u8(a_u8x16, b_u8x16);
+    distance_sq_u32x4 = vdotq_u32(distance_sq_u32x4, diff_u8x16, diff_u8x16);
+
+    if (n) goto nk_sqeuclidean_u8_neonsdot_cycle;
+
     nk_u32_t distance_sq_u32 = vaddvq_u32(distance_sq_u32x4);
-
-    for (; i < n; ++i) {
-        nk_i32_t diff_i32 = (nk_i32_t)a[i] - b[i];
-        distance_sq_u32 += (nk_u32_t)(diff_i32 * diff_i32);
-    }
     *result = distance_sq_u32;
 }
 
@@ -266,27 +292,35 @@ NUMKONG_API nk_status_t nk_angular_u8_neonsdot(nk_u8_t const *a, nk_u8_t const *
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
 
-    nk_size_t i = 0;
     uint32x4_t ab_vec = vdupq_n_u32(0);
     uint32x4_t a2_vec = vdupq_n_u32(0);
     uint32x4_t b2_vec = vdupq_n_u32(0);
+    uint8x16_t a_u8x16, b_u8x16;
 
-    for (; i + 16 <= n; i += 16) {
-        uint8x16_t a_vec = vld1q_u8(a + i);
-        uint8x16_t b_vec = vld1q_u8(b + i);
-        ab_vec = vdotq_u32(ab_vec, a_vec, b_vec);
-        a2_vec = vdotq_u32(a2_vec, a_vec, a_vec);
-        b2_vec = vdotq_u32(b2_vec, b_vec, b_vec);
+nk_angular_u8_neonsdot_cycle:
+    if (n < 16) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_neon_(a, &a_vec, n);
+        nk_partial_load_b8x16_neon_(b, &b_vec, n);
+        a_u8x16 = a_vec.u8x16;
+        b_u8x16 = b_vec.u8x16;
+        n = 0;
     }
+    else {
+        a_u8x16 = vld1q_u8(a);
+        b_u8x16 = vld1q_u8(b);
+        a += 16, b += 16, n -= 16;
+    }
+
+    ab_vec = vdotq_u32(ab_vec, a_u8x16, b_u8x16);
+    a2_vec = vdotq_u32(a2_vec, a_u8x16, a_u8x16);
+    b2_vec = vdotq_u32(b2_vec, b_u8x16, b_u8x16);
+
+    if (n) goto nk_angular_u8_neonsdot_cycle;
+
     nk_u32_t ab = vaddvq_u32(ab_vec);
     nk_u32_t a2 = vaddvq_u32(a2_vec);
     nk_u32_t b2 = vaddvq_u32(b2_vec);
-
-    // Take care of the tail:
-    for (; i < n; ++i) {
-        nk_u32_t ai = a[i], bi = b[i];
-        ab += ai * bi, a2 += ai * ai, b2 += bi * bi;
-    }
 
     *result = nk_angular_normalize_f32_neon_((nk_f32_t)ab, (nk_f32_t)a2, (nk_f32_t)b2);
     return nk_success_k;

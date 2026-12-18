@@ -49,7 +49,7 @@ NUMKONG_INLINE nk_f64_t nk_angular_normalize_f64_loongsonasx_(nk_f64_t ab, nk_f6
     return result < 0 ? 0 : result;
 }
 
-NUMKONG_INLINE nk_f32_t nk_angular_normalize_i32_loongsonasx_(nk_i32_t ab, nk_i32_t a2, nk_i32_t b2) {
+NUMKONG_INLINE nk_f32_t nk_angular_normalize_i32_loongsonasx_(nk_i32_t ab, nk_u32_t a2, nk_u32_t b2) {
     if (a2 == 0 && b2 == 0) return 0;
     else if (ab == 0) return 1;
     nk_f32_t result = 1.0f -
@@ -281,23 +281,33 @@ NUMKONG_INLINE void nk_euclidean_through_u32_from_dot_loongsonasx_(nk_b128_vec_t
 NUMKONG_INLINE void nk_squared_distance_i8_loongsonasx_(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n,
                                                         nk_u32_t *result) {
     __m256i sum_i32x8 = __lasx_xvreplgr2vr_w(0);
-    nk_size_t i = 0;
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_i8x32 = __lasx_xvld(a + i, 0);
-        __m256i b_i8x32 = __lasx_xvld(b + i, 0);
-        __m256i diff_even_i16x16 = __lasx_xvsubwev_h_b(a_i8x32, b_i8x32);
-        __m256i diff_odd_i16x16 = __lasx_xvsubwod_h_b(a_i8x32, b_i8x32);
-        sum_i32x8 = __lasx_xvmaddwev_w_h(sum_i32x8, diff_even_i16x16, diff_even_i16x16);
-        sum_i32x8 = __lasx_xvmaddwod_w_h(sum_i32x8, diff_even_i16x16, diff_even_i16x16);
-        sum_i32x8 = __lasx_xvmaddwev_w_h(sum_i32x8, diff_odd_i16x16, diff_odd_i16x16);
-        sum_i32x8 = __lasx_xvmaddwod_w_h(sum_i32x8, diff_odd_i16x16, diff_odd_i16x16);
+    __m256i a_i8x32, b_i8x32;
+
+nk_sqeuclidean_i8_loongsonasx_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_loongsonasx_(a, &a_vec, n);
+        nk_partial_load_b8x32_loongsonasx_(b, &b_vec, n);
+        a_i8x32 = a_vec.ymm;
+        b_i8x32 = b_vec.ymm;
+        n = 0;
     }
-    nk_i32_t sum = nk_reduce_add_i32x8_loongsonasx_(sum_i32x8);
-    for (; i < n; ++i) {
-        nk_i32_t diff = (nk_i32_t)a[i] - b[i];
-        sum += diff * diff;
+    else {
+        a_i8x32 = __lasx_xvld(a, 0);
+        b_i8x32 = __lasx_xvld(b, 0);
+        a += 32, b += 32, n -= 32;
     }
-    *result = (nk_u32_t)sum;
+    __m256i diff_even_i16x16 = __lasx_xvsubwev_h_b(a_i8x32, b_i8x32);
+    __m256i diff_odd_i16x16 = __lasx_xvsubwod_h_b(a_i8x32, b_i8x32);
+    sum_i32x8 = __lasx_xvmaddwev_w_h(sum_i32x8, diff_even_i16x16, diff_even_i16x16);
+    sum_i32x8 = __lasx_xvmaddwod_w_h(sum_i32x8, diff_even_i16x16, diff_even_i16x16);
+    sum_i32x8 = __lasx_xvmaddwev_w_h(sum_i32x8, diff_odd_i16x16, diff_odd_i16x16);
+    sum_i32x8 = __lasx_xvmaddwod_w_h(sum_i32x8, diff_odd_i16x16, diff_odd_i16x16);
+
+    if (n) goto nk_sqeuclidean_i8_loongsonasx_cycle;
+
+    nk_u32_t sum = (nk_u32_t)nk_reduce_add_i32x8_loongsonasx_(sum_i32x8);
+    *result = sum;
 }
 
 #if NUMKONG_TARGET_LOONGSONASX
@@ -328,34 +338,42 @@ NUMKONG_API nk_status_t nk_angular_i8_loongsonasx(nk_i8_t const *a, nk_i8_t cons
     __m256i dot_i32x8 = __lasx_xvreplgr2vr_w(0);
     __m256i a_sq_i32x8 = __lasx_xvreplgr2vr_w(0);
     __m256i b_sq_i32x8 = __lasx_xvreplgr2vr_w(0);
-    nk_size_t i = 0;
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_i8x32 = __lasx_xvld(a + i, 0);
-        __m256i b_i8x32 = __lasx_xvld(b + i, 0);
-        // dot(a, b), widened before pairing, as two −128 × −128 products overflow i16
-        __m256i ab_even_i16x16 = __lasx_xvmulwev_h_b(a_i8x32, b_i8x32);
-        __m256i ab_odd_i16x16 = __lasx_xvmulwod_h_b(a_i8x32, b_i8x32);
-        dot_i32x8 = __lasx_xvadd_w(dot_i32x8, __lasx_xvaddwev_w_h(ab_even_i16x16, ab_odd_i16x16));
-        dot_i32x8 = __lasx_xvadd_w(dot_i32x8, __lasx_xvaddwod_w_h(ab_even_i16x16, ab_odd_i16x16));
-        // Two squares pair to at most 32768, which only fits u16, so the norms widen as unsigned
-        __m256i aa_u16x16 = __lasx_xvreplgr2vr_h(0);
-        aa_u16x16 = __lasx_xvmaddwev_h_b(aa_u16x16, a_i8x32, a_i8x32);
-        aa_u16x16 = __lasx_xvmaddwod_h_b(aa_u16x16, a_i8x32, a_i8x32);
-        a_sq_i32x8 = __lasx_xvadd_w(a_sq_i32x8, __lasx_xvhaddw_wu_hu(aa_u16x16, aa_u16x16));
-        __m256i bb_u16x16 = __lasx_xvreplgr2vr_h(0);
-        bb_u16x16 = __lasx_xvmaddwev_h_b(bb_u16x16, b_i8x32, b_i8x32);
-        bb_u16x16 = __lasx_xvmaddwod_h_b(bb_u16x16, b_i8x32, b_i8x32);
-        b_sq_i32x8 = __lasx_xvadd_w(b_sq_i32x8, __lasx_xvhaddw_wu_hu(bb_u16x16, bb_u16x16));
+    __m256i a_i8x32, b_i8x32;
+
+nk_angular_i8_loongsonasx_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_loongsonasx_(a, &a_vec, n);
+        nk_partial_load_b8x32_loongsonasx_(b, &b_vec, n);
+        a_i8x32 = a_vec.ymm;
+        b_i8x32 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_i8x32 = __lasx_xvld(a, 0);
+        b_i8x32 = __lasx_xvld(b, 0);
+        a += 32, b += 32, n -= 32;
+    }
+    // dot(a, b), widened before pairing, as two −128 × −128 products overflow i16
+    __m256i ab_even_i16x16 = __lasx_xvmulwev_h_b(a_i8x32, b_i8x32);
+    __m256i ab_odd_i16x16 = __lasx_xvmulwod_h_b(a_i8x32, b_i8x32);
+    dot_i32x8 = __lasx_xvadd_w(dot_i32x8, __lasx_xvaddwev_w_h(ab_even_i16x16, ab_odd_i16x16));
+    dot_i32x8 = __lasx_xvadd_w(dot_i32x8, __lasx_xvaddwod_w_h(ab_even_i16x16, ab_odd_i16x16));
+    // Two squares pair to at most 32768, which only fits u16, so the norms widen as unsigned
+    __m256i aa_u16x16 = __lasx_xvreplgr2vr_h(0);
+    aa_u16x16 = __lasx_xvmaddwev_h_b(aa_u16x16, a_i8x32, a_i8x32);
+    aa_u16x16 = __lasx_xvmaddwod_h_b(aa_u16x16, a_i8x32, a_i8x32);
+    a_sq_i32x8 = __lasx_xvadd_w(a_sq_i32x8, __lasx_xvhaddw_wu_hu(aa_u16x16, aa_u16x16));
+    __m256i bb_u16x16 = __lasx_xvreplgr2vr_h(0);
+    bb_u16x16 = __lasx_xvmaddwev_h_b(bb_u16x16, b_i8x32, b_i8x32);
+    bb_u16x16 = __lasx_xvmaddwod_h_b(bb_u16x16, b_i8x32, b_i8x32);
+    b_sq_i32x8 = __lasx_xvadd_w(b_sq_i32x8, __lasx_xvhaddw_wu_hu(bb_u16x16, bb_u16x16));
+
+    if (n) goto nk_angular_i8_loongsonasx_cycle;
+
     nk_i32_t dot = nk_reduce_add_i32x8_loongsonasx_(dot_i32x8);
-    nk_i32_t a_sq = nk_reduce_add_i32x8_loongsonasx_(a_sq_i32x8);
-    nk_i32_t b_sq = nk_reduce_add_i32x8_loongsonasx_(b_sq_i32x8);
-    for (; i < n; ++i) {
-        nk_i32_t a_val = a[i], b_val = b[i];
-        dot += a_val * b_val;
-        a_sq += a_val * a_val;
-        b_sq += b_val * b_val;
-    }
+    nk_u32_t a_sq = (nk_u32_t)nk_reduce_add_i32x8_loongsonasx_(a_sq_i32x8);
+    nk_u32_t b_sq = (nk_u32_t)nk_reduce_add_i32x8_loongsonasx_(b_sq_i32x8);
     *result = nk_angular_normalize_i32_loongsonasx_(dot, a_sq, b_sq);
     return nk_success_k;
 }
@@ -365,29 +383,39 @@ NUMKONG_INLINE void nk_squared_distance_u8_loongsonasx_(nk_u8_t const *a, nk_u8_
                                                         nk_u32_t *result) {
     __m256i sum_i32x8 = __lasx_xvreplgr2vr_w(0);
     __m256i zeros_i8x32 = __lasx_xvreplgr2vr_b(0);
-    nk_size_t i = 0;
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_u8x32 = __lasx_xvld(a + i, 0);
-        __m256i b_u8x32 = __lasx_xvld(b + i, 0);
-        __m256i a_low_u16x16 = __lasx_xvilvl_b(zeros_i8x32, a_u8x32);
-        __m256i a_high_u16x16 = __lasx_xvilvh_b(zeros_i8x32, a_u8x32);
-        __m256i b_low_u16x16 = __lasx_xvilvl_b(zeros_i8x32, b_u8x32);
-        __m256i b_high_u16x16 = __lasx_xvilvh_b(zeros_i8x32, b_u8x32);
-        __m256i diff_low_i16x16 = __lasx_xvsub_h(a_low_u16x16, b_low_u16x16);
-        __m256i diff_high_i16x16 = __lasx_xvsub_h(a_high_u16x16, b_high_u16x16);
-        __m256i sq_ev_low_i32x8 = __lasx_xvmulwev_w_h(diff_low_i16x16, diff_low_i16x16);
-        __m256i sq_od_low_i32x8 = __lasx_xvmulwod_w_h(diff_low_i16x16, diff_low_i16x16);
-        __m256i sq_ev_high_i32x8 = __lasx_xvmulwev_w_h(diff_high_i16x16, diff_high_i16x16);
-        __m256i sq_od_high_i32x8 = __lasx_xvmulwod_w_h(diff_high_i16x16, diff_high_i16x16);
-        sum_i32x8 = __lasx_xvadd_w(sum_i32x8, __lasx_xvadd_w(sq_ev_low_i32x8, sq_od_low_i32x8));
-        sum_i32x8 = __lasx_xvadd_w(sum_i32x8, __lasx_xvadd_w(sq_ev_high_i32x8, sq_od_high_i32x8));
+    __m256i a_u8x32, b_u8x32;
+
+nk_sqeuclidean_u8_loongsonasx_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_loongsonasx_(a, &a_vec, n);
+        nk_partial_load_b8x32_loongsonasx_(b, &b_vec, n);
+        a_u8x32 = a_vec.ymm;
+        b_u8x32 = b_vec.ymm;
+        n = 0;
     }
-    nk_i32_t sum = nk_reduce_add_i32x8_loongsonasx_(sum_i32x8);
-    for (; i < n; ++i) {
-        nk_i32_t diff = (nk_i32_t)a[i] - b[i];
-        sum += diff * diff;
+    else {
+        a_u8x32 = __lasx_xvld(a, 0);
+        b_u8x32 = __lasx_xvld(b, 0);
+        a += 32, b += 32, n -= 32;
     }
-    *result = (nk_u32_t)sum;
+    __m256i a_low_u16x16 = __lasx_xvilvl_b(zeros_i8x32, a_u8x32);
+    __m256i a_high_u16x16 = __lasx_xvilvh_b(zeros_i8x32, a_u8x32);
+    __m256i b_low_u16x16 = __lasx_xvilvl_b(zeros_i8x32, b_u8x32);
+    __m256i b_high_u16x16 = __lasx_xvilvh_b(zeros_i8x32, b_u8x32);
+    __m256i diff_low_i16x16 = __lasx_xvsub_h(a_low_u16x16, b_low_u16x16);
+    __m256i diff_high_i16x16 = __lasx_xvsub_h(a_high_u16x16, b_high_u16x16);
+    __m256i sq_ev_low_i32x8 = __lasx_xvmulwev_w_h(diff_low_i16x16, diff_low_i16x16);
+    __m256i sq_od_low_i32x8 = __lasx_xvmulwod_w_h(diff_low_i16x16, diff_low_i16x16);
+    __m256i sq_ev_high_i32x8 = __lasx_xvmulwev_w_h(diff_high_i16x16, diff_high_i16x16);
+    __m256i sq_od_high_i32x8 = __lasx_xvmulwod_w_h(diff_high_i16x16, diff_high_i16x16);
+    sum_i32x8 = __lasx_xvadd_w(sum_i32x8, __lasx_xvadd_w(sq_ev_low_i32x8, sq_od_low_i32x8));
+    sum_i32x8 = __lasx_xvadd_w(sum_i32x8, __lasx_xvadd_w(sq_ev_high_i32x8, sq_od_high_i32x8));
+
+    if (n) goto nk_sqeuclidean_u8_loongsonasx_cycle;
+
+    nk_u32_t sum = (nk_u32_t)nk_reduce_add_i32x8_loongsonasx_(sum_i32x8);
+    *result = sum;
 }
 
 #if NUMKONG_FAMILY_SPATIAL
@@ -418,45 +446,53 @@ NUMKONG_API nk_status_t nk_angular_u8_loongsonasx(nk_u8_t const *a, nk_u8_t cons
     __m256i a_sq_i32x8 = __lasx_xvreplgr2vr_w(0);
     __m256i b_sq_i32x8 = __lasx_xvreplgr2vr_w(0);
     __m256i zeros_i8x32 = __lasx_xvreplgr2vr_b(0);
-    nk_size_t i = 0;
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_u8x32 = __lasx_xvld(a + i, 0);
-        __m256i b_u8x32 = __lasx_xvld(b + i, 0);
-        __m256i a_low_u16x16 = __lasx_xvilvl_b(zeros_i8x32, a_u8x32);
-        __m256i a_high_u16x16 = __lasx_xvilvh_b(zeros_i8x32, a_u8x32);
-        __m256i b_low_u16x16 = __lasx_xvilvl_b(zeros_i8x32, b_u8x32);
-        __m256i b_high_u16x16 = __lasx_xvilvh_b(zeros_i8x32, b_u8x32);
-        // dot(a, b)
-        __m256i ab_ev_low_i32x8 = __lasx_xvmulwev_w_h(a_low_u16x16, b_low_u16x16);
-        __m256i ab_od_low_i32x8 = __lasx_xvmulwod_w_h(a_low_u16x16, b_low_u16x16);
-        __m256i ab_ev_high_i32x8 = __lasx_xvmulwev_w_h(a_high_u16x16, b_high_u16x16);
-        __m256i ab_od_high_i32x8 = __lasx_xvmulwod_w_h(a_high_u16x16, b_high_u16x16);
-        dot_i32x8 = __lasx_xvadd_w(dot_i32x8, __lasx_xvadd_w(ab_ev_low_i32x8, ab_od_low_i32x8));
-        dot_i32x8 = __lasx_xvadd_w(dot_i32x8, __lasx_xvadd_w(ab_ev_high_i32x8, ab_od_high_i32x8));
-        // norm_sq(a)
-        __m256i aa_ev_low_i32x8 = __lasx_xvmulwev_w_h(a_low_u16x16, a_low_u16x16);
-        __m256i aa_od_low_i32x8 = __lasx_xvmulwod_w_h(a_low_u16x16, a_low_u16x16);
-        __m256i aa_ev_high_i32x8 = __lasx_xvmulwev_w_h(a_high_u16x16, a_high_u16x16);
-        __m256i aa_od_high_i32x8 = __lasx_xvmulwod_w_h(a_high_u16x16, a_high_u16x16);
-        a_sq_i32x8 = __lasx_xvadd_w(a_sq_i32x8, __lasx_xvadd_w(aa_ev_low_i32x8, aa_od_low_i32x8));
-        a_sq_i32x8 = __lasx_xvadd_w(a_sq_i32x8, __lasx_xvadd_w(aa_ev_high_i32x8, aa_od_high_i32x8));
-        // norm_sq(b)
-        __m256i bb_ev_low_i32x8 = __lasx_xvmulwev_w_h(b_low_u16x16, b_low_u16x16);
-        __m256i bb_od_low_i32x8 = __lasx_xvmulwod_w_h(b_low_u16x16, b_low_u16x16);
-        __m256i bb_ev_high_i32x8 = __lasx_xvmulwev_w_h(b_high_u16x16, b_high_u16x16);
-        __m256i bb_od_high_i32x8 = __lasx_xvmulwod_w_h(b_high_u16x16, b_high_u16x16);
-        b_sq_i32x8 = __lasx_xvadd_w(b_sq_i32x8, __lasx_xvadd_w(bb_ev_low_i32x8, bb_od_low_i32x8));
-        b_sq_i32x8 = __lasx_xvadd_w(b_sq_i32x8, __lasx_xvadd_w(bb_ev_high_i32x8, bb_od_high_i32x8));
+    __m256i a_u8x32, b_u8x32;
+
+nk_angular_u8_loongsonasx_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_loongsonasx_(a, &a_vec, n);
+        nk_partial_load_b8x32_loongsonasx_(b, &b_vec, n);
+        a_u8x32 = a_vec.ymm;
+        b_u8x32 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_u8x32 = __lasx_xvld(a, 0);
+        b_u8x32 = __lasx_xvld(b, 0);
+        a += 32, b += 32, n -= 32;
+    }
+    __m256i a_low_u16x16 = __lasx_xvilvl_b(zeros_i8x32, a_u8x32);
+    __m256i a_high_u16x16 = __lasx_xvilvh_b(zeros_i8x32, a_u8x32);
+    __m256i b_low_u16x16 = __lasx_xvilvl_b(zeros_i8x32, b_u8x32);
+    __m256i b_high_u16x16 = __lasx_xvilvh_b(zeros_i8x32, b_u8x32);
+    // dot(a, b)
+    __m256i ab_ev_low_i32x8 = __lasx_xvmulwev_w_h(a_low_u16x16, b_low_u16x16);
+    __m256i ab_od_low_i32x8 = __lasx_xvmulwod_w_h(a_low_u16x16, b_low_u16x16);
+    __m256i ab_ev_high_i32x8 = __lasx_xvmulwev_w_h(a_high_u16x16, b_high_u16x16);
+    __m256i ab_od_high_i32x8 = __lasx_xvmulwod_w_h(a_high_u16x16, b_high_u16x16);
+    dot_i32x8 = __lasx_xvadd_w(dot_i32x8, __lasx_xvadd_w(ab_ev_low_i32x8, ab_od_low_i32x8));
+    dot_i32x8 = __lasx_xvadd_w(dot_i32x8, __lasx_xvadd_w(ab_ev_high_i32x8, ab_od_high_i32x8));
+    // norm_sq(a)
+    __m256i aa_ev_low_i32x8 = __lasx_xvmulwev_w_h(a_low_u16x16, a_low_u16x16);
+    __m256i aa_od_low_i32x8 = __lasx_xvmulwod_w_h(a_low_u16x16, a_low_u16x16);
+    __m256i aa_ev_high_i32x8 = __lasx_xvmulwev_w_h(a_high_u16x16, a_high_u16x16);
+    __m256i aa_od_high_i32x8 = __lasx_xvmulwod_w_h(a_high_u16x16, a_high_u16x16);
+    a_sq_i32x8 = __lasx_xvadd_w(a_sq_i32x8, __lasx_xvadd_w(aa_ev_low_i32x8, aa_od_low_i32x8));
+    a_sq_i32x8 = __lasx_xvadd_w(a_sq_i32x8, __lasx_xvadd_w(aa_ev_high_i32x8, aa_od_high_i32x8));
+    // norm_sq(b)
+    __m256i bb_ev_low_i32x8 = __lasx_xvmulwev_w_h(b_low_u16x16, b_low_u16x16);
+    __m256i bb_od_low_i32x8 = __lasx_xvmulwod_w_h(b_low_u16x16, b_low_u16x16);
+    __m256i bb_ev_high_i32x8 = __lasx_xvmulwev_w_h(b_high_u16x16, b_high_u16x16);
+    __m256i bb_od_high_i32x8 = __lasx_xvmulwod_w_h(b_high_u16x16, b_high_u16x16);
+    b_sq_i32x8 = __lasx_xvadd_w(b_sq_i32x8, __lasx_xvadd_w(bb_ev_low_i32x8, bb_od_low_i32x8));
+    b_sq_i32x8 = __lasx_xvadd_w(b_sq_i32x8, __lasx_xvadd_w(bb_ev_high_i32x8, bb_od_high_i32x8));
+
+    if (n) goto nk_angular_u8_loongsonasx_cycle;
+
     nk_i32_t dot = nk_reduce_add_i32x8_loongsonasx_(dot_i32x8);
-    nk_i32_t a_sq = nk_reduce_add_i32x8_loongsonasx_(a_sq_i32x8);
-    nk_i32_t b_sq = nk_reduce_add_i32x8_loongsonasx_(b_sq_i32x8);
-    for (; i < n; ++i) {
-        nk_i32_t a_val = a[i], b_val = b[i];
-        dot += a_val * b_val;
-        a_sq += a_val * a_val;
-        b_sq += b_val * b_val;
-    }
+    nk_u32_t a_sq = (nk_u32_t)nk_reduce_add_i32x8_loongsonasx_(a_sq_i32x8);
+    nk_u32_t b_sq = (nk_u32_t)nk_reduce_add_i32x8_loongsonasx_(b_sq_i32x8);
     *result = nk_angular_normalize_i32_loongsonasx_(dot, a_sq, b_sq);
     return nk_success_k;
 }
@@ -470,25 +506,35 @@ NUMKONG_INLINE void nk_squared_distance_f32_loongsonasx_(nk_f32_t const *a, nk_f
                                                          nk_f64_t *result) {
     __m256d sum_low_f64x4 = (__m256d)__lasx_xvreplgr2vr_d(0);
     __m256d sum_high_f64x4 = (__m256d)__lasx_xvreplgr2vr_d(0);
-    nk_size_t i = 0;
-    for (; i + 8 <= n; i += 8) {
-        __m256i a_f32x8 = __lasx_xvld(a + i, 0);
-        __m256i b_f32x8 = __lasx_xvld(b + i, 0);
-        __m256d a_low_f64x4 = __lasx_xvfcvtl_d_s((__m256)a_f32x8);
-        __m256d b_low_f64x4 = __lasx_xvfcvtl_d_s((__m256)b_f32x8);
-        __m256d a_high_f64x4 = __lasx_xvfcvth_d_s((__m256)a_f32x8);
-        __m256d b_high_f64x4 = __lasx_xvfcvth_d_s((__m256)b_f32x8);
-        __m256d diff_low_f64x4 = __lasx_xvfsub_d(a_low_f64x4, b_low_f64x4);
-        __m256d diff_high_f64x4 = __lasx_xvfsub_d(a_high_f64x4, b_high_f64x4);
-        sum_low_f64x4 = __lasx_xvfmadd_d(diff_low_f64x4, diff_low_f64x4, sum_low_f64x4);
-        sum_high_f64x4 = __lasx_xvfmadd_d(diff_high_f64x4, diff_high_f64x4, sum_high_f64x4);
+    __m256i a_f32x8, b_f32x8;
+
+nk_sqeuclidean_f32_loongsonasx_cycle:
+    if (n < 8) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b32x8_loongsonasx_(a, &a_vec, n);
+        nk_partial_load_b32x8_loongsonasx_(b, &b_vec, n);
+        a_f32x8 = a_vec.ymm;
+        b_f32x8 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_f32x8 = __lasx_xvld(a, 0);
+        b_f32x8 = __lasx_xvld(b, 0);
+        a += 8, b += 8, n -= 8;
+    }
+    __m256d a_low_f64x4 = __lasx_xvfcvtl_d_s((__m256)a_f32x8);
+    __m256d b_low_f64x4 = __lasx_xvfcvtl_d_s((__m256)b_f32x8);
+    __m256d a_high_f64x4 = __lasx_xvfcvth_d_s((__m256)a_f32x8);
+    __m256d b_high_f64x4 = __lasx_xvfcvth_d_s((__m256)b_f32x8);
+    __m256d diff_low_f64x4 = __lasx_xvfsub_d(a_low_f64x4, b_low_f64x4);
+    __m256d diff_high_f64x4 = __lasx_xvfsub_d(a_high_f64x4, b_high_f64x4);
+    sum_low_f64x4 = __lasx_xvfmadd_d(diff_low_f64x4, diff_low_f64x4, sum_low_f64x4);
+    sum_high_f64x4 = __lasx_xvfmadd_d(diff_high_f64x4, diff_high_f64x4, sum_high_f64x4);
+
+    if (n) goto nk_sqeuclidean_f32_loongsonasx_cycle;
+
     __m256d combined_f64x4 = __lasx_xvfadd_d(sum_low_f64x4, sum_high_f64x4);
     nk_f64_t sum = nk_reduce_add_f64x4_loongsonasx_(combined_f64x4);
-    for (; i < n; ++i) {
-        nk_f64_t diff = (nk_f64_t)a[i] - b[i];
-        sum += diff * diff;
-    }
     *result = sum;
 }
 
@@ -520,30 +566,38 @@ NUMKONG_API nk_status_t nk_angular_f32_loongsonasx(nk_f32_t const *a, nk_f32_t c
     __m256d a_sq_high_f64x4 = (__m256d)__lasx_xvreplgr2vr_d(0);
     __m256d b_sq_low_f64x4 = (__m256d)__lasx_xvreplgr2vr_d(0);
     __m256d b_sq_high_f64x4 = (__m256d)__lasx_xvreplgr2vr_d(0);
-    nk_size_t i = 0;
-    for (; i + 8 <= n; i += 8) {
-        __m256i a_f32x8 = __lasx_xvld(a + i, 0);
-        __m256i b_f32x8 = __lasx_xvld(b + i, 0);
-        __m256d a_low_f64x4 = __lasx_xvfcvtl_d_s((__m256)a_f32x8);
-        __m256d b_low_f64x4 = __lasx_xvfcvtl_d_s((__m256)b_f32x8);
-        __m256d a_high_f64x4 = __lasx_xvfcvth_d_s((__m256)a_f32x8);
-        __m256d b_high_f64x4 = __lasx_xvfcvth_d_s((__m256)b_f32x8);
-        dot_low_f64x4 = __lasx_xvfmadd_d(a_low_f64x4, b_low_f64x4, dot_low_f64x4);
-        dot_high_f64x4 = __lasx_xvfmadd_d(a_high_f64x4, b_high_f64x4, dot_high_f64x4);
-        a_sq_low_f64x4 = __lasx_xvfmadd_d(a_low_f64x4, a_low_f64x4, a_sq_low_f64x4);
-        a_sq_high_f64x4 = __lasx_xvfmadd_d(a_high_f64x4, a_high_f64x4, a_sq_high_f64x4);
-        b_sq_low_f64x4 = __lasx_xvfmadd_d(b_low_f64x4, b_low_f64x4, b_sq_low_f64x4);
-        b_sq_high_f64x4 = __lasx_xvfmadd_d(b_high_f64x4, b_high_f64x4, b_sq_high_f64x4);
+    __m256i a_f32x8, b_f32x8;
+
+nk_angular_f32_loongsonasx_cycle:
+    if (n < 8) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b32x8_loongsonasx_(a, &a_vec, n);
+        nk_partial_load_b32x8_loongsonasx_(b, &b_vec, n);
+        a_f32x8 = a_vec.ymm;
+        b_f32x8 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_f32x8 = __lasx_xvld(a, 0);
+        b_f32x8 = __lasx_xvld(b, 0);
+        a += 8, b += 8, n -= 8;
+    }
+    __m256d a_low_f64x4 = __lasx_xvfcvtl_d_s((__m256)a_f32x8);
+    __m256d b_low_f64x4 = __lasx_xvfcvtl_d_s((__m256)b_f32x8);
+    __m256d a_high_f64x4 = __lasx_xvfcvth_d_s((__m256)a_f32x8);
+    __m256d b_high_f64x4 = __lasx_xvfcvth_d_s((__m256)b_f32x8);
+    dot_low_f64x4 = __lasx_xvfmadd_d(a_low_f64x4, b_low_f64x4, dot_low_f64x4);
+    dot_high_f64x4 = __lasx_xvfmadd_d(a_high_f64x4, b_high_f64x4, dot_high_f64x4);
+    a_sq_low_f64x4 = __lasx_xvfmadd_d(a_low_f64x4, a_low_f64x4, a_sq_low_f64x4);
+    a_sq_high_f64x4 = __lasx_xvfmadd_d(a_high_f64x4, a_high_f64x4, a_sq_high_f64x4);
+    b_sq_low_f64x4 = __lasx_xvfmadd_d(b_low_f64x4, b_low_f64x4, b_sq_low_f64x4);
+    b_sq_high_f64x4 = __lasx_xvfmadd_d(b_high_f64x4, b_high_f64x4, b_sq_high_f64x4);
+
+    if (n) goto nk_angular_f32_loongsonasx_cycle;
+
     nk_f64_t dot = nk_reduce_add_f64x4_loongsonasx_(__lasx_xvfadd_d(dot_low_f64x4, dot_high_f64x4));
     nk_f64_t a_sq = nk_reduce_add_f64x4_loongsonasx_(__lasx_xvfadd_d(a_sq_low_f64x4, a_sq_high_f64x4));
     nk_f64_t b_sq = nk_reduce_add_f64x4_loongsonasx_(__lasx_xvfadd_d(b_sq_low_f64x4, b_sq_high_f64x4));
-    for (; i < n; ++i) {
-        nk_f64_t a_val = a[i], b_val = b[i];
-        dot += a_val * b_val;
-        a_sq += a_val * a_val;
-        b_sq += b_val * b_val;
-    }
     *result = nk_angular_normalize_f64_loongsonasx_(dot, a_sq, b_sq);
     return nk_success_k;
 }
@@ -642,27 +696,34 @@ NUMKONG_INLINE void nk_squared_distance_bf16_loongsonasx_(nk_bf16_t const *a, nk
                                                           nk_f32_t *result) {
     __m256 sum_f32x8 = (__m256)__lasx_xvreplgr2vr_w(0);
     __m256i mask_high_u32x8 = __lasx_xvreplgr2vr_w((int)0xFFFF0000);
-    nk_size_t i = 0;
-    for (; i + 16 <= n; i += 16) {
-        __m256i a_bf16x16 = __lasx_xvld(a + i, 0);
-        __m256i b_bf16x16 = __lasx_xvld(b + i, 0);
-        __m256 a_even_f32x8 = (__m256)__lasx_xvslli_w(a_bf16x16, 16);
-        __m256 b_even_f32x8 = (__m256)__lasx_xvslli_w(b_bf16x16, 16);
-        __m256 diff_even_f32x8 = __lasx_xvfsub_s(a_even_f32x8, b_even_f32x8);
-        sum_f32x8 = __lasx_xvfmadd_s(diff_even_f32x8, diff_even_f32x8, sum_f32x8);
-        __m256 a_odd_f32x8 = (__m256)__lasx_xvand_v(a_bf16x16, mask_high_u32x8);
-        __m256 b_odd_f32x8 = (__m256)__lasx_xvand_v(b_bf16x16, mask_high_u32x8);
-        __m256 diff_odd_f32x8 = __lasx_xvfsub_s(a_odd_f32x8, b_odd_f32x8);
-        sum_f32x8 = __lasx_xvfmadd_s(diff_odd_f32x8, diff_odd_f32x8, sum_f32x8);
+    __m256i a_bf16x16, b_bf16x16;
+
+nk_sqeuclidean_bf16_loongsonasx_cycle:
+    if (n < 16) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b16x16_loongsonasx_(a, &a_vec, n);
+        nk_partial_load_b16x16_loongsonasx_(b, &b_vec, n);
+        a_bf16x16 = a_vec.ymm;
+        b_bf16x16 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_bf16x16 = __lasx_xvld(a, 0);
+        b_bf16x16 = __lasx_xvld(b, 0);
+        a += 16, b += 16, n -= 16;
+    }
+    __m256 a_even_f32x8 = (__m256)__lasx_xvslli_w(a_bf16x16, 16);
+    __m256 b_even_f32x8 = (__m256)__lasx_xvslli_w(b_bf16x16, 16);
+    __m256 diff_even_f32x8 = __lasx_xvfsub_s(a_even_f32x8, b_even_f32x8);
+    sum_f32x8 = __lasx_xvfmadd_s(diff_even_f32x8, diff_even_f32x8, sum_f32x8);
+    __m256 a_odd_f32x8 = (__m256)__lasx_xvand_v(a_bf16x16, mask_high_u32x8);
+    __m256 b_odd_f32x8 = (__m256)__lasx_xvand_v(b_bf16x16, mask_high_u32x8);
+    __m256 diff_odd_f32x8 = __lasx_xvfsub_s(a_odd_f32x8, b_odd_f32x8);
+    sum_f32x8 = __lasx_xvfmadd_s(diff_odd_f32x8, diff_odd_f32x8, sum_f32x8);
+
+    if (n) goto nk_sqeuclidean_bf16_loongsonasx_cycle;
+
     nk_f32_t sum = nk_reduce_add_f32x8_loongsonasx_(sum_f32x8);
-    for (; i < n; ++i) {
-        nk_f32_t a_val, b_val;
-        nk_bf16_to_f32_serial_(&a[i], &a_val);
-        nk_bf16_to_f32_serial_(&b[i], &b_val);
-        nk_f32_t diff = a_val - b_val;
-        sum += diff * diff;
-    }
     *result = sum;
 }
 
@@ -693,32 +754,38 @@ NUMKONG_API nk_status_t nk_angular_bf16_loongsonasx(nk_bf16_t const *a, nk_bf16_
     __m256 a_sq_f32x8 = (__m256)__lasx_xvreplgr2vr_w(0);
     __m256 b_sq_f32x8 = (__m256)__lasx_xvreplgr2vr_w(0);
     __m256i mask_high_u32x8 = __lasx_xvreplgr2vr_w((int)0xFFFF0000);
-    nk_size_t i = 0;
-    for (; i + 16 <= n; i += 16) {
-        __m256i a_bf16x16 = __lasx_xvld(a + i, 0);
-        __m256i b_bf16x16 = __lasx_xvld(b + i, 0);
-        __m256 a_even_f32x8 = (__m256)__lasx_xvslli_w(a_bf16x16, 16);
-        __m256 b_even_f32x8 = (__m256)__lasx_xvslli_w(b_bf16x16, 16);
-        dot_f32x8 = __lasx_xvfmadd_s(a_even_f32x8, b_even_f32x8, dot_f32x8);
-        a_sq_f32x8 = __lasx_xvfmadd_s(a_even_f32x8, a_even_f32x8, a_sq_f32x8);
-        b_sq_f32x8 = __lasx_xvfmadd_s(b_even_f32x8, b_even_f32x8, b_sq_f32x8);
-        __m256 a_odd_f32x8 = (__m256)__lasx_xvand_v(a_bf16x16, mask_high_u32x8);
-        __m256 b_odd_f32x8 = (__m256)__lasx_xvand_v(b_bf16x16, mask_high_u32x8);
-        dot_f32x8 = __lasx_xvfmadd_s(a_odd_f32x8, b_odd_f32x8, dot_f32x8);
-        a_sq_f32x8 = __lasx_xvfmadd_s(a_odd_f32x8, a_odd_f32x8, a_sq_f32x8);
-        b_sq_f32x8 = __lasx_xvfmadd_s(b_odd_f32x8, b_odd_f32x8, b_sq_f32x8);
+    __m256i a_bf16x16, b_bf16x16;
+
+nk_angular_bf16_loongsonasx_cycle:
+    if (n < 16) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b16x16_loongsonasx_(a, &a_vec, n);
+        nk_partial_load_b16x16_loongsonasx_(b, &b_vec, n);
+        a_bf16x16 = a_vec.ymm;
+        b_bf16x16 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_bf16x16 = __lasx_xvld(a, 0);
+        b_bf16x16 = __lasx_xvld(b, 0);
+        a += 16, b += 16, n -= 16;
+    }
+    __m256 a_even_f32x8 = (__m256)__lasx_xvslli_w(a_bf16x16, 16);
+    __m256 b_even_f32x8 = (__m256)__lasx_xvslli_w(b_bf16x16, 16);
+    dot_f32x8 = __lasx_xvfmadd_s(a_even_f32x8, b_even_f32x8, dot_f32x8);
+    a_sq_f32x8 = __lasx_xvfmadd_s(a_even_f32x8, a_even_f32x8, a_sq_f32x8);
+    b_sq_f32x8 = __lasx_xvfmadd_s(b_even_f32x8, b_even_f32x8, b_sq_f32x8);
+    __m256 a_odd_f32x8 = (__m256)__lasx_xvand_v(a_bf16x16, mask_high_u32x8);
+    __m256 b_odd_f32x8 = (__m256)__lasx_xvand_v(b_bf16x16, mask_high_u32x8);
+    dot_f32x8 = __lasx_xvfmadd_s(a_odd_f32x8, b_odd_f32x8, dot_f32x8);
+    a_sq_f32x8 = __lasx_xvfmadd_s(a_odd_f32x8, a_odd_f32x8, a_sq_f32x8);
+    b_sq_f32x8 = __lasx_xvfmadd_s(b_odd_f32x8, b_odd_f32x8, b_sq_f32x8);
+
+    if (n) goto nk_angular_bf16_loongsonasx_cycle;
+
     nk_f32_t dot = nk_reduce_add_f32x8_loongsonasx_(dot_f32x8);
     nk_f32_t a_sq = nk_reduce_add_f32x8_loongsonasx_(a_sq_f32x8);
     nk_f32_t b_sq = nk_reduce_add_f32x8_loongsonasx_(b_sq_f32x8);
-    for (; i < n; ++i) {
-        nk_f32_t a_val, b_val;
-        nk_bf16_to_f32_serial_(&a[i], &a_val);
-        nk_bf16_to_f32_serial_(&b[i], &b_val);
-        dot += a_val * b_val;
-        a_sq += a_val * a_val;
-        b_sq += b_val * b_val;
-    }
     *result = nk_angular_rescan_bf16_serial_(a, b, n, a_sq, b_sq,
                                              nk_angular_normalize_f32_loongsonasx_(dot, a_sq, b_sq));
     return nk_success_k;

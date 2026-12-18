@@ -54,63 +54,73 @@ NUMKONG_API nk_status_t nk_angular_i8_sierra(nk_i8_t const *a, nk_i8_t const *b,
     __m256i dot_product_i32x8 = _mm256_setzero_si256();
     __m256i a_norm_sq_i32x8 = _mm256_setzero_si256();
     __m256i b_norm_sq_i32x8 = _mm256_setzero_si256();
+    __m256i a_i8x32, b_i8x32;
 
-    nk_size_t i = 0;
-
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_i8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
-        __m256i b_i8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
-        dot_product_i32x8 = _mm256_dpbssds_epi32(dot_product_i32x8, a_i8x32, b_i8x32);
-        a_norm_sq_i32x8 = _mm256_dpbssds_epi32(a_norm_sq_i32x8, a_i8x32, a_i8x32);
-        b_norm_sq_i32x8 = _mm256_dpbssds_epi32(b_norm_sq_i32x8, b_i8x32, b_i8x32);
+nk_angular_i8_sierra_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a, &a_vec, n);
+        nk_partial_load_b8x32_haswell_(b, &b_vec, n);
+        a_i8x32 = a_vec.ymm;
+        b_i8x32 = b_vec.ymm;
+        n = 0;
     }
+    else {
+        a_i8x32 = _mm256_loadu_si256((__m256i const *)a);
+        b_i8x32 = _mm256_loadu_si256((__m256i const *)b);
+        a += 32, b += 32, n -= 32;
+    }
+
+    dot_product_i32x8 = _mm256_dpbssd_epi32(dot_product_i32x8, a_i8x32, b_i8x32);
+    a_norm_sq_i32x8 = _mm256_dpbssd_epi32(a_norm_sq_i32x8, a_i8x32, a_i8x32);
+    b_norm_sq_i32x8 = _mm256_dpbssd_epi32(b_norm_sq_i32x8, b_i8x32, b_i8x32);
+
+    if (n) goto nk_angular_i8_sierra_cycle;
 
     nk_i32_t dot_product_i32 = nk_reduce_add_i32x8_haswell_(dot_product_i32x8);
-    nk_i32_t a_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8);
-    nk_i32_t b_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8);
+    nk_u32_t a_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8);
+    nk_u32_t b_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8);
 
-    for (; i < n; ++i) {
-        nk_i32_t a_element_i32 = a[i], b_element_i32 = b[i];
-        dot_product_i32 += a_element_i32 * b_element_i32;
-        a_norm_sq_i32 += a_element_i32 * a_element_i32;
-        b_norm_sq_i32 += b_element_i32 * b_element_i32;
-    }
-
-    *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_i32,
-                                                (nk_f32_t)b_norm_sq_i32);
+    *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_u32,
+                                                (nk_f32_t)b_norm_sq_u32);
     return nk_success_k;
 }
 
 /** Squared Euclidean distance between two i8 vectors. */
 NUMKONG_INLINE void nk_squared_distance_i8_sierra_(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result) {
-    // ||a-b||^2 = ||a||^2 + ||b||^2 - 2*dot(a,b) using dpbssds (signed x signed)
+    // ||a-b||^2 = ||a||^2 + ||b||^2 - 2*dot(a,b) using dpbssd (signed x signed)
 
     __m256i dot_product_i32x8 = _mm256_setzero_si256();
     __m256i a_norm_sq_i32x8 = _mm256_setzero_si256();
     __m256i b_norm_sq_i32x8 = _mm256_setzero_si256();
+    __m256i a_i8x32, b_i8x32;
 
-    nk_size_t i = 0;
-
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_i8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
-        __m256i b_i8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
-        dot_product_i32x8 = _mm256_dpbssds_epi32(dot_product_i32x8, a_i8x32, b_i8x32);
-        a_norm_sq_i32x8 = _mm256_dpbssds_epi32(a_norm_sq_i32x8, a_i8x32, a_i8x32);
-        b_norm_sq_i32x8 = _mm256_dpbssds_epi32(b_norm_sq_i32x8, b_i8x32, b_i8x32);
+nk_sqeuclidean_i8_sierra_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a, &a_vec, n);
+        nk_partial_load_b8x32_haswell_(b, &b_vec, n);
+        a_i8x32 = a_vec.ymm;
+        b_i8x32 = b_vec.ymm;
+        n = 0;
+    }
+    else {
+        a_i8x32 = _mm256_loadu_si256((__m256i const *)a);
+        b_i8x32 = _mm256_loadu_si256((__m256i const *)b);
+        a += 32, b += 32, n -= 32;
     }
 
-    nk_i32_t dot_product_i32 = nk_reduce_add_i32x8_haswell_(dot_product_i32x8);
-    nk_i32_t a_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8);
-    nk_i32_t b_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8);
+    dot_product_i32x8 = _mm256_dpbssd_epi32(dot_product_i32x8, a_i8x32, b_i8x32);
+    a_norm_sq_i32x8 = _mm256_dpbssd_epi32(a_norm_sq_i32x8, a_i8x32, a_i8x32);
+    b_norm_sq_i32x8 = _mm256_dpbssd_epi32(b_norm_sq_i32x8, b_i8x32, b_i8x32);
 
-    for (; i < n; ++i) {
-        nk_i32_t a_element_i32 = a[i], b_element_i32 = b[i];
-        dot_product_i32 += a_element_i32 * b_element_i32;
-        a_norm_sq_i32 += a_element_i32 * a_element_i32;
-        b_norm_sq_i32 += b_element_i32 * b_element_i32;
-    }
+    if (n) goto nk_sqeuclidean_i8_sierra_cycle;
 
-    *result = (nk_u32_t)(a_norm_sq_i32 + b_norm_sq_i32 - 2 * dot_product_i32);
+    nk_u32_t dot_product_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(dot_product_i32x8);
+    nk_u32_t a_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(a_norm_sq_i32x8);
+    nk_u32_t b_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(b_norm_sq_i32x8);
+
+    *result = a_norm_sq_u32 + b_norm_sq_u32 - 2 * dot_product_u32;
 }
 
 NUMKONG_API nk_status_t nk_sqeuclidean_i8_sierra(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result,
@@ -139,30 +149,35 @@ NUMKONG_API nk_status_t nk_angular_u8_sierra(nk_u8_t const *a, nk_u8_t const *b,
     __m256i dot_product_u32x8 = _mm256_setzero_si256();
     __m256i a_norm_sq_u32x8 = _mm256_setzero_si256();
     __m256i b_norm_sq_u32x8 = _mm256_setzero_si256();
+    __m256i a_u8x32, b_u8x32;
 
-    nk_size_t i = 0;
-
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_u8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
-        __m256i b_u8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
-        dot_product_u32x8 = _mm256_dpbuud_epi32(dot_product_u32x8, a_u8x32, b_u8x32);
-        a_norm_sq_u32x8 = _mm256_dpbuud_epi32(a_norm_sq_u32x8, a_u8x32, a_u8x32);
-        b_norm_sq_u32x8 = _mm256_dpbuud_epi32(b_norm_sq_u32x8, b_u8x32, b_u8x32);
+nk_angular_u8_sierra_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a, &a_vec, n);
+        nk_partial_load_b8x32_haswell_(b, &b_vec, n);
+        a_u8x32 = a_vec.ymm;
+        b_u8x32 = b_vec.ymm;
+        n = 0;
+    }
+    else {
+        a_u8x32 = _mm256_loadu_si256((__m256i const *)a);
+        b_u8x32 = _mm256_loadu_si256((__m256i const *)b);
+        a += 32, b += 32, n -= 32;
     }
 
-    nk_i32_t dot_product_i32 = nk_reduce_add_i32x8_haswell_(dot_product_u32x8);
-    nk_i32_t a_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(a_norm_sq_u32x8);
-    nk_i32_t b_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(b_norm_sq_u32x8);
+    dot_product_u32x8 = _mm256_dpbuud_epi32(dot_product_u32x8, a_u8x32, b_u8x32);
+    a_norm_sq_u32x8 = _mm256_dpbuud_epi32(a_norm_sq_u32x8, a_u8x32, a_u8x32);
+    b_norm_sq_u32x8 = _mm256_dpbuud_epi32(b_norm_sq_u32x8, b_u8x32, b_u8x32);
 
-    for (; i < n; ++i) {
-        nk_i32_t a_element_i32 = a[i], b_element_i32 = b[i];
-        dot_product_i32 += a_element_i32 * b_element_i32;
-        a_norm_sq_i32 += a_element_i32 * a_element_i32;
-        b_norm_sq_i32 += b_element_i32 * b_element_i32;
-    }
+    if (n) goto nk_angular_u8_sierra_cycle;
 
-    *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_i32,
-                                                (nk_f32_t)b_norm_sq_i32);
+    nk_u32_t dot_product_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(dot_product_u32x8);
+    nk_u32_t a_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(a_norm_sq_u32x8);
+    nk_u32_t b_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(b_norm_sq_u32x8);
+
+    *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_product_u32, (nk_f32_t)a_norm_sq_u32,
+                                                (nk_f32_t)b_norm_sq_u32);
     return nk_success_k;
 }
 
@@ -173,29 +188,34 @@ NUMKONG_INLINE void nk_squared_distance_u8_sierra_(nk_u8_t const *a, nk_u8_t con
     __m256i dot_product_u32x8 = _mm256_setzero_si256();
     __m256i a_norm_sq_u32x8 = _mm256_setzero_si256();
     __m256i b_norm_sq_u32x8 = _mm256_setzero_si256();
+    __m256i a_u8x32, b_u8x32;
 
-    nk_size_t i = 0;
-
-    for (; i + 32 <= n; i += 32) {
-        __m256i a_u8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
-        __m256i b_u8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
-        dot_product_u32x8 = _mm256_dpbuud_epi32(dot_product_u32x8, a_u8x32, b_u8x32);
-        a_norm_sq_u32x8 = _mm256_dpbuud_epi32(a_norm_sq_u32x8, a_u8x32, a_u8x32);
-        b_norm_sq_u32x8 = _mm256_dpbuud_epi32(b_norm_sq_u32x8, b_u8x32, b_u8x32);
+nk_sqeuclidean_u8_sierra_cycle:
+    if (n < 32) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_haswell_(a, &a_vec, n);
+        nk_partial_load_b8x32_haswell_(b, &b_vec, n);
+        a_u8x32 = a_vec.ymm;
+        b_u8x32 = b_vec.ymm;
+        n = 0;
+    }
+    else {
+        a_u8x32 = _mm256_loadu_si256((__m256i const *)a);
+        b_u8x32 = _mm256_loadu_si256((__m256i const *)b);
+        a += 32, b += 32, n -= 32;
     }
 
-    nk_i32_t dot_product_i32 = nk_reduce_add_i32x8_haswell_(dot_product_u32x8);
-    nk_i32_t a_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(a_norm_sq_u32x8);
-    nk_i32_t b_norm_sq_i32 = nk_reduce_add_i32x8_haswell_(b_norm_sq_u32x8);
+    dot_product_u32x8 = _mm256_dpbuud_epi32(dot_product_u32x8, a_u8x32, b_u8x32);
+    a_norm_sq_u32x8 = _mm256_dpbuud_epi32(a_norm_sq_u32x8, a_u8x32, a_u8x32);
+    b_norm_sq_u32x8 = _mm256_dpbuud_epi32(b_norm_sq_u32x8, b_u8x32, b_u8x32);
 
-    for (; i < n; ++i) {
-        nk_i32_t a_element_i32 = a[i], b_element_i32 = b[i];
-        dot_product_i32 += a_element_i32 * b_element_i32;
-        a_norm_sq_i32 += a_element_i32 * a_element_i32;
-        b_norm_sq_i32 += b_element_i32 * b_element_i32;
-    }
+    if (n) goto nk_sqeuclidean_u8_sierra_cycle;
 
-    *result = (nk_u32_t)(a_norm_sq_i32 + b_norm_sq_i32 - 2 * dot_product_i32);
+    nk_u32_t dot_product_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(dot_product_u32x8);
+    nk_u32_t a_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(a_norm_sq_u32x8);
+    nk_u32_t b_norm_sq_u32 = (nk_u32_t)nk_reduce_add_i32x8_haswell_(b_norm_sq_u32x8);
+
+    *result = a_norm_sq_u32 + b_norm_sq_u32 - 2 * dot_product_u32;
 }
 
 NUMKONG_API nk_status_t nk_sqeuclidean_u8_sierra(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
