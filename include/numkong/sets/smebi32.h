@@ -34,8 +34,8 @@
 #if NUMKONG_ARCH_ARM64_SMEBI32_
 
 #include "numkong/types.h" // `nk_u8_t`
-#include "numkong/set/serial.h"
-#include "numkong/sets/serial.h"
+#include "numkong/set/serial.h"  // `nk_u8_t`
+#include "numkong/sets/serial.h" // `nk_u8_t`
 #include "numkong/dots/smebi32.h" // `nk_dots_pack_u1_smebi32`, `nk_zero_za32_sme_*`
 #include "numkong/dots/sme.h"     // `nk_start_sme_streaming_`, `nk_stop_sme_streaming_`
 

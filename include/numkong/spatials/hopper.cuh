@@ -20,8 +20,8 @@
 #if NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_CUDA_HOPPER_
 
-#include "numkong/dots/hopper.cuh"
-#include "numkong/spatials/ampere.cuh"
+#include "numkong/dots/hopper.cuh"     // `nk_define_cross_cuda_`
+#include "numkong/spatials/ampere.cuh" // `nk_define_cross_cuda_`
 
 #if defined(__cplusplus)
 extern "C" {

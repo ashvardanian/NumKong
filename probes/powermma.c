@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY          1
 #define NUMKONG_ARCH_PPC64_POWERMMA_ 1
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_f32_t`
 #include "numkong/dots/powermma.h" // `nk_dots_symmetric_bf16_powermma`
 
 int main(void) {

@@ -30,7 +30,7 @@
 #include "numkong/types.h"    // `nk_u8_t`
 #include "numkong/dot/v128.h" // `nk_dot2_f64x2_v128_`, `nk_dot_stable_sum_f64x2_v128_`, `nk_load_e5m2x4_to_f32x4_v128_`
 #include "numkong/reduce/v128.h" // `nk_reduce_add_i32x4_v128_`
-#include "numkong/reduce/v128relaxed.h"
+#include "numkong/reduce/v128relaxed.h" // `nk_reduce_add_i32x4_v128_`
 #include "numkong/cast/serial.h" // `nk_partial_load_b8x16_serial_`
 #include "numkong/cast/v128.h" // `nk_load_b128_v128_`
 #include "numkong/cast/v128relaxed.h" // `nk_e4m3x4_to_f32x4_v128relaxed_`

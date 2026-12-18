@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY      1
 #define NUMKONG_ARCH_ARM64_SVE2_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"       // `nk_u32_t`
 #include <numkong/sparse/sve2.h> // `nk_sparse_intersect_u32_sve2`
 
 int main(void) {

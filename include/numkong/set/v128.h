@@ -17,7 +17,7 @@
 
 #include "numkong/types.h"       // `nk_size_t`
 #include "numkong/reduce/v128.h" // `nk_reduce_add_u8x16_v128_`, `nk_reduce_add_u32x4_v128_`
-#include "numkong/set/serial.h"
+#include "numkong/set/serial.h"  // `nk_size_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -13,7 +13,7 @@
 #if NUMKONG_ARCH_X8664_HASWELL_
 
 #include "numkong/spatial/haswell.h" // `nk_angular_through_f32_from_dot_haswell_`
-#include "numkong/spatial/serial.h"
+#include "numkong/spatial/serial.h"  // `nk_angular_from_wide_f32_serial_`
 #include "numkong/dots/haswell.h" // `nk_dot_scaled_f32x32_operand_haswell_t`
 #include "numkong/dots/serial.h"  // `nk_define_cross_normalized_packed_`
 

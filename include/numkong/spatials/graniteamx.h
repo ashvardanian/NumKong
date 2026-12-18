@@ -12,9 +12,9 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_GRANITEAMX_
 
-#include "numkong/spatial/skylake.h"
-#include "numkong/spatial/serial.h"
-#include "numkong/dots/serial.h"
+#include "numkong/spatial/skylake.h"      // `nk_f32_t`
+#include "numkong/spatial/serial.h"       // `nk_f32_t`
+#include "numkong/dots/serial.h"          // `nk_f32_t`
 #include "numkong/dots/graniteamx.h"      // `nk_gemm_packed_f16_graniteamx_`
 #include "numkong/dots/sapphireamx.h"     // `nk_compiler_barrier_sapphireamx_`
 #include "numkong/spatials/sapphireamx.h" // `nk_angulars_row_f32dots_sapphireamx_`

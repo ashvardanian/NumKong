@@ -1479,7 +1479,7 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
 #include <arm_neon.h> // `uint8x16_t`
 #endif
 #if NUMKONG_ARCH_ARM64_SVE_
-#include <arm_sve.h>
+#include <arm_sve.h> // `svfloat32_t`
 #endif
 #if NUMKONG_ARCH_ARM64_SME_
 #include <arm_sme.h> // `__arm_streaming`

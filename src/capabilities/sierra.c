@@ -6,7 +6,7 @@
  */
 #undef NUMKONG_TARGET_HASWELL
 #define NUMKONG_TARGET_HASWELL 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/reduce/sierra.h"   // `nk_reduce_moments_i8_sierra`
 #include "numkong/dot/sierra.h"      // `nk_dot_i8_sierra`

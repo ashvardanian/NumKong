@@ -81,11 +81,11 @@
  *  - cblas_gemm_bf16bf16f32: BF16 inputs to F32 output
  *  - cblas_hgemm: F16 GEMM, if available */
 #if NUMKONG_COMPARE_TO_MKL
-#include <mkl.h>
+#include <mkl.h> // `cblas_sgemm`
 #elif NUMKONG_COMPARE_TO_ACCELERATE
-#include <Accelerate/Accelerate.h>
+#include <Accelerate/Accelerate.h> // `cblas_sgemm`
 #elif NUMKONG_COMPARE_TO_BLAS
-#include <cblas.h>
+#include <cblas.h> // `cblas_sgemm`
 #endif             // NUMKONG_COMPARE_TO_MKL || NUMKONG_COMPARE_TO_ACCELERATE || NUMKONG_COMPARE_TO_BLAS
 
 #include "numkong/capabilities.h" // `nk_capabilities_name`, `NUMKONG_VERSION_MAJOR`

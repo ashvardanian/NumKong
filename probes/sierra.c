@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY        1
 #define NUMKONG_ARCH_X8664_SIERRA_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"      // `nk_i8_t`
 #include <numkong/dot/sierra.h> // `nk_dot_i8_sierra`
 
 int main(void) {

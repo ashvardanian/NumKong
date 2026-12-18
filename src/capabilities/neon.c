@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Every family's @c neon kernels, defined once for the NumKong library.
  */
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/scalar/neon.h"       // `nk_f32_fma_neon`
 #include "numkong/cast/neon.h"         // `nk_cast_neon`

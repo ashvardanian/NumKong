@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY         1
 #define NUMKONG_ARCH_RISCV64_RVVBB_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"     // `nk_u1x8_t`
 #include <numkong/dot/rvvbb.h> // `nk_dot_u1_rvvbb`
 
 int main(void) {

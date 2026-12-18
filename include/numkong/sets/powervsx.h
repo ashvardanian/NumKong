@@ -13,7 +13,7 @@
 #if NUMKONG_ARCH_PPC64_POWERVSX_
 
 #include "numkong/set/powervsx.h" // `nk_hamming_u32x4_from_dot_powervsx_`
-#include "numkong/dots/powervsx.h"
+#include "numkong/dots/powervsx.h" // `nk_load_b128_powervsx_`
 
 #if defined(__cplusplus)
 extern "C" {

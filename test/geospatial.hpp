@@ -23,7 +23,7 @@
 #include <vector>      // `std::vector`
 
 #include "numkong/geospatial.h" // `nk_haversines_error_bound`, `nk_vincentys_error_bound`
-#include "numkong/geospatial.hpp"
+#include "numkong/geospatial.hpp" // `matrix_view`
 #include "numkong/random.hpp" // `nk::fill_coordinates`
 
 #include "harness.hpp" // `error_stats_t`, `to_double`

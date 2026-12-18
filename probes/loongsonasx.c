@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY                   1
 #define NUMKONG_ARCH_LOONGARCH64_LOONGSONASX_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"           // `nk_f32_t`
 #include <numkong/dot/loongsonasx.h> // `nk_dot_f32_loongsonasx`
 
 int main(void) {

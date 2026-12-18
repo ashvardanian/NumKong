@@ -8,7 +8,7 @@
 #define NUMKONG_TARGET_CUDA 0
 #undef NUMKONG_TARGET_AMPERE
 #define NUMKONG_TARGET_AMPERE 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/each/ada.cuh" // `nk_define_each_rmsnorm_simt_`
 #include "numkong/cast/ada.cuh" // `nk_cast_ada`

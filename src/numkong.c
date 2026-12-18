@@ -5,7 +5,7 @@
  *  @brief The NumKong library's capability queries, its unified memory and stream dispatch, and the
  *      finder over every family's finder.
  */
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_capability_t`, `nk_status_t`
 
 #include "numkong/cpu.h" // `nk_capabilities_detected_cpu_`, `nk_capabilities_enable_amx_`
 

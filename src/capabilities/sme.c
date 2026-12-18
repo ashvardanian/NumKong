@@ -8,7 +8,7 @@
 #define NUMKONG_TARGET_NEON 0
 #undef NUMKONG_TARGET_SVE
 #define NUMKONG_TARGET_SVE 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/each/sme.h"      // `nk_exp2_split_f32x_sme_`
 #include "numkong/dots/sme.h"      // `nk_dots_pack_i8_sme`

@@ -6,7 +6,7 @@
  */
 #undef NUMKONG_TARGET_METAL
 #define NUMKONG_TARGET_METAL 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/attention/apple10.h" // `nk_attention_pack_i8_apple10`
 #include "numkong/dots/apple10.h"      // `nk_define_cross_metal_`

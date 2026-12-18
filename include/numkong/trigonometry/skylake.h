@@ -30,7 +30,7 @@
 #if NUMKONG_ARCH_X8664_SKYLAKE_
 
 #include "numkong/types.h" // `nk_size_t`
-#include "numkong/cast/skylake.h"
+#include "numkong/cast/skylake.h" // `nk_size_t`
 
 #if defined(__cplusplus)
 extern "C" {

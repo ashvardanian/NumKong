@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Every family's @c v128 kernels, defined once for the NumKong library.
  */
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/scalar/v128.h"    // `nk_f32_sqrt_v128`
 #include "numkong/cast/v128.h"      // `nk_load_b128_v128_`

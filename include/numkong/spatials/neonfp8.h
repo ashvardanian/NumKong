@@ -15,7 +15,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONFP8_
 
-#include "numkong/dots/neonfp8.h"
+#include "numkong/dots/neonfp8.h" // `nk_dot_scaled_e4m3x32_operand_neonfp8_t`
 
 #if defined(__cplusplus)
 extern "C" {

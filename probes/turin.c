@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY       1
 #define NUMKONG_ARCH_X8664_TURIN_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"        // `nk_u32_t`
 #include <numkong/sparse/turin.h> // `nk_sparse_intersect_u32_turin`
 
 int main(void) {

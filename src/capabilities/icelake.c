@@ -8,7 +8,7 @@
 #define NUMKONG_TARGET_HASWELL 0
 #undef NUMKONG_TARGET_SKYLAKE
 #define NUMKONG_TARGET_SKYLAKE 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/cast/icelake.h"      // `nk_cast_icelake`
 #include "numkong/reduce/icelake.h"    // `nk_reduce_moments_i8_icelake`

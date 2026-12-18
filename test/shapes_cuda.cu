@@ -16,10 +16,10 @@
 #include "cross_device.hpp" // `test_rmsds_packed`, `test_shapes_flips`
 
 #if NUMKONG_ARCH_CUDA_
-#include "numkong/shapes/cuda.cuh" // `nk_shapes_pack_f16_cuda_`, `nk_chamfer_warp_packed_f16_cuda_`
+#include "numkong/shapes/cuda.cuh" // `nk_chamfer_warp_packed_f16_cuda_`, `nk_hausdorff_warp_packed_f16_cuda_`
 #endif
 #if NUMKONG_ARCH_ROCM_
-#include "numkong/shapes/rocm.cuh" // `nk_shapes_pack_f16_rocm_`, `nk_chamfer_warp_packed_f16_rocm_`
+#include "numkong/shapes/rocm.cuh" // `nk_chamfer_warp_packed_f16_rocm_`, `nk_hausdorff_warp_packed_f16_rocm_`
 #endif
 
 namespace ashvardanian::numkong::test {

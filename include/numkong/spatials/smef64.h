@@ -12,7 +12,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SMEF64_
 
-#include "numkong/dots/serial.h"
+#include "numkong/dots/serial.h" // `nk_byte_t`
 #include "numkong/reduce/sve.h" // `nk_svaddv_f64_`
 #include "numkong/dots/smef64.h" // `predicate_b64x`
 #include "numkong/dots/sme.h" // `nk_start_sme_streaming_`, `nk_stop_sme_streaming_`

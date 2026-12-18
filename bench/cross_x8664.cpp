@@ -8,7 +8,7 @@
  */
 
 #include "numkong/attention.h" // `nk_attention_pack_size_bf16_haswell`
-#include "numkong/dot.h"
+#include "numkong/dot.h"       // `nk_cap_haswell_k`
 #include "numkong/dots.h"     // `nk_dots_pack_size_bf16_genoa`
 #include "numkong/sets.h"     // `nk_hammings_packed_u1_haswell`
 #include "numkong/spatials.h" // `nk_angulars_packed_bf16_genoa`

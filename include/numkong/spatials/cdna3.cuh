@@ -20,7 +20,7 @@
 #if NUMKONG_ARCH_ROCM_
 #if NUMKONG_ARCH_ROCM_CDNA3_
 
-#include "numkong/dots/cdna3.cuh"
+#include "numkong/dots/cdna3.cuh" // `nk_define_cross_rocm_`
 
 #if defined(__cplusplus)
 extern "C" {

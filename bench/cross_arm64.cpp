@@ -8,7 +8,7 @@
  */
 
 #include "numkong/attention.h" // `nk_attention_pack_size_bf16_sme`
-#include "numkong/dot.h"
+#include "numkong/dot.h"       // `nk_cap_neon_k`
 #include "numkong/dots.h"     // `nk_dots_pack_size_f16_sme`
 #include "numkong/sets.h"     // `nk_hammings_packed_u1_smebi32`
 #include "numkong/spatials.h" // `nk_angulars_packed_workspace_nvfp4_sme`

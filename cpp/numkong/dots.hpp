@@ -17,7 +17,7 @@
 #include <span>        // `std::span`
 #include <type_traits> // `std::is_same_v`
 
-#include "numkong/dot.h"
+#include "numkong/dot.h" // `nk_capability_t`
 #include "numkong/dots.h" // `nk_dots_pack_size_bf16_best`
 #include "numkong/sets.h" // `nk_hammings_packed_u1_best`
 

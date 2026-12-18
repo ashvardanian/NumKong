@@ -11,7 +11,7 @@
 
 #if NUMKONG_ARCH_METAL_
 #if NUMKONG_ARCH_METAL_APPLE10_
-#include "numkong/dots/apple10.h"
+#include "numkong/dots/apple10.h"   // `NUMKONG_METAL_LANGUAGE_4_0_`
 #include "numkong/spatials/metal.h" // `nk_define_spatials_metal_`
 
 #if defined(__cplusplus)

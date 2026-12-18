@@ -6,7 +6,7 @@
  */
 #undef NUMKONG_TARGET_SERIAL
 #define NUMKONG_TARGET_SERIAL 1
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/memory/serial.h"       // `nk_memory_free_unified_serial`
 #include "numkong/scalar/serial.h"       // `nk_f64_fma_serial`

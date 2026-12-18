@@ -14,7 +14,7 @@
 
 #include "numkong/types.h"              // `nk_f64_t`
 #include "numkong/probability/serial.h" // `NUMKONG_F32_DIVISION_EPSILON`
-#include "numkong/spatial/skylake.h"
+#include "numkong/spatial/skylake.h"    // `nk_f64_t`
 
 #if defined(__cplusplus)
 extern "C" {

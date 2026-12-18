@@ -12,7 +12,7 @@
 #define NUMKONG_TARGET_ICELAKE 0
 #undef NUMKONG_TARGET_SAPPHIREAMX
 #define NUMKONG_TARGET_SAPPHIREAMX 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/dots/graniteamx.h"     // `nk_dots_pack_f16_graniteamx`
 #include "numkong/spatials/graniteamx.h" // `nk_angulars_packed_f16_graniteamx`

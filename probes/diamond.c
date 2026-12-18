@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY         1
 #define NUMKONG_ARCH_X8664_DIAMOND_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"       // `nk_e4m3_t`
 #include <numkong/dot/diamond.h> // `nk_dot_e4m3_diamond`
 
 int main(void) {

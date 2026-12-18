@@ -7,7 +7,7 @@
  *  Covers LoongSON Advanced SIMD Extension, LASX.
  */
 
-#include "numkong/dot.h"
+#include "numkong/dot.h"      // `nk_cap_loongsonasx_k`
 #include "numkong/dots.h"     // `nk_dots_pack_size_f32_loongsonasx`
 #include "numkong/sets.h"     // `nk_hammings_packed_u1_loongsonasx`
 #include "numkong/spatials.h" // `nk_angulars_packed_f32_loongsonasx`

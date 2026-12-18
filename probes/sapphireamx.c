@@ -6,10 +6,10 @@
  */
 #define NUMKONG_HEADER_ONLY             1
 #define NUMKONG_ARCH_X8664_SAPPHIREAMX_ 1
-#include "numkong/types.h"
+#include "numkong/types.h"            // `nk_i32_t`
 #include "numkong/capabilities.h"     // `syscall`, `SYS_arch_prctl`
 #include "numkong/dots/sapphireamx.h" // `nk_dots_symmetric_i8_sapphireamx`
-#include "numkong/attention/sapphireamx.h"
+#include "numkong/attention/sapphireamx.h" // `nk_dots_symmetric_i8_sapphireamx`
 
 int main(void) {
 #if NUMKONG_OS_LINUX_

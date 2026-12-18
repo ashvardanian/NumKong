@@ -6,8 +6,8 @@
  */
 #define NUMKONG_HEADER_ONLY      1
 #define NUMKONG_ARCH_ARM64_NEON_ 1
-#include "numkong/types.h"
-#include "numkong/each/neon.h"
+#include "numkong/types.h"     // `nk_f32_t`
+#include "numkong/each/neon.h" // `nk_dot_f32_neon`
 #include "numkong/dot/neon.h" // `nk_dot_f32_neon`
 
 int main(void) {

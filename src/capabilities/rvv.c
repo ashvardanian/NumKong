@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Every family's @c rvv kernels, defined once for the NumKong library.
  */
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/scalar/rvv.h"       // `nk_f32_fma_rvv`
 #include "numkong/cast/rvv.h"         // `nk_cast_rvv`

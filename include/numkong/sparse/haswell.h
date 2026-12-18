@@ -13,7 +13,7 @@
 #if NUMKONG_ARCH_X8664_HASWELL_
 
 #include "numkong/types.h" // `nk_u32_t`
-#include "numkong/sparse/serial.h"
+#include "numkong/sparse/serial.h" // `nk_u32_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -58,7 +58,7 @@
 
 #include "numkong/types.h"        // `nk_workspace_t`
 #include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
-#include "numkong/dots.h"
+#include "numkong/dots.h"         // `nk_workspace_t`
 
 #if defined(__cplusplus)
 extern "C" {

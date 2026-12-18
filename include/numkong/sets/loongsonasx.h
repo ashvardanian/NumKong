@@ -13,7 +13,7 @@
 #if NUMKONG_ARCH_LOONGARCH64_LOONGSONASX_
 
 #include "numkong/set/loongsonasx.h" // `nk_hamming_u32x4_from_dot_loongsonasx_`
-#include "numkong/dots/loongsonasx.h"
+#include "numkong/dots/loongsonasx.h" // `nk_load_b128_loongsonasx_`
 
 #if defined(__cplusplus)
 extern "C" {

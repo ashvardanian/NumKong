@@ -17,8 +17,8 @@
 #if NUMKONG_ARCH_ROCM_
 #if NUMKONG_ARCH_ROCM_CDNA5_
 
-#include "numkong/dots/cdna5.cuh"
-#include "numkong/spatials/rocm.cuh"
+#include "numkong/dots/cdna5.cuh"    // `nk_define_cross_rocm_`
+#include "numkong/spatials/rocm.cuh" // `nk_define_cross_rocm_`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -6,4 +6,4 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "numkong/types.hpp"
+#include "numkong/types.hpp" // `NUMKONG_CXX_STANDARD_`

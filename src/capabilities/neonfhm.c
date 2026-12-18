@@ -6,7 +6,7 @@
  */
 #undef NUMKONG_TARGET_NEON
 #define NUMKONG_TARGET_NEON 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/reduce/neonfhm.h"    // `nk_reduce_moments_e4m3_neonfhm`
 #include "numkong/each/neonfhm.h"      // `nk_each_fma_f16_neonfhm`

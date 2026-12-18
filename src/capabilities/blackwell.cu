@@ -10,7 +10,7 @@
 #define NUMKONG_TARGET_AMPERE 0
 #undef NUMKONG_TARGET_ADA
 #define NUMKONG_TARGET_ADA 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/dots/blackwell.cuh"      // `nk_dots_pack_i8_blackwell`
 #include "numkong/spatials/blackwell.cuh"  // `nk_define_cross_tma_blackwell_`

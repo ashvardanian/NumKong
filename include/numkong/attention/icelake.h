@@ -58,7 +58,7 @@
 #include "numkong/attention/serial.h" // `nk_attention_packed_header_t`
 #include "numkong/each/skylake.h"     // `nk_exp2_f32x16_skylake_`, `nk_exp2_u8_i32x16_skylake_`
 #include "numkong/reduce/skylake.h"   // `nk_reduce_add_f32x16_skylake_`, `nk_reduce_max_f32x16_skylake_`
-#include "numkong/dot/icelake.h"
+#include "numkong/dot/icelake.h"      // `nk_partial_load_b8x64_skylake_`
 
 #if defined(__cplusplus)
 extern "C" {

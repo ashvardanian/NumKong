@@ -8,7 +8,7 @@
 #define NUMKONG_TARGET_SKYLAKE 0
 #undef NUMKONG_TARGET_ICELAKE
 #define NUMKONG_TARGET_ICELAKE 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/scalar/sapphire.h"       // `nk_f16_fma_sapphire`
 #include "numkong/cast/sapphire.h"         // `nk_cast_sapphire`

@@ -6,7 +6,7 @@
  */
 #undef NUMKONG_TARGET_RVV
 #define NUMKONG_TARGET_RVV 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/dot/rvvbf16.h"     // `nk_dot_bf16_rvvbf16`
 #include "numkong/spatial/rvvbf16.h" // `nk_angular_bf16_rvvbf16`

@@ -6,7 +6,7 @@
  */
 #undef NUMKONG_TARGET_CUDA
 #define NUMKONG_TARGET_CUDA 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/dots/ampere.cuh"      // `nk_dots_packed_f64_ampere`
 #include "numkong/spatials/ampere.cuh"  // `nk_angulars_packed_f64_ampere`

@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY          1
 #define NUMKONG_ARCH_ARM64_SVEBFDOT_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"        // `nk_f32_t`
 #include <numkong/dot/svebfdot.h> // `nk_dot_bf16_svebfdot`
 
 int main(void) {

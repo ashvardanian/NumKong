@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY       1
 #define NUMKONG_ARCH_X8664_ALDER_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"     // `nk_i8_t`
 #include <numkong/dot/alder.h> // `nk_dot_i8_alder`
 
 int main(void) {

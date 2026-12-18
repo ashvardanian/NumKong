@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY            1
 #define NUMKONG_ARCH_X8664_DIAMONDAMX_ 1
-#include "numkong/types.h"
+#include "numkong/types.h"        // `nk_f32_t`
 #include "numkong/capabilities.h" // `syscall`, `SYS_arch_prctl`
 
 #include "numkong/attention/diamondamx.h" // `nk_attention_packed_e4m3_diamondamx`

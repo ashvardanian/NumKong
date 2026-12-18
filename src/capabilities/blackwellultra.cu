@@ -12,7 +12,7 @@
 #define NUMKONG_TARGET_ADA 0
 #undef NUMKONG_TARGET_BLACKWELL
 #define NUMKONG_TARGET_BLACKWELL 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/attention/blackwellultra.cuh" // `nk_attention_pack_i8_blackwellultra`
 

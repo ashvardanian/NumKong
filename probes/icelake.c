@@ -7,7 +7,7 @@
  */
 #define NUMKONG_HEADER_ONLY         1
 #define NUMKONG_ARCH_X8664_ICELAKE_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"       // `nk_i8_t`
 #include <numkong/dot/icelake.h> // `nk_dot_i8_icelake`
 
 int main(void) {

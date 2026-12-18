@@ -76,7 +76,7 @@
 #ifndef NUMKONG_SPATIALS_H
 #define NUMKONG_SPATIALS_H
 
-#include "numkong/dots.h"
+#include "numkong/dots.h"         // `nk_workspace_t`
 #include "numkong/types.h"        // `nk_workspace_t`
 #include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 

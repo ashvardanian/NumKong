@@ -12,6 +12,6 @@
 #define NUMKONG_TARGET_ICELAKE 0
 #undef NUMKONG_TARGET_SAPPHIREAMX
 #define NUMKONG_TARGET_SAPPHIREAMX 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/attention/diamondamx.h" // `nk_attention_pack_e4m3_diamondamx`

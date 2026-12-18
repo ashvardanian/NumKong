@@ -11,7 +11,7 @@
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
 
-#include <cstdint>
+#include <cstdint> // `std::uint32_t`
 
 #include <type_traits> // `std::is_same_v`
 

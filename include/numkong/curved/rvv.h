@@ -18,7 +18,7 @@
 #if NUMKONG_ARCH_RISCV64_RVV_
 
 #include "numkong/types.h" // `nk_f32_t`
-#include "numkong/curved/serial.h"
+#include "numkong/curved/serial.h" // `nk_f32_t`
 #include "numkong/cast/rvv.h" // `nk_bf16m1_to_f32m2_rvv_`
 #include "numkong/dot/rvv.h"  // `nk_dot2_f64m1_rvv_`
 

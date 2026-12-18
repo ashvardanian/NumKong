@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY           1
 #define NUMKONG_ARCH_RISCV64_RVVHALF_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"       // `nk_f32_t`
 #include <numkong/dot/rvvhalf.h> // `nk_dot_f16_rvvhalf`
 
 int main(void) {

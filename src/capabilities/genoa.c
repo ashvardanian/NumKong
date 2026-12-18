@@ -10,7 +10,7 @@
 #define NUMKONG_TARGET_SKYLAKE 0
 #undef NUMKONG_TARGET_ICELAKE
 #define NUMKONG_TARGET_ICELAKE 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/reduce/genoa.h"    // `nk_reduce_moments_bf16_genoa`
 #include "numkong/dot/genoa.h"       // `nk_dot_bf16_genoa`

@@ -6,6 +6,6 @@
  */
 #undef NUMKONG_TARGET_SVE
 #define NUMKONG_TARGET_SVE 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/sparse/sve2.h" // `nk_sparse_dot_u32f32_sve2`

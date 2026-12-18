@@ -7,7 +7,7 @@
  */
 #define NUMKONG_HEADER_ONLY         1
 #define NUMKONG_ARCH_ARM64_SMEBI32_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"        // `nk_u32_t`
 #include <numkong/dots/smebi32.h> // `nk_dots_symmetric_u1_smebi32`
 
 int main(void) {

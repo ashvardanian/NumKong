@@ -14,7 +14,7 @@
 #define NUMKONG_TARGET_CUDA 0
 #undef NUMKONG_TARGET_ROCM
 #define NUMKONG_TARGET_ROCM 0
-#include "cross_device.hpp" // `device_packs`, `make_backend`
+#include "cross_device.hpp" // `device_packs`, `alignments_device_cases`
 
 #if NUMKONG_ARCH_CUDA_
 #include "numkong/shapes/cuda.cuh" // `nk_warpingprocrustes_warp_packed_f16_cuda_`

@@ -5,7 +5,7 @@
  *  @brief ROCm batch benchmarks using the shared cross-operation drivers.
  */
 
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_capability_t`
 #include "cross.hpp"        // `run_dots_packed`
 #include "backend_rocm.hpp" // `rocm_backend_t`
 

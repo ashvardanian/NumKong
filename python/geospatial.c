@@ -16,11 +16,11 @@
  *  - @c b: @b [columns] points, @b [columns,3] for @c sqeuclideans3d
  *  - distances: @b [rows,columns]
  */
-#include "geospatial.h"
+#include "geospatial.h" // `HaversinesPackedMatrixType`, `VincentysPackedMatrixType`
 #include "parallel.h" // `nk_parallel_for_tiles`
-#include "tensor.h"
+#include "tensor.h"   // `PackedBuffer`, `PackedBuffer_data`
 
-#include "numkong/geospatial.h"
+#include "numkong/geospatial.h" // `nk_haversines_packed_shape_f64_best`, `nk_vincentys_packed_shape_f64_best`
 
 static int geospatial_points(PackedBuffer const *packed, nk_size_t *points) {
     nk_capability_t capabilities;

@@ -10,7 +10,7 @@
 #define NUMKONG_TARGET_SKYLAKE 0
 #undef NUMKONG_TARGET_ICELAKE
 #define NUMKONG_TARGET_ICELAKE 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/dots/sapphireamx.h"      // `nk_dots_pack_i8_sapphireamx`
 #include "numkong/spatials/sapphireamx.h"  // `nk_angulars_packed_i8_sapphireamx`

@@ -38,7 +38,7 @@
 #if NUMKONG_ARCH_ARM64_NEON_
 
 #include "numkong/types.h" // `nk_size_t`
-#include "numkong/reduce/neon.h"
+#include "numkong/reduce/neon.h" // `nk_partial_load_b32x4_neon_`
 
 #if defined(__cplusplus)
 extern "C" {

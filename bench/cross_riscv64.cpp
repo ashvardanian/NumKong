@@ -6,7 +6,7 @@
  */
 
 #include "numkong/attention.h" // `nk_attention_pack_size_bf16_rvv`
-#include "numkong/dot.h"
+#include "numkong/dot.h"       // `nk_cap_rvv_k`
 #include "numkong/dots.h"     // `nk_dots_pack_size_e2m3_rvv`
 #include "numkong/spatials.h" // `nk_angulars_packed_f32_rvv`
 

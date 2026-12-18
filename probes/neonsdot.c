@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY          1
 #define NUMKONG_ARCH_ARM64_NEONSDOT_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"        // `nk_i8_t`
 #include <numkong/dot/neonsdot.h> // `nk_dot_i8_neonsdot`
 
 int main(void) {

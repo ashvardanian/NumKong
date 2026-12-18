@@ -6,7 +6,7 @@
  */
 #undef NUMKONG_TARGET_V128
 #define NUMKONG_TARGET_V128 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/scalar/v128relaxed.h"       // `nk_f32_fma_v128relaxed`
 #include "numkong/cast/v128relaxed.h"         // `nk_cast_v128relaxed`

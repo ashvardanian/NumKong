@@ -6,9 +6,9 @@
  */
 #define NUMKONG_HEADER_ONLY       1
 #define NUMKONG_ARCH_X8664_GENOA_ 1
-#include "numkong/types.h"
+#include "numkong/types.h"     // `nk_f32_t`
 #include "numkong/dot/genoa.h" // `nk_dot_bf16_genoa`
-#include "numkong/attention/genoa.h"
+#include "numkong/attention/genoa.h" // `nk_f32_t`
 
 int main(void) {
     nk_bf16_t a[64] = {0}, b[64] = {0};

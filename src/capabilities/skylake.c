@@ -6,7 +6,7 @@
  */
 #undef NUMKONG_TARGET_HASWELL
 #define NUMKONG_TARGET_HASWELL 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/cast/skylake.h"         // `nk_cast_skylake`
 #include "numkong/reduce/skylake.h"       // `nk_reduce_minmax_i8_skylake`

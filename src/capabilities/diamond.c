@@ -8,7 +8,7 @@
 #define NUMKONG_TARGET_HASWELL 0
 #undef NUMKONG_TARGET_SKYLAKE
 #define NUMKONG_TARGET_SKYLAKE 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/cast/diamond.h"     // `nk_load_e4m3x32_to_f16x32_diamond_`
 #include "numkong/dot/diamond.h"      // `nk_dot_f16_diamond`

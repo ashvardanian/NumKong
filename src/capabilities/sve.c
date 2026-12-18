@@ -6,7 +6,7 @@
  */
 #undef NUMKONG_TARGET_NEON
 #define NUMKONG_TARGET_NEON 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/reduce/sve.h"  // `nk_unpoison_f64_sve_`
 #include "numkong/dot/sve.h"     // `nk_dot_f32_sve`

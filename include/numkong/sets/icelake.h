@@ -16,7 +16,7 @@
 #include "numkong/cast/skylake.h" // `nk_partial_load_b32x4_skylake_`
 #include "numkong/set/icelake.h"  // `nk_hamming_u32x4_from_dot_icelake_`
 #include "numkong/dots/serial.h" // `nk_define_cross_normalized_packed_`, `nk_dots_reduce_sum_u1_skylake_`
-#include "numkong/dots/icelake.h"
+#include "numkong/dots/icelake.h"   // `nk_load_b128_haswell_`
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`
 
 #if defined(__cplusplus)

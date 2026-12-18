@@ -11,12 +11,12 @@
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
 
-#include <cstdint>
+#include <cstdint> // `std::uint32_t`
 
 #include <type_traits> // `std::is_same_v`
 
 #include "numkong/set.h" // `nk_hamming_u1_best`
-#include "numkong/sets.h"
+#include "numkong/sets.h"      // `nk_stream_t`
 #include "numkong/tensor.hpp"  // `a_vector_operand`
 #include "numkong/types.hpp"   // `u1x8_t`
 #include "numkong/devices.hpp" // `default_capabilities`

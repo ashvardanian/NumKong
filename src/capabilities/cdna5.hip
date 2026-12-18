@@ -10,7 +10,7 @@
 #define NUMKONG_TARGET_CDNA3 0
 #undef NUMKONG_TARGET_CDNA4
 #define NUMKONG_TARGET_CDNA4 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/dots/cdna5.cuh"      // `nk_define_cross_pack_rocm_`
 #include "numkong/spatials/cdna5.cuh"  // `nk_define_cross_rocm_`

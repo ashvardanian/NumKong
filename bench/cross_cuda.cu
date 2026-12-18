@@ -27,7 +27,7 @@
 #include <utility>     // `std::pair`
 #include <vector>      // `std::vector`
 
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_capability_t`, `nk_f32_t`
 
 #include "cross.hpp"        // `run_dots_packed`
 #include "backend_cuda.hpp" // `cuda_backend_t`

@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Every family's @c cuda kernels and the CUDA runtime calls, defined once for the library.
  */
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/dots/cuda.cuh"       // `nk_define_cross_cuda_`
 #include "numkong/spatials/cuda.cuh"   // `nk_define_cross_cuda_`

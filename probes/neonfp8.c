@@ -6,7 +6,7 @@
  */
 #define NUMKONG_HEADER_ONLY         1
 #define NUMKONG_ARCH_ARM64_NEONFP8_ 1
-#include <numkong/types.h>
+#include "numkong/types.h"       // `nk_e4m3_t`
 #include <numkong/dot/neonfp8.h> // `nk_dot_e4m3_neonfp8`
 
 int main(void) {

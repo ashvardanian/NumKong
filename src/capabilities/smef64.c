@@ -8,7 +8,7 @@
 #define NUMKONG_TARGET_SVE 0
 #undef NUMKONG_TARGET_SME
 #define NUMKONG_TARGET_SME 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/curved/smef64.h"   // `nk_bilinear_f32_smef64`
 #include "numkong/dots/smef64.h"     // `nk_dots_pack_f32_smef64`

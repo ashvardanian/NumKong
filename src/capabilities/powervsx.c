@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Every family's @c powervsx kernels, defined once for the NumKong library.
  */
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/scalar/powervsx.h"     // `nk_f32_fma_powervsx`
 #include "numkong/cast/powervsx.h"       // `nk_cast_powervsx`

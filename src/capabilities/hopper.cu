@@ -10,7 +10,7 @@
 #define NUMKONG_TARGET_AMPERE 0
 #undef NUMKONG_TARGET_ADA
 #define NUMKONG_TARGET_ADA 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/dots/hopper.cuh"      // `nk_define_cross_cuda_`
 #include "numkong/spatials/hopper.cuh"  // `nk_define_cross_cuda_`

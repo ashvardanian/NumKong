@@ -29,7 +29,7 @@
 #if NUMKONG_ARCH_LOONGARCH64_LOONGSONASX_
 
 #include "numkong/types.h" // `nk_size_t`
-#include "numkong/dot/serial.h"
+#include "numkong/dot/serial.h"       // `nk_f16_to_f32_serial_`
 #include "numkong/cast/loongsonasx.h" // `nk_f16x8_to_f32x8_loongsonasx_`, `nk_lasx_castsi256_si128_loongsonasx_`
 
 #if defined(__cplusplus)

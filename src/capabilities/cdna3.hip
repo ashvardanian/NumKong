@@ -6,7 +6,7 @@
  */
 #undef NUMKONG_TARGET_ROCM
 #define NUMKONG_TARGET_ROCM 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/dots/cdna3.cuh"      // `nk_define_cross_pack_rocm_`
 #include "numkong/spatials/cdna3.cuh"  // `nk_define_cross_rocm_`

@@ -17,8 +17,8 @@
 #if NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_CUDA_BLACKWELLRTX_
 
-#include "numkong/dots/blackwellrtx.cuh"
-#include "numkong/spatials/ampere.cuh"
+#include "numkong/dots/blackwellrtx.cuh" // `nk_define_cross_cuda_`
+#include "numkong/spatials/ampere.cuh"   // `nk_define_cross_cuda_`
 
 #if defined(__cplusplus)
 extern "C" {

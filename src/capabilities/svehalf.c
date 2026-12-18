@@ -8,7 +8,7 @@
 #define NUMKONG_TARGET_NEON 0
 #undef NUMKONG_TARGET_SVE
 #define NUMKONG_TARGET_SVE 0
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/dot/svehalf.h"          // `nk_dot_f16_svehalf`
 #include "numkong/spatial/svehalf.h"      // `nk_angular_f16_svehalf`

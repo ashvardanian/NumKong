@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Every family's @c loongsonasx kernels, defined once for the NumKong library.
  */
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/scalar/loongsonasx.h"   // `nk_f32_sqrt_loongsonasx`
 #include "numkong/cast/loongsonasx.h"     // `nk_lasx_castsi128_si256_loongsonasx_`

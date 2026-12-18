@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief The @c metal kernels and the Metal runtime helpers, defined once for the NumKong library.
  */
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/metal.h"            // `objc_autoreleasePoolPop`
 #include "numkong/attention/metal.h"  // `nk_attention_pack_i8_metal`

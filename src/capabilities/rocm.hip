@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Every family's @c rocm kernels and the HIP runtime calls, defined once for the library.
  */
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/dots/rocm.cuh"       // `nk_define_cross_pack_rocm_`
 #include "numkong/spatials/rocm.cuh"   // `nk_define_cross_rocm_`
