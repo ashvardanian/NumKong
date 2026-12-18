@@ -45,20 +45,15 @@ NUMKONG_DEVICE nk_f32_t nk_exp2_compensated_rocm_(nk_f32_t reduced, nk_f32_t red
     return head;
 }
 
-/** SwiGLU's element, the SiLU of @p gate × @p gate_scale, times @p up × @p output_scale, as
- *  @c nk_f32_swiglu_scaled_serial_ : factors well inside F32 take the plain formula on the
- *  hardware exponential; the rest keep their own exponents until one reconstruction, results
- *  past F32 are ±∞ and those inside it finite, and −∞ gates give −0 times the rest. */
-NUMKONG_DEVICE nk_f32_t nk_swiglu_scaled_rocm_(nk_f32_t gate, nk_f32_t gate_scale, nk_f32_t up, nk_f32_t output_scale) {
+/** The rest of @c nk_swiglu_scaled_rocm_ , past its plain formula's limits: the factors keep
+ *  their own exponents until one reconstruction, results past F32 are ±∞ and those inside it
+ *  finite, and −∞ gates give −0 times the rest. Out of line, so a caller unrolling the element
+ *  keeps one copy. */
+static __device__ __noinline__ nk_f32_t nk_swiglu_scaled_wide_rocm_(nk_f32_t gate, nk_f32_t gate_scale, nk_f32_t up,
+                                                                    nk_f32_t output_scale) {
     nk_f32_t const log2e_low = 1.925963033500011e-8f; /* log₂e − NUMKONG_F32_LOG2E_ */
     nk_f32_t const scaled = gate * gate_scale;
-    /* Within these limits eᶻ, its argument and every product stay normal and within the error
-     *  bound */
-    nk_f32_t const scaled_magnitude = fabsf(scaled), up_magnitude = fabsf(up), output_magnitude = fabsf(output_scale);
-    if (scaled_magnitude <= 4.0f && (scaled_magnitude >= 0x1p-40f || gate == 0) &&
-        ((up_magnitude >= 0x1p-40f && up_magnitude <= 0x1p40f) || up == 0) &&
-        ((output_magnitude >= 0x1p-40f && output_magnitude <= 0x1p40f) || output_scale == 0))
-        return scaled / (1.0f + expf(-scaled)) * up * output_scale;
+    nk_f32_t const scaled_magnitude = fabsf(scaled);
     if (scaled == __int_as_float(0xFF800000))
         return isfinite(up) && isfinite(output_scale)
                    ? __uint_as_float((__float_as_uint(up) ^ __float_as_uint(output_scale) ^ 0x80000000u) & 0x80000000u)
@@ -168,6 +163,21 @@ NUMKONG_DEVICE nk_f32_t nk_swiglu_scaled_rocm_(nk_f32_t gate, nk_f32_t gate_scal
     nk_f32_t const rounded = nk_f32_scale_simt_(quotient_mantissa + quotient_low, 127);
     return isfinite(rounded) ? rounded
                              : __uint_as_float((__float_as_uint(quotient_mantissa) & 0x80000000u) | 0x7F7FFFFFu);
+}
+
+/** SwiGLU's element, the SiLU of @p gate × @p gate_scale, times @p up × @p output_scale, as
+ *  @c nk_f32_swiglu_scaled_serial_ : factors well inside F32 take the plain formula on the
+ *  hardware exponential, inline, and the rest @c nk_swiglu_scaled_wide_rocm_ . */
+NUMKONG_DEVICE nk_f32_t nk_swiglu_scaled_rocm_(nk_f32_t gate, nk_f32_t gate_scale, nk_f32_t up, nk_f32_t output_scale) {
+    nk_f32_t const scaled = gate * gate_scale;
+    /* Within these limits eᶻ, its argument and every product stay normal and within the error
+     *  bound */
+    nk_f32_t const scaled_magnitude = fabsf(scaled), up_magnitude = fabsf(up), output_magnitude = fabsf(output_scale);
+    if (scaled_magnitude <= 4.0f && (scaled_magnitude >= 0x1p-40f || gate == 0) &&
+        ((up_magnitude >= 0x1p-40f && up_magnitude <= 0x1p40f) || up == 0) &&
+        ((output_magnitude >= 0x1p-40f && output_magnitude <= 0x1p40f) || output_scale == 0))
+        return scaled / (1.0f + expf(-scaled)) * up * output_scale;
+    return nk_swiglu_scaled_wide_rocm_(gate, gate_scale, up, output_scale);
 }
 
 /** Launches @p blocks_wanted blocks of @p threads running @p kernel, but at most four times as many
