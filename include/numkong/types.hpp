@@ -129,6 +129,8 @@
 
 namespace ashvardanian::numkong {
 
+using byte_t = nk_byte_t;
+
 /** The smaller of @p first and @p second; arithmetic only, so a caller's own @c min_of never
  *  meets this one by argument-dependent lookup. */
 template <typename value_type_>
@@ -352,6 +354,7 @@ struct f32_t {
     using reduce_moments_sumsq_t = f64_t; // `nk_reduce_moments_f32` sumsq output
     using reduce_minmax_value_t = f32_t;  // `nk_reduce_minmax_f32` value output
     using shapes_distance_t = f64_t;      // `nk_chamfers_packed_f32` output and pack constants
+    using gradient_t = f32_t;
     using maxsim_result_t = f64_t;
 
     using dot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f64_t *, nk_stream_t);
@@ -1427,6 +1430,7 @@ struct f16_t {
     using reduce_minmax_value_t = f16_t;  // `nk_reduce_minmax_f16` value output
     using shapes_distance_t = f32_t;      // `nk_chamfers_packed_f16` output and pack constants
     using attention_result_t = f32_t;
+    using gradient_t = f32_t;
     using maxsim_result_t = f32_t;
 
     using dot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
@@ -1601,6 +1605,7 @@ struct bf16_t {
     using reduce_moments_sum_t = f32_t;   // `nk_reduce_moments_bf16` sum output
     using reduce_moments_sumsq_t = f32_t; // `nk_reduce_moments_bf16` sumsq output
     using reduce_minmax_value_t = bf16_t; // `nk_reduce_minmax_bf16` value output
+    using gradient_t = f32_t;
     using maxsim_result_t = f32_t;
 
     using dot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
@@ -1652,13 +1657,13 @@ struct bf16_t {
                                                     nk_u32_t const *, nk_u32_t const *, nk_size_t, nk_size_t, nk_size_t,
                                                     void *, nk_size_t, nk_size_t, nk_stream_t);
     using attention_packed_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t, nk_u32_t const *, nk_size_t,
-                                                      nk_f32_t, nk_size_t, nk_size_t, raw_t const *, nk_size_t,
-                                                      void const *, nk_f32_t *, nk_size_t, nk_f32_t *, nk_size_t,
-                                                      nk_size_t, void *, nk_size_t, nk_stream_t);
+                                                      nk_size_t, nk_f32_t, nk_size_t, nk_size_t, raw_t const *,
+                                                      nk_size_t, void const *, nk_f32_t *, nk_size_t, nk_f32_t *,
+                                                      nk_size_t, nk_size_t, void *, nk_size_t, nk_stream_t);
     using attention_packed_gradients_kernel_t = nk_status_t (*)(
-        nk_size_t, nk_size_t, nk_size_t, nk_u32_t const *, nk_size_t, nk_f32_t, nk_size_t, nk_size_t, raw_t const *,
-        nk_size_t, void const *, nk_f32_t const *, nk_f32_t const *, nk_size_t, nk_f32_t const *, nk_f32_t *, nk_size_t,
-        nk_f32_t *, nk_f32_t *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t, nk_stream_t);
+        nk_size_t, nk_size_t, nk_size_t, nk_u32_t const *, nk_size_t, nk_size_t, nk_f32_t, nk_size_t, nk_size_t,
+        raw_t const *, nk_size_t, void const *, nk_f32_t const *, nk_f32_t const *, nk_size_t, nk_f32_t const *,
+        nk_f32_t *, nk_size_t, nk_f32_t *, nk_f32_t *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t, nk_stream_t);
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_bf16_k; }
     static constexpr char const *dtype_name() noexcept { return "bf16"; }
@@ -1954,9 +1959,9 @@ struct e4m3_t {
                                                     nk_u32_t const *, nk_u32_t const *, nk_size_t, nk_size_t, nk_size_t,
                                                     void *, nk_size_t, nk_size_t, nk_stream_t);
     using attention_packed_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t, nk_u32_t const *, nk_size_t,
-                                                      nk_f32_t, nk_size_t, nk_size_t, raw_t const *, nk_size_t,
-                                                      void const *, nk_f32_t *, nk_size_t, nk_f32_t *, nk_size_t,
-                                                      nk_size_t, void *, nk_size_t, nk_stream_t);
+                                                      nk_size_t, nk_f32_t, nk_size_t, nk_size_t, raw_t const *,
+                                                      nk_size_t, void const *, nk_f32_t *, nk_size_t, nk_f32_t *,
+                                                      nk_size_t, nk_size_t, void *, nk_size_t, nk_stream_t);
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_e4m3_k; }
     static constexpr char const *dtype_name() noexcept { return "e4m3"; }
@@ -2761,8 +2766,9 @@ struct f118_t {
      *  Boost. */
     inline f118_t operator*(f118_t const &o) const noexcept {
         double p1 = high_ * o.high_;
-        // A non-finite product is what IEEE gives, before the FMA below meets Inf - Inf
-        if (!f64_t(p1).is_finite()) return f118_t(p1);
+        // A non-finite or zero product is what IEEE gives, before the FMA below meets Inf - Inf or
+        // adds a +0 to a -0
+        if (!f64_t(p1).is_finite() || p1 == 0) return f118_t(p1);
         double p2 = std::fma(high_, o.high_, -p1);
         p2 += high_ * o.low_;
         p2 += low_ * o.high_;
@@ -2773,6 +2779,8 @@ struct f118_t {
     /** Division with ~105 bits precision, max rel err 2.4e-32 vs __float128, ~106 bits vs Boost. */
     inline f118_t operator/(f118_t const &o) const noexcept {
         double q1 = high_ / o.high_;
+        // A non-finite or zero quotient, or an infinite divisor, is what IEEE gives
+        if (!f64_t(q1).is_finite() || q1 == 0 || !o.is_finite()) return f118_t(q1);
         f118_t r = *this - o * f118_t(q1);
 
         double q2 = r.high_ / o.high_;
@@ -2836,7 +2844,7 @@ struct f118_t {
     /** Square root with ~103 bits precision, max rel err 6.8e-32 vs __float128, roughly ~103 bits
      *  vs Boost. */
     constexpr f118_t sqrt() const noexcept {
-        if (high_ <= 0) return f118_t(std::sqrt(high_));
+        if (!(high_ > 0) || !is_finite()) return f118_t(std::sqrt(high_));
         double inv_sqrt_approx = 1.0 / std::sqrt(high_);
         double sqrt_approx = high_ * inv_sqrt_approx;
         f118_t sqrt_approx_dd(sqrt_approx);
@@ -2850,6 +2858,10 @@ struct f118_t {
     /** Exponential with ~101 bits precision, max rel err 2.2e-31 vs __float128, roughly ~102 bits
      *  vs Boost. */
     constexpr f118_t exp() const noexcept {
+        // Past ln(DBL_MAX) or below the smallest subnormal, double gives the exact +∞, NaN or zero
+        if (!(high_ < 709.78)) return f118_t(std::exp(high_));
+        if (high_ < -745.14) return f118_t();
+
         // High-precision ln(2)
         constexpr double ln2_high = 0.6931471805599453;
         constexpr double ln2_low = 2.3190468138462996e-17;
@@ -2868,8 +2880,9 @@ struct f118_t {
             if (std::abs(current_term.high_) < 1e-32 * std::abs(series_sum.high_)) break;
         }
 
-        // Reconstruct: eˣ = eʳ · 2ᵏ (where r = reduced_arg, k = exponent_scale)
-        return series_sum * f118_t(std::ldexp(1.0, int(exponent_scale)));
+        // Reconstruct: eˣ = eʳ · 2ᵏ in two halves, as 2¹⁰²⁴ itself overflows
+        int const exponent = int(exponent_scale);
+        return series_sum * f118_t(std::ldexp(1.0, exponent / 2)) * f118_t(std::ldexp(1.0, exponent - exponent / 2));
     }
 
     /** Natural logarithm with ~105 bits precision, max rel err 2.2e-32 vs __float128, ~105 bits vs
@@ -3703,9 +3716,9 @@ struct i8_t {
                                                     nk_u32_t const *, nk_u32_t const *, nk_size_t, nk_size_t, nk_size_t,
                                                     void *, nk_size_t, nk_size_t, nk_stream_t);
     using attention_packed_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t, nk_u32_t const *, nk_size_t,
-                                                      nk_f32_t, nk_size_t, nk_size_t, raw_t const *, nk_size_t,
-                                                      void const *, nk_f32_t *, nk_size_t, nk_f32_t *, nk_size_t,
-                                                      nk_size_t, void *, nk_size_t, nk_stream_t);
+                                                      nk_size_t, nk_f32_t, nk_size_t, nk_size_t, raw_t const *,
+                                                      nk_size_t, void const *, nk_f32_t *, nk_size_t, nk_f32_t *,
+                                                      nk_size_t, nk_size_t, void *, nk_size_t, nk_stream_t);
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_i8_k; }
     static constexpr char const *dtype_name() noexcept { return "i8"; }
@@ -5663,6 +5676,7 @@ struct nvfp4_t {
 
     /** Output of @c nk_attention_packed_nvfp4. */
     using attention_result_t = f32_t;
+    using gradient_t = f32_t;
     using dimension_proxy_t = dimension_proxy<nvfp4_t>;
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_nvfp4_k; }
@@ -5720,6 +5734,7 @@ struct mxfp4_t {
 
     /** Output of @c nk_attention_packed_mxfp4. */
     using attention_result_t = f32_t;
+    using gradient_t = f32_t;
     using dimension_proxy_t = dimension_proxy<mxfp4_t>;
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp4_k; }
@@ -5770,6 +5785,7 @@ struct mxfp6e2m3_t {
     using angular_result_t = f32_t;
     using euclidean_result_t = f32_t;
     using attention_result_t = f32_t;
+    using gradient_t = f32_t;
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp6e2m3_k; }
     static constexpr char const *dtype_name() noexcept { return "mxfp6e2m3"; }
@@ -5819,6 +5835,7 @@ struct mxfp6e3m2_t {
     using angular_result_t = f32_t;
     using euclidean_result_t = f32_t;
     using attention_result_t = f32_t;
+    using gradient_t = f32_t;
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp6e3m2_k; }
     static constexpr char const *dtype_name() noexcept { return "mxfp6e3m2"; }
@@ -5875,6 +5892,7 @@ struct mxfp8e4m3_t {
 
     /** Output of @c nk_attention_packed_mxfp8e4m3. */
     using attention_result_t = f32_t;
+    using gradient_t = f32_t;
     using dimension_proxy_t = dimension_proxy<mxfp8e4m3_t>;
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp8e4m3_k; }
@@ -5932,6 +5950,7 @@ struct mxfp8e5m2_t {
 
     /** Output of @c nk_attention_packed_mxfp8e5m2. */
     using attention_result_t = f32_t;
+    using gradient_t = f32_t;
     using dimension_proxy_t = dimension_proxy<mxfp8e5m2_t>;
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp8e5m2_k; }
@@ -6386,62 +6405,51 @@ constexpr bool operator>=(double a, f118_t b) noexcept { return f118_t(a) >= b; 
 
 #pragma region Concepts
 
-/** Anything exposing @p value_type_ or its @c raw_t through @c std::data and @c std::size. */
+/** Ranked operands keep their extents and strides even when their storage is contiguous. */
+template <typename tensor_type_>
+concept a_tensor_layout = requires(tensor_type_ const &tensor, std::size_t axis) {
+    { tensor.rank() } -> std::convertible_to<std::size_t>;
+    { tensor.extent(axis) } -> std::convertible_to<std::size_t>;
+    { tensor.stride_bytes(axis) } -> std::convertible_to<std::ptrdiff_t>;
+};
+
+/** A pointer that reads @p value_type_ or its raw storage. */
+template <typename pointer_type_, typename value_type_>
+concept a_reading_pointer_to_ = std::convertible_to<pointer_type_, value_type_ const *> ||
+                                std::convertible_to<pointer_type_, typename value_type_::raw_t const *>;
+
+/** A pointer that writes @p value_type_ or its raw storage. */
+template <typename pointer_type_, typename value_type_>
+concept a_writing_pointer_to_ = std::convertible_to<pointer_type_, value_type_ *> ||
+                                std::convertible_to<pointer_type_, typename value_type_::raw_t *>;
+
+/** A run of @p value_type_ or its raw storage, NumKong's tensors of any rank included. */
 template <typename vector_type_, typename value_type_>
-concept a_vector_of = (requires(vector_type_ const &vector) {
-    { std::data(vector) } -> std::convertible_to<value_type_ const *>;
-} || requires(vector_type_ const &vector) {
-    { std::data(vector) } -> std::convertible_to<typename value_type_::raw_t const *>;
-}) && requires(vector_type_ const &vector) {
+concept a_vector_of = requires(vector_type_ const &vector) {
     { std::size(vector) } -> std::convertible_to<std::size_t>;
+    { std::data(vector) } -> a_reading_pointer_to_<value_type_>;
 };
+
 template <typename vector_type_, typename value_type_>
-concept a_mutable_vector_of = a_vector_of<vector_type_, value_type_> && (requires(vector_type_ &vector) {
-    { std::data(vector) } -> std::convertible_to<value_type_ *>;
-} || requires(vector_type_ &vector) {
-    { std::data(vector) } -> std::convertible_to<typename value_type_::raw_t *>;
-});
-
-/** The storage values of @p vector as one contiguous span; views refuse through their values(). */
-template <typename value_type_, typename vector_type_>
-constexpr expected<std::span<value_type_>> contiguous_values_(vector_type_ &&vector) noexcept {
-    if constexpr (requires { vector.values(); }) {
-        auto const values = vector.values();
-        return {{reinterpret_cast<value_type_ *>(values.value.data()), values.value.size()}, values.status};
-    }
-    else if constexpr (requires { vector.size_values(); })
-        return {{std::data(vector), vector.size_values()}, status_t::success_k};
-    else return {{reinterpret_cast<value_type_ *>(std::data(vector)), std::size(vector)}, status_t::success_k};
-}
-
-template <typename matrix_type_, typename element_type_>
-concept a_const_matrix_of = (requires(matrix_type_ const &m) {
-    { m.data() } -> std::convertible_to<element_type_ const *>;
-} || requires(matrix_type_ const &m) {
-    { m.data() } -> std::convertible_to<typename element_type_::raw_t const *>;
-}) && requires(matrix_type_ const &m) {
-    { m.extent(0) } -> std::convertible_to<std::size_t>;
-    { m.stride_bytes(0) } -> std::convertible_to<std::ptrdiff_t>;
-    { m.rank() } -> std::convertible_to<std::size_t>;
+concept a_mutable_vector_of = a_vector_of<vector_type_, value_type_> && requires(vector_type_ &vector) {
+    { std::data(vector) } -> a_writing_pointer_to_<value_type_>;
 };
 
 template <typename matrix_type_, typename element_type_>
-concept a_mutable_matrix_of = (requires(matrix_type_ &m) {
-    { m.data() } -> std::convertible_to<element_type_ *>;
-} || requires(matrix_type_ &m) {
-    { m.data() } -> std::convertible_to<typename element_type_::raw_t *>;
-}) && requires(matrix_type_ &m) {
-    { m.extent(0) } -> std::convertible_to<std::size_t>;
-    { m.stride_bytes(0) } -> std::convertible_to<std::ptrdiff_t>;
-    { m.rank() } -> std::convertible_to<std::size_t>;
+concept a_const_matrix_of = a_tensor_layout<matrix_type_> && requires(matrix_type_ const &matrix) {
+    { matrix.data() } -> a_reading_pointer_to_<element_type_>;
 };
 
-template <typename packed_type_>
-concept a_packed_matrix = requires(packed_type_ const &p) {
-    { p.data() } -> std::convertible_to<void const *>;
-    { p.rows() } -> std::convertible_to<std::size_t>;
-    { p.depth() } -> std::convertible_to<std::size_t>;
+template <typename matrix_type_, typename element_type_>
+concept a_mutable_matrix_of = a_tensor_layout<matrix_type_> && requires(matrix_type_ &matrix) {
+    { matrix.data() } -> a_writing_pointer_to_<element_type_>;
 };
+
+/** The point types of shape packs: @c f64_t and @c f32_t compute in @c f64_t, and @c f16_t in
+ *  @c f32_t. */
+template <typename in_type_>
+concept a_shapes_dtype = std::is_same_v<in_type_, f64_t> || std::is_same_v<in_type_, f32_t> ||
+                         std::is_same_v<in_type_, f16_t>;
 
 #pragma endregion Concepts
 

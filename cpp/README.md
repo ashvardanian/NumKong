@@ -1,17 +1,18 @@
 # NumKong for C++
 
-The C++ SDK is a thin, typed layer over the C ABI of [`c/numkong/`](../c/README.md): every verb forwards to the dispatch point of a C kernel, which runs the best capability a mask allows, over the owning containers and views of `numkong::types`, without hiding the dispatch model or the mixed-precision policy.
-Results take each input's own type alias, and the wider references that check the kernels live in [`test/`](../test/README.md), never here.
-It stays allocator-aware and close enough to inline through, in two layers.
+The C++ SDK dispatches through the [C ABI](../c/README.md) using the fastest enabled capability that supports each call.
+The input dtype determines the result type through aliases such as `nk::f32_t::dot_result_t`.
+The [tests](../test/README.md) compare these results against wider references.
 
-The containers live in `include/numkong/`: `types.hpp`, `memory.hpp`, `vector.hpp`, `tensor.hpp`, `matrix.hpp` and `packed.hpp` hold the vocabulary of scalars, allocators, vectors, tensors and packed owners, need only the C headers, and link nothing.
-The verbs live in `cpp/numkong/` and link the library: `devices.hpp`, `scalar.hpp`, `cast.hpp` and `random.hpp`, and one header per kernel family wrapping its C header.
-`numkong/numkong.hpp` includes them all except `numkong/attention.hpp`, and everything lives in `ashvardanian::numkong`.
+The scalars, allocators, vectors and tensors in `include/numkong/{types,memory,vector,tensor}.hpp` need only the C headers.
+The verbs and pack owners in `cpp/numkong/` link the library.
+Each pack owner lives beside the verbs that create and inspect it.
+The umbrella header `numkong/numkong.hpp` includes every family in `ashvardanian::numkong`.
 
-The wrappers come in three layers.
-Raw-pointer overloads mirror the C ABI one to one, with explicit lengths, strides and task windows for sharded launches.
-Overloads over the `nk::a_vector_of` and matrix concepts accept any contiguous run, like `std::vector`, `std::array`, `std::span`, a C array or an `nk::vector_view`, and return their results.
-Owning types, like `nk::tensor`, `nk::packed_matrix`, `nk::packed_maxsim` and `nk::packed_attention`, allocate through your allocator for repeated workloads.
+Vector operations accept contiguous runs such as `std::vector`, `std::array`, `std::span`, C arrays and `nk::vector_view`.
+Pass a matrix or tensor to retain its rank and strides, or select one row explicitly with `matrix.row(i).as_vector()`.
+Operations that produce arrays write to a mutable destination you supply.
+Allocate the destination and reserve any packed storage once, then reuse them for each batch.
 
 ## Installation
 
@@ -38,7 +39,7 @@ An installed NumKong provides the same targets through `find_package(numkong CON
 
 ## Quickstart
 
-This program takes one dot product through the container overload and another through the raw-pointer overload, then packs a matrix for reuse:
+This program computes a scalar dot product, then reuses a vector to hold the pairwise sums.
 
 ```cpp
 #include <vector>
@@ -48,31 +49,32 @@ namespace nk = ashvardanian::numkong;
 
 int main() {
     std::vector<nk::f32_t> a {1, 2, 3}, b {4, 5, 6};
-    auto [dot, status] = nk::dot<nk::f32_t>(a, b); // nk::f32_t::dot_result_t == nk::f64_t
+    auto [dot, status] = nk::dot(a, b); // nk::f32_t::dot_result_t == nk::f64_t
     if (nk::failed(status)) return 1;
 
-    nk::f64_t raw {};
-    status = nk::dot(a.data(), b.data(), a.size(), &raw, nk::default_capabilities()); // the raw layer, mask spelled out
-    if (nk::failed(status)) return 1;
-
-    auto [matrix, matrix_status] = nk::matrix<nk::f32_t>::full({2, 3}, nk::f32_t(1));
-    if (nk::failed(matrix_status)) return 1;
-    auto [packed, packed_status] = nk::dots_pack<nk::f32_t>(matrix.view()); // owning, reused across calls
-    return nk::succeeded(packed_status) && dot == raw ? 0 : 1;
+    std::vector<nk::f32_t> sums(a.size());
+    if (nk::failed(nk::add(a, b, sums))) return 1;
+    return double(dot) == 32 && float(sums[0]) == 5 ? 0 : 1;
 }
 ```
 
 Standard containers count storage values, so an `std::vector<nk::u1x8_t>` of 4 bytes holds 32 dimensions, while NumKong's own vectors and views count dimensions.
 Runs must fill whole storage values, so odd bit and nibble lengths pad with zero bits up to the next byte, and a view ending mid-value is refused.
 Strided views are refused with `nk::status_t::unexpected_dimensions_k`, and `vector_view::values()` turns a contiguous view into an `std::span` or refuses the same way.
-Outputs of elementwise kernels, like `nk::scale<nk::f32_t>(a, 2.0f, 1.0f, out)`, are any mutable run of the same size, and the call returns an `nk::status_t`.
-Multi-part results come back as small structs: `nk::reduce_moments` returns `{sum, sumsq}`, `nk::reduce_minmax` a `minmax_result`, and `nk::shapes_pack` an owner of many packs.
+The first typed input gives the kernel its dtype, including for C arrays, spans and NumKong views.
+For raw storage, specify the dtype explicitly, as in `nk::dot<nk::f32_t>(raw_a, raw_b)`.
+Calls with a destination return `nk::status_t`.
+For example, `nk::scale(a, 2.0f, 1.0f, out)` takes a mutable run of the same size as `a`.
+The metric for `nk::bilinear(a, b, metric)` and `nk::mahalanobis(a, b, metric)` must be a rank-two square matrix with contiguous rows, no padding and one row per vector dimension.
+Scalar reductions return small structs, including `{sum, sumsq}` for `nk::moments(a)` and a `minmax_result` for `nk::minmax(a)`.
+For an axis reduction such as `nk::sum(input, axis, output)`, provide the reduced shape or retain the axis with extent one.
 
 ## Statuses & Devices
 
-Every wrapper ends in the two arguments of its dispatch point, defaulted to `nk::default_capabilities()` and a null stream, and returns an `nk::status_t`.
+Kernel calls default to `nk::default_capabilities()` and a null stream.
+Check the returned `nk::status_t` before using the output.
 That scoped enum mirrors `nk_status_t` value for value, converts to it with `static_cast`, and is tested with `nk::succeeded` and `nk::failed` rather than as a `bool`.
-Factories, like `nk::tensor<T>::zeros`, and the allocating overloads return an `nk::expected<T>` holding the `value` and its `status`, which converts to `true` on success and unpacks with structured bindings.
+Storage factories such as `nk::tensor<T>::zeros`, size queries and scalar reductions return an `nk::expected<T>` holding the `value` and its `status`, which converts to `true` on success and unpacks with structured bindings.
 A failed factory leaves its `value` empty, while a zero-volume request succeeds with an empty one.
 `nk::default_capabilities()` is the `nk_capabilities_enabled_cpu` mask, and a mask naming no capability that has the kernel, a zero one included, answers `nk::status_t::missing_kernel_k`.
 A monoversioned build keeps only its best capability, so a mask narrowed below it answers the same.
@@ -155,7 +157,7 @@ And heterogenous index types for `operator[]` enable more interesting access pat
 #include <numkong/numkong.hpp>
 
 namespace nk = ashvardanian::numkong;
-using nk::slice, nk::all, nk::f32_t, nk::tensor, nk::tensor_view;
+using nk::slice, nk::all, nk::f32_t, nk::tensor;
 
 auto [t, status] = tensor<f32_t>::from({
     {1, 2, 3},
@@ -168,9 +170,9 @@ f32_t scalar_at_2d_coordinate = t[1, -1];
 f32_t scalar_at_global_offset = t[5];
 assert(scalar_at_2d_coordinate == scalar_at_global_offset && "same value");
 
-tensor_view<f32_t> scalar_as_tensor = t[1, 1, slice]; 
-tensor_view<f32_t> second_row = t[1, slice];
-tensor_view<f32_t> second_column = t[all, 1, slice];
+auto scalar_as_tensor = t.view()[1, 1, slice];
+auto second_row = t.view()[1, slice];
+auto second_column = t.view()[all, 1, slice];
 assert(second_row[1] == second_column[1] && "same value");
 ```
 
@@ -178,7 +180,7 @@ You can also use a more traditional syntax with member functions, also leveragin
 Similar to NumPy, but statically typed:
 
 ```cpp
-tensor_view<f32_t> second_column = t[all, 1, slice];             // strided column view → {2, 5, 8}
+auto second_column = t.view()[all, 1, slice];             // strided column view → {2, 5, 8}
 auto [minimum_index, argmin_status] = nk::argmin(second_column); // index of the minimum in the second column
 ```
 
@@ -202,7 +204,7 @@ auto view = nk::matrix_view<nk::f32_t>(
     md.extent(0), md.extent(1));
 
 // Now use any NumKong kernel on it
-auto [dot, status] = nk::dot<nk::f32_t>(view.row(0).as_vector(), view.row(1).as_vector());
+auto [dot, status] = nk::dot(view.row(0).as_vector(), view.row(1).as_vector());
 ```
 
 ## Iterators and Enumeration
@@ -244,7 +246,7 @@ for (auto val : matrix.dims())          { /* scalar only, no position */ }
 
 ## Matrix Kernels
 
-`nk::packed_matrix` packs the right-hand side once and reuses it across any number of left-hand batches, with the economics the [C guide](../c/README.md#matrix-kernels) lists.
+`nk::dots_packed_matrix` packs the right-hand side once and reuses it across any number of left-hand batches, with the economics the [C guide](../c/README.md#matrix-kernels) lists.
 
 ```cpp
 #include <numkong/numkong.hpp>
@@ -254,20 +256,31 @@ namespace nk = ashvardanian::numkong;
 auto [a, a_status] = nk::tensor<nk::f32_t>::full({2, 4}, nk::f32_t {1});
 auto [b, b_status] = nk::tensor<nk::f32_t>::full({3, 4}, nk::f32_t {2});
 if (nk::failed(a_status) || nk::failed(b_status)) return nk::failed(a_status) ? a_status : b_status;
-auto [packed, packed_status] = nk::dots_pack<nk::f32_t>(b.as_matrix());
-if (nk::failed(packed_status)) return packed_status;
+nk::dots_packed_matrix<nk::f32_t> packed;
+if (auto status = nk::dots_pack(b, packed); nk::failed(status)) return status;
 
-// Dot products, angular distances, and Euclidean distances all reuse the same packed B
-auto [dots, dots_status] = nk::dots_packed<nk::f32_t>(a.as_matrix(), packed); // nk::matrix<nk::f64_t>
-auto [angulars, angulars_status] = nk::angulars_packed<nk::f32_t>(a.as_matrix(), packed);
-auto [euclideans, euclideans_status] = nk::euclideans_packed<nk::f32_t>(a.as_matrix(), packed);
+auto [c, c_status] = nk::matrix<nk::f32_t::dot_result_t>::zeros({a.extent(0), b.extent(0)});
+if (nk::failed(c_status)) return c_status;
+auto [needs, needs_status] = nk::dots_packed_workspace<nk::f32_t>(a.extent(0), b.extent(0), b.extent(1));
+if (nk::failed(needs_status)) return needs_status;
+auto [scratch, scratch_status] = nk::vector<nk::byte_t>::uninitialized(needs.fastest_bytes);
+if (nk::failed(scratch_status)) return scratch_status;
+auto status = nk::dots_packed(a, packed, c.span(), scratch);
 ```
 
-Owned `packed_matrix` storage uses its allocator.
-`nk::packed_matrix::make` packs through any pair of size and pack callables instead, like one capability's kernels, and needs no library.
-To pack into your own buffer instead, `nk::dots_pack_size<nk::f32_t>(rows, depth)` returns its byte count as an `nk::expected<std::size_t>`.
+The owner holds the bytes and the allocator.
+To reuse that allocation for new data, call `nk::dots_pack(b, packed)` again after all outstanding reads finish.
+Packing grows the storage when the new pack exceeds `packed.capacity_bytes()`, and `packed.reserve(bytes)` grows it ahead of time.
+Growing a live pack copies the bytes on the host, so its storage must be host-accessible.
+A packing kernel failure leaves the owner empty with its storage available for retry.
+Call `nk::dots_packed_shape(packed, capabilities, stream)` for its column count and depth, and check the returned status before using either field.
+A GPU inspection waits for its stream.
+On a GPU pass a result span and match the pack's column count and depth yourself so the launch can proceed without waiting for the header.
+Keep the pack, inputs, outputs and workspace alive through completion.
+For a kernel that needs scratch space, query its workspace requirements and pass an aligned `std::span<nk::byte_t>` after the output.
+The same pack can feed `nk::angulars_packed` and `nk::euclideans_packed` with destinations of their respective result types.
 
-## Symmetric Kernels for SYRK-Like Workloads
+## Symmetric Kernels
 
 The symmetric kernels solve a different problem.
 They compute self-similarity or self-distance without paying for both triangles independently.
@@ -275,9 +288,12 @@ They compute self-similarity or self-distance without paying for both triangles 
 ```cpp
 auto [vectors, vectors_status] = nk::tensor<nk::f32_t>::full({100, 768}, nk::f32_t {1});
 if (nk::failed(vectors_status)) return vectors_status;
-auto [gram, gram_status] = nk::dots_symmetric<nk::f32_t>(vectors.as_matrix()); // nk::matrix<nk::f64_t>
-auto [angular_dists, angular_status] = nk::angulars_symmetric<nk::f32_t>(vectors.as_matrix());
-auto [euclidean_dists, euclidean_status] = nk::euclideans_symmetric<nk::f32_t>(vectors.as_matrix());
+auto [gram, gram_status] = nk::matrix<nk::f32_t::dot_result_t>::zeros({100, 100});
+auto [angular_dists, angular_status] = nk::matrix<nk::f32_t::angular_result_t>::zeros({100, 100});
+if (nk::failed(gram_status)) return gram_status;
+if (nk::failed(angular_status)) return angular_status;
+auto status = nk::dots_symmetric(vectors.as_matrix(), gram.span());
+if (nk::succeeded(status)) status = nk::angulars_symmetric(vectors.as_matrix(), angular_dists.span());
 ```
 
 This is SYRK-like in the sense that the output is square and symmetric.
@@ -288,19 +304,28 @@ The arithmetic advantage is straightforward.
 The symmetric kernels avoid recomputing both `(i, j)` and `(j, i)` pairs.
 That cuts the pair count almost in half before any micro-kernel details matter.
 
-## Many-to-Many Shape Distances
+## Shape Distances
 
-`nk::shapes_packed` owns many packs in one allocation, with their largest cloud, and each verb passes its pointers, count and largest cloud to the [C shape kernels](../c/README.md#many-to-many-shape-distances); `nk::shapes_pack` packs them, and `nk::shapes_pack_normalized` packs them normalized:
+The `nk::shapes_packed_matrix` owner keeps the pointer table and its aligned cloud packs in one host-readable allocation.
+The [C shape kernels](../c/README.md#many-to-many-shape-distances) accept a point bound per side, which the C++ verbs obtain from the clouds through their shared CPU layout.
+Call `nk::shapes_packed_shape(packs, index)` to inspect a cloud or `packs.largest_cloud_points()` to size a workspace, checking the status of either call.
+Use `nk::shapes_pack_normalized` to normalize each cloud during packing.
 
 ```cpp
-nk::f32_t const query[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
-nk::f32_t const candidate[] = {0, 0, 0, 0, 2, 0, 0, 0, 2, 2, 0, 0, 1, 1, 1};
-std::span<nk::f32_t const> clouds[] = {query, candidate};
-auto [packs, status] = nk::shapes_pack<nk::f32_t>(clouds);
+nk::f32_t const points[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1,            // query: rows 0-3
+                            0, 0, 0, 0, 2, 0, 0, 0, 2, 2, 0, 0, 1, 1, 1};  // candidate: rows 4-8
+std::uint32_t const offsets[] = {0, 4, 9};
+nk::shapes_packed_matrix<nk::f32_t> packs;
+nk::status_t status = nk::shapes_pack(nk::matrix_view<nk::f32_t>(points, 9, 3), {offsets, 3u}, packs);
+if (nk::failed(status)) return status;
 nk::f64_t distances[4];
-status = nk::hausdorffs_packed<nk::f32_t>(packs, packs, distances, 2 * sizeof(nk::f64_t), nullptr,
-                                          nk::f64_t::positive_infinity());
+status = nk::hausdorffs_packed(packs, packs, {distances, 2, 2}, {}, nk::f64_t::positive_infinity());
 ```
+
+The result span must have one row per cloud in the first pack and one column per cloud in the second.
+For rotations, pass a contiguous `[rows, columns, 3, 3]` span in place of `{}`.
+The geodesic calls `nk::haversines_packed(a, b, distances)` and `nk::vincentys_packed(a, b, distances)` take two `nk::haversines_packed_matrix` or `nk::vincentys_packed_matrix` owners, filled by `nk::haversines_pack` or `nk::vincentys_pack`, and an F64 distance matrix.
+Match its dimensions to the point counts of the two packs before a GPU launch.
 
 ## Chain Alignments
 
@@ -309,12 +334,13 @@ status = nk::hausdorffs_packed<nk::f32_t>(packs, packs, distances, 2 * sizeof(nk
 ```cpp
 nk::f64_t const costs[] = {0, 1, 1, 0}; // 2 rows of 2 columns
 auto [record, status] = nk::warping_workspace<nk::f64_t>(2, 2);
-std::vector<std::byte, nk::aligned_allocator<std::byte>> workspace(record.fastest_bytes);
+if (nk::failed(status)) return status;
+std::vector<nk::byte_t, nk::aligned_allocator<nk::byte_t>> workspace(record.fastest_bytes);
 nk_u32_t path_rows[4], path_columns[4];
 nk_size_t count = 0;
 nk::f64_t cost;
-status = nk::warping<nk::f64_t>(costs, 2, 2, 2 * sizeof(nk::f64_t), nullptr, nullptr, path_rows, path_columns, 4,
-                                &count, &cost, workspace);
+status = nk::warping(nk::matrix_view<nk::f64_t>(costs, 2, 2), {}, {}, {path_rows, 4u},
+                     {path_columns, 4u}, count, cost, workspace);
 ```
 
 `nk::superposition` takes the path's rows and columns as its pairs and writes the rotation, the translation and the RMSD taking one chain onto the other.
@@ -330,19 +356,24 @@ auto [queries, queries_status] = nk::tensor<nk::bf16_t>::full({32, 128}, nk::bf1
 auto [docs, docs_status] = nk::tensor<nk::bf16_t>::full({192, 128}, nk::bf16_t::one());
 if (nk::failed(queries_status) || nk::failed(docs_status)) return nk::failed(queries_status) ? queries_status : docs_status;
 
-auto [q, q_status] = nk::maxsim_pack<nk::bf16_t>(queries.as_matrix());
-auto [d, d_status] = nk::maxsim_pack<nk::bf16_t>(docs.as_matrix());
-if (nk::failed(q_status) || nk::failed(d_status)) return nk::failed(q_status) ? q_status : d_status;
+nk::maxsim_packed_matrix<nk::bf16_t> q, d;
+if (auto status = nk::maxsim_pack(queries, q); nk::failed(status)) return status;
+if (auto status = nk::maxsim_pack(docs, d); nk::failed(status)) return status;
 auto [score, score_status] = nk::maxsim(q, d);
 ```
 
-`packed_maxsim` is allocator-aware in the same way as `packed_matrix`.
+The two `maxsim_packed_matrix` operands may use different allocators.
 Its footprint is exposed through `size_bytes()`.
 
-## Attention over Packed Key-Value Caches
+## Packed Attention
 
 Attention packs a ragged batch of keys and values once, then attends to it with any number of query batches.
-`packed_attention` keeps the segment offsets it was packed with, so the view overloads run self-attention over `[tokens, heads, depth]` queries without restating the batch, with query heads shared across fewer key-value heads.
+Pass the key-value head count and query offsets alongside the `attention_packed_matrix` owner.
+The query offsets divide the query tensor into as many segments as the keys, with possibly different lengths for decoding.
+The packing overload reads the key offsets and lengths on the host.
+Inspect the directory with `nk::attention_packed_shape(packed, capabilities, stream)` using the same capabilities and stream as the pack.
+The returned pointers borrow the pack and remain in its address space.
+A device launch assumes matching dimensions and valid query offsets.
 
 ```cpp
 #include <numkong/attention.hpp>
@@ -356,17 +387,18 @@ for (nk::status_t made : {keys_status, values_status, queries_status, output_sta
     if (nk::failed(made)) return made;
 nk_u32_t const offsets[] = {0, 32, 96}, lengths[] = {32, 64};
 
-auto [packed, packed_status] = nk::attention_pack<nk::bf16_t>(
-    keys.view(), values.view(), nk::vector_view<nk_u32_t>(offsets, 3u), nk::vector_view<nk_u32_t>(lengths, 2u));
-if (nk::failed(packed_status)) return packed_status;
+nk::vector_view<nk_u32_t> const boundaries(offsets, 3u);
+nk::attention_packed_matrix<nk::bf16_t> packed;
+nk::status_t status = nk::attention_pack(keys.view(), values.view(), boundaries, {lengths, 2u}, packed);
+if (nk::failed(status)) return status;
 std::size_t const all_keys = std::numeric_limits<std::size_t>::max(), causal = 0;
-nk::status_t status = nk::attention_packed<nk::bf16_t>(queries.view(), packed, output.span(), 0.125f, all_keys, causal);
-auto [fresh, fresh_status] = nk::attention_packed<nk::bf16_t>(queries.view(), packed, 0.125f); // nk::tensor<nk::f32_t>
+status = nk::attention_packed(queries.view(), packed, boundaries, output.span(), {}, keys.extent(1), 0.125f,
+                              all_keys, causal, {});
 ```
 
-Every overload takes the band of keys each query sees, `keys_before` and `keys_after` its position, every key by default.
+The two window sizes specify how many keys before and after its position a query can attend to.
 Queries align to the end of each segment's keys, so `keys_after = 0` is causal for prefill and decode alike, and `keys_before = 4095` with it attends to at most 4096 keys per row.
-The raw-pointer overloads take the query offsets separately, for cross-attention, and a window over the query tokens × heads task grid, for sharding one launch across workers.
+For explicit task windows across workers, use the C attention dispatch functions.
 
 ## Parallelism
 
@@ -383,7 +415,7 @@ fork_union.parallel_for(0, worker_count, [&](std::size_t t) {
     auto stop = std::min(start + rows_per_worker, total_rows);
     auto a_slice = a[range(start, stop), all, slice].as_matrix();
     auto c_slice = c[range(start, stop), all, slice].as_matrix();
-    statuses[t] = nk::dots_packed<value_type_>(a_slice, packed, c_slice);
+    statuses[t] = nk::dots_packed(a_slice, packed, c_slice);
 });
 ```
 
@@ -393,10 +425,9 @@ SYRK-like symmetric work is partitioned by output row windows on one matrix:
 fork_union.parallel_for(0, worker_count, [&](std::size_t t) {
     auto start = t * rows_per_worker;
     auto count = std::min(rows_per_worker, total_rows - start);
-    statuses[t] = nk::dots_symmetric<value_type_>(vectors.as_matrix(), gram.as_matrix(), start, start + count);
+    statuses[t] = nk::dots_symmetric(vectors.as_matrix(), gram.as_matrix(), start, start + count);
     if (nk::succeeded(statuses[t]))
-        statuses[t] = nk::angulars_symmetric<value_type_>(vectors.as_matrix(), angular_dists.as_matrix(), start,
-                                                          start + count);
+        statuses[t] = nk::angulars_symmetric(vectors.as_matrix(), angular_dists.as_matrix(), start, start + count);
 });
 ```
 

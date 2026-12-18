@@ -12,30 +12,36 @@
 
 namespace ashvardanian::numkong::test {
 
-/** Σ pᵢ × log(pᵢ / qᵢ) in @p result_type_, the oracle of the KLD kernels. */
-template <typename in_type_, typename result_type_>
-void kld_reference(in_type_ const *p, in_type_ const *q, std::size_t d, result_type_ *r) noexcept {
-    result_type_ sum {};
-    for (std::size_t i = 0; i < d; i++) {
-        result_type_ pi(p[i]), qi(q[i]);
-        if (pi > result_type_(0)) sum = sum + pi * (pi / qi).log();
+/** Σᵢ pᵢ · log(pᵢ / qᵢ) over the terms with pᵢ > 0, tracked in the reference of @p scalar_type_,
+ *  the oracle of the KLD kernels. */
+template <typename result_type_, typename scalar_type_>
+bounded_reference_for<scalar_type_, result_type_> kld_reference(nk::vector_view<scalar_type_> p,
+                                                                nk::vector_view<scalar_type_> q) noexcept {
+    using reference_t = bounded_reference_for<scalar_type_, result_type_>;
+    reference_t sum {};
+    for (std::size_t i = 0; i < p.size(); i++) {
+        reference_t pi(p[i]), qi(q[i]);
+        if (pi > reference_t(0)) sum = sum + pi * (pi / qi).log();
     }
-    *r = sum;
+    return sum;
 }
 
-/** √(½ × (KL(p‖m) + KL(q‖m))) in @p result_type_, the oracle of the JSD kernels. */
-template <typename in_type_, typename result_type_>
-void jsd_reference(in_type_ const *p, in_type_ const *q, std::size_t d, result_type_ *r) noexcept {
-    result_type_ sum {};
-    result_type_ half(0.5);
-    for (std::size_t i = 0; i < d; i++) {
-        result_type_ pi(p[i]), qi(q[i]);
-        result_type_ mi = half * (pi + qi);
-        if (pi > result_type_(0)) sum = sum + pi * (pi / mi).log();
-        if (qi > result_type_(0)) sum = sum + qi * (qi / mi).log();
+/** √(½ · (KL(p‖m) + KL(q‖m))) with m = ½ · (p + q), tracked in the reference of @p scalar_type_,
+ *  the oracle of the JSD kernels. */
+template <typename result_type_, typename scalar_type_>
+bounded_reference_for<scalar_type_, result_type_> jsd_reference(nk::vector_view<scalar_type_> p,
+                                                                nk::vector_view<scalar_type_> q) noexcept {
+    using reference_t = bounded_reference_for<scalar_type_, result_type_>;
+    reference_t sum {};
+    reference_t half(0.5);
+    for (std::size_t i = 0; i < p.size(); i++) {
+        reference_t pi(p[i]), qi(q[i]);
+        reference_t mi = half * (pi + qi);
+        if (pi > reference_t(0)) sum = sum + pi * (pi / mi).log();
+        if (qi > reference_t(0)) sum = sum + qi * (qi / mi).log();
     }
-    result_type_ divergence = half * sum;
-    *r = divergence > result_type_(0) ? square_root_reference(divergence) : result_type_(0);
+    reference_t divergence = half * sum;
+    return divergence > reference_t(0) ? square_root_reference(divergence) : reference_t(0);
 }
 
 /** Template for the KL divergence test, whose inputs must be probability distributions: positive
@@ -53,18 +59,14 @@ error_stats_t test_kld(typename scalar_type_::probability_kernel_t kernel) {
          q = make_vector<scalar_t>(test_run.settings.dense_dimensions);
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
-        nk::fill_probability(generator, p.values_data(), test_run.settings.dense_dimensions);
-        nk::fill_probability(generator, q.values_data(), test_run.settings.dense_dimensions);
+        nk::fill_probability(generator, p);
+        nk::fill_probability(generator, q);
 
         result_t result;
         stats.expect_status(kernel(p.raw_values_data(), q.raw_values_data(), test_run.settings.dense_dimensions,
                                    &result.raw_, nullptr));
 
-        reference_t reference;
-        kld_reference<scalar_t, reference_t>(p.values_data(), q.values_data(), test_run.settings.dense_dimensions,
-                                             &reference);
-
-        stats.accumulate(result, reference);
+        stats.accumulate(result, kld_reference<result_t>(p.view(), q.view()));
     }
 
     return stats;
@@ -85,18 +87,14 @@ error_stats_t test_jsd(typename scalar_type_::probability_kernel_t kernel) {
          q = make_vector<scalar_t>(test_run.settings.dense_dimensions);
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
-        nk::fill_probability(generator, p.values_data(), test_run.settings.dense_dimensions);
-        nk::fill_probability(generator, q.values_data(), test_run.settings.dense_dimensions);
+        nk::fill_probability(generator, p);
+        nk::fill_probability(generator, q);
 
         result_t result;
         stats.expect_status(kernel(p.raw_values_data(), q.raw_values_data(), test_run.settings.dense_dimensions,
                                    &result.raw_, nullptr));
 
-        reference_t reference;
-        jsd_reference<scalar_t, reference_t>(p.values_data(), q.values_data(), test_run.settings.dense_dimensions,
-                                             &reference);
-
-        stats.accumulate(result, reference);
+        stats.accumulate(result, jsd_reference<result_t>(p.view(), q.view()));
     }
 
     return stats;

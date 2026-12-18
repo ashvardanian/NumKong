@@ -15,40 +15,52 @@
 
 #include <cstddef> // `std::size_t`
 
+#include <memory>      // `std::allocator_traits`
 #include <type_traits> // `std::conditional_t`, `std::is_same_v`
 
 #include "numkong/geospatial.h"
 
 #include "numkong/types.hpp"
+#include "numkong/tensor.hpp"  // `matrix_span`
 #include "numkong/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian::numkong {
 
 /**
  *  @brief Squared Euclidean distances between every row point and every column point in 3D.
- *  @param[in] a The @p rows points, 3 interleaved coordinates each.
- *  @param[in] b The @p columns points, 3 interleaved coordinates each.
- *  @param[in] rows Number of row points.
- *  @param[in] columns Number of column points.
- *  @param[out] results The @b [rows,columns] squares, @p results_stride bytes apart, exact @c u64_t
- *      ones for @c i32_t points and @c f64_t ones for @c f64_t points.
- *  @param[in] results_stride Bytes between the rows of @p results.
+ *  @param[in] a The row points, three interleaved coordinates each.
+ *  @param[in] b The column points, three interleaved coordinates each.
+ *  @param[out] results The [rows,columns] squares, exact @c u64_t ones for @c i32_t points
+ *      and @c f64_t ones for @c f64_t points.
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  */
-template <a_numeric_dtype in_type_>
-status_t sqeuclideans3d(in_type_ const *a, std::size_t rows, in_type_ const *b, std::size_t columns,
-                        std::conditional_t<std::is_same_v<in_type_, i32_t>, u64_t, f64_t> *results,
-                        std::size_t results_stride, nk_capability_t capabilities = default_capabilities(),
-                        nk_stream_t stream = nullptr) noexcept {
-    if constexpr (std::is_same_v<in_type_, i32_t>)
-        return static_cast<status_t>(nk_sqeuclideans3d_i32_best(&a->raw_, rows, &b->raw_, columns, &results->raw_,
-                                                                results_stride, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, f64_t>)
-        return static_cast<status_t>(nk_sqeuclideans3d_f64_best(&a->raw_, rows, &b->raw_, columns, &results->raw_,
-                                                                results_stride, capabilities, stream));
+template <a_numeric_dtype value_type_>
+status_t sqeuclideans3d(matrix_view<value_type_> a, matrix_view<value_type_> b,
+                        matrix_span<std::conditional_t<std::is_same_v<value_type_, i32_t>, u64_t, f64_t>> results,
+                        nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+    if (a.rank() != 2 || b.rank() != 2 || a.extent(1) != 3 || b.extent(1) != 3 || !a.is_contiguous() ||
+        !b.is_contiguous() || !is_row_major(results) || results.extent(0) != a.extent(0) ||
+        results.extent(1) != b.extent(0))
+        return status_t::unexpected_dimensions_k;
+    auto const call = [&a, &b, &results, capabilities, stream](auto kernel) {
+        return static_cast<status_t>(kernel(a.raw_values_data(), a.extent(0), b.raw_values_data(), b.extent(0),
+                                            results.raw_values_data(), results.stride_bytes(0), capabilities, stream));
+    };
+    if constexpr (std::is_same_v<value_type_, i32_t>) return call(nk_sqeuclideans3d_i32_best);
+    else if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_sqeuclideans3d_f64_best);
     else static_assert(false, "nk_sqeuclideans3d has no kernel for this dtype");
 }
+
+/** Point count of a Haversine or Vincenty pack. */
+struct geospatial_packed_shape_t {
+    nk_size_t points;
+};
+
+/** Grid rows and columns of a terrain pack. */
+struct terrain_packed_shape_t {
+    nk_size_t rows, columns;
+};
 
 /**
  *  @brief Returns the bytes a Haversine pack of @p points takes.
@@ -63,35 +75,111 @@ inline expected<std::size_t> haversines_pack_size(std::size_t points,
 }
 
 /**
- *  @brief Packs points as unit vectors on the mean sphere, for @c haversines_packed.
- *  @param[in] latitudes The @p count latitudes, in radians.
- *  @param[in] longitudes The @p count longitudes, in radians.
- *  @param[in] count Number of points.
- *  @param[out] packed At least @c haversines_pack_size bytes, aligned to @c nk_default_alignment_k.
+ *  @brief Move-only point set packed as unit vectors on the mean sphere, for @c haversines_packed.
+ *  @tparam allocator_type_ Allocator rebound to @c byte_t for one aligned buffer.
+ *
+ *  @code{.cpp}
+ *  nk::haversines_packed_matrix<> rows, columns;
+ *  if (auto status = nk::haversines_pack(row_latitudes, row_longitudes, rows); nk::failed(status)) return status;
+ *  if (auto status = nk::haversines_pack(column_latitudes, column_longitudes, columns); nk::failed(status)) return
+ * status; nk::status_t status = nk::haversines_packed(rows, columns, metres.span());
+ *  @endcode
+ */
+template <typename allocator_type_ = aligned_allocator<byte_t>>
+class haversines_packed_matrix {
+    using byte_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<byte_t>;
+    vector<byte_t, byte_allocator_t> storage_;
+
+    template <typename pack_allocator_type_>
+    friend status_t haversines_pack(vector_view<f64_t>, vector_view<f64_t>,
+                                    haversines_packed_matrix<pack_allocator_type_> &, nk_capability_t,
+                                    nk_stream_t) noexcept;
+
+  public:
+    using allocator_type = allocator_type_;
+    haversines_packed_matrix() noexcept = default;
+    explicit haversines_packed_matrix(allocator_type_ alloc) noexcept : storage_(byte_allocator_t(alloc)) {}
+    haversines_packed_matrix(haversines_packed_matrix &&) noexcept = default;
+    haversines_packed_matrix &operator=(haversines_packed_matrix &&) noexcept
+        requires(std::allocator_traits<byte_allocator_t>::is_always_equal::value ||
+                 std::allocator_traits<byte_allocator_t>::propagate_on_container_move_assignment::value)
+    = default;
+
+    /** True before the first pack, after a failed one and after moving the storage out. */
+    bool empty() const noexcept { return storage_.empty(); }
+
+    /** Borrows the buffer in the allocator's address space for a raw kernel call. */
+    void const *data() const noexcept { return storage_.data(); }
+
+    /** Bytes occupied by the packed data, including headers and alignment padding. */
+    std::size_t size_bytes() const noexcept { return storage_.size_bytes(); }
+
+    /** Storage available to @c haversines_pack without moving the buffer. */
+    std::size_t capacity_bytes() const noexcept { return storage_.capacity(); }
+
+    /** Grows the buffer to at least @p bytes while preserving the current pack. Copying a
+     *  live pack requires host-accessible storage and all prior reads and writes to finish.
+     *  A failed allocation leaves the pack untouched. */
+    status_t reserve(std::size_t bytes) noexcept { return storage_.reserve(bytes); }
+};
+
+/** Reads the point count from the header. An empty owner returns @c unexpected_dimensions_k.
+ *  On a GPU this waits for @p stream. */
+template <typename allocator_type_>
+expected<geospatial_packed_shape_t> haversines_packed_shape(haversines_packed_matrix<allocator_type_> const &packed,
+                                                            nk_capability_t capabilities = default_capabilities(),
+                                                            nk_stream_t stream = nullptr) noexcept {
+    if (packed.empty()) return {{}, status_t::unexpected_dimensions_k};
+    geospatial_packed_shape_t shape {};
+    status_t const status = static_cast<status_t>(
+        nk_haversines_packed_shape_f64_best(packed.data(), &shape.points, capabilities, stream));
+    return {shape, status};
+}
+
+/**
+ *  @brief Packs points as unit vectors on the mean sphere, growing @p packed as needed.
+ *  @param[in] latitudes The latitudes, in radians.
+ *  @param[in] longitudes The corresponding longitudes, in radians.
+ *  @param[out] packed The owner to fill; its storage grows to @c haversines_pack_size bytes.
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return @c unexpected_dimensions_k for strided or unequal runs; a failed kernel empties it.
  */
-inline status_t haversines_pack(f64_t const *latitudes, f64_t const *longitudes, std::size_t count, void *packed,
-                                nk_capability_t capabilities = default_capabilities(),
-                                nk_stream_t stream = nullptr) noexcept {
-    return static_cast<status_t>(
-        nk_haversines_pack_f64_best(&latitudes->raw_, &longitudes->raw_, count, packed, capabilities, stream));
+template <typename allocator_type_>
+status_t haversines_pack(vector_view<f64_t> latitudes, vector_view<f64_t> longitudes,
+                         haversines_packed_matrix<allocator_type_> &packed,
+                         nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+    if (!latitudes.is_contiguous() || !longitudes.is_contiguous() || latitudes.size() != longitudes.size())
+        return status_t::unexpected_dimensions_k;
+    auto const [bytes, size_status] = haversines_pack_size(latitudes.size(), capabilities);
+    if (failed(size_status)) return size_status;
+    if (status_t const status = packed.storage_.reserve(bytes); failed(status)) return status;
+    if (status_t const status = packed.storage_.resize(bytes); failed(status)) return status;
+    status_t const status = static_cast<status_t>(
+        nk_haversines_pack_f64_best(latitudes.raw_values_data(), longitudes.raw_values_data(), latitudes.size(),
+                                    packed.storage_.data(), capabilities, stream));
+    if (failed(status)) packed.storage_.clear();
+    return status;
 }
 
 /**
  *  @brief Great-circle metres between every row and every column point of two Haversine packs.
- *  @param[in] a_packed The row points' Haversine pack.
- *  @param[in] b_packed The column points' Haversine pack.
- *  @param[out] results The @b [rows,columns] distances, @p results_stride bytes apart.
- *  @param[in] results_stride Bytes between the rows of @p results.
+ *  @param[in] a The row points' pack.
+ *  @param[in] b The column points' pack.
+ *  @param[out] results The row-major @b [rows,columns] distances, sized to the packed point counts.
+ *      The CPU kernel checks both counts against the headers and a GPU launch trusts them.
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  */
-inline status_t haversines_packed(void const *a_packed, void const *b_packed, f64_t *results,
-                                  std::size_t results_stride, nk_capability_t capabilities = default_capabilities(),
-                                  nk_stream_t stream = nullptr) noexcept {
-    return static_cast<status_t>(
-        nk_haversines_packed_f64_best(a_packed, b_packed, &results->raw_, results_stride, capabilities, stream));
+template <typename a_allocator_type_, typename b_allocator_type_>
+status_t haversines_packed(haversines_packed_matrix<a_allocator_type_> const &a,
+                           haversines_packed_matrix<b_allocator_type_> const &b, matrix_span<f64_t> results,
+                           nk_capability_t capabilities = default_capabilities(),
+                           nk_stream_t stream = nullptr) noexcept {
+    if (a.empty() || b.empty() || !is_row_major(results)) return status_t::unexpected_dimensions_k;
+    return static_cast<status_t>(nk_haversines_packed_f64_best(a.data(), results.extent(0), b.data(), results.extent(1),
+                                                               results.raw_values_data(), results.stride_bytes(0),
+                                                               capabilities, stream));
 }
 
 /** Returns the bytes a Vincenty pack of @p points takes, as @c haversines_pack_size does. */
@@ -102,22 +190,114 @@ inline expected<std::size_t> vincentys_pack_size(std::size_t points,
     return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
 }
 
-/** Packs points as their longitudes and the sines and cosines of their reduced latitudes, for
- *  @c vincentys_packed, taking what @c haversines_pack takes. */
-inline status_t vincentys_pack(f64_t const *latitudes, f64_t const *longitudes, std::size_t count, void *packed,
-                               nk_capability_t capabilities = default_capabilities(),
-                               nk_stream_t stream = nullptr) noexcept {
-    return static_cast<status_t>(
-        nk_vincentys_pack_f64_best(&latitudes->raw_, &longitudes->raw_, count, packed, capabilities, stream));
+/**
+ *  @brief Move-only point set packed as longitudes and the sines and cosines of reduced latitudes,
+ *      for @c vincentys_packed.
+ *  @tparam allocator_type_ Allocator rebound to @c byte_t for one aligned buffer.
+ *
+ *  @code{.cpp}
+ *  nk::vincentys_packed_matrix<> rows, columns;
+ *  if (auto status = nk::vincentys_pack(row_latitudes, row_longitudes, rows); nk::failed(status)) return status;
+ *  if (auto status = nk::vincentys_pack(column_latitudes, column_longitudes, columns); nk::failed(status)) return
+ * status; nk::status_t status = nk::vincentys_packed(rows, columns, metres.span());
+ *  @endcode
+ */
+template <typename allocator_type_ = aligned_allocator<byte_t>>
+class vincentys_packed_matrix {
+    using byte_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<byte_t>;
+    vector<byte_t, byte_allocator_t> storage_;
+
+    template <typename pack_allocator_type_>
+    friend status_t vincentys_pack(vector_view<f64_t>, vector_view<f64_t>,
+                                   vincentys_packed_matrix<pack_allocator_type_> &, nk_capability_t,
+                                   nk_stream_t) noexcept;
+
+  public:
+    using allocator_type = allocator_type_;
+    vincentys_packed_matrix() noexcept = default;
+    explicit vincentys_packed_matrix(allocator_type_ alloc) noexcept : storage_(byte_allocator_t(alloc)) {}
+    vincentys_packed_matrix(vincentys_packed_matrix &&) noexcept = default;
+    vincentys_packed_matrix &operator=(vincentys_packed_matrix &&) noexcept
+        requires(std::allocator_traits<byte_allocator_t>::is_always_equal::value ||
+                 std::allocator_traits<byte_allocator_t>::propagate_on_container_move_assignment::value)
+    = default;
+
+    /** True before the first pack, after a failed one and after moving the storage out. */
+    bool empty() const noexcept { return storage_.empty(); }
+
+    /** Borrows the buffer in the allocator's address space for a raw kernel call. */
+    void const *data() const noexcept { return storage_.data(); }
+
+    /** Bytes occupied by the packed data, including headers and alignment padding. */
+    std::size_t size_bytes() const noexcept { return storage_.size_bytes(); }
+
+    /** Storage available to @c vincentys_pack without moving the buffer. */
+    std::size_t capacity_bytes() const noexcept { return storage_.capacity(); }
+
+    /** Grows the buffer to at least @p bytes while preserving the current pack. Copying a
+     *  live pack requires host-accessible storage and all prior reads and writes to finish.
+     *  A failed allocation leaves the pack untouched. */
+    status_t reserve(std::size_t bytes) noexcept { return storage_.reserve(bytes); }
+};
+
+/** Reads the point count from the header. An empty owner returns @c unexpected_dimensions_k.
+ *  On a GPU this waits for @p stream. */
+template <typename allocator_type_>
+expected<geospatial_packed_shape_t> vincentys_packed_shape(vincentys_packed_matrix<allocator_type_> const &packed,
+                                                           nk_capability_t capabilities = default_capabilities(),
+                                                           nk_stream_t stream = nullptr) noexcept {
+    if (packed.empty()) return {{}, status_t::unexpected_dimensions_k};
+    geospatial_packed_shape_t shape {};
+    status_t const status = static_cast<status_t>(
+        nk_vincentys_packed_shape_f64_best(packed.data(), &shape.points, capabilities, stream));
+    return {shape, status};
 }
 
-/** Geodesic metres on the WGS-84 ellipsoid between every row and every column point of two Vincenty
- *  packs, taking what @c haversines_packed takes. */
-inline status_t vincentys_packed(void const *a_packed, void const *b_packed, f64_t *results, std::size_t results_stride,
-                                 nk_capability_t capabilities = default_capabilities(),
-                                 nk_stream_t stream = nullptr) noexcept {
-    return static_cast<status_t>(
-        nk_vincentys_packed_f64_best(a_packed, b_packed, &results->raw_, results_stride, capabilities, stream));
+/**
+ *  @brief Packs points as their longitudes and the sines and cosines of their reduced latitudes,
+ *      growing @p packed as needed.
+ *  @param[in] latitudes The latitudes, in radians.
+ *  @param[in] longitudes The corresponding longitudes, in radians.
+ *  @param[out] packed The owner to fill; its storage grows to @c vincentys_pack_size bytes.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return @c unexpected_dimensions_k for strided or unequal runs; a failed kernel empties it.
+ */
+template <typename allocator_type_>
+status_t vincentys_pack(vector_view<f64_t> latitudes, vector_view<f64_t> longitudes,
+                        vincentys_packed_matrix<allocator_type_> &packed,
+                        nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+    if (!latitudes.is_contiguous() || !longitudes.is_contiguous() || latitudes.size() != longitudes.size())
+        return status_t::unexpected_dimensions_k;
+    auto const [bytes, size_status] = vincentys_pack_size(latitudes.size(), capabilities);
+    if (failed(size_status)) return size_status;
+    if (status_t const status = packed.storage_.reserve(bytes); failed(status)) return status;
+    if (status_t const status = packed.storage_.resize(bytes); failed(status)) return status;
+    status_t const status = static_cast<status_t>(
+        nk_vincentys_pack_f64_best(latitudes.raw_values_data(), longitudes.raw_values_data(), latitudes.size(),
+                                   packed.storage_.data(), capabilities, stream));
+    if (failed(status)) packed.storage_.clear();
+    return status;
+}
+
+/**
+ *  @brief WGS-84 geodesic metres between every row and every column point of two Vincenty packs.
+ *  @param[in] a The row points' pack.
+ *  @param[in] b The column points' pack.
+ *  @param[out] results The row-major @b [rows,columns] distances, sized to the packed point counts.
+ *      The CPU kernel checks both counts against the headers and a GPU launch trusts them.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ */
+template <typename a_allocator_type_, typename b_allocator_type_>
+status_t vincentys_packed(vincentys_packed_matrix<a_allocator_type_> const &a,
+                          vincentys_packed_matrix<b_allocator_type_> const &b, matrix_span<f64_t> results,
+                          nk_capability_t capabilities = default_capabilities(),
+                          nk_stream_t stream = nullptr) noexcept {
+    if (a.empty() || b.empty() || !is_row_major(results)) return status_t::unexpected_dimensions_k;
+    return static_cast<status_t>(nk_vincentys_packed_f64_best(a.data(), results.extent(0), b.data(), results.extent(1),
+                                                              results.raw_values_data(), results.stride_bytes(0),
+                                                              capabilities, stream));
 }
 
 /**
@@ -134,55 +314,128 @@ inline expected<std::size_t> terrain_pack_size(std::size_t rows, std::size_t col
 }
 
 /**
+ *  @brief Move-only pyramid of block maxima over a north-up height grid, for
+ *      @c terrain_heights_packed and @c clearances_packed.
+ *  @tparam allocator_type_ Allocator rebound to @c byte_t for one aligned buffer.
+ *
+ *  @code{.cpp}
+ *  nk::terrain_packed_matrix<> terrain;
+ *  if (auto status = nk::terrain_pack(heights, 30.0, 30.0, terrain); nk::failed(status)) return status;
+ *  nk::status_t status = nk::terrain_heights_packed(heights, terrain, points, results);
+ *  @endcode
+ */
+template <typename allocator_type_ = aligned_allocator<byte_t>>
+class terrain_packed_matrix {
+    using byte_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<byte_t>;
+    vector<byte_t, byte_allocator_t> storage_;
+
+    template <typename pack_allocator_type_>
+    friend status_t terrain_pack(matrix_view<f32_t>, f64_t, f64_t, terrain_packed_matrix<pack_allocator_type_> &,
+                                 nk_capability_t, nk_stream_t) noexcept;
+
+  public:
+    using allocator_type = allocator_type_;
+    terrain_packed_matrix() noexcept = default;
+    explicit terrain_packed_matrix(allocator_type_ alloc) noexcept : storage_(byte_allocator_t(alloc)) {}
+    terrain_packed_matrix(terrain_packed_matrix &&) noexcept = default;
+    terrain_packed_matrix &operator=(terrain_packed_matrix &&) noexcept
+        requires(std::allocator_traits<byte_allocator_t>::is_always_equal::value ||
+                 std::allocator_traits<byte_allocator_t>::propagate_on_container_move_assignment::value)
+    = default;
+
+    /** True before the first pack, after a failed one and after moving the storage out. */
+    bool empty() const noexcept { return storage_.empty(); }
+
+    /** Borrows the buffer in the allocator's address space for a raw kernel call. */
+    void const *data() const noexcept { return storage_.data(); }
+
+    /** Bytes occupied by the packed data, including headers and alignment padding. */
+    std::size_t size_bytes() const noexcept { return storage_.size_bytes(); }
+
+    /** Storage available to @c terrain_pack without moving the buffer. */
+    std::size_t capacity_bytes() const noexcept { return storage_.capacity(); }
+
+    /** Grows the buffer to at least @p bytes while preserving the current pack. Copying a
+     *  live pack requires host-accessible storage and all prior reads and writes to finish.
+     *  A failed allocation leaves the pack untouched. */
+    status_t reserve(std::size_t bytes) noexcept { return storage_.reserve(bytes); }
+};
+
+/** Reads the grid rows and columns from the header. An empty owner returns
+ *  @c unexpected_dimensions_k. On a GPU this waits for @p stream. */
+template <typename allocator_type_>
+expected<terrain_packed_shape_t> terrain_packed_shape(terrain_packed_matrix<allocator_type_> const &packed,
+                                                      nk_capability_t capabilities = default_capabilities(),
+                                                      nk_stream_t stream = nullptr) noexcept {
+    if (packed.empty()) return {{}, status_t::unexpected_dimensions_k};
+    terrain_packed_shape_t shape {};
+    status_t const status = static_cast<status_t>(
+        nk_terrain_packed_shape_f32_best(packed.data(), &shape.rows, &shape.columns, capabilities, stream));
+    return {shape, status};
+}
+
+/**
  *  @brief Packs the maxima of every 2ᵏ × 2ᵏ block of a north-up grid, its shape and scale.
- *  @param[in] heights The @b [rows,columns] heights in metres, @p heights_stride bytes apart.
- *  @param[in] rows Number of grid rows.
- *  @param[in] columns Number of grid columns.
- *  @param[in] heights_stride Bytes between the rows of @p heights.
+ *  @param[in] heights The north-up grid of heights in metres, with contiguous columns.
  *  @param[in] row_metres Metres between adjacent rows.
  *  @param[in] column_metres Metres between adjacent columns.
- *  @param[out] packed At least @c terrain_pack_size bytes, aligned to @c nk_default_alignment_k.
+ *  @param[out] packed The owner to fill; its storage grows to @c terrain_pack_size bytes.
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return @c unexpected_dimensions_k for strided columns. A kernel failure leaves the owner empty.
  */
-inline status_t terrain_pack(f32_t const *heights, std::size_t rows, std::size_t columns, std::size_t heights_stride,
-                             f64_t row_metres, f64_t column_metres, void *packed,
-                             nk_capability_t capabilities = default_capabilities(),
-                             nk_stream_t stream = nullptr) noexcept {
-    return static_cast<status_t>(nk_terrain_pack_f32_best(&heights->raw_, rows, columns, heights_stride,
-                                                          row_metres.raw_, column_metres.raw_, packed, capabilities,
-                                                          stream));
+template <typename allocator_type_>
+status_t terrain_pack(matrix_view<f32_t> heights, f64_t row_metres, f64_t column_metres,
+                      terrain_packed_matrix<allocator_type_> &packed,
+                      nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+    if (!is_row_major(heights)) return status_t::unexpected_dimensions_k;
+    auto const [bytes, size_status] = terrain_pack_size(heights.extent(0), heights.extent(1), capabilities);
+    if (failed(size_status)) return size_status;
+    if (status_t const status = packed.storage_.reserve(bytes); failed(status)) return status;
+    if (status_t const status = packed.storage_.resize(bytes); failed(status)) return status;
+    status_t const status = static_cast<status_t>(nk_terrain_pack_f32_best(
+        heights.raw_values_data(), heights.extent(0), heights.extent(1), heights.stride_bytes(0), row_metres.raw_,
+        column_metres.raw_, packed.storage_.data(), capabilities, stream));
+    if (failed(status)) packed.storage_.clear();
+    return status;
 }
 
-/** Bilinear terrain heights under @p count interleaved [column, row] points, NaN off the grid,
- *  dispatched as @c terrain_pack is. */
-template <typename in_type_ = f32_t>
-status_t terrain_heights_packed(std::type_identity_t<in_type_> const *heights, void const *packed,
-                                std::type_identity_t<in_type_> const *points, std::size_t count,
-                                std::type_identity_t<in_type_> *results,
+/** Bilinear terrain heights under interleaved [column, row] points, NaN off the grid.
+ *  Supply the original grid. The kernel reads the shape and row stride from @p packed
+ *  without comparing them to @p heights. */
+template <typename allocator_type_>
+status_t terrain_heights_packed(matrix_view<f32_t> heights, terrain_packed_matrix<allocator_type_> const &packed,
+                                matrix_view<f32_t> points, vector_span<f32_t> results,
                                 nk_capability_t capabilities = default_capabilities(),
                                 nk_stream_t stream = nullptr) noexcept {
-    if constexpr (std::is_same_v<in_type_, f32_t>)
-        return static_cast<status_t>(nk_terrain_heights_packed_f32_best(&heights->raw_, packed, &points->raw_, count,
-                                                                        &results->raw_, capabilities, stream));
-    else static_assert(false, "nk_terrain_heights_packed has no kernel for this dtype");
+    if (packed.empty() || !is_row_major(heights) || points.rank() != 2 || points.extent(1) != 2 ||
+        !points.is_contiguous() || !results.is_contiguous() || results.size() != points.extent(0))
+        return status_t::unexpected_dimensions_k;
+    return static_cast<status_t>(nk_terrain_heights_packed_f32_best(heights.raw_values_data(), packed.data(),
+                                                                    points.raw_values_data(), points.extent(0),
+                                                                    results.raw_values_data(), capabilities, stream));
 }
 
-/** Clearances in metres from every row viewpoint to every column target over one terrain, as
- *  @c nk_clearances_packed_f32_best defines them, dispatched as @c terrain_pack is. */
-template <typename in_type_ = f32_t>
-status_t clearances_packed(std::type_identity_t<in_type_> const *heights, void const *packed,
-                           std::type_identity_t<in_type_> const *viewpoints,
-                           std::type_identity_t<in_type_> const *views, std::size_t rows,
-                           std::type_identity_t<in_type_> const *targets, std::size_t columns, f64_t refraction,
-                           std::type_identity_t<in_type_> *results, std::size_t results_stride,
+/** Clearances in metres from every row viewpoint to every column target over the original grid.
+ *  Both point sets hold [column, row, height] triples. Optional views supply four limits per
+ *  viewpoint as @c nk_clearances_packed_f32_best defines them. The kernel trusts the grid shape
+ *  and row stride in @p packed without comparing them to @p heights. */
+template <typename allocator_type_>
+status_t clearances_packed(matrix_view<f32_t> heights, terrain_packed_matrix<allocator_type_> const &packed,
+                           matrix_view<f32_t> viewpoints, matrix_view<f32_t> views, matrix_view<f32_t> targets,
+                           f64_t refraction, matrix_span<f32_t> results,
                            nk_capability_t capabilities = default_capabilities(),
                            nk_stream_t stream = nullptr) noexcept {
-    if constexpr (std::is_same_v<in_type_, f32_t>)
-        return static_cast<status_t>(nk_clearances_packed_f32_best(
-            &heights->raw_, packed, &viewpoints->raw_, views ? &views->raw_ : nullptr, rows, &targets->raw_, columns,
-            refraction.raw_, &results->raw_, results_stride, capabilities, stream));
-    else static_assert(false, "nk_clearances_packed has no kernel for this dtype");
+    if (packed.empty() || !is_row_major(heights) || viewpoints.rank() != 2 || viewpoints.extent(1) != 3 ||
+        !viewpoints.is_contiguous() || targets.rank() != 2 || targets.extent(1) != 3 || !targets.is_contiguous() ||
+        (views.rank() && (views.rank() != 2 || views.extent(0) != viewpoints.extent(0) || views.extent(1) != 4 ||
+                          !views.is_contiguous())) ||
+        !is_row_major(results) || results.extent(0) != viewpoints.extent(0) || results.extent(1) != targets.extent(0))
+        return status_t::unexpected_dimensions_k;
+    return static_cast<status_t>(nk_clearances_packed_f32_best(
+        heights.raw_values_data(), packed.data(), viewpoints.raw_values_data(), views.raw_values_data(),
+        viewpoints.extent(0), targets.raw_values_data(), targets.extent(0), refraction.raw_, results.raw_values_data(),
+        results.stride_bytes(0), capabilities, stream));
 }
 
 } // namespace ashvardanian::numkong

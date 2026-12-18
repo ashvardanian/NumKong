@@ -41,6 +41,7 @@
 
 #include <concepts>    // `std::integral`
 #include <iterator>    // `std::random_access_iterator_tag`
+#include <ranges>      // `std::ranges::random_access_range`
 #include <memory>      // `std::allocator_traits`
 #include <span>        // `std::span`
 #include <type_traits> // `std::conditional_t`, `std::remove_const_t`
@@ -149,6 +150,7 @@ class dim_iterator {
   public:
     using container_type = container_type_;
     using iterator_category = std::random_access_iterator_tag;
+    using value_type = dimension_copy<typename container_t::value_type>;
     using difference_type = std::ptrdiff_t;
     using size_type = std::size_t;
 
@@ -156,8 +158,6 @@ class dim_iterator {
     constexpr dim_iterator(container_type &c, size_type i) noexcept : container_(&c), index_(i) {}
 
     constexpr decltype(auto) operator*() const noexcept { return (*container_)[index_]; }
-
-    constexpr auto operator->() const noexcept { return &(*container_)[index_]; }
 
     constexpr decltype(auto) operator[](difference_type n) const noexcept {
         return (*container_)[static_cast<difference_type>(index_) + n];
@@ -276,7 +276,7 @@ struct vector_view {
     using const_iterator = dim_iterator<vector_view const>;
 
   private:
-    char const *data_ = nullptr;
+    byte_t const *data_ = nullptr;
     size_type dimensions_ = 0;
     difference_type stride_ = 0;
 
@@ -284,13 +284,13 @@ struct vector_view {
     constexpr vector_view() noexcept = default;
 
     template <std::unsigned_integral dims_type_, std::integral stride_type_>
-    constexpr vector_view(char const *data, dims_type_ dims, stride_type_ stride) noexcept
+    constexpr vector_view(byte_t const *data, dims_type_ dims, stride_type_ stride) noexcept
         : data_(data), dimensions_(resolve_extent_(dims)), stride_(resolve_stride_(stride)) {}
 
     /** Construct from contiguous typed pointer. */
     template <std::unsigned_integral dims_type_>
     constexpr vector_view(value_type const *data, dims_type_ dims) noexcept
-        : data_(reinterpret_cast<char const *>(data)), dimensions_(resolve_extent_(dims)),
+        : data_(reinterpret_cast<byte_t const *>(data)), dimensions_(resolve_extent_(dims)),
           stride_(static_cast<difference_type>(sizeof(value_type))) {}
 
     /** Views contiguous storage values as every logical dimension they hold, the inverse of
@@ -298,7 +298,7 @@ struct vector_view {
     template <typename span_value_type_, std::size_t span_extent_>
         requires std::is_same_v<std::remove_const_t<span_value_type_>, value_type>
     constexpr vector_view(std::span<span_value_type_, span_extent_> values) noexcept
-        : data_(reinterpret_cast<char const *>(values.data())),
+        : data_(reinterpret_cast<byte_t const *>(values.data())),
           dimensions_(values.size() * dimensions_per_value<value_type>()),
           stride_(static_cast<difference_type>(sizeof(value_type))) {}
 
@@ -327,7 +327,7 @@ struct vector_view {
     }
 
     /** Raw byte pointer to the first element. */
-    constexpr char const *byte_data() const noexcept { return data_; }
+    constexpr byte_t const *byte_data() const noexcept { return data_; }
 
     /** Typed pointer (only valid if contiguous). */
     constexpr value_type const *data() const noexcept { return reinterpret_cast<value_type const *>(data_); }
@@ -424,7 +424,7 @@ struct vector_span {
     using const_iterator = dim_iterator<vector_span const>;
 
   private:
-    char *data_ = nullptr;
+    byte_t *data_ = nullptr;
     size_type dimensions_ = 0;
     difference_type stride_ = 0;
 
@@ -432,20 +432,20 @@ struct vector_span {
     constexpr vector_span() noexcept = default;
 
     template <std::unsigned_integral dims_type_, std::integral stride_type_>
-    constexpr vector_span(char *data, dims_type_ dims, stride_type_ stride) noexcept
+    constexpr vector_span(byte_t *data, dims_type_ dims, stride_type_ stride) noexcept
         : data_(data), dimensions_(resolve_extent_(dims)), stride_(resolve_stride_(stride)) {}
 
     /** Construct from contiguous typed pointer. */
     template <std::unsigned_integral dims_type_>
     constexpr vector_span(value_type *data, dims_type_ dims) noexcept
-        : data_(reinterpret_cast<char *>(data)), dimensions_(resolve_extent_(dims)),
+        : data_(reinterpret_cast<byte_t *>(data)), dimensions_(resolve_extent_(dims)),
           stride_(static_cast<difference_type>(sizeof(value_type))) {}
 
     /** Spans contiguous storage values as every logical dimension they hold, the inverse of
      *  @ref values. */
     template <std::size_t span_extent_>
     constexpr vector_span(std::span<value_type, span_extent_> values) noexcept
-        : data_(reinterpret_cast<char *>(values.data())),
+        : data_(reinterpret_cast<byte_t *>(values.data())),
           dimensions_(values.size() * dimensions_per_value<value_type>()),
           stride_(static_cast<difference_type>(sizeof(value_type))) {}
 
@@ -474,7 +474,7 @@ struct vector_span {
     }
 
     /** Raw byte pointer. */
-    constexpr char *byte_data() const noexcept { return data_; }
+    constexpr byte_t *byte_data() const noexcept { return data_; }
 
     /** Typed pointer (only valid if contiguous). */
     constexpr value_type *data() const noexcept { return reinterpret_cast<value_type *>(data_); }
@@ -492,7 +492,7 @@ struct vector_span {
 
     /** Implicit conversion to const view. */
     constexpr operator vector_view<value_type>() const noexcept {
-        return {static_cast<char const *>(data_), dimensions_, stride_};
+        return {static_cast<byte_t const *>(data_), dimensions_, stride_};
     }
 
     /** The planar row of a block-scaled span, as @ref vector_view::cref reads it. */
@@ -953,6 +953,12 @@ struct vector {
     constexpr expected<std::span<value_type const>> values() const noexcept { return view().values(); }
     constexpr expected<std::span<value_type>> values() noexcept { return span().values(); }
 
+    /** The storage values as one contiguous span, with sub-byte types as packed tuples. */
+    constexpr operator std::span<value_type>() noexcept { return {data_, dimensions_to_values(dimensions_)}; }
+    constexpr operator std::span<value_type const>() const noexcept {
+        return {data_, dimensions_to_values(dimensions_)};
+    }
+
     /** The planar row of a block-scaled vector from @p first_dimension on, as kernels read it. */
     template <a_block_scaled_dtype block_scaled_type_ = value_type>
     constexpr typename block_scaled_type_::cref_t cref(std::size_t first_dimension = 0) const noexcept {
@@ -998,7 +1004,7 @@ struct vector {
         resolve_range_(r, dimensions_, start, stop);
         auto count = range_extent_(start, stop, r.step);
         auto stride = static_cast<difference_type>(sizeof(value_type)) * r.step;
-        return {reinterpret_cast<char *>(data_) +
+        return {reinterpret_cast<byte_t *>(data_) +
                     static_cast<difference_type>(start) * static_cast<difference_type>(sizeof(value_type)),
                 count, stride};
     }
@@ -1009,7 +1015,7 @@ struct vector {
         resolve_range_(r, dimensions_, start, stop);
         auto count = range_extent_(start, stop, r.step);
         auto stride = static_cast<difference_type>(sizeof(value_type)) * r.step;
-        return {reinterpret_cast<char const *>(data_) +
+        return {reinterpret_cast<byte_t const *>(data_) +
                     static_cast<difference_type>(start) * static_cast<difference_type>(sizeof(value_type)),
                 count, stride};
     }
@@ -1051,6 +1057,16 @@ template <typename value_type_, typename allocator_type_>
 constexpr void swap(vector<value_type_, allocator_type_> &a, vector<value_type_, allocator_type_> &b) noexcept {
     a.swap(b);
 }
+
+static_assert(std::ranges::random_access_range<vector<f32_t>>, "Owning vectors feed std::ranges algorithms and views");
+static_assert(std::ranges::random_access_range<vector_span<i4x2_t>>,
+              "Mutable spans of sub-byte values feed std::ranges algorithms and views");
+static_assert(std::ranges::random_access_range<vector_view<u1x8_t> const>,
+              "Read-only views of sub-byte values feed std::ranges algorithms and views");
+static_assert(std::convertible_to<vector<i4x2_t> &, std::span<i4x2_t>>,
+              "Owning vectors pass to span-taking APIs over their packed storage values");
+static_assert(std::convertible_to<vector<e2m1x2_t> const &, std::span<e2m1x2_t const>>,
+              "Const owning vectors pass to span-taking APIs over their packed storage values");
 
 #pragma endregion Vector
 

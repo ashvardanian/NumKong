@@ -414,6 +414,59 @@ float normalized(float count) { return (count + 15) / 16.0f; }
 
 CPP_SOURCES = ["*.cpp", "*.hpp", "*.cc", "*.cu", "*.cuh", "*.hip", "*.metal"]
 
+def _packed_owners_in_sdk(c):
+    code = "\n".join(c.lines(view = "code"))
+    if not re.search(r"\b(class|struct)\s+(\w+_packed_matrix|packed_matrix|packed_maxsim|packed_attention|shapes_packed)\b|\bpack(_size)?_type_\s+pack(_size)?\b", code):
+        return []
+    return [c.deny(None, "%s gives a types header a packed owner or a packing callback. Keep the owner with its verb in cpp/." % c.path())]
+
+check("packed_owners_in_sdk", _packed_owners_in_sdk, paths = ["include/numkong/*.hpp"], when = "always")
+example(rejects = "packed_owners_in_sdk", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""template <typename scalar_type_> class dots_packed_matrix {};
+"""))
+example(rejects = "packed_owners_in_sdk", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""template <typename pack_type_> void make(pack_type_ pack);
+"""))
+example(accepts = "packed_owners_in_sdk", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""/** A class dots_packed_matrix uses this view. */
+struct matrix_view_t {};
+"""))
+
+def _sdk_dispatch_boundary(c):
+    code = "\n".join(c.lines(view = "code"))
+    if not code.strip():
+        return []
+    if ("namespace ashvardanian::numkong" in code or "#ifndef NUMKONG_" in code) and not re.search(r"#\s*if\s+(defined\(NUMKONG_HEADER_ONLY\)\s*&&\s*)?NUMKONG_HEADER_ONLY\s*#\s*error\b", code):
+        return [c.deny(None, "%s must reject NUMKONG_HEADER_ONLY with #error." % c.path())]
+    capabilities = "|".join(c.setting("generation_suffixes"))
+    calls = re.findall(r"\bnk_\w+_(?:" + capabilities + r")\b", code)
+    leaks = [name for name in calls if not re.match(r"nk_(count_devices|capabilities_(detected|enabled|compiled))_(cuda|rocm|metal)$", name)]
+    if leaks:
+        return [c.deny(leaks, "%s selects a kernel capability in the C++ SDK. Call the _best export:" % c.path())]
+    depth = 0
+    for line in code.splitlines():
+        if not depth and not re.search(r"\b(class|struct)\s+\w+_packed_matrix\s*\{", line):
+            continue
+        if re.search(r"\bnk_\w+_best\b", line):
+            return [c.deny(None, "%s dispatches from a pack owner. Select the dtype in a free SDK function." % c.path())]
+        depth += line.count("{") - line.count("}")
+    return []
+
+check("sdk_dispatch_boundary", _sdk_dispatch_boundary, paths = ["cpp/numkong/*.hpp"], when = "always")
+SDK_GUARD = """#if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
+#error "Link the C++ SDK"
+#endif
+"""
+example(rejects = "sdk_dispatch_boundary", path = "cpp/numkong/probe.hpp", text = source_file("cpp/numkong/probe.hpp", "namespace ashvardanian::numkong { struct probe_t {}; }\n"))
+example(rejects = "sdk_dispatch_boundary", path = "cpp/numkong/probe.hpp", text = source_file("cpp/numkong/probe.hpp", SDK_GUARD + "auto kernel = &nk_dots_packed_f32_haswell;\n"))
+example(rejects = "sdk_dispatch_boundary", path = "cpp/numkong/probe.hpp", text = source_file("cpp/numkong/probe.hpp", SDK_GUARD + """template <typename scalar_type_> class dots_packed_matrix {
+    void shape() { nk_dots_packed_shape_f32_best(); }
+};
+"""))
+example(accepts = "sdk_dispatch_boundary", path = "cpp/numkong/probe.hpp", text = source_file("cpp/numkong/probe.hpp", SDK_GUARD + """vector<byte_t> storage_;
+template <typename scalar_type_> class dots_packed_matrix { void shape() { dots_packed_shape(); } };
+auto kernel = &nk_dots_packed_f32_best;
+auto mask = nk_cap_haswell_k;
+auto devices = &nk_count_devices_cuda;
+"""))
+
 check("call_chained_subscript", paths = CPP_SOURCES, unless = ["dereferenced"],
       patterns = {"chained": r"[A-Za-z0-9_>]\([^()]*\)\[", "dereferenced": r"\([*&][A-Za-z0-9_]*\)\["},
       message = "{path} subscripts a call result; write matrix[row, column] or results[index],\n" +

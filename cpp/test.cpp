@@ -14,12 +14,20 @@
 #include <cstddef> // `std::size_t`
 #include <cstdio>  // `std::printf`, `std::fprintf`
 
+#include <array>           // `std::array` - an operand every verb takes as itself
 #include <source_location> // `std::source_location` - where a check failed
-#include <vector>          // `std::vector` - the runs the concept layer takes
+#include <span>            // `std::span` - an operand every verb takes as itself
+#include <vector>          // `std::vector` - the input vectors
 
 #include "numkong/numkong.hpp" // `nk::tensor`, `nk::vector`, `nk::dot`, `nk::cast`, `nk::dots_pack`
 
 namespace nk = ashvardanian::numkong;
+
+static_assert(nk::a_vector_operand<std::vector<nk::f32_t>>, "Standard vectors pass to every verb as themselves");
+static_assert(nk::a_vector_operand<std::array<nk::f32_t, 4>>, "Standard arrays pass to every verb as themselves");
+static_assert(nk::a_vector_operand<std::span<nk::f32_t const>>, "Spans pass to every verb as themselves");
+static_assert(nk::a_vector_operand<nk::f32_t[4]>, "C arrays pass to every verb as themselves");
+static_assert(nk::a_vector_operand<nk::vector<nk::u4x2_t>>, "Owning sub-byte vectors pass to every verb as themselves");
 
 #pragma region Run
 
@@ -71,22 +79,24 @@ static void test_vector_full() noexcept {
     expect_true(sum == 2 + 2 + 2 + 7);
 }
 
-/** ⟨(1,2,3),(4,5,6)⟩ is 32 through both the concept and the raw-pointer layers, and the squared
- *  distance between them 27. */
+/** The dense and sparse products of three weights have distinct sets of matching positions. */
 static void test_dot() noexcept {
     std::vector<nk::f32_t> const a {1, 2, 3}, b {4, 5, 6};
-    auto [dot, status] = nk::dot<nk::f32_t>(a, b);
+    auto [dot, status] = nk::dot(a, b);
     expect_true(nk::succeeded(status) && double(dot) == 32);
 
-    nk::f64_t raw {};
-    expect_true(nk::succeeded(nk::dot(a.data(), b.data(), a.size(), &raw, nk::default_capabilities())));
-    expect_true(double(raw) == double(dot));
+    nk::u32_t const left[] = {1, 2, 5}, right[] = {2, 4, 5};
+    nk::u32_t common[3] {};
+    auto [count, intersected] = nk::sparse_intersect(left, right, nk::vector_span<nk::u32_t>(common, 3u));
+    expect_true(nk::succeeded(intersected) && count == 2 && common[0] == nk::u32_t(2) && common[1] == nk::u32_t(5));
+    auto [weighted, weighted_status] = nk::sparse_dot(left, right, a, b);
+    expect_true(nk::succeeded(weighted_status) && double(weighted) == 26);
 
-    auto [distance, distance_status] = nk::sqeuclidean<nk::f32_t>(a, b);
+    auto [distance, distance_status] = nk::sqeuclidean(a, b);
     expect_true(nk::succeeded(distance_status) && double(distance) == 27);
 
     std::vector<nk::f32_t> const shorter {1, 2};
-    expect_true(nk::dot<nk::f32_t>(a, shorter).status == nk::status_t::unexpected_dimensions_k);
+    expect_true(nk::dot(a, shorter).status == nk::status_t::unexpected_dimensions_k);
 }
 
 /** The scalar types hold storage only, so converting, ordering, rooting and saturating go through
@@ -109,8 +119,8 @@ static void test_cast() noexcept {
     std::vector<nk::f32_t> const source {1, -2, 0.5f, 3, 0, 256};
     std::vector<nk::bf16_t> narrow(source.size());
     std::vector<nk::f32_t> wide(source.size());
-    expect_true(nk::succeeded(nk::cast<nk::f32_t, nk::bf16_t>(source, narrow)));
-    expect_true(nk::succeeded(nk::cast<nk::bf16_t, nk::f32_t>(narrow, wide)));
+    expect_true(nk::succeeded(nk::cast(source, narrow)));
+    expect_true(nk::succeeded(nk::cast(narrow, wide)));
     for (std::size_t index = 0; index != source.size(); ++index)
         expect_true(float(wide[index]) == float(source[index]) && nk::to_f32(narrow[index]) == float(source[index]));
 }
@@ -121,12 +131,14 @@ static void test_dots_pack() noexcept {
     auto [a, a_status] = nk::tensor<nk::f32_t>::full({2, 4}, nk::f32_t {1});
     auto [b, b_status] = nk::tensor<nk::f32_t>::full({3, 4}, nk::f32_t {2});
     if (!expect_true(nk::succeeded(a_status) && nk::succeeded(b_status))) return;
-    auto [packed, packed_status] = nk::dots_pack<nk::f32_t>(b.as_matrix());
-    if (!expect_true(nk::succeeded(packed_status))) return;
-    expect_true(packed.rows() == 3 && packed.depth() == 4);
+    nk::dots_packed_matrix<nk::f32_t> packed;
+    if (!expect_true(nk::succeeded(nk::dots_pack(b, packed)))) return;
+    auto const [shape, shape_status] = nk::dots_packed_shape(packed);
+    expect_true(nk::succeeded(shape_status) && shape.columns == 3 && shape.depth == 4);
 
-    auto [products, products_status] = nk::dots_packed<nk::f32_t>(a.as_matrix(), packed);
+    auto [products, products_status] = nk::matrix<nk::f32_t::dot_result_t>::zeros({a.extent(0), shape.columns});
     if (!expect_true(nk::succeeded(products_status))) return;
+    if (!expect_true(nk::succeeded(nk::dots_packed(a, packed, products.span(), {})))) return;
     expect_true(products.extent(0) == 2 && products.extent(1) == 3);
     for (std::size_t row = 0; row != 2; ++row)
         for (std::size_t column = 0; column != 3; ++column) expect_true(double(products[row, column]) == 8);

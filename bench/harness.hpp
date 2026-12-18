@@ -524,7 +524,7 @@ struct device_backend_t {
 template <auto get_device_, auto set_device_>
 struct device_scope {
     int caller = 0;
-    decltype(get_device_(&caller)) status;
+    int status;
 
     explicit device_scope(int ordinal) noexcept : status(get_device_(&caller)) {
         if (status == 0) status = set_device_(ordinal);
@@ -613,13 +613,13 @@ template <typename value_type_>
 nk_status_t fill_uniform_row(split_mix_generator_t &generator, nk::vector_span<value_type_> row) {
     if constexpr (nk::a_block_scaled_dtype<value_type_>) {
         nk::vector<nk::f32_t> drawn = make_vector<nk::f32_t>(row.size());
-        nk::fill_uniform(generator, drawn.data(), drawn.size());
+        nk::fill_uniform(generator, drawn);
         typename value_type_::ref_t reference = row.ref();
         return nk_cast_best(drawn.raw_values_data(), nk_f32_k, &reference, value_type_::dtype(), row.size(),
                             capabilities_detected_cpu(), nullptr);
     }
     else {
-        nk::fill_uniform(generator, row.data(), row.size_values());
+        nk::fill_uniform(generator, row);
         return nk_success_k;
     }
 }

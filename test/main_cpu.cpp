@@ -27,14 +27,10 @@ using namespace ashvardanian::numkong::test;
 /** Compiles the bounded @c fill_uniform overload for f64, i16, bf16c and i4x2 through implicit
  *  instantiation. */
 inline void compile_bounded_fill_uniform_paths(split_mix_generator_t &generator) noexcept {
-    nk::fill_uniform(generator, static_cast<nk::f64_t *>(nullptr), 0, nk::f64_t::component_t {},
-                     nk::f64_t::component_t {});
-    nk::fill_uniform(generator, static_cast<nk::i16_t *>(nullptr), 0, nk::i16_t::component_t {},
-                     nk::i16_t::component_t {});
-    nk::fill_uniform(generator, static_cast<nk::bf16c_t *>(nullptr), 0, nk::bf16c_t::component_t {},
-                     nk::bf16c_t::component_t {});
-    nk::fill_uniform(generator, static_cast<nk::i4x2_t *>(nullptr), 0, nk::i4x2_t::component_t {},
-                     nk::i4x2_t::component_t {});
+    nk::fill_uniform(generator, std::span<nk::f64_t> {}, nk::f64_t::component_t {}, nk::f64_t::component_t {});
+    nk::fill_uniform(generator, std::span<nk::i16_t> {}, nk::i16_t::component_t {}, nk::i16_t::component_t {});
+    nk::fill_uniform(generator, std::span<nk::bf16c_t> {}, nk::bf16c_t::component_t {}, nk::bf16c_t::component_t {});
+    nk::fill_uniform(generator, std::span<nk::i4x2_t> {}, nk::i4x2_t::component_t {}, nk::i4x2_t::component_t {});
 }
 template class nk::vector<int>;
 template class nk::vector<nk::i32_t>;
@@ -42,18 +38,18 @@ template class nk::vector<nk::u1x8_t>;
 template class nk::vector<nk::i4x2_t>;
 template class nk::vector<nk::f64c_t>;
 template class nk::vector<std::complex<float>>;
-template void nk::fill_uniform(split_mix_generator_t &, nk::f64_t *, std::size_t);
-template void nk::fill_uniform(split_mix_generator_t &, nk::i16_t *, std::size_t);
-template void nk::fill_uniform(split_mix_generator_t &, nk::bf16c_t *, std::size_t);
-template void nk::fill_uniform(split_mix_generator_t &, nk::i4x2_t *, std::size_t);
-template void nk::fill_lognormal(split_mix_generator_t &, nk::f64_t *, std::size_t, double, double);
-template void nk::fill_lognormal(split_mix_generator_t &, nk::i16_t *, std::size_t, double, double);
-template void nk::fill_lognormal(split_mix_generator_t &, nk::bf16c_t *, std::size_t, double, double);
-template void nk::fill_lognormal(split_mix_generator_t &, nk::i4x2_t *, std::size_t, double, double);
-template void nk::fill_cauchy(split_mix_generator_t &, nk::f64_t *, std::size_t, double, double);
-template void nk::fill_cauchy(split_mix_generator_t &, nk::i16_t *, std::size_t, double, double);
-template void nk::fill_cauchy(split_mix_generator_t &, nk::bf16c_t *, std::size_t, double, double);
-template void nk::fill_cauchy(split_mix_generator_t &, nk::i4x2_t *, std::size_t, double, double);
+template void nk::fill_uniform(split_mix_generator_t &, std::span<nk::f64_t> &&);
+template void nk::fill_uniform(split_mix_generator_t &, std::span<nk::i16_t> &&);
+template void nk::fill_uniform(split_mix_generator_t &, std::span<nk::bf16c_t> &&);
+template void nk::fill_uniform(split_mix_generator_t &, std::span<nk::i4x2_t> &&);
+template void nk::fill_lognormal(split_mix_generator_t &, std::span<nk::f64_t>, double, double);
+template void nk::fill_lognormal(split_mix_generator_t &, std::span<nk::i16_t>, double, double);
+template void nk::fill_lognormal(split_mix_generator_t &, std::span<nk::bf16c_t>, double, double);
+template void nk::fill_lognormal(split_mix_generator_t &, std::span<nk::i4x2_t>, double, double);
+template void nk::fill_cauchy(split_mix_generator_t &, std::span<nk::f64_t>, double, double);
+template void nk::fill_cauchy(split_mix_generator_t &, std::span<nk::i16_t>, double, double);
+template void nk::fill_cauchy(split_mix_generator_t &, std::span<nk::bf16c_t>, double, double);
+template void nk::fill_cauchy(split_mix_generator_t &, std::span<nk::i4x2_t>, double, double);
 
 #pragma region Dispatch Points
 
@@ -148,12 +144,15 @@ static error_stats_t test_find_kernel() {
         nk_kernel_sqeuclideans3d_k,
         nk_kernel_haversines_pack_size_k,
         nk_kernel_haversines_pack_k,
+        nk_kernel_haversines_packed_shape_k,
         nk_kernel_haversines_packed_k,
         nk_kernel_vincentys_pack_size_k,
         nk_kernel_vincentys_pack_k,
+        nk_kernel_vincentys_packed_shape_k,
         nk_kernel_vincentys_packed_k,
         nk_kernel_terrain_pack_size_k,
         nk_kernel_terrain_pack_k,
+        nk_kernel_terrain_packed_shape_k,
         nk_kernel_terrain_heights_packed_k,
         nk_kernel_clearances_packed_k,
         nk_kernel_kld_k,

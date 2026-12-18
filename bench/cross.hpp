@@ -112,7 +112,7 @@ random_upload(backend_type_ &backend, std::size_t count, std::uint64_t seed) {
     using input_t = typename nk::type_for<input_dtype_>::type;
     auto host = make_vector<input_t>(count);
     split_mix_generator_t generator(seed);
-    nk::fill_uniform(generator, host.values_data(), host.size_values());
+    nk::fill_uniform(generator, host);
     return upload(backend, host.values_data(), count);
 }
 
@@ -215,7 +215,7 @@ random_matrices(std::uint64_t seed, std::size_t rows, std::size_t columns, std::
         if (matrix.empty()) continue;
         std::size_t const stride_values = matrix.stride_bytes(0) / sizeof(input_t);
         for (std::size_t row = 0; row != matrix.extent(0); ++row)
-            nk::fill_uniform(generator, matrix.data() + row * stride_values, row_values);
+            nk::fill_uniform(generator, std::span(matrix.data() + row * stride_values, row_values));
     }
     return matrices;
 }
@@ -304,11 +304,13 @@ struct cref_of_<input_type_> {
 template <nk_dtype_t input_dtype_, typename backend_type_>
 struct unit_block_scales {
     static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(input_dtype_);
+    using scalar_t = typename nk::type_for<input_dtype_>::type;
     using scale_t = typename nk::type_for<format.block_size ? format.scale_dtype : nk_u8_k>::type;
     using blocks_t = nk::tensor<scale_t, typename backend_type_::template allocator<scale_t>, 2>;
+    using cref_t = typename cref_of_<scalar_t>::type;
 
     blocks_t blocks;
-    mutable typename cref_of_<typename nk::type_for<input_dtype_>::type>::type reference {};
+    cref_t reference {};
 
     nk_status_t initialize(backend_type_ &backend, std::size_t rows, std::size_t stride) {
         if constexpr (format.block_size) {
@@ -322,11 +324,12 @@ struct unit_block_scales {
     }
 
     template <typename codes_pointer_type_>
-    auto operand(codes_pointer_type_ codes) const noexcept {
+    std::conditional_t<format.block_size != 0, cref_t const *, codes_pointer_type_> operand(
+        codes_pointer_type_ codes) noexcept {
         if constexpr (!format.block_size) return codes;
         else {
-            reference.elements = reinterpret_cast<decltype(reference.elements)>(codes);
-            reference.scales = reinterpret_cast<decltype(reference.scales)>(blocks.data());
+            reference.elements = reinterpret_cast<typename scalar_t::element_t::raw_t const *>(codes);
+            reference.scales = reinterpret_cast<typename scalar_t::scale_t::raw_t const *>(blocks.data());
             return &reference;
         }
     }
@@ -659,8 +662,7 @@ std::array<nk::vector<typename nk::type_for<input_dtype_>::type>, 3> random_atte
     std::size_t const key_values = shape.keys * shape.key_value_head_count * shape.depth;
     std::array<nk::vector<input_t>, 3> inputs {make_vector<input_t>(shape.queries * shape.head_count * shape.depth),
                                                make_vector<input_t>(key_values), make_vector<input_t>(key_values)};
-    for (nk::vector<input_t> &rows : inputs)
-        nk::fill_uniform(generator, rows.values_data(), rows.size_values(), -range, range);
+    for (nk::vector<input_t> &rows : inputs) nk::fill_uniform(generator, rows, -range, range);
     return inputs;
 }
 
@@ -1209,8 +1211,8 @@ void measure_block_scaled_rows(loop_t &loop, bench_settings_t const &env, backen
         scales[set] = codes_t::uninitialized(scales_bytes, allocator_of<std::byte>(backend)).value;
         if (values[set].empty() || elements[set].empty() || scales[set].empty())
             return loop.skip("set allocation failed");
-        refs[set].elements = reinterpret_cast<decltype(ref_t::elements)>(elements[set].raw_values_data());
-        refs[set].scales = reinterpret_cast<decltype(ref_t::scales)>(scales[set].raw_values_data());
+        refs[set].elements = reinterpret_cast<typename block_t::element_t::raw_t *>(elements[set].raw_values_data());
+        refs[set].scales = reinterpret_cast<typename block_t::scale_t::raw_t *>(scales[set].raw_values_data());
         crefs[set].elements = refs[set].elements;
         crefs[set].scales = refs[set].scales;
         if constexpr (format.tensor_scale_dtype == nk_f32_k) refs[set].tensor_scale = tensor_scale;
@@ -1394,6 +1396,11 @@ void measure_shapes_packed(loop_t &loop, bench_settings_t const &env, backend_ty
     nk::vector<input_t> cloud = make_vector<input_t>(nk::max_of(tile.row_points, tile.column_points) * 3);
     void const **staged_table = reinterpret_cast<void const **>(staged.raw_values_data() + table_offset);
     split_mix_generator_t generator(env.seed);
+    nk_kernel_punned_t pack = nullptr;
+    nk_capability_t pack_capability = 0;
+    if (nk_find_kernel_punned(nk_kernel_shapes_pack_k, input_t::dtype(), nk_cap_serial_k, &pack, &pack_capability) !=
+        nk_success_k)
+        return loop.skip("no pack kernel");
     for (std::size_t set = 0; set != sets_count; ++set) {
         std::byte *uploaded = packs.raw_values_data() + set * set_bytes;
         for (std::size_t index = 0; index != clouds; ++index) {
@@ -1401,9 +1408,9 @@ void measure_shapes_packed(loop_t &loop, bench_settings_t const &env, backend_ty
             std::size_t const points = is_row ? tile.row_points : tile.column_points;
             std::size_t const offset = is_row ? index * row_stride
                                               : tile.rows * row_stride + (index - tile.rows) * column_stride;
-            nk::fill_uniform(generator, cloud.values_data(), points * 3);
-            if (nk::failed(nk::shapes_pack<input_t>(cloud.raw_values_data(), points, staged.raw_values_data() + offset,
-                                                    nk_cap_serial_k)))
+            nk::fill_uniform(generator, std::span<input_t>(cloud).first(points * 3));
+            if (reinterpret_cast<typename input_t::shapes_pack_kernel_t>(pack)(
+                    cloud.raw_values_data(), points, staged.raw_values_data() + offset, nullptr) != nk_success_k)
                 return loop.skip("pack failed");
             staged_table[index] = uploaded + offset;
         }

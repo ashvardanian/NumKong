@@ -23,175 +23,128 @@
 namespace ashvardanian::numkong {
 
 /**
- *  @brief L₂ (Euclidean) distance: √Σ(aᵢ − bᵢ)²
- *  @param[in] a First vector
- *  @param[in] b Second vector
- *  @param[in] d Counts dimensions, a multiple of the values per byte.
- *  @param[out] r Pointer to output distance value
- *  @param[in] capabilities Capabilities to pick from
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes
+ *  @brief L₂ (Euclidean) distance: √Σ(aᵢ − bᵢ)².
+ *  @param[in] a First input vector, contiguous and filling whole values.
+ *  @param[in] b Second input vector, of as many dimensions as @p a.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return The distance, or @c unexpected_dimensions_k when the vectors differ in length, either is
+ *      strided, ends mid-value or is a tensor of another rank than one.
  *
- *  @tparam in_type_ Input vector element type
+ *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <a_numeric_dtype in_type_>
-status_t euclidean(in_type_ const *a, in_type_ const *b, std::size_t d, typename in_type_::euclidean_result_t *r,
-                   nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    if constexpr (std::is_same_v<in_type_, f64_t>)
-        return static_cast<status_t>(nk_euclidean_f64_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, f32_t>)
-        return static_cast<status_t>(nk_euclidean_f32_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, f16_t>)
-        return static_cast<status_t>(nk_euclidean_f16_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, bf16_t>)
-        return static_cast<status_t>(nk_euclidean_bf16_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, e4m3_t>)
-        return static_cast<status_t>(nk_euclidean_e4m3_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, e5m2_t>)
-        return static_cast<status_t>(nk_euclidean_e5m2_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, e2m3_t>)
-        return static_cast<status_t>(nk_euclidean_e2m3_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, e3m2_t>)
-        return static_cast<status_t>(nk_euclidean_e3m2_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, i8_t>)
-        return static_cast<status_t>(nk_euclidean_i8_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, u8_t>)
-        return static_cast<status_t>(nk_euclidean_u8_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, i4x2_t>)
-        return static_cast<status_t>(nk_euclidean_i4_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, u4x2_t>)
-        return static_cast<status_t>(nk_euclidean_u4_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
+template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>>
+expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a, a_vector_of<value_type_> auto const &b,
+                                                             nk_capability_t capabilities = default_capabilities(),
+                                                             nk_stream_t stream = nullptr) noexcept {
+    using result_t = typename value_type_::euclidean_result_t;
+    auto const [a_values, a_status] = values_of<value_type_ const>(a);
+    auto const [b_values, b_status] = values_of<value_type_ const>(b);
+    if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size())
+        return {{}, status_t::unexpected_dimensions_k};
+    auto const call = [&a_values, &b_values, capabilities, stream](auto kernel) {
+        result_t result {};
+        status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
+                                                             a_values.size() * dimensions_per_value<value_type_>(),
+                                                             &result.raw_, capabilities, stream));
+        return expected<result_t> {result, status};
+    };
+    if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_euclidean_f64_best);
+    else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_euclidean_f32_best);
+    else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_euclidean_f16_best);
+    else if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_euclidean_bf16_best);
+    else if constexpr (std::is_same_v<value_type_, e4m3_t>) return call(nk_euclidean_e4m3_best);
+    else if constexpr (std::is_same_v<value_type_, e5m2_t>) return call(nk_euclidean_e5m2_best);
+    else if constexpr (std::is_same_v<value_type_, e2m3_t>) return call(nk_euclidean_e2m3_best);
+    else if constexpr (std::is_same_v<value_type_, e3m2_t>) return call(nk_euclidean_e3m2_best);
+    else if constexpr (std::is_same_v<value_type_, i8_t>) return call(nk_euclidean_i8_best);
+    else if constexpr (std::is_same_v<value_type_, u8_t>) return call(nk_euclidean_u8_best);
+    else if constexpr (std::is_same_v<value_type_, i4x2_t>) return call(nk_euclidean_i4_best);
+    else if constexpr (std::is_same_v<value_type_, u4x2_t>) return call(nk_euclidean_u4_best);
     else static_assert(false, "nk_euclidean has no kernel for this dtype");
 }
 
 /**
- *  @brief Squared L₂ distance: Σ(aᵢ − bᵢ)²
- *  @param[in] a First vector
- *  @param[in] b Second vector
- *  @param[in] d Counts dimensions, a multiple of the values per byte.
- *  @param[out] r Pointer to output distance value
- *  @param[in] capabilities Capabilities to pick from
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes
+ *  @brief Squared L₂ distance: Σ(aᵢ − bᵢ)².
+ *  @param[in] a First input vector, contiguous and filling whole values.
+ *  @param[in] b Second input vector, of as many dimensions as @p a.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return The distance, refusing like @c euclidean.
  *
- *  @tparam in_type_ Input vector element type
+ *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <a_numeric_dtype in_type_>
-status_t sqeuclidean(in_type_ const *a, in_type_ const *b, std::size_t d, typename in_type_::sqeuclidean_result_t *r,
-                     nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    if constexpr (std::is_same_v<in_type_, f64_t>)
-        return static_cast<status_t>(nk_sqeuclidean_f64_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, f32_t>)
-        return static_cast<status_t>(nk_sqeuclidean_f32_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, f16_t>)
-        return static_cast<status_t>(nk_sqeuclidean_f16_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, bf16_t>)
-        return static_cast<status_t>(nk_sqeuclidean_bf16_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, e4m3_t>)
-        return static_cast<status_t>(nk_sqeuclidean_e4m3_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, e5m2_t>)
-        return static_cast<status_t>(nk_sqeuclidean_e5m2_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, e2m3_t>)
-        return static_cast<status_t>(nk_sqeuclidean_e2m3_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, e3m2_t>)
-        return static_cast<status_t>(nk_sqeuclidean_e3m2_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, i8_t>)
-        return static_cast<status_t>(nk_sqeuclidean_i8_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, u8_t>)
-        return static_cast<status_t>(nk_sqeuclidean_u8_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, i4x2_t>)
-        return static_cast<status_t>(nk_sqeuclidean_i4_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, u4x2_t>)
-        return static_cast<status_t>(nk_sqeuclidean_u4_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
+template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>>
+expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &a,
+                                                                 a_vector_of<value_type_> auto const &b,
+                                                                 nk_capability_t capabilities = default_capabilities(),
+                                                                 nk_stream_t stream = nullptr) noexcept {
+    using result_t = typename value_type_::sqeuclidean_result_t;
+    auto const [a_values, a_status] = values_of<value_type_ const>(a);
+    auto const [b_values, b_status] = values_of<value_type_ const>(b);
+    if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size())
+        return {{}, status_t::unexpected_dimensions_k};
+    auto const call = [&a_values, &b_values, capabilities, stream](auto kernel) {
+        result_t result {};
+        status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
+                                                             a_values.size() * dimensions_per_value<value_type_>(),
+                                                             &result.raw_, capabilities, stream));
+        return expected<result_t> {result, status};
+    };
+    if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_sqeuclidean_f64_best);
+    else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_sqeuclidean_f32_best);
+    else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_sqeuclidean_f16_best);
+    else if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_sqeuclidean_bf16_best);
+    else if constexpr (std::is_same_v<value_type_, e4m3_t>) return call(nk_sqeuclidean_e4m3_best);
+    else if constexpr (std::is_same_v<value_type_, e5m2_t>) return call(nk_sqeuclidean_e5m2_best);
+    else if constexpr (std::is_same_v<value_type_, e2m3_t>) return call(nk_sqeuclidean_e2m3_best);
+    else if constexpr (std::is_same_v<value_type_, e3m2_t>) return call(nk_sqeuclidean_e3m2_best);
+    else if constexpr (std::is_same_v<value_type_, i8_t>) return call(nk_sqeuclidean_i8_best);
+    else if constexpr (std::is_same_v<value_type_, u8_t>) return call(nk_sqeuclidean_u8_best);
+    else if constexpr (std::is_same_v<value_type_, i4x2_t>) return call(nk_sqeuclidean_i4_best);
+    else if constexpr (std::is_same_v<value_type_, u4x2_t>) return call(nk_sqeuclidean_u4_best);
     else static_assert(false, "nk_sqeuclidean has no kernel for this dtype");
 }
 
 /**
- *  @brief Angular (cosine) distance: 1 − ⟨a,b⟩ / (‖a‖ × ‖b‖)
- *  @param[in] a First vector
- *  @param[in] b Second vector
- *  @param[in] d Counts dimensions, a multiple of the values per byte.
- *  @param[out] r Pointer to output distance value
- *  @param[in] capabilities Capabilities to pick from
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes
+ *  @brief Angular (cosine) distance: 1 − ⟨a,b⟩ / (‖a‖ × ‖b‖).
+ *  @param[in] a First input vector, contiguous and filling whole values.
+ *  @param[in] b Second input vector, of as many dimensions as @p a.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return The distance, refusing like @c euclidean.
  *
- *  @tparam in_type_ Input vector element type
+ *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <a_numeric_dtype in_type_>
-status_t angular(in_type_ const *a, in_type_ const *b, std::size_t d, typename in_type_::angular_result_t *r,
-                 nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    if constexpr (std::is_same_v<in_type_, f64_t>)
-        return static_cast<status_t>(nk_angular_f64_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, f32_t>)
-        return static_cast<status_t>(nk_angular_f32_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, f16_t>)
-        return static_cast<status_t>(nk_angular_f16_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, bf16_t>)
-        return static_cast<status_t>(nk_angular_bf16_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, e4m3_t>)
-        return static_cast<status_t>(nk_angular_e4m3_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, e5m2_t>)
-        return static_cast<status_t>(nk_angular_e5m2_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, e2m3_t>)
-        return static_cast<status_t>(nk_angular_e2m3_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, e3m2_t>)
-        return static_cast<status_t>(nk_angular_e3m2_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, i8_t>)
-        return static_cast<status_t>(nk_angular_i8_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, u8_t>)
-        return static_cast<status_t>(nk_angular_u8_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, i4x2_t>)
-        return static_cast<status_t>(nk_angular_i4_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, u4x2_t>)
-        return static_cast<status_t>(nk_angular_u4_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
+template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>>
+expected<typename value_type_::angular_result_t> angular(a_type_ const &a, a_vector_of<value_type_> auto const &b,
+                                                         nk_capability_t capabilities = default_capabilities(),
+                                                         nk_stream_t stream = nullptr) noexcept {
+    using result_t = typename value_type_::angular_result_t;
+    auto const [a_values, a_status] = values_of<value_type_ const>(a);
+    auto const [b_values, b_status] = values_of<value_type_ const>(b);
+    if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size())
+        return {{}, status_t::unexpected_dimensions_k};
+    auto const call = [&a_values, &b_values, capabilities, stream](auto kernel) {
+        result_t result {};
+        status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
+                                                             a_values.size() * dimensions_per_value<value_type_>(),
+                                                             &result.raw_, capabilities, stream));
+        return expected<result_t> {result, status};
+    };
+    if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_angular_f64_best);
+    else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_angular_f32_best);
+    else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_angular_f16_best);
+    else if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_angular_bf16_best);
+    else if constexpr (std::is_same_v<value_type_, e4m3_t>) return call(nk_angular_e4m3_best);
+    else if constexpr (std::is_same_v<value_type_, e5m2_t>) return call(nk_angular_e5m2_best);
+    else if constexpr (std::is_same_v<value_type_, e2m3_t>) return call(nk_angular_e2m3_best);
+    else if constexpr (std::is_same_v<value_type_, e3m2_t>) return call(nk_angular_e3m2_best);
+    else if constexpr (std::is_same_v<value_type_, i8_t>) return call(nk_angular_i8_best);
+    else if constexpr (std::is_same_v<value_type_, u8_t>) return call(nk_angular_u8_best);
+    else if constexpr (std::is_same_v<value_type_, i4x2_t>) return call(nk_angular_i4_best);
+    else if constexpr (std::is_same_v<value_type_, u4x2_t>) return call(nk_angular_u4_best);
     else static_assert(false, "nk_angular has no kernel for this dtype");
-}
-
-/** Euclidean distance between two runs of @p in_type_ with equal dimensions;
- *  @c unexpected_dimensions_k when they differ or either run is strided or ends mid-value. */
-template <a_numeric_dtype in_type_, a_vector_of<in_type_> a_type_, a_vector_of<in_type_> b_type_>
-expected<typename in_type_::euclidean_result_t> euclidean(a_type_ const &a, b_type_ const &b,
-                                                          nk_capability_t capabilities = default_capabilities(),
-                                                          nk_stream_t stream = nullptr) noexcept {
-    auto a_values = contiguous_values_<in_type_ const>(a);
-    auto b_values = contiguous_values_<in_type_ const>(b);
-    std::size_t const dimensions = a_values.value.size() * dimensions_per_value<in_type_>();
-    if (!a_values || !b_values || dimensions != b_values.value.size() * dimensions_per_value<in_type_>())
-        return {{}, status_t::unexpected_dimensions_k};
-    typename in_type_::euclidean_result_t result {};
-    status_t status = euclidean<in_type_>(a_values.value.data(), b_values.value.data(), dimensions, &result,
-                                          capabilities, stream);
-    return {result, status};
-}
-
-/** Squared Euclidean distance between two runs, failing like the concept @c euclidean. */
-template <a_numeric_dtype in_type_, a_vector_of<in_type_> a_type_, a_vector_of<in_type_> b_type_>
-expected<typename in_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &a, b_type_ const &b,
-                                                              nk_capability_t capabilities = default_capabilities(),
-                                                              nk_stream_t stream = nullptr) noexcept {
-    auto a_values = contiguous_values_<in_type_ const>(a);
-    auto b_values = contiguous_values_<in_type_ const>(b);
-    std::size_t const dimensions = a_values.value.size() * dimensions_per_value<in_type_>();
-    if (!a_values || !b_values || dimensions != b_values.value.size() * dimensions_per_value<in_type_>())
-        return {{}, status_t::unexpected_dimensions_k};
-    typename in_type_::sqeuclidean_result_t result {};
-    status_t status = sqeuclidean<in_type_>(a_values.value.data(), b_values.value.data(), dimensions, &result,
-                                            capabilities, stream);
-    return {result, status};
-}
-
-/** Angular distance between two runs, failing like the concept @c euclidean. */
-template <a_numeric_dtype in_type_, a_vector_of<in_type_> a_type_, a_vector_of<in_type_> b_type_>
-expected<typename in_type_::angular_result_t> angular(a_type_ const &a, b_type_ const &b,
-                                                      nk_capability_t capabilities = default_capabilities(),
-                                                      nk_stream_t stream = nullptr) noexcept {
-    auto a_values = contiguous_values_<in_type_ const>(a);
-    auto b_values = contiguous_values_<in_type_ const>(b);
-    std::size_t const dimensions = a_values.value.size() * dimensions_per_value<in_type_>();
-    if (!a_values || !b_values || dimensions != b_values.value.size() * dimensions_per_value<in_type_>())
-        return {{}, status_t::unexpected_dimensions_k};
-    typename in_type_::angular_result_t result {};
-    status_t status = angular<in_type_>(a_values.value.data(), b_values.value.data(), dimensions, &result, capabilities,
-                                        stream);
-    return {result, status};
 }
 
 } // namespace ashvardanian::numkong

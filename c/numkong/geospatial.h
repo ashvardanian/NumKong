@@ -222,7 +222,7 @@ NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_best(nk_size_t points, nk_cap
  *  @param[in] latitudes Latitudes, in radians.
  *  @param[in] longitudes Longitudes, in radians.
  *  @param[in] count The number of points.
- *  @param[out] packed The pack, on an @c nk_default_alignment_k boundary.
+ *  @param[out] packed The pack, as many bytes as @c nk_haversines_pack_size_f64_best reports.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
@@ -306,7 +306,7 @@ NUMKONG_API nk_status_t nk_terrain_pack_size_f32_best(nk_size_t rows, nk_size_t 
  *  @param[in] heights_stride The bytes between consecutive rows of @p heights.
  *  @param[in] row_metres The ground length of one row step, constant over the grid.
  *  @param[in] column_metres The ground length of one column step, constant over the grid.
- *  @param[out] packed The pack, on an @c nk_default_alignment_k boundary.
+ *  @param[out] packed The pack, as many bytes as @c nk_vincentys_pack_size_f64_best reports.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *

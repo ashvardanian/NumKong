@@ -32,7 +32,7 @@ void measure_cast(loop_t &loop, bench_settings_t const &env, cast_kernel_t kerne
 
     // Initialize input with random values
     split_mix_generator_t generator(env.seed);
-    nk::fill_uniform(generator, input.values_data(), input.size_values());
+    nk::fill_uniform(generator, input);
 
     // Benchmark loop
     for ([[maybe_unused]] std::size_t call : loop) {

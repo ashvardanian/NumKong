@@ -46,8 +46,8 @@ void measure_maxsim_packed(                                                     
         s.documents = make_vector<input_t>(document_count * depth);
         s.query_packed.resize(query_packed_bytes);
         s.document_packed.resize(document_packed_bytes);
-        nk::fill_uniform(generator, s.queries.values_data(), s.queries.size_values());
-        nk::fill_uniform(generator, s.documents.values_data(), s.documents.size_values());
+        nk::fill_uniform(generator, s.queries);
+        nk::fill_uniform(generator, s.documents);
         if (!succeeded(loop, pack_fn(s.queries.raw_values_data(), query_count, depth, stride, s.query_packed.data(),
                                      nullptr)) ||
             !succeeded(loop, pack_fn(s.documents.raw_values_data(), document_count, depth, stride,

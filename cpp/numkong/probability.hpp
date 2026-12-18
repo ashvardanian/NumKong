@@ -23,86 +23,70 @@
 namespace ashvardanian::numkong {
 
 /**
- *  @brief Kullback-Leibler divergence: Σ pᵢ × log(pᵢ / qᵢ)
- *  @param[in] p First probability distribution
- *  @param[in] q Second probability distribution
- *  @param[in] d Number of dimensions in input vectors
- *  @param[out] r Pointer to output divergence value
- *  @param[in] capabilities Capabilities to pick from
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes
+ *  @brief Kullback-Leibler divergence: Σ pᵢ × log(pᵢ / qᵢ).
+ *  @param[in] a First probability distribution, contiguous and filling whole values.
+ *  @param[in] b Second probability distribution, of as many dimensions as @p a.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return The divergence, or @c unexpected_dimensions_k when the vectors differ in length,
+ *      either is strided, ends mid-value or is a tensor of another rank than one.
  *
- *  @tparam in_type_ Input distribution type (probability vectors)
+ *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <a_numeric_dtype in_type_>
-status_t kld(in_type_ const *p, in_type_ const *q, std::size_t d, typename in_type_::probability_result_t *r,
-             nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    if constexpr (std::is_same_v<in_type_, f64_t>)
-        return static_cast<status_t>(nk_kld_f64_best(&p->raw_, &q->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, f32_t>)
-        return static_cast<status_t>(nk_kld_f32_best(&p->raw_, &q->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, f16_t>)
-        return static_cast<status_t>(nk_kld_f16_best(&p->raw_, &q->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, bf16_t>)
-        return static_cast<status_t>(nk_kld_bf16_best(&p->raw_, &q->raw_, d, &r->raw_, capabilities, stream));
+template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>>
+expected<typename value_type_::probability_result_t> kld(a_type_ const &a, a_vector_of<value_type_> auto const &b,
+                                                         nk_capability_t capabilities = default_capabilities(),
+                                                         nk_stream_t stream = nullptr) noexcept {
+    using result_t = typename value_type_::probability_result_t;
+    auto const [a_values, a_status] = values_of<value_type_ const>(a);
+    auto const [b_values, b_status] = values_of<value_type_ const>(b);
+    if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size())
+        return {{}, status_t::unexpected_dimensions_k};
+    auto const call = [&a_values, &b_values, capabilities, stream](auto kernel) {
+        result_t result {};
+        status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
+                                                             a_values.size() * dimensions_per_value<value_type_>(),
+                                                             &result.raw_, capabilities, stream));
+        return expected<result_t> {result, status};
+    };
+    if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_kld_f64_best);
+    else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_kld_f32_best);
+    else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_kld_f16_best);
+    else if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_kld_bf16_best);
     else static_assert(false, "nk_kld has no kernel for this dtype");
 }
 
 /**
- *  @brief Jensen-Shannon distance: √(½ × (KL(p‖m) + KL(q‖m))), where m = (p + q) / 2
- *  @param[in] p First probability distribution
- *  @param[in] q Second probability distribution
- *  @param[in] d Number of dimensions in input vectors
- *  @param[out] r Pointer to output distance value
- *  @param[in] capabilities Capabilities to pick from
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes
+ *  @brief Jensen-Shannon distance: √(½ × (KL(p‖m) + KL(q‖m))), where m = (p + q) / 2.
+ *  @param[in] a First probability distribution, contiguous and filling whole values.
+ *  @param[in] b Second probability distribution, of as many dimensions as @p a.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return The distance, refusing like @c kld.
  *
- *  @tparam in_type_ Input distribution type (probability vectors)
+ *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <a_numeric_dtype in_type_>
-status_t jsd(in_type_ const *p, in_type_ const *q, std::size_t d, typename in_type_::probability_result_t *r,
-             nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    if constexpr (std::is_same_v<in_type_, f64_t>)
-        return static_cast<status_t>(nk_jsd_f64_best(&p->raw_, &q->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, f32_t>)
-        return static_cast<status_t>(nk_jsd_f32_best(&p->raw_, &q->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, f16_t>)
-        return static_cast<status_t>(nk_jsd_f16_best(&p->raw_, &q->raw_, d, &r->raw_, capabilities, stream));
-    else if constexpr (std::is_same_v<in_type_, bf16_t>)
-        return static_cast<status_t>(nk_jsd_bf16_best(&p->raw_, &q->raw_, d, &r->raw_, capabilities, stream));
+template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>>
+expected<typename value_type_::probability_result_t> jsd(a_type_ const &a, a_vector_of<value_type_> auto const &b,
+                                                         nk_capability_t capabilities = default_capabilities(),
+                                                         nk_stream_t stream = nullptr) noexcept {
+    using result_t = typename value_type_::probability_result_t;
+    auto const [a_values, a_status] = values_of<value_type_ const>(a);
+    auto const [b_values, b_status] = values_of<value_type_ const>(b);
+    if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size())
+        return {{}, status_t::unexpected_dimensions_k};
+    auto const call = [&a_values, &b_values, capabilities, stream](auto kernel) {
+        result_t result {};
+        status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
+                                                             a_values.size() * dimensions_per_value<value_type_>(),
+                                                             &result.raw_, capabilities, stream));
+        return expected<result_t> {result, status};
+    };
+    if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_jsd_f64_best);
+    else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_jsd_f32_best);
+    else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_jsd_f16_best);
+    else if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_jsd_bf16_best);
     else static_assert(false, "nk_jsd has no kernel for this dtype");
-}
-
-/** Kullback-Leibler divergence of two distributions with equal dimensions;
- *  @c unexpected_dimensions_k when they differ or either run is strided or ends mid-value. */
-template <a_numeric_dtype in_type_, a_vector_of<in_type_> a_type_, a_vector_of<in_type_> b_type_>
-expected<typename in_type_::probability_result_t> kld(a_type_ const &a, b_type_ const &b,
-                                                      nk_capability_t capabilities = default_capabilities(),
-                                                      nk_stream_t stream = nullptr) noexcept {
-    auto a_values = contiguous_values_<in_type_ const>(a);
-    auto b_values = contiguous_values_<in_type_ const>(b);
-    std::size_t const dimensions = a_values.value.size() * dimensions_per_value<in_type_>();
-    if (!a_values || !b_values || dimensions != b_values.value.size() * dimensions_per_value<in_type_>())
-        return {{}, status_t::unexpected_dimensions_k};
-    typename in_type_::probability_result_t result {};
-    status_t status = kld<in_type_>(a_values.value.data(), b_values.value.data(), dimensions, &result, capabilities,
-                                    stream);
-    return {result, status};
-}
-
-/** Jensen-Shannon distance of two distributions, failing like the concept @c kld. */
-template <a_numeric_dtype in_type_, a_vector_of<in_type_> a_type_, a_vector_of<in_type_> b_type_>
-expected<typename in_type_::probability_result_t> jsd(a_type_ const &a, b_type_ const &b,
-                                                      nk_capability_t capabilities = default_capabilities(),
-                                                      nk_stream_t stream = nullptr) noexcept {
-    auto a_values = contiguous_values_<in_type_ const>(a);
-    auto b_values = contiguous_values_<in_type_ const>(b);
-    std::size_t const dimensions = a_values.value.size() * dimensions_per_value<in_type_>();
-    if (!a_values || !b_values || dimensions != b_values.value.size() * dimensions_per_value<in_type_>())
-        return {{}, status_t::unexpected_dimensions_k};
-    typename in_type_::probability_result_t result {};
-    status_t status = jsd<in_type_>(a_values.value.data(), b_values.value.data(), dimensions, &result, capabilities,
-                                    stream);
-    return {result, status};
 }
 
 } // namespace ashvardanian::numkong

@@ -14,39 +14,42 @@
 namespace ashvardanian::numkong::test {
 
 /** Batched Hamming or Jaccard distances, as @p kind_ picks, through the SDK's own pack and
- *  @c nk::packed_matrix over the default capabilities, exact for Hamming and within F32 rounding
- *  for Jaccard against the packed reference loops. */
+ *  @c nk::dots_packed_matrix, exact for Hamming and within F32 rounding for Jaccard against the
+ *  packed reference loops. */
 template <nk_kernel_kind_t kind_>
 static error_stats_t test_sets_packed_sdk() {
     constexpr bool jaccard = kind_ == nk_kernel_jaccard_k;
-    using result_t = std::conditional_t<jaccard, f32_t, u32_t>;
+    using result_t = std::conditional_t<jaccard, u1x8_t::jaccard_result_t, u1x8_t::hamming_result_t>;
     error_stats_t stats(jaccard ? nk_jaccard_error_bound(u1x8_t::dtype()) : nk_error_bound_t {0, 0, 0});
     split_mix_generator_t generator(case_stream_key());
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
-        for (matrix_shape_t const &shape : matrix_shapes()) {
-            std::size_t const rows = shape.rows, columns = shape.columns;
-            std::size_t const depth = nk::divide_round_up(shape.depth, 8) * 8, stride = depth / 8;
-            std::size_t const c_stride = columns * sizeof(result_t);
-            auto a = make_vector<u1x8_t>(rows * depth), b = make_vector<u1x8_t>(columns * depth);
-            auto c = make_vector<result_t>(rows * columns), c_reference = make_vector<result_t>(rows * columns);
-            fill_random(generator, a), fill_random(generator, b);
-            if constexpr (jaccard)
-                std::memset(a.raw_values_data(), 0, stride), std::memset(b.raw_values_data(), 0, stride);
-            if constexpr (jaccard)
-                jaccards_packed_reference<u1x8_t>(a.values_data(), b.values_data(), c_reference.values_data(), rows,
-                                                  columns, depth, stride, stride, c_stride);
-            else
-                hammings_packed_reference<u1x8_t>(a.values_data(), b.values_data(), c_reference.values_data(), rows,
-                                                  columns, depth, stride, stride, c_stride);
+    nk::dots_packed_matrix<u1x8_t> packed_matrix;
+    auto const check_case = [&](matrix_shape_t const &shape) {
+        std::size_t const rows = shape.rows, columns = shape.columns;
+        std::size_t const depth = nk::divide_round_up(shape.depth, 8) * 8, stride = depth / 8;
+        auto a = make_vector<u1x8_t>(rows * depth), b = make_vector<u1x8_t>(columns * depth);
+        auto c = make_vector<result_t>(rows * columns), c_reference = make_vector<result_t>(rows * columns);
+        fill_random(generator, a), fill_random(generator, b);
+        if constexpr (jaccard) std::memset(a.raw_values_data(), 0, stride), std::memset(b.raw_values_data(), 0, stride);
+        nk::matrix_view<u1x8_t> const a_view(a.data(), rows, depth), b_view(b.data(), columns, depth);
+        if constexpr (jaccard) jaccards_reference(a_view, b_view, {c_reference.data(), rows, columns});
+        else hammings_reference(a_view, b_view, {c_reference.data(), rows, columns});
 
-            nk::matrix_view<u1x8_t> const a_view(a.values_data(), rows, depth), b_view(b.values_data(), columns, depth);
-            nk::matrix_span<result_t> c_span(c.values_data(), rows, columns);
-            auto [packed_matrix, packed_status] = nk::dots_pack<u1x8_t>(b_view);
-            if (!stats.expect_status(packed_status)) continue;
-            if constexpr (jaccard) stats.expect_status(nk::jaccards_packed<u1x8_t>(a_view, packed_matrix, c_span));
-            else stats.expect_status(nk::hammings_packed<u1x8_t>(a_view, packed_matrix, c_span));
-            for (std::size_t index = 0; index < rows * columns; index++) stats.accumulate(c[index], c_reference[index]);
+        nk::matrix_span<result_t> c_span(c.values_data(), rows, columns);
+        if (!stats.expect_status(nk::dots_pack(b_view, packed_matrix))) return false;
+        if constexpr (jaccard) {
+            if (!stats.expect_status(nk::jaccards_packed(a_view, packed_matrix, c_span, {}))) return false;
         }
+        else if (!stats.expect_status(nk::hammings_packed(a_view, packed_matrix, c_span, {}))) return false;
+        for (std::size_t index = 0; index < rows * columns; index++) stats.accumulate(c[index], c_reference[index]);
+        return true;
+    };
+    auto const check_cases = [&] {
+        for (matrix_shape_t const &shape : matrix_shapes())
+            if (!check_case(shape)) return false;
+        return true;
+    };
+    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
+        if (!check_cases()) return stats;
     return stats;
 }
 
@@ -125,8 +128,8 @@ void run_cross_runtime_cases() {
     run_kernel_case(
         "nk_jaccards_symmetric_u1_best", test_jaccards_symmetric<u1x8_t>, serial,
         with_workspace(cpu_best<nk_jaccards_symmetric_u1_best>, cpu_best<nk_jaccards_symmetric_workspace_u1_best>));
-    run_kernel_case("nk::hammings_packed<u1x8_t>", test_sets_packed_sdk<nk_kernel_hamming_k>, serial);
-    run_kernel_case("nk::jaccards_packed<u1x8_t>", test_sets_packed_sdk<nk_kernel_jaccard_k>, serial);
+    run_kernel_case("nk::hammings_packed", test_sets_packed_sdk<nk_kernel_hamming_k>, serial);
+    run_kernel_case("nk::jaccards_packed", test_sets_packed_sdk<nk_kernel_jaccard_k>, serial);
 
     run_kernel_case("nk_dots_packed_e5m2_best", test_dots_packed<e5m2_t>, serial, cpu_best<nk_dots_pack_size_e5m2_best>,
                     cpu_best<nk_dots_packed_shape_e5m2_best>, cpu_best<nk_dots_pack_e5m2_best>,
