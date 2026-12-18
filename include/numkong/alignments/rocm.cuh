@@ -19,9 +19,9 @@
 
 #if NUMKONG_ARCH_ROCM_
 
-#include "numkong/rocm.cuh"
+#include "numkong/rocm.cuh" // `nk_memory_accessible_rocm_`
 
-#include "numkong/alignments/simt.cuh"
+#include "numkong/alignments/simt.cuh" // `nk_alignments_problem_simt_t`
 
 #if defined(__cplusplus)
 extern "C" {

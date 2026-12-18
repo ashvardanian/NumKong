@@ -22,7 +22,7 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVVHALF_
 
-#include "numkong/types.h"
+#include "numkong/types.h"    // `nk_size_t`
 #include "numkong/cast/rvv.h" // `nk_e4m3m1_to_f16m2_rvv_`
 
 #if defined(__cplusplus)

@@ -4,8 +4,8 @@
  *  @date November 30, 2026
  *  @brief Python bindings for alignments, dynamic time warping and superpositions of chains.
  */
-#include "alignments.h"
-#include "tensor.h"
+#include "alignments.h" // `api_alignment`
+#include "tensor.h"     // `Tensor`, `Tensor_new`
 
 /** Acquires @p object as a @b [rows,columns] f64 or f32 buffer with contiguous rows and a
  *  nonnegative row stride, or sets a Python error. The @p backing outlives the buffer. */

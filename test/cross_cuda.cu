@@ -10,7 +10,7 @@
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
 #include "backend_cuda.hpp" // `expect_device_success`
-#include "cross_device.hpp"
+#include "cross_device.hpp" // `warp_pack_f16_cuda`
 #include "geospatial.hpp" // `test_geodesics_packed`, `test_terrain_packed`
 
 #if NUMKONG_ARCH_CUDA_

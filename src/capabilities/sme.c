@@ -10,8 +10,8 @@
 #define NUMKONG_TARGET_SVE 0
 #include "numkong/numkong.h"
 
-#include "numkong/each/sme.h"
-#include "numkong/dots/sme.h"
-#include "numkong/spatials/sme.h"
-#include "numkong/maxsim/sme.h"
-#include "numkong/attention/sme.h"
+#include "numkong/each/sme.h"      // `nk_exp2_split_f32x_sme_`
+#include "numkong/dots/sme.h"      // `nk_dots_pack_i8_sme`
+#include "numkong/spatials/sme.h"  // `nk_angulars_packed_i8_sme`
+#include "numkong/maxsim/sme.h"    // `nk_maxsim_pack_f16_sme`
+#include "numkong/attention/sme.h" // `nk_attention_pack_i8_sme`

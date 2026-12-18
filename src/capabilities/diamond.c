@@ -10,8 +10,8 @@
 #define NUMKONG_TARGET_SKYLAKE 0
 #include "numkong/numkong.h"
 
-#include "numkong/cast/diamond.h"
-#include "numkong/dot/diamond.h"
-#include "numkong/spatial/diamond.h"
-#include "numkong/dots/diamond.h"
-#include "numkong/spatials/diamond.h"
+#include "numkong/cast/diamond.h"     // `nk_load_e4m3x32_to_f16x32_diamond_`
+#include "numkong/dot/diamond.h"      // `nk_dot_f16_diamond`
+#include "numkong/spatial/diamond.h"  // `nk_angular_f16_diamond`
+#include "numkong/dots/diamond.h"     // `nk_define_cross_pack_size_`
+#include "numkong/spatials/diamond.h" // `nk_define_cross_scaled_packed_`

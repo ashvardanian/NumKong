@@ -17,7 +17,7 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVVHALF_
 
-#include "numkong/types.h"
+#include "numkong/types.h"       // `nk_f32_t`
 #include "numkong/spatial/rvv.h" // `nk_rsqrt_f32_rvv_`
 
 #if defined(__cplusplus)

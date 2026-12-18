@@ -14,7 +14,7 @@
 
 #include "numkong/dots/serial.h"
 #include "numkong/reduce/sve.h" // `nk_svaddv_f64_`
-#include "numkong/dots/smef64.h"
+#include "numkong/dots/smef64.h" // `predicate_b64x`
 #include "numkong/dots/sme.h" // `nk_start_sme_streaming_`, `nk_stop_sme_streaming_`
 
 #if defined(__cplusplus)

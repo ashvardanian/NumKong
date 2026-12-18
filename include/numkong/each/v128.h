@@ -17,8 +17,8 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128_
 
-#include "numkong/types.h"
-#include "numkong/cast/serial.h"
+#include "numkong/types.h"       // `nk_f32_t`
+#include "numkong/cast/serial.h" // `nk_load_b64_serial_`
 #include "numkong/cast/v128.h" // `nk_bf16x4_to_f32x4_v128_`
 
 #if defined(__cplusplus)

@@ -55,10 +55,10 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_ICELAKE_
 
-#include "numkong/attention/serial.h" // shared packed-KV header/directory, width-agnostic fallback
+#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`
 #include "numkong/each/skylake.h"     // `nk_exp2_f32x16_skylake_`, `nk_exp2_u8_i32x16_skylake_`
 #include "numkong/reduce/skylake.h"   // `nk_reduce_add_f32x16_skylake_`, `nk_reduce_max_f32x16_skylake_`
-#include "numkong/dot/icelake.h"      // VNNI DPBUSD + SAD correction precedent
+#include "numkong/dot/icelake.h"
 
 #if defined(__cplusplus)
 extern "C" {

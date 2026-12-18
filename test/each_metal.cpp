@@ -9,7 +9,7 @@
 #include "backend_device.hpp" // `metal_backend_t`
 
 #if NUMKONG_ARCH_METAL_
-#include "each.hpp"
+#include "each.hpp" // `test_rmsnorm`
 #endif // NUMKONG_ARCH_METAL_
 
 namespace ashvardanian::numkong::test {

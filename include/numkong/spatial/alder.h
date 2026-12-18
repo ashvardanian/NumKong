@@ -28,9 +28,9 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_ALDER_
 
-#include "numkong/types.h"
-#include "numkong/dot/alder.h" // VEX compat macros + dpbusd helpers
-#include "numkong/reduce/haswell.h"
+#include "numkong/types.h"          // `nk_u32_t`
+#include "numkong/dot/alder.h"      // `_mm256_dpbusd_avx_epi32`
+#include "numkong/reduce/haswell.h" // `nk_reduce_add_i32x8_haswell_`
 #include "numkong/spatial/haswell.h" // `nk_angular_normalize_f32_haswell_`
 #include "numkong/cast/haswell.h"    // `nk_partial_load_b8x32_haswell_`
 

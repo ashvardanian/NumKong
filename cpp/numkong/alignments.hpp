@@ -25,8 +25,8 @@
 #include <span>        // `std::span`
 #include <type_traits> // `std::is_same_v`
 
-#include "numkong/alignments.h"
-#include "numkong/tensor.hpp"
+#include "numkong/alignments.h" // `nk_alignment_workspace_f64_best`
+#include "numkong/tensor.hpp"   // `size`
 #include "numkong/types.hpp"   // `f64_t`, `f32_t`
 #include "numkong/devices.hpp" // `default_capabilities`
 

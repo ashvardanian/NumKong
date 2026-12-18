@@ -18,9 +18,9 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128_
 
-#include "numkong/types.h"
+#include "numkong/types.h"       // `nk_size_t`
 #include "numkong/reduce/v128.h" // `nk_reduce_add_i32x4_to_i64_v128_`, `nk_reduce_add_u8x16_v128_`
-#include "numkong/cast/serial.h"
+#include "numkong/cast/serial.h" // `nk_partial_load_b16x8_serial_`
 #include "numkong/cast/v128.h" // `nk_load_b128_v128_`, `nk_bf16x4_to_f32x4_v128_`, `nk_e5m2x4_to_f32x4_v128_`
 
 #if defined(__cplusplus)

@@ -14,7 +14,7 @@
 #define NUMKONG_TARGET_BLACKWELL 0
 #include "numkong/numkong.h"
 
-#include "numkong/attention/blackwellultra.cuh"
+#include "numkong/attention/blackwellultra.cuh" // `nk_attention_pack_i8_blackwellultra`
 
 /** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
 enum { nk_probe_threads_blackwellultra_k = 1 };

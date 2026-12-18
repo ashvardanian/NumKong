@@ -12,8 +12,8 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"
-#include "numkong/cast/rvv.h"
+#include "numkong/types.h"    // `nk_u8_t`
+#include "numkong/cast/rvv.h" // `nk_bf16m1_to_f32m2_rvv_`
 
 #if defined(__cplusplus)
 extern "C" {

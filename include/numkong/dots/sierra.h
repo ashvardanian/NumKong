@@ -16,9 +16,9 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SIERRA_
 
-#include "numkong/dot/sierra.h"     // Sierra-specific dot product helpers
-#include "numkong/dot/haswell.h"    // Haswell partial load functions
-#include "numkong/dots/serial.h"    // GEMM macro definitions
+#include "numkong/dot/sierra.h"     // `nk_dot_i8x32_state_sierra_t`
+#include "numkong/dot/haswell.h"    // `nk_dot_nvfp4x128_operand_haswell_t`
+#include "numkong/dots/serial.h"    // `nk_cross_pack_scales_bytes_serial_`, `nk_define_cross_pack_size_`
 #include "numkong/dots/haswell.h"   // `nk_load_e2m1x64_to_i8x64_haswell_`, `nk_load_scaled_nvfp4x128_haswell_`
 #include "numkong/cast/haswell.h"   // `nk_partial_load_b8x16_haswell_`
 #include "numkong/reduce/haswell.h" // `nk_reduce_add_i32x8_haswell_`

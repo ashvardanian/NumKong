@@ -36,7 +36,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONFP8_
 
-#include "numkong/types.h"
+#include "numkong/types.h"     // `nk_size_t`
 #include "numkong/cast/neon.h" // `nk_partial_load_b8x16_neon_`
 #include "numkong/dot/neon.h"  // `nk_dot_scaled_f32_state_neon_t`
 

@@ -19,7 +19,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_ICELAKE_
 
-#include "numkong/reduce/serial.h"
+#include "numkong/reduce/serial.h" // `nk_reduce_moments_strided_i8_serial_`
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_i64x8_skylake_`, `nk_reduce_add_u64x8_skylake_`, `nk_stride_mask_b16x32_skylake_`
 
 #if defined(__cplusplus)

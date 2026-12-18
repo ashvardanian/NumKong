@@ -7,9 +7,9 @@
 
 #include <fmt/format.h> // `fmt::format`
 
-#include "numkong/trigonometry.h"
+#include "numkong/trigonometry.h" // `nk_trig_sin_f64_serial`
 
-#include "harness.hpp"
+#include "harness.hpp" // `bench_settings_t`, `section`
 
 namespace ashvardanian::numkong::bench {
 

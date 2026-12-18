@@ -14,8 +14,8 @@
 
 #if NUMKONG_ARCH_ROCM_
 
-#include "numkong/rocm.cuh"
-#include "numkong/attention/simt.cuh"
+#include "numkong/rocm.cuh"           // `nk_memory_accessible_rocm_`
+#include "numkong/attention/simt.cuh" // `nk_attention_backward_arguments_t`
 
 #if defined(__cplusplus)
 extern "C" {

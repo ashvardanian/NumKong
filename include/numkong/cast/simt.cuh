@@ -25,7 +25,7 @@
 
 #if NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_i32_t`
 #include "numkong/simt.cuh"
 #include "numkong/cast/serial.h" // `nk_cast_arguments_t`, `nk_f32_to_e5m2_serial_` & the block-scale encoders
 

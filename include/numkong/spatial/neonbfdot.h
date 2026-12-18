@@ -33,7 +33,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONBFDOT_
 
-#include "numkong/types.h"
+#include "numkong/types.h"        // `nk_bf16_t`
 #include "numkong/cast/neon.h"    // `nk_partial_load_b16x4_neon_`, `nk_partial_load_b16x8_neon_`
 #include "numkong/spatial/neon.h" // `nk_angular_normalize_f32_neon_`
 

@@ -26,7 +26,7 @@
 #if NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_CUDA_BLACKWELLRTX_
 
-#include "numkong/attention/ampere.cuh"
+#include "numkong/attention/ampere.cuh" // `nk_attention_frame_ampere_t`
 #include "numkong/attention/ada.cuh"     // `nk_attention_weights_e4m3_ada_`
 #include "numkong/dots/blackwellrtx.cuh" // `nk_mma_e4m3_blackwellrtx_`
 

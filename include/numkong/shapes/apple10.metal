@@ -26,9 +26,9 @@
  *  rounding. The reverse direction runs as its own pass with the clouds swapped, and both clouds
  *  scale by the one power of two that keeps their norms within the range of F16.
  */
-#include <metal_tensor>
+#include <metal_tensor> // `tensor`
 
-#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h> // `mpp::tensor_ops`
 
 using namespace mpp::tensor_ops;
 

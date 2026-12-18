@@ -12,9 +12,9 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SME_
 
-#include "numkong/dots/serial.h"
+#include "numkong/dots/serial.h" // `nk_cross_operand_t`
 #include "numkong/reduce/sve.h" // `nk_svaddv_f64_`
-#include "numkong/dots/sme.h"
+#include "numkong/dots/sme.h"   // `nk_dots_sme_packed_header_t`
 
 #if defined(__cplusplus)
 extern "C" {

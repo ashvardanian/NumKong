@@ -14,7 +14,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SAPPHIRE_
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_f16_t`
 
 #if defined(__cplusplus)
 extern "C" {

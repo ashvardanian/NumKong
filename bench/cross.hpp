@@ -40,7 +40,7 @@
 #include "numkong/cast.h"        // `nk_cast_serial`
 #include "numkong/shapes.hpp"    // `nk::shapes_pack`, `nk::shapes_pack_size`
 
-#include "harness.hpp"
+#include "harness.hpp"     // `bench_settings_t`
 #include "backend_cpu.hpp" // `host_backend_t`, the drivers' default backend
 
 namespace ashvardanian::numkong::bench {

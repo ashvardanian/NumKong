@@ -24,7 +24,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEON_
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_u64_t`
 
 #if defined(__cplusplus)
 extern "C" {

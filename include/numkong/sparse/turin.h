@@ -12,7 +12,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_TURIN_
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_u32_t`
 #include "numkong/sparse/serial.h" // `nk_sparse_intersect_u16_serial_`, `nk_sparse_dot_u16bf16_`
 
 #if defined(__cplusplus)

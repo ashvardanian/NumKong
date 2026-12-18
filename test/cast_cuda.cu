@@ -10,12 +10,12 @@
 #include "backend_device.hpp" // `cuda_backend_t`
 
 #if NUMKONG_ARCH_CUDA_
-#include "cast.hpp"
+#include "cast.hpp" // `cast_t`, `test_cast_pairs`
 
-#include <cuda_bf16.h>
-#include <cuda_fp16.h>
-#include <cuda_fp6.h>
-#include <cuda_fp8.h>
+#include <cuda_bf16.h> // `__nv_bfloat16_raw`
+#include <cuda_fp16.h> // `__half_raw`
+#include <cuda_fp6.h>  // `__nv_fp6_interpretation_t`
+#include <cuda_fp8.h>  // `__nv_fp8_interpretation_t`
 
 #endif // NUMKONG_ARCH_CUDA_
 

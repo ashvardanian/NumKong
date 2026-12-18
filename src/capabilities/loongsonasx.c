@@ -6,11 +6,11 @@
  */
 #include "numkong/numkong.h"
 
-#include "numkong/scalar/loongsonasx.h"
-#include "numkong/cast/loongsonasx.h"
-#include "numkong/dot/loongsonasx.h"
-#include "numkong/set/loongsonasx.h"
-#include "numkong/spatial/loongsonasx.h"
-#include "numkong/dots/loongsonasx.h"
-#include "numkong/sets/loongsonasx.h"
-#include "numkong/spatials/loongsonasx.h"
+#include "numkong/scalar/loongsonasx.h"   // `nk_f32_sqrt_loongsonasx`
+#include "numkong/cast/loongsonasx.h"     // `nk_lasx_castsi128_si256_loongsonasx_`
+#include "numkong/dot/loongsonasx.h"      // `nk_dot_i8_loongsonasx`
+#include "numkong/set/loongsonasx.h"      // `nk_hamming_u1_loongsonasx`
+#include "numkong/spatial/loongsonasx.h"  // `nk_angular_i8_loongsonasx`
+#include "numkong/dots/loongsonasx.h"     // `nk_dot_e2m3x32_init_loongsonasx`
+#include "numkong/sets/loongsonasx.h"     // `nk_define_cross_normalized_packed_`
+#include "numkong/spatials/loongsonasx.h" // `nk_define_cross_normalized_packed_`

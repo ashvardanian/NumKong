@@ -19,7 +19,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SMEBI32_
 
-#include "numkong/types.h"
+#include "numkong/types.h"      // `nk_u32_t`
 #include "numkong/reduce/sve.h" // `nk_svaddv_u32_`
 #include "numkong/dots/sme.h"   // `nk_zero_za32_sme_*`
 

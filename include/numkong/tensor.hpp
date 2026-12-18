@@ -37,7 +37,7 @@
 #include <memory>   // `std::align`
 #include <span>     // `std::span`
 #include <tuple>    // `std::tuple_element_t`
-#include <type_traits>
+#include <type_traits> // `std::remove_cvref_t`
 
 #include "numkong/vector.hpp" // `aligned_allocator`
 

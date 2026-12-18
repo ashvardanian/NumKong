@@ -5,13 +5,13 @@
  *  @brief Batch operation benchmarks, serial fallback.
  */
 
-#include "numkong/attention.h"
+#include "numkong/attention.h" // `nk_attention_pack_size_bf16_serial`
 #include "numkong/dot.h"
-#include "numkong/dots.h"
-#include "numkong/sets.h"
-#include "numkong/spatials.h"
+#include "numkong/dots.h"     // `nk_dots_pack_size_f32_serial`
+#include "numkong/sets.h"     // `nk_hammings_packed_u1_serial`
+#include "numkong/spatials.h" // `nk_angulars_packed_f32_serial`
 
-#include "cross.hpp"
+#include "cross.hpp" // `run_dots_packed`
 
 namespace ashvardanian::numkong::bench {
 

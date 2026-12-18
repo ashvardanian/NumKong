@@ -17,10 +17,10 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_f32_t`
 #include "numkong/curved/serial.h"
-#include "numkong/cast/rvv.h"
-#include "numkong/dot/rvv.h"
+#include "numkong/cast/rvv.h" // `nk_bf16m1_to_f32m2_rvv_`
+#include "numkong/dot/rvv.h"  // `nk_dot2_f64m1_rvv_`
 
 #if defined(__cplusplus)
 extern "C" {

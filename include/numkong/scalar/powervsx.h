@@ -24,7 +24,7 @@
 #if NUMKONG_ARCH_PPC64_
 #if NUMKONG_ARCH_PPC64_POWERVSX_
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_f32_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -12,9 +12,9 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_GENOA_
 
-#include "numkong/dot/genoa.h"
+#include "numkong/dot/genoa.h"      // `nk_dot_through_bf16_state_genoa_t_`, `nk_dot_through_bf16_init_genoa_`
 #include "numkong/dots/serial.h"    // `nk_define_cross_pack_size_`
-#include "numkong/dots/haswell.h"   // transposed packing; Genoa implies Haswell
+#include "numkong/dots/haswell.h"   // `nk_dots_pack_transposed_b16_haswell_`
 #include "numkong/cast/icelake.h"   // `nk_load_e4m3x32_to_bf16x32_icelake_`
 #include "numkong/dot/skylake.h"    // `nk_dot_through_f32_finalize_skylake_`
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`

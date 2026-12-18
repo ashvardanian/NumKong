@@ -15,10 +15,10 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_ALDER_
 
-#include "numkong/dot/alder.h"      // Alder-specific dot product helpers
-#include "numkong/dot/haswell.h"    // Haswell partial load functions
+#include "numkong/dot/alder.h"      // `nk_dot_i8x32_state_alder_t`
+#include "numkong/dot/haswell.h"    // `nk_dot_nvfp4x128_operand_haswell_t`
 #include "numkong/cast/haswell.h"   // `nk_partial_load_b8x32_haswell_`
-#include "numkong/dots/serial.h"    // GEMM macro definitions
+#include "numkong/dots/serial.h"    // `nk_define_cross_packed_shape_`
 #include "numkong/dots/haswell.h"   // `nk_load_scaled_mxfp4x128_haswell_`, `nk_load_e2m3x32_to_i8x32_haswell_`
 #include "numkong/reduce/haswell.h" // `nk_reduce_moments_contiguous_i8_haswell_`
 #include "numkong/reduce/alder.h"   // `nk_reduce_moments_contiguous_u8_alder_`

@@ -10,7 +10,7 @@
 
 #include <cstddef> // `std::size_t`
 
-#include "numkong/types.hpp"
+#include "numkong/types.hpp"  // `i`
 #include "numkong/vector.hpp" // `ashvardanian::numkong::vector`
 
 namespace ashvardanian::numkong::test {

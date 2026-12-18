@@ -17,7 +17,7 @@
 
 #include "numkong/shapes.h" // `nk_hausdorffs_error_bound`
 
-#include "harness.hpp"
+#include "harness.hpp" // `error_stats_t`
 
 namespace ashvardanian::numkong::test {
 namespace {

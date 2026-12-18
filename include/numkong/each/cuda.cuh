@@ -18,8 +18,8 @@
 
 #if NUMKONG_ARCH_CUDA_
 
-#include "numkong/cuda.cuh"
-#include "numkong/each/simt.cuh"
+#include "numkong/cuda.cuh"      // `nk_device_leave_cuda_`
+#include "numkong/each/simt.cuh" // `nk_each_swiglu_arguments_t`
 
 #if defined(__cplusplus)
 extern "C" {

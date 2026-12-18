@@ -16,9 +16,9 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128_
 
-#include "numkong/dot/v128.h"
+#include "numkong/dot/v128.h"    // `nk_dot_bf16x8_state_v128_t`
 #include "numkong/reduce/v128.h" // `nk_reduce_moments_recursive_i8_v128_`
-#include "numkong/dots/serial.h"
+#include "numkong/dots/serial.h" // `nk_cross_packed_buffer_header_t`, `nk_cross_pack_scales_bytes_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

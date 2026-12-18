@@ -9,9 +9,9 @@
 #ifndef NUMKONG_SPATIAL_SERIAL_H
 #define NUMKONG_SPATIAL_SERIAL_H
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_u32_t`
 #include "numkong/scalar/serial.h" // `nk_rsqrt_f32_serial_`
-#include "numkong/cast/serial.h"
+#include "numkong/cast/serial.h"   // `nk_bf16_to_f32_serial_`
 #include "numkong/dot/serial.h" // `nk_dot_f64x2_state_serial_t`
 
 #if defined(__cplusplus)

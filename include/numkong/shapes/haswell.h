@@ -49,7 +49,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#include "numkong/types.h"
+#include "numkong/types.h"              // `nk_f32_t`
 #include "numkong/cast/haswell.h"       // `nk_load_f16x8_to_f32x8_haswell_`
 #include "numkong/scalar/haswell.h"     // `nk_rsqrt_f32_haswell_`
 #include "numkong/shapes/serial.h"      // `nk_shapes_best_flip_f32_serial_`, `nk_shapes_simplex_next_tile_f16_serial_`

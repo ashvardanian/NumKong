@@ -19,8 +19,8 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEON_
 
-#include "numkong/dots/serial.h"
-#include "numkong/dot/neon.h"
+#include "numkong/dots/serial.h" // `nk_cross_packed_buffer_header_t`
+#include "numkong/dot/neon.h"    // `nk_dot_scaled_f32_state_neon_t`
 #include "numkong/reduce/neon.h" // `nk_reduce_moments_chunked_f32_neon_`
 
 #if defined(__cplusplus)

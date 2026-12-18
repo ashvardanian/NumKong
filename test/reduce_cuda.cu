@@ -9,7 +9,7 @@
 #include "backend_device.hpp" // `cuda_backend_t`
 
 #if NUMKONG_ARCH_CUDA_
-#include "reduce.hpp"
+#include "reduce.hpp" // `test_reduce_moments`
 #endif // NUMKONG_ARCH_CUDA_
 
 namespace ashvardanian::numkong::test {

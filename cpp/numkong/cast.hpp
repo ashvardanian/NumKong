@@ -26,12 +26,12 @@
 #include <span>        // `std::span`
 #include <type_traits> // `std::is_same_v`
 
-#include "numkong/cast.h"
+#include "numkong/cast.h" // `nk_cast_best`
 
 #include "numkong/devices.hpp" // `default_capabilities`
-#include "numkong/tensor.hpp"
-#include "numkong/types.hpp"
-#include "numkong/vector.hpp"
+#include "numkong/tensor.hpp"  // `data`
+#include "numkong/types.hpp"   // `f32_t`
+#include "numkong/vector.hpp"  // `data`
 
 namespace ashvardanian::numkong {
 

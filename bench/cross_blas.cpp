@@ -11,7 +11,7 @@
 
 #include <fmt/format.h> // `fmt::format`
 
-#include "harness.hpp"
+#include "harness.hpp" // `bench_settings_t`
 
 namespace ashvardanian::numkong::bench {
 

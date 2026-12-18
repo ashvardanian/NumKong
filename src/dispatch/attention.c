@@ -4,8 +4,8 @@
  *  @date September 28, 2026
  *  @brief The attention capability lists, @c _best dispatch points and @c nk_attention_find_kernel.
  */
-#include "dispatch.h"
-#include "numkong/attention.h"
+#include "dispatch.h"          // `nk_capability_kernels_t`
+#include "numkong/attention.h" // `nk_attention_pack_size_bf16_best`
 
 static nk_capability_kernels_t const *nk_attention_pack_size_bf16_capabilities(void) {
     enum {

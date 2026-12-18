@@ -25,10 +25,10 @@
 
 #include <type_traits> // `std::is_same_v`
 
-#include "numkong/scalar.h"
+#include "numkong/scalar.h" // `nk_f32_sqrt_best`
 
 #include "numkong/devices.hpp" // `default_capabilities`
-#include "numkong/types.hpp"
+#include "numkong/types.hpp"   // `a_numeric_dtype`
 
 namespace ashvardanian::numkong {
 

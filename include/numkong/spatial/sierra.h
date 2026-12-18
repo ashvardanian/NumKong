@@ -27,7 +27,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SIERRA_
 
-#include "numkong/types.h"
+#include "numkong/types.h"           // `nk_u32_t`
 #include "numkong/reduce/haswell.h"  // `nk_reduce_add_i32x8_haswell_`
 #include "numkong/spatial/haswell.h" // `nk_angular_normalize_f32_haswell_`
 #include "numkong/dot/sierra.h"      // `nk_dot_nvfp4_with_norms_sierra_`

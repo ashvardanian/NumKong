@@ -43,7 +43,7 @@
 #if NUMKONG_ARCH_PPC64_
 #if NUMKONG_ARCH_PPC64_POWERVSX_
 
-#include "numkong/types.h"
+#include "numkong/types.h"               // `nk_vu64x2_t`
 #include "numkong/cast/powervsx.h"       // `nk_load_f16x4_as_f32_powervsx_`
 #include "numkong/scalar/powervsx.h"     // `nk_sqrt_f32_powervsx_`, `nk_sqrt_f64_powervsx_`
 #include "numkong/shapes/serial.h"       // `nk_shapes_best_flip_f32_serial_`, `nk_shapes_simplex_next_tile_f16_serial_`

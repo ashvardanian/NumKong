@@ -22,7 +22,7 @@
 #if NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_CUDA_AMPERE_
 
-#include "numkong/dots/ampere.cuh"
+#include "numkong/dots/ampere.cuh" // `nk_cross_packed_f64_ampere_`
 #include "numkong/spatials/cuda.cuh"
 
 #if defined(__cplusplus)

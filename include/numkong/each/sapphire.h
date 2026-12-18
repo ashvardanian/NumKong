@@ -22,7 +22,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SAPPHIRE_
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_e4m3_t`
 #include "numkong/cast/sapphire.h" // `nk_e4m3x16_to_f16x16_sapphire_`
 #include "numkong/cast/icelake.h"  // `nk_cast_icelake`
 

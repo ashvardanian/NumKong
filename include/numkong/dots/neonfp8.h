@@ -15,7 +15,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONFP8_
 
-#include "numkong/dots/serial.h"
+#include "numkong/dots/serial.h" // `nk_define_cross_pack_size_`
 #include "numkong/dots/neon.h" // `nk_dots_reduce_sumsq_e4m3_neon_`
 #include "numkong/cast/neon.h" // `nk_load_b128_neon_`, `nk_store_b128_neon_`
 #include "numkong/dot/neonfp8.h" // `nk_load_scaled_e4m3x32_neonfp8_`, `nk_dot_scaled_e4m3x32_update_neonfp8`

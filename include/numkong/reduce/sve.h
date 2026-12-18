@@ -21,7 +21,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SVE_
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_i64_t`
 
 NUMKONG_INLINE nk_f64_t nk_unpoison_f64_sve_(nk_f64_t v) NUMKONG_STREAMABLE_ {
     nk_unpoison_(&v, sizeof(v));

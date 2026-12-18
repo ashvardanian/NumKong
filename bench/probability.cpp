@@ -5,9 +5,9 @@
  *  @brief KL-divergence and Jensen-Shannon distance benchmarks.
  */
 
-#include "numkong/probability.h"
+#include "numkong/probability.h" // `nk_kld_f64_serial`
 
-#include "harness.hpp"
+#include "harness.hpp" // `run_dense`
 
 namespace ashvardanian::numkong::bench {
 

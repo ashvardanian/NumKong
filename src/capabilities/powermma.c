@@ -8,5 +8,5 @@
 #define NUMKONG_TARGET_POWERVSX 0
 #include "numkong/numkong.h"
 
-#include "numkong/dots/powermma.h"
-#include "numkong/spatials/powermma.h"
+#include "numkong/dots/powermma.h"     // `nk_dots_pack_i8_powermma`
+#include "numkong/spatials/powermma.h" // `nk_define_cross_normalized_packed_`

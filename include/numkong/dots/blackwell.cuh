@@ -33,7 +33,7 @@
 #include <cuda.h> // `CUtensorMap`, `cuTensorMapEncodeTiled`
 
 #include "numkong/dots/ada.cuh" // `nk_e2m3x4_to_e4m3x4_ada_`, `nk_e3m2x4_to_e5m2x4_ada_`
-#include "numkong/dots/ampere.cuh"
+#include "numkong/dots/ampere.cuh" // `nk_shared_address_ampere_`
 
 #if defined(__cplusplus)
 extern "C" {

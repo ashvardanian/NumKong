@@ -67,8 +67,8 @@
 #ifndef NUMKONG_MAXSIM_H
 #define NUMKONG_MAXSIM_H
 
-#include "numkong/types.h"
-#include "numkong/capabilities.h"
+#include "numkong/types.h"        // `nk_f32_t`
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -540,16 +540,16 @@ NUMKONG_API nk_status_t nk_maxsim_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/maxsim/serial.h"
-#include "numkong/maxsim/haswell.h"
-#include "numkong/maxsim/alder.h"
-#include "numkong/maxsim/icelake.h"
-#include "numkong/maxsim/genoa.h"
-#include "numkong/maxsim/sapphireamx.h"
-#include "numkong/maxsim/neonsdot.h"
-#include "numkong/maxsim/sme.h"
-#include "numkong/maxsim/v128.h"
-#include "numkong/maxsim/v128relaxed.h"
+#include "numkong/maxsim/serial.h"      // `nk_maxsim_pack_size_bf16_serial`
+#include "numkong/maxsim/haswell.h"     // `nk_maxsim_pack_size_bf16_haswell`
+#include "numkong/maxsim/alder.h"       // `nk_maxsim_pack_size_bf16_alder`
+#include "numkong/maxsim/icelake.h"     // `nk_maxsim_pack_size_f32_icelake`
+#include "numkong/maxsim/genoa.h"       // `nk_maxsim_pack_size_bf16_genoa`
+#include "numkong/maxsim/sapphireamx.h" // `nk_maxsim_pack_size_f32_sapphireamx`
+#include "numkong/maxsim/neonsdot.h"    // `nk_maxsim_pack_size_bf16_neonsdot`
+#include "numkong/maxsim/sme.h"         // `nk_maxsim_packed_f16_sme`
+#include "numkong/maxsim/v128.h"        // `nk_maxsim_moments_f32x4x2_v128_`
+#include "numkong/maxsim/v128relaxed.h" // `nk_maxsim_packed_bf16_v128relaxed`
 
 #if defined(__cplusplus)
 extern "C" {

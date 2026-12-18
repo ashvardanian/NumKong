@@ -8,8 +8,8 @@
 
 #include "numkong/dots.hpp" // `nk::dots_pack`, `nk::hammings_packed`, `nk::jaccards_packed`
 
-#include "harness.hpp"
-#include "cross.hpp"
+#include "harness.hpp" // `run_kernel_case`, `error_stats_t`
+#include "cross.hpp"   // `test_dots_packed`
 
 namespace ashvardanian::numkong::test {
 

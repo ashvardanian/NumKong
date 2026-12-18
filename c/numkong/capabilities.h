@@ -1589,10 +1589,10 @@ NUMKONG_API nk_status_t nk_find_kernel_punned(nk_kernel_kind_t kind, nk_dtype_t 
  *  process-wide AMX request the library makes as it loads. GPU runtime services live only in the
  *  library, so a header-only unit answers `nk_missing_library_k` for each vendor, even in nvcc. */
 #if NUMKONG_HEADER_ONLY
-#include "numkong/cpu.h"
-#include "numkong/cuda.cuh"
-#include "numkong/rocm.cuh"
-#include "numkong/metal.h"
+#include "numkong/cpu.h"    // `nk_capabilities_detected_cpu_`
+#include "numkong/cuda.cuh" // `CUresult`
+#include "numkong/rocm.cuh" // `nk_define_roots_simt_`
+#include "numkong/metal.h"  // `objc_autoreleasePoolPop`
 
 NUMKONG_API nk_status_t nk_capabilities_detected_cpu(nk_capability_t *capabilities) {
     *capabilities = nk_capabilities_detected_cpu_();

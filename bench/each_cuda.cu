@@ -7,8 +7,8 @@
 
 #include "numkong/each.h" // `nk_each_*_cuda`, `nk_each_*_ampere`, `nk_each_*_ada`
 
-#include "cross.hpp"
-#include "backend_cuda.hpp"
+#include "cross.hpp"        // `run_each`
+#include "backend_cuda.hpp" // `cuda_backend_t`
 
 namespace ashvardanian::numkong::bench {
 

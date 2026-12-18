@@ -8,7 +8,7 @@
 #define NUMKONG_TARGET_NEON 0
 #include "numkong/numkong.h"
 
-#include "numkong/reduce/sve.h"
-#include "numkong/dot/sve.h"
-#include "numkong/set/sve.h"
-#include "numkong/spatial/sve.h"
+#include "numkong/reduce/sve.h"  // `nk_unpoison_f64_sve_`
+#include "numkong/dot/sve.h"     // `nk_dot_f32_sve`
+#include "numkong/set/sve.h"     // `nk_hamming_u1_sve`
+#include "numkong/spatial/sve.h" // `nk_angular_f32_sve`

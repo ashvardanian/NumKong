@@ -12,7 +12,7 @@
 #if NUMKONG_ARCH_METAL_
 #if NUMKONG_ARCH_METAL_APPLE9_
 #include "numkong/dots/apple9.h"
-#include "numkong/spatials/metal.h"
+#include "numkong/spatials/metal.h" // `nk_define_spatials_metal_`
 
 #if defined(__cplusplus)
 extern "C" {

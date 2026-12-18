@@ -29,8 +29,8 @@
 #if NUMKONG_ARCH_PPC64_POWERVSX_
 
 #include "numkong/cast/powervsx.h" // `nk_load_b128_powervsx_`, `nk_partial_load_b32x4_powervsx_`
-#include "numkong/dot/powervsx.h"
-#include "numkong/dots/serial.h"
+#include "numkong/dot/powervsx.h"  // `nk_dot_nvfp4x128_state_powervsx_t`
+#include "numkong/dots/serial.h"   // `nk_cross_packed_buffer_header_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -6,14 +6,14 @@
  */
 #include "numkong/numkong.h"
 
-#include "numkong/scalar/powervsx.h"
-#include "numkong/cast/powervsx.h"
-#include "numkong/dot/powervsx.h"
-#include "numkong/set/powervsx.h"
-#include "numkong/spatial/powervsx.h"
-#include "numkong/geospatial/powervsx.h"
-#include "numkong/shapes/powervsx.h"
-#include "numkong/alignments/powervsx.h"
-#include "numkong/dots/powervsx.h"
-#include "numkong/sets/powervsx.h"
-#include "numkong/spatials/powervsx.h"
+#include "numkong/scalar/powervsx.h"     // `nk_f32_fma_powervsx`
+#include "numkong/cast/powervsx.h"       // `nk_cast_powervsx`
+#include "numkong/dot/powervsx.h"        // `nk_dot_i8_powervsx`
+#include "numkong/set/powervsx.h"        // `nk_hamming_u1_powervsx`
+#include "numkong/spatial/powervsx.h"    // `nk_angular_i8_powervsx`
+#include "numkong/geospatial/powervsx.h" // `nk_sqeuclideans3d_i32_powervsx`
+#include "numkong/shapes/powervsx.h"     // `nk_shapes_pack_f16_powervsx`
+#include "numkong/alignments/powervsx.h" // `nk_alignment_f64_powervsx`
+#include "numkong/dots/powervsx.h"       // `nk_dots_pack_transposed_f32_powervsx`
+#include "numkong/sets/powervsx.h"       // `nk_define_cross_normalized_packed_`
+#include "numkong/spatials/powervsx.h"   // `nk_define_cross_normalized_packed_`

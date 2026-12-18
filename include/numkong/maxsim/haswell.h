@@ -20,7 +20,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_f32_t`
 #include "numkong/maxsim/serial.h" // `nk_maxsim_packed_header_t`
 #include "numkong/dot/haswell.h"   // `nk_dot_bf16_through_f32_haswell_`, `nk_dot_f32_through_f64_haswell_`
 

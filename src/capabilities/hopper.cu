@@ -12,9 +12,9 @@
 #define NUMKONG_TARGET_ADA 0
 #include "numkong/numkong.h"
 
-#include "numkong/dots/hopper.cuh"
-#include "numkong/spatials/hopper.cuh"
-#include "numkong/attention/hopper.cuh"
+#include "numkong/dots/hopper.cuh"      // `nk_define_cross_cuda_`
+#include "numkong/spatials/hopper.cuh"  // `nk_define_cross_cuda_`
+#include "numkong/attention/hopper.cuh" // `nk_define_attention_pack_size_simt_`
 
 /** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
 enum { nk_probe_threads_hopper_k = 1 };

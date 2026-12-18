@@ -155,8 +155,8 @@
 #ifndef NUMKONG_ATTENTION_H
 #define NUMKONG_ATTENTION_H
 
-#include "numkong/types.h"
-#include "numkong/capabilities.h"
+#include "numkong/types.h"        // `nk_workspace_t`
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -5846,34 +5846,34 @@ NUMKONG_API nk_status_t nk_attention_find_kernel(nk_kernel_kind_t kind, nk_dtype
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/attention/serial.h"
-#include "numkong/attention/haswell.h"
-#include "numkong/attention/skylake.h"
-#include "numkong/attention/icelake.h"
-#include "numkong/attention/genoa.h"
-#include "numkong/attention/sapphireamx.h"
-#include "numkong/attention/diamondamx.h"
-#include "numkong/attention/sme.h"
-#include "numkong/attention/neon.h"
-#include "numkong/attention/neonbfdot.h"
-#include "numkong/attention/neonfhm.h"
-#include "numkong/attention/neonsdot.h"
-#include "numkong/attention/rvv.h"
-#include "numkong/attention/v128.h"
-#include "numkong/attention/v128relaxed.h"
-#include "numkong/attention/cuda.cuh"
-#include "numkong/attention/rocm.cuh"
-#include "numkong/attention/ampere.cuh"
-#include "numkong/attention/hopper.cuh"
-#include "numkong/attention/blackwell.cuh"
-#include "numkong/attention/blackwellrtx.cuh"
-#include "numkong/attention/blackwellultra.cuh"
-#include "numkong/attention/cdna3.cuh"
-#include "numkong/attention/cdna4.cuh"
-#include "numkong/attention/cdna5.cuh"
-#include "numkong/attention/metal.h"
-#include "numkong/attention/apple9.h"
-#include "numkong/attention/apple10.h"
+#include "numkong/attention/serial.h"           // `nk_attention_pack_size_bf16_serial`
+#include "numkong/attention/haswell.h"          // `nk_attention_pack_size_bf16_haswell`
+#include "numkong/attention/skylake.h"          // `nk_attention_pack_size_bf16_skylake`
+#include "numkong/attention/icelake.h"          // `nk_attention_pack_size_i8_icelake`
+#include "numkong/attention/genoa.h"            // `nk_attention_pack_size_bf16_genoa`
+#include "numkong/attention/sapphireamx.h"      // `nk_attention_pack_size_bf16_sapphireamx`
+#include "numkong/attention/diamondamx.h"       // `nk_attention_pack_size_e4m3_diamondamx`
+#include "numkong/attention/sme.h"              // `nk_attention_pack_size_bf16_sme`
+#include "numkong/attention/neon.h"             // `nk_attention_pack_size_bf16_neon`
+#include "numkong/attention/neonbfdot.h"        // `nk_attention_pack_size_bf16_neonbfdot`
+#include "numkong/attention/neonfhm.h"          // `nk_attention_pack_size_f16_neonfhm`
+#include "numkong/attention/neonsdot.h"         // `nk_attention_pack_size_i8_neonsdot`
+#include "numkong/attention/rvv.h"              // `nk_attention_pack_size_bf16_rvv`
+#include "numkong/attention/v128.h"             // `nk_attention_load_bf16x4_v128_`
+#include "numkong/attention/v128relaxed.h"      // `nk_attention_pack_size_bf16_v128relaxed`
+#include "numkong/attention/cuda.cuh"           // `nk_define_attention_baseline_cuda_`
+#include "numkong/attention/rocm.cuh"           // `nk_define_attention_baseline_rocm_`
+#include "numkong/attention/ampere.cuh"         // `nk_define_attention_pack_size_simt_`
+#include "numkong/attention/hopper.cuh"         // `nk_define_attention_pack_size_simt_`
+#include "numkong/attention/blackwell.cuh"      // `nk_attention_pack_size_i8_blackwell`
+#include "numkong/attention/blackwellrtx.cuh"   // `nk_define_attention_pack_size_simt_`
+#include "numkong/attention/blackwellultra.cuh" // `nk_attention_pack_size_i8_blackwellultra`
+#include "numkong/attention/cdna3.cuh"          // `nk_define_attention_pack_size_simt_`
+#include "numkong/attention/cdna4.cuh"          // `nk_define_attention_pack_size_simt_`
+#include "numkong/attention/cdna5.cuh"          // `nk_define_attention_pack_size_simt_`
+#include "numkong/attention/metal.h"            // `nk_attention_pack_size_bf16_metal`
+#include "numkong/attention/apple9.h"           // `nk_attention_pack_size_bf16_apple9`
+#include "numkong/attention/apple10.h"          // `nk_attention_pack_size_bf16_apple10`
 
 #if defined(__cplusplus)
 extern "C" {

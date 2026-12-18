@@ -46,7 +46,7 @@
 #if NUMKONG_ARCH_PPC64_
 #if NUMKONG_ARCH_PPC64_POWERMMA_
 
-#include "numkong/types.h"
+#include "numkong/types.h"       // `nk_workspace_t`
 #include "numkong/dots/serial.h" // `nk_cross_packed_buffer_header_t`, `nk_dots_reduce_sumsq_bf16_serial_`
 #include "numkong/dot/powervsx.h" // `nk_e4m3x4_to_f32x4_powervsx_`
 

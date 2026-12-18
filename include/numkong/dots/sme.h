@@ -81,7 +81,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SME_
 
-#include "numkong/types.h"
+#include "numkong/types.h"       // `nk_workspace_t`
 #include "numkong/dots/serial.h" // `nk_cross_operand_t`, `nk_cross_scaled_exact_wide_mxfp4_serial_`
 #include "numkong/reduce/sve.h"  // `nk_svaddv_f32_`
 

@@ -6,7 +6,7 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "backend_cuda.hpp"
+#include "backend_cuda.hpp" // `expect_device_success`
 
 namespace ashvardanian::numkong::test {
 

@@ -15,8 +15,8 @@
 
 #if NUMKONG_ARCH_CUDA_
 
-#include "numkong/cuda.cuh"
-#include "numkong/geospatial/simt.cuh"
+#include "numkong/cuda.cuh"            // `nk_launch_resident_cuda_`
+#include "numkong/geospatial/simt.cuh" // `nk_geodesics_pack_arguments_simt_t`
 
 #if defined(__cplusplus)
 extern "C" {

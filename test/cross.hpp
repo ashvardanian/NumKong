@@ -31,7 +31,7 @@
 #include "numkong/spatial.h"  // `nk_angular_error_bound`, `nk_euclidean_error_bound`
 #include "numkong/spatials.h" // `nk_angulars_packed_*`, `nk_euclideans_packed_*`
 
-#include "harness.hpp"
+#include "harness.hpp" // `error_stats_t`
 
 namespace ashvardanian::numkong::test {
 

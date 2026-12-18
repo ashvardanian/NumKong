@@ -86,7 +86,7 @@
  *  MSan does not report false positives. */
 #if defined(__has_feature)
 #if __has_feature(memory_sanitizer)
-#include <sanitizer/msan_interface.h>
+#include <sanitizer/msan_interface.h> // `__msan_unpoison`
 #define nk_unpoison_(ptr, size) __msan_unpoison((ptr), (size))
 #endif
 #endif
@@ -1473,22 +1473,22 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
 
 /* Include the relevant intrinsics headers */
 #if defined(_MSC_VER)
-#include <intrin.h>
+#include <intrin.h> // `__m512i`
 #endif
 #if NUMKONG_ARCH_ARM64_NEON_
-#include <arm_neon.h>
+#include <arm_neon.h> // `uint8x16_t`
 #endif
 #if NUMKONG_ARCH_ARM64_SVE_
 #include <arm_sve.h>
 #endif
 #if NUMKONG_ARCH_ARM64_SME_
-#include <arm_sme.h>
+#include <arm_sme.h> // `__arm_streaming`
 #endif
 #if NUMKONG_ARCH_X8664_HASWELL_
-#include <immintrin.h>
+#include <immintrin.h> // `__m512i`
 #endif
 #if NUMKONG_ARCH_RISCV64_RVV_
-#include <riscv_vector.h>
+#include <riscv_vector.h> // `__riscv_v`
 #endif
 /*  The LASX and POWER9 intrinsics headers open in the same target region as their kernels.
  *  GCC 15 defines @c __loongarch_asx and @c __POWER9_VECTOR__ there, while Clang defines them
@@ -1509,7 +1509,7 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
 #pragma GCC push_options
 #pragma GCC target("power9-vector")
 #endif
-#include <altivec.h>
+#include <altivec.h> // `__vector`
 #if !defined(__clang__)
 #pragma GCC pop_options
 #endif
@@ -1525,7 +1525,7 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
 #endif
 #endif
 #if NUMKONG_ARCH_WASM_V128_
-#include <wasm_simd128.h>
+#include <wasm_simd128.h> // `v128_t`
 #endif
 /*  Host-only units include neither runtime, as the two clash; vendor units probe the devices. */
 #if NUMKONG_ARCH_CUDA_ && defined(__CUDACC__) && !defined(__HIP__)

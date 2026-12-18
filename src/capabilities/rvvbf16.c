@@ -8,5 +8,5 @@
 #define NUMKONG_TARGET_RVV 0
 #include "numkong/numkong.h"
 
-#include "numkong/dot/rvvbf16.h"
-#include "numkong/spatial/rvvbf16.h"
+#include "numkong/dot/rvvbf16.h"     // `nk_dot_bf16_rvvbf16`
+#include "numkong/spatial/rvvbf16.h" // `nk_angular_bf16_rvvbf16`

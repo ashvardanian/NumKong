@@ -12,8 +12,8 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128_
 
-#include "numkong/spatial/v128.h"
-#include "numkong/dots/v128.h"
+#include "numkong/spatial/v128.h" // `nk_angular_through_f32_from_dot_v128_`
+#include "numkong/dots/v128.h"    // `nk_dots_reduce_sumsq_i8_v128_`
 
 #if defined(__cplusplus)
 extern "C" {

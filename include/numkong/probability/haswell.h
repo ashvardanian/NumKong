@@ -12,7 +12,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#include "numkong/types.h"
+#include "numkong/types.h"              // `nk_f64_t`
 #include "numkong/reduce/haswell.h"     // `nk_reduce_add_f32x8_haswell_`, `nk_reduce_add_f64x4_haswell_`
 #include "numkong/cast/haswell.h"       // `nk_partial_load_f16x8_to_f32x8_haswell_`, `nk_partial_load_b64x4_haswell_`
 #include "numkong/probability/serial.h" // `NUMKONG_F32_DIVISION_EPSILON`

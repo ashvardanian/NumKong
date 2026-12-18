@@ -11,9 +11,9 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128RELAXED_
 
-#include "numkong/types.h"
+#include "numkong/types.h"     // `nk_u8_t`
 #include "numkong/cast/v128.h" // `nk_bf16x4_to_f32x4_v128_`, `nk_f32x4_to_bf16x4_v128_`
-#include "numkong/cast/serial.h"
+#include "numkong/cast/serial.h" // `nk_cast_operand_t`, `nk_ue8m0_to_f32_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

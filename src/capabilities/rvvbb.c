@@ -6,5 +6,5 @@
  */
 #include "numkong/numkong.h"
 
-#include "numkong/dot/rvvbb.h"
-#include "numkong/set/rvvbb.h"
+#include "numkong/dot/rvvbb.h" // `nk_dot_u1_rvvbb`
+#include "numkong/set/rvvbb.h" // `nk_hamming_u1_rvvbb`

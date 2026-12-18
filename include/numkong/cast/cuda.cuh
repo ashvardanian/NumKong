@@ -17,8 +17,8 @@
 
 #if NUMKONG_ARCH_CUDA_
 
-#include "numkong/cuda.cuh"
-#include "numkong/cast/simt.cuh"
+#include "numkong/cuda.cuh"      // `nk_launch_resident_cuda_`
+#include "numkong/cast/simt.cuh" // `nk_cast_block_scaled_arguments_t`, `nk_cast_threads_simt_k`
 
 #if defined(__cplusplus)
 extern "C" {

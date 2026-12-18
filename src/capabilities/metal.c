@@ -6,14 +6,14 @@
  */
 #include "numkong/numkong.h"
 
-#include "numkong/metal.h"
-#include "numkong/attention/metal.h"
-#include "numkong/dots/metal.h"
-#include "numkong/each/metal.h"
-#include "numkong/cast/metal.h"
-#include "numkong/spatials/metal.h"
-#include "numkong/shapes/metal.h"
-#include "numkong/alignments/metal.h"
+#include "numkong/metal.h"            // `objc_autoreleasePoolPop`
+#include "numkong/attention/metal.h"  // `nk_attention_pack_i8_metal`
+#include "numkong/dots/metal.h"       // `nk_define_cross_metal_`
+#include "numkong/each/metal.h"       // `nk_each_sum_f32_metal`
+#include "numkong/cast/metal.h"       // `nk_cast_metal`
+#include "numkong/spatials/metal.h"   // `nk_define_spatials_metal_`
+#include "numkong/shapes/metal.h"     // `nk_rmsds_packed_f16_metal`
+#include "numkong/alignments/metal.h" // `nk_alignment_f32_metal`
 
 NUMKONG_API nk_metal_context_t *nk_contexts_metal_(os_unfair_lock_t *contexts_lock) {
     static nk_metal_context_t contexts[nk_metal_contexts_max_k];

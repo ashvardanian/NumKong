@@ -19,7 +19,7 @@
 #if NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_CUDA_BLACKWELL_
 
-#include "numkong/dots/blackwell.cuh"
+#include "numkong/dots/blackwell.cuh" // `nk_define_cross_tma_blackwell_`
 #include "numkong/spatials/ampere.cuh"
 
 #if defined(__cplusplus)

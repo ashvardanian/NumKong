@@ -26,7 +26,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_ICELAKE_
 
-#include "numkong/dot/icelake.h"
+#include "numkong/dot/icelake.h"    // `nk_dot_i8x64_state_icelake_t`
 #include "numkong/cast/haswell.h"   // `nk_load_b128_haswell_`
 #include "numkong/cast/skylake.h"   // `nk_load_b512_skylake_`
 #include "numkong/dots/serial.h"    // `nk_define_cross_pack_size_`

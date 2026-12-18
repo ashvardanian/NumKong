@@ -14,8 +14,8 @@
 
 #if NUMKONG_ARCH_CUDA_
 
-#include "numkong/cuda.cuh"
-#include "numkong/attention/simt.cuh"
+#include "numkong/cuda.cuh"           // `nk_memory_accessible_cuda_`
+#include "numkong/attention/simt.cuh" // `nk_attention_backward_arguments_t`
 #include "numkong/cast/simt.cuh" // `nk_bf16_to_f32_simt_`, `nk_e4m3_to_f32_simt_`
 
 #if defined(__cplusplus)

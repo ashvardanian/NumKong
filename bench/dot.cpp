@@ -5,11 +5,11 @@
  *  @brief Dot product benchmarks.
  */
 
-#include <complex> // std::complex
+#include <complex> // `std::complex`
 
-#include "numkong/dot.h"
+#include "numkong/dot.h" // `nk_dot_f64_serial`
 
-#include "harness.hpp"
+#include "harness.hpp" // `section`
 
 namespace ashvardanian::numkong::bench {
 

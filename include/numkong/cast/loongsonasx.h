@@ -26,7 +26,7 @@
 #if NUMKONG_ARCH_LOONGARCH64_
 #if NUMKONG_ARCH_LOONGARCH64_LOONGSONASX_
 
-#include "numkong/types.h"
+#include "numkong/types.h"              // `nk_b256_vec_t`
 #include "numkong/cast/serial.h"        // `nk_partial_load_b32x4_serial_`, `nk_partial_load_b64x4_serial_`
 #include "numkong/scalar/loongsonasx.h" // `nk_xvreplgr2vr_s_128_loongsonasx_`, `nk_xvfreplgr2vr_s_loongsonasx_`
 

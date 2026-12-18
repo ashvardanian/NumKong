@@ -16,7 +16,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONHALF_
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_f16_t`
 
 #if defined(__cplusplus)
 extern "C" {

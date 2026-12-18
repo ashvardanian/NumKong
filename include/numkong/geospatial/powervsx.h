@@ -29,7 +29,7 @@
 #if NUMKONG_ARCH_PPC64_
 #if NUMKONG_ARCH_PPC64_POWERVSX_
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_vi32x4_t`
 #include "numkong/cast/powervsx.h" // `nk_partial_load_b32x4_powervsx_`, `nk_partial_store_b64x2_powervsx_`
 #include "numkong/dot/powervsx.h"  // `nk_dot2_f64x2_powervsx_`
 

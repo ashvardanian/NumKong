@@ -68,7 +68,7 @@
 #ifndef NUMKONG_ATTENTION_SERIAL_H
 #define NUMKONG_ATTENTION_SERIAL_H
 
-#include "numkong/types.h"
+#include "numkong/types.h"              // `nk_e4m3_t`
 #include "numkong/capabilities.h"       // `nk_capability_t`
 #include "numkong/scalar/serial.h"      // `nk_f32_exp2_serial_`, `NUMKONG_F32_LOG2E_`
 #include "numkong/cast/serial.h"        // `nk_bf16_to_f32_serial_`, `nk_e4m3_to_f32_serial_`

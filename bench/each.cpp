@@ -5,12 +5,12 @@
  *  @brief Elementwise operations benchmarks, fma, blend, sum, scale.
  */
 
-#include <cstring> // std::memset
+#include <cstring> // `std::memset`
 
-#include "numkong/capabilities.h" // nk_kernel_kind_t
-#include "numkong/each.h"         // nk_each_swiglu_*, nk_each_rmsnorm_*
+#include "numkong/capabilities.h" // `nk_kernel_kind_t`, `nk_status_t`
+#include "numkong/each.h"         // `nk_each_scale_f64_serial`
 
-#include "cross.hpp"
+#include "cross.hpp" // `run_each`
 
 namespace ashvardanian::numkong::bench {
 

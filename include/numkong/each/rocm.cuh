@@ -13,8 +13,8 @@
 
 #if NUMKONG_ARCH_ROCM_
 
-#include "numkong/rocm.cuh"
-#include "numkong/each/simt.cuh"
+#include "numkong/rocm.cuh"      // `nk_device_leave_rocm_`
+#include "numkong/each/simt.cuh" // `nk_each_swiglu_arguments_t`
 
 #if defined(__cplusplus)
 extern "C" {

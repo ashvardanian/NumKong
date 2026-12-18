@@ -57,26 +57,26 @@
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
 
-#include "numkong/devices.hpp"
-#include "numkong/random.hpp"
-#include "numkong/scalar.hpp"
-#include "numkong/cast.hpp"
-#include "numkong/dot.hpp"
-#include "numkong/spatial.hpp"
-#include "numkong/spatials.hpp"
-#include "numkong/probability.hpp"
-#include "numkong/each.hpp"
-#include "numkong/reduce.hpp"
-#include "numkong/curved.hpp"
-#include "numkong/geospatial.hpp"
-#include "numkong/sparse.hpp"
-#include "numkong/set.hpp"
-#include "numkong/shapes.hpp"
-#include "numkong/alignments.hpp"
-#include "numkong/trigonometry.hpp"
-#include "numkong/dots.hpp"
-#include "numkong/attention.hpp"
-#include "numkong/maxsim.hpp"
-#include "numkong/tensor.hpp"
+#include "numkong/devices.hpp"      // `cpu`
+#include "numkong/random.hpp"       // `clamp`
+#include "numkong/scalar.hpp"       // `fma`
+#include "numkong/cast.hpp"         // `cast`
+#include "numkong/dot.hpp"          // `dot`
+#include "numkong/spatial.hpp"      // `angular`
+#include "numkong/spatials.hpp"     // `angulars_packed`
+#include "numkong/probability.hpp"  // `kld`
+#include "numkong/each.hpp"         // `add`
+#include "numkong/reduce.hpp"       // `sum`
+#include "numkong/curved.hpp"       // `bilinear`
+#include "numkong/geospatial.hpp"   // `terrain_pack`
+#include "numkong/sparse.hpp"       // `sparse_dot`
+#include "numkong/set.hpp"          // `hamming`
+#include "numkong/shapes.hpp"       // `shapes_pack`
+#include "numkong/alignments.hpp"   // `warping`
+#include "numkong/trigonometry.hpp" // `sin`
+#include "numkong/dots.hpp"         // `dots_pack`
+#include "numkong/attention.hpp"    // `attention_pack`
+#include "numkong/maxsim.hpp"       // `maxsim`
+#include "numkong/tensor.hpp"       // `row`
 
 #endif // NUMKONG_NUMKONG_HPP

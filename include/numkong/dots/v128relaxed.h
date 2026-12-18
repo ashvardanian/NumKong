@@ -16,9 +16,9 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128RELAXED_
 
-#include "numkong/dot/v128relaxed.h"
+#include "numkong/dot/v128relaxed.h" // `nk_dot_nvfp4x128_state_v128relaxed_t`
 #include "numkong/dots/v128.h" // `nk_dots_reduce_sumsq_i8_v128_`
-#include "numkong/dots/serial.h"
+#include "numkong/dots/serial.h"        // `nk_cross_packed_buffer_header_t`, `nk_define_cross_packed_shape_`
 #include "numkong/reduce/v128relaxed.h" // `nk_reduce_moments_contiguous_f32_v128relaxed_`
 
 #if defined(__cplusplus)

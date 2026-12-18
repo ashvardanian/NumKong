@@ -8,11 +8,11 @@
  */
 
 #include "numkong/dot.h"
-#include "numkong/dots.h"
-#include "numkong/sets.h"
-#include "numkong/spatials.h"
+#include "numkong/dots.h"     // `nk_dots_pack_size_f32_loongsonasx`
+#include "numkong/sets.h"     // `nk_hammings_packed_u1_loongsonasx`
+#include "numkong/spatials.h" // `nk_angulars_packed_f32_loongsonasx`
 
-#include "cross.hpp"
+#include "cross.hpp" // `run_dots_packed`
 
 namespace ashvardanian::numkong::bench {
 

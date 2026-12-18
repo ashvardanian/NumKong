@@ -53,7 +53,7 @@
 #ifndef NUMKONG_CURVED_H
 #define NUMKONG_CURVED_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -404,14 +404,14 @@ NUMKONG_API nk_status_t nk_curved_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/curved/serial.h"
-#include "numkong/curved/neon.h"
-#include "numkong/curved/neonbfdot.h"
-#include "numkong/curved/smef64.h"
-#include "numkong/curved/haswell.h"
-#include "numkong/curved/skylake.h"
-#include "numkong/curved/genoa.h"
-#include "numkong/curved/rvv.h"
+#include "numkong/curved/serial.h"    // `nk_bilinear_f32_serial`
+#include "numkong/curved/neon.h"      // `nk_bilinear_f64_neon`
+#include "numkong/curved/neonbfdot.h" // `nk_bilinear_bf16_neonbfdot`
+#include "numkong/curved/smef64.h"    // `nk_bilinear_f32_smef64`
+#include "numkong/curved/haswell.h"   // `nk_bilinear_f64_haswell`
+#include "numkong/curved/skylake.h"   // `nk_bilinear_f32_skylake`
+#include "numkong/curved/genoa.h"     // `nk_bilinear_bf16_genoa`
+#include "numkong/curved/rvv.h"       // `nk_bilinear_f32_rvv`
 
 #if defined(__cplusplus)
 extern "C" {

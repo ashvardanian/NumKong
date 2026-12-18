@@ -4,8 +4,8 @@
  *  @date September 28, 2026
  *  @brief The MaxSim capability lists, @c _best dispatch points and @c nk_maxsim_find_kernel.
  */
-#include "dispatch.h"
-#include "numkong/maxsim.h"
+#include "dispatch.h"       // `nk_capability_kernels_t`
+#include "numkong/maxsim.h" // `nk_maxsim_pack_size_bf16_best`
 
 static nk_capability_kernels_t const *nk_maxsim_pack_size_bf16_capabilities(void) {
     enum {

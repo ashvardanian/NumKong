@@ -17,7 +17,7 @@
 
 #include "numkong/cast.h" // `nk_block_scaled_elements_size`, `nk_block_scaled_scales_size`
 
-#include "harness.hpp"
+#include "harness.hpp" // `error_stats_t`, `dtype`
 
 namespace ashvardanian::numkong::test {
 

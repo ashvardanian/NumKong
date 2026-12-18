@@ -5,12 +5,12 @@
  *  @brief Batch operation benchmarks, RVV ISA family, RISC-V Vector.
  */
 
-#include "numkong/attention.h"
+#include "numkong/attention.h" // `nk_attention_pack_size_bf16_rvv`
 #include "numkong/dot.h"
-#include "numkong/dots.h"
-#include "numkong/spatials.h"
+#include "numkong/dots.h"     // `nk_dots_pack_size_e2m3_rvv`
+#include "numkong/spatials.h" // `nk_angulars_packed_f32_rvv`
 
-#include "cross.hpp"
+#include "cross.hpp" // `run_dots_packed`
 
 namespace ashvardanian::numkong::bench {
 

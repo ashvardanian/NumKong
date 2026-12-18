@@ -10,5 +10,5 @@
 #define NUMKONG_TARGET_SME 0
 #include "numkong/numkong.h"
 
-#include "numkong/dots/smebi32.h"
-#include "numkong/sets/smebi32.h"
+#include "numkong/dots/smebi32.h" // `nk_dots_pack_u1_smebi32`
+#include "numkong/sets/smebi32.h" // `nk_hammings_packed_u1_smebi32`

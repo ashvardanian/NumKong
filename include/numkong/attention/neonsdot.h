@@ -23,9 +23,9 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONSDOT_
 
-#include <arm_neon.h>
+#include <arm_neon.h> // `int32x4_t`
 
-#include "numkong/types.h"
+#include "numkong/types.h"            // `nk_size_t`
 #include "numkong/attention/serial.h" // `nk_attention_packed_header_t`, `nk_attention_pack_directory_`
 #include "numkong/cast/neon.h"        // `nk_load_b128_neon_`
 #include "numkong/each/neon.h"        // `nk_exp2_f32x4_neon_`, `nk_exp2_u8_i32x4_neon_`

@@ -9,7 +9,7 @@
 #include "backend_device.hpp" // `rocm_backend_t`
 
 #if NUMKONG_ARCH_ROCM_
-#include "cast.hpp"
+#include "cast.hpp" // `cast_t`
 
 #include <hip/hip_bf16.h> // `__hip_bfloat16_raw`, `__float2bfloat16`
 #include <hip/hip_fp16.h> // `__half_raw`, `__half2float`

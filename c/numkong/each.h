@@ -104,7 +104,7 @@
 #ifndef NUMKONG_EACH_H
 #define NUMKONG_EACH_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -3483,25 +3483,25 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/each/serial.h"
-#include "numkong/each/neon.h"
-#include "numkong/each/neonhalf.h"
-#include "numkong/each/neonbfdot.h"
-#include "numkong/each/neonfhm.h"
-#include "numkong/each/sme.h"
-#include "numkong/each/haswell.h"
-#include "numkong/each/skylake.h"
-#include "numkong/each/icelake.h"
-#include "numkong/each/genoa.h"
-#include "numkong/each/sapphire.h"
-#include "numkong/each/rvv.h"
-#include "numkong/each/v128.h"
-#include "numkong/each/v128relaxed.h"
-#include "numkong/each/cuda.cuh"
-#include "numkong/each/rocm.cuh"
-#include "numkong/each/ampere.cuh"
-#include "numkong/each/ada.cuh"
-#include "numkong/each/metal.h"
+#include "numkong/each/serial.h"      // `nk_each_sum_f64_serial`
+#include "numkong/each/neon.h"        // `nk_each_sum_f32_neon`
+#include "numkong/each/neonhalf.h"    // `nk_each_sum_f16_neonhalf`
+#include "numkong/each/neonbfdot.h"   // `nk_each_sum_bf16_neonbfdot`
+#include "numkong/each/neonfhm.h"     // `nk_each_fma_f16_neonfhm`
+#include "numkong/each/sme.h"         // `nk_exp2_split_f32x_sme_`
+#include "numkong/each/haswell.h"     // `nk_each_sum_f32_haswell`
+#include "numkong/each/skylake.h"     // `nk_each_sum_f64_skylake`
+#include "numkong/each/icelake.h"     // `nk_each_sum_i8_icelake`
+#include "numkong/each/genoa.h"       // `nk_each_rmsnorm_gradients_bf16_genoa`
+#include "numkong/each/sapphire.h"    // `nk_each_sum_f16_sapphire`
+#include "numkong/each/rvv.h"         // `nk_each_sum_f64_rvv`
+#include "numkong/each/v128.h"        // `nk_each_sum_f32_v128`
+#include "numkong/each/v128relaxed.h" // `nk_each_scale_f32_v128relaxed`
+#include "numkong/each/cuda.cuh"      // `nk_define_each_scale_simt_`
+#include "numkong/each/rocm.cuh"      // `nk_define_each_scale_simt_`
+#include "numkong/each/ampere.cuh"    // `nk_define_each_rmsnorm_simt_`
+#include "numkong/each/ada.cuh"       // `nk_define_each_rmsnorm_simt_`
+#include "numkong/each/metal.h"       // `nk_each_sum_f32_metal`
 
 #if defined(__cplusplus)
 extern "C" {

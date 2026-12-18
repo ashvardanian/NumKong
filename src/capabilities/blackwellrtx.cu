@@ -12,9 +12,9 @@
 #define NUMKONG_TARGET_ADA 0
 #include "numkong/numkong.h"
 
-#include "numkong/dots/blackwellrtx.cuh"
-#include "numkong/spatials/blackwellrtx.cuh"
-#include "numkong/attention/blackwellrtx.cuh"
+#include "numkong/dots/blackwellrtx.cuh"      // `nk_define_cross_cuda_`
+#include "numkong/spatials/blackwellrtx.cuh"  // `nk_define_cross_cuda_`
+#include "numkong/attention/blackwellrtx.cuh" // `nk_define_attention_pack_size_simt_`
 
 /** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
 enum { nk_probe_threads_blackwellrtx_k = 1 };

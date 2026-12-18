@@ -12,9 +12,9 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONBFDOT_
 
-#include "numkong/dots/serial.h"
+#include "numkong/dots/serial.h" // `nk_cross_packed_buffer_header_t`
 #include "numkong/dots/neon.h" // `nk_dots_transpose_rows_b16_neon_`, `nk_dots_rebased_scan_f32x4_neon_`
-#include "numkong/dot/neonbfdot.h"
+#include "numkong/dot/neonbfdot.h"    // `nk_dot_bf16x8_state_neonbfdot_t`
 #include "numkong/reduce/neonbfdot.h" // `nk_reduce_moments_chunked_bf16_neonbfdot_`
 
 #if defined(__cplusplus)

@@ -7,7 +7,7 @@
 #ifndef NUMKONG_CAST_SERIAL_H
 #define NUMKONG_CAST_SERIAL_H
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_e4m3_t`
 
 #if defined(__cplusplus)
 extern "C" {

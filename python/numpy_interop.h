@@ -12,7 +12,7 @@
 #define NUMKONG_PYTHON_NUMPY_INTEROP_H
 
 #define PY_SSIZE_T_CLEAN
-#include <Python.h>
+#include <Python.h> // `PyObject`
 
 #ifdef __cplusplus
 extern "C" {

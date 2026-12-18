@@ -16,7 +16,7 @@
 
 #include "numkong/capabilities.h" // `nk_configure_thread_cpu`, `nk_find_kernel_punned`
 
-#include "harness.hpp"
+#include "harness.hpp" // `error_stats_t`, `run_kernel_case`
 
 using namespace ashvardanian::numkong::test;
 

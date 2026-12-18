@@ -25,7 +25,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_GENOA_
 
-#include "numkong/attention/serial.h"  // shared packed-KV header/offsets, width-agnostic fallback
+#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`
 #include "numkong/attention/skylake.h" // `nk_attention_softmax_panel_skylake_`; Genoa implies Skylake
 #include "numkong/cast/icelake.h"      // `nk_load_e4m3x32_to_bf16x32_icelake_`
 #include "numkong/cast/skylake.h"      // `nk_bf16x16_to_f32x16_skylake_`

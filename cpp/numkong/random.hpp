@@ -20,7 +20,7 @@
 
 #include "numkong/cast.hpp"   // `nk::cast`, `nk::to_f32`
 #include "numkong/tensor.hpp" // `values_of`
-#include "numkong/types.hpp"
+#include "numkong/types.hpp"  // `i`, `a_numeric_dtype`
 
 namespace ashvardanian::numkong {
 

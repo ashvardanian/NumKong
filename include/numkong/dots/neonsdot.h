@@ -12,10 +12,10 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONSDOT_
 
-#include "numkong/dots/serial.h"
+#include "numkong/dots/serial.h" // `nk_cross_pack_scales_bytes_serial_`, `nk_define_cross_pack_size_`
 #include "numkong/dots/neon.h" // `nk_cross_scaled_exact_wide_nvfp4_neon_`
 #include "numkong/cast/neon.h" // `nk_load_b128_neon_`, `nk_store_b128_neon_`
-#include "numkong/dot/neonsdot.h"
+#include "numkong/dot/neonsdot.h"    // `nk_dot_i8x16_state_neonsdot_t`
 #include "numkong/reduce/neonsdot.h" // `nk_reduce_moments_chunked_i8_neonsdot_`
 
 #if defined(__cplusplus)

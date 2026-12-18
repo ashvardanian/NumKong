@@ -20,7 +20,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#include "numkong/types.h"
+#include "numkong/types.h"             // `nk_u32_t`
 #include "numkong/alignments/serial.h" // `nk_warping_sweep_f64_serial_`, `nk_alignment_sweep_f64_serial_`
 
 #if defined(__cplusplus)

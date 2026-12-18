@@ -7,9 +7,9 @@
  *  Extracted from numkong.c. Contains all distance-metric API functions, pointer-access wrappers,
  *  cdist, and supporting implement_* helpers.
  */
-#include "distance.h"
+#include "distance.h" // `api_euclidean`
 #include "parallel.h" // `nk_parallel_dots_pack`, `nk_parallel_dots_packed`, `nk_parallel_dots_symmetric`
-#include "tensor.h"
+#include "tensor.h"   // `Tensor`, `Tensor_new`
 
 static PyObject *implement_dense_metric( //
     nk_kernel_kind_t metric_kind,        //

@@ -17,7 +17,7 @@
 #ifndef NUMKONG_DISPATCH_H
 #define NUMKONG_DISPATCH_H
 
-#include <numkong/numkong.h>
+#include "numkong/numkong.h"
 
 #ifdef __cplusplus
 extern "C" {

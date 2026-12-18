@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Dispatch points of the reductions: moments, min/max with indices, and RMS normalization.
  */
-#include "dispatch.h"
+#include "dispatch.h" // `nk_capability_kernels_t`
 
 static nk_capability_kernels_t const *nk_reduce_moments_f64_capabilities(void) {
     enum {

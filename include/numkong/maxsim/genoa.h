@@ -21,7 +21,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_GENOA_
 
-#include "numkong/types.h"
+#include "numkong/types.h"          // `nk_size_t`
 #include "numkong/maxsim/icelake.h" // `nk_maxsim_coarse_dots_icelake_`
 #include "numkong/dot/genoa.h"      // `nk_dot_bf16_through_f32_genoa_`
 #include "numkong/cast/icelake.h"   // `nk_e5m2x32_to_bf16x32_icelake_`

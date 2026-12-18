@@ -104,7 +104,7 @@
 #ifndef NUMKONG_REDUCE_H
 #define NUMKONG_REDUCE_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #ifdef __cplusplus
 extern "C" {
@@ -1454,22 +1454,22 @@ NUMKONG_API nk_status_t nk_reduce_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/reduce/serial.h"
-#include "numkong/reduce/neon.h"
-#include "numkong/reduce/neonbfdot.h"
-#include "numkong/reduce/neonsdot.h"
-#include "numkong/reduce/neonfhm.h"
-#include "numkong/reduce/haswell.h"
-#include "numkong/reduce/skylake.h"
-#include "numkong/reduce/icelake.h"
-#include "numkong/reduce/genoa.h"
-#include "numkong/reduce/alder.h"
-#include "numkong/reduce/sierra.h"
-#include "numkong/reduce/rvv.h"
-#include "numkong/reduce/v128.h"
-#include "numkong/reduce/v128relaxed.h"
-#include "numkong/reduce/cuda.cuh"
-#include "numkong/reduce/rocm.cuh"
+#include "numkong/reduce/serial.h"      // `nk_reduce_moments_f32_serial`
+#include "numkong/reduce/neon.h"        // `nk_reduce_moments_f32_neon`
+#include "numkong/reduce/neonbfdot.h"   // `nk_reduce_moments_bf16_neonbfdot`
+#include "numkong/reduce/neonsdot.h"    // `nk_reduce_moments_i8_neonsdot`
+#include "numkong/reduce/neonfhm.h"     // `nk_reduce_moments_e4m3_neonfhm`
+#include "numkong/reduce/haswell.h"     // `nk_reduce_moments_f32_haswell`
+#include "numkong/reduce/skylake.h"     // `nk_reduce_moments_f32_skylake`
+#include "numkong/reduce/icelake.h"     // `nk_reduce_moments_i8_icelake`
+#include "numkong/reduce/genoa.h"       // `nk_reduce_moments_bf16_genoa`
+#include "numkong/reduce/alder.h"       // `nk_reduce_moments_u8_alder`
+#include "numkong/reduce/sierra.h"      // `nk_reduce_moments_i8_sierra`
+#include "numkong/reduce/rvv.h"         // `nk_reduce_moments_f32_rvv`
+#include "numkong/reduce/v128.h"        // `nk_reduce_moments_f64_v128`
+#include "numkong/reduce/v128relaxed.h" // `nk_reduce_moments_f32_v128relaxed`
+#include "numkong/reduce/cuda.cuh"      // `nk_define_reduce_moments_simt_`
+#include "numkong/reduce/rocm.cuh"      // `nk_define_reduce_moments_simt_`
 
 #ifdef __cplusplus
 extern "C" {

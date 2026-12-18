@@ -18,8 +18,8 @@
 #include <type_traits> // `std::is_same_v`
 
 #include "numkong/dot.h"
-#include "numkong/dots.h"
-#include "numkong/sets.h"
+#include "numkong/dots.h" // `nk_dots_pack_size_bf16_best`
+#include "numkong/sets.h" // `nk_hammings_packed_u1_best`
 
 #include "numkong/devices.hpp" // `default_capabilities`
 #include "numkong/tensor.hpp"  // `matrix_view`

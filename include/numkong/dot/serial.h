@@ -86,7 +86,7 @@
 #ifndef NUMKONG_DOT_SERIAL_H
 #define NUMKONG_DOT_SERIAL_H
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_u8_t`
 #include "numkong/reduce/serial.h" // `nk_f64_abs_`
 
 #if defined(__cplusplus)

@@ -9,7 +9,7 @@
 #ifndef NUMKONG_EACH_SERIAL_H
 #define NUMKONG_EACH_SERIAL_H
 
-#include "numkong/types.h"
+#include "numkong/types.h"              // `nk_byte_t`
 #include "numkong/cast/serial.h"        // `nk_f16_to_f32_serial_`
 #include "numkong/reduce/serial.h"      // `nk_reduce_moments_strided_f32_serial_`
 #include "numkong/scalar/serial.h"      // `nk_f32_swiglu_scaled_serial_`

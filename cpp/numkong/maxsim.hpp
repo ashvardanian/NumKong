@@ -11,10 +11,11 @@
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
 
-#include <cstddef>
-#include <type_traits>
+#include <cstddef> // `std::size_t`
 
-#include "numkong/maxsim.h"
+#include <type_traits> // `std::is_same_v`
+
+#include "numkong/maxsim.h"    // `nk_maxsim_pack_size_bf16_best`
 #include "numkong/devices.hpp" // `default_capabilities`
 #include "numkong/tensor.hpp"  // `matrix_view`
 

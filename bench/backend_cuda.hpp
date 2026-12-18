@@ -14,7 +14,7 @@
 
 #include <bit> // `std::bit_ceil`
 
-#include <cuda_runtime.h>
+#include <cuda_runtime.h> // `cudaSuccess`
 
 namespace ashvardanian::numkong::bench {
 

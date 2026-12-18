@@ -10,6 +10,6 @@
 #define NUMKONG_TARGET_SME 0
 #include "numkong/numkong.h"
 
-#include "numkong/curved/smef64.h"
-#include "numkong/dots/smef64.h"
-#include "numkong/spatials/smef64.h"
+#include "numkong/curved/smef64.h"   // `nk_bilinear_f32_smef64`
+#include "numkong/dots/smef64.h"     // `nk_dots_pack_f32_smef64`
+#include "numkong/spatials/smef64.h" // `nk_angulars_packed_f32_smef64`

@@ -17,9 +17,9 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_ALDER_
 
-#include "numkong/types.h"
-#include "numkong/dot/alder.h" // VEX compat macros (_mm256_dpwssd_avx_epi32)
-#include "numkong/reduce/serial.h"
+#include "numkong/types.h"         // `nk_u64_t`
+#include "numkong/dot/alder.h"     // `_mm256_dpwssd_avx_epi32`
+#include "numkong/reduce/serial.h" // `nk_reduce_moments_strided_u8_serial_`
 #include "numkong/reduce/haswell.h" // `nk_reduce_add_i32x8_haswell_`
 
 #if defined(__cplusplus)

@@ -7,8 +7,8 @@
 
 #include "numkong/reduce.h" // `nk_reduce_moments_*_cuda`, `nk_reduce_minmax_*_cuda`
 
-#include "cross.hpp"
-#include "backend_cuda.hpp"
+#include "cross.hpp"        // `run_moments_rows`
+#include "backend_cuda.hpp" // `cuda_backend_t`
 
 namespace ashvardanian::numkong::bench {
 

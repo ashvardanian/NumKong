@@ -27,7 +27,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEON_
 
-#include "numkong/types.h"
+#include "numkong/types.h"             // `nk_f64_t`
 #include "numkong/geospatial/serial.h" // `nk_geospatial_packed_axes_f64_serial_`
 #include "numkong/dot/neon.h"          // `nk_dot2_f64x2_neon_`
 #include "numkong/trigonometry/neon.h" // `nk_sin_f64x2_neon_`, `nk_cos_f64x2_neon_`, `nk_atan2_f64x2_neon_`

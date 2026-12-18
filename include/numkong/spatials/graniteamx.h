@@ -15,7 +15,7 @@
 #include "numkong/spatial/skylake.h"
 #include "numkong/spatial/serial.h"
 #include "numkong/dots/serial.h"
-#include "numkong/dots/graniteamx.h"
+#include "numkong/dots/graniteamx.h"      // `nk_gemm_packed_f16_graniteamx_`
 #include "numkong/dots/sapphireamx.h"     // `nk_compiler_barrier_sapphireamx_`
 #include "numkong/spatials/sapphireamx.h" // `nk_angulars_row_f32dots_sapphireamx_`
 

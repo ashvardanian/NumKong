@@ -12,10 +12,10 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SKYLAKE_
 
-#include "numkong/spatial/skylake.h"
-#include "numkong/spatial/haswell.h"
-#include "numkong/dots/skylake.h"
-#include "numkong/dots/serial.h"
+#include "numkong/spatial/skylake.h" // `nk_angular_f64x4_from_dot_skylake_`
+#include "numkong/spatial/haswell.h" // `nk_angular_through_f32_from_dot_haswell_`
+#include "numkong/dots/skylake.h"    // `nk_dots_reduce_sumsq_f64_skylake_`
+#include "numkong/dots/serial.h"     // `nk_cross_scales_to_f32_serial_`, `nk_define_cross_normalized_packed_`
 
 #if defined(__cplusplus)
 extern "C" {

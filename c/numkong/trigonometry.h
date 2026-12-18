@@ -449,15 +449,15 @@ NUMKONG_INLINE nk_error_bound_t nk_trigonometry_error_bound(nk_dtype_t dtype, nk
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/trigonometry/serial.h"
-#include "numkong/trigonometry/neon.h"
-#include "numkong/trigonometry/neonhalf.h"
-#include "numkong/trigonometry/svehalf.h"
-#include "numkong/trigonometry/haswell.h"
-#include "numkong/trigonometry/skylake.h"
-#include "numkong/trigonometry/sapphire.h"
-#include "numkong/trigonometry/v128relaxed.h"
-#include "numkong/trigonometry/rvv.h"
+#include "numkong/trigonometry/serial.h"      // `nk_trig_sin_f32_serial`
+#include "numkong/trigonometry/neon.h"        // `nk_trig_sin_f32_neon`
+#include "numkong/trigonometry/neonhalf.h"    // `nk_trig_sin_f16_neonhalf`
+#include "numkong/trigonometry/svehalf.h"     // `nk_trig_sin_f16_svehalf`
+#include "numkong/trigonometry/haswell.h"     // `nk_trig_sin_f32_haswell`
+#include "numkong/trigonometry/skylake.h"     // `nk_trig_sin_f32_skylake`
+#include "numkong/trigonometry/sapphire.h"    // `nk_trig_sin_f16_sapphire`
+#include "numkong/trigonometry/v128relaxed.h" // `nk_trig_sin_f32_v128relaxed`
+#include "numkong/trigonometry/rvv.h"         // `nk_trig_sin_f32_rvv`
 
 #if defined(__cplusplus)
 extern "C" {

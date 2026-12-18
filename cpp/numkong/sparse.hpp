@@ -12,12 +12,13 @@
 #endif
 
 #include <cstdint>
-#include <type_traits>
 
-#include "numkong/sparse.h"
+#include <type_traits> // `std::is_same_v`
 
-#include "numkong/tensor.hpp"
-#include "numkong/types.hpp"
+#include "numkong/sparse.h" // `nk_sparse_intersect_u16_best`
+
+#include "numkong/tensor.hpp"  // `size`, `a_vector_operand`
+#include "numkong/types.hpp"   // `a_vector_of`
 #include "numkong/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian::numkong {

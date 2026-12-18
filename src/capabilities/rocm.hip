@@ -6,15 +6,15 @@
  */
 #include "numkong/numkong.h"
 
-#include "numkong/dots/rocm.cuh"
-#include "numkong/spatials/rocm.cuh"
-#include "numkong/attention/rocm.cuh"
-#include "numkong/each/rocm.cuh"
-#include "numkong/cast/rocm.cuh"
-#include "numkong/reduce/rocm.cuh"
-#include "numkong/geospatial/rocm.cuh"
-#include "numkong/shapes/rocm.cuh"
-#include "numkong/alignments/rocm.cuh"
+#include "numkong/dots/rocm.cuh"       // `nk_define_cross_pack_rocm_`
+#include "numkong/spatials/rocm.cuh"   // `nk_define_cross_rocm_`
+#include "numkong/attention/rocm.cuh"  // `nk_define_attention_baseline_rocm_`
+#include "numkong/each/rocm.cuh"       // `nk_define_each_scale_simt_`
+#include "numkong/cast/rocm.cuh"       // `nk_cast_rocm`
+#include "numkong/reduce/rocm.cuh"     // `nk_define_reduce_moments_simt_`
+#include "numkong/geospatial/rocm.cuh" // `nk_terrain_pack_f32_rocm`
+#include "numkong/shapes/rocm.cuh"     // `nk_rmsds_packed_f64_rocm`
+#include "numkong/alignments/rocm.cuh" // `nk_alignment_f64_rocm`
 
 extern "C" NUMKONG_API nk_status_t nk_count_devices_rocm(nk_size_t *count) {
     *count = nk_count_devices_rocm_();

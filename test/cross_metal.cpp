@@ -9,7 +9,7 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "cross_device.hpp"
+#include "cross_device.hpp" // `test_shapes_flips`
 
 namespace ashvardanian::numkong::test {
 

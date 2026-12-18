@@ -9,7 +9,7 @@
 #ifndef NUMKONG_GEOSPATIAL_SERIAL_H
 #define NUMKONG_GEOSPATIAL_SERIAL_H
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_f32_t`
 #include "numkong/scalar/serial.h" // `nk_sqrt_f64_serial_`, `nk_sin_f64_serial_`, `nk_atan2_f64_serial_`, `nk_dot2_f64_serial_`
 
 #if defined(__cplusplus)

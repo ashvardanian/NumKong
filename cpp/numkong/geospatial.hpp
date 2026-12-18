@@ -18,9 +18,9 @@
 #include <memory>      // `std::allocator_traits`
 #include <type_traits> // `std::conditional_t`, `std::is_same_v`
 
-#include "numkong/geospatial.h"
+#include "numkong/geospatial.h" // `nk_sqeuclideans3d_i32_best`
 
-#include "numkong/types.hpp"
+#include "numkong/types.hpp"   // `f64_t`
 #include "numkong/tensor.hpp"  // `matrix_span`
 #include "numkong/devices.hpp" // `default_capabilities`
 

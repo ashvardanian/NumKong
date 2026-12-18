@@ -13,7 +13,7 @@
 #if NUMKONG_ARCH_WASM_V128RELAXED_
 
 #include "numkong/spatial/v128relaxed.h"
-#include "numkong/dots/v128relaxed.h"
+#include "numkong/dots/v128relaxed.h" // `nk_dot_scaled_f32_state_v128relaxed_t`
 
 #if defined(__cplusplus)
 extern "C" {

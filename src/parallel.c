@@ -11,7 +11,7 @@
 /** Opens @c sched_getaffinity and @c CPU_COUNT, which glibc and musl hide outside GNU sources. */
 #define _GNU_SOURCE
 
-#include "parallel.h"
+#include "parallel.h" // `nk_status_t`, `nk_dots_pack_task_t`
 
 #if NUMKONG_OS_APPLE_
 #include <dispatch/dispatch.h> // `dispatch_apply_f`, part of libSystem
@@ -25,7 +25,7 @@
 #include <sys/syscall.h> // `SYS_sched_getaffinity`
 #endif
 #if defined(_OPENMP)
-#include <omp.h>
+#include <omp.h> // `omp_get_thread_num`
 #else
 #include <pthread.h> // `pthread_create`, `pthread_join`
 #include <stdlib.h>  // `malloc`, `free`

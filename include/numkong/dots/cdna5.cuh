@@ -23,7 +23,7 @@
 #if NUMKONG_ARCH_ROCM_
 #if NUMKONG_ARCH_ROCM_CDNA5_
 
-#include "numkong/dots/cdna4.cuh"
+#include "numkong/dots/cdna4.cuh" // `nk_e2m3x32_to_packed_cdna4_`
 
 #if defined(__cplusplus)
 extern "C" {

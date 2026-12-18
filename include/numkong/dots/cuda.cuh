@@ -17,8 +17,8 @@
 
 #if NUMKONG_ARCH_CUDA_
 
-#include "numkong/cuda.cuh"
-#include "numkong/dots/simt.cuh"
+#include "numkong/cuda.cuh"      // `nk_memory_accessible_cuda_`
+#include "numkong/dots/simt.cuh" // `nk_cross_metric_t`
 
 #if defined(__cplusplus)
 extern "C" {

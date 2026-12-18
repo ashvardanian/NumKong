@@ -11,7 +11,7 @@
 #include <atomic> // `std::atomic_ref`
 #include <vector> // `std::vector`
 
-#include "harness.hpp"
+#include "harness.hpp" // `expect_equal`
 #include "parallel.h" // `nk_parallel_for_tiles`
 
 namespace ashvardanian::numkong::test {

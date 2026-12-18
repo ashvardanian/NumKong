@@ -26,7 +26,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SKYLAKE_
 
-#include "numkong/types.h"
+#include "numkong/types.h"           // `nk_f32_t`
 #include "numkong/reduce/skylake.h"  // `nk_reduce_add_f32x16_skylake_`
 #include "numkong/cast/skylake.h"    // `nk_e4m3x16_to_f32x16_skylake_`
 #include "numkong/dot/skylake.h"     // `nk_dot_f64x8_state_skylake_t`

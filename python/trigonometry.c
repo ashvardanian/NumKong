@@ -8,8 +8,8 @@
  *  elementwise_prepare_out, each_unary_recursive, declared in tensor.h.
  */
 
-#include "trigonometry.h"
-#include "tensor.h"
+#include "trigonometry.h" // `api_sin`
+#include "tensor.h"       // `each_unary_recursive`
 
 char const doc_sin[] =                                                                               //
     "Element-wise trigonometric sine.\n\n"                                                           //

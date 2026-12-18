@@ -53,7 +53,7 @@
 #if NUMKONG_ARCH_PPC64_
 #if NUMKONG_ARCH_PPC64_POWERVSX_
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_vu8x16_t`
 #include "numkong/scalar/serial.h" // `nk_f32_tensor_scaled_serial_`
 #include "numkong/cast/powervsx.h" // `nk_e4m3x4_to_f32x4_powervsx_`, `nk_u8x16_to_u32x4x4_powervsx_`
 

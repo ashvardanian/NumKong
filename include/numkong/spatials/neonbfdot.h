@@ -12,8 +12,8 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONBFDOT_
 
-#include "numkong/spatial/neon.h"
-#include "numkong/dots/neonbfdot.h"
+#include "numkong/spatial/neon.h"   // `nk_angular_through_f32_from_dot_neon_`
+#include "numkong/dots/neonbfdot.h" // `nk_dots_packed_bf16_neonbfdot`
 
 #if defined(__cplusplus)
 extern "C" {

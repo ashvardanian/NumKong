@@ -12,9 +12,9 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_ALDER_
 
-#include "numkong/spatial/haswell.h"
-#include "numkong/dots/alder.h"
-#include "numkong/dots/serial.h"
+#include "numkong/spatial/haswell.h" // `nk_angular_through_f32_from_dot_haswell_`
+#include "numkong/dots/alder.h"      // `nk_dots_reduce_sumsq_i8_alder_`
+#include "numkong/dots/serial.h"     // `nk_define_cross_normalized_packed_`
 
 #if defined(__cplusplus)
 extern "C" {

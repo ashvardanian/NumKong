@@ -17,7 +17,7 @@
 #include <type_traits> // `std::is_same_v`
 #include <vector>      // `std::vector`
 
-#include <hip/hip_runtime.h>
+#include <hip/hip_runtime.h> // `hipSuccess`
 
 namespace ashvardanian::numkong::bench {
 

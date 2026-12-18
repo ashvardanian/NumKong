@@ -16,8 +16,8 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SKYLAKE_
 
-#include "numkong/types.h"
-#include "numkong/dot/skylake.h"
+#include "numkong/types.h"       // `nk_f64_t`
+#include "numkong/dot/skylake.h" // `nk_dot2_f64x8_skylake_`
 
 #if defined(__cplusplus)
 extern "C" {

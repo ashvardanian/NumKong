@@ -10,8 +10,8 @@
  *  footprint is at least twice the system-level cache.
  */
 
-#include "cross.hpp"
-#include "backend_metal.hpp"
+#include "cross.hpp"         // `run_dots_packed`
+#include "backend_metal.hpp" // `metal_backend_t`
 
 namespace ashvardanian::numkong::bench {
 

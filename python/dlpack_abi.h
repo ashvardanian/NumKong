@@ -25,7 +25,7 @@
 #define NUMKONG_PYTHON_DLPACK_ABI_H
 
 #include <stddef.h>
-#include <stdint.h>
+#include <stdint.h> // `uint32_t`
 
 #ifdef __cplusplus
 extern "C" {

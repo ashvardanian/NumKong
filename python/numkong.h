@@ -13,12 +13,12 @@
 /** Sizes arguments as @c Py_ssize_t; set before @c Python.h, which precedes every system header,
  *  as its configuration fixes the feature macros they read. */
 #define PY_SSIZE_T_CLEAN
-#include <Python.h>
+#include <Python.h> // `PyObject`
 
 #include <math.h>
 #include <string.h>
 
-#include <numkong/numkong.h>
+#include "numkong/numkong.h"
 
 #ifdef __cplusplus
 extern "C" {

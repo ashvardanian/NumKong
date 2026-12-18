@@ -4,8 +4,8 @@
  *  @date September 28, 2026
  *  @brief Batched dot products: capability lists, @c _best dispatch points, @c nk_dots_find_kernel.
  */
-#include "dispatch.h"
-#include "numkong/dots.h"
+#include "dispatch.h"     // `nk_capability_kernels_t`
+#include "numkong/dots.h" // `nk_dots_pack_size_bf16_best`
 
 static nk_capability_kernels_t const *nk_dots_pack_size_bf16_capabilities(void) {
     enum {

@@ -8,6 +8,6 @@
 #define NUMKONG_TARGET_NEON 0
 #include "numkong/numkong.h"
 
-#include "numkong/scalar/neonhalf.h"
-#include "numkong/each/neonhalf.h"
-#include "numkong/trigonometry/neonhalf.h"
+#include "numkong/scalar/neonhalf.h"       // `nk_f16_fma_neonhalf`
+#include "numkong/each/neonhalf.h"         // `nk_each_sum_f16_neonhalf`
+#include "numkong/trigonometry/neonhalf.h" // `nk_trig_sin_f16_neonhalf`

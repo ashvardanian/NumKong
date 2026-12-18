@@ -24,7 +24,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_GENOA_
 
-#include "numkong/reduce/serial.h"
+#include "numkong/reduce/serial.h" // `nk_reduce_bf16_fixed_moments_t`
 #include "numkong/cast/icelake.h"   // `nk_e4m3x32_to_bf16x32_icelake_` etc.
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`
 

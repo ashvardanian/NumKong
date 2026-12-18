@@ -80,7 +80,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_ICELAKE_
 
-#include "numkong/types.h"
+#include "numkong/types.h"          // `nk_size_t`
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`
 #include "numkong/dot/skylake.h"    // `nk_dot_e2m3x64_state_skylake_t`, `nk_dot_e2m1x128_state_skylake_t`
 

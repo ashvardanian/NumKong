@@ -32,7 +32,7 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128RELAXED_
 
-#include "numkong/types.h"
+#include "numkong/types.h"                    // `nk_f64_t`
 #include "numkong/geospatial/serial.h"        // `nk_geospatial_packed_axes_f64_serial_`
 #include "numkong/dot/v128.h"                 // `nk_dot2_f64x2_v128_`
 #include "numkong/trigonometry/v128relaxed.h" // `nk_f64x2_sin_v128relaxed_`, `nk_f64x2_atan2_v128relaxed_`

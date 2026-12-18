@@ -28,7 +28,7 @@
 
 #if NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
 
-#include "numkong/dots/serial.h"
+#include "numkong/dots/serial.h" // `nk_cross_tensor_factor_t`
 #include "numkong/simt.cuh"      // `nk_diagonal_band_row_range_simt_`
 #include "numkong/cast/simt.cuh" // `nk_e4m3_to_f32_simt_`, `nk_f32_to_f16_simt_`
 

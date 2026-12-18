@@ -15,8 +15,8 @@
 
 #if NUMKONG_ARCH_ROCM_
 
-#include "numkong/rocm.cuh"
-#include "numkong/geospatial/simt.cuh"
+#include "numkong/rocm.cuh"            // `nk_launch_resident_rocm_`
+#include "numkong/geospatial/simt.cuh" // `nk_geodesics_pack_arguments_simt_t`
 
 #if defined(__cplusplus)
 extern "C" {

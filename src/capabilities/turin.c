@@ -6,4 +6,4 @@
  */
 #include "numkong/numkong.h"
 
-#include "numkong/sparse/turin.h"
+#include "numkong/sparse/turin.h" // `nk_sparse_dot_u32f32_turin`

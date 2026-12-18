@@ -12,9 +12,9 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#include "numkong/set/haswell.h"
+#include "numkong/set/haswell.h" // `nk_hamming_u32x4_from_dot_haswell_`
 #include "numkong/dots/serial.h" // `nk_define_cross_normalized_packed_`, `nk_dots_reduce_sum_u1_haswell_`
-#include "numkong/dots/haswell.h"
+#include "numkong/dots/haswell.h" // `nk_dots_reduce_sum_u1_haswell_`
 #include "numkong/cast/haswell.h" // `nk_load_b128_haswell_`
 
 #if defined(__cplusplus)

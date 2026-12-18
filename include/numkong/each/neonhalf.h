@@ -26,7 +26,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONHALF_
 
-#include "numkong/types.h"
+#include "numkong/types.h"     // `nk_u16_t`
 #include "numkong/cast/neon.h" // `nk_partial_load_b16x8_neon_`, `nk_partial_store_b16x8_neon_`
 
 #if defined(__cplusplus)

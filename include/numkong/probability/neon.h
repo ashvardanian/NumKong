@@ -12,7 +12,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEON_
 
-#include "numkong/types.h"
+#include "numkong/types.h"              // `nk_f32_t`
 #include "numkong/cast/neon.h"          // `nk_partial_load_b64x2_neon_`, `nk_partial_load_b32x4_neon_`
 #include "numkong/probability/serial.h" // `NUMKONG_F32_DIVISION_EPSILON`
 

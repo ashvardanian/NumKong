@@ -4,8 +4,8 @@
  *  @date September 28, 2026
  *  @brief The dot product capability lists, @c _best dispatch points and @c nk_dot_find_kernel.
  */
-#include "dispatch.h"
-#include "numkong/dot.h"
+#include "dispatch.h"    // `nk_capability_kernels_t`
+#include "numkong/dot.h" // `nk_dot_f32_best`
 
 static nk_capability_kernels_t const *nk_dot_f32_capabilities(void) {
     enum {

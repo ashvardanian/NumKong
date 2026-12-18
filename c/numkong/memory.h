@@ -9,7 +9,7 @@
 
 #include <stdlib.h> // `malloc`, `free`
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #ifdef __cplusplus
 extern "C" {
@@ -269,7 +269,7 @@ NUMKONG_API nk_status_t nk_memory_free_unified_metal(void *pointer, nk_size_t by
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/memory/serial.h"
+#include "numkong/memory/serial.h" // `nk_allocator_init_unified_serial`
 #endif
 
 #endif // NUMKONG_MEMORY_H

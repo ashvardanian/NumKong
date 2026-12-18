@@ -4,8 +4,8 @@
  *  @date September 28, 2026
  *  @brief Batched set distances: capability lists, @c _best points and @c nk_sets_find_kernel.
  */
-#include "dispatch.h"
-#include "numkong/sets.h"
+#include "dispatch.h"     // `nk_capability_kernels_t`
+#include "numkong/sets.h" // `nk_hammings_packed_u1_best`
 
 static nk_capability_kernels_t const *nk_hammings_packed_u1_capabilities(void) {
     enum {

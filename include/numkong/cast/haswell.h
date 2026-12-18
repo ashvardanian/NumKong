@@ -25,7 +25,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#include "numkong/types.h"
+#include "numkong/types.h"       // `nk_u8_t`
 #include "numkong/cast/serial.h" // `nk_cast_elementwise_serial_`
 
 #if defined(__cplusplus)

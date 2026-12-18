@@ -7,13 +7,13 @@
  *  Covers NEON, NEONBFDOT, NEONFHM, NEONSDOT, NEONFP8, SME, SMEBI32, SMEF64.
  */
 
-#include "numkong/attention.h"
+#include "numkong/attention.h" // `nk_attention_pack_size_bf16_sme`
 #include "numkong/dot.h"
-#include "numkong/dots.h"
-#include "numkong/sets.h"
-#include "numkong/spatials.h"
+#include "numkong/dots.h"     // `nk_dots_pack_size_f16_sme`
+#include "numkong/sets.h"     // `nk_hammings_packed_u1_smebi32`
+#include "numkong/spatials.h" // `nk_angulars_packed_workspace_nvfp4_sme`
 
-#include "cross.hpp"
+#include "cross.hpp" // `run_dots_packed`
 
 namespace ashvardanian::numkong::bench {
 

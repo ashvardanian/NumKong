@@ -8,11 +8,11 @@
 #define NUMKONG_TARGET_NEON 0
 #include "numkong/numkong.h"
 
-#include "numkong/reduce/neonfhm.h"
-#include "numkong/each/neonfhm.h"
-#include "numkong/dot/neonfhm.h"
-#include "numkong/spatial/neonfhm.h"
-#include "numkong/shapes/neonfhm.h"
-#include "numkong/dots/neonfhm.h"
-#include "numkong/spatials/neonfhm.h"
-#include "numkong/attention/neonfhm.h"
+#include "numkong/reduce/neonfhm.h"    // `nk_reduce_moments_e4m3_neonfhm`
+#include "numkong/each/neonfhm.h"      // `nk_each_fma_f16_neonfhm`
+#include "numkong/dot/neonfhm.h"       // `nk_dot_f16_neonfhm`
+#include "numkong/spatial/neonfhm.h"   // `nk_angular_mxfp8e4m3_neonfhm`
+#include "numkong/shapes/neonfhm.h"    // `nk_rmsds_packed_f16_neonfhm`
+#include "numkong/dots/neonfhm.h"      // `nk_dots_pack_transposed_f16_neonfhm`
+#include "numkong/spatials/neonfhm.h"  // `nk_define_cross_normalized_packed_`
+#include "numkong/attention/neonfhm.h" // `nk_attention_pack_f16_neonfhm`

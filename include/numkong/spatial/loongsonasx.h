@@ -23,8 +23,8 @@
 #if NUMKONG_ARCH_LOONGARCH64_
 #if NUMKONG_ARCH_LOONGARCH64_LOONGSONASX_
 
-#include "numkong/types.h"
-#include "numkong/spatial/serial.h"
+#include "numkong/types.h"              // `nk_u32_t`
+#include "numkong/spatial/serial.h"     // `nk_euclidean_rescan_f64_serial_`
 #include "numkong/dot/loongsonasx.h"    // `nk_dot_stable_sum_f64x4_loongsonasx_`
 #include "numkong/cast/loongsonasx.h"   // `nk_f16x8_to_f32x8_loongsonasx_`
 #include "numkong/scalar/loongsonasx.h" // `nk_rsqrt_f32_loongsonasx_`, `nk_sqrt_f64_loongsonasx_`

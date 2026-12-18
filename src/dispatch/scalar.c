@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Dispatch points of the scalar math: square roots, FMA, saturating math and ordering.
  */
-#include "dispatch.h"
+#include "dispatch.h" // `nk_capability_kernels_t`
 
 static nk_capability_kernels_t const *nk_f32_sqrt_capabilities(void) {
     static nk_kernel_punned_t const cpu[] = {

@@ -28,7 +28,7 @@
 #ifndef NUMKONG_CURVED_SERIAL_H
 #define NUMKONG_CURVED_SERIAL_H
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_f64_t`
 #include "numkong/scalar/serial.h" // `nk_sqrt_f64_serial_`
 
 #if defined(__cplusplus)

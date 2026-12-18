@@ -29,7 +29,7 @@
 #if NUMKONG_ARCH_PPC64_
 #if NUMKONG_ARCH_PPC64_POWERVSX_
 
-#include "numkong/types.h"
+#include "numkong/types.h"        // `nk_vu8x16_t`
 #include "numkong/set/serial.h"   // `nk_u1x8_popcount_`
 #include "numkong/dot/powervsx.h" // `nk_hsum_u32x4_powervsx_`, `nk_hsum_u64x2_powervsx_`
 

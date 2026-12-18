@@ -12,7 +12,7 @@
 #define NUMKONG_TARGET_ICELAKE 0
 #include "numkong/numkong.h"
 
-#include "numkong/dots/sapphireamx.h"
-#include "numkong/spatials/sapphireamx.h"
-#include "numkong/maxsim/sapphireamx.h"
-#include "numkong/attention/sapphireamx.h"
+#include "numkong/dots/sapphireamx.h"      // `nk_dots_pack_i8_sapphireamx`
+#include "numkong/spatials/sapphireamx.h"  // `nk_angulars_packed_i8_sapphireamx`
+#include "numkong/maxsim/sapphireamx.h"    // `nk_maxsim_pack_f32_sapphireamx`
+#include "numkong/attention/sapphireamx.h" // `nk_attention_pack_i8_sapphireamx`

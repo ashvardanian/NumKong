@@ -29,22 +29,22 @@
 
 #include "numkong/numkong.h"
 
-#include "cross.hpp"
-#include "backend_cuda.hpp"
+#include "cross.hpp"        // `run_dots_packed`
+#include "backend_cuda.hpp" // `cuda_backend_t`
 
 #if NUMKONG_ARCH_CUDA_
 
 #if NUMKONG_COMPARE_TO_CUBLAS
-#include <cublasLt.h>
-#include <cublas_v2.h>
+#include <cublasLt.h>  // `cublasLtMatrixLayout_t`
+#include <cublas_v2.h> // `cublasStatus_t`
 #endif // NUMKONG_COMPARE_TO_CUBLAS
-#include <cuda_runtime.h>
+#include <cuda_runtime.h> // `cudaStream_t`
 #if NUMKONG_COMPARE_TO_CUDNN
-#include <cudnn.h>
+#include <cudnn.h> // `cudnnBackendDescriptor_t`
 #endif // NUMKONG_COMPARE_TO_CUDNN
 #if NUMKONG_COMPARE_TO_CUVS
-#include <cuvs/core/c_api.h>
-#include <cuvs/distance/pairwise_distance.h>
+#include <cuvs/core/c_api.h>                 // `cuvsResources_t`
+#include <cuvs/distance/pairwise_distance.h> // `cuvsDistanceType`
 #endif // NUMKONG_COMPARE_TO_CUVS
 
 namespace ashvardanian::numkong::bench {

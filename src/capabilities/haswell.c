@@ -6,22 +6,22 @@
  */
 #include "numkong/numkong.h"
 
-#include "numkong/scalar/haswell.h"
-#include "numkong/cast/haswell.h"
-#include "numkong/reduce/haswell.h"
-#include "numkong/dot/haswell.h"
-#include "numkong/set/haswell.h"
-#include "numkong/spatial/haswell.h"
-#include "numkong/curved/haswell.h"
-#include "numkong/probability/haswell.h"
-#include "numkong/geospatial/haswell.h"
-#include "numkong/shapes/haswell.h"
-#include "numkong/alignments/haswell.h"
-#include "numkong/sparse/haswell.h"
-#include "numkong/each/haswell.h"
-#include "numkong/trigonometry/haswell.h"
-#include "numkong/dots/haswell.h"
-#include "numkong/sets/haswell.h"
-#include "numkong/spatials/haswell.h"
-#include "numkong/maxsim/haswell.h"
-#include "numkong/attention/haswell.h"
+#include "numkong/scalar/haswell.h"       // `nk_f32_fma_haswell`
+#include "numkong/cast/haswell.h"         // `nk_cast_haswell`
+#include "numkong/reduce/haswell.h"       // `nk_reduce_minmax_i8_haswell`
+#include "numkong/dot/haswell.h"          // `nk_dot_i8_haswell`
+#include "numkong/set/haswell.h"          // `nk_hamming_u1_haswell`
+#include "numkong/spatial/haswell.h"      // `nk_angular_i8_haswell`
+#include "numkong/curved/haswell.h"       // `nk_bilinear_f64_haswell`
+#include "numkong/probability/haswell.h"  // `nk_kld_f16_haswell`
+#include "numkong/geospatial/haswell.h"   // `nk_sqeuclideans3d_i32_haswell`
+#include "numkong/shapes/haswell.h"       // `nk_shapes_pack_f16_haswell`
+#include "numkong/alignments/haswell.h"   // `nk_alignment_f64_haswell`
+#include "numkong/sparse/haswell.h"       // `nk_sparse_dot_u32f32_haswell`
+#include "numkong/each/haswell.h"         // `nk_each_sum_i8_haswell`
+#include "numkong/trigonometry/haswell.h" // `nk_trig_sin_f32_haswell`
+#include "numkong/dots/haswell.h"         // `nk_dots_pack_transposed_f32_haswell`
+#include "numkong/sets/haswell.h"         // `nk_define_cross_normalized_packed_`
+#include "numkong/spatials/haswell.h"     // `nk_define_cross_normalized_packed_`
+#include "numkong/maxsim/haswell.h"       // `nk_maxsim_pack_f32_haswell`
+#include "numkong/attention/haswell.h"    // `nk_attention_pack_i8_haswell`

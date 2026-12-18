@@ -148,7 +148,7 @@
 #ifndef NUMKONG_SHAPES_H
 #define NUMKONG_SHAPES_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -2226,14 +2226,14 @@ NUMKONG_API nk_status_t nk_shapes_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/shapes/serial.h"
-#include "numkong/shapes/neon.h"
-#include "numkong/shapes/neonfhm.h"
-#include "numkong/shapes/haswell.h"
-#include "numkong/shapes/skylake.h"
-#include "numkong/shapes/rvv.h"
-#include "numkong/shapes/v128relaxed.h"
-#include "numkong/shapes/powervsx.h"
+#include "numkong/shapes/serial.h"      // `nk_chamfers_packed_f64_serial`
+#include "numkong/shapes/neon.h"        // `nk_shapes_pack_f16_neon`
+#include "numkong/shapes/neonfhm.h"     // `nk_chamfers_packed_f16_neonfhm`
+#include "numkong/shapes/haswell.h"     // `nk_shapes_pack_f16_haswell`
+#include "numkong/shapes/skylake.h"     // `nk_shapes_pack_f16_skylake`
+#include "numkong/shapes/rvv.h"         // `nk_shapes_pack_f16_rvv`
+#include "numkong/shapes/v128relaxed.h" // `nk_shapes_pack_f16_v128relaxed`
+#include "numkong/shapes/powervsx.h"    // `nk_shapes_pack_f16_powervsx`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -4,8 +4,8 @@
  *  @date September 28, 2026
  *  @brief The set distance capability lists, @c _best dispatch points and @c nk_set_find_kernel.
  */
-#include "dispatch.h"
-#include "numkong/set.h"
+#include "dispatch.h"    // `nk_capability_kernels_t`
+#include "numkong/set.h" // `nk_hamming_u1_best`
 
 static nk_capability_kernels_t const *nk_hamming_u1_capabilities(void) {
     enum {

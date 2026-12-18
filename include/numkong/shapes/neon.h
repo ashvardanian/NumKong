@@ -44,7 +44,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEON_
 
-#include "numkong/types.h"
+#include "numkong/types.h"           // `nk_u32_t`
 #include "numkong/cast/neon.h"       // `nk_load_f16x4_as_f32_neon_`
 #include "numkong/scalar/neon.h"     // `nk_sqrt_f32_neon_`, `nk_sqrt_f64_neon_`
 #include "numkong/shapes/serial.h"   // `nk_shapes_best_flip_f32_serial_`, `nk_shapes_simplex_next_tile_f16_serial_`

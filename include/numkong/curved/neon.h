@@ -29,7 +29,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEON_
 
-#include "numkong/types.h"
+#include "numkong/types.h"     // `nk_f64_t`
 #include "numkong/cast/neon.h" // `nk_partial_load_b16x8_neon_`
 #include "numkong/dot/neon.h"  // `nk_dot2_f64x2_neon_`
 

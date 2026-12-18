@@ -30,7 +30,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#include "numkong/types.h"
+#include "numkong/types.h"                // `nk_f64_t`
 #include "numkong/geospatial/serial.h"    // `nk_geospatial_packed_axes_f64_serial_`
 #include "numkong/cast/haswell.h"         // `nk_partial_load_b64x4_haswell_`, `nk_partial_load_b32x8_haswell_`
 #include "numkong/dot/haswell.h"          // `nk_dot2_f64x4_haswell_`

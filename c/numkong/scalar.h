@@ -25,7 +25,7 @@
 #ifndef NUMKONG_SCALAR_H
 #define NUMKONG_SCALAR_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -552,16 +552,16 @@ NUMKONG_API nk_status_t nk_scalar_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/scalar/serial.h"
-#include "numkong/scalar/neon.h"
-#include "numkong/scalar/neonhalf.h"
-#include "numkong/scalar/haswell.h"
-#include "numkong/scalar/sapphire.h"
-#include "numkong/scalar/rvv.h"
-#include "numkong/scalar/powervsx.h"
-#include "numkong/scalar/loongsonasx.h"
-#include "numkong/scalar/v128.h"
-#include "numkong/scalar/v128relaxed.h"
+#include "numkong/scalar/serial.h"      // `nk_f32_rsqrt_serial`
+#include "numkong/scalar/neon.h"        // `nk_f32_sqrt_neon`
+#include "numkong/scalar/neonhalf.h"    // `nk_f16_sqrt_neonhalf`
+#include "numkong/scalar/haswell.h"     // `nk_f32_sqrt_haswell`
+#include "numkong/scalar/sapphire.h"    // `nk_f16_order_sapphire`
+#include "numkong/scalar/rvv.h"         // `nk_f32_rsqrt_rvv`
+#include "numkong/scalar/powervsx.h"    // `nk_f32_sqrt_powervsx`
+#include "numkong/scalar/loongsonasx.h" // `nk_f32_rsqrt_loongsonasx`
+#include "numkong/scalar/v128.h"        // `nk_f32_sqrt_v128`
+#include "numkong/scalar/v128relaxed.h" // `nk_f32_fma_v128relaxed`
 
 #if defined(__cplusplus)
 extern "C" {

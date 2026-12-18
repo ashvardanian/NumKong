@@ -12,12 +12,13 @@
 #endif
 
 #include <cstdint>
-#include <type_traits>
 
-#include "numkong/each.h"
+#include <type_traits> // `std::is_same_v`
 
-#include "numkong/tensor.hpp"
-#include "numkong/types.hpp"
+#include "numkong/each.h" // `nk_each_scale_f64_best`
+
+#include "numkong/tensor.hpp"  // `a_vector_operand`
+#include "numkong/types.hpp"   // `f32_t`
 #include "numkong/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian::numkong {

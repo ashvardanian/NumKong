@@ -8,9 +8,9 @@
 
 #include <numeric> // `std::iota`
 
-#include "harness.hpp"
-#include "numkong/alignments.h"
-#include "numkong/shapes.h"
+#include "harness.hpp"          // `error_stats_t`, `expect_true`
+#include "numkong/alignments.h" // `nk_alignment_workspace_f64_best`
+#include "numkong/shapes.h"     // `nk_shapes_pack_size_f64_best`
 
 namespace ashvardanian::numkong::test {
 

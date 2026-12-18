@@ -4,9 +4,9 @@
  *  @date September 28, 2026
  *  @brief Dispatch points of the type conversions: bulk, block-scaled and scalar casts.
  */
-#include "dispatch.h"
+#include "dispatch.h" // `nk_capability_kernels_t`
 
-#include "numkong/cast/serial.h"
+#include "numkong/cast/serial.h" // `nk_f16_to_f32_serial`
 
 static nk_capability_kernels_t const *nk_cast_capabilities(void) {
     enum {

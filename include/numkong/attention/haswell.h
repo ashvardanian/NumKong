@@ -27,8 +27,8 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#include "numkong/attention/serial.h" // shared packed-KV header/offsets, width-agnostic fallback
-#include "numkong/cast/haswell.h"     // widening helpers like `nk_bf16x8_to_f32x8_haswell_`
+#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`
+#include "numkong/cast/haswell.h"     // `nk_load_bf16x8_to_f32x8_haswell_`
 #include "numkong/each/haswell.h"     // `nk_exp2_f32x8_haswell_`, `nk_exp2_u8_i32x8_haswell_`
 #include "numkong/reduce/haswell.h"   // `nk_reduce_add_f32x8_haswell_`, `nk_reduce_max_f32x8_haswell_`
 

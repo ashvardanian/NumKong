@@ -7,9 +7,9 @@
 
 #include <fmt/format.h> // `fmt::format`
 
-#include "numkong/reduce.h"
+#include "numkong/reduce.h" // `nk_reduce_moments_f32_serial`
 
-#include "harness.hpp"
+#include "harness.hpp" // `bench_settings_t`, `section`
 
 namespace ashvardanian::numkong::bench {
 

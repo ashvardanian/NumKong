@@ -33,7 +33,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEON_
 
-#include "numkong/types.h"
+#include "numkong/types.h"          // `nk_f32_t`
 #include "numkong/dot/neon.h"       // `nk_dot_stable_sum_f64x2_neon_`
 #include "numkong/spatial/serial.h" // `nk_euclidean_rescan_f64_serial_`, `nk_euclidean_rescan_bf16_serial_`
 

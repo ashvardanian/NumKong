@@ -49,9 +49,9 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SME_
 
-#include <arm_sme.h>
+#include <arm_sme.h> // `svfloat32_t`
 
-#include "numkong/types.h"
+#include "numkong/types.h"            // `nk_i8_t`
 #include "numkong/attention/serial.h" // `nk_attention_packed_header_t`, `nk_attention_pack_directory_`
 #include "numkong/dots/sme.h"         // `nk_sme_zero_za32_tile_0_k` and the ZA transpose pack idiom
 #include "numkong/each/sme.h"         // `nk_exp2_f32x_sme_`, `nk_exp2_polynomial_f16x_sme_`, `nk_exp2_u8_i32x_sme_`

@@ -94,9 +94,9 @@
 #if NUMKONG_COMPARE_TO_MKL
 #include <mkl.h> // MKL includes its own CBLAS interface
 #elif NUMKONG_COMPARE_TO_ACCELERATE
-#include <Accelerate/Accelerate.h> // Apple Accelerate framework
+#include <Accelerate/Accelerate.h>
 #elif NUMKONG_COMPARE_TO_BLAS
-#include <cblas.h> // Generic CBLAS (OpenBLAS, etc.)
+#include <cblas.h>
 #endif             // NUMKONG_COMPARE_TO_MKL || NUMKONG_COMPARE_TO_ACCELERATE || NUMKONG_COMPARE_TO_BLAS
 
 /* In tests we want to make sure our custom floating-point routines are used instead of
@@ -106,9 +106,9 @@
 #undef NUMKONG_NATIVE_BF16
 #define NUMKONG_NATIVE_BF16 0
 
-#include "numkong/numkong.h" // the C ABI and its dispatch points
-#include "numkong/types.hpp"
-#include "numkong/tensor.hpp"
+#include "numkong/numkong.h"
+#include "numkong/types.hpp"  // `f118_t`
+#include "numkong/tensor.hpp" // `values`
 #include "numkong/vector.hpp" // `nk::vector`
 #include "numkong/memory.hpp" // `nk::allocator`
 

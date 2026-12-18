@@ -9,7 +9,7 @@
 #include "backend_device.hpp" // `cuda_backend_t`
 
 #if NUMKONG_ARCH_CUDA_
-#include "each.hpp"
+#include "each.hpp" // `test_scale`
 #endif // NUMKONG_ARCH_CUDA_
 
 namespace ashvardanian::numkong::test {

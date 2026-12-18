@@ -23,7 +23,7 @@
 #if NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_CUDA_HOPPER_
 
-#include "numkong/dots/ampere.cuh"
+#include "numkong/dots/ampere.cuh" // `nk_cross_shared_ampere_t`
 
 #if defined(__cplusplus)
 extern "C" {

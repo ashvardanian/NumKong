@@ -6,8 +6,8 @@
  */
 
 #include "numkong/numkong.h"
-#include "cross.hpp"
-#include "backend_rocm.hpp"
+#include "cross.hpp"        // `run_dots_packed`
+#include "backend_rocm.hpp" // `rocm_backend_t`
 
 #if NUMKONG_ARCH_ROCM_
 

@@ -27,7 +27,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SAPPHIRE_
 
-#include "numkong/types.h"
+#include "numkong/types.h"        // `nk_size_t`
 #include "numkong/cast/icelake.h" // `nk_cast_elementwise_icelake_`
 
 #if defined(__cplusplus)

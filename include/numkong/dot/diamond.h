@@ -32,7 +32,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_DIAMOND_
 
-#include "numkong/types.h"
+#include "numkong/types.h"          // `nk_size_t`
 #include "numkong/cast/diamond.h"   // `nk_load_e4m3x32_to_f16x32_diamond_`
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`
 #include "numkong/dot/skylake.h"    // `nk_dot_through_f32_finalize_skylake_`

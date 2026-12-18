@@ -30,9 +30,9 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#include "numkong/types.h"
-#include "numkong/cast/haswell.h"
-#include "numkong/reduce/serial.h"
+#include "numkong/types.h"         // `nk_i8_t`
+#include "numkong/cast/haswell.h"  // `nk_partial_load_b8x32_haswell_`
+#include "numkong/reduce/serial.h" // `nk_reduce_bf16_fixed_moments_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -33,15 +33,14 @@
 
 #if NUMKONG_ARCH_CUDA_
 
-#include "numkong/cuda.cuh"
-#include "numkong/alignments/cuda.cuh" // the device SVD
+#include "numkong/cuda.cuh"            // `nk_launch_resident_cuda_`
+#include "numkong/alignments/cuda.cuh" // `nk_svd3x3_f64_cuda_`
+#include "numkong/shapes/simt.cuh"     // `nk_shapes_transport_schedule_simt_t`
 
 /*  Warp shims: the transport stamp reads lane 0's words of a team of one warp through them. The
  *  block barrier the warp entries meet at counts threads, as a caller's warp may reach it split. */
 NUMKONG_DEVICE void nk_shapes_block_sync_cuda_(void) { __barrier_sync(0); }
 NUMKONG_DEVICE nk_u32_t nk_shapes_warp_first_u32_cuda_(nk_u32_t value) { return __shfl_sync(0xFFFFFFFFu, value, 0); }
-
-#include "numkong/shapes/simt.cuh"
 
 #if defined(__cplusplus)
 extern "C" {

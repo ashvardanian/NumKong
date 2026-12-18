@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Dispatch points of the geospatial kernels: 3D squares, Haversine, Vincenty and terrain.
  */
-#include "dispatch.h"
+#include "dispatch.h" // `nk_capability_kernels_t`
 
 static nk_capability_kernels_t const *nk_sqeuclideans3d_i32_capabilities(void) {
     enum {

@@ -6,7 +6,7 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "harness.hpp"
+#include "harness.hpp"              // `host_backend_t`, `run_kernel_case`
 #include "each.hpp"                 // `test_scale`, `test_sum`, `test_blend`, `test_fma`, `test_rmsnorm`
 #include "numkong/each.hpp"         // `nk::add`, `nk::scale`, `nk::blend`, `nk::fma`
 #include "numkong/trigonometry.hpp" // `nk::sin`, `nk::cos`, `nk::atan` wrappers

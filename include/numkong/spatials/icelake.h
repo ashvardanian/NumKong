@@ -12,9 +12,9 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_ICELAKE_
 
-#include "numkong/spatial/haswell.h"
-#include "numkong/dots/icelake.h"
-#include "numkong/dots/serial.h"
+#include "numkong/spatial/haswell.h" // `nk_angular_through_f32_from_dot_haswell_`
+#include "numkong/dots/icelake.h"    // `nk_dots_reduce_sumsq_i8_icelake_`
+#include "numkong/dots/serial.h"     // `nk_define_cross_normalized_packed_`
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`
 
 #if defined(__cplusplus)

@@ -10,7 +10,7 @@
 #ifndef NUMKONG_TRIGONOMETRY_SERIAL_H
 #define NUMKONG_TRIGONOMETRY_SERIAL_H
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_size_t`
 #include "numkong/cast/serial.h"   // `nk_f16_to_f32_serial_`
 #include "numkong/scalar/serial.h" // `nk_sin_f32_serial_`, `nk_atan_f64_serial_`
 

@@ -42,7 +42,7 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"
+#include "numkong/types.h"       // `nk_u8_t`
 #include "numkong/cast/serial.h" // `nk_cast_elementwise_serial_`
 
 #if defined(__cplusplus)

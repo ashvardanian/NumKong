@@ -12,7 +12,7 @@
  *  casts round: to nearest even, saturating where the format has no infinity, and keeping NaN
  *  payloads where it has room for them.
  */
-#include <metal_stdlib>
+#include <metal_stdlib> // `as_type`
 
 using namespace metal;
 

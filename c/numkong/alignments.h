@@ -42,7 +42,7 @@
 #ifndef NUMKONG_ALIGNMENTS_H
 #define NUMKONG_ALIGNMENTS_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -708,13 +708,13 @@ NUMKONG_API nk_status_t nk_alignments_find_kernel(nk_kernel_kind_t kind, nk_dtyp
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/alignments/serial.h"
-#include "numkong/alignments/neon.h"
-#include "numkong/alignments/haswell.h"
-#include "numkong/alignments/skylake.h"
-#include "numkong/alignments/rvv.h"
-#include "numkong/alignments/v128relaxed.h"
-#include "numkong/alignments/powervsx.h"
+#include "numkong/alignments/serial.h"      // `nk_alignment_workspace_f64_serial`
+#include "numkong/alignments/neon.h"        // `nk_superposition_f64_neon`
+#include "numkong/alignments/haswell.h"     // `nk_superposition_f64_haswell`
+#include "numkong/alignments/skylake.h"     // `nk_superposition_f64_skylake`
+#include "numkong/alignments/rvv.h"         // `nk_superposition_f64_rvv`
+#include "numkong/alignments/v128relaxed.h" // `nk_superposition_f64_v128relaxed`
+#include "numkong/alignments/powervsx.h"    // `nk_superposition_f64_powervsx`
 
 #if defined(__cplusplus)
 extern "C" {

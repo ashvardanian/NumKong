@@ -35,7 +35,7 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"
+#include "numkong/types.h"             // `nk_f64_t`
 #include "numkong/geospatial/serial.h" // `nk_geospatial_packed_axes_f64_serial_`
 #include "numkong/dot/rvv.h"           // `nk_dot2_f64m1_rvv_`, `nk_dot2_f64m4_rvv_`
 #include "numkong/trigonometry/rvv.h"  // `nk_f64m4_sin_rvv_`, `nk_f64m4_cos_rvv_`, `nk_f64m4_atan2_rvv_`

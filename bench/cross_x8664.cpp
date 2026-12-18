@@ -7,13 +7,13 @@
  *  Covers Haswell, Skylake, Ice Lake, Genoa, Diamond, Alder, Sierra, Sapphire AMX, Granite AMX, Diamond AMX.
  */
 
-#include "numkong/attention.h"
+#include "numkong/attention.h" // `nk_attention_pack_size_bf16_haswell`
 #include "numkong/dot.h"
-#include "numkong/dots.h"
-#include "numkong/sets.h"
-#include "numkong/spatials.h"
+#include "numkong/dots.h"     // `nk_dots_pack_size_bf16_genoa`
+#include "numkong/sets.h"     // `nk_hammings_packed_u1_haswell`
+#include "numkong/spatials.h" // `nk_angulars_packed_bf16_genoa`
 
-#include "cross.hpp"
+#include "cross.hpp" // `run_dots_packed`
 
 namespace ashvardanian::numkong::bench {
 

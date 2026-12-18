@@ -7,9 +7,9 @@
  *  Implements fma, blend, scale, add, multiply, and trigonometric, sin, cos, atan, element-wise
  *  operations extracted from numkong.c.
  */
-#include "each.h"
+#include "each.h"     // `api_fma`
 #include "parallel.h" // `nk_parallel_for_tiles`
-#include "tensor.h"
+#include "tensor.h"   // `Tensor`, `buffers_shapes_match`
 
 /** Values a tile of a split elementwise call covers, so a tile is a few L1-sized strips. */
 static nk_size_t const each_tile_values_ = 8192;

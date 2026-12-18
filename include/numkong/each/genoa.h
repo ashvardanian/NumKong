@@ -15,7 +15,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_GENOA_
 
-#include "numkong/types.h"
+#include "numkong/types.h"          // `nk_f32_t`
 #include "numkong/each/skylake.h"   // `nk_each_rmsnorm_output_bf16_skylake_`
 #include "numkong/reduce/genoa.h"   // `nk_reduce_moments_contiguous_bf16_genoa_`
 #include "numkong/scalar/haswell.h" // `nk_rsqrt_f32_haswell_`

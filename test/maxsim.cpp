@@ -6,9 +6,9 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "harness.hpp"
+#include "harness.hpp" // `run_kernel_case`, `error_stats_t`
 
-#include "numkong/maxsim.h"
+#include "numkong/maxsim.h" // `nk_maxsim_pack_size_bf16_best`
 #include "numkong/maxsim.hpp"
 
 namespace ashvardanian::numkong::test {

@@ -8,7 +8,7 @@
 
 #include <numeric> // `std::iota`
 
-#include "harness.hpp"
+#include "harness.hpp"        // `error_stats_t`
 #include "numkong/shapes.hpp" // `nk::chamfers_packed`, `nk::shapes_pack`
 #include "shapes.hpp"         // `shapes_nearest_reference`, `shapes_storage_bound`
 

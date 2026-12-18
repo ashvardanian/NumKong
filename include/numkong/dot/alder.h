@@ -85,7 +85,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_ALDER_
 
-#include "numkong/types.h"
+#include "numkong/types.h"          // `nk_size_t`
 #include "numkong/cast/haswell.h"   // `nk_partial_load_b8x32_haswell_`
 #include "numkong/reduce/haswell.h" // `nk_reduce_add_i32x8_haswell_`
 

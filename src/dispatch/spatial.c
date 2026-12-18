@@ -4,8 +4,8 @@
  *  @date September 28, 2026
  *  @brief Spatial distances: capability lists, @c _best dispatch points, @c nk_spatial_find_kernel.
  */
-#include "dispatch.h"
-#include "numkong/spatial.h"
+#include "dispatch.h"        // `nk_capability_kernels_t`
+#include "numkong/spatial.h" // `nk_euclidean_f64_best`
 
 static nk_capability_kernels_t const *nk_euclidean_f64_capabilities(void) {
     enum {

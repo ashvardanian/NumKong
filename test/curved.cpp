@@ -6,7 +6,7 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "harness.hpp"
+#include "harness.hpp"        // `run_kernel_case`, `tracked`
 #include "numkong/curved.hpp" // `nk::bilinear`
 
 namespace ashvardanian::numkong::test {

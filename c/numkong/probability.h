@@ -77,7 +77,7 @@
 #ifndef NUMKONG_PROBABILITY_H
 #define NUMKONG_PROBABILITY_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -420,11 +420,11 @@ NUMKONG_API nk_status_t nk_probability_find_kernel(nk_kernel_kind_t kind, nk_dty
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/probability/serial.h"
-#include "numkong/probability/neon.h"
-#include "numkong/probability/haswell.h"
-#include "numkong/probability/skylake.h"
-#include "numkong/probability/rvv.h"
+#include "numkong/probability/serial.h"  // `nk_kld_f64_serial`
+#include "numkong/probability/neon.h"    // `nk_kld_f32_neon`
+#include "numkong/probability/haswell.h" // `nk_kld_f16_haswell`
+#include "numkong/probability/skylake.h" // `nk_kld_f32_skylake`
+#include "numkong/probability/rvv.h"     // `nk_kld_f32_rvv`
 
 #if defined(__cplusplus)
 extern "C" {

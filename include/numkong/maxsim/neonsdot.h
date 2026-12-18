@@ -16,7 +16,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONSDOT_
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_i8_t`
 #include "numkong/maxsim/serial.h" // `nk_maxsim_packed_header_t`
 #include "numkong/cast/neon.h"     // `nk_load_b128_neon_`
 #include "numkong/dot/neon.h"      // `nk_dot_bf16_through_f32_neon_`, `nk_dot_f32_through_f64_neon_`

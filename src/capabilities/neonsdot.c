@@ -8,10 +8,10 @@
 #define NUMKONG_TARGET_NEON 0
 #include "numkong/numkong.h"
 
-#include "numkong/reduce/neonsdot.h"
-#include "numkong/dot/neonsdot.h"
-#include "numkong/spatial/neonsdot.h"
-#include "numkong/dots/neonsdot.h"
-#include "numkong/spatials/neonsdot.h"
-#include "numkong/maxsim/neonsdot.h"
-#include "numkong/attention/neonsdot.h"
+#include "numkong/reduce/neonsdot.h"    // `nk_reduce_moments_i8_neonsdot`
+#include "numkong/dot/neonsdot.h"       // `nk_dot_i8_neonsdot`
+#include "numkong/spatial/neonsdot.h"   // `nk_angular_i8_neonsdot`
+#include "numkong/dots/neonsdot.h"      // `nk_define_cross_pack_size_`
+#include "numkong/spatials/neonsdot.h"  // `nk_define_cross_normalized_packed_`
+#include "numkong/maxsim/neonsdot.h"    // `nk_maxsim_pack_f32_neonsdot`
+#include "numkong/attention/neonsdot.h" // `nk_attention_pack_i8_neonsdot`

@@ -10,8 +10,8 @@
 #define NUMKONG_TARGET_AMPERE 0
 #include "numkong/numkong.h"
 
-#include "numkong/each/ada.cuh"
-#include "numkong/cast/ada.cuh"
+#include "numkong/each/ada.cuh" // `nk_define_each_rmsnorm_simt_`
+#include "numkong/cast/ada.cuh" // `nk_cast_ada`
 
 /** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
 enum { nk_probe_threads_ada_k = 1 };

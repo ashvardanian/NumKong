@@ -28,7 +28,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SVEHALF_
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_size_t`
 
 #if defined(__cplusplus)
 extern "C" {

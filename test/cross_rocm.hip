@@ -9,7 +9,7 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "cross_device.hpp"
+#include "cross_device.hpp" // `test_transport_packed`
 #include "geospatial.hpp" // `test_geodesics_packed`, `test_terrain_packed`
 #include "reduce.hpp"     // `test_reduce_moments`, `test_reduce_minmax`
 

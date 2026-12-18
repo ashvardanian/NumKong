@@ -148,7 +148,7 @@
 #ifndef NUMKONG_SPATIAL_H
 #define NUMKONG_SPATIAL_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -2024,30 +2024,30 @@ NUMKONG_API nk_status_t nk_spatial_find_kernel(nk_kernel_kind_t kind, nk_dtype_t
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/spatial/serial.h"
-#include "numkong/spatial/neon.h"
-#include "numkong/spatial/neonbfdot.h"
-#include "numkong/spatial/neonsdot.h"
-#include "numkong/spatial/neonfhm.h"
-#include "numkong/spatial/sve.h"
-#include "numkong/spatial/svehalf.h"
-#include "numkong/spatial/svebfdot.h"
-#include "numkong/spatial/svesdot.h"
-#include "numkong/spatial/neonfp8.h"
-#include "numkong/spatial/haswell.h"
-#include "numkong/spatial/skylake.h"
-#include "numkong/spatial/genoa.h"
-#include "numkong/spatial/diamond.h"
-#include "numkong/spatial/icelake.h"
-#include "numkong/spatial/alder.h"
-#include "numkong/spatial/sierra.h"
-#include "numkong/spatial/rvv.h"
-#include "numkong/spatial/rvvhalf.h"
-#include "numkong/spatial/rvvbf16.h"
-#include "numkong/spatial/v128.h"
-#include "numkong/spatial/v128relaxed.h"
-#include "numkong/spatial/powervsx.h"
-#include "numkong/spatial/loongsonasx.h"
+#include "numkong/spatial/serial.h"      // `nk_sqeuclidean_f64_serial`
+#include "numkong/spatial/neon.h"        // `nk_sqeuclidean_f32_neon`
+#include "numkong/spatial/neonbfdot.h"   // `nk_angular_bf16_neonbfdot`
+#include "numkong/spatial/neonsdot.h"    // `nk_sqeuclidean_i8_neonsdot`
+#include "numkong/spatial/neonfhm.h"     // `nk_angular_mxfp8e4m3_neonfhm`
+#include "numkong/spatial/sve.h"         // `nk_sqeuclidean_f32_sve`
+#include "numkong/spatial/svehalf.h"     // `nk_sqeuclidean_f16_svehalf`
+#include "numkong/spatial/svebfdot.h"    // `nk_sqeuclidean_bf16_svebfdot`
+#include "numkong/spatial/svesdot.h"     // `nk_sqeuclidean_i8_svesdot`
+#include "numkong/spatial/neonfp8.h"     // `nk_sqeuclidean_e4m3_neonfp8`
+#include "numkong/spatial/haswell.h"     // `nk_sqeuclidean_f16_haswell`
+#include "numkong/spatial/skylake.h"     // `nk_sqeuclidean_f32_skylake`
+#include "numkong/spatial/genoa.h"       // `nk_sqeuclidean_bf16_genoa`
+#include "numkong/spatial/diamond.h"     // `nk_sqeuclidean_e4m3_diamond`
+#include "numkong/spatial/icelake.h"     // `nk_sqeuclidean_i8_icelake`
+#include "numkong/spatial/alder.h"       // `nk_angular_i8_alder`
+#include "numkong/spatial/sierra.h"      // `nk_angular_i8_sierra`
+#include "numkong/spatial/rvv.h"         // `nk_sqeuclidean_i8_rvv`
+#include "numkong/spatial/rvvhalf.h"     // `nk_sqeuclidean_f16_rvvhalf`
+#include "numkong/spatial/rvvbf16.h"     // `nk_sqeuclidean_bf16_rvvbf16`
+#include "numkong/spatial/v128.h"        // `nk_sqeuclidean_bf16_v128`
+#include "numkong/spatial/v128relaxed.h" // `nk_sqeuclidean_f32_v128relaxed`
+#include "numkong/spatial/powervsx.h"    // `nk_sqeuclidean_f32_powervsx`
+#include "numkong/spatial/loongsonasx.h" // `nk_sqeuclidean_i8_loongsonasx`
 
 #if defined(__cplusplus)
 extern "C" {

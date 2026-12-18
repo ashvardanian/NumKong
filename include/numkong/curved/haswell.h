@@ -14,7 +14,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#include "numkong/types.h"
+#include "numkong/types.h"          // `nk_f32_t`
 #include "numkong/cast/serial.h"    // `nk_bf16_to_f32_serial_`
 #include "numkong/cast/haswell.h"   // `nk_partial_load_bf16x8_to_f32x8_haswell_`
 #include "numkong/dot/haswell.h"    // `nk_dot2_f64x4_haswell_`

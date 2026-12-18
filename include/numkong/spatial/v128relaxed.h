@@ -35,13 +35,13 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128RELAXED_
 
-#include "numkong/types.h"
+#include "numkong/types.h"        // `nk_f32_t`
 #include "numkong/spatial/v128.h" // `nk_angular_normalize_f64_v128_`, `nk_angular_normalize_f32_v128_`
 #include "numkong/reduce/v128.h"  // `nk_reduce_add_f32x4_v128_`, `nk_reduce_add_i32x4_v128_`
 #include "numkong/dot/v128.h"     // `nk_dot2_f64x2_v128_`, `nk_dot_stable_sum_f64x2_v128_`
-#include "numkong/cast/serial.h"
+#include "numkong/cast/serial.h"  // `nk_load_b32_serial_`
 #include "numkong/cast/v128.h" // `nk_load_b128_v128_`, `nk_e5m2x4_to_f32x4_v128_`
-#include "numkong/cast/v128relaxed.h"
+#include "numkong/cast/v128relaxed.h" // `nk_f16x4_to_f32x4_v128relaxed_`
 #include "numkong/dot/v128relaxed.h" // `nk_dot_nvfp4x128_update_v128relaxed`
 
 #if defined(__cplusplus)

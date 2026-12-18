@@ -35,7 +35,7 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/attention/serial.h" // shared packed-KV header/directory, width-agnostic fallback
+#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`
 #include "numkong/cast/rvv.h"         // `nk_bf16m1_to_f32m2_rvv_`, `nk_f32m2_to_bf16m1_rvv_`
 #include "numkong/each/rvv.h"         // `nk_exp2_f32m4_rvv_`
 

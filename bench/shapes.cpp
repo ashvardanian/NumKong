@@ -5,9 +5,9 @@
  *  @brief Many-to-many Chamfer, Hausdorff, Wasserstein-Procrustes, Gromov-Wasserstein benchmarks.
  */
 
-#include "numkong/shapes.h"
+#include "numkong/shapes.h" // `nk_rmsds_packed_f64_serial`
 
-#include "cross.hpp"
+#include "cross.hpp" // `run_shapes_packed`
 
 namespace ashvardanian::numkong::bench {
 

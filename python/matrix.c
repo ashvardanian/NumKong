@@ -16,9 +16,9 @@
  *  - packed @c b: @b [columns,depth]
  *  - result: @b [rows,columns]
  */
-#include "matrix.h"
+#include "matrix.h"   // `nk_parallel_worthwhile`
 #include "parallel.h" // `nk_parallel_dots_pack`, `nk_parallel_dots_packed`, `nk_parallel_dots_symmetric`
-#include "tensor.h"
+#include "tensor.h"   // `PackedBuffer`
 #include "numkong/dots.h"
 
 static PyObject *DotsPackedMatrix_repr(PyObject *self) {

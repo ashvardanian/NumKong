@@ -35,7 +35,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SMEF64_
 
-#include "numkong/types.h"
+#include "numkong/types.h"    // `nk_byte_t`
 #include "numkong/dots/sme.h" // `nk_dots_sme_packed_header_t`
 
 #if defined(__cplusplus)

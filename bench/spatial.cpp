@@ -5,9 +5,9 @@
  *  @brief Spatial distance benchmarks, angular, sqeuclidean and euclidean.
  */
 
-#include "numkong/spatial.h"
+#include "numkong/spatial.h" // `nk_euclidean_f64_serial`
 
-#include "harness.hpp"
+#include "harness.hpp" // `section`
 
 namespace ashvardanian::numkong::bench {
 

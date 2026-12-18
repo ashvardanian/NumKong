@@ -12,8 +12,8 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128_
 
-#include "numkong/types.h"
-#include "numkong/reduce/serial.h"
+#include "numkong/types.h"         // `nk_i64_t`
+#include "numkong/reduce/serial.h" // `nk_reduce_bf16_fixed_moments_t`
 #include "numkong/cast/serial.h" // `nk_bf16_to_f32_serial_`
 #include "numkong/cast/v128.h"   // `nk_bf16x4_to_f32x4_v128_`
 

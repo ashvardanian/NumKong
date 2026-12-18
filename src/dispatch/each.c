@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Dispatch points of the element-wise operations: scale, sum, blend, FMA and SwiGLU.
  */
-#include "dispatch.h"
+#include "dispatch.h" // `nk_capability_kernels_t`
 
 static nk_capability_kernels_t const *nk_each_scale_f64_capabilities(void) {
     enum {

@@ -79,7 +79,7 @@
 #ifndef NUMKONG_DOTS_SERIAL_H
 #define NUMKONG_DOTS_SERIAL_H
 
-#include "numkong/types.h"
+#include "numkong/types.h"          // `nk_u8_t`
 #include "numkong/capabilities.h"   // `nk_capability_t`
 #include "numkong/cast/serial.h"    // `nk_partial_load_b32x4_serial_`
 #include "numkong/dot/serial.h"     // `nk_dot_f32x4_state_serial_t`

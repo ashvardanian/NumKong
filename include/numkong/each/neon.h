@@ -36,11 +36,11 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEON_
 
-#include "numkong/types.h"
-#include "numkong/cast/neon.h"
+#include "numkong/types.h"         // `nk_e4m3_t`
+#include "numkong/cast/neon.h"     // `nk_partial_load_b8x8_neon_`
 #include "numkong/dot/neon.h"      // `nk_dot_bf16_through_f32_neon_`
 #include "numkong/reduce/neon.h"   // `nk_reduce_moments_contiguous_f32_neon_`
-#include "numkong/cast/neon.h"     // `nk_partial_load_b8x8_neon_`, `nk_partial_store_b8x8_neon_`
+#include "numkong/cast/neon.h"     // `nk_partial_load_b8x8_neon_`
 #include "numkong/scalar/serial.h" // `nk_saturating_add_i16_serial_` and its siblings
 #include "numkong/scalar/neon.h"   // `nk_rsqrt_f32_neon_`
 #include "numkong/each/serial.h"   // `nk_each_prescale_f32_serial_`, `nk_each_rms_scale_f64_serial_`

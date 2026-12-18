@@ -13,8 +13,8 @@
 
 #if NUMKONG_ARCH_ROCM_
 
-#include "numkong/rocm.cuh"
-#include "numkong/reduce/simt.cuh"
+#include "numkong/rocm.cuh"        // `nk_launch_rocm_`
+#include "numkong/reduce/simt.cuh" // `nk_reduce_arguments_t`, `nk_define_reduce_moments_simt_`
 
 #if defined(__cplusplus)
 extern "C" {

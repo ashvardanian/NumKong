@@ -15,7 +15,7 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128_
 
-#include "numkong/types.h"
+#include "numkong/types.h"       // `nk_size_t`
 #include "numkong/reduce/v128.h" // `nk_reduce_add_u8x16_v128_`, `nk_reduce_add_u32x4_v128_`
 #include "numkong/set/serial.h"
 

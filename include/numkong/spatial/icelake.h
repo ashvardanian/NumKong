@@ -25,7 +25,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_ICELAKE_
 
-#include "numkong/types.h"
+#include "numkong/types.h"           // `nk_u32_t`
 #include "numkong/spatial/haswell.h" // `nk_angular_normalize_f32_haswell_`
 #include "numkong/dot/icelake.h"     // `nk_dot_nvfp4_with_norms_icelake_`
 #include "numkong/reduce/skylake.h"  // `nk_reduce_add_f32x16_skylake_`

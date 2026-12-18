@@ -16,9 +16,9 @@
 #if NUMKONG_ARCH_LOONGARCH64_
 #if NUMKONG_ARCH_LOONGARCH64_LOONGSONASX_
 
-#include "numkong/dot/loongsonasx.h"
-#include "numkong/cast/loongsonasx.h"
-#include "numkong/dots/serial.h"
+#include "numkong/dot/loongsonasx.h"  // `nk_dot_bf16x16_state_loongsonasx_t`
+#include "numkong/cast/loongsonasx.h" // `nk_load_b256_loongsonasx_`
+#include "numkong/dots/serial.h"      // `nk_cross_packed_buffer_header_t`, `nk_cross_pack_scales_bytes_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

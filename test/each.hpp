@@ -20,7 +20,7 @@
 
 #include "numkong/each.hpp" // `nk_each_rmsnorm_error_bound`, `nk_each_swiglu_error_bound`
 
-#include "harness.hpp"
+#include "harness.hpp" // `error_stats_t`
 
 namespace ashvardanian::numkong::test {
 

@@ -18,7 +18,7 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVVBB_
 
-#include "numkong/types.h"
+#include "numkong/types.h"     // `nk_size_t`
 #include "numkong/set/rvvbb.h" // `nk_popcount_u8m4_rvvbb_`
 
 #if defined(__cplusplus)

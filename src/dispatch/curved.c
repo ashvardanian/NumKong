@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Dispatch points of the curved-space metrics: bilinear forms and Mahalanobis distances.
  */
-#include "dispatch.h"
+#include "dispatch.h" // `nk_capability_kernels_t`
 
 static nk_capability_kernels_t const *nk_bilinear_f64_capabilities(void) {
     enum {

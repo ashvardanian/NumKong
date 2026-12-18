@@ -14,5 +14,5 @@
 #define NUMKONG_TARGET_SAPPHIREAMX 0
 #include "numkong/numkong.h"
 
-#include "numkong/dots/graniteamx.h"
-#include "numkong/spatials/graniteamx.h"
+#include "numkong/dots/graniteamx.h"     // `nk_dots_pack_f16_graniteamx`
+#include "numkong/spatials/graniteamx.h" // `nk_angulars_packed_f16_graniteamx`

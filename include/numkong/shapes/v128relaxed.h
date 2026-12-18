@@ -51,7 +51,7 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128RELAXED_
 
-#include "numkong/types.h"
+#include "numkong/types.h"            // `nk_i64_t`
 #include "numkong/cast/serial.h"      // `nk_load_b64_serial_`
 #include "numkong/cast/v128relaxed.h" // `nk_f16x4_to_f32x4_v128relaxed_`
 #include "numkong/reduce/v128.h"      // `nk_reduce_add_f32x4_v128_`, `nk_reduce_add_f64x2_v128_`

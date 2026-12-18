@@ -28,7 +28,7 @@
 
 #include "numkong/reduce.hpp" // `nk::moments`, `nk::minmax`
 
-#include "harness.hpp"
+#include "harness.hpp" // `error_stats_t`
 
 namespace ashvardanian::numkong::test {
 

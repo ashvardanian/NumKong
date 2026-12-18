@@ -6,9 +6,9 @@
  */
 #include <fmt/format.h> // `fmt::format`
 
-#include "numkong/maxsim.h"
+#include "numkong/maxsim.h" // `nk_maxsim_pack_size_bf16_serial`
 
-#include "harness.hpp"
+#include "harness.hpp" // `bench_settings_t`, `section`
 
 namespace nk = ashvardanian::numkong;
 

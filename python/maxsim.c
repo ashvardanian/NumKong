@@ -10,10 +10,10 @@
  *  - @c maxsim_packed: scores two packed matrices.
  *  - @c maxsim: packs and scores in one call.
  */
-#include "maxsim.h"
-#include "tensor.h"
+#include "maxsim.h" // `MaxSimPackedMatrix`
+#include "tensor.h" // `validate_packed_dimensions`
 
-#include <numkong/maxsim.h>
+#include "numkong/maxsim.h" // `nk_maxsim_output_dtype`
 
 static void MaxSimPackedMatrix_dealloc(PyObject *self) {
     Py_DECREF(Py_TYPE(self));

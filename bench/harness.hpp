@@ -83,23 +83,25 @@
 #if NUMKONG_COMPARE_TO_MKL
 #include <mkl.h>
 #elif NUMKONG_COMPARE_TO_ACCELERATE
-#include <Accelerate/Accelerate.h> // Apple Accelerate framework
+#include <Accelerate/Accelerate.h>
 #elif NUMKONG_COMPARE_TO_BLAS
-#include <cblas.h> // Generic CBLAS (OpenBLAS, etc.)
-
-/** OpenBLAS thread control, weak symbol to avoid link errors if not present. */
-extern "C" void openblas_set_num_threads(int) __attribute__((weak));
+#include <cblas.h>
 #endif             // NUMKONG_COMPARE_TO_MKL || NUMKONG_COMPARE_TO_ACCELERATE || NUMKONG_COMPARE_TO_BLAS
 
 #include "numkong/capabilities.h" // `nk_capabilities_name`, `NUMKONG_VERSION_MAJOR`
-#include "numkong/types.hpp"
-#include "numkong/memory.hpp"
-#include "numkong/tensor.hpp"
+#include "numkong/types.hpp"      // `f32_t`
+#include "numkong/memory.hpp"     // `allocator`
+#include "numkong/tensor.hpp"     // `row`
 #include "numkong/devices.hpp" // `nk::device_t`, `nk::stream_t`
 #include "numkong/cast.hpp"    // `nk::cast`
-#include "numkong/random.hpp"
+#include "numkong/random.hpp"  // `fill_uniform`
 
 #include "settings.hpp" // `common_settings_t`, `split_mix_generator_t`, `read_*_setting`
+
+/** OpenBLAS thread control, weak symbol to avoid link errors if not present. */
+#if !NUMKONG_COMPARE_TO_MKL && !NUMKONG_COMPARE_TO_ACCELERATE && NUMKONG_COMPARE_TO_BLAS
+extern "C" void openblas_set_num_threads(int) __attribute__((weak));
+#endif
 
 namespace nk = ashvardanian::numkong;
 

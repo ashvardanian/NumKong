@@ -91,9 +91,9 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#include "numkong/types.h"
-#include "numkong/dot/serial.h"
-#include "numkong/reduce/haswell.h"
+#include "numkong/types.h"          // `nk_u8_t`
+#include "numkong/dot/serial.h"     // `nk_dot_f16c_serial_`
+#include "numkong/reduce/haswell.h" // `nk_reduce_add_f32x8_haswell_`
 #include "numkong/cast/haswell.h" // `nk_f32x8_to_bf16x8_haswell_`
 
 #if defined(__cplusplus)

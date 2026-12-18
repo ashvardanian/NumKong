@@ -17,11 +17,11 @@
 #include <concepts>    // `std::totally_ordered`
 #include <type_traits> // `std::is_same_v`
 
-#include "numkong/reduce.h"
+#include "numkong/reduce.h" // `nk_reduce_moments_f64_best`
 
-#include "numkong/tensor.hpp"
-#include "numkong/types.hpp"
-#include "numkong/vector.hpp"
+#include "numkong/tensor.hpp" // `a_vector_operand`
+#include "numkong/types.hpp"  // `failed`
+#include "numkong/vector.hpp" // `view`
 #include "numkong/devices.hpp" // `default_capabilities`
 #include "numkong/scalar.hpp"  // `saturating_add`, `order`
 

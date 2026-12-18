@@ -12,9 +12,9 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128RELAXED_
 
-#include "numkong/types.h"
+#include "numkong/types.h"       // `nk_i8_t`
 #include "numkong/reduce/v128.h" // `nk_reduce_add_f32x4_v128_`, `nk_reduce_sadd_u64x2_v128_`, `nk_comparable_to_fp8_v128_`
-#include "numkong/reduce/serial.h"
+#include "numkong/reduce/serial.h"    // `nk_reduce_find_f32_serial_`
 #include "numkong/cast/v128.h"        // `nk_e5m2x4_to_f32x4_v128_`
 #include "numkong/cast/v128relaxed.h" // `nk_f16x4_to_f32x4_v128relaxed_`, `nk_e4m3x4_to_f32x4_v128relaxed_`
 

@@ -19,9 +19,9 @@
 
 #if NUMKONG_ARCH_CUDA_
 
-#include "numkong/cuda.cuh"
+#include "numkong/cuda.cuh" // `nk_memory_accessible_cuda_`
 
-#include "numkong/alignments/simt.cuh"
+#include "numkong/alignments/simt.cuh" // `nk_alignments_problem_simt_t`
 
 #if defined(__cplusplus)
 extern "C" {

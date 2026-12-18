@@ -26,11 +26,11 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SKYLAKE_
 
-#include "numkong/dot/skylake.h"
+#include "numkong/dot/skylake.h"    // `nk_dot_nvfp4x128_state_skylake_t`
 #include "numkong/cast/skylake.h"   // `nk_partial_load_b32x16_skylake_`
 #include "numkong/reduce/skylake.h" // `nk_reduce_moments_chunked_f32_skylake_`
 #include "numkong/dots/serial.h"    // `nk_define_cross_pack_size_`
-#include "numkong/dots/haswell.h"   // transposed packing; Skylake implies Haswell
+#include "numkong/dots/haswell.h"   // `nk_dots_zero_row_spans_haswell_`
 
 #if defined(__cplusplus)
 extern "C" {

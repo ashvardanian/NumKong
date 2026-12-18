@@ -25,7 +25,7 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_u8_t`
 #include "numkong/cast/rvv.h"      // `nk_e4m3m1_to_f32m4_rvv_`
 #include "numkong/set/rvv.h"       // `nk_popcount_u8m4_rvv_`
 #include "numkong/scalar/serial.h" // `nk_f32_tensor_scaled_serial_`

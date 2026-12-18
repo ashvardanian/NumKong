@@ -12,7 +12,7 @@
 #if NUMKONG_ARCH_PPC64_
 #if NUMKONG_ARCH_PPC64_POWERVSX_
 
-#include "numkong/set/powervsx.h"
+#include "numkong/set/powervsx.h" // `nk_hamming_u32x4_from_dot_powervsx_`
 #include "numkong/dots/powervsx.h"
 
 #if defined(__cplusplus)

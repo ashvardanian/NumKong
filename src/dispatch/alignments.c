@@ -4,8 +4,8 @@
  *  @date November 30, 2026
  *  @brief The alignment capability lists, @c _best entry points and @c nk_alignments_find_kernel.
  */
-#include "dispatch.h"
-#include "numkong/alignments.h"
+#include "dispatch.h"           // `nk_capability_kernels_t`
+#include "numkong/alignments.h" // `nk_alignment_workspace_f64_best`
 
 static nk_capability_kernels_t const *nk_alignment_workspace_f64_capabilities(void) {
     enum {

@@ -12,7 +12,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_GENOA_
 
-#include "numkong/types.h"
+#include "numkong/types.h"           // `nk_bf16_t`
 #include "numkong/spatial/haswell.h" // `nk_angular_normalize_f32_haswell_`
 #include "numkong/reduce/skylake.h"  // `nk_reduce_add_f32x16_skylake_`
 #include "numkong/cast/icelake.h"    // `nk_e4m3x32_to_bf16x32_icelake_`

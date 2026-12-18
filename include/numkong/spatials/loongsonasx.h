@@ -12,9 +12,9 @@
 #if NUMKONG_ARCH_LOONGARCH64_
 #if NUMKONG_ARCH_LOONGARCH64_LOONGSONASX_
 
-#include "numkong/spatial/loongsonasx.h"
+#include "numkong/spatial/loongsonasx.h" // `nk_angular_through_f32_from_dot_loongsonasx_`
 #include "numkong/spatial/serial.h"
-#include "numkong/dots/loongsonasx.h"
+#include "numkong/dots/loongsonasx.h" // `nk_dot_scaled_f32_state_loongsonasx_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -84,7 +84,7 @@
 #if NUMKONG_ARCH_PPC64_
 #if NUMKONG_ARCH_PPC64_POWERVSX_
 
-#include "numkong/types.h"
+#include "numkong/types.h"       // `nk_vu32x4_t`
 #include "numkong/cast/serial.h" // `nk_cast_elementwise_serial_`, `nk_dtype_bits`
 
 #if defined(__cplusplus)

@@ -12,10 +12,10 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SAPPHIREAMX_
 
-#include "numkong/spatial/skylake.h"
-#include "numkong/spatial/serial.h"
-#include "numkong/dots/serial.h"
-#include "numkong/dots/sapphireamx.h"
+#include "numkong/spatial/skylake.h"  // `nk_rsqrt_f32x16_skylake_`
+#include "numkong/spatial/serial.h"   // `nk_euclidean_rescaled_bf16_serial_`
+#include "numkong/dots/serial.h"      // `nk_cross_operand_t`
+#include "numkong/dots/sapphireamx.h" // `nk_dots_amx_packed_header_t`
 
 #if defined(__cplusplus)
 extern "C" {

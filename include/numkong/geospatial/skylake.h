@@ -31,7 +31,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SKYLAKE_
 
-#include "numkong/types.h"
+#include "numkong/types.h"                // `nk_f64_t`
 #include "numkong/geospatial/serial.h"    // `nk_geospatial_packed_axes_f64_serial_`
 #include "numkong/dot/skylake.h"          // `nk_dot2_f64x8_skylake_`
 #include "numkong/trigonometry/skylake.h" // `nk_sin_f64x8_skylake_`, `nk_cos_f64x8_skylake_`, `nk_atan2_f64x8_skylake_`

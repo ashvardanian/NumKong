@@ -26,8 +26,8 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SKYLAKE_
 
-#include "numkong/attention/serial.h" // shared packed-KV header/offsets, width-agnostic fallback
-#include "numkong/cast/skylake.h"     // widening loaders like `nk_load_bf16x16_to_f32x16_skylake_`
+#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`
+#include "numkong/cast/skylake.h"     // `nk_f32x16_to_bf16x16_skylake_`
 #include "numkong/each/skylake.h"     // `nk_exp2_f32x16_skylake_`
 #include "numkong/reduce/skylake.h"   // `nk_reduce_add_f32x16_skylake_`, `nk_reduce_max_f32x16_skylake_`
 

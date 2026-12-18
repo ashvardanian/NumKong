@@ -15,7 +15,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_DIAMOND_
 
-#include "numkong/dot/diamond.h"
+#include "numkong/dot/diamond.h" // `nk_dot_through_f16_state_diamond_t_`
 #include "numkong/dots/serial.h"  // `nk_define_cross_pack_size_`
 #include "numkong/dots/skylake.h" // `nk_dots_reduce_sumsq_e4m3_skylake_`
 

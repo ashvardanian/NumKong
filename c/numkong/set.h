@@ -116,7 +116,7 @@
 #ifndef NUMKONG_SET_H
 #define NUMKONG_SET_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -426,16 +426,16 @@ NUMKONG_API nk_status_t nk_set_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dty
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/set/serial.h"
-#include "numkong/set/neon.h"
-#include "numkong/set/sve.h"
-#include "numkong/set/icelake.h"
-#include "numkong/set/haswell.h"
-#include "numkong/set/powervsx.h"
-#include "numkong/set/v128.h"
-#include "numkong/set/rvv.h"
-#include "numkong/set/rvvbb.h"
-#include "numkong/set/loongsonasx.h"
+#include "numkong/set/serial.h"      // `nk_hamming_u1_serial`
+#include "numkong/set/neon.h"        // `nk_hamming_u1_neon`
+#include "numkong/set/sve.h"         // `nk_hamming_u1_sve`
+#include "numkong/set/icelake.h"     // `nk_hamming_u1_icelake`
+#include "numkong/set/haswell.h"     // `nk_hamming_u1_haswell`
+#include "numkong/set/powervsx.h"    // `nk_hamming_u1_powervsx`
+#include "numkong/set/v128.h"        // `nk_hamming_u1_v128`
+#include "numkong/set/rvv.h"         // `nk_hamming_u1_rvv`
+#include "numkong/set/rvvbb.h"       // `nk_hamming_u1_rvvbb`
+#include "numkong/set/loongsonasx.h" // `nk_hamming_u1_loongsonasx`
 
 #if defined(__cplusplus)
 extern "C" {

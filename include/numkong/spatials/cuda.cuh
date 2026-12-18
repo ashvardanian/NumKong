@@ -18,7 +18,7 @@
 
 #if NUMKONG_ARCH_CUDA_
 
-#include "numkong/dots/cuda.cuh"
+#include "numkong/dots/cuda.cuh" // `nk_define_cross_cuda_`
 
 #if defined(__cplusplus)
 extern "C" {

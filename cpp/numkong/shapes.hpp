@@ -29,7 +29,7 @@
 #include <span>        // `std::span`
 #include <type_traits> // `std::conditional_t`
 
-#include "numkong/shapes.h"
+#include "numkong/shapes.h"    // `nk_shapes_pack_size_f64_best`
 #include "numkong/vector.hpp"  // `vector`
 #include "numkong/tensor.hpp"  // `matrix_span`, `tensor_span`
 #include "numkong/devices.hpp" // `default_capabilities`

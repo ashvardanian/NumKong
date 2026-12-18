@@ -35,7 +35,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SVESDOT_
 
-#include "numkong/types.h"
+#include "numkong/types.h"      // `nk_size_t`
 #include "numkong/reduce/sve.h" // `nk_svaddv_f64_`
 
 #if defined(__cplusplus)

@@ -9,7 +9,7 @@
 #include "backend_device.hpp" // `rocm_backend_t`
 
 #if NUMKONG_ARCH_ROCM_
-#include "each.hpp"
+#include "each.hpp" // `test_rmsnorm`
 #endif // NUMKONG_ARCH_ROCM_
 
 namespace ashvardanian::numkong::test {

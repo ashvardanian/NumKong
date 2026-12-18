@@ -5,14 +5,14 @@
  *  @brief Bilinear and Mahalanobis distance benchmarks.
  */
 
-#include <complex> // std::complex
-#include <vector>  // std::vector
+#include <complex> // `std::complex`
+#include <vector>  // `std::vector`
 
 #include <fmt/format.h> // `fmt::format`
 
-#include "numkong/curved.h"
+#include "numkong/curved.h" // `nk_bilinear_f64_serial`
 
-#include "harness.hpp"
+#include "harness.hpp" // `bench_settings_t`, `section`
 
 namespace ashvardanian::numkong::bench {
 

@@ -29,7 +29,7 @@
 #if NUMKONG_ARCH_CUDA_BLACKWELL_
 
 #include "numkong/attention/blackwell.cuh" // `nk_f32x2_blackwell_`, `nk_f32x2_mul_blackwell_`, `_add_`
-#include "numkong/dots/blackwell.cuh"
+#include "numkong/dots/blackwell.cuh"      // `nk_tmem_fence_after_blackwell_`
 #include "numkong/shapes/cuda.cuh" // `nk_shapes_accessible_cuda_`, `nk_rmsds_folded_f32_cuda_`
 #include "numkong/shapes/serial.h" // `nk_shapes_packed_header_f32_t`, `nk_shapes_alignment_k`
 #include "numkong/shapes/simt.cuh" // `nk_hausdorff_bound_packed_f16_simt_`

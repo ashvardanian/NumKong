@@ -11,27 +11,27 @@
 #ifndef NUMKONG_NUMKONG_H
 #define NUMKONG_NUMKONG_H
 
-#include "numkong/capabilities.h" // Capabilities, kernel kinds, the pick and detection, like `nk_find_kernel_punned`
-#include "numkong/memory.h"       // Host and device allocations
-#include "numkong/scalar.h"       // Scalar math: sqrt, rsqrt, fma, saturating, order, like `nk_f32_sqrt_best`
-#include "numkong/cast.h"         // Type conversions, like `nk_cast_best`
-#include "numkong/set.h"          // Hamming, Jaccard, like `nk_hamming_u1_best`
-#include "numkong/curved.h"       // Mahalanobis, Bilinear Forms, like `nk_bilinear_f64_best`
-#include "numkong/dot.h"          // Inner (dot) product and its conjugate, like `nk_dot_f32_best`
-#include "numkong/dots.h"         // GEMM-style MxN batched dot-products, like `nk_dots_pack_size_bf16_best`
-#include "numkong/each.h"         // Weighted Sum, Fused-Multiply-Add, like `nk_each_scale_f64_best`
-#include "numkong/geospatial.h"   // Haversine and Vincenty, like `nk_haversines_packed_f64_best`
-#include "numkong/probability.h"  // Kullback-Leibler, Jensen-Shannon, like `nk_kld_f16_best`
-#include "numkong/reduce.h"       // Horizontal MinMax & Moments reductions, like `nk_reduce_moments_f64_best`
-#include "numkong/sets.h"         // Hamming & Jaccard for binary sets, like `nk_hammings_packed_u1_best`
-#include "numkong/shapes.h"       // Chamfer, Hausdorff, Wasserstein-Procrustes, Gromov-Wasserstein between point clouds
-#include "numkong/alignments.h"   // Alignment, warping and superposition of ordered chains, like `nk_warping_f64_best`
-#include "numkong/sparse.h"       // Set Intersections and Sparse Dot Products, like `nk_sparse_intersect_u16_best`
-#include "numkong/spatial.h"      // Euclidean, Angular, like `nk_euclidean_f64_best`
-#include "numkong/spatials.h"     // Batched Angular & Euclidean distances, like `nk_angulars_packed_f32_best`
-#include "numkong/maxsim.h"       // MaxSim: Multi-Vector Maximum Similarity, like `nk_maxsim_packed_f32_best`
-#include "numkong/attention.h"    // Ragged Transformer attention, like `nk_attention_packed_bf16_best`
-#include "numkong/trigonometry.h" // Sin, Cos, Atan, like `nk_trig_sin_f64_best`
+#include "numkong/capabilities.h" // `nk_find_kernel_punned`
+#include "numkong/memory.h"       // `nk_allocator_init_unified_best`
+#include "numkong/scalar.h"       // `nk_f32_sqrt_best`
+#include "numkong/cast.h"         // `nk_cast_best`
+#include "numkong/set.h"          // `nk_hamming_u1_best`
+#include "numkong/curved.h"       // `nk_bilinear_f64_best`
+#include "numkong/dot.h"          // `nk_dot_f32_best`
+#include "numkong/dots.h"         // `nk_dots_pack_size_bf16_best`
+#include "numkong/each.h"         // `nk_each_scale_f64_best`
+#include "numkong/geospatial.h"   // `nk_haversines_packed_f64_best`
+#include "numkong/probability.h"  // `nk_kld_f16_best`
+#include "numkong/reduce.h"       // `nk_reduce_moments_f64_best`
+#include "numkong/sets.h"         // `nk_hammings_packed_u1_best`
+#include "numkong/shapes.h"       // `nk_hausdorffs_packed_f64_best`
+#include "numkong/alignments.h"   // `nk_warping_f64_best`
+#include "numkong/sparse.h"       // `nk_sparse_intersect_u16_best`
+#include "numkong/spatial.h"      // `nk_euclidean_f64_best`
+#include "numkong/spatials.h"     // `nk_angulars_packed_f32_best`
+#include "numkong/maxsim.h"       // `nk_maxsim_packed_f32_best`
+#include "numkong/attention.h"    // `nk_attention_packed_bf16_best`
+#include "numkong/trigonometry.h" // `nk_trig_sin_f64_best`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -121,7 +121,7 @@
 #include <type_traits> // `std::is_arithmetic_v`
 #include <utility>     // `std::swap`
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_workspace_t`
 
 #if NUMKONG_CXX_STANDARD_ < 202302L
 #error "NumKong's C++ interface requires C++23; the C interface in `numkong.h` has no such floor."

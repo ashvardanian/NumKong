@@ -7,9 +7,9 @@
 
 #include <fmt/format.h> // `fmt::format`
 
-#include "numkong/sparse.h"
+#include "numkong/sparse.h" // `nk_sparse_intersect_u16_serial`
 
-#include "harness.hpp"
+#include "harness.hpp" // `bench_settings_t`, `section`
 
 namespace ashvardanian::numkong::bench {
 

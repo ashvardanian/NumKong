@@ -12,9 +12,9 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/dots/serial.h"
-#include "numkong/dots/rvv.h"
-#include "numkong/spatial/rvv.h"
+#include "numkong/dots/serial.h" // `nk_cross_packed_buffer_header_t`
+#include "numkong/dots/rvv.h"    // `nk_dot_scaled_f32_state_rvv_t`
+#include "numkong/spatial/rvv.h" // `nk_angular_nvfp4_pair_rvv_`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -65,7 +65,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONFHM_
 
-#include "numkong/types.h"
+#include "numkong/types.h"      // `nk_size_t`
 #include "numkong/cast/neon.h"  // `nk_e4m3x16_to_f16x8x2_shifted_neon_`, `nk_partial_load_b8x16_neon_`
 #include "numkong/dot/serial.h" // `nk_dot_f16c_serial_`, `nk_vdot_f16c_serial_`
 #include "numkong/dot/neon.h"   // `nk_dot_ue8m0_state_neon_t`, `nk_load_mxfp8e4m3x128_to_f16_neon_`

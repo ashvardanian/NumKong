@@ -219,8 +219,8 @@
 #ifndef NUMKONG_DOTS_H
 #define NUMKONG_DOTS_H
 
-#include "numkong/types.h"
-#include "numkong/capabilities.h"
+#include "numkong/types.h"        // `nk_workspace_t`
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -13180,42 +13180,42 @@ NUMKONG_API nk_status_t nk_dots_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/dots/serial.h"
-#include "numkong/dots/haswell.h"
-#include "numkong/dots/skylake.h"
-#include "numkong/dots/icelake.h"
-#include "numkong/dots/alder.h"
-#include "numkong/dots/sierra.h"
-#include "numkong/dots/genoa.h"
-#include "numkong/dots/diamond.h"
-#include "numkong/dots/sapphireamx.h"
-#include "numkong/dots/graniteamx.h"
-#include "numkong/dots/neon.h"
-#include "numkong/dots/neonsdot.h"
-#include "numkong/dots/neonfhm.h"
-#include "numkong/dots/neonfp8.h"
-#include "numkong/dots/neonbfdot.h"
-#include "numkong/dots/sme.h"
-#include "numkong/dots/smef64.h"
-#include "numkong/dots/smebi32.h"
-#include "numkong/dots/rvv.h"
-#include "numkong/dots/powervsx.h"
-#include "numkong/dots/v128.h"
-#include "numkong/dots/v128relaxed.h"
-#include "numkong/dots/loongsonasx.h"
-#include "numkong/dots/powermma.h"
-#include "numkong/dots/cuda.cuh"
-#include "numkong/dots/rocm.cuh"
-#include "numkong/dots/ampere.cuh"
-#include "numkong/dots/hopper.cuh"
-#include "numkong/dots/blackwell.cuh"
-#include "numkong/dots/blackwellrtx.cuh"
-#include "numkong/dots/cdna3.cuh"
-#include "numkong/dots/cdna4.cuh"
-#include "numkong/dots/cdna5.cuh"
-#include "numkong/dots/metal.h"
-#include "numkong/dots/apple9.h"
-#include "numkong/dots/apple10.h"
+#include "numkong/dots/serial.h"         // `nk_dots_pack_transposed_bf16_serial`
+#include "numkong/dots/haswell.h"        // `nk_dots_pack_transposed_f32_haswell`
+#include "numkong/dots/skylake.h"        // `nk_dots_pack_transposed_f32_skylake`
+#include "numkong/dots/icelake.h"        // `nk_define_cross_packed_shape_`
+#include "numkong/dots/alder.h"          // `nk_define_cross_packed_shape_`
+#include "numkong/dots/sierra.h"         // `nk_define_cross_pack_size_`
+#include "numkong/dots/genoa.h"          // `nk_dots_pack_transposed_bf16_genoa`
+#include "numkong/dots/diamond.h"        // `nk_define_cross_pack_size_`
+#include "numkong/dots/sapphireamx.h"    // `nk_dots_pack_size_bf16_sapphireamx`
+#include "numkong/dots/graniteamx.h"     // `nk_dots_pack_size_f16_graniteamx`
+#include "numkong/dots/neon.h"           // `nk_dots_pack_transposed_bf16_neon`
+#include "numkong/dots/neonsdot.h"       // `nk_define_cross_pack_size_`
+#include "numkong/dots/neonfhm.h"        // `nk_dots_pack_transposed_f16_neonfhm`
+#include "numkong/dots/neonfp8.h"        // `nk_define_cross_pack_size_`
+#include "numkong/dots/neonbfdot.h"      // `nk_dots_packed_workspace_bf16_neonbfdot`
+#include "numkong/dots/sme.h"            // `nk_dots_pack_size_f16_sme`
+#include "numkong/dots/smef64.h"         // `nk_dots_pack_size_f32_smef64`
+#include "numkong/dots/smebi32.h"        // `nk_dots_pack_size_u1_smebi32`
+#include "numkong/dots/rvv.h"            // `nk_dots_pack_size_f32_rvv`
+#include "numkong/dots/powervsx.h"       // `nk_dots_pack_transposed_f32_powervsx`
+#include "numkong/dots/v128.h"           // `nk_dots_pack_transposed_bf16_v128`
+#include "numkong/dots/v128relaxed.h"    // `nk_dots_pack_transposed_bf16_v128relaxed`
+#include "numkong/dots/loongsonasx.h"    // `nk_dots_pack_transposed_f32_loongsonasx`
+#include "numkong/dots/powermma.h"       // `nk_dots_pack_size_bf16_powermma`
+#include "numkong/dots/cuda.cuh"         // `nk_define_cross_cuda_`
+#include "numkong/dots/rocm.cuh"         // `nk_define_cross_pack_rocm_`
+#include "numkong/dots/ampere.cuh"       // `nk_dots_packed_workspace_f64_ampere`
+#include "numkong/dots/hopper.cuh"       // `nk_define_cross_cuda_`
+#include "numkong/dots/blackwell.cuh"    // `nk_dots_pack_i8_blackwell`
+#include "numkong/dots/blackwellrtx.cuh" // `nk_define_cross_cuda_`
+#include "numkong/dots/cdna3.cuh"        // `nk_define_cross_pack_rocm_`
+#include "numkong/dots/cdna4.cuh"        // `nk_define_cross_pack_rocm_`
+#include "numkong/dots/cdna5.cuh"        // `nk_define_cross_pack_rocm_`
+#include "numkong/dots/metal.h"          // `nk_define_cross_metal_`
+#include "numkong/dots/apple9.h"         // `nk_define_cross_metal_`
+#include "numkong/dots/apple10.h"        // `nk_define_cross_metal_`
 
 #if defined(__cplusplus)
 extern "C" {

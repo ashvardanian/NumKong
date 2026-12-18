@@ -21,7 +21,7 @@
 #if NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_CUDA_BLACKWELLRTX_
 
-#include "numkong/dots/ampere.cuh"
+#include "numkong/dots/ampere.cuh" // `nk_cross_scaled_shared_ampere_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -8,11 +8,11 @@
 #define NUMKONG_TARGET_CUDA 0
 #include "numkong/numkong.h"
 
-#include "numkong/dots/ampere.cuh"
-#include "numkong/spatials/ampere.cuh"
-#include "numkong/attention/ampere.cuh"
-#include "numkong/each/ampere.cuh"
-#include "numkong/cast/ampere.cuh"
+#include "numkong/dots/ampere.cuh"      // `nk_dots_packed_f64_ampere`
+#include "numkong/spatials/ampere.cuh"  // `nk_angulars_packed_f64_ampere`
+#include "numkong/attention/ampere.cuh" // `nk_define_attention_pack_size_simt_`
+#include "numkong/each/ampere.cuh"      // `nk_define_each_rmsnorm_simt_`
+#include "numkong/cast/ampere.cuh"      // `nk_cast_ampere`
 
 /** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
 enum { nk_probe_threads_ampere_k = 1 };

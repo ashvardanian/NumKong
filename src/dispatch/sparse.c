@@ -4,8 +4,8 @@
  *  @date September 28, 2026
  *  @brief The sparse capability lists, @c _best dispatch points and @c nk_sparse_find_kernel.
  */
-#include "dispatch.h"
-#include "numkong/sparse.h"
+#include "dispatch.h"       // `nk_capability_kernels_t`
+#include "numkong/sparse.h" // `nk_sparse_intersect_u16_best`
 
 static nk_capability_kernels_t const *nk_sparse_intersect_u16_capabilities(void) {
     enum {

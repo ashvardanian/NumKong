@@ -24,11 +24,12 @@
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
 
-#include <cstddef>
-#include <limits>
-#include <type_traits>
+#include <cstddef> // `std::size_t`
 
-#include "numkong/attention.h"
+#include <limits>      // `std::numeric_limits`
+#include <type_traits> // `std::is_same_v`
+
+#include "numkong/attention.h" // `nk_attention_pack_size_bf16_best`
 #include "numkong/devices.hpp" // `default_capabilities`
 #include "numkong/tensor.hpp"  // `matrix_view`
 

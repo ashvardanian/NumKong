@@ -12,8 +12,8 @@
 #ifndef NUMKONG_SCALAR_SERIAL_H
 #define NUMKONG_SCALAR_SERIAL_H
 
-#include "numkong/types.h"
-#include "numkong/cast/serial.h"
+#include "numkong/types.h"       // `nk_i32_t`
+#include "numkong/cast/serial.h" // `nk_f16_to_f32_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -47,8 +47,8 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SAPPHIREAMX_
 
-#include "numkong/types.h"
-#include "numkong/dots/sapphireamx.h" // AMX tile types, configure, load, transpose
+#include "numkong/types.h"            // `nk_u32_t`
+#include "numkong/dots/sapphireamx.h" // `nk_dots_i8_a16x64_sapphireamx_t`
 #include "numkong/dot/skylake.h"      // `nk_dot_f32_through_f64_skylake_`, `nk_dot_f16_through_f32_skylake_`
 #include "numkong/maxsim/serial.h"    // `nk_maxsim_screen_error_serial_`, `nk_maxsim_screen_candidates_serial_`
 #include "numkong/maxsim/icelake.h"   // `nk_maxsim_pack_vector_f32_icelake_`

@@ -48,7 +48,7 @@
 #include <utility>     // `std::exchange`, `std::swap`
 
 #include "numkong/memory.hpp" // `aligned_allocator`, `allocator`
-#include "numkong/types.hpp"
+#include "numkong/types.hpp"  // `byte_t`, `i`
 
 namespace ashvardanian::numkong {
 

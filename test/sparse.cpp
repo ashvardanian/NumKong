@@ -6,7 +6,7 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "harness.hpp"
+#include "harness.hpp" // `run_kernel_case`, `error_stats_t`
 #include "numkong/sparse.hpp"
 #include "numkong/random.hpp" // `nk::fill_sorted_unique`
 

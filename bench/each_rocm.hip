@@ -7,8 +7,8 @@
 
 #include "numkong/each.h" // `nk_each_*_rocm`
 
-#include "cross.hpp"
-#include "backend_rocm.hpp"
+#include "cross.hpp"        // `run_rmsnorm`
+#include "backend_rocm.hpp" // `rocm_backend_t`
 
 namespace ashvardanian::numkong::bench {
 

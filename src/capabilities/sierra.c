@@ -8,8 +8,8 @@
 #define NUMKONG_TARGET_HASWELL 0
 #include "numkong/numkong.h"
 
-#include "numkong/reduce/sierra.h"
-#include "numkong/dot/sierra.h"
-#include "numkong/spatial/sierra.h"
-#include "numkong/dots/sierra.h"
-#include "numkong/spatials/sierra.h"
+#include "numkong/reduce/sierra.h"   // `nk_reduce_moments_i8_sierra`
+#include "numkong/dot/sierra.h"      // `nk_dot_i8_sierra`
+#include "numkong/spatial/sierra.h"  // `nk_angular_i8_sierra`
+#include "numkong/dots/sierra.h"     // `nk_define_cross_pack_size_`
+#include "numkong/spatials/sierra.h" // `nk_define_cross_normalized_packed_`

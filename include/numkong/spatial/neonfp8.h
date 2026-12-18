@@ -15,7 +15,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONFP8_
 
-#include "numkong/types.h"
+#include "numkong/types.h"        // `nk_u8_t`
 #include "numkong/dot/neonfp8.h"  // `nk_e2m3x16_to_e4m3x16_neonfp8_`, `nk_e3m2x16_to_e5m2x16_neonfp8_`
 #include "numkong/spatial/neon.h" // `nk_angular_normalize_f32_neon_`
 

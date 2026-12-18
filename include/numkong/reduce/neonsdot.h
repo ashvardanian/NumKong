@@ -12,9 +12,9 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONSDOT_
 
-#include "numkong/types.h"
-#include "numkong/cast/neon.h"
-#include "numkong/reduce/serial.h"
+#include "numkong/types.h"         // `nk_u64_t`
+#include "numkong/cast/neon.h"     // `nk_partial_load_b8x16_neon_`
+#include "numkong/reduce/serial.h" // `nk_reduce_moments_strided_i8_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

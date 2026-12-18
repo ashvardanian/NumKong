@@ -6,8 +6,8 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "harness.hpp"
-#include "cross.hpp"
+#include "harness.hpp" // `error_stats_t`, `run_kernel_case`
+#include "cross.hpp"   // `test_dots_symmetric`
 
 namespace ashvardanian::numkong::test {
 

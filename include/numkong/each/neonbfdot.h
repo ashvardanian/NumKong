@@ -36,8 +36,8 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONBFDOT_
 
-#include "numkong/types.h"
-#include "numkong/cast/neon.h"
+#include "numkong/types.h"     // `nk_bf16_t`
+#include "numkong/cast/neon.h" // `nk_partial_load_b16x4_neon_`
 
 #if defined(__cplusplus)
 extern "C" {

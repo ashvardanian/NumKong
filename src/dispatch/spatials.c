@@ -4,8 +4,8 @@
  *  @date September 28, 2026
  *  @brief Batched spatial distances: capability lists, @c _best points, @c nk_spatials_find_kernel.
  */
-#include "dispatch.h"
-#include "numkong/spatials.h"
+#include "dispatch.h"         // `nk_capability_kernels_t`
+#include "numkong/spatials.h" // `nk_angulars_packed_workspace_f32_best`
 
 static nk_capability_kernels_t const *nk_angulars_packed_f32_capabilities(void) {
     enum {

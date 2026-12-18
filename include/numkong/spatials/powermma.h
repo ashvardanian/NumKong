@@ -14,7 +14,7 @@
 
 #include "numkong/cast/powervsx.h"    // `nk_load_b128_powervsx_`, `nk_partial_store_b32x4_powervsx_`
 #include "numkong/spatial/powervsx.h" // `nk_angular_through_f32_from_dot_powervsx_`
-#include "numkong/dots/powermma.h"
+#include "numkong/dots/powermma.h"    // `nk_dots_packed_bf16_powermma`
 
 #if defined(__cplusplus)
 extern "C" {

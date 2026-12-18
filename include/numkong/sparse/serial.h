@@ -9,7 +9,7 @@
 #ifndef NUMKONG_SPARSE_SERIAL_H
 #define NUMKONG_SPARSE_SERIAL_H
 
-#include "numkong/types.h"
+#include "numkong/types.h"       // `nk_size_t`
 #include "numkong/cast/serial.h" // `nk_bf16_to_f32_serial_`, `nk_assign_from_to_`
 
 #if defined(__cplusplus)

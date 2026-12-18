@@ -12,9 +12,9 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_GENOA_
 
-#include "numkong/spatial/haswell.h"
-#include "numkong/dots/genoa.h"
-#include "numkong/dots/serial.h"
+#include "numkong/spatial/haswell.h" // `nk_angular_through_f32_from_dot_haswell_`
+#include "numkong/dots/genoa.h"      // `nk_dots_reduce_sumsq_bf16_genoa_`
+#include "numkong/dots/serial.h"     // `nk_define_cross_normalized_packed_`
 #include "numkong/cast/icelake.h"   // `nk_e5m2x32_to_bf16x32_icelake_`
 #include "numkong/dot/skylake.h"    // `nk_dot_through_f32_finalize_skylake_`
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`

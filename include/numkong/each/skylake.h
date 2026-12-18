@@ -29,7 +29,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SKYLAKE_
 
-#include "numkong/types.h"
+#include "numkong/types.h"           // `nk_e4m3_t`
 #include "numkong/cast/skylake.h"    // `nk_e4m3x16_to_f32x16_skylake_`
 #include "numkong/each/haswell.h"    // `nk_add_f16_haswell_`
 #include "numkong/reduce/skylake.h"  // `nk_reduce_moments_chunked_f32_skylake_`

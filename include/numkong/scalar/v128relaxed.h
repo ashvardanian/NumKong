@@ -13,7 +13,7 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128RELAXED_
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_f32_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -43,7 +43,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEONFHM_
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_f32_t`
 #include "numkong/shapes/serial.h" // `nk_shapes_best_flip_f32_serial_`, `nk_shapes_mutual_f16_t`
 #include "numkong/shapes/neon.h"   // `nk_shapes_lower_nearest_differences_f32_neon_`
 

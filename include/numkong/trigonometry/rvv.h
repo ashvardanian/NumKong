@@ -42,8 +42,8 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"
-#include "numkong/cast/rvv.h"
+#include "numkong/types.h"       // `nk_f32_t`
+#include "numkong/cast/rvv.h"    // `nk_f16m1_to_f32m2_rvv_`
 #include "numkong/spatial/rvv.h" /* nk_f32m4_reciprocal_rvv_, nk_f32m2_reciprocal_rvv_, nk_f64m4_reciprocal_rvv_ */
 
 #if defined(__cplusplus)

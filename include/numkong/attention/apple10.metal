@@ -16,9 +16,9 @@
  *  offset back as 128 times each channel's value sum. The BF16 gradients sum each 32-row by
  *  128-column gradient slice in one cooperative tensor of the four simdgroups.
  */
-#include <metal_tensor>
+#include <metal_tensor> // `tensor`
 
-#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h> // `mpp::tensor_ops`
 using namespace mpp::tensor_ops;
 
 /** Whether F16 and BF16 rows read in place: whole 16-byte chunks at 16-byte addresses, the K and V

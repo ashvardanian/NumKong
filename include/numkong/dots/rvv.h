@@ -48,8 +48,8 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"
-#include "numkong/dots/serial.h"
+#include "numkong/types.h"       // `nk_workspace_t`
+#include "numkong/dots/serial.h" // `nk_cross_packed_buffer_header_t`
 #include "numkong/cast/rvv.h"   // `nk_bf16m1_to_f32m2_rvv_`
 #include "numkong/dot/rvv.h"    // `nk_dot2_f64_rvv_`
 #include "numkong/reduce/rvv.h" // `nk_reduce_moments_contiguous_f32_rvv_`

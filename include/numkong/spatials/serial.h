@@ -9,7 +9,7 @@
 #ifndef NUMKONG_SPATIALS_SERIAL_H
 #define NUMKONG_SPATIALS_SERIAL_H
 
-#include "numkong/dots/serial.h"
+#include "numkong/dots/serial.h" // `nk_dot_scaled_f32x16_operand_serial_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -15,8 +15,8 @@
 #ifndef NUMKONG_PYTHON_TENSOR_H
 #define NUMKONG_PYTHON_TENSOR_H
 
-#include "numkong.h"
-#include "dlpack_abi.h"
+#include "numkong.h"    // `nk_buffer_backing_t`
+#include "dlpack_abi.h" // `DLDevice`
 
 /** Extra bytes appended to every SIMD-facing heap allocation: promoted buffers, cast-staging
  *  buffers, Tensor inline storage. MSVC versions before 19.30 can mis-compile AVX-512 masked

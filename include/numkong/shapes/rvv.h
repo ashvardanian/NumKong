@@ -51,7 +51,7 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"
+#include "numkong/types.h"          // `nk_u16_t`
 #include "numkong/cast/rvv.h"       // `nk_f16m1_to_f32m2_rvv_`
 #include "numkong/scalar/rvv.h"     // `nk_sqrt_f32_rvv_`, `nk_rsqrt_f32_rvv_`
 #include "numkong/shapes/serial.h"  // `nk_shapes_simplex_next_tile_f16_serial_`, `nk_shapes_workspace_f64_serial_t`

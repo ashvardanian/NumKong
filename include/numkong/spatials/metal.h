@@ -10,7 +10,7 @@
 #define NUMKONG_SPATIALS_METAL_H
 
 #if NUMKONG_ARCH_METAL_
-#include "numkong/dots/metal.h"
+#include "numkong/dots/metal.h" // `nk_cross_small_int4_metal_`
 
 #if defined(__cplusplus)
 extern "C" {

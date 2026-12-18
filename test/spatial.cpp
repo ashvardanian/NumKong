@@ -6,8 +6,8 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "harness.hpp"
-#include "numkong/spatial.hpp"
+#include "harness.hpp"         // `error_stats_t`, `narrow`
+#include "numkong/spatial.hpp" // `angular`
 
 namespace ashvardanian::numkong::test {
 

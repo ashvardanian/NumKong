@@ -23,15 +23,14 @@
 
 #if NUMKONG_ARCH_ROCM_
 
-#include "numkong/rocm.cuh"
-#include "numkong/alignments/rocm.cuh" // the device SVD
+#include "numkong/rocm.cuh"            // `nk_launch_resident_rocm_`
+#include "numkong/alignments/rocm.cuh" // `nk_svd3x3_f64_rocm_`
+#include "numkong/shapes/simt.cuh"     // `nk_shapes_transport_schedule_simt_t`
 
 /*  Warp shims: the transport stamp reads the first lane's words of each half of a wave64 through
  *  them. The warp entries meet at the plain block barrier, as a wavefront arrives whole. */
 NUMKONG_DEVICE void nk_shapes_block_sync_rocm_(void) { __syncthreads(); }
 NUMKONG_DEVICE nk_u32_t nk_shapes_warp_first_u32_rocm_(nk_u32_t value) { return __shfl(value, 0, 32); }
-
-#include "numkong/shapes/simt.cuh"
 
 #if defined(__cplusplus)
 extern "C" {

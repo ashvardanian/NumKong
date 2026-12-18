@@ -12,8 +12,8 @@
 #if NUMKONG_ARCH_PPC64_
 #if NUMKONG_ARCH_PPC64_POWERVSX_
 
-#include "numkong/spatial/powervsx.h"
-#include "numkong/dots/powervsx.h"
+#include "numkong/spatial/powervsx.h" // `nk_angular_through_f64_from_dot_powervsx_`
+#include "numkong/dots/powervsx.h"    // `nk_dot_scaled_f32_state_powervsx_t`
 
 #if defined(__cplusplus)
 extern "C" {

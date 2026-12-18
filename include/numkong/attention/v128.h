@@ -18,9 +18,9 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128_
 
-#include <wasm_simd128.h>
+#include <wasm_simd128.h> // `v128_t`
 
-#include "numkong/attention/serial.h" // shared packed-KV header/directory, width-agnostic fallback
+#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`
 #include "numkong/cast/v128.h"        // `nk_bf16x4_to_f32x4_v128_`
 
 #if defined(__cplusplus)

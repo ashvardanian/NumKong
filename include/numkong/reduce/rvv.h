@@ -12,10 +12,10 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"
-#include "numkong/cast/rvv.h"
+#include "numkong/types.h"    // `nk_e4m3_t`
+#include "numkong/cast/rvv.h" // `nk_bf16m1_to_f32m2_rvv_`
 #include "numkong/dot/rvv.h" // `nk_dot_stable_sum_f64m1_rvv_`
-#include "numkong/reduce/serial.h"
+#include "numkong/reduce/serial.h" // `nk_reduce_bf16_fixed_moments_t`
 
 #if defined(__cplusplus)
 extern "C" {

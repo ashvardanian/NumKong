@@ -48,7 +48,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SMEF64_
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_f64_t`
 #include "numkong/reduce/sve.h"    // `nk_svaddv_f64_`
 #include "numkong/dots/smef64.h"   // `nk_dot2_accumulate_f64_smef64_streaming_`, `nk_sme_zero_za64_tile_0_k`
 #include "numkong/dots/sme.h"      // `nk_start_sme_streaming_`, `nk_stop_sme_streaming_`

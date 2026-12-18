@@ -5,9 +5,9 @@
  *  @brief Binary set metric benchmarks, hamming and jaccard.
  */
 
-#include "numkong/set.h"
+#include "numkong/set.h" // `nk_hamming_u1_serial`
 
-#include "harness.hpp"
+#include "harness.hpp" // `run_dense`
 
 namespace ashvardanian::numkong::bench {
 

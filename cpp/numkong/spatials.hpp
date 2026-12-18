@@ -16,11 +16,11 @@
 #include <span>        // `std::span`
 #include <type_traits> // `std::is_same_v`
 
-#include "numkong/spatials.h"
+#include "numkong/spatials.h" // `nk_angulars_packed_workspace_f32_best`
 
 #include "numkong/dots.hpp" // `dots_packed_matrix`
-#include "numkong/tensor.hpp"
-#include "numkong/types.hpp"
+#include "numkong/tensor.hpp"  // `extent`
+#include "numkong/types.hpp"   // `f64_t`
 #include "numkong/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian::numkong {

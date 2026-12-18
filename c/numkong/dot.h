@@ -141,7 +141,7 @@
 #ifndef NUMKONG_DOT_H
 #define NUMKONG_DOT_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -1154,31 +1154,31 @@ NUMKONG_API nk_status_t nk_dot_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dty
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/dot/serial.h"
-#include "numkong/dot/neon.h"
-#include "numkong/dot/neonsdot.h"
-#include "numkong/dot/neonfhm.h"
-#include "numkong/dot/neonbfdot.h"
-#include "numkong/dot/neonfp8.h"
-#include "numkong/dot/sve.h"
-#include "numkong/dot/svehalf.h"
-#include "numkong/dot/svebfdot.h"
-#include "numkong/dot/svesdot.h"
-#include "numkong/dot/haswell.h"
-#include "numkong/dot/skylake.h"
-#include "numkong/dot/icelake.h"
-#include "numkong/dot/genoa.h"
-#include "numkong/dot/diamond.h"
-#include "numkong/dot/alder.h"
-#include "numkong/dot/sierra.h"
-#include "numkong/dot/rvv.h"
-#include "numkong/dot/rvvbb.h"
-#include "numkong/dot/rvvhalf.h"
-#include "numkong/dot/rvvbf16.h"
-#include "numkong/dot/powervsx.h"
-#include "numkong/dot/v128.h"
-#include "numkong/dot/v128relaxed.h"
-#include "numkong/dot/loongsonasx.h"
+#include "numkong/dot/serial.h"      // `nk_dot_e2m1_serial`
+#include "numkong/dot/neon.h"        // `nk_dot_f32_neon`
+#include "numkong/dot/neonsdot.h"    // `nk_dot_i8_neonsdot`
+#include "numkong/dot/neonfhm.h"     // `nk_dot_f16_neonfhm`
+#include "numkong/dot/neonbfdot.h"   // `nk_dot_bf16_neonbfdot`
+#include "numkong/dot/neonfp8.h"     // `nk_dot_e4m3_neonfp8`
+#include "numkong/dot/sve.h"         // `nk_dot_f32_sve`
+#include "numkong/dot/svehalf.h"     // `nk_dot_f16_svehalf`
+#include "numkong/dot/svebfdot.h"    // `nk_dot_bf16_svebfdot`
+#include "numkong/dot/svesdot.h"     // `nk_dot_i8_svesdot`
+#include "numkong/dot/haswell.h"     // `nk_dot_f32_haswell`
+#include "numkong/dot/skylake.h"     // `nk_dot_f32_skylake`
+#include "numkong/dot/icelake.h"     // `nk_dot_i8_icelake`
+#include "numkong/dot/genoa.h"       // `nk_dot_bf16_genoa`
+#include "numkong/dot/diamond.h"     // `nk_dot_e4m3_diamond`
+#include "numkong/dot/alder.h"       // `nk_dot_i8_alder`
+#include "numkong/dot/sierra.h"      // `nk_dot_i8_sierra`
+#include "numkong/dot/rvv.h"         // `nk_dot_i8_rvv`
+#include "numkong/dot/rvvbb.h"       // `nk_dot_u1_rvvbb`
+#include "numkong/dot/rvvhalf.h"     // `nk_dot_f16_rvvhalf`
+#include "numkong/dot/rvvbf16.h"     // `nk_dot_bf16_rvvbf16`
+#include "numkong/dot/powervsx.h"    // `nk_dot_f32_powervsx`
+#include "numkong/dot/v128.h"        // `nk_dot_bf16_v128`
+#include "numkong/dot/v128relaxed.h" // `nk_dot_f32_v128relaxed`
+#include "numkong/dot/loongsonasx.h" // `nk_dot_f32_loongsonasx`
 
 #if defined(__cplusplus)
 extern "C" {

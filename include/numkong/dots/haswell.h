@@ -28,7 +28,7 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#include "numkong/dot/haswell.h"
+#include "numkong/dot/haswell.h"    // `nk_dot_nvfp4x128_state_haswell_t`
 #include "numkong/cast/haswell.h"   // `nk_partial_load_b32x8_haswell_`
 #include "numkong/reduce/haswell.h" // `nk_reduce_moments_chunked_f32_haswell_`
 #include "numkong/dots/serial.h"    // `nk_define_cross_pack_size_`

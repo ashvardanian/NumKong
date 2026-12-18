@@ -6,21 +6,21 @@
  */
 #include "numkong/numkong.h"
 
-#include "numkong/scalar/neon.h"
-#include "numkong/cast/neon.h"
-#include "numkong/reduce/neon.h"
-#include "numkong/dot/neon.h"
-#include "numkong/set/neon.h"
-#include "numkong/spatial/neon.h"
-#include "numkong/curved/neon.h"
-#include "numkong/probability/neon.h"
-#include "numkong/geospatial/neon.h"
-#include "numkong/shapes/neon.h"
-#include "numkong/alignments/neon.h"
-#include "numkong/sparse/neon.h"
-#include "numkong/each/neon.h"
-#include "numkong/trigonometry/neon.h"
-#include "numkong/dots/neon.h"
-#include "numkong/sets/neon.h"
-#include "numkong/spatials/neon.h"
-#include "numkong/attention/neon.h"
+#include "numkong/scalar/neon.h"       // `nk_f32_fma_neon`
+#include "numkong/cast/neon.h"         // `nk_cast_neon`
+#include "numkong/reduce/neon.h"       // `nk_reduce_minmax_i8_neon`
+#include "numkong/dot/neon.h"          // `nk_dot_u1_neon`
+#include "numkong/set/neon.h"          // `nk_hamming_u1_neon`
+#include "numkong/spatial/neon.h"      // `nk_angular_f32_neon`
+#include "numkong/curved/neon.h"       // `nk_bilinear_f64_neon`
+#include "numkong/probability/neon.h"  // `nk_kld_f32_neon`
+#include "numkong/geospatial/neon.h"   // `nk_sqeuclideans3d_i32_neon`
+#include "numkong/shapes/neon.h"       // `nk_shapes_pack_f16_neon`
+#include "numkong/alignments/neon.h"   // `nk_alignment_f64_neon`
+#include "numkong/sparse/neon.h"       // `nk_sparse_dot_u32f32_neon`
+#include "numkong/each/neon.h"         // `nk_each_sum_u8_neon`
+#include "numkong/trigonometry/neon.h" // `nk_trig_sin_f32_neon`
+#include "numkong/dots/neon.h"         // `nk_dots_pack_transposed_f16_neon`
+#include "numkong/sets/neon.h"         // `nk_define_cross_normalized_packed_`
+#include "numkong/spatials/neon.h"     // `nk_define_cross_scaled_packed_`
+#include "numkong/attention/neon.h"    // `nk_attention_pack_i8_neon`

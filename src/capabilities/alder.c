@@ -8,9 +8,9 @@
 #define NUMKONG_TARGET_HASWELL 0
 #include "numkong/numkong.h"
 
-#include "numkong/reduce/alder.h"
-#include "numkong/dot/alder.h"
-#include "numkong/spatial/alder.h"
-#include "numkong/dots/alder.h"
-#include "numkong/spatials/alder.h"
-#include "numkong/maxsim/alder.h"
+#include "numkong/reduce/alder.h"   // `nk_reduce_moments_u8_alder`
+#include "numkong/dot/alder.h"      // `nk_dot_i8_alder`
+#include "numkong/spatial/alder.h"  // `nk_angular_i8_alder`
+#include "numkong/dots/alder.h"     // `nk_define_cross_packed_shape_`
+#include "numkong/spatials/alder.h" // `nk_define_cross_normalized_packed_`
+#include "numkong/maxsim/alder.h"   // `nk_maxsim_pack_f32_alder`

@@ -4,7 +4,7 @@
  *  @date September 28, 2026
  *  @brief Dispatch points of the probability divergences: Kullback-Leibler and Jensen-Shannon.
  */
-#include "dispatch.h"
+#include "dispatch.h" // `nk_capability_kernels_t`
 
 static nk_capability_kernels_t const *nk_kld_f16_capabilities(void) {
     enum {

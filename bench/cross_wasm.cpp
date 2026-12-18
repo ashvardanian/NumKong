@@ -8,12 +8,12 @@
  *  module shares, and the relaxed one carries every other dtype with its own bf16, i8 and u8 twins.
  */
 
-#include "numkong/attention.h"
-#include "numkong/dots.h"
-#include "numkong/sets.h"
-#include "numkong/spatials.h"
+#include "numkong/attention.h" // `nk_attention_pack_size_bf16_v128relaxed`
+#include "numkong/dots.h"      // `nk_dots_pack_size_i8_v128relaxed`
+#include "numkong/sets.h"      // `nk_hammings_packed_u1_v128`
+#include "numkong/spatials.h"  // `nk_angulars_packed_i8_v128relaxed`
 
-#include "cross.hpp"
+#include "cross.hpp" // `run_dots_packed`
 
 namespace ashvardanian::numkong::bench {
 

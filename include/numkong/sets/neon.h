@@ -12,8 +12,8 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEON_
 
-#include "numkong/set/neon.h"
-#include "numkong/dots/neon.h"
+#include "numkong/set/neon.h"  // `nk_hamming_u32x4_from_dot_neon_`
+#include "numkong/dots/neon.h" // `nk_dots_reduce_sum_u1_neon_`
 
 #if defined(__cplusplus)
 extern "C" {

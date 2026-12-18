@@ -26,7 +26,7 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"
+#include "numkong/types.h"      // `nk_u8_t`
 #include "numkong/scalar/rvv.h" // `nk_rsqrt_f32_rvv_`
 #include "numkong/cast/rvv.h"   // `nk_e4m3m1_to_f32m4_rvv_`
 #include "numkong/dot/rvv.h"    // `nk_dot_stable_sum_f64m1_rvv_`

@@ -8,7 +8,7 @@
 
 #include <cmath> // `std::isnan`, `std::signbit`
 
-#include "harness.hpp"
+#include "harness.hpp" // `error_stats_t`, `expect_true`
 #include "cast.hpp" // `test_cast`, `test_cast_pairs`, `test_cast_block_scaled`
 
 #include "numkong/cast.hpp"    // `nk::cast`, `nk::encode_from`, `nk::decode_to`

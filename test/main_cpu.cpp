@@ -16,7 +16,7 @@
 #include "numkong/devices.hpp"    // `nk::device_t`, `nk::default_capabilities`
 #include "numkong/random.hpp"     // `nk::fill_uniform`
 
-#include "harness.hpp"
+#include "harness.hpp" // `error_stats_t`, `expect_true`
 
 using namespace ashvardanian::numkong::test;
 

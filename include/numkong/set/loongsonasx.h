@@ -37,7 +37,7 @@
 #if NUMKONG_ARCH_LOONGARCH64_
 #if NUMKONG_ARCH_LOONGARCH64_LOONGSONASX_
 
-#include "numkong/types.h"
+#include "numkong/types.h"           // `nk_size_t`
 #include "numkong/set/serial.h"      // `nk_u1x8_popcount_`, serial fallbacks
 #include "numkong/dot/loongsonasx.h" // `nk_reduce_add_i32x8_loongsonasx_`
 

@@ -33,10 +33,10 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_DIAMONDAMX_
 
-#include "numkong/attention/serial.h" // shared packed-KV offsets, width-agnostic fallback
+#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`
 #include "numkong/each/skylake.h"     // `nk_exp2_f32x16_skylake_`
 #include "numkong/reduce/skylake.h"   // `nk_reduce_add_f32x16_skylake_`, `nk_reduce_max_f32x16_skylake_`
-#include "numkong/dots/sapphireamx.h" // tile config, BF16/I8 tile structs, load_a, transposers
+#include "numkong/dots/sapphireamx.h" // `nk_dots_i8_a16x64_sapphireamx_t`
 
 #if defined(__cplusplus)
 extern "C" {

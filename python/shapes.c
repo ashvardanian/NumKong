@@ -19,11 +19,11 @@
  *  - packed @c b: @b [columns] clouds
  *  - distances: @b [rows,columns], rotations: @b [rows,columns,3,3]
  */
-#include "shapes.h"
+#include "shapes.h"   // `ShapesPackedMatrix`
 #include "parallel.h" // `nk_parallel_for_tiles`
-#include "tensor.h"
+#include "tensor.h"   // `Tensor`, `Tensor_new`
 
-#include "numkong/shapes.h"
+#include "numkong/shapes.h" // `nk_shapes_packed_shape_f64_best`
 
 /** Reads the pose and bounds of pack @p index into every non-null output, f32 for f16 packs and f64
  *  for the others. */

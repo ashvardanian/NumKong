@@ -41,7 +41,7 @@
 #ifndef NUMKONG_CAST_H
 #define NUMKONG_CAST_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -925,22 +925,22 @@ NUMKONG_API nk_status_t nk_cast_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/cast/serial.h"
-#include "numkong/cast/neon.h"
-#include "numkong/cast/haswell.h"
-#include "numkong/cast/skylake.h"
-#include "numkong/cast/icelake.h"
-#include "numkong/cast/sapphire.h"
-#include "numkong/cast/rvv.h"
-#include "numkong/cast/v128.h"
-#include "numkong/cast/v128relaxed.h"
-#include "numkong/cast/powervsx.h"
-#include "numkong/cast/loongsonasx.h"
-#include "numkong/cast/cuda.cuh"
-#include "numkong/cast/ampere.cuh"
-#include "numkong/cast/ada.cuh"
-#include "numkong/cast/rocm.cuh"
-#include "numkong/cast/metal.h"
+#include "numkong/cast/serial.h"      // `nk_f16_to_f32_serial`
+#include "numkong/cast/neon.h"        // `nk_f16_to_f32_neon`
+#include "numkong/cast/haswell.h"     // `nk_f32_to_f16_haswell`
+#include "numkong/cast/skylake.h"     // `nk_nvfp4_to_f32x16_skylake`
+#include "numkong/cast/icelake.h"     // `nk_nvfp4_to_f32x16_icelake`
+#include "numkong/cast/sapphire.h"    // `nk_f32_to_f16_sapphire`
+#include "numkong/cast/rvv.h"         // `nk_nvfp4_to_f32x16_rvv`
+#include "numkong/cast/v128.h"        // `nk_load_b128_v128_`
+#include "numkong/cast/v128relaxed.h" // `nk_nvfp4_to_f32x16_v128relaxed`
+#include "numkong/cast/powervsx.h"    // `nk_f16_to_f32_powervsx`
+#include "numkong/cast/loongsonasx.h" // `nk_lasx_castsi128_si256_loongsonasx_`
+#include "numkong/cast/cuda.cuh"      // `nk_cast_cuda`
+#include "numkong/cast/ampere.cuh"    // `nk_cast_ampere`
+#include "numkong/cast/ada.cuh"       // `nk_cast_ada`
+#include "numkong/cast/rocm.cuh"      // `nk_cast_rocm`
+#include "numkong/cast/metal.h"       // `nk_cast_metal`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -10,5 +10,5 @@
 #define NUMKONG_TARGET_SVE 0
 #include "numkong/numkong.h"
 
-#include "numkong/dot/svesdot.h"
-#include "numkong/spatial/svesdot.h"
+#include "numkong/dot/svesdot.h"     // `nk_dot_i8_svesdot`
+#include "numkong/spatial/svesdot.h" // `nk_angular_i8_svesdot`

@@ -15,7 +15,7 @@
 #ifndef NUMKONG_ALIGNMENTS_SERIAL_H
 #define NUMKONG_ALIGNMENTS_SERIAL_H
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_u32_t`
 #include "numkong/scalar/serial.h" // `nk_sqrt_f64_serial_`, `nk_rsqrt_f64_serial_`
 
 #if defined(__cplusplus)

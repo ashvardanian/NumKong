@@ -6,28 +6,28 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include <array>
-#include <complex>
+#include <array>   // `std::array`
+#include <complex> // `std::complex`
 #include <format> // `std::format`
-#include <limits>
-#include <span>
-#include <vector>
+#include <limits> // `std::numeric_limits`
+#include <span>   // `std::span`
+#include <vector> // `std::vector`
 
-#include "harness.hpp"
+#include "harness.hpp" // `comparison_family_t`
 
-#include "numkong/attention.hpp"
-#include "numkong/cast.hpp"
-#include "numkong/dot.hpp"
-#include "numkong/dots.hpp"
-#include "numkong/each.hpp"
-#include "numkong/maxsim.hpp"
-#include "numkong/random.hpp"
-#include "numkong/spatial.hpp"
-#include "numkong/spatials.hpp"
-#include "numkong/curved.hpp"
-#include "numkong/reduce.hpp"
-#include "numkong/set.hpp"
-#include "numkong/trigonometry.hpp"
+#include "numkong/attention.hpp"    // `attention_packed_matrix`, `attention_pack`
+#include "numkong/cast.hpp"         // `cast`
+#include "numkong/dot.hpp"          // `dot`
+#include "numkong/dots.hpp"         // `dots_packed_matrix`, `dots_packed_shape`
+#include "numkong/each.hpp"         // `sub`
+#include "numkong/maxsim.hpp"       // `maxsim_packed_matrix`, `maxsim_pack`
+#include "numkong/random.hpp"       // `fill_uniform`
+#include "numkong/spatial.hpp"      // `euclidean`
+#include "numkong/spatials.hpp"     // `angulars_symmetric`
+#include "numkong/curved.hpp"       // `bilinear`
+#include "numkong/reduce.hpp"       // `sum`
+#include "numkong/set.hpp"          // `hamming`
+#include "numkong/trigonometry.hpp" // `sin`
 
 /*  Explicit instantiations for tensor types, forcing full compilation of all APIs. */
 template struct nk::tensor<nk::f32_t>;

@@ -38,7 +38,7 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"
+#include "numkong/types.h"      // `nk_size_t`
 #include "numkong/set/serial.h" // `nk_u1x8_popcount_`
 
 #if defined(__cplusplus)

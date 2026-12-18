@@ -9,7 +9,7 @@
 #ifndef NUMKONG_PROBABILITY_SERIAL_H
 #define NUMKONG_PROBABILITY_SERIAL_H
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_f64_t`
 #include "numkong/cast/serial.h"   // `nk_f16_to_f32_serial_`, `nk_bf16_to_f32_serial_`, `nk_assign_from_to_`
 #include "numkong/scalar/serial.h" // `nk_sqrt_f32_serial_`, `nk_sqrt_f64_serial_`
 

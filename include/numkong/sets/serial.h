@@ -9,8 +9,8 @@
 #ifndef NUMKONG_SETS_SERIAL_H
 #define NUMKONG_SETS_SERIAL_H
 
-#include "numkong/set/serial.h"
-#include "numkong/dots/serial.h"
+#include "numkong/set/serial.h"  // `nk_hamming_u32x4_from_dot_serial_`
+#include "numkong/dots/serial.h" // `nk_dots_reduce_sum_u1_serial_`, `nk_define_cross_normalized_packed_`
 
 #if defined(__cplusplus)
 extern "C" {

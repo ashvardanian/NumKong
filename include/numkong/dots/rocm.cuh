@@ -19,8 +19,8 @@
 
 #if NUMKONG_ARCH_ROCM_
 
-#include "numkong/rocm.cuh"
-#include "numkong/dots/simt.cuh"
+#include "numkong/rocm.cuh"      // `nk_memory_accessible_rocm_`
+#include "numkong/dots/simt.cuh" // `nk_cross_tile_arguments_t`
 
 #if defined(__cplusplus)
 extern "C" {

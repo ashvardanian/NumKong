@@ -6,15 +6,15 @@
  */
 #include "numkong/numkong.h"
 
-#include "numkong/dots/cuda.cuh"
-#include "numkong/spatials/cuda.cuh"
-#include "numkong/attention/cuda.cuh"
-#include "numkong/each/cuda.cuh"
-#include "numkong/cast/cuda.cuh"
-#include "numkong/reduce/cuda.cuh"
-#include "numkong/geospatial/cuda.cuh"
-#include "numkong/shapes/cuda.cuh"
-#include "numkong/alignments/cuda.cuh"
+#include "numkong/dots/cuda.cuh"       // `nk_define_cross_cuda_`
+#include "numkong/spatials/cuda.cuh"   // `nk_define_cross_cuda_`
+#include "numkong/attention/cuda.cuh"  // `nk_define_attention_baseline_cuda_`
+#include "numkong/each/cuda.cuh"       // `nk_define_each_scale_simt_`
+#include "numkong/cast/cuda.cuh"       // `nk_cast_cuda`
+#include "numkong/reduce/cuda.cuh"     // `nk_define_reduce_moments_simt_`
+#include "numkong/geospatial/cuda.cuh" // `nk_terrain_pack_f32_cuda`
+#include "numkong/shapes/cuda.cuh"     // `nk_rmsds_packed_f64_cuda`
+#include "numkong/alignments/cuda.cuh" // `nk_alignment_f64_cuda`
 
 extern "C" NUMKONG_API nk_status_t nk_count_devices_cuda(nk_size_t *count) {
     *count = nk_count_devices_cuda_();

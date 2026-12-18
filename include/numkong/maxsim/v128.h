@@ -20,7 +20,7 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128_
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_size_t`
 #include "numkong/maxsim/serial.h" // `nk_maxsim_packed_header_t`
 #include "numkong/cast/serial.h"   // `nk_partial_load_b16x8_serial_`
 #include "numkong/cast/v128.h"     // `nk_f16x4_to_f32x4_v128_`

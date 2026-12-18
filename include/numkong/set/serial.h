@@ -13,7 +13,7 @@
  */
 #ifndef NUMKONG_SET_SERIAL_H
 #define NUMKONG_SET_SERIAL_H
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_f32_t`
 
 #if defined(__cplusplus)
 extern "C" {

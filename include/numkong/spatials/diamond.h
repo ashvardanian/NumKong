@@ -16,8 +16,8 @@
 #if NUMKONG_ARCH_X8664_DIAMOND_
 
 #include "numkong/spatial/haswell.h" // `nk_angular_through_f32_from_dot_haswell_`
-#include "numkong/dots/diamond.h"
-#include "numkong/dots/serial.h"
+#include "numkong/dots/diamond.h"    // `nk_dot_scaled_nvfp4x128_update_diamond_`
+#include "numkong/dots/serial.h"     // `nk_cross_scales_to_f32_serial_`, `nk_define_cross_scaled_packed_`
 
 #if defined(__cplusplus)
 extern "C" {

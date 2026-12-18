@@ -6,8 +6,8 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "harness.hpp"
-#include "numkong/dot.hpp"
+#include "harness.hpp"     // `run_kernel_case`, `error_stats_t`
+#include "numkong/dot.hpp" // `dot`
 
 namespace ashvardanian::numkong::test {
 

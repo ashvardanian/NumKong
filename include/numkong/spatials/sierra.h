@@ -12,10 +12,10 @@
 #if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_SIERRA_
 
-#include "numkong/spatial/haswell.h"
+#include "numkong/spatial/haswell.h" // `nk_angular_through_f32_from_dot_haswell_`
 #include "numkong/spatial/serial.h"
-#include "numkong/dots/sierra.h"
-#include "numkong/dots/serial.h"
+#include "numkong/dots/sierra.h"    // `nk_dots_reduce_sumsq_i8_sierra_`
+#include "numkong/dots/serial.h"    // `nk_cross_scales_to_f32_serial_`, `nk_define_cross_normalized_packed_`
 #include "numkong/reduce/haswell.h" // `nk_reduce_add_i32x8_haswell_`
 
 #if defined(__cplusplus)

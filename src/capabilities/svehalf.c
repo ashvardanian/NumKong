@@ -10,6 +10,6 @@
 #define NUMKONG_TARGET_SVE 0
 #include "numkong/numkong.h"
 
-#include "numkong/dot/svehalf.h"
-#include "numkong/spatial/svehalf.h"
-#include "numkong/trigonometry/svehalf.h"
+#include "numkong/dot/svehalf.h"          // `nk_dot_f16_svehalf`
+#include "numkong/spatial/svehalf.h"      // `nk_angular_f16_svehalf`
+#include "numkong/trigonometry/svehalf.h" // `nk_trig_sin_f16_svehalf`

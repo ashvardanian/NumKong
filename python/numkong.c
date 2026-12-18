@@ -82,29 +82,29 @@
  *  @see pybind11 buffer protocol issue: https://github.com/pybind/pybind11/issues/1908
  */
 #define PY_SSIZE_T_CLEAN
-#include <Python.h>
+#include <Python.h> // `PyObject`
 
-#include <ctype.h>
-#include <stdio.h>
+#include <ctype.h> // `toupper`
+#include <stdio.h> // `snprintf`
 
 #include <structmember.h>
 
-#include <numkong/numkong.h>
+#include "numkong/numkong.h"
 
-#include "numkong.h"
-#include "tensor.h"
-#include "matrix.h"
-#include "types.h"
-#include "distance.h"
-#include "each.h"
-#include "trigonometry.h"
-#include "geospatial.h"
-#include "shapes.h"
-#include "alignments.h"
-#include "attention.h"
-#include "maxsim.h"
-#include "numpy_interop.h"
-#include "dlpack_interop.h"
+#include "numkong.h"        // `nk_buffer_backing_t`
+#include "tensor.h"         // `Tensor`
+#include "matrix.h"         // `api_dots_pack`
+#include "types.h"          // `nk_register_scalar_types`
+#include "distance.h"       // `api_dot`
+#include "each.h"           // `api_fma`
+#include "trigonometry.h"   // `api_sin`
+#include "geospatial.h"     // `api_sqeuclideans3d`
+#include "shapes.h"         // `api_shapes_pack`
+#include "alignments.h"     // `api_alignment`
+#include "attention.h"      // `api_attention_pack`
+#include "maxsim.h"         // `api_maxsim_pack`
+#include "numpy_interop.h"  // `nk_register_numpy_dtypes`
+#include "dlpack_interop.h" // `api_from_dlpack`
 
 nk_dtype_conversion_info_t const nk_dtype_conversion_infos[] = {
     {nk_f64_k, "float64", "d", "<f8", sizeof(nk_f64_t)},

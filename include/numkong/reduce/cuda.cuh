@@ -12,8 +12,8 @@
 
 #if NUMKONG_ARCH_CUDA_
 
-#include "numkong/cuda.cuh"
-#include "numkong/reduce/simt.cuh"
+#include "numkong/cuda.cuh"        // `nk_launch_cuda_`
+#include "numkong/reduce/simt.cuh" // `nk_reduce_arguments_t`, `nk_define_reduce_moments_simt_`
 
 #if defined(__cplusplus)
 extern "C" {

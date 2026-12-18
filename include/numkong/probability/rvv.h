@@ -18,8 +18,8 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"
-#include "numkong/probability/serial.h"
+#include "numkong/types.h"              // `nk_size_t`
+#include "numkong/probability/serial.h" // `NUMKONG_F32_DIVISION_EPSILON`
 #include "numkong/cast/rvv.h"    // `nk_f16m1_to_f32m2_rvv_`, `nk_bf16m1_to_f32m2_rvv_`
 #include "numkong/spatial/rvv.h" // `nk_f32m2_reciprocal_rvv_`
 

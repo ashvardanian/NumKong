@@ -14,4 +14,4 @@
 #define NUMKONG_TARGET_SAPPHIREAMX 0
 #include "numkong/numkong.h"
 
-#include "numkong/attention/diamondamx.h"
+#include "numkong/attention/diamondamx.h" // `nk_attention_pack_e4m3_diamondamx`

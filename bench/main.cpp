@@ -18,9 +18,9 @@
 
 #include <fmt/format.h> // `fmt::println`
 
-#include "numkong/capabilities.h" // Runtime capability detection
+#include "numkong/capabilities.h" // `nk_status_t`
 
-#include "harness.hpp"
+#include "harness.hpp" // `bench_settings_t`
 
 using namespace ashvardanian::numkong::bench;
 

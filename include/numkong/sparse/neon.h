@@ -12,7 +12,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_NEON_
 
-#include "numkong/types.h"
+#include "numkong/types.h"         // `nk_size_t`
 #include "numkong/cast/neon.h"     // `nk_bf16x4_to_f32x4_neon_`
 #include "numkong/sparse/serial.h" // `nk_sparse_intersect_u16_serial_`, `nk_sparse_intersect_u32_serial_`, `nk_sparse_intersect_u64_serial_`
 

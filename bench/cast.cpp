@@ -7,9 +7,9 @@
 
 #include <fmt/format.h> // `fmt::format`
 
-#include "numkong/cast.h"
+#include "numkong/cast.h" // `nk_cast_serial`
 
-#include "cross.hpp"
+#include "cross.hpp" // `block_scaled_direction_t`, `run_block_scaled_rows`
 
 namespace ashvardanian::numkong::bench {
 

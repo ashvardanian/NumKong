@@ -33,7 +33,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SMEBI32_
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `nk_u8_t`
 #include "numkong/set/serial.h"
 #include "numkong/sets/serial.h"
 #include "numkong/dots/smebi32.h" // `nk_dots_pack_u1_smebi32`, `nk_zero_za32_sme_*`

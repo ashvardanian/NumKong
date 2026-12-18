@@ -9,7 +9,7 @@
 
 #include "numkong/geospatial.hpp" // `nk::haversines_pack`, `nk::terrain_pack`
 
-#include "harness.hpp"
+#include "harness.hpp" // `bench_settings_t`
 
 namespace ashvardanian::numkong::bench {
 

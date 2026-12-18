@@ -27,16 +27,9 @@
 #include <sys/auxv.h> // `getauxval`, `elf_aux_info`, `AT_HWCAP`
 #endif
 
-/*  On Linux x86 and RISC-V, AMX permission and hwprobe need `syscall()`. With `-std=c11` glibc
- *  hides it behind @c _GNU_SOURCE, which would change the includer's glibc structs, so we
- *  forward-declare @c syscall, which glibc always has. */
+/*  On Linux x86 and RISC-V, AMX permission and hwprobe need `syscall()`. */
 #if NUMKONG_OS_LINUX_ && (NUMKONG_ARCH_X8664_ || NUMKONG_ARCH_RISCV64_)
 #include <sys/syscall.h> // `SYS_arch_prctl`, `SYS_riscv_hwprobe`
-#ifdef __cplusplus
-extern "C" long syscall(long, ...) noexcept;
-#else
-extern long syscall(long, ...);
-#endif
 #if NUMKONG_ARCH_RISCV64_
 #include <sys/auxv.h> // `getauxval`, `AT_HWCAP`
 #endif
@@ -58,6 +51,16 @@ extern long syscall(long, ...);
 /* On Windows ARM, we use IsProcessorFeaturePresent API for capability detection */
 #if NUMKONG_OS_WINDOWS_ && NUMKONG_ARCH_ARM64_
 #include <processthreadsapi.h> // `IsProcessorFeaturePresent`
+#endif
+
+/*  With `-std=c11` glibc hides `syscall()` behind @c _GNU_SOURCE, which would change the
+ *  includer's glibc structs, so we forward-declare @c syscall, which glibc always has. */
+#if NUMKONG_OS_LINUX_ && (NUMKONG_ARCH_X8664_ || NUMKONG_ARCH_RISCV64_)
+#ifdef __cplusplus
+extern "C" long syscall(long, ...) noexcept;
+#else
+extern long syscall(long, ...);
+#endif
 #endif
 
 #if defined(__cplusplus)

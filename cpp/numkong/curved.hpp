@@ -16,10 +16,10 @@
 #include <limits>      // `std::numeric_limits`
 #include <type_traits> // `std::is_same_v`
 
-#include "numkong/curved.h"
+#include "numkong/curved.h" // `nk_bilinear_f64_best`
 
-#include "numkong/tensor.hpp"
-#include "numkong/types.hpp"
+#include "numkong/tensor.hpp"  // `a_vector_operand`
+#include "numkong/types.hpp"   // `f64_t`
 #include "numkong/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian::numkong {

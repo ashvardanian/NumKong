@@ -22,8 +22,9 @@
  *  A distance tile inside the band sums each of its rows' squares on one simdgroup, with the loop
  *  the pack runs.
  */
-#include <metal_tensor>
-#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+#include <metal_tensor> // `tensor`
+
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h> // `mpp::tensor_ops`
 
 using namespace mpp::tensor_ops;
 

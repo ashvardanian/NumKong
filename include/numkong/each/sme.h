@@ -15,9 +15,9 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SME_
 
-#include <arm_sme.h>
+#include <arm_sme.h> // `svfloat32_t`
 
-#include "numkong/types.h"
+#include "numkong/types.h" // `NUMKONG_F32_INF`
 
 #if defined(__cplusplus)
 extern "C" {

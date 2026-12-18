@@ -12,7 +12,7 @@
 #include <cstring> // `std::memcpy`
 #include <vector>  // `std::vector`
 
-#include "cast.hpp"
+#include "cast.hpp" // `cast_t`
 #endif // NUMKONG_ARCH_METAL_
 
 namespace ashvardanian::numkong::test {

@@ -4,8 +4,8 @@
  *  @date September 28, 2026
  *  @brief The shape capability lists, @c _best dispatch points and @c nk_shapes_find_kernel.
  */
-#include "dispatch.h"
-#include "numkong/shapes.h"
+#include "dispatch.h"       // `nk_capability_kernels_t`
+#include "numkong/shapes.h" // `nk_warpingprocrustes_packed_workspace_f64_serial`
 
 static nk_capability_kernels_t const *nk_shapes_pack_size_f16_capabilities(void) {
     enum {

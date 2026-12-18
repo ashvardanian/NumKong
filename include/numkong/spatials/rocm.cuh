@@ -18,7 +18,7 @@
 
 #if NUMKONG_ARCH_ROCM_
 
-#include "numkong/dots/rocm.cuh"
+#include "numkong/dots/rocm.cuh" // `nk_define_cross_rocm_`
 
 #if defined(__cplusplus)
 extern "C" {

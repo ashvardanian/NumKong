@@ -19,7 +19,7 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128RELAXED_
 
-#include "numkong/types.h"
+#include "numkong/types.h"           // `nk_f32_t`
 #include "numkong/maxsim/serial.h"   // `nk_maxsim_packed_regions_f32_t`
 #include "numkong/maxsim/v128.h"     // `nk_maxsim_pack_bf16_v128_`
 #include "numkong/dot/v128relaxed.h" // `nk_dot_bf16_widened_v128relaxed_`, `nk_dot_f32_widened_v128relaxed_`

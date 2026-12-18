@@ -13,7 +13,7 @@
 
 #include "numkong/numkong.h" // `nk_dot_f32_best`, `nk_find_kernel_punned`, `nk_status_name`
 
-#include "harness.hpp"
+#include "harness.hpp" // `expect_true`
 
 using namespace ashvardanian::numkong::test;
 

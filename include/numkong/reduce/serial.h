@@ -13,9 +13,9 @@
 #ifndef NUMKONG_REDUCE_SERIAL_H
 #define NUMKONG_REDUCE_SERIAL_H
 
-#include "numkong/types.h"
-#include "numkong/cast/serial.h"
-#include "numkong/scalar/serial.h"
+#include "numkong/types.h"         // `nk_i8_t`
+#include "numkong/cast/serial.h"   // `nk_f16_to_f32_serial_`
+#include "numkong/scalar/serial.h" // `nk_saturating_add_u64_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

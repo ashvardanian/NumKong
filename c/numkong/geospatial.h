@@ -149,7 +149,7 @@
 #ifndef NUMKONG_GEOSPATIAL_H
 #define NUMKONG_GEOSPATIAL_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 /** The IUGG mean radius R₁, in metres, of the Haversine sphere and the terrain curvature. */
 #ifndef NUMKONG_EARTH_MEAN_RADIUS
@@ -683,15 +683,15 @@ NUMKONG_API nk_status_t nk_geospatial_find_kernel(nk_kernel_kind_t kind, nk_dtyp
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/geospatial/serial.h"
-#include "numkong/geospatial/neon.h"
-#include "numkong/geospatial/haswell.h"
-#include "numkong/geospatial/skylake.h"
-#include "numkong/geospatial/v128relaxed.h"
-#include "numkong/geospatial/rvv.h"
-#include "numkong/geospatial/powervsx.h"
-#include "numkong/geospatial/cuda.cuh"
-#include "numkong/geospatial/rocm.cuh"
+#include "numkong/geospatial/serial.h"      // `nk_sqeuclideans3d_i32_serial`
+#include "numkong/geospatial/neon.h"        // `nk_sqeuclideans3d_i32_neon`
+#include "numkong/geospatial/haswell.h"     // `nk_sqeuclideans3d_i32_haswell`
+#include "numkong/geospatial/skylake.h"     // `nk_sqeuclideans3d_i32_skylake`
+#include "numkong/geospatial/v128relaxed.h" // `nk_sqeuclideans3d_i32_v128relaxed`
+#include "numkong/geospatial/rvv.h"         // `nk_sqeuclideans3d_i32_rvv`
+#include "numkong/geospatial/powervsx.h"    // `nk_sqeuclideans3d_i32_powervsx`
+#include "numkong/geospatial/cuda.cuh"      // `nk_haversines_pack_size_f64_cuda`
+#include "numkong/geospatial/rocm.cuh"      // `nk_haversines_pack_size_f64_rocm`
 
 #if defined(__cplusplus)
 extern "C" {

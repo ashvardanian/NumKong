@@ -26,7 +26,7 @@
 #include "numkong/geospatial.hpp"
 #include "numkong/random.hpp" // `nk::fill_coordinates`
 
-#include "harness.hpp"
+#include "harness.hpp" // `error_stats_t`, `to_double`
 
 namespace ashvardanian::numkong::test {
 

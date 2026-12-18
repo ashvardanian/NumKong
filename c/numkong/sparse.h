@@ -91,7 +91,7 @@
 #ifndef NUMKONG_SPARSE_H
 #define NUMKONG_SPARSE_H
 
-#include "numkong/capabilities.h"
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_status_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -369,12 +369,12 @@ NUMKONG_API nk_status_t nk_sparse_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/sparse/serial.h"
-#include "numkong/sparse/neon.h"
-#include "numkong/sparse/sve2.h"
-#include "numkong/sparse/haswell.h"
-#include "numkong/sparse/icelake.h"
-#include "numkong/sparse/turin.h"
+#include "numkong/sparse/serial.h"  // `nk_sparse_intersect_u16_serial`
+#include "numkong/sparse/neon.h"    // `nk_sparse_intersect_u16_neon`
+#include "numkong/sparse/sve2.h"    // `nk_sparse_intersect_u16_sve2`
+#include "numkong/sparse/haswell.h" // `nk_sparse_intersect_u16_haswell`
+#include "numkong/sparse/icelake.h" // `nk_sparse_intersect_u16_icelake`
+#include "numkong/sparse/turin.h"   // `nk_sparse_intersect_u16_turin`
 
 #if defined(__cplusplus)
 extern "C" {

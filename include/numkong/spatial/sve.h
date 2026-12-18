@@ -37,7 +37,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SVE_
 
-#include "numkong/types.h"
+#include "numkong/types.h"        // `nk_f64_t`
 #include "numkong/reduce/sve.h"   // `nk_svaddv_f64_`
 #include "numkong/spatial/neon.h" // `nk_angular_normalize_f64_neon_`
 #include "numkong/dot/sve.h"      // `nk_dot_stable_sum_f64_sve_`
