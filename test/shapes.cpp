@@ -748,19 +748,18 @@ void check_shapes_kind_case(error_stats_t &stats, pack_size_type_ pack_size, pac
         random_cloud<scalar_t>(generator, row_points[index], offset, row_clouds[index]);
     for (std::size_t index = 0; index != std::size(column_points); ++index)
         random_cloud<scalar_t>(generator, column_points[index], offset, column_clouds[index]);
-    // Near the range, the first row and the first two columns move near the type's range. As f64
-    // squares overflow any reference there, f64 moves the rest 2⁴⁴ less, and the reference reads
-    // every cloud back by that
+    // Near the range, the first row and the first two columns move near the type's range. Where
+    // that overflows the reference, the rest move up by the scale that keeps it finite, and the
+    // reference reads every cloud back by that
     nk_f64_t reference_scale = 1;
     if (test_case.reach == shapes_reach_t::near_range_k) {
         nk_f64_t const power = range_power<scalar_t>({&row_clouds[0], &column_clouds[0], &column_clouds[1]});
         for (nk::vector<scalar_t> *cloud : {&row_clouds[0], &column_clouds[0], &column_clouds[1]})
             scaled_cloud(*cloud, power, *cloud);
-        if constexpr (2 * scalar_t::max_exponent() > reference_t::max_exponent()) {
-            reference_scale = power / 0x1p44;
-            for (nk::vector<scalar_t> *cloud : {&row_clouds[1], &row_clouds[2], &column_clouds[2]})
-                scaled_cloud(*cloud, reference_scale, *cloud);
-        }
+        reference_scale = shapes_reference_scale<scalar_t>(shapes_pack_reference_degree_k, n,
+                                                           {row_clouds[0], column_clouds[0], column_clouds[1]});
+        for (nk::vector<scalar_t> *cloud : {&row_clouds[1], &row_clouds[2], &column_clouds[2]})
+            scaled_cloud(*cloud, reference_scale, *cloud);
     }
     for (std::size_t index = 0; index != std::size(row_points); ++index)
         scaled_cloud(row_clouds[index], 1 / reference_scale, reference_row_clouds[index]);
@@ -1565,18 +1564,17 @@ void check_rmsds_packed_case(error_stats_t &stats, pack_size_type_ pack_size, pa
     nk_f64_t const offset = test_case.place == shapes_place_t::far_k ? 64 : 0;
     for (nk::vector<scalar_t> &frame : row_frames) random_cloud<scalar_t>(generator, n, offset, frame);
     for (nk::vector<scalar_t> &frame : column_frames) random_cloud<scalar_t>(generator, n, offset, frame);
-    // Near the range, the first row and two columns move near the type's range, and the rest 2⁴⁴
-    // less where Kabsch's fourth powers overflow the reference, which reads them all back
+    // Near the range, the first row and two columns move near the type's range, and the rest move
+    // up by the scale that keeps Kabsch's powers finite in the reference, which reads them all back
     nk_f64_t reference_scale = 1;
     if (test_case.reach == shapes_reach_t::near_range_k) {
         nk_f64_t const power = range_power<scalar_t>({&row_frames[0], &column_frames[0], &column_frames[1]});
         for (nk::vector<scalar_t> *frame : {&row_frames[0], &column_frames[0], &column_frames[1]})
             scaled_cloud(*frame, power, *frame);
-        if constexpr (scalar_t::max_exponent() > 44) {
-            reference_scale = power / 0x1p44;
-            for (nk::vector<scalar_t> *frame : {&row_frames[1], &column_frames[2]})
-                scaled_cloud(*frame, reference_scale, *frame);
-        }
+        reference_scale = shapes_reference_scale<scalar_t>(shapes_rmsds_reference_degree_k, n,
+                                                           {row_frames[0], column_frames[0], column_frames[1]});
+        for (nk::vector<scalar_t> *frame : {&row_frames[1], &column_frames[2]})
+            scaled_cloud(*frame, reference_scale, *frame);
     }
     for (std::size_t index = 0; index != std::size(row_frames); ++index)
         scaled_cloud(row_frames[index], 1 / reference_scale, reference_row_frames[index]);

@@ -224,13 +224,11 @@ error_stats_t test_rmsds_packed(kernel_type_ kernel) {
     // range score within the bound, against each other and against frames in range
     nk::vector<scalar_type_> special_coordinates, reference_coordinates;
     std::vector<std::span<scalar_type_ const>> const special = special_clouds(generator, points, special_coordinates);
-    // 2⁴⁴ less where Kabsch's fourth powers overflow the reference, which reads them all back
-    nk_f64_t reference_scale = 1;
-    if constexpr (scalar_type_::max_exponent() > f64_t::max_exponent() / 4) {
-        reference_scale = range_power<scalar_type_>({&special_coordinates}) / 0x1p44;
-        for (std::size_t i = 0; i != 2 * points * 3; ++i)
-            special_coordinates[i] = narrow<scalar_type_>(to_double(special_coordinates[i]) * reference_scale);
-    }
+    // Clouds 0 and 1 rise by the scale that keeps near-range clouds 2 and 3 finite in the reference
+    nk_f64_t const reference_scale = shapes_reference_scale<scalar_type_>(shapes_rmsds_reference_degree_k, points,
+                                                                          {special[2], special[3]});
+    for (std::size_t i = 0; i != 2 * points * 3; ++i)
+        special_coordinates[i] = narrow<scalar_type_>(to_double(special_coordinates[i]) * reference_scale);
     scaled_cloud(special_coordinates, 1 / reference_scale, reference_coordinates);
     std::vector<std::span<scalar_type_ const>> const reference_clouds = back_to_back_clouds(reference_coordinates, 6,
                                                                                             points);

@@ -11,10 +11,11 @@
 #ifndef NUMKONG_TEST_SHAPES_HPP
 #define NUMKONG_TEST_SHAPES_HPP
 
-#include <cmath>   // `std::sqrt`, `std::ldexp`
+#include <cmath>   // `std::sqrt`, `std::ldexp`, `std::ilogb`
 #include <cstdint> // `std::uint32_t`, `std::uintptr_t`
 #include <cstring> // `std::memcpy`
 
+#include <bit>         // `std::bit_width`
 #include <limits>      // `std::numeric_limits`
 #include <span>        // `std::span`
 #include <type_traits> // `std::conditional_t`
@@ -661,6 +662,10 @@ shapes_reference_cloud_<reference_for<in_type_>> shapes_pack_reference(nk::matri
     return cloud;
 }
 
+/** The highest power of a coordinate @c shapes_pack_references_ forms before it normalizes: its
+ *  covariance is degree 2, and each Jacobi Givens angle squares a covariance difference. */
+inline constexpr int shapes_pack_reference_degree_k = 4;
+
 /** Packs the ragged clouds once for both the reference distances and the storage bounds. */
 template <typename in_type_>
 std::vector<shapes_reference_cloud_<reference_for<in_type_>>> shapes_pack_references_(
@@ -734,6 +739,10 @@ void shapes_nearest_reference(std::span<shapes_reference_cloud_<reference_for<in
             shapes_write_rotation_(a_frame, flip_matrix, b_frame, rotation);
         }
 }
+
+/** The highest power of a coordinate @c shapes_rmsds_reference forms before it normalizes: its
+ *  cross-covariance is degree 2, its Gram matrix 4, and each Givens angle squares one more. */
+inline constexpr int shapes_rmsds_reference_degree_k = 8;
 
 /** Superposed RMSD of every pair in @p results using the proper rotation the SVD of the
  *  cross-covariance H = Σ bᵢ × aᵢᵀ yields, then Σ‖aᵢ − R × bᵢ‖² summed directly. Every cloud must
@@ -820,6 +829,22 @@ nk_f64_t range_power(std::initializer_list<nk::vector<scalar_type_> const *> clo
         for (std::size_t i = 0; i != cloud->size_values(); ++i)
             largest = nk::max_of(largest, std::fabs(to_double((*cloud)[i])));
     return std::exp2(std::floor(std::log2(to_double(scalar_type_::finite_max()) / largest)));
+}
+
+/** The power of two @p clouds near their type's range divide by for a reference forming powers of
+ *  @p degree over up to @p points points to stay finite, 1 where the type cannot overflow it.
+ *  Every two degrees multiply a sum of at most 2 × 3 × @p points terms, the Givens doubling over
+ *  the axes and points, so coordinates below 2^(max_exponent / degree) / √(6 × points) are safe. */
+template <typename scalar_type_>
+nk_f64_t shapes_reference_scale(int degree, std::size_t points,
+                                std::initializer_list<std::span<scalar_type_ const>> clouds) noexcept {
+    int const headroom = static_cast<int>(nk::divide_round_up(std::bit_width(2 * 3 * points), 2));
+    int const exponent = (reference_for<scalar_type_>::max_exponent() - 1) / degree - headroom;
+    if (scalar_type_::max_exponent() <= exponent) return 1;
+    nk_f64_t largest = 0;
+    for (std::span<scalar_type_ const> cloud : clouds)
+        for (scalar_type_ const value : cloud) largest = nk::max_of(largest, std::fabs(to_double(value)));
+    return std::ldexp(1.0, std::ilogb(largest) + 1 - exponent);
 }
 
 /** The roundings of its total a shape sum of @p points terms keeps: 8 for compensated @c f64 sums,
