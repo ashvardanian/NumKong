@@ -756,7 +756,9 @@ void check_shapes_kind_case(error_stats_t &stats, pack_size_type_ pack_size, pac
         nk_f64_t const power = range_power<scalar_t>({&row_clouds[0], &column_clouds[0], &column_clouds[1]});
         for (nk::vector<scalar_t> *cloud : {&row_clouds[0], &column_clouds[0], &column_clouds[1]})
             scaled_cloud(*cloud, power, *cloud);
-        reference_scale = shapes_reference_scale<scalar_t>(shapes_pack_reference_degree_k, n,
+        constexpr int kind_degree = kind_ == chamfers_k || kind_ == hausdorffs_k ? shapes_nearest_reference_degree_k
+                                                                                 : shapes_transport_reference_degree_k;
+        reference_scale = shapes_reference_scale<scalar_t>(nk::max_of(shapes_pack_reference_degree_k, kind_degree), n,
                                                            {row_clouds[0], column_clouds[0], column_clouds[1]});
         for (nk::vector<scalar_t> *cloud : {&row_clouds[1], &row_clouds[2], &column_clouds[2]})
             scaled_cloud(*cloud, reference_scale, *cloud);

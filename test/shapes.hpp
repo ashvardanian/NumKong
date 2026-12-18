@@ -677,6 +677,9 @@ std::vector<shapes_reference_cloud_<reference_for<in_type_>>> shapes_pack_refere
     return packs;
 }
 
+/** The highest power of a coordinate @c shapes_nearest_reference forms: squared point distances. */
+inline constexpr int shapes_nearest_reference_degree_k = 2;
+
 /** Chamfer or Hausdorff distances in @p results for every pair of reference packs, by the 8-flip
  *  passes of @c shapes.h. Optional @p rotations stores the winning rotations as 3 × 3 matrices. */
 template <typename in_type_, nk_kernel_kind_t kind_>
@@ -1491,6 +1494,10 @@ shapes_wide_<math_type_> shapes_gromov_pair_(shapes_reference_cloud_<math_type_>
     for (int i = 0; i != 9; ++i) rotation[i] = shapes_output_<math_t>(fit[i]);
     return best_loss;
 }
+
+/** The highest power of a coordinate @c shapes_transport_reference forms: its plan's
+ *  cross-covariance is degree 2, its SVD's Gram matrix 4, and each Givens angle squares it. */
+inline constexpr int shapes_transport_reference_degree_k = 8;
 
 /** Solves each transport pair in canonical order. For swapped clouds the optimal distance is
  *  unchanged but the rotation must transpose back to take the column cloud onto the row cloud. */
