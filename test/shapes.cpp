@@ -1220,7 +1220,7 @@ error_stats_t test_chamfers_packed(pack_size_type_ pack_size, pack_type_ pack, p
             workspace_query(rows.largest_cloud_points(), columns.largest_cloud_points(), &record, nullptr)))
         return stats;
     auto storage = make_vector<nk::byte_t>(record.fastest_bytes + nk_default_alignment_k);
-    std::span<nk::byte_t> const workspace {storage.data(), storage.size()};
+    std::span<nk::byte_t> const workspace = storage;
     auto const fastest_memory = workspace.first(record.fastest_bytes);
     raw_distance_t const limit = distance_t::positive_infinity().raw_;
     raw_distance_t result, fastest;
@@ -1286,7 +1286,7 @@ error_stats_t test_shapes_packed_workspace(pack_size_type_ pack_size, pack_type_
             workspace_query(rows.largest_cloud_points(), columns.largest_cloud_points(), &record, nullptr)))
         return stats;
     auto storage = make_vector<nk::byte_t>(record.fastest_bytes + nk_default_alignment_k);
-    std::span<nk::byte_t> const workspace {storage.data(), storage.size()};
+    std::span<nk::byte_t> const workspace = storage;
     auto const fastest_memory = workspace.first(record.fastest_bytes);
     raw_distance_t result, fastest;
     nk_f32_t rotation[9];

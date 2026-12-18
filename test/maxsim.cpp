@@ -15,32 +15,26 @@ namespace ashvardanian::numkong::test {
 
 /**
  *  @brief Exhaustive MaxSim, Σᵢ minⱼ angular(qᵢ, dⱼ), summed in @p result_type_.
- *  @param[in] queries Query vectors in row-major order.
- *  @param[in] query_count Number of query vectors.
- *  @param[in] query_stride Row stride in bytes for query vectors.
- *  @param[in] documents Document vectors in row-major order.
- *  @param[in] document_count Number of document vectors.
- *  @param[in] document_stride Row stride in bytes for document vectors.
- *  @param[in] depth Number of dimensions per vector.
- *  @return The sum of per-query minimum angular distances.
+ *  @param[in] queries Unpacked query vectors of shape @b [query_count,depth].
+ *  @param[in] documents Unpacked document vectors of shape @b [document_count,depth].
+ *  @return The sum of the nearest angular distances, or NaN if any pair gives NaN.
+ *
+ *  Each view carries its own row stride. Compute the norms from the original values so the
+ *  reference is independent of the packed norms. Two zero vectors have distance zero, a single
+ *  zero vector has distance one, and a clamped cosine keeps its rounding bound.
  */
 template <nk::a_numeric_dtype in_type_, nk::a_numeric_dtype result_type_>
-result_type_ maxsim_reference(in_type_ const *queries, std::size_t query_count, std::size_t query_stride,
-                              in_type_ const *documents, std::size_t document_count, std::size_t document_stride,
-                              std::size_t depth) noexcept {
+result_type_ maxsim_reference(nk::matrix_view<in_type_> queries, nk::matrix_view<in_type_> documents) noexcept {
+    std::size_t const depth = queries.extent(1);
     result_type_ const zero(0), one(1);
     result_type_ total_angular_distance {};
-    for (std::size_t query_index = 0; query_index < query_count; query_index++) {
-        in_type_ const *query_row = reinterpret_cast<in_type_ const *>(reinterpret_cast<char const *>(queries) +
-                                                                       query_index * query_stride);
+    for (auto query_row : queries.rows()) {
         result_type_ query_squared_norm {};
         for (std::size_t index = 0; index < depth; ++index)
             query_squared_norm = fma_reference(query_row[index], query_row[index], query_squared_norm);
         result_type_ const query_norm = square_root_reference(query_squared_norm);
         result_type_ min_angular = result_type_::finite_max();
-        for (std::size_t document_index = 0; document_index < document_count; document_index++) {
-            in_type_ const *document_row = reinterpret_cast<in_type_ const *>(
-                reinterpret_cast<char const *>(documents) + document_index * document_stride);
+        for (auto document_row : documents.rows()) {
             result_type_ dot {}, document_squared_norm {};
             for (std::size_t i = 0; i < depth; i++) {
                 dot = fma_reference(query_row[i], document_row[i], dot);
@@ -60,91 +54,134 @@ result_type_ maxsim_reference(in_type_ const *queries, std::size_t query_count, 
     return total_angular_distance;
 }
 
+/** The values queries and documents hold, the last three being one query beside two documents
+ *  whose second vector is tiny, huge or infinite. */
+enum class maxsim_values_t { random_k, tiny_k, huge_k, infinite_k };
+
+inline std::string_view format_as(maxsim_values_t values) noexcept {
+    switch (values) {
+    case maxsim_values_t::random_k: return "random";
+    case maxsim_values_t::tiny_k: return "tiny";
+    case maxsim_values_t::huge_k: return "huge";
+    case maxsim_values_t::infinite_k: return "infinite";
+    }
+    return "unknown";
+}
+
+/** One case: @b [query_count,depth] queries scored against @b [document_count,depth] documents. */
+struct maxsim_case_t {
+    std::size_t query_count;
+    std::size_t document_count;
+    std::size_t depth;
+    maxsim_values_t values;
+};
+
+/** The row a failed MaxSim case prints, like "32×64×128, random". */
+inline std::string format_as(maxsim_case_t const &test_case) {
+    return fmt::format("{}×{}×{}, {}", test_case.query_count, test_case.document_count, test_case.depth,
+                       test_case.values);
+}
+
+/** The configured shape, depth 1 where every cosine is ±1 and most best distances round near 0,
+ *  and the three extreme documents. */
+inline std::vector<maxsim_case_t> maxsim_cases() {
+    return {
+        {test_run.settings.matrix_height, test_run.settings.matrix_width, test_run.settings.matrix_depth,
+         maxsim_values_t::random_k},
+        {5, 3, 1, maxsim_values_t::random_k},
+        {1, 2, 2, maxsim_values_t::tiny_k},
+        {1, 2, 2, maxsim_values_t::huge_k},
+        {1, 2, 2, maxsim_values_t::infinite_k},
+    };
+}
+
+/** One @c test_maxsim_packed case: packs random or extreme vectors, expects the packed shape back
+ *  and every wrong count or depth refused, and judges the score against @c maxsim_reference. A
+ *  zero query beside a zero document scores 0, as two zero vectors do in <tt>spatials.h</tt>. */
 template <typename scalar_type_, typename pack_size_kernel_type_, typename packed_shape_kernel_type_,
           typename pack_kernel_type_, typename maxsim_kernel_type_>
-error_stats_t test_maxsim_packed(pack_size_kernel_type_ packed_size_fn, packed_shape_kernel_type_ packed_shape_fn,
-                                 pack_kernel_type_ pack_fn, maxsim_kernel_type_ maxsim_fn) {
+void check_maxsim_case(error_stats_t &stats, pack_size_kernel_type_ packed_size_fn,
+                       packed_shape_kernel_type_ packed_shape_fn, pack_kernel_type_ pack_fn,
+                       maxsim_kernel_type_ maxsim_fn, split_mix_generator_t &generator,
+                       maxsim_case_t const &test_case) {
     using scalar_t = scalar_type_;
     using result_t = typename scalar_t::maxsim_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    // Packs, scores and judges one shape's queries and documents
-    auto check_vectors = [&](auto const &queries, std::size_t query_count, auto const &documents,
-                             std::size_t document_count, std::size_t depth, error_stats_t &stats) {
-        std::size_t stride = depth * sizeof(typename scalar_t::raw_t);
-        nk_size_t query_pack_size = 0, document_pack_size = 0;
-        stats.expect_status(packed_size_fn(query_count, depth, &query_pack_size));
-        stats.expect_status(packed_size_fn(document_count, depth, &document_pack_size));
-        auto query_packed = make_vector<std::byte>(query_pack_size);
-        auto document_packed = make_vector<std::byte>(document_pack_size);
-        stats.expect_status(
-            pack_fn(queries.raw_values_data(), query_count, depth, stride, query_packed.raw_values_data(), nullptr));
-        stats.expect_status(pack_fn(documents.raw_values_data(), document_count, depth, stride,
-                                    document_packed.raw_values_data(), nullptr));
-        nk_size_t query_vectors = 0, query_depth = 0, document_vectors = 0, document_depth = 0;
-        stats.expect_status(packed_shape_fn(query_packed.raw_values_data(), &query_vectors, &query_depth, nullptr));
-        stats.expect_status(
-            packed_shape_fn(document_packed.raw_values_data(), &document_vectors, &document_depth, nullptr));
-        stats.expect_true(query_vectors == query_count && query_depth == depth && document_vectors == document_count &&
-                              document_depth == depth,
-                          "packed_shape disagrees with the pack");
-        result_t result;
-        auto const score = [&](std::size_t queries, std::size_t documents, std::size_t dimensions) {
-            return maxsim_fn(query_packed.raw_values_data(), document_packed.raw_values_data(), queries, documents,
-                             dimensions, &result.raw_, nullptr);
-        };
-        stats.expect_true(score(query_count - 1, document_count, depth) == nk_unexpected_dimensions_k,
-                          "accepted a wrong query count");
-        stats.expect_true(score(query_count, document_count - 1, depth) == nk_unexpected_dimensions_k,
-                          "accepted a wrong document count");
-        stats.expect_true(score(query_count, document_count, depth - 1) == nk_unexpected_dimensions_k,
-                          "accepted a wrong depth");
-        stats.expect_status(score(query_count, document_count, depth));
+    std::size_t const query_count = test_case.query_count, document_count = test_case.document_count;
+    std::size_t const depth = test_case.depth;
+    stats.error_bound = nk_maxsim_error_bound(scalar_t::dtype(), query_count, depth);
 
-        reference_t const reference = maxsim_reference<scalar_t, reference_t>(
-            queries.values_data(), query_count, stride, documents.values_data(), document_count, stride, depth);
-        stats.accumulate(result, reference);
+    auto queries = make_vector<scalar_t>(query_count * depth);
+    auto documents = make_vector<scalar_t>(document_count * depth);
+    if (test_case.values == maxsim_values_t::random_k) {
+        fill_random(generator, queries);
+        fill_random(generator, documents);
+        std::size_t const row_bytes = depth * sizeof(typename scalar_t::raw_t);
+        std::memset(queries.raw_values_data(), 0, row_bytes), std::memset(documents.raw_values_data(), 0, row_bytes);
+    }
+    else {
+        queries[0] = narrow<scalar_t>(to_double(scalar_t::positive_min()) / 16);
+        documents[0] = narrow<scalar_t>(-1);
+        if (test_case.values == maxsim_values_t::tiny_k)
+            documents[2] = narrow<scalar_t>(-1), documents[3] = narrow<scalar_t>(0.1);
+        else {
+            documents[2] = scalar_t::finite_max(), documents[3] = narrow<scalar_t>(to_double(documents[2]) / 2);
+            if (test_case.values == maxsim_values_t::infinite_k) documents[2] = scalar_t::positive_infinity();
+        }
+    }
+
+    std::size_t const stride = depth * sizeof(typename scalar_t::raw_t);
+    nk_size_t query_pack_size = 0, document_pack_size = 0;
+    stats.expect_status(packed_size_fn(query_count, depth, &query_pack_size));
+    stats.expect_status(packed_size_fn(document_count, depth, &document_pack_size));
+    auto query_packed = make_vector<std::byte>(query_pack_size);
+    auto document_packed = make_vector<std::byte>(document_pack_size);
+    stats.expect_status(
+        pack_fn(queries.raw_values_data(), query_count, depth, stride, query_packed.raw_values_data(), nullptr));
+    stats.expect_status(pack_fn(documents.raw_values_data(), document_count, depth, stride,
+                                document_packed.raw_values_data(), nullptr));
+    nk_size_t query_vectors = 0, query_depth = 0, document_vectors = 0, document_depth = 0;
+    stats.expect_status(packed_shape_fn(query_packed.raw_values_data(), &query_vectors, &query_depth, nullptr));
+    stats.expect_status(
+        packed_shape_fn(document_packed.raw_values_data(), &document_vectors, &document_depth, nullptr));
+    stats.expect_true(query_vectors == query_count && query_depth == depth && document_vectors == document_count &&
+                          document_depth == depth,
+                      "packed_shape disagrees with the pack");
+
+    result_t result;
+    auto const score = [&](std::size_t queries, std::size_t documents, std::size_t dimensions) {
+        return maxsim_fn(query_packed.raw_values_data(), document_packed.raw_values_data(), queries, documents,
+                         dimensions, &result.raw_, nullptr);
     };
+    stats.expect_true(score(query_count - 1, document_count, depth) == nk_unexpected_dimensions_k,
+                      "accepted a wrong query count");
+    stats.expect_true(score(query_count, document_count - 1, depth) == nk_unexpected_dimensions_k,
+                      "accepted a wrong document count");
+    stats.expect_true(score(query_count, document_count, depth - 1) == nk_unexpected_dimensions_k,
+                      "accepted a wrong depth");
+    stats.expect_status(score(query_count, document_count, depth));
 
-    // Judges random vectors of one shape, a zero query beside a zero document scoring 0, as two
-    // zero vectors do in `spatials.h`
-    auto check_shape = [&](std::size_t query_count, std::size_t document_count, std::size_t depth, error_stats_t &stats,
-                           split_mix_generator_t &generator, deadline_t const &deadline) {
-        std::size_t stride = depth * sizeof(typename scalar_t::raw_t);
-        auto queries = make_vector<scalar_t>(query_count * depth);
-        auto documents = make_vector<scalar_t>(document_count * depth);
-        do {
-            fill_random(generator, queries);
-            fill_random(generator, documents);
-            std::memset(queries.raw_values_data(), 0, stride), std::memset(documents.raw_values_data(), 0, stride);
-            check_vectors(queries, query_count, documents, document_count, depth, stats);
-        } while (deadline.ahead());
-    };
+    reference_t const reference = maxsim_reference<scalar_t, reference_t>(
+        {queries.values_data(), query_count, depth}, {documents.values_data(), document_count, depth});
+    stats.accumulate(result, reference);
+}
 
-    std::size_t const query_count = test_run.settings.matrix_height;
-    std::size_t const document_count = test_run.settings.matrix_width;
-    std::size_t const depth = test_run.settings.matrix_depth;
+/** MaxSim over @c maxsim_cases through @c check_maxsim_case. */
+template <typename scalar_type_, typename pack_size_kernel_type_, typename packed_shape_kernel_type_,
+          typename pack_kernel_type_, typename maxsim_kernel_type_>
+error_stats_t test_maxsim_packed(pack_size_kernel_type_ packed_size_fn, packed_shape_kernel_type_ packed_shape_fn,
+                                 pack_kernel_type_ pack_fn, maxsim_kernel_type_ maxsim_fn) {
+    error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
-    error_stats_t stats(nk_maxsim_error_bound(scalar_t::dtype(), query_count, depth));
-    check_shape(query_count, document_count, depth, stats, generator, test_run.settings.deadline());
-
-    // Depth 1 makes every cosine ±1, so most queries' best distances round near 0
-    error_stats_t depth_one_stats(nk_maxsim_error_bound(scalar_t::dtype(), 5, 1));
-    check_shape(5, 3, 1, depth_one_stats, generator,
-                deadline_t {steady_clock_t::now() + std::chrono::milliseconds(50)});
-    stats.merge(depth_one_stats);
-
-    error_stats_t extreme_stats(nk_maxsim_error_bound(scalar_t::dtype(), 1, 2));
-    auto query = make_vector<scalar_t>(2), documents = make_vector<scalar_t>(4);
-    query[0] = narrow<scalar_t>(to_double(scalar_t::positive_min()) / 16);
-    documents[0] = narrow<scalar_t>(-1);
-    documents[2] = narrow<scalar_t>(-1), documents[3] = narrow<scalar_t>(0.1);
-    check_vectors(query, 1, documents, 2, 2, extreme_stats);
-    documents[2] = scalar_t::finite_max(), documents[3] = narrow<scalar_t>(to_double(documents[2]) / 2);
-    check_vectors(query, 1, documents, 2, 2, extreme_stats);
-    documents[2] = scalar_t::positive_infinity();
-    check_vectors(query, 1, documents, 2, 2, extreme_stats);
-    stats.merge(extreme_stats);
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<maxsim_case_t> const cases = maxsim_cases();
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        maxsim_case_t const &test_case = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", test_case, trial);
+        check_maxsim_case<scalar_type_>(stats, packed_size_fn, packed_shape_fn, pack_fn, maxsim_fn, generator,
+                                        test_case);
+    }
     return stats;
 }
 

@@ -11,31 +11,12 @@
 
 namespace ashvardanian::numkong::test {
 
-/** ⟨a,b⟩ accumulated in @p result_type_, the oracle of the dot kernels. */
-template <typename in_type_, typename result_type_>
-void dot_reference(in_type_ const *a, in_type_ const *b, std::size_t d, result_type_ *r) noexcept {
-    result_type_ sum {};
-    std::size_t const n = d / nk::dimensions_per_value<in_type_>();
-    for (std::size_t i = 0; i < n; i++) sum = fma_reference(a[i], b[i], sum);
-    *r = sum;
-}
-
-/** Conjugated ⟨a,b⟩ accumulated in @p result_type_, the oracle of the vdot kernels. */
-template <typename in_type_, typename result_type_>
-void vdot_reference(in_type_ const *a, in_type_ const *b, std::size_t d, result_type_ *r) noexcept {
-    result_type_ sum {};
-    for (std::size_t i = 0; i < d; i++) sum = fcma_reference(a[i], b[i], sum);
-    *r = sum;
-}
-
 /** Unified dot product test for all types: float, integer, and complex. Works with f32_t, f64_t,
  *  f16_t, bf16_t, e4m3_t, e5m2_t, i8_t, u8_t, f32c_t, f64c_t. */
 template <typename scalar_type_>
 error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
     using scalar_t = scalar_type_;
-    using raw_t = typename scalar_t::raw_t;
     using result_t = typename scalar_t::dot_result_t;
-    using reference_t = bounded_reference_for<scalar_t, result_t>;
 
     std::size_t const dims_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const n = nk::divide_round_up(test_run.settings.dense_dimensions, dims_per_value) * dims_per_value;
@@ -50,13 +31,10 @@ error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
         result_t result;
         stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), n, &result.raw_, nullptr));
 
-        reference_t reference;
-        dot_reference<scalar_t, reference_t>(a.values_data(), b.values_data(), n, &reference);
-
-        stats.accumulate(result, reference);
+        stats.accumulate(result, dot_reference(a.view(), b.view()));
     }
     // At 2²² roundings F32's n × u reaches 1, where γ(n) stops; the bound must keep growing
-    if constexpr (std::is_same_v<scalar_t, f16_t> || std::is_same_v<scalar_t, bf16_t>) {
+    if constexpr (is_narrow_float<scalar_t>() && scalar_t::bits_per_dimension() == 16) {
         std::size_t const depth = 4'194'303;
         nk_f64_t const shallower = nk_dot_error_bound(scalar_t::dtype(), depth - 1).magnitude,
                        deeper = nk_dot_error_bound(scalar_t::dtype(), depth).magnitude;
@@ -101,9 +79,7 @@ error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
 template <typename scalar_type_>
 error_stats_t test_vdot(typename scalar_type_::vdot_kernel_t kernel) {
     using scalar_t = scalar_type_;
-    using raw_t = typename scalar_t::raw_t;
     using result_t = typename scalar_t::vdot_result_t;
-    using reference_t = bounded_reference_for<scalar_t, result_t>;
 
     error_stats_t stats(nk_dot_error_bound(scalar_t::dtype(), test_run.settings.dense_dimensions));
     split_mix_generator_t generator(case_stream_key());
@@ -118,13 +94,26 @@ error_stats_t test_vdot(typename scalar_type_::vdot_kernel_t kernel) {
         stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), test_run.settings.dense_dimensions,
                                    &result.raw_, nullptr));
 
-        reference_t reference;
-        vdot_reference<scalar_t, reference_t>(a.values_data(), b.values_data(), test_run.settings.dense_dimensions,
-                                              &reference);
-
-        stats.accumulate(result, reference);
+        stats.accumulate(result, vdot_reference(a.view(), b.view()));
     }
     return stats;
+}
+
+/** ⟨a,b⟩ over the first @p count dimensions of two planar rows, Σᵢ aᵢ · bᵢ with each dimension
+ *  read under its block scale and tracked in the reference of @p scalar_type_, the oracle of the
+ *  block-scaled dot kernels. */
+template <typename scalar_type_>
+bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> block_scaled_dot_reference(
+    typename scalar_type_::cref_t const &a, typename scalar_type_::cref_t const &b, std::size_t count) noexcept {
+    bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> dot {};
+    for (std::size_t i = 0; i != count; ++i) {
+        bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> const x(
+            block_scaled_value_at<scalar_type_>(a, i));
+        bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> const y(
+            block_scaled_value_at<scalar_type_>(b, i));
+        dot = dot + x * y;
+    }
+    return dot;
 }
 
 /** Block-scaled dots of planar rows against an F64 oracle: random rows within the bound, and pinned
@@ -134,6 +123,8 @@ error_stats_t test_vdot(typename scalar_type_::vdot_kernel_t kernel) {
  *  of squares of the same rows too, also with every block a stride apart. */
 template <typename scalar_type_, typename dot_kernel_type_, typename... moments_kernel_types_>
 error_stats_t test_dot_block_scaled(dot_kernel_type_ dot_kernel, moments_kernel_types_... moments_kernels) {
+    using result_t = typename scalar_type_::dot_result_t;
+    using reference_t = bounded_reference_for<scalar_type_, result_t>;
     using cref_t = typename scalar_type_::cref_t;
     using scale_t = typename scalar_type_::scale_t;
     constexpr std::size_t block = scalar_type_::dimensions_per_value(),
@@ -145,33 +136,33 @@ error_stats_t test_dot_block_scaled(dot_kernel_type_ dot_kernel, moments_kernel_
     split_mix_generator_t generator(case_stream_key());
     auto a = make_vector<scalar_type_>(n), b = make_vector<scalar_type_>(n);
     cref_t const a_row = a.view().cref(), b_row = b.view().cref();
-    double const bound = stats.error_bound.magnitude;
     auto const expect_moments = [&](cref_t const &row, cref_t const &reference_row, std::size_t count,
-                                    std::size_t stride, double magnitude_bound) -> void {
-        double sum = 0, sum_magnitude = 0, sumsq = 0;
-        for (std::size_t i = 0; i != count; ++i) {
-            double const x = block_scaled_value_at<scalar_type_>(reference_row, i);
-            sum += x, sum_magnitude += std::fabs(x), sumsq += x * x;
+                                    std::size_t stride, double magnitude_bound) {
+        if constexpr (sizeof...(moments_kernel_types_) != 0) {
+            reference_t sum {}, sumsq {};
+            for (std::size_t i = 0; i != count; ++i) {
+                reference_t const x(block_scaled_value_at<scalar_type_>(reference_row, i));
+                sum = sum + x;
+                sumsq = sumsq + x * x;
+            }
+            typename scalar_type_::reduce_moments_sum_t result_sum;
+            typename scalar_type_::reduce_moments_sumsq_t result_sumsq;
+            if (!(stats.expect_status(
+                      moments_kernels(&row, count, stride, &result_sum.raw_, &result_sumsq.raw_, nullptr)) &&
+                  ...))
+                return;
+            stats.accumulate_bounded(result_sum, sum.value, magnitude_bound * sum.magnitude);
+            stats.accumulate_bounded(result_sumsq, sumsq.value, magnitude_bound * sumsq.magnitude);
         }
-        f32_t result_sum, result_sumsq;
-        (stats.expect_status(moments_kernels(&row, count, stride, &result_sum.raw_, &result_sumsq.raw_, nullptr)), ...);
-        stats.accumulate_bounded(result_sum, sum, magnitude_bound * sum_magnitude);
-        stats.accumulate_bounded(result_sumsq, sumsq, magnitude_bound * sumsq);
     };
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         fill_random_block_scaled(generator, a);
         fill_random_block_scaled(generator, b);
-        double dot = 0, dot_magnitude = 0;
-        for (std::size_t i = 0; i != n; ++i) {
-            double const x = block_scaled_value_at<scalar_type_>(a_row, i),
-                         y = block_scaled_value_at<scalar_type_>(b_row, i);
-            dot += x * y, dot_magnitude += std::fabs(x * y);
-        }
-        f32_t result;
-        stats.expect_status(dot_kernel(&a_row, &b_row, n, &result.raw_, nullptr));
-        stats.accumulate_bounded(result, dot, bound * dot_magnitude);
-        if constexpr (sizeof...(moments_kernel_types_) != 0) expect_moments(a_row, a_row, n, block_bytes, bound);
+        result_t result;
+        if (!stats.expect_status(dot_kernel(&a_row, &b_row, n, &result.raw_, nullptr))) return stats;
+        stats.accumulate(result, block_scaled_dot_reference<scalar_type_>(a_row, b_row, n));
+        expect_moments(a_row, a_row, n, block_bytes, stats.error_bound.magnitude);
     }
 
     if constexpr (sizeof...(moments_kernel_types_) != 0) {
@@ -187,7 +178,7 @@ error_stats_t test_dot_block_scaled(dot_kernel_type_ dot_kernel, moments_kernel_
         cref_t strided_row = a_row;
         strided_row.elements = reinterpret_cast<typename scalar_type_::element_t::raw_t const *>(strided_bytes);
         strided_row.scales = reinterpret_cast<typename scale_t::raw_t const *>(strided_bytes + strided_codes);
-        expect_moments(strided_row, a_row, n, 2 * block_bytes, bound);
+        expect_moments(strided_row, a_row, n, 2 * block_bytes, stats.error_bound.magnitude);
     }
 
     constexpr unsigned code_bits = 1 + scalar_type_::exponent_bits() + scalar_type_::mantissa_bits();
@@ -212,15 +203,11 @@ error_stats_t test_dot_block_scaled(dot_kernel_type_ dot_kernel, moments_kernel_
     first_scales[2] = std::numeric_limits<scale_t>::denorm_min().raw_;
     first_scales[3] = second_scales[3] = scale_t::zero().raw_;
     cref_t const first_row = first.view().cref(), second_row = second.view().cref();
-    double pinned_dot = 0;
-    for (std::size_t i = 0; i != 4 * block; ++i)
-        pinned_dot += block_scaled_value_at<scalar_type_>(first_row, i) *
-                      block_scaled_value_at<scalar_type_>(second_row, i);
-    f32_t pinned;
-    stats.expect_status(dot_kernel(&first_row, &second_row, 4 * block, &pinned.raw_, nullptr));
-    stats.accumulate_bounded(pinned, pinned_dot, 0.0);
-    if constexpr (sizeof...(moments_kernel_types_) != 0)
-        expect_moments(first_row, first_row, 4 * block, block_bytes, 0.0);
+    result_t pinned;
+    if (!stats.expect_status(dot_kernel(&first_row, &second_row, 4 * block, &pinned.raw_, nullptr))) return stats;
+    reference_t const expected = block_scaled_dot_reference<scalar_type_>(first_row, second_row, 4 * block);
+    stats.accumulate_bounded(pinned, expected.value, 0.0);
+    expect_moments(first_row, first_row, 4 * block, block_bytes, 0.0);
     first_scales[3] = scale_t::quiet_nan().raw_;
     stats.expect_status(dot_kernel(&first_row, &second_row, 4 * block, &pinned.raw_, nullptr));
     stats.expect_true(std::isnan(pinned.raw_), "a NaN scale gives a number");

@@ -175,7 +175,9 @@ error_stats_t test_cast(cast_t kernel) {
     };
 
     // Halves pin the rounding of packed integers: ties to even, saturation, and NaN to zero
-    if constexpr (from_type_::dtype() == nk_f32_k && (to_type_::dtype() == nk_i4_k || to_type_::dtype() == nk_u4_k))
+    if constexpr (std::numeric_limits<from_type_>::digits == std::numeric_limits<float>::digits &&
+                  std::numeric_limits<from_type_>::is_iec559 && nk::is_integral_dtype<to_type_>() &&
+                  nk::dimensions_per_value<to_type_>() == 2)
         if (dimensions >= 16) {
             constexpr nk_f32_t halves[16] = {
                 0.5f,  1.5f, 2.5f, 3.5f,  -0.5f, -1.5f, -2.5f,  0.9f,
@@ -188,7 +190,7 @@ error_stats_t test_cast(cast_t kernel) {
             if (!stats.expect_status(backend.synchronize())) return stats;
             for (std::size_t i = 0; i != 16; ++i)
                 stats.accumulate(int(read_element_(target.elements, i)),
-                                 to_type_::dtype() == nk_i4_k ? signed_codes[i] & 0x0F : unsigned_codes[i]);
+                                 nk::is_signed_dtype<to_type_>() ? signed_codes[i] & 0x0F : unsigned_codes[i]);
         }
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
@@ -202,7 +204,8 @@ error_stats_t test_cast(cast_t kernel) {
         else if constexpr (target_t::scaled) fill_random(generator, source.elements);
         else fill_random_bits(generator, source.elements);
         // Midpoints of neighbouring target codes are ties, which random bits almost never meet
-        if constexpr (from_type_::dtype() == nk_f32_k && !target_t::scaled)
+        if constexpr (std::numeric_limits<from_type_>::digits == std::numeric_limits<float>::digits &&
+                      std::numeric_limits<from_type_>::is_iec559 && !target_t::scaled)
             for (std::size_t i = 0; i < source.elements.size(); i += 2) {
                 typename to_type_::raw_t const code = typename to_type_::raw_t(generator());
                 to_type_ const codes[2] = {to_type_::from_raw(code),
@@ -274,56 +277,74 @@ error_stats_t test_cast_pairs(cast_t kernel) {
     backend_type_ backend = make_backend<backend_type_>();
     error_stats_t stats(comparison_family_t::exact_k);
     split_mix_generator_t generator(case_stream_key());
-    std::size_t const count = nk::divide_round_up(test_run.settings.dense_dimensions, 8) * 8, capacity = count * 16;
-    auto source = make_vector<u8_t>(backend, capacity), target = make_vector<u8_t>(backend, capacity);
-    auto reference = make_vector<u8_t>(capacity);
+    nk_size_t alignment = 1, widest_bits = 0;
+    for (auto const &codec : codecs) {
+        alignment = std::lcm(alignment, nk_dimensions_per_value(codec.dtype));
+        widest_bits = nk::max_of(widest_bits, nk_dtype_bits(codec.dtype));
+    }
+    std::size_t const count = nk::divide_round_up(test_run.settings.dense_dimensions, alignment) * alignment;
+    std::size_t const bytes = count * widest_bits / NUMKONG_BITS_PER_BYTE;
+    auto source = make_vector<nk::byte_t>(backend, bytes), target = make_vector<nk::byte_t>(backend, bytes);
+    auto reference = make_vector<nk::byte_t>(bytes);
 
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
+    auto const check_pair = [&](wide_codec_reference_t const &from, wide_codec_reference_t const &to) {
+        if (from.dtype == nk_u1_k && nk_dtype_family(to.dtype) == nk_dtype_family_int_k) return true;
+        for (std::size_t index = 0; index != count; ++index)
+            to.write(reference.raw_values_data(), index, from.read(source.raw_values_data(), index));
+        backend.call(kernel, static_cast<void const *>(source.raw_values_data()), from.dtype,
+                     static_cast<void *>(target.raw_values_data()), to.dtype, count);
+        if (!stats.expect_status(backend.synchronize())) return false;
+        for (std::size_t index = 0; index != count; ++index)
+            stats.expect_true(same_dimension_reference(to.read(target.raw_values_data(), index),
+                                                       to.read(reference.raw_values_data(), index)),
+                              "a cast differs from its wide reference");
+        return true;
+    };
+    auto const check_pairs = [&] {
         for (wide_codec_reference_t const &from : codecs) {
             fill_random_bits(generator, source);
-            for (wide_codec_reference_t const &to : codecs) {
-                if (from.dtype == nk_u1_k && nk_dtype_family(to.dtype) == nk_dtype_family_int_k) continue;
-                for (std::size_t index = 0; index != count; ++index)
-                    to.write(reference.raw_values_data(), index, from.read(source.raw_values_data(), index));
-                backend.call(kernel, static_cast<void const *>(source.raw_values_data()), from.dtype,
-                             static_cast<void *>(target.raw_values_data()), to.dtype, count);
-                if (!stats.expect_status(backend.synchronize())) return stats;
-                for (std::size_t index = 0; index != count; ++index)
-                    stats.expect_true(same_dimension_reference(to.read(target.raw_values_data(), index),
-                                                               to.read(reference.raw_values_data(), index)),
-                                      "a cast differs from its wide reference");
-            }
+            for (wide_codec_reference_t const &to : codecs)
+                if (!check_pair(from, to)) return false;
         }
+        return true;
+    };
+    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
+        if (!check_pairs()) return stats;
 
-    // BF16 widens by a shift to F32, and quieted with its payload to F64: signaling NaNs at both
-    // payload ends and signs, a quiet NaN and infinity, 13 values for tails, aligned and one off
-    nk_u16_t const codes[5] = {0x7F81, 0xFF81, 0x7FBF, 0x7FC1, 0x7F80};
-    nk_u64_t const widened_f64[5] = {0x7FF8200000000000ull, 0xFFF8200000000000ull, 0x7FFFE00000000000ull,
-                                     0x7FF8200000000000ull, 0x7FF0000000000000ull};
-    std::size_t const codes_count = 13;
-    for (std::size_t const shift : {std::size_t(0), std::size_t(1)})
-        for (nk_dtype_t const from_type : {nk_bf16_k, nk_bf16c_k}) {
-            std::size_t const lanes = from_type == nk_bf16c_k ? 2 : 1;
-            nk_dtype_t const wides[2] = {lanes == 2 ? nk_f32c_k : nk_f32_k, lanes == 2 ? nk_f64c_k : nk_f64_k};
-            for (nk_dtype_t const to_type : wides) {
-                std::size_t const lane_bytes = nk_dtype_bits(to_type) / NUMKONG_BITS_PER_BYTE / lanes;
-                std::byte *const from = reinterpret_cast<std::byte *>(source.raw_values_data()) + shift * 2 * lanes;
-                std::byte *const to = reinterpret_cast<std::byte *>(target.raw_values_data()) +
-                                      shift * lane_bytes * lanes;
-                for (std::size_t lane = 0; lane < codes_count * lanes; ++lane)
-                    std::memcpy(from + lane * 2, codes + lane % 5, 2);
-                std::memset(target.raw_values_data(), 0, capacity);
-                backend.call(kernel, static_cast<void const *>(from), from_type, static_cast<void *>(to), to_type,
-                             codes_count);
-                if (!stats.expect_status(backend.synchronize())) return stats;
-                for (std::size_t lane = 0; lane < codes_count * lanes; ++lane) {
-                    nk_u64_t widened = 0;
-                    std::memcpy(&widened, to + lane * lane_bytes, lane_bytes);
-                    nk_u64_t const expected = lane_bytes == 4 ? nk_u64_t(codes[lane % 5]) << 16 : widened_f64[lane % 5];
-                    stats.expect_true(widened == expected, "a BF16 code widened to other bits than its constant");
-                }
+    // BF16 signaling NaNs keep their payload when widened, but only F64 quiets them.
+    constexpr nk_u16_t codes[] = {0x7F81, 0xFF81, 0x7FBF, 0x7FC1, 0x7F80};
+    constexpr nk_u64_t widened_f64[] = {0x7FF8200000000000ull, 0xFFF8200000000000ull, 0x7FFFE00000000000ull,
+                                        0x7FF8200000000000ull, 0x7FF0000000000000ull};
+    constexpr nk_dtype_t widenings[][2] = {{nk_bf16_k, nk_f32_k},
+                                           {nk_bf16_k, nk_f64_k},
+                                           {nk_bf16c_k, nk_f32c_k},
+                                           {nk_bf16c_k, nk_f64c_k}};
+    constexpr std::size_t tail_count = 13, max_shift = 1;
+    for (auto const &[from_type, to_type] : widenings) {
+        std::size_t const from_bytes = nk_dtype_bits(from_type) / NUMKONG_BITS_PER_BYTE;
+        std::size_t const to_bytes = nk_dtype_bits(to_type) / NUMKONG_BITS_PER_BYTE;
+        std::size_t const lanes = from_bytes / sizeof(codes[0]), lane_bytes = to_bytes / lanes;
+        resize_vector(source, (tail_count + max_shift) * from_bytes);
+        resize_vector(target, (tail_count + max_shift) * to_bytes);
+        for (std::size_t shift = 0; shift <= max_shift; ++shift) {
+            auto *from = source.raw_values_data() + shift * from_bytes;
+            auto *to = target.raw_values_data() + shift * to_bytes;
+            for (std::size_t lane = 0; lane < tail_count * lanes; ++lane)
+                std::memcpy(from + lane * sizeof(codes[0]), &codes[lane % std::size(codes)], sizeof(codes[0]));
+            std::memset(to, 0, tail_count * to_bytes);
+            backend.call(kernel, static_cast<void const *>(from), from_type, static_cast<void *>(to), to_type,
+                         tail_count);
+            if (!stats.expect_status(backend.synchronize())) return stats;
+            for (std::size_t lane = 0; lane < tail_count * lanes; ++lane) {
+                nk_u64_t widened = 0;
+                std::memcpy(&widened, to + lane * lane_bytes, lane_bytes);
+                std::size_t const index = lane % std::size(codes);
+                nk_u64_t const expected = lane_bytes == sizeof(nk_u32_t) ? nk_u64_t(codes[index]) << 16
+                                                                         : widened_f64[index];
+                stats.expect_true(widened == expected, "a BF16 code widened to other bits than its constant");
             }
         }
+    }
     return stats;
 }
 
@@ -379,10 +400,16 @@ error_stats_t test_cast_block_scaled(cast_t kernel) {
         pair_share < std::chrono::milliseconds(1) ? std::chrono::milliseconds(1) : pair_share);
     error_stats_t stats(comparison_family_t::exact_k);
     auto pair = [&]<typename from_type_, typename to_type_>() {
-        static std::string const name = fmt::format("{} → {}", from_type_::dtype_name(), to_type_::dtype_name());
+        static constexpr auto name = [] {
+            constexpr std::string_view from = from_type_::dtype_name(), arrow = " → ", to = to_type_::dtype_name();
+            std::array<char, from.size() + arrow.size() + to.size() + 1> text {};
+            auto out = text.begin();
+            for (auto part : {from, arrow, to}) out = std::copy(part.begin(), part.end(), out);
+            return text;
+        }();
         error_stats_t const pair_stats = test_cast<from_type_, to_type_, backend_type_>(kernel);
         stats.merge(pair_stats);
-        if (should_fail(pair_stats)) stats.expect_true(false, name.c_str());
+        if (should_fail(pair_stats)) stats.expect_true(false, name.data());
     };
     [&]<typename... format_types_>(std::type_identity<format_types_>...) {
         ((pair.template operator()<f32_t, format_types_>(), pair.template operator()<format_types_, f32_t>()), ...);

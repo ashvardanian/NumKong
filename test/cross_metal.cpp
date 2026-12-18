@@ -42,7 +42,7 @@ static error_stats_t test_metal_repacks_pass_host_checks() {
     error_stats_t stats(comparison_family_t::exact_k);
     auto backend = make_backend<metal_backend_t>();
     auto rows = make_vector<bf16_t>(backend, segments * depth);
-    auto output = make_vector<f32_t>(backend, depth);
+    auto output = make_vector<f32_t>(backend, segments * depth);
     auto offsets = make_vector<u32_t>(backend, segments + 1);
     auto packed = make_vector<std::byte>(
         backend, pack_size_bytes(stats, nk_attention_pack_size_bf16_metal, 1, depth, segments, segments));
@@ -52,7 +52,7 @@ static error_stats_t test_metal_repacks_pass_host_checks() {
                      rows.raw_values_data(), stride, rows.raw_values_data(), stride, packed.raw_values_data(), 0,
                      segments);
         for (std::size_t verb = 0; verb != 8; ++verb)
-            backend.call(nk_attention_packed_bf16_metal, 1, 1, depth, offsets.raw_values_data(), 1, 1.0f,
+            backend.call(nk_attention_packed_bf16_metal, 1, 1, depth, offsets.raw_values_data(), segments, 1.0f,
                          NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX, rows.raw_values_data(), stride, packed.raw_values_data(),
                          output.raw_values_data(), depth * sizeof(nk_f32_t), nullptr, 0, 1, nullptr, 0);
         if (repack % 16 == 15 && !stats.expect_status(backend.synchronize())) return stats;

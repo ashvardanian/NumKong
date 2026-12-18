@@ -76,11 +76,12 @@ error_stats_t test_block_scaled_dimension_access() {
     error_stats_t stats(comparison_family_t::exact_k);
     float const src[16] = {-5.3f, 2.1f,  0.5f, -0.1f, 3.7f,  -4.2f, 1.0f, 0.0f,
                            6.0f,  -6.0f, 2.5f, 1.25f, -3.5f, 0.75f, 4.0f, -1.5f};
-    float values[32], expected[32];
+    constexpr std::size_t count = block_type_::dimensions_per_value();
+    float values[count], expected[count];
     for (unsigned i = 0; i != block_type_::dimensions_per_value(); ++i) values[i] = src[i % 16] * float(i % 3 + 1);
     block_type_ block;
-    if constexpr (std::is_same_v<block_type_, nk::nvfp4_t>)
-        block = nk::encode_from<block_type_>(values, 1.0f), nk::decode_to(block, expected, 1.0f);
+    if constexpr (block_type_::has_tensor_scale())
+        block = nk::encode_from<block_type_>(values, 1.0f), nk::decode_to(block, 1.0f, expected);
     else block = nk::encode_from<block_type_>(values), nk::decode_to(block, expected);
     for (unsigned i = 0; i != block_type_::dimensions_per_value(); ++i)
         stats.expect_true(nk::dimension_proxy<block_type_>(&block.raw_, i).get().raw() == expected[i],
@@ -219,9 +220,9 @@ error_stats_t test_scaled_tensor_degenerate() {
         auto [restored, restored_status] = nk::tensor<f32_t>::uninitialized({std::size_t {2}, block});
         stats.expect_true(nk::succeeded(restored_status), "restored allocation failed");
         stats.expect_status(nk::cast<nk::mxfp8e4m3_t>(quantized.view(), restored.span()));
-        auto const *clean_row = reinterpret_cast<float const *>(restored.data()) + block;
         for (std::size_t i = 0; i < block; ++i)
-            stats.expect_true(abs_diff(clean_row[i], 1.5f) <= 0.1f, "clean block corrupted by a NaN in another block");
+            stats.expect_true(abs_diff(restored[1, i].raw(), 1.5f) <= 0.1f,
+                              "clean block corrupted by a NaN in another block");
     }
     return stats;
 }
@@ -318,7 +319,6 @@ error_stats_t test_scaled_tensor() {
     stats.expect_true(nk::succeeded(restored_tile_status), "restored tile allocation failed");
     stats.expect_status(nk::cast<nk::nvfp4_t>(column_tile, restored_tile.span()));
     {
-        auto const *tile_raw = reinterpret_cast<float const *>(restored_tile.data());
         auto reference_tile_row = make_vector<f32_t>(32);
         for (std::size_t r = 0; r < rows; ++r) {
             nk_f32_t tensor_scale = quantized.tensor_scale().raw_;
@@ -327,7 +327,7 @@ error_stats_t test_scaled_tensor() {
                 reference_tile_row[c] = f32_t(
                     block_scaled_value_at<nk::nvfp4_t>(row_reference.elements, row_reference.scales, tensor_scale, c));
             for (std::size_t c = 0; c < 32; ++c)
-                stats.expect_true(tile_raw[r * 32 + c] == reference_tile_row[c].raw(),
+                stats.expect_true(restored_tile[r, c].raw() == reference_tile_row[c].raw(),
                                   "column-tile materialization differs from reference");
         }
     }
@@ -355,7 +355,6 @@ error_stats_t test_scaled_tensor() {
         auto [restored_mid, restored_mid_status] = nk::tensor<f32_t>::uninitialized({rows, std::size_t {32}});
         stats.expect_true(nk::succeeded(restored_mid_status), "restored mid allocation failed");
         stats.expect_status(nk::cast<nk::nvfp4_t>(mid_tile, restored_mid.span()));
-        auto const *mid_raw = reinterpret_cast<float const *>(restored_mid.data());
         auto reference_mid = make_vector<f32_t>(32);
         for (std::size_t r = 0; r < rows; ++r) {
             nk_f32_t tensor_scale = quantized.tensor_scale().raw_;
@@ -364,7 +363,7 @@ error_stats_t test_scaled_tensor() {
                 reference_mid[c] = f32_t(
                     block_scaled_value_at<nk::nvfp4_t>(row_reference.elements, row_reference.scales, tensor_scale, c));
             for (std::size_t c = 0; c < 32; ++c)
-                stats.expect_true(mid_raw[r * 32 + c] == reference_mid[c].raw(),
+                stats.expect_true(restored_mid[r, c].raw() == reference_mid[c].raw(),
                                   "non-zero-start column tile differs from reference");
         }
     }
@@ -386,9 +385,8 @@ error_stats_t test_scaled_tensor() {
         for (std::size_t i = 0; i < rows * columns; ++i)
             reference_restored[i] = f32_t(
                 block_scaled_value_at<nk::mxfp8e4m3_t>(mx_reference.elements, mx_reference.scales, 1.0f, i));
-        auto const *restored_raw = reinterpret_cast<float const *>(mx_restored.data());
         for (std::size_t i = 0; i < rows * columns; ++i)
-            stats.expect_true(restored_raw[i] == reference_restored[i].raw(),
+            stats.expect_true(mx_restored[i].raw() == reference_restored[i].raw(),
                               "MXFP8 whole-tensor decode differs from serial reference");
     }
 

@@ -476,6 +476,89 @@ example(rejects = "call_chained_subscript", path = "include/numkong/probe.hpp", 
 example(accepts = "call_chained_subscript", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""inline int probe(matrix_t matrix, int *owner, int const(*rows)[4]) { return matrix(0, 1) + (*owner)[1] + rows[0][1]; }
 """))
 
+check("multi_argument_subscript", paths = ["test/*.hpp", "test/*.cu"],
+      patterns = {"subscript": r"[A-Za-z0-9_\]]\[([^\]\[(),]|\([^()]*\)|\[[^\]\[]*\])*,"},
+      message = "{path} subscripts with several arguments, which nvcc misreads; call matrix.operator[](row, column):")
+example(rejects = "multi_argument_subscript", path = "test/probe.hpp", text = source_file("test/probe.hpp", r"""namespace @project_namespace@::test {
+inline void probe(matrix_t scores) { scores[1, 2] = 0; }
+} // namespace @project_namespace@::test
+"""))
+example(rejects = "multi_argument_subscript", path = "test/probe.cu", text = source_file("test/probe.cu", r"""inline void probe(matrix_t logits, int const *targets) { logits[0, (targets[0] + 1) % 3] = 0; }
+"""))
+example(accepts = "multi_argument_subscript", path = "test/probe.hpp", text = source_file("test/probe.hpp", r"""namespace @project_namespace@::test {
+inline int probe(matrix_t scores, int const *row) {
+    auto [found, status] = find(row[0], 1);
+    auto both = [&, found](int at) { return scores.operator[](row[at], (at + 1) % 3); };
+    return both(row[found]);
+}
+} // namespace @project_namespace@::test
+"""))
+example(accepts = "multi_argument_subscript", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""inline void probe(matrix_t scores) { scores[1, 2] = 0; }
+"""))
+
+_cast_chain = r"\(\s*([A-Za-z_][A-Za-z0-9_:]*(?:\s*\*)?)\s*\)\s*\(\s*\(\s*([A-Za-z_][A-Za-z0-9_:]*(?:\s*\*)?)\s*\)"
+
+def _repeated_cast_chains(c):
+    lines = c.lines(view = "code")
+    chains = {}
+    order = []
+    blocks = [0]
+    opened = 0
+    for number in range(1, len(lines) + 1):
+        segment = ""
+        line = lines[number - 1] + "\n"
+        for index in range(len(line)):
+            character = line[index]
+            if character in "{}\n":
+                for outer, inner in re.findall(_cast_chain, segment):
+                    key = "%d %s %s" % (blocks[-1], outer.replace(" ", ""), inner.replace(" ", ""))
+                    if key not in chains:
+                        chains[key] = []
+                        order.append(key)
+                    chains[key].append(number)
+                segment = ""
+                if character == "{":
+                    opened += 1
+                    blocks.append(opened)
+                elif character == "}" and len(blocks) > 1:
+                    blocks.pop()
+            else:
+                segment += character
+    repeated = []
+    for key in order:
+        numbers = chains[key]
+        if len(numbers) > 1 and any([c.is_added(number) for number in numbers]):
+            repeated += [number for number in numbers if c.is_added(number) and number not in repeated]
+    if repeated:
+        return [c.deny(sorted(repeated), "%s repeats one nested cast chain like (T)((U)x * y) within a block; give each value\n" % c.path() +
+                       "            one typed variable, or run the vector tail through partial loads, instead:")]
+    return []
+
+check("repeated_cast_chains", _repeated_cast_chains,
+      paths = within(["c", "include", "cpp"], [".c", ".h", ".cpp", ".hpp", ".cu", ".cuh", ".hip", ".metal"]), when = "always")
+example(rejects = "repeated_cast_chains", path = "c/numkong/probe.c", text = source_file("c/numkong/probe.c", r"""void probe(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *dot, nk_u32_t *a2) {
+    for (nk_size_t i = 0; i != n; ++i) {
+        *dot += (nk_u32_t)((nk_i32_t)a[i] * b[i]);
+        *a2 += (nk_u32_t)((nk_i32_t)a[i] * a[i]);
+    }
+}
+"""))
+example(accepts = "repeated_cast_chains", path = "c/numkong/probe.c", text = source_file("c/numkong/probe.c", r"""void probe(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *dot, nk_u32_t *a2) {
+    for (nk_size_t i = 0; i != n; ++i) {
+        nk_i32_t const a_value = a[i], b_value = b[i];
+        *dot += (nk_u32_t)(a_value * b_value), *a2 += (nk_u32_t)(a_value * a_value);
+    }
+}
+"""))
+example(accepts = "repeated_cast_chains", path = "c/numkong/probe.c", text = source_file("c/numkong/probe.c", r"""nk_u32_t probe(nk_i8_t const *a, nk_i8_t const *b) {
+    if (a) { return (nk_u32_t)((nk_i32_t)a[0] * b[0]); }
+    else { return (nk_u32_t)((nk_i32_t)a[1] * b[1]); }
+}
+"""))
+example(accepts = "repeated_cast_chains", path = "c/numkong/probe.c",
+        head = source_file("c/numkong/probe.c", "void probe(nk_i8_t const *a, nk_u32_t *dot, nk_u32_t *a2) {\n    *dot += (nk_u32_t)((nk_i32_t)a[0] * a[1]);\n    *a2 += (nk_u32_t)((nk_i32_t)a[0] * a[0]);\n}\n"),
+        text = source_file("c/numkong/probe.c", "void probe(nk_i8_t const *a, nk_u32_t *dot, nk_u32_t *a2) {\n    *dot += (nk_u32_t)((nk_i32_t)a[0] * a[1]);\n    *a2 += (nk_u32_t)((nk_i32_t)a[0] * a[0]);\n    *dot += 1;\n}\n"))
+
 check("call_value_unwrap", paths = CPP_SOURCES, patterns = {"unwrap": r"\)\.value\b([^(]|$)"},
       message = "{path} unwraps a call result with .value; bind it as auto [value, status] = call(...),\n" +
                 "            and check the status:")
@@ -2404,6 +2487,60 @@ example(accepts = "vendor_tested_only_in_kernels", path = "bench/probe.cpp", tex
 int probe();
 #endif
 """))
+
+def _harness_scenarios(c):
+    lines = c.lines(view = "code")
+    choices = []
+    scenario = False
+    for number in c.hit_lines(["declaration", "scenario", "choice"]):
+        if c.has("declaration", number):
+            scenario = c.has("scenario", number)
+        if not scenario or not c.has("choice", number):
+            continue
+        statement = lines[number - 1]
+        if not re.search(r"\b(is_same_v|same_as|dtype\(\))", c.lines(view = "prose")[number - 1]):
+            continue
+        last = number
+        for index in range(number, len(lines)):
+            if ")" in statement or ">" in statement or ";" in statement:
+                break
+            statement += " " + lines[index]
+            last += 1
+        if any([c.is_added(i) for i in range(number, last + 1)]) and re.search(_concrete_choice, statement):
+            choices.append(number)
+    if choices:
+        return [c.deny(choices, "%s selects a concrete backend or dtype in a shared scenario. Use a capability, a result trait or a separate fixture." % c.path())]
+    return []
+
+_harness_type = r"(host_backend_t|cuda_backend_t|rocm_backend_t|metal_backend_t|(nk::|nk_)?(bf16c?|f(16|32|64)c?|[iu][0-9]+(x[0-9]+)?|u?e[0-9]m[0-9](x2)?|nvfp4|mxint8|mxfp[0-9](e[0-9]m[0-9])?)_t)"
+_concrete_choice = r"(is_same_v|same_as)\s*<\s*((typename\s+)?[a-zA-Z_0-9:]+\s*,\s*)?" + _harness_type + r"\s*[,>]|\bdtype\(\)\s*[!=]=\s*nk_\w+_k\b"
+check("harness_scenarios", _harness_scenarios, paths = within(["test"], [".hpp", ".cpp", ".cu", ".hip"]),
+      when = "always", patterns = {
+          "scenario": r"^(static\s+|inline\s+)*(error_stats_t|void|bool|case_result_t)\s+(test|check)_[a-z0-9_]+\(",
+          "declaration": r"^[a-zA-Z_}]",
+          "choice": r"\b(is_same_v|same_as)\b|\bdtype\(\)\s*[!=]=",
+      })
+
+def _scenario(body):
+    return source_file("test/probe.cpp", "void test_probe() {\n" + body + "\n}\n")
+
+example(rejects = "harness_scenarios", path = "test/probe.cpp", text = _scenario("    if constexpr (std::is_same_v<backend_type_, host_backend_t>) run();"))
+example(rejects = "harness_scenarios", path = "test/probe.cpp",
+        head = _scenario("    if constexpr (std::is_same_v<scalar_t,\n                                 gradient_t>) run();"),
+        text = _scenario("    if constexpr (std::is_same_v<scalar_t,\n                                 f32_t>) run();"))
+example(accepts = "harness_scenarios", path = "test/probe.cpp", text = _scenario("    if constexpr (std::is_same_v<scalar_t, gradient_t>) run();"))
+example(accepts = "harness_scenarios", path = "test/probe.cpp", text = source_file("test/probe.cpp", "void run_probe_cases() { bind<host_backend_t, f32_t>(); }\n"))
+example(rejects = "harness_scenarios", path = "test/probe.cpp", text = _scenario("    if constexpr (scalar_type_::dtype() == nk_bf16_k) run();"))
+example(accepts = "harness_scenarios", path = "test/probe.cpp", text = _scenario("    if constexpr (std::numeric_limits<scalar_t>::has_quiet_NaN) run();"))
+
+example(rejects = "harness_scenarios", path = "test/probe.cpp", text = _scenario("    if constexpr (std::same_as<typename scalar_type_::gradient_t, f32_t>) run();"))
+example(accepts = "harness_scenarios", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void test_probe() {}
+void test_other();
+void run_probe_cases() {
+    if constexpr (std::is_same_v<scalar_t, f32_t>) bind();
+}
+"""))
+example(accepts = "harness_scenarios", path = "test/probe.cpp", text = _scenario("    compare(\"std::is_same_v<scalar_t, f32_t>\");"))
 
 def _registration_paths_unmixed(c):
     if not c.added() or not c.hit_lines("opener"):

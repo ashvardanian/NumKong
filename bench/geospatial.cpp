@@ -17,7 +17,8 @@ using sqeuclideans3d_i32_kernel_t = nk_status_t (*)(nk_i32_t const *, nk_size_t,
                                                     nk_u64_t *, nk_size_t, nk_stream_t);
 using sqeuclideans3d_f64_kernel_t = nk_status_t (*)(nk_f64_t const *, nk_size_t, nk_f64_t const *, nk_size_t,
                                                     nk_f64_t *, nk_size_t, nk_stream_t);
-using geodesics_packed_kernel_t = nk_status_t (*)(void const *, void const *, nk_f64_t *, nk_size_t, nk_stream_t);
+using geodesics_packed_kernel_t = nk_status_t (*)(void const *, nk_size_t, void const *, nk_size_t, nk_f64_t *,
+                                                  nk_size_t, nk_stream_t);
 using clearances_packed_kernel_t = nk_status_t (*)(nk_f32_t const *, void const *, nk_f32_t const *, nk_f32_t const *,
                                                    nk_size_t, nk_f32_t const *, nk_size_t, nk_f64_t, nk_f32_t *,
                                                    nk_size_t, nk_stream_t);
@@ -48,25 +49,35 @@ template <nk_kernel_kind_t kind_>
 void measure_geodesics(loop_t &loop, bench_settings_t const &env, geodesics_packed_kernel_t kernel, std::size_t rows,
                        std::size_t columns) {
     constexpr bool spherical = kind_ == nk_kernel_haversines_packed_k;
-    auto const pack_size = spherical ? nk::haversines_pack_size : nk::vincentys_pack_size;
-    auto const pack = spherical ? nk::haversines_pack : nk::vincentys_pack;
+    using packed_t = std::conditional_t<spherical, nk::haversines_packed_matrix<>, nk::vincentys_packed_matrix<>>;
     nk_capability_t const capabilities = nk::default_capabilities();
     split_mix_generator_t generator(env.seed);
     std::vector<f64_t> a_latitudes(rows), a_longitudes(rows), b_latitudes(columns), b_longitudes(columns);
-    nk::fill_coordinates(generator, a_latitudes.data(), a_longitudes.data(), rows);
-    nk::fill_coordinates(generator, b_latitudes.data(), b_longitudes.data(), columns);
-    auto a_packed = make_vector<std::byte>(pack_size(rows, capabilities).value);
-    auto b_packed = make_vector<std::byte>(pack_size(columns, capabilities).value);
-    nk::status_t const a_status = pack(a_latitudes.data(), a_longitudes.data(), rows, a_packed.raw_values_data(),
-                                       capabilities, nullptr);
-    if (!nk::succeeded(a_status)) return loop.skip(nk::status_name(a_status));
-    nk::status_t const b_status = pack(b_latitudes.data(), b_longitudes.data(), columns, b_packed.raw_values_data(),
-                                       capabilities, nullptr);
-    if (!nk::succeeded(b_status)) return loop.skip(nk::status_name(b_status));
+    if (auto status = nk::fill_coordinates(generator, std::span(a_latitudes), std::span(a_longitudes));
+        nk::failed(status))
+        return loop.skip(nk::status_name(status));
+    if (auto status = nk::fill_coordinates(generator, std::span(b_latitudes), std::span(b_longitudes));
+        nk::failed(status))
+        return loop.skip(nk::status_name(status));
+    packed_t a_packed, b_packed;
+    nk::status_t status = nk::status_t::success_k;
+    if constexpr (spherical) {
+        status = nk::haversines_pack({a_latitudes.data(), rows}, {a_longitudes.data(), rows}, a_packed, capabilities);
+        if (nk::succeeded(status))
+            status = nk::haversines_pack({b_latitudes.data(), columns}, {b_longitudes.data(), columns}, b_packed,
+                                         capabilities);
+    }
+    else {
+        status = nk::vincentys_pack({a_latitudes.data(), rows}, {a_longitudes.data(), rows}, a_packed, capabilities);
+        if (nk::succeeded(status))
+            status = nk::vincentys_pack({b_latitudes.data(), columns}, {b_longitudes.data(), columns}, b_packed,
+                                        capabilities);
+    }
+    if (!nk::succeeded(status)) return loop.skip(nk::status_name(status));
     std::vector<nk_f64_t> results(rows * columns);
     for (std::size_t call : loop) {
         nk_unused_(call);
-        if (!succeeded(loop, kernel(a_packed.raw_values_data(), b_packed.raw_values_data(), results.data(),
+        if (!succeeded(loop, kernel(a_packed.data(), rows, b_packed.data(), columns, results.data(),
                                     columns * sizeof(nk_f64_t), nullptr)))
             break;
         do_not_optimize(results.data());
@@ -89,9 +100,8 @@ void measure_clearances(loop_t &loop, bench_settings_t const &env, clearances_pa
             float const west = column ? terrain[row * cells + column - 1] : north;
             terrain[row * cells + column] = (north + west) / 2 + step(generator);
         }
-    auto packed = make_vector<std::byte>(nk::terrain_pack_size(cells, cells).value);
-    nk::status_t const pack_status = nk::terrain_pack(heights.values_data(), cells, cells, cells * sizeof(nk_f32_t),
-                                                      30.0, 30.0, packed.raw_values_data());
+    nk::terrain_packed_matrix<> packed;
+    nk::status_t const pack_status = nk::terrain_pack({heights.values_data(), cells, cells}, 30.0, 30.0, packed);
     if (!nk::succeeded(pack_status)) return loop.skip(nk::status_name(pack_status));
     auto place = [&](std::vector<nk_f32_t> &points, std::size_t count) {
         points.resize(count * 3);
@@ -107,8 +117,8 @@ void measure_clearances(loop_t &loop, bench_settings_t const &env, clearances_pa
     std::vector<nk_f32_t> results(rows * columns);
     for (std::size_t call : loop) {
         nk_unused_(call);
-        if (!succeeded(loop, kernel(terrain, packed.raw_values_data(), viewpoints.data(), nullptr, rows, targets.data(),
-                                    columns, 1.0 / 7, results.data(), columns * sizeof(nk_f32_t), nullptr)))
+        if (!succeeded(loop, kernel(terrain, packed.data(), viewpoints.data(), nullptr, rows, targets.data(), columns,
+                                    1.0 / 7, results.data(), columns * sizeof(nk_f32_t), nullptr)))
             break;
         do_not_optimize(results.data());
     }

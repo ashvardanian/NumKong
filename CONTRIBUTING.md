@@ -20,7 +20,7 @@ Each line below names a path and the layer or binding it holds:
 ```
 c/numkong/                The C interface: one .h per kernel family with its dispatch points, types and capabilities
 include/numkong/          The C kernels, CUDA C and MSL, and the GPU runtimes
-include/numkong/*.hpp     The containers of numkong::types: types, memory, vector, tensor, matrix and packed
+include/numkong/*.hpp     The containers of numkong::types: types, memory, vector and tensor
 include/numkong/*/        Kernels, one file per CPU or GPU capability — serial, haswell, neon, sme, rvv, ampere, etc.
 cpp/numkong/              The verbs of numkong::cpp: one .hpp per kernel family, plus devices, random and the numkong.hpp umbrella
 src/                      Library units: per-family dispatch points, per-capability kernels, binding thread pools
@@ -41,6 +41,8 @@ Each kernel library, such as NumKong or StringZilla, keeps its containers in `in
 Each engine keeps its templates in `include/<lib>/`, which its `::header` target names.
 ForkUnion and SmashTable define nothing for header-only builds, so their `::header` is also their container layer.
 Every operation one of a library's kernels backs is a verb under `cpp/`, which links the library, calls only `_best` exports and includes only C and `::types` headers.
+Packed owners live beside those verbs and store their bytes in `vector<byte_t>` with the caller's allocator.
+The types headers take no packing callbacks.
 No relative header path sits in two of `c/`, `include/` and `cpp/`.
 A product's `include/` takes a sibling's `::types` and C headers, never its `cpp/` verbs, and no binding calls a `_serial` kernel.
 `.githooks/pre-commit` refuses each of these.

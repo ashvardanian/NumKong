@@ -27,7 +27,7 @@
 #include <span>             // `std::span`
 #include <vector>           // `std::vector`
 
-#include "numkong/matrix.hpp" // `nk::matrix_view`, `nk::matrix_span`
+#include "numkong/tensor.hpp" // `nk::matrix_view`, `nk::matrix_span`
 #include "numkong/spatial.h"  // `nk_angular_error_bound`, `nk_euclidean_error_bound`
 #include "numkong/spatials.h" // `nk_angulars_packed_*`, `nk_euclideans_packed_*`
 
@@ -56,6 +56,9 @@ enum class attention_weights_t : unsigned {
     /** F16 weights. */
     bits_11_k = 11,
 };
+
+/** Whether packed compute can check a unified header without waiting on the stream. */
+inline bool can_read_pack_header(host_backend_t const &) noexcept { return true; }
 
 /** The bytes @p packed_size_fn asks to pack its @p arguments into, failing @p stats when it has no
  *  kernel. Pack sizes are host arithmetic on every backend, so they run here. */
@@ -341,11 +344,16 @@ attention_segments<backend_type_> make_many_attention_segments(backend_type_ con
     std::vector<nk_u32_t> lengths, query_counts;
     std::uniform_int_distribution<int> run_distribution(1, 4);
     std::bernoulli_distribution long_distribution(0.5);
-    for (bool wide = true; lengths.size() < 150; wide = !wide)
+    while (lengths.size() < 150) {
+        int const wide = run_distribution(generator);
+        lengths.insert(lengths.end(), wide, 17);
+        query_counts.insert(query_counts.end(), wide, 17);
+        if (lengths.size() >= 150) break;
         for (int run = run_distribution(generator); run > 0; --run) {
-            lengths.push_back(wide ? 17 : long_distribution(generator) ? 130 : 9);
-            query_counts.push_back(wide ? 17 : 9);
+            lengths.push_back(long_distribution(generator) ? 130 : 9);
+            query_counts.push_back(9);
         }
+    }
     return make_attention_segments(backend, lengths, query_counts);
 }
 
@@ -378,8 +386,45 @@ constexpr std::size_t attention_key_value_heads_k = 2;
 /** Keys a query sees before and after its own position: every key, the default. */
 constexpr std::size_t attention_all_keys_k = (std::numeric_limits<std::size_t>::max)();
 
-/** One attention case: the long segment's key count, the GQA group, the head depth, and the band
- *  of keys each query sees around its position. */
+/** The segments of one attention case's batch. */
+enum class attention_batch_t {
+
+    /** The long segment, then four of other query-to-key offsets, one without keys. */
+    five_segments_k,
+
+    /** The ragged batch of @c make_many_attention_segments. */
+    many_segments_k,
+
+    /** One query against a lone segment of the main length, as one decode step makes. */
+    decode_k,
+};
+
+/** The V tensor scale of one attention case, which NVFP4 values carry. */
+enum class attention_value_scale_t {
+
+    /** 1.25, under which the packed test also sets every UE4M3 V block to its smallest. */
+    near_one_k,
+
+    /** 2⁻¹⁴⁹, F32's smallest. */
+    smallest_k,
+
+    /** 3 · 2¹²⁶ / (6 · 448), so values reach 3 · 2¹²⁶, whose means fit F32 while sums of two
+     *  do not. */
+    largest_k,
+};
+
+inline std::string_view format_as(attention_batch_t batch) noexcept {
+    constexpr std::string_view names[] = {"five segments", "many segments", "decode"};
+    return names[static_cast<std::size_t>(batch)];
+}
+
+inline std::string_view format_as(attention_value_scale_t scale) noexcept {
+    constexpr std::string_view names[] = {"near-one", "smallest", "largest"};
+    return names[static_cast<std::size_t>(scale)];
+}
+
+/** One attention case: the long segment's key count, the GQA group, the head depth, the band of
+ *  keys each query sees around its position, the batch, and the V tensor scale. */
 struct attention_case_t {
 
     /** Keys of the long segment, which segments of other query-to-key offsets follow. */
@@ -397,15 +442,26 @@ struct attention_case_t {
     /** Keys visible after each query's position. */
     std::size_t keys_after;
 
-    /** Whether the batch is @c make_many_attention_segments instead of the five fixed segments. */
-    bool many_segments = false;
+    /** The segments of the batch. */
+    attention_batch_t batch = attention_batch_t::five_segments_k;
 
-    /** Queries of a lone segment of the main length, as one decode step makes, or 0. */
-    nk_u32_t decode_queries = 0;
+    /** The V tensor scale. */
+    attention_value_scale_t value_scale = attention_value_scale_t::near_one_k;
 
     /** Whether every key of a segment is visible to all of its queries. */
     bool unmasked() const noexcept { return keys_before == attention_all_keys_k && keys_after == attention_all_keys_k; }
 };
+
+/** The row a failed attention case prints, like "1000 keys, GQA 2, depth 128, band 64/0, decode,
+ *  near-one". */
+inline std::string format_as(attention_case_t const &test_case) {
+    auto const side = [](std::size_t keys) {
+        return keys == attention_all_keys_k ? std::string("all") : fmt::format("{}", keys);
+    };
+    return fmt::format("{} keys, GQA {}, depth {}, band {}/{}, {}, {}", test_case.main_length, test_case.group,
+                       test_case.depth, side(test_case.keys_before), side(test_case.keys_after), test_case.batch,
+                       test_case.value_scale);
+}
 
 /** Queries of the long segment: about half its keys, capped to keep the per-row reference cheap. */
 inline nk_u32_t attention_main_queries(nk_u32_t main_length) noexcept {
@@ -414,7 +470,8 @@ inline nk_u32_t attention_main_queries(nk_u32_t main_length) noexcept {
 
 /** Bidirectional cases at depths on both sides of every panel edge and GQA 1:1, 4:1 and 8:1; then
  *  panel edges and a 1000-key prefill in the main length under causal, sliding-window, diagonal,
- *  upper-triangle and two-sided bands, at odd depths and GQA; then one query decoding 1000 keys. */
+ *  upper-triangle and two-sided bands, at odd depths and GQA; then one query decoding 1000 keys.
+ *  The V tensor scale rotates through near-one, smallest, near-one and largest. */
 inline std::vector<attention_case_t> attention_cases() {
     std::size_t const all = attention_all_keys_k;
     std::vector<attention_case_t> cases;
@@ -429,8 +486,13 @@ inline std::vector<attention_case_t> attention_cases() {
                 cases.push_back({main_length, 2, depth, band.subdiagonals, band.superdiagonals});
     for (std::size_t group : {1ul, 4ul, 8ul})
         for (std::size_t keys_before : {all, std::size_t(64)}) cases.push_back({1000, group, 128, keys_before, 0});
-    for (std::size_t keys_after : {all, std::size_t(0)}) cases.push_back({17, 8, 32, all, keys_after, true});
-    cases.push_back({1000, 2, 128, all, all, false, 1});
+    for (std::size_t keys_after : {all, std::size_t(0)})
+        cases.push_back({17, 8, 32, all, keys_after, attention_batch_t::many_segments_k});
+    cases.push_back({1000, 2, 128, all, all, attention_batch_t::decode_k});
+    for (std::size_t index = 0; index != cases.size(); ++index)
+        cases[index].value_scale = index % 2   ? attention_value_scale_t::near_one_k
+                                   : index % 4 ? attention_value_scale_t::smallest_k
+                                               : attention_value_scale_t::largest_k;
     return cases;
 }
 
@@ -445,8 +507,8 @@ constexpr std::size_t attention_row_bytes(std::size_t width) noexcept {
 template <typename backend_type_, typename pack_kernel_type_, typename scalar_vector_type_, typename scales_type_,
           typename packed_vector_type_>
 void pack_attention_in_two_windows(backend_type_ &backend, pack_kernel_type_ pack_fn, scalar_vector_type_ const &keys,
-                                   scalar_vector_type_ const &values, scales_type_ const &key_scales,
-                                   scales_type_ const &value_scales, attention_segments<backend_type_> const &segments,
+                                   scalar_vector_type_ const &values, scales_type_ &key_scales,
+                                   scales_type_ &value_scales, attention_segments<backend_type_> const &segments,
                                    attention_layout_t const &layout, packed_vector_type_ &key_value_packed) {
     using scalar_t = typename scalar_vector_type_::value_type;
     std::size_t const stride = attention_row_bytes<scalar_t>(layout.key_value_width());
@@ -511,6 +573,17 @@ void reference_attention_gradients(nk::matrix_view<nk_f64_t> queries, nk::matrix
     resize_vector(gradients.log_sum_exp, segments.query_tokens() * layout.head_count);
     std::fill_n(gradients.log_sum_exp.values_data(), gradients.log_sum_exp.size(),
                 -std::numeric_limits<nk_f64_t>::infinity());
+    std::array const query_shape {queries.extent(0), layout.head_count, depth};
+    std::array const key_shape {keys.extent(0), layout.key_value_head_count, depth};
+    nk::tensor_span<nk_f64_t, 3> const outputs {gradients.output.data(), query_shape},
+        query_gradient {gradients.query_gradient.data(), query_shape},
+        key_gradient {gradients.key_gradient.data(), key_shape},
+        value_gradient {gradients.value_gradient.data(), key_shape},
+        query_magnitude {gradients.query_magnitude.data(), query_shape},
+        key_magnitude {gradients.key_magnitude.data(), key_shape},
+        value_magnitude {gradients.value_magnitude.data(), key_shape};
+    nk::matrix_span<nk_f64_t> const log_sum_exp {gradients.log_sum_exp.data(), segments.query_tokens(),
+                                                 layout.head_count};
     struct dot_t {
         nk_f64_t sum, magnitude;
     };
@@ -529,26 +602,26 @@ void reference_attention_gradients(nk::matrix_view<nk_f64_t> queries, nk::matrix
                 if (key_begin == key_end) continue;
                 std::size_t const token = segments.query_offsets[segment] + row,
                                   first_key = segments.key_offsets[segment] + key_begin;
-                std::size_t const query_offset = token * layout.query_width() + head * depth,
-                                  key_column = head / group * depth;
+                std::size_t const key_head = head / group, key_column = key_head * depth;
                 nk::range_t const query_channels(head * depth, head * depth + depth),
                     key_channels(key_column, key_column + depth);
-                nk::vector_view<nk_f64_t> const query = queries[token, query_channels, nk::slice].as_vector();
-                nk::vector_span<nk_f64_t> const output =
-                    gradients.output[nk::range(query_offset, query_offset + depth)];
+                nk::vector_view<nk_f64_t> const query =
+                    queries.operator[](token, query_channels, nk::slice).as_vector();
+                nk::vector_span<nk_f64_t> const output = outputs.operator[](token, head, nk::slice).as_vector();
 
                 weights.resize(key_end - key_begin);
                 for (std::size_t key = 0; key < weights.size(); key++)
-                    weights[key] = layout.scale *
-                                   dot(query, keys[first_key + key, key_channels, nk::slice].as_vector()).sum;
+                    weights[key] =
+                        layout.scale *
+                        dot(query, keys.operator[](first_key + key, key_channels, nk::slice).as_vector()).sum;
                 nk_f64_t const maximum = *std::max_element(weights.begin(), weights.end());
                 nk_f64_t sum = 0;
                 for (nk_f64_t &weight : weights) weight = std::exp(weight - maximum), sum += weight;
-                gradients.log_sum_exp[token * layout.head_count + head] = maximum + std::log(sum);
+                log_sum_exp.operator[](token, head) = maximum + std::log(sum);
                 for (std::size_t key = 0; key < weights.size(); key++) {
                     weights[key] /= sum;
                     nk::vector_view<nk_f64_t> const value =
-                        values[first_key + key, key_channels, nk::slice].as_vector();
+                        values.operator[](first_key + key, key_channels, nk::slice).as_vector();
                     for (std::size_t channel = 0; channel < depth; channel++)
                         output[channel] += weights[key] * value[channel];
                 }
@@ -556,14 +629,13 @@ void reference_attention_gradients(nk::matrix_view<nk_f64_t> queries, nk::matrix
                 // A forward-only call passes no output gradient
                 if (output_gradient.empty()) continue;
                 nk::vector_view<nk_f64_t> const gradient =
-                    output_gradient[token, query_channels, nk::slice].as_vector();
+                    output_gradient.operator[](token, query_channels, nk::slice).as_vector();
                 dot_t const output_products = dot(gradient, output);
                 for (std::size_t key = 0; key < weights.size(); key++) {
-                    std::size_t const key_offset = (first_key + key) * layout.key_value_width() + key_column;
                     nk::vector_view<nk_f64_t> const key_row =
-                        keys[first_key + key, key_channels, nk::slice].as_vector();
-                    dot_t const value_products = dot(gradient,
-                                                     values[first_key + key, key_channels, nk::slice].as_vector());
+                        keys.operator[](first_key + key, key_channels, nk::slice).as_vector();
+                    dot_t const value_products = dot(
+                        gradient, values.operator[](first_key + key, key_channels, nk::slice).as_vector());
                     nk_f64_t const score_gradient = weights[key] * (value_products.sum - output_products.sum) *
                                                     layout.scale;
                     nk_f64_t const score_magnitude = weights[key] *
@@ -571,12 +643,15 @@ void reference_attention_gradients(nk::matrix_view<nk_f64_t> queries, nk::matrix
                                                      layout.scale;
                     for (std::size_t channel = 0; channel < depth; channel++) {
                         nk_f64_t const key_element = key_row[channel];
-                        gradients.query_gradient[query_offset + channel] += score_gradient * key_element;
-                        gradients.key_gradient[key_offset + channel] += score_gradient * query[channel];
-                        gradients.value_gradient[key_offset + channel] += weights[key] * gradient[channel];
-                        gradients.query_magnitude[query_offset + channel] += score_magnitude * std::fabs(key_element);
-                        gradients.key_magnitude[key_offset + channel] += score_magnitude * std::fabs(query[channel]);
-                        gradients.value_magnitude[key_offset + channel] += weights[key] * std::fabs(gradient[channel]);
+                        query_gradient.operator[](token, head, channel) += score_gradient * key_element;
+                        key_gradient.operator[](first_key + key, key_head, channel) += score_gradient * query[channel];
+                        value_gradient.operator[](first_key + key, key_head, channel) += weights[key] *
+                                                                                         gradient[channel];
+                        query_magnitude.operator[](token, head, channel) += score_magnitude * std::fabs(key_element);
+                        key_magnitude.operator[](first_key + key, key_head, channel) += score_magnitude *
+                                                                                        std::fabs(query[channel]);
+                        value_magnitude.operator[](first_key + key, key_head, channel) += weights[key] *
+                                                                                          std::fabs(gradient[channel]);
                     }
                 }
             }
@@ -621,31 +696,57 @@ struct operand_scales {
     using scale_t = typename nk::type_for<format.block_size ? format.scale_dtype : nk_u8_k>::type;
     using blocks_t = nk::tensor<scale_t, typename backend_type_::template allocator<scale_t>, 2>;
 
+    using cref_t = typename cref_of_<scalar_type_>::type;
+
+    /** What a kernel takes for codes of @p codes_pointer_type_: the codes, or a reference to them
+     *  and these scales. */
+    template <typename codes_pointer_type_>
+    using operand_t = std::conditional_t<format.block_size != 0, cref_t const *, codes_pointer_type_>;
+
     blocks_t blocks;
     backend_vector<f32_t, backend_type_> tensor_scale;
     std::size_t scale_stride = 0;
-    mutable typename cref_of_<scalar_type_>::type reference {};
+    cref_t reference {};
 
-    /** The operand of the rows from @p row on, whose codes @p codes points at. */
+    /** The kernel operand for @p codes, valid until the next call. */
     template <typename codes_pointer_type_>
-    auto operand(codes_pointer_type_ codes, std::size_t row = 0) const noexcept {
+    operand_t<codes_pointer_type_> operand(codes_pointer_type_ codes) noexcept {
         if constexpr (!format.block_size) return codes;
         else {
-            reference.elements = reinterpret_cast<decltype(reference.elements)>(codes);
-            reference.scales = reinterpret_cast<decltype(reference.scales)>(
-                reinterpret_cast<char const *>(blocks.data()) + row * scale_stride);
-            if constexpr (format.tensor_scale_dtype == nk_f32_k)
-                reference.tensor_scale = tensor_scale.raw_values_data();
+            reference = cref_for(codes);
             return &reference;
         }
+    }
+
+    /** The rows of @p codes, @p stride bytes apart, as the reference reads them with these
+     *  scales. */
+    template <typename element_type_>
+    std::conditional_t<format.block_size != 0, nk::scaled_matrix_view<scalar_type_>, nk::matrix_view<scalar_type_>>
+    view(element_type_ const *codes, std::size_t rows, std::size_t depth, std::size_t stride) const noexcept {
+        if constexpr (format.block_size) return {cref_for(codes), rows, depth, stride};
+        else
+            return {codes, std::array {rows, depth},
+                    std::array<std::ptrdiff_t, 2> {static_cast<std::ptrdiff_t>(stride), sizeof(scalar_type_)}};
+    }
+
+    /** The reference to @p codes and these scales. */
+    template <typename codes_pointer_type_>
+    cref_t cref_for(codes_pointer_type_ codes) const noexcept {
+        cref_t result {};
+        result.elements = reinterpret_cast<typename scalar_type_::element_t::raw_t const *>(codes);
+        result.scales = reinterpret_cast<typename scalar_type_::scale_t::raw_t const *>(blocks.data());
+        if constexpr (format.tensor_scale_dtype == nk_f32_k) result.tensor_scale = tensor_scale.raw_values_data();
+        return result;
     }
 };
 
 /** Scales for @p rows rows of @p depth dimensions whose codes lie @p stride bytes apart, UE8M0 ones
  *  within @p exponent_limit binades of two to the power of @p exponent_center. */
 template <typename scalar_type_, typename backend_type_>
-auto random_scales(backend_type_ &backend, split_mix_generator_t &generator, std::size_t rows, std::size_t depth,
-                   std::size_t stride, float tensor_scale, int exponent_limit = 3, int exponent_center = 0) {
+operand_scales<scalar_type_, backend_type_> random_scales(backend_type_ &backend, split_mix_generator_t &generator,
+                                                          std::size_t rows, std::size_t depth, std::size_t stride,
+                                                          float tensor_scale, int exponent_limit = 3,
+                                                          int exponent_center = 0) {
     using operand_t = operand_scales<scalar_type_, backend_type_>;
     using scale_t = typename operand_t::scale_t;
     operand_t operand;
@@ -699,198 +800,128 @@ void fill_cancelling_blocks(codes_vector_type_ &codes, scales_type_ &scales, std
 
 #pragma region Reference Oracles
 
+/** Σᵢ aᵢ · bᵢ over row @p row of A and row @p column of B in @p result_type_, non-finite terms
+ *  summed apart in F64, so a finite partial sum past the range neither flips an infinity's sign
+ *  nor hides a NaN. */
+template <typename result_type_, typename in_type_>
+result_type_ dot_rows_reference(nk::matrix_view<in_type_> a, std::size_t row, nk::matrix_view<in_type_> b,
+                                std::size_t column) noexcept {
+    auto const left = a.row(row).as_vector(), right = b.row(column).as_vector();
+    auto const *x_values = left.data(), *y_values = right.data();
+    result_type_ sum {};
+    constexpr bool real_with_specials = nk::a_nan_capable_dtype<in_type_> && !nk::is_complex_dtype<in_type_>();
+    [[maybe_unused]] double non_finite_sum = 0;
+    for (std::size_t i = 0; i < left.size_values(); ++i) {
+        auto const x = x_values[i], y = y_values[i];
+        if constexpr (real_with_specials)
+            if (!x.is_finite() || !y.is_finite()) {
+                non_finite_sum += to_double(x) * to_double(y);
+                continue;
+            }
+        sum = fma_reference(x, y, sum);
+    }
+    if constexpr (real_with_specials)
+        if (non_finite_sum != 0) return widen<result_type_>(f64_t(non_finite_sum));
+    return sum;
+}
+
+/** Σᵢ aᵢ · bᵢ over block-scaled rows, each element multiplied by its block's scale and the
+ *  operand's tensor scale, a missing one reading as 1, before they are multiplied and summed. */
+template <typename result_type_, typename in_type_>
+result_type_ dot_rows_reference(nk::scaled_matrix_view<in_type_> a, std::size_t row, nk::scaled_matrix_view<in_type_> b,
+                                std::size_t column) noexcept {
+    auto const left = a.row(row), right = b.row(column);
+    result_type_ sum {};
+    for (std::size_t i = 0; i < a.columns(); ++i)
+        sum = fma_reference(reference_for<in_type_>(block_scaled_value_at<in_type_>(left, i)),
+                            reference_for<in_type_>(block_scaled_value_at<in_type_>(right, i)), sum);
+    return sum;
+}
+
 /**
  *  @brief Unpacked GEMM in @p result_type_: C = A × Bᵀ, row-major A and B, as BLAS computes it with
  *      @c CblasNoTrans for A and @c CblasTrans for B.
- *  @param[in] a Row-major matrix A of shape @b [rows,depth], see @c nk::operand_pointer
+ *  @param[in] a Row-major matrix A of shape @b [rows,depth], plain or block-scaled
  *  @param[in] b Row-major matrix B of shape @b [columns,depth], accessed as Bᵀ
  *  @param[out] c Row-major output matrix C of shape @b [rows,columns]
- *  @param[in] rows Rows of A and C
- *  @param[in] column_count Rows of B and columns of C
- *  @param[in] depth Columns of A and B, counting dimensions, a multiple of the values per byte
- *  @param[in] a_stride Stride between rows of A in bytes
- *  @param[in] b_stride Stride between rows of B in bytes
- *  @param[in] c_stride Stride between rows of C in bytes
  *
  *  The scales of a block-scaled row sit at its code stride divided by the format's block bytes.
  *  Elements are multiplied by their block's scale and the operand's tensor scale, a missing one
  *  reading as 1, before they are multiplied and summed.
  */
-template <nk::a_numeric_dtype in_type_, nk::a_numeric_dtype result_type_>
-void dots_reference(nk::operand_pointer<in_type_> a, nk::operand_pointer<in_type_> b, result_type_ *c, std::size_t rows,
-                    std::size_t column_count, std::size_t depth, std::size_t a_stride, std::size_t b_stride,
-                    std::size_t c_stride) noexcept {
-    char *c_bytes = reinterpret_cast<char *>(c);
-
-    if constexpr (nk_block_scaled_format_of_dtype(in_type_::dtype()).block_size == 0) {
-        char const *a_bytes = reinterpret_cast<char const *>(a);
-        char const *b_bytes = reinterpret_cast<char const *>(b);
-        std::size_t const depth_values = depth / nk::dimensions_per_value<in_type_>();
-        for (std::size_t i = 0; i < rows; i++) {
-            in_type_ const *a_row = reinterpret_cast<in_type_ const *>(a_bytes + i * a_stride);
-            result_type_ *c_row = reinterpret_cast<result_type_ *>(c_bytes + i * c_stride);
-            for (std::size_t j = 0; j < column_count; j++) {
-                in_type_ const *b_row = reinterpret_cast<in_type_ const *>(b_bytes + j * b_stride);
-                result_type_ sum {};
-                // Non-finite terms alone decide a real dot, as nk_f64_non_finite_term_ defines;
-                // finite partial sums reach the reference type's range only for F64 inputs
-                constexpr bool real_with_specials = nk::a_nan_capable_dtype<in_type_> &&
-                                                    !nk::is_complex_dtype<in_type_>();
-                [[maybe_unused]] double non_finite_sum = 0;
-                for (std::size_t l = 0; l < depth_values; l++) {
-                    if constexpr (real_with_specials)
-                        if (!a_row[l].is_finite() || !b_row[l].is_finite()) {
-                            non_finite_sum += to_double(a_row[l]) * to_double(b_row[l]);
-                            continue;
-                        }
-                    sum = fma_reference(a_row[l], b_row[l], sum);
-                }
-                if constexpr (real_with_specials)
-                    if (non_finite_sum != 0) sum = widen<result_type_>(f64_t(non_finite_sum));
-                c_row[j] = sum;
-            }
-        }
-    }
-    else {
-        using cref_t = typename in_type_::cref_t;
-        nk::scaled_matrix_view<in_type_> const a_rows {*a, rows, depth, a_stride},
-            b_rows {*b, column_count, depth, b_stride};
-        for (std::size_t i = 0; i < rows; i++) {
-            cref_t const a_row = a_rows.row(i);
-            result_type_ *c_row = reinterpret_cast<result_type_ *>(c_bytes + i * c_stride);
-            for (std::size_t j = 0; j < column_count; j++) {
-                cref_t const b_row = b_rows.row(j);
-                result_type_ sum {};
-                for (std::size_t l = 0; l < depth; l++)
-                    sum = fma_reference(f64_t(block_scaled_value_at<in_type_>(a_row, l)),
-                                        f64_t(block_scaled_value_at<in_type_>(b_row, l)), sum);
-                c_row[j] = sum;
-            }
-        }
-    }
+template <typename matrix_type_, typename result_type_>
+void dots_reference(matrix_type_ a, matrix_type_ b, nk::matrix_span<result_type_> c) noexcept {
+    for (std::size_t row = 0; row < c.extent(0); ++row)
+        for (std::size_t column = 0; column < c.extent(1); ++column)
+            c.operator[](row, column) = dot_rows_reference<result_type_>(a, row, b, column);
 }
 
 /** @c dots_reference conjugating B: C = A × Bᴴ, the Hermitian inner product of
  *  <tt>cblas_{c,z}gemm</tt> with @c CblasConjTrans, identical to @c dots_reference for real types. */
-template <nk::a_numeric_dtype in_type_, nk::a_numeric_dtype result_type_>
-void dots_conjugated_reference(in_type_ const *a, in_type_ const *b, result_type_ *c, std::size_t rows,
-                               std::size_t column_count, std::size_t depth, std::size_t a_stride, std::size_t b_stride,
-                               std::size_t c_stride) noexcept {
-    char const *a_bytes = reinterpret_cast<char const *>(a);
-    char const *b_bytes = reinterpret_cast<char const *>(b);
-    char *c_bytes = reinterpret_cast<char *>(c);
-    std::size_t const depth_values = depth / nk::dimensions_per_value<in_type_>();
-
-    for (std::size_t i = 0; i < rows; i++) {
-        in_type_ const *a_row = reinterpret_cast<in_type_ const *>(a_bytes + i * a_stride);
-        result_type_ *c_row = reinterpret_cast<result_type_ *>(c_bytes + i * c_stride);
-        for (std::size_t j = 0; j < column_count; j++) {
-            in_type_ const *b_row = reinterpret_cast<in_type_ const *>(b_bytes + j * b_stride);
+template <typename in_type_, typename result_type_>
+void dots_conjugated_reference(nk::matrix_view<in_type_> a, nk::matrix_view<in_type_> b,
+                               nk::matrix_span<result_type_> c) noexcept {
+    for (std::size_t row = 0; row < c.extent(0); ++row)
+        for (std::size_t column = 0; column < c.extent(1); ++column) {
             result_type_ sum {};
-            for (std::size_t l = 0; l < depth_values; l++) sum = fcma_reference(b_row[l], a_row[l], sum);
-            c_row[j] = sum;
+            for (std::size_t i = 0; i < a.extent(1); ++i)
+                sum = fcma_reference(b.operator[](column, i), a.operator[](row, i), sum);
+            c.operator[](row, column) = sum;
         }
-    }
 }
 
-/** Rows @p rows_begin to @p rows_end, clamped to @p vector_count, of C = A × Aᵀ in @p result_type_,
- *  every column of each, through @c dots_reference. */
-template <nk::a_numeric_dtype in_type_, nk::a_numeric_dtype result_type_>
-void dots_symmetric_reference(nk::operand_pointer<in_type_> a, std::size_t vector_count, std::size_t depth,
-                              std::size_t a_stride, result_type_ *c, std::size_t c_stride, std::size_t rows_begin,
+/** Rows @p rows_begin to @p rows_end, clamped to the vectors of A, of C = A × Aᵀ in
+ *  @p result_type_, every column of each, through @c dot_rows_reference. */
+template <typename matrix_type_, typename result_type_>
+void dots_symmetric_reference(matrix_type_ a, nk::matrix_span<result_type_> c, std::size_t rows_begin,
                               std::size_t rows_end) noexcept {
-    if (rows_end > vector_count) rows_end = vector_count;
-    if (rows_begin >= rows_end) return;
-    result_type_ *c_rows = reinterpret_cast<result_type_ *>(reinterpret_cast<char *>(c) + rows_begin * c_stride);
-    if constexpr (nk_block_scaled_format_of_dtype(in_type_::dtype()).block_size != 0) {
-        using element_raw_t = typename in_type_::element_t::raw_t;
-        using scale_raw_t = typename in_type_::scale_t::raw_t;
-        constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(in_type_::dtype());
-        typename in_type_::cref_t rows = *a;
-        rows.elements = reinterpret_cast<element_raw_t const *>(reinterpret_cast<char const *>(a->elements) +
-                                                                rows_begin * a_stride);
-        rows.scales = reinterpret_cast<scale_raw_t const *>(reinterpret_cast<char const *>(a->scales) +
-                                                            rows_begin * (a_stride / format.block_bytes));
-        dots_reference<in_type_, result_type_>(&rows, a, c_rows, rows_end - rows_begin, vector_count, depth, a_stride,
-                                               a_stride, c_stride);
-    }
-    else
-        dots_reference<in_type_, result_type_>(
-            reinterpret_cast<in_type_ const *>(reinterpret_cast<char const *>(a) + rows_begin * a_stride), a, c_rows,
-            rows_end - rows_begin, vector_count, depth, a_stride, a_stride, c_stride);
+    rows_end = nk::min_of(rows_end, c.extent(0));
+    for (std::size_t row = rows_begin; row < rows_end; ++row)
+        for (std::size_t column = 0; column < c.extent(1); ++column)
+            c.operator[](row, column) = dot_rows_reference<result_type_>(a, row, a, column);
 }
 
-/** Hamming distances of every row of A to every row of B, as exact bit counts. */
-template <nk::a_numeric_dtype in_type_>
-void hammings_packed_reference(in_type_ const *a, in_type_ const *b, typename in_type_::hamming_result_t *c,
-                               std::size_t rows, std::size_t column_count, std::size_t depth, std::size_t a_stride,
-                               std::size_t b_stride, std::size_t c_stride) noexcept {
-    using raw_t = typename in_type_::raw_t;
+/** Hamming distances of every row of A to every row of B, as exact bit counts, |A ⊕ B|; A passed
+ *  as B gives the symmetric case. */
+template <typename in_type_>
+void hammings_reference(nk::matrix_view<in_type_> a, nk::matrix_view<in_type_> b,
+                        nk::matrix_span<typename in_type_::hamming_result_t> c) noexcept {
     using result_t = typename in_type_::hamming_result_t;
-    std::size_t const depth_values = depth / nk::dimensions_per_value<in_type_>();
-    for (std::size_t i = 0; i < rows; i++) {
-        raw_t const *a_row = reinterpret_cast<raw_t const *>(reinterpret_cast<char const *>(a) + i * a_stride);
-        result_t *c_row = reinterpret_cast<result_t *>(reinterpret_cast<char *>(c) + i * c_stride);
-        for (std::size_t j = 0; j < column_count; j++) {
-            raw_t const *b_row = reinterpret_cast<raw_t const *>(reinterpret_cast<char const *>(b) + j * b_stride);
+    for (std::size_t row = 0; row < c.extent(0); ++row) {
+        auto const left = a.row(row).as_vector();
+        for (std::size_t column = 0; column < c.extent(1); ++column) {
+            auto const right = b.row(column).as_vector();
+            auto const *x_values = left.raw_values_data(), *y_values = right.raw_values_data();
             typename result_t::raw_t distance = 0;
-            for (std::size_t l = 0; l < depth_values; l++)
-                distance += std::popcount(static_cast<unsigned>(a_row[l] ^ b_row[l]));
-            c_row[j] = result_t::from_raw(distance);
+            for (std::size_t i = 0; i < left.size_values(); ++i)
+                distance += std::popcount(static_cast<unsigned>(x_values[i] ^ y_values[i]));
+            c.operator[](row, column) = result_t::from_raw(distance);
         }
     }
 }
 
-/** Rows @p rows_begin to @p rows_end, clamped to @p vector_count, of the Hamming distances of A
- *  to itself, through @c hammings_packed_reference. */
-template <nk::a_numeric_dtype in_type_>
-void hammings_symmetric_reference(in_type_ const *a, std::size_t vector_count, std::size_t depth, std::size_t a_stride,
-                                  typename in_type_::hamming_result_t *c, std::size_t c_stride, std::size_t rows_begin,
-                                  std::size_t rows_end) noexcept {
-    if (rows_end > vector_count) rows_end = vector_count;
-    if (rows_begin >= rows_end) return;
-    hammings_packed_reference<in_type_>(
-        reinterpret_cast<in_type_ const *>(reinterpret_cast<char const *>(a) + rows_begin * a_stride), a,
-        reinterpret_cast<typename in_type_::hamming_result_t *>(reinterpret_cast<char *>(c) + rows_begin * c_stride),
-        rows_end - rows_begin, vector_count, depth, a_stride, a_stride, c_stride);
-}
-
-/** Jaccard distances of every row of A to every row of B, 0 for an empty union. */
-template <nk::a_numeric_dtype in_type_>
-void jaccards_packed_reference(in_type_ const *a, in_type_ const *b, typename in_type_::jaccard_result_t *c,
-                               std::size_t rows, std::size_t column_count, std::size_t depth, std::size_t a_stride,
-                               std::size_t b_stride, std::size_t c_stride) noexcept {
-    using raw_t = typename in_type_::raw_t;
+/** Jaccard distances of every row of A to every row of B, 1 − |A ∩ B| / |A ∪ B|, 0 for an empty
+ *  union; A passed as B gives the symmetric case. */
+template <typename in_type_>
+void jaccards_reference(nk::matrix_view<in_type_> a, nk::matrix_view<in_type_> b,
+                        nk::matrix_span<typename in_type_::jaccard_result_t> c) noexcept {
     using result_t = typename in_type_::jaccard_result_t;
-    std::size_t const depth_values = depth / nk::dimensions_per_value<in_type_>();
-    for (std::size_t i = 0; i < rows; i++) {
-        raw_t const *a_row = reinterpret_cast<raw_t const *>(reinterpret_cast<char const *>(a) + i * a_stride);
-        result_t *c_row = reinterpret_cast<result_t *>(reinterpret_cast<char *>(c) + i * c_stride);
-        for (std::size_t j = 0; j < column_count; j++) {
-            raw_t const *b_row = reinterpret_cast<raw_t const *>(reinterpret_cast<char const *>(b) + j * b_stride);
+    using raw_t = typename result_t::raw_t;
+    for (std::size_t row = 0; row < c.extent(0); ++row) {
+        auto const left = a.row(row).as_vector();
+        for (std::size_t column = 0; column < c.extent(1); ++column) {
+            auto const right = b.row(column).as_vector();
+            auto const *x_values = left.raw_values_data(), *y_values = right.raw_values_data();
             unsigned intersection = 0, united = 0;
-            for (std::size_t l = 0; l < depth_values; l++) {
-                intersection += std::popcount(static_cast<unsigned>(a_row[l] & b_row[l]));
-                united += std::popcount(static_cast<unsigned>(a_row[l] | b_row[l]));
+            for (std::size_t i = 0; i < left.size_values(); ++i) {
+                auto const x = x_values[i], y = y_values[i];
+                intersection += std::popcount(static_cast<unsigned>(x & y));
+                united += std::popcount(static_cast<unsigned>(x | y));
             }
-            c_row[j] = result_t::from_raw(united ? 1.0f - static_cast<float>(intersection) / static_cast<float>(united)
-                                                 : 0.0f);
+            c.operator[](
+                row, column) = result_t::from_raw(united ? raw_t(1) - raw_t(intersection) / raw_t(united) : raw_t(0));
         }
     }
-}
-
-/** Rows @p rows_begin to @p rows_end, clamped to @p vector_count, of the Jaccard distances of A
- *  to itself, through @c jaccards_packed_reference. */
-template <nk::a_numeric_dtype in_type_>
-void jaccards_symmetric_reference(in_type_ const *a, std::size_t vector_count, std::size_t depth, std::size_t a_stride,
-                                  typename in_type_::jaccard_result_t *c, std::size_t c_stride, std::size_t rows_begin,
-                                  std::size_t rows_end) noexcept {
-    if (rows_end > vector_count) rows_end = vector_count;
-    if (rows_begin >= rows_end) return;
-    jaccards_packed_reference<in_type_>(
-        reinterpret_cast<in_type_ const *>(reinterpret_cast<char const *>(a) + rows_begin * a_stride), a,
-        reinterpret_cast<typename in_type_::jaccard_result_t *>(reinterpret_cast<char *>(c) + rows_begin * c_stride),
-        rows_end - rows_begin, vector_count, depth, a_stride, a_stride, c_stride);
 }
 
 #pragma endregion Reference Oracles
@@ -910,7 +941,7 @@ enum class dots_strides_t {
 };
 
 /** The values one dots case multiplies. */
-enum class dots_operands_t {
+enum class dots_values_t {
 
     /** Drawn from the configured distribution. */
     random_k,
@@ -918,24 +949,40 @@ enum class dots_operands_t {
     /** F64 halves cancelling to ~2⁻³³ of Σ|a · b|, which plain F64 accumulation visibly misses. */
     ill_conditioned_k,
 
-    /** Drawn from the configured distribution, with UE8M0 scales of A near 2¹⁰⁰ and of B near
-     *  2⁻¹⁰⁰, so each operand leaves F32 range while products stay near one, and a first row
-     *  spanning every finite exponent, so its outputs take the exact path; NVFP4 tensor scales
-     *  near 2⁻⁷⁰ instead, whose product is an F32 subnormal. */
-    wide_scales_k,
-
     /** Drawn from the configured distribution, with special F64 values no backend may lose: A's
      *  rows lead with +Inf, NaN, and +Inf against a later -Inf, and a fourth row of two 2¹⁰²³
      *  overflows; B's columns lead with 0 and -1, and its last one with NaN. */
     non_finite_k,
-    /** Drawn from the configured distribution, with one case of the special-values sweep placed
-     *  by @c place_dots_special. */
-    special_k,
 
     /** Every A value at the type's largest finite value and every B value at its lowest, so each
      *  product takes the largest code against the most negative one. */
     largest_k,
 };
+
+/** The block scales of one dots case, which only block-scaled types read. */
+enum class dots_scales_t {
+
+    /** Scales of A near 1.5 and of B near 0.75, within 2³ of them. */
+    near_one_k,
+
+    /** UE8M0 scales of A near 2¹⁰⁰ and of B near 2⁻¹⁰⁰, so each operand leaves F32 range while
+     *  products stay near one, and a first row spanning every finite exponent, so its outputs take
+     *  the exact path; NVFP4 tensor scales near 2⁻⁷⁰ instead, whose product is an F32 subnormal. */
+    wide_k,
+};
+
+inline std::string_view format_as(dots_strides_t strides) noexcept {
+    return strides == dots_strides_t::tight_k ? "tight" : "padded";
+}
+
+inline std::string_view format_as(dots_values_t values) noexcept {
+    constexpr std::string_view names[] = {"random", "ill-conditioned", "non-finite", "largest"};
+    return names[static_cast<std::size_t>(values)];
+}
+
+inline std::string_view format_as(dots_scales_t scales) noexcept {
+    return scales == dots_scales_t::near_one_k ? "near-one" : "wide";
+}
 
 /** One case: C shaped @b [rows,columns] equals A shaped @b [rows,depth] times B transposed,
  *  shaped @b [columns,depth]. */
@@ -953,19 +1000,31 @@ struct dots_packed_case_t {
     /** Tight or padded row strides. */
     dots_strides_t strides;
 
-    /** Random or ill-conditioned values. */
-    dots_operands_t operands;
+    /** The values A and B hold. */
+    dots_values_t values;
 
-    /** The sweep case special operands place. */
-    special_case_t special {};
+    /** The block scales of A and B. */
+    dots_scales_t scales = dots_scales_t::near_one_k;
+
+    /** The special-values sweep case placed by @c place_dots_special, if any. */
+    std::optional<special_case_t> special {};
 };
 
-/** The configured shape, single cells, odd edges, exact tiles, a deep reduction, and an
- *  ill-conditioned F64 product. */
+/** The row a failed dots case prints, like "17×33×65, padded, random, near-one". */
+inline std::string format_as(dots_packed_case_t const &test_case) {
+    std::string row = fmt::format("{}×{}×{}, {}, {}, {}", test_case.rows, test_case.columns, test_case.depth,
+                                  test_case.strides, test_case.values, test_case.scales);
+    if (test_case.special) fmt::format_to(std::back_inserter(row), ", {}", *test_case.special);
+    return row;
+}
+
+/** The configured shape, single cells, odd edges, exact tiles, a deep reduction, an
+ *  ill-conditioned F64 product, and for the real float dtypes the special-values sweep over two
+ *  rows by five columns, of full vectors or a tail past them. */
 template <typename scalar_type_>
 std::vector<dots_packed_case_t> dots_packed_cases() {
     dots_strides_t const tight = dots_strides_t::tight_k, padded = dots_strides_t::padded_k;
-    dots_operands_t const random = dots_operands_t::random_k;
+    dots_values_t const random = dots_values_t::random_k;
     std::vector<dots_packed_case_t> cases {
         {test_run.settings.matrix_height, test_run.settings.matrix_width, test_run.settings.matrix_depth, tight,
          random},
@@ -984,33 +1043,22 @@ std::vector<dots_packed_case_t> dots_packed_cases() {
         {48, 100, 1536, tight, random},
         // A short A over two column tiles, whose deep products device tiers split into depth slices
         {64, 256, 2048, tight, random},
+        // Two depth panels and a tail with a three-row last block, then two rows with a depth tail,
+        // both with a column remainder
+        {67, 101, 4099, padded, random},
+        {2, 9, 9, padded, random},
     };
-    // Two depth panels and a tail with a three-row last block, then two rows with a depth tail,
-    // both with a column remainder
-    if constexpr (std::is_same_v<scalar_type_, bf16_t>) {
-        cases.push_back({67, 101, 4099, padded, random});
-        cases.push_back({2, 9, 9, padded, random});
-    }
-    if constexpr (std::is_same_v<scalar_type_, f64_t>) {
-        cases.push_back({32, 48, 1536, tight, dots_operands_t::ill_conditioned_k});
-        cases.push_back({32, 48, 1536, padded, dots_operands_t::non_finite_k});
+    if constexpr (std::numeric_limits<scalar_type_>::max_exponent > 1023) {
+        cases.push_back({32, 48, 1536, tight, dots_values_t::ill_conditioned_k});
+        cases.push_back({32, 48, 1536, padded, dots_values_t::non_finite_k});
     }
     if constexpr (nk_block_scaled_format_of_dtype(scalar_type_::dtype()).block_size != 0) {
-        cases.push_back({48, 100, 1536, padded, dots_operands_t::wide_scales_k});
-        cases.push_back({1, 1, 1, tight, dots_operands_t::largest_k});
+        cases.push_back({48, 100, 1536, padded, random, dots_scales_t::wide_k});
+        cases.push_back({1, 1, 1, tight, dots_values_t::largest_k});
     }
-    return cases;
-}
-
-/** The special-values sweep of packed dots: two rows by five columns, of full vectors or a tail
- *  past them, for the real float dtypes. */
-template <typename scalar_type_>
-std::vector<dots_packed_case_t> dots_special_cases() {
-    std::vector<dots_packed_case_t> cases;
-    if constexpr (nk_block_scaled_format_of_dtype(scalar_type_::dtype()).block_size == 0 &&
-                  !nk::is_integral_dtype<scalar_type_>() && !nk::is_complex_dtype<scalar_type_>())
+    if constexpr (holds_special_values<scalar_type_>())
         for (special_case_t const &sweep : special_cases())
-            cases.push_back({2, 5, special_width(sweep), dots_strides_t::padded_k, dots_operands_t::special_k, sweep});
+            cases.push_back({2, 5, special_width(sweep), padded, random, dots_scales_t::near_one_k, sweep});
     return cases;
 }
 
@@ -1034,75 +1082,71 @@ bool place_dots_special(special_case_t const &sweep, vector_type_ &a, std::size_
                 : place_special(placed, a, rows, depth, a_stride_values);
 }
 
-/** Expects the @p rows by @p columns products in @p c, @p c_stride_values apart, of dots sweep case
- *  @p sweep to keep @c special_value_holds against sums of A and B rows in @c long double, whose
- *  exponents hold every finite product: infinite and NaN terms add as IEEE adds them, the ruled
- *  contract for them, and a finite sum past the result's range stays finite until it is rounded.
- *  Reports the first product that breaks it as @p operation. */
-template <typename result_vector_type_, typename vector_type_>
+/** Expects the products in @p c of dots sweep case @p sweep to keep @c special_value_holds against
+ *  sums of A and B rows in @c long double, whose exponents hold every finite product: infinite and
+ *  NaN terms add as IEEE adds them, the ruled contract for them, and a finite sum past the result's
+ *  range stays finite until it is rounded. @p operation names the first product to break it. */
+template <typename result_type_, typename scalar_type_>
 void expect_dots_special(char const *operation, special_case_t const &sweep, error_stats_t const &stats,
-                         result_vector_type_ const &c, std::size_t c_stride_values, vector_type_ const &a,
-                         std::size_t a_stride_values, vector_type_ const &b, std::size_t b_stride_values,
-                         std::size_t rows, std::size_t columns, std::size_t depth) {
-    if constexpr (holds_special_values<typename vector_type_::value_type>())
-        for (std::size_t index = 0; index < rows * columns; index++) {
-            std::size_t const row = index / columns, column = index % columns;
-            long double sum = 0, magnitude = 0;
-            for (std::size_t element = 0; element < depth; element++) {
-                long double const term = static_cast<long double>(to_double(a[row * a_stride_values + element])) *
-                                         to_double(b[column * b_stride_values + element]);
-                sum += term, magnitude += std::fabs(term);
-            }
-            double const expected = static_cast<double>(sum);
-            double const bound = static_cast<double>(stats.error_bound.relative * std::fabs(sum) +
-                                                     stats.error_bound.magnitude * magnitude) +
-                                 stats.error_bound.absolute;
-            if (special_value_holds(c[row * c_stride_values + column], expected, bound)) continue;
-            report_special_failure(operation, sweep, index, to_double(c[row * c_stride_values + column]), expected);
-            return;
+                         nk::matrix_view<result_type_> c, nk::matrix_view<scalar_type_> a,
+                         nk::matrix_view<scalar_type_> b) {
+    std::size_t const rows = c.extent(0), columns = c.extent(1), depth = a.extent(1);
+    for (std::size_t index = 0; index < rows * columns; index++) {
+        std::size_t const row = index / columns, column = index % columns;
+        long double sum = 0, magnitude = 0;
+        for (std::size_t element = 0; element < depth; element++) {
+            long double const term = static_cast<long double>(to_double(a.operator[](row, element))) *
+                                     to_double(b.operator[](column, element));
+            sum += term, magnitude += std::fabs(term);
         }
+        double const expected = static_cast<double>(sum);
+        double const bound = static_cast<double>(stats.error_bound.relative * std::fabs(sum) +
+                                                 stats.error_bound.magnitude * magnitude) +
+                             stats.error_bound.absolute;
+        if (special_value_holds(c.operator[](row, column), expected, bound)) continue;
+        report_special_failure(operation, sweep, index, to_double(c.operator[](row, column)), expected);
+        return;
+    }
 }
 
 /** Fills A and B so every product cancels: B repeats its first half, A negates its first half up to
  *  a 2⁻³³ nudge. */
-template <typename vector_type_, typename generator_type_>
-void fill_ill_conditioned(generator_type_ &generator, vector_type_ &first, std::size_t first_stride_values,
-                          vector_type_ &second, std::size_t second_stride_values, std::size_t rows, std::size_t columns,
-                          std::size_t depth) {
+template <typename generator_type_>
+void fill_ill_conditioned_f64(generator_type_ &generator, nk::matrix_span<f64_t> first, nk::matrix_span<f64_t> second) {
+    std::size_t const rows = first.extent(0), columns = second.extent(0), depth = first.extent(1);
     std::uniform_real_distribution<double> unit(-1.0, 1.0);
     std::size_t const half = depth / 2;
     for (std::size_t row = 0; row < rows; row++) {
-        double *values = first.raw_values_data() + row * first_stride_values;
+        auto values = first.row(row);
         for (std::size_t index = 0; index < half; index++) {
-            values[index] = unit(generator);
-            values[half + index] = -values[index] + values[index] * 0x1p-33 * unit(generator);
+            values[index] = f64_t(unit(generator));
+            double const value = to_double(values[index]);
+            values[half + index] = f64_t(-value + value * 0x1p-33 * unit(generator));
         }
     }
     for (std::size_t row = 0; row < columns; row++) {
-        double *values = second.raw_values_data() + row * second_stride_values;
-        for (std::size_t index = 0; index < half; index++) values[index] = values[half + index] = unit(generator);
+        auto values = second.row(row);
+        for (std::size_t index = 0; index < half; index++)
+            values[index] = values[half + index] = f64_t(unit(generator));
     }
 }
 
 /** Places the special F64 values no backend may lose: A's rows lead with +Inf, NaN, and +Inf
  *  against a later -Inf, and a fourth row of two 2¹⁰²³ overflows; B's columns lead with 0 and -1,
  *  and its last one with NaN. */
-template <typename vector_type_>
-void fill_non_finite(vector_type_ &a, std::size_t a_stride_values, vector_type_ &b, std::size_t b_stride_values,
-                     std::size_t columns, std::size_t depth) {
-    f64_t *const a_values = a.values_data();
-    f64_t *const b_values = b.values_data();
-    a_values[0] = f64_t::positive_infinity(), a_values[a_stride_values] = f64_t::quiet_nan();
-    a_values[2 * a_stride_values] = f64_t::positive_infinity();
-    a_values[2 * a_stride_values + depth / 2] = f64_t::negative_infinity();
-    std::fill(a_values + 3 * a_stride_values, a_values + 3 * a_stride_values + depth, f64_t(0.0));
-    a_values[3 * a_stride_values] = a_values[3 * a_stride_values + depth / 2] = f64_t(0x1p1023);
-    for (std::size_t column = 0; column < columns; ++column)
-        b_values[column * b_stride_values] = f64_t(column == 0   ? 0.0
-                                                   : column == 1 ? -1.0
-                                                                 : 1.0),
-                          b_values[column * b_stride_values + depth / 2] = f64_t::one();
-    b_values[(columns - 1) * b_stride_values] = f64_t::quiet_nan();
+inline void fill_non_finite_f64(nk::matrix_span<f64_t> a, nk::matrix_span<f64_t> b) {
+    std::size_t const columns = b.extent(0), depth = a.extent(1);
+    a.operator[](0, 0) = f64_t::positive_infinity();
+    a.operator[](1, 0) = f64_t::quiet_nan();
+    a.operator[](2, 0) = f64_t::positive_infinity();
+    a.operator[](2, depth / 2) = f64_t::negative_infinity();
+    std::fill_n(a.row(3).data(), depth, f64_t(0.0));
+    a.operator[](3, 0) = a.operator[](3, depth / 2) = f64_t(0x1p1023);
+    for (std::size_t column = 0; column < columns; ++column) {
+        b.operator[](column, 0) = f64_t(column == 0 ? 0.0 : column == 1 ? -1.0 : 1.0);
+        b.operator[](column, depth / 2) = f64_t::one();
+    }
+    b.operator[](columns - 1, 0) = f64_t::quiet_nan();
 }
 
 /** Packs B of one @c test_dots_packed case from its transpose, rows of @p columns plus 3 values
@@ -1133,9 +1177,10 @@ void expect_dots_pack_transposed(error_stats_t &stats, backend_type_ &backend, p
     auto angulars = make_vector<angular_result_t>(backend, rows * columns),
          angulars_transposed = make_vector<angular_result_t>(backend, rows * columns);
     fill_canary(packed);
+    nk::matrix_view<scalar_t> const source {b.data(), columns, b_stride_values};
     for (std::size_t column = 0; column < columns; ++column)
         for (std::size_t depth_index = 0; depth_index < depth; ++depth_index) {
-            scalar_t const value = b[column * b_stride_values + depth_index];
+            scalar_t const value = source.operator[](column, depth_index);
             std::memcpy(b_transposed.raw_values_data() + depth_index * transposed_pitch + column * sizeof(scalar_t),
                         &value, sizeof(scalar_t));
         }
@@ -1157,8 +1202,9 @@ void expect_dots_pack_transposed(error_stats_t &stats, backend_type_ &backend, p
     if (!stats.expect_status(backend.synchronize())) return;
     stats.expect_true(shape_columns == columns && shape_depth == depth,
                       "packed_shape disagrees with the pack from the transpose");
+    nk::matrix_view<result_t> const plain_values {c_plain.data(), rows, c_plain_stride_values};
     for (std::size_t index = 0; special && index < rows * columns; ++index) {
-        double const plain = to_double(c_plain[index / columns * c_plain_stride_values + index % columns]);
+        double const plain = to_double(plain_values.operator[](index / columns, index % columns));
         if (special_value_holds(c[index], plain, 0)) continue;
         report_special_failure("transposed-pack dots", *special, index, to_double(c[index]), plain);
         break;
@@ -1193,14 +1239,14 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
     std::size_t const depth = 256 * (bf16_terms_near_max_k.size() - 1) + 1;
     std::size_t const a_stride = backend.row_stride(depth * sizeof(bf16_t));
     backend_vector<bf16_t::angular_result_t, backend_type_> angular = make_vector<bf16_t::angular_result_t>(backend, 1);
-    for (bool const large_query : {false, true}) {
+    constexpr double scales[][2] = {{0x1p-63, 1}, {1, 0x1p-63}};
+    for (auto const &[query_scale, column_scale] : scales) {
         backend_vector<bf16_t, backend_type_> a = make_vector<bf16_t>(backend, a_stride / sizeof(bf16_t)),
                                               b = make_vector<bf16_t>(backend, depth);
         for (std::size_t index = 0; index < depth; ++index) a[index] = b[index] = narrow<bf16_t>(0.0);
         for (std::size_t term = 0; term < bf16_terms_near_max_k.size(); ++term) {
-            double const whole = bf16_terms_near_max_k[term], scaled = whole * 0x1p-63;
-            a[256 * term] = narrow<bf16_t>(large_query ? whole : scaled);
-            b[256 * term] = narrow<bf16_t>(large_query ? scaled : whole);
+            a[256 * term] = narrow<bf16_t>(bf16_terms_near_max_k[term] * query_scale);
+            b[256 * term] = narrow<bf16_t>(bf16_terms_near_max_k[term] * column_scale);
         }
         backend_vector<std::byte, backend_type_> const packed = pack(b, depth);
         backend.call(kernel_of(angulars_fn), a.raw_values_data(), packed.raw_values_data(), angular.raw_values_data(),
@@ -1209,27 +1255,22 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
         accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angular[0], 0.0, 0.0, depth);
     }
     std::size_t const tiny_stride = backend.row_stride(4 * sizeof(bf16_t));
-    for (bool const tiny_query : {false, true}) {
-        backend_vector<bf16_t, backend_type_> a = make_vector<bf16_t>(backend, tiny_stride / sizeof(bf16_t)),
-                                              b = make_vector<bf16_t>(backend, 4);
-        for (std::size_t index = 0; index < 4; ++index) (tiny_query ? a : b)[index] = narrow<bf16_t>(0x1p-75);
-        (tiny_query ? b : a)[0] = narrow<bf16_t>(1.0);
+    struct tiny_case_t {
+        double query[4], column[4], expected;
+    };
+    constexpr tiny_case_t cases[] = {{{1, 0, 0, 0}, {0x1p-75, 0x1p-75, 0x1p-75, 0x1p-75}, 0.5},
+                                     {{0x1p-75, 0x1p-75, 0x1p-75, 0x1p-75}, {1, 0, 0, 0}, 0.5},
+                                     {{-0x1p-70, 0, 0, 0}, {0x1p-70, 0x1p-70, 0x1p-70, 0x1p-70}, 1.5}};
+    for (auto const &[query, column, expected] : cases) {
+        auto a = make_vector<bf16_t>(backend, tiny_stride / sizeof(bf16_t)), b = make_vector<bf16_t>(backend, 4);
+        for (std::size_t index = 0; index < 4; ++index)
+            a[index] = narrow<bf16_t>(query[index]), b[index] = narrow<bf16_t>(column[index]);
         backend_vector<std::byte, backend_type_> const packed = pack(b, 4);
         backend.call(kernel_of(angulars_fn), a.raw_values_data(), packed.raw_values_data(), angular.raw_values_data(),
                      1, 1, 4, tiny_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
         if (!stats.expect_status(backend.synchronize())) return;
-        accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angular[0], 0.5, 0.0, 4);
+        accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angular[0], expected, 0.0, 4);
     }
-    // Both norms subnormal, where the product of their reciprocal roots overflows
-    backend_vector<bf16_t, backend_type_> query = make_vector<bf16_t>(backend, tiny_stride / sizeof(bf16_t)),
-                                          column = make_vector<bf16_t>(backend, 4);
-    for (std::size_t index = 0; index < 4; ++index)
-        query[index] = narrow<bf16_t>(index == 0 ? -0x1p-70 : 0.0), column[index] = narrow<bf16_t>(0x1p-70);
-    backend_vector<std::byte, backend_type_> const column_packed = pack(column, 4);
-    backend.call(kernel_of(angulars_fn), query.raw_values_data(), column_packed.raw_values_data(),
-                 angular.raw_values_data(), 1, 1, 4, tiny_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
-    if (!stats.expect_status(backend.synchronize())) return;
-    accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angular[0], 1.5, 0.0, 4);
     double const infinity = std::numeric_limits<double>::infinity();
     std::size_t const infinite_stride = backend.row_stride(2 * sizeof(bf16_t));
     backend_vector<bf16_t, backend_type_> a = make_vector<bf16_t>(backend, infinite_stride / sizeof(bf16_t)),
@@ -1254,24 +1295,28 @@ void expect_symmetric_norms_near_max_bf16(error_stats_t &stats, backend_type_ &b
     backend_vector<bf16_t::angular_result_t, backend_type_> angulars = make_vector<bf16_t::angular_result_t>(backend,
                                                                                                              4);
     for (std::size_t index = 0; index < 2 * stride_values; ++index) vectors[index] = narrow<bf16_t>(0.0);
+    auto const inputs = strided_matrix(vectors.data(), 2, depth, stride_values);
     for (std::size_t term = 0; term < bf16_terms_near_max_k.size(); ++term)
-        vectors[256 * term] = narrow<bf16_t>(bf16_terms_near_max_k[term]),
-                      vectors[stride_values + 256 * term] = narrow<bf16_t>(bf16_terms_near_max_k[term] * 0x1p-63);
+        inputs.operator[](0, 256 * term) = narrow<bf16_t>(bf16_terms_near_max_k[term]),
+                                   inputs.operator[](
+                                       1, 256 * term) = narrow<bf16_t>(bf16_terms_near_max_k[term] * 0x1p-63);
     if (!stats.expect_status(launch(vectors.raw_values_data(), 2, depth, stride, angulars.raw_values_data(),
                                     2 * sizeof(bf16_t::angular_result_t))))
         return;
     accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angulars[1], 0.0, 0.0, depth);
     std::size_t const tiny_stride = backend.row_stride(4 * sizeof(bf16_t)), tiny_values = tiny_stride / sizeof(bf16_t);
     backend_vector<bf16_t, backend_type_> tiny = make_vector<bf16_t>(backend, 2 * tiny_values);
-    tiny[0] = narrow<bf16_t>(1.0);
-    for (std::size_t index = 0; index < 4; ++index) tiny[tiny_values + index] = narrow<bf16_t>(0x1p-75);
+    auto const tiny_rows = strided_matrix(tiny.data(), 2, 4, tiny_values);
+    tiny_rows.operator[](0, 0) = narrow<bf16_t>(1.0);
+    for (std::size_t index = 0; index < 4; ++index) tiny_rows.operator[](1, index) = narrow<bf16_t>(0x1p-75);
     if (!stats.expect_status(launch(tiny.raw_values_data(), 2, 4, tiny_stride, angulars.raw_values_data(),
                                     2 * sizeof(bf16_t::angular_result_t))))
         return;
     accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angulars[1], 0.5, 0.0, 4);
     // Both norms subnormal, where the product of their reciprocal roots overflows
     for (std::size_t index = 0; index < 4; ++index)
-        tiny[index] = narrow<bf16_t>(index == 0 ? -0x1p-70 : 0.0), tiny[tiny_values + index] = narrow<bf16_t>(0x1p-70);
+        tiny_rows.operator[](0, index) = narrow<bf16_t>(index == 0 ? -0x1p-70 : 0.0),
+                                tiny_rows.operator[](1, index) = narrow<bf16_t>(0x1p-70);
     if (!stats.expect_status(launch(tiny.raw_values_data(), 2, 4, tiny_stride, angulars.raw_values_data(),
                                     2 * sizeof(bf16_t::angular_result_t))))
         return;
@@ -1301,11 +1346,12 @@ void expect_spatials_past_range_bf16(error_stats_t &stats, backend_type_ &backen
     std::size_t const stride = backend.row_stride(4 * sizeof(bf16_t)), stride_values = stride / sizeof(bf16_t);
     backend_vector<bf16_t, backend_type_> rows = make_vector<bf16_t>(backend, 2 * stride_values);
     backend_vector<result_t, backend_type_> results = make_vector<result_t>(backend, 4);
+    auto const inputs = strided_matrix(rows.data(), 2, 4, stride_values);
     for (range_case_t const &range : cases) {
         double squared_norms = 0;
         for (std::size_t index = 0; index < 4; ++index) {
-            rows[index] = narrow<bf16_t>(range.first[index]);
-            rows[stride_values + index] = narrow<bf16_t>(range.second[index]);
+            inputs.operator[](0, index) = narrow<bf16_t>(range.first[index]);
+            inputs.operator[](1, index) = narrow<bf16_t>(range.second[index]);
             squared_norms += range.first[index] * range.first[index] + range.second[index] * range.second[index];
         }
         if (!stats.expect_status(
@@ -1353,7 +1399,6 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
     using result_t = typename scalar_type_::dot_result_t;
     using reference_t = bounded_reference_for<scalar_type_, result_t>;
     using scale_t = typename scalar_type_::scale_t;
-    constexpr bool host = std::is_same_v<backend_type_, host_backend_t>;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
     {
         // The 64-byte header, then per column its codes at up to 1 byte per sub-byte element and 2
@@ -1371,7 +1416,7 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
         // the reference's included, so the rule stands in for it; an odd output pitch on the host
         // gives the padding check bytes to watch
         constexpr std::size_t rows = 33, columns = 65, row_bytes = columns * sizeof(result_t);
-        constexpr std::size_t pitch = row_bytes + (host ? 1 : 0);
+        constexpr std::size_t pitch = row_bytes + backend_type_::output_padding(0);
         auto codes = make_vector<scalar_t>(backend, nk::dimensions_per_value<scalar_t>());
         auto scales = make_vector<scale_t>(backend, 1);
         auto tensor = make_vector<f32_t>(backend, 1);
@@ -1436,12 +1481,10 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
             if (!multiply_packed(stats, backend, packed_size_fn, pack_fn, dots_fn, a, b, result,
                                  columns * sizeof(result_t)))
                 return;
-            dots_reference<scalar_type_, reference_t>(&a.cref(), &b.cref(), expected.data(), rows, columns, depth,
-                                                      row_bytes, row_bytes, columns * sizeof(reference_t));
+            dots_reference(a, b, nk::matrix_span<reference_t> {expected.data(), rows, columns});
             stats.error_bound = nk_dot_error_bound(scalar_type_::dtype(), depth);
-            for (std::size_t row = 0; row < rows; ++row)
-                for (std::size_t column = 0; column < columns; ++column)
-                    stats.accumulate(result[row * columns + column], expected[row * columns + column]);
+            for (std::size_t index = 0; index < rows * columns; ++index)
+                stats.accumulate(result[index], expected[index]);
         }
     }
     {
@@ -1472,8 +1515,7 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
         auto result = make_vector<result_t>(backend, 1);
         if (!multiply_packed(stats, backend, packed_size_fn, pack_fn, dots_fn, a, b, result, sizeof(result_t))) return;
         std::vector<reference_t> expected(1);
-        dots_reference<scalar_type_, reference_t>(&a.cref(), &b.cref(), expected.data(), 1, 1, depth, row_bytes,
-                                                  row_bytes, sizeof(reference_t));
+        dots_reference(a, b, nk::matrix_span<reference_t> {expected.data(), 1, 1});
         stats.error_bound = nk_dot_error_bound(scalar_type_::dtype(), depth);
         stats.accumulate(result[0], expected[0]);
     }
@@ -1538,9 +1580,10 @@ void expect_dots_bf16_edges(error_stats_t &stats, backend_type_ &backend, pack_s
     auto c = make_vector<result_t>(backend, columns);
     auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
     for (std::size_t index = 0; index < depth; ++index) a[index] = narrow<scalar_t>(index == 7 ? 0.0 : 1.0);
+    nk::matrix_span<scalar_t> const inputs {b.data(), columns, depth};
     for (std::size_t column = 0; column < columns; ++column)
         for (std::size_t index = 0; index < depth; ++index)
-            b[column * depth + index] = narrow<scalar_t>(operands[column][index]);
+            inputs.operator[](column, index) = narrow<scalar_t>(operands[column][index]);
     backend.call(pack_fn, b.raw_values_data(), columns, depth, b_stride, packed.raw_values_data(), 0, columns);
     backend.call(kernel_of(dots_fn), a.raw_values_data(), packed.raw_values_data(), c.raw_values_data(), 1, columns,
                  depth, a_stride, columns * sizeof(result_t), nullptr, 0);
@@ -1559,12 +1602,148 @@ void expect_dots_bf16_edges(error_stats_t &stats, backend_type_ &backend, pack_s
         expect_dots_pack_norms_near_max(stats, backend, packed_size_fn, pack_fn, transposed_kernels...);
 }
 
-/** Packed GEMM over @c dots_packed_cases against @c dots_reference, with C stride padding left
- *  untouched. Each case also packs B in two column windows, byte for byte the pack of every
- *  column, and reads its shape back through @p packed_shape_fn. Given a packer from the transpose
- *  and an angulars kernel, it also packs B from its transpose in two column windows: that pack
- *  reads back B's shape, multiplies within the same bound, and carries norms whose angulars stay
- *  within their accumulation bound of those of the plain pack. */
+/** One @c test_dots_packed case: packs B whole and in two column windows, which must match byte
+ *  for byte and read back B's shape through @p packed_shape_fn, multiplies A against the pack at
+ *  every workspace size against @c dots_reference with C's stride padding untouched, and expects
+ *  a zeroed pack refused. Given a packer from the transpose and an angulars kernel, also checks
+ *  the pack from the transpose through @c expect_dots_pack_transposed. */
+template <typename scalar_type_, typename backend_type_, typename pack_size_kernel_type_,
+          typename packed_shape_kernel_type_, typename pack_kernel_type_, typename dots_kernel_type_,
+          typename... transposed_kernel_types_>
+void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_size_kernel_type_ packed_size_fn,
+                            packed_shape_kernel_type_ packed_shape_fn, pack_kernel_type_ pack_fn,
+                            dots_kernel_type_ dots_fn, split_mix_generator_t &generator,
+                            dots_packed_case_t const &test_case, transposed_kernel_types_... transposed_kernels) {
+    static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
+    using scalar_t = typename nk::type_for<format.element_dtype>::type;
+    using result_t = typename scalar_type_::dot_result_t;
+    using reference_t = bounded_reference_for<scalar_type_, result_t>;
+    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
+    std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
+    std::size_t const rows = test_case.rows, columns = test_case.columns;
+    std::size_t const depth = nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple;
+    stats.error_bound = nk_dot_error_bound(scalar_type_::dtype(), depth);
+    std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
+    bool const padded = test_case.strides == dots_strides_t::padded_k;
+    bool const wide = test_case.scales == dots_scales_t::wide_k;
+    special_case_t const *const special = test_case.special ? &*test_case.special : nullptr;
+    std::size_t const a_stride = backend.row_stride(row_bytes) + (padded ? stride_padding_v<scalar_type_> : 0);
+    std::size_t b_stride = row_bytes + (padded ? stride_step_v<scalar_type_> : 0);
+    if (padded && b_stride % 16 == 0) b_stride += stride_step_v<scalar_type_>;
+    // Sweep outputs are read as typed rows even on CPUs accepting odd byte strides.
+    std::size_t const aligned_padding = 3 * sizeof(result_t);
+    std::size_t const padding = special ? aligned_padding : backend_type_::output_padding(aligned_padding);
+    std::size_t const c_stride = columns * sizeof(result_t) + (padded ? padding : 0);
+    std::size_t const a_stride_values = a_stride / sizeof(scalar_t), b_stride_values = b_stride / sizeof(scalar_t);
+
+    auto a = make_vector<scalar_t>(backend, rows * a_stride_values * dimensions_per_value),
+         b = make_vector<scalar_t>(backend, columns * b_stride_values * dimensions_per_value);
+    auto c = make_vector<result_t>(backend, nk::divide_round_up(rows * c_stride, sizeof(result_t)));
+    std::size_t const packed_bytes = pack_size_bytes(stats, packed_size_fn, columns, depth);
+    auto b_packed = make_vector<std::byte>(backend, packed_bytes),
+         b_windows = make_vector<std::byte>(backend, packed_bytes);
+    nk_workspace_t const workspace = workspace_of(stats, backend, dots_fn, rows, columns, depth);
+    auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+
+    fill_random(generator, a), fill_random(generator, b);
+    if constexpr (std::numeric_limits<scalar_t>::max_exponent > 1023) {
+        auto const first = strided_matrix(a.data(), rows, depth, a_stride_values);
+        auto const second = strided_matrix(b.data(), columns, depth, b_stride_values);
+        if (test_case.values == dots_values_t::ill_conditioned_k) fill_ill_conditioned_f64(generator, first, second);
+        if (test_case.values == dots_values_t::non_finite_k) fill_non_finite_f64(first, second);
+    }
+    if (test_case.values == dots_values_t::largest_k)
+        std::fill_n(a.values_data(), a.size_values(), nk::finite_max<scalar_t>()),
+            std::fill_n(b.values_data(), b.size_values(), nk::finite_min<scalar_t>());
+    fill_padding_canary(a, rows, row_bytes, a_stride), fill_padding_canary(b, columns, row_bytes, b_stride);
+    if (special && !place_dots_special(*special, a, a_stride_values, rows, b, b_stride_values, columns, depth)) return;
+    int const exponent_limit = wide ? 20 : 3, exponent_center = wide ? 100 : 0;
+    auto a_scales = random_scales<scalar_type_>(backend, generator, rows, depth, a_stride, wide ? 0x1.4p-70f : 1.5f,
+                                                exponent_limit, exponent_center),
+         b_scales = random_scales<scalar_type_>(backend, generator, columns, depth, b_stride, wide ? 0x1.bp-70f : 0.75f,
+                                                exponent_limit, -exponent_center);
+    if constexpr (format.scale_dtype == nk_ue8m0_k)
+        if (wide && depth >= 2 * format.block_size) {
+            a_scales.blocks.operator[](0, 0) = ue8m0_t::positive_min();
+            a_scales.blocks.operator[](0, 1) = ue8m0_t::finite_max();
+        }
+
+    // One pack of every column, one in two column windows, then the shape
+    auto const b_operand = b_scales.operand(b.raw_values_data());
+    nk_size_t shape_columns = 0, shape_depth = 0;
+    fill_canary(b_packed), fill_canary(b_windows);
+    backend.call(pack_fn, b_operand, columns, depth, b_stride, b_packed.raw_values_data(), 0, columns);
+    backend.call(pack_fn, b_operand, columns, depth, b_stride, b_windows.raw_values_data(), 0, columns / 2);
+    backend.call(pack_fn, b_operand, columns, depth, b_stride, b_windows.raw_values_data(), columns / 2, columns);
+    backend.call(packed_shape_fn, b_packed.raw_values_data(), &shape_columns, &shape_depth);
+    if (!stats.expect_status(backend.synchronize())) return;
+    stats.expect_true(shape_columns == columns && shape_depth == depth, "packed_shape disagrees with the pack");
+    stats.expect_true(std::memcmp(b_packed.raw_values_data(), b_windows.raw_values_data(), packed_bytes) == 0,
+                      "two column windows pack differently from one pack of every column");
+
+    std::vector<reference_t> c_reference(rows * columns);
+    dots_reference(a_scales.view(a.values_data(), rows, depth, a_stride),
+                   b_scales.view(b.values_data(), columns, depth, b_stride),
+                   nk::matrix_span<reference_t> {c_reference.data(), rows, columns});
+    auto const launch = [&](std::span<nk::byte_t> buffer) {
+        fill_canary(c);
+        backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
+                     c.raw_values_data(), rows, columns, depth, a_stride, c_stride, buffer.data(), buffer.size());
+        return backend.synchronize();
+    };
+    auto const check = [&] {
+        // The tracked reference has no infinities, so the sweep answers to its own sums
+        if constexpr (dots_sweep_holds_plain_packs_k && holds_special_values<scalar_t>()) {
+            if (special)
+                expect_dots_special<result_t, scalar_t>(
+                    "packed dots", *special, stats,
+                    strided_matrix(c.data(), rows, columns, c_stride / sizeof(result_t)),
+                    strided_matrix(a.data(), rows, depth, a_stride_values),
+                    strided_matrix(b.data(), columns, depth, b_stride_values));
+        }
+        std::byte const *const c_bytes = reinterpret_cast<std::byte const *>(c.raw_values_data());
+        for (std::size_t cell = 0; !special && cell != rows * columns; ++cell) {
+            result_t actual;
+            std::memcpy(&actual, c_bytes + cell / columns * c_stride + cell % columns * sizeof(actual), sizeof(actual));
+            stats.accumulate(actual, c_reference[cell]);
+        }
+        expect_padding_untouched(stats, c, rows, columns * sizeof(result_t), c_stride);
+    };
+    if (!expect_workspace_sizes(stats, workspace, scratch, launch, check)) return;
+
+    check_host_contract(backend, [&] {
+        auto const rejects = [&](std::size_t n, std::size_t k) {
+            backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
+                         c.raw_values_data(), rows, n, k, a_stride, c_stride, scratch.raw_values_data(),
+                         workspace.fastest_bytes);
+            return backend.synchronize() == nk_unexpected_dimensions_k;
+        };
+        stats.expect_true(rejects(columns + 1, depth), "packed dots accepted a different column count");
+        stats.expect_true(rejects(columns, depth + 1), "packed dots accepted a different depth");
+        stats.expect_true(kernel_of(dots_fn)(a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
+                                             c.raw_values_data(), rows, columns, depth, a_stride, c_stride,
+                                             scratch.raw_values_data(), workspace.fastest_bytes,
+                                             reinterpret_cast<nk_stream_t>(&stats)) == nk_device_memory_mismatch_k,
+                          "a CPU packed call took a stream");
+    });
+
+    if (!stats.expect_status(b_windows.fill_zeros())) return;
+    backend.call(packed_shape_fn, b_windows.raw_values_data(), &shape_columns, &shape_depth);
+    stats.expect_true(backend.synchronize() == nk_pack_mismatch_k, "packed_shape accepted an unstamped header");
+    if (can_read_pack_header(backend)) {
+        backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_windows.raw_values_data(),
+                     c.raw_values_data(), rows, columns, depth, a_stride, c_stride, scratch.raw_values_data(),
+                     workspace.fastest_bytes);
+        stats.expect_true(backend.synchronize() == nk_pack_mismatch_k, "packed read a header of no capability");
+    }
+    if constexpr (sizeof...(transposed_kernel_types_) != 0)
+        expect_dots_pack_transposed<scalar_type_>(stats, backend, packed_size_fn, dots_fn, packed_shape_fn,
+                                                  transposed_kernels..., a, b, b_packed, c_reference, rows, columns,
+                                                  depth, a_stride, b_stride, special, c, c_stride / sizeof(result_t));
+}
+
+/** Packed GEMM over @c dots_packed_cases through @c check_dots_packed_case, after the block-scale
+ *  and BF16 edge contracts of the type. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename pack_size_kernel_type_,
           typename packed_shape_kernel_type_, typename pack_kernel_type_, typename dots_kernel_type_,
           typename... transposed_kernel_types_>
@@ -1572,148 +1751,21 @@ template <typename scalar_type_, typename backend_type_ = host_backend_t, typena
 error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ packed_size_fn,
                                packed_shape_kernel_type_ packed_shape_fn, pack_kernel_type_ pack_fn,
                                dots_kernel_type_ dots_fn, transposed_kernel_types_... transposed_kernels) {
-    constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
-    using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::dot_result_t;
-    using reference_t = bounded_reference_for<scalar_type_, result_t>;
-    constexpr bool host = std::is_same_v<backend_type_, host_backend_t>;
-
     error_stats_t stats(comparison_family_t::bounded_k);
-    if constexpr (format.block_size != 0)
+    if constexpr (nk_block_scaled_format_of_dtype(scalar_type_::dtype()).block_size != 0)
         expect_dots_block_scales<scalar_type_>(stats, backend, packed_size_fn, pack_fn, dots_fn);
-    if constexpr (scalar_type_::dtype() == nk_bf16_k)
+    if constexpr (std::numeric_limits<scalar_type_>::max_exponent == std::numeric_limits<float>::max_exponent &&
+                  std::numeric_limits<scalar_type_>::digits < std::numeric_limits<float>::digits)
         expect_dots_bf16_edges(stats, backend, packed_size_fn, pack_fn, dots_fn, transposed_kernels...);
-
     split_mix_generator_t generator(case_stream_key());
-    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
-    std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
-    std::vector<dots_packed_case_t> cases = dots_packed_cases<scalar_type_>();
-    if constexpr (dots_sweep_holds_plain_packs_k || sizeof...(transposed_kernel_types_) != 0)
-        for (dots_packed_case_t const &test_case : dots_special_cases<scalar_type_>()) cases.push_back(test_case);
-
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
-        for (dots_packed_case_t const &test_case : cases) {
-            std::size_t const rows = test_case.rows, columns = test_case.columns;
-            std::size_t const depth = nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple;
-            stats.error_bound = nk_dot_error_bound(scalar_type_::dtype(), depth);
-            std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
-            bool const padded = test_case.strides == dots_strides_t::padded_k;
-            bool const special = test_case.operands == dots_operands_t::special_k;
-            bool const wide = test_case.operands == dots_operands_t::wide_scales_k;
-            std::size_t const a_stride = backend.row_stride(row_bytes) + (padded ? stride_padding_v<scalar_type_> : 0);
-            std::size_t b_stride = row_bytes + (padded ? stride_step_v<scalar_type_> : 0);
-            if (padded && b_stride % 16 == 0) b_stride += stride_step_v<scalar_type_>;
-            // Padded host output rows lie an odd byte count apart, but for typed sweep reads
-            std::size_t const c_stride = columns * sizeof(result_t) + (!padded            ? 0
-                                                                       : host && !special ? 1
-                                                                                          : 3 * sizeof(result_t));
-            std::size_t const a_stride_values = a_stride / sizeof(scalar_t),
-                              b_stride_values = b_stride / sizeof(scalar_t);
-
-            auto a = make_vector<scalar_t>(backend, rows * a_stride_values * dimensions_per_value),
-                 b = make_vector<scalar_t>(backend, columns * b_stride_values * dimensions_per_value);
-            auto c = make_vector<result_t>(backend, nk::divide_round_up(rows * c_stride, sizeof(result_t)));
-            std::size_t const packed_bytes = pack_size_bytes(stats, packed_size_fn, columns, depth);
-            auto b_packed = make_vector<std::byte>(backend, packed_bytes),
-                 b_windows = make_vector<std::byte>(backend, packed_bytes);
-            nk_workspace_t const workspace = workspace_of(stats, backend, dots_fn, rows, columns, depth);
-            auto scratch = make_vector<std::byte>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
-
-            fill_random(generator, a), fill_random(generator, b);
-            if constexpr (std::is_same_v<scalar_t, f64_t>) {
-                if (test_case.operands == dots_operands_t::ill_conditioned_k)
-                    fill_ill_conditioned(generator, a, a_stride_values, b, b_stride_values, rows, columns, depth);
-                if (test_case.operands == dots_operands_t::non_finite_k)
-                    fill_non_finite(a, a_stride_values, b, b_stride_values, columns, depth);
-            }
-            if (test_case.operands == dots_operands_t::largest_k)
-                std::fill_n(a.values_data(), a.size_values(), nk::finite_max<scalar_t>()),
-                    std::fill_n(b.values_data(), b.size_values(), nk::finite_min<scalar_t>());
-            fill_padding_canary(a, rows, row_bytes, a_stride), fill_padding_canary(b, columns, row_bytes, b_stride);
-            if (special &&
-                !place_dots_special(test_case.special, a, a_stride_values, rows, b, b_stride_values, columns, depth))
-                continue;
-            int const exponent_limit = wide ? 20 : 3, exponent_center = wide ? 100 : 0;
-            auto a_scales = random_scales<scalar_type_>(backend, generator, rows, depth, a_stride,
-                                                        wide ? 0x1.4p-70f : 1.5f, exponent_limit, exponent_center),
-                 b_scales = random_scales<scalar_type_>(backend, generator, columns, depth, b_stride,
-                                                        wide ? 0x1.bp-70f : 0.75f, exponent_limit, -exponent_center);
-            if constexpr (format.scale_dtype == nk_ue8m0_k)
-                if (wide && depth >= 2 * format.block_size) {
-                    a_scales.blocks.operator[](0, 0) = ue8m0_t::positive_min();
-                    a_scales.blocks.operator[](0, 1) = ue8m0_t::finite_max();
-                }
-
-            // One pack of every column, one in two column windows, then the shape
-            auto const b_operand = b_scales.operand(b.raw_values_data());
-            nk_size_t shape_columns = 0, shape_depth = 0;
-            fill_canary(b_packed), fill_canary(b_windows);
-            backend.call(pack_fn, b_operand, columns, depth, b_stride, b_packed.raw_values_data(), 0, columns);
-            backend.call(pack_fn, b_operand, columns, depth, b_stride, b_windows.raw_values_data(), 0, columns / 2);
-            backend.call(pack_fn, b_operand, columns, depth, b_stride, b_windows.raw_values_data(), columns / 2,
-                         columns);
-            backend.call(packed_shape_fn, b_packed.raw_values_data(), &shape_columns, &shape_depth);
-            if (!stats.expect_status(backend.synchronize())) return stats;
-            stats.expect_true(shape_columns == columns && shape_depth == depth, "packed_shape disagrees with the pack");
-            stats.expect_true(std::memcmp(b_packed.raw_values_data(), b_windows.raw_values_data(), packed_bytes) == 0,
-                              "two column windows pack differently from one pack of every column");
-
-            std::vector<reference_t> c_reference(rows * columns);
-            dots_reference<scalar_type_, reference_t>(
-                a_scales.operand(a.values_data()), b_scales.operand(b.values_data()), c_reference.data(), rows, columns,
-                depth, a_stride, b_stride, columns * sizeof(reference_t));
-            auto const launch = [&](void *scratch_data, std::size_t bytes) {
-                fill_canary(c);
-                backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
-                             c.raw_values_data(), rows, columns, depth, a_stride, c_stride, scratch_data, bytes);
-                return backend.synchronize();
-            };
-            auto const check = [&] {
-                // The tracked reference has no infinities, so the sweep answers to its own sums
-                if (special && dots_sweep_holds_plain_packs_k)
-                    expect_dots_special("packed dots", test_case.special, stats, c, c_stride / sizeof(result_t), a,
-                                        a_stride_values, b, b_stride_values, rows, columns, depth);
-                std::byte const *const c_bytes = reinterpret_cast<std::byte const *>(c.raw_values_data());
-                for (std::size_t cell = 0; !special && cell != rows * columns; ++cell) {
-                    result_t actual;
-                    std::memcpy(&actual, c_bytes + cell / columns * c_stride + cell % columns * sizeof(actual),
-                                sizeof(actual));
-                    stats.accumulate(actual, c_reference[cell]);
-                }
-                expect_padding_untouched(stats, c, rows, columns * sizeof(result_t), c_stride);
-            };
-            if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
-
-            if constexpr (host) {
-                auto const rejects = [&](std::size_t n, std::size_t k) {
-                    backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
-                                 c.raw_values_data(), rows, n, k, a_stride, c_stride, scratch.raw_values_data(),
-                                 workspace.fastest_bytes);
-                    return backend.synchronize() == nk_unexpected_dimensions_k;
-                };
-                stats.expect_true(rejects(columns + 1, depth), "packed dots accepted a different column count");
-                stats.expect_true(rejects(columns, depth + 1), "packed dots accepted a different depth");
-            }
-
-            // A header no capability stamped is refused, and so is a stream given to a CPU
-            if (!stats.expect_status(backend.zero(b_windows.raw_values_data(), packed_bytes))) return stats;
-            backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_windows.raw_values_data(),
-                         c.raw_values_data(), rows, columns, depth, a_stride, c_stride, scratch.raw_values_data(),
-                         workspace.fastest_bytes);
-            stats.expect_true(backend.synchronize() == nk_pack_mismatch_k, "packed read a header of no capability");
-            if constexpr (host)
-                stats.expect_true(kernel_of(dots_fn)(a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
-                                                     c.raw_values_data(), rows, columns, depth, a_stride, c_stride,
-                                                     scratch.raw_values_data(), workspace.fastest_bytes,
-                                                     reinterpret_cast<nk_stream_t>(&stats)) ==
-                                      nk_device_memory_mismatch_k,
-                                  "a CPU packed call took a stream");
-            if constexpr (sizeof...(transposed_kernel_types_) != 0)
-                expect_dots_pack_transposed<scalar_type_>(
-                    stats, backend, packed_size_fn, dots_fn, packed_shape_fn, transposed_kernels..., a, b, b_packed,
-                    c_reference, rows, columns, depth, a_stride, b_stride, special ? &test_case.special : nullptr, c,
-                    c_stride / sizeof(result_t));
-        }
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<dots_packed_case_t> const cases = dots_packed_cases<scalar_type_>();
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        dots_packed_case_t const &test_case = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", test_case, trial);
+        check_dots_packed_case<scalar_type_>(stats, backend, packed_size_fn, packed_shape_fn, pack_fn, dots_fn,
+                                             generator, test_case, transposed_kernels...);
+    }
     return stats;
 }
 
@@ -1728,6 +1780,94 @@ error_stats_t test_dots_packed(pack_size_kernel_type_ packed_size_fn, packed_sha
                                                          pack_fn, dots_fn, transposed_kernels...);
 }
 
+/** One packed-gradients case: B's gradient shaped @b [columns,depth] from C's gradient shaped
+ *  @b [rows,columns] and A shaped @b [rows,depth], all rows padded past their width. */
+struct dots_gradients_case_t {
+
+    /** Rows of C's gradient and of A. */
+    std::size_t rows;
+
+    /** Columns of C's gradient and rows of B's gradient. */
+    std::size_t columns;
+
+    /** Columns of A and of B's gradient. */
+    std::size_t depth;
+
+    /** The special-values sweep case placed in A or C's gradient, if any. */
+    std::optional<special_case_t> special {};
+};
+
+/** The row a failed gradients case prints, like "7×9×13". */
+inline std::string format_as(dots_gradients_case_t const &test_case) {
+    std::string row = fmt::format("{}×{}×{}", test_case.rows, test_case.columns, test_case.depth);
+    if (test_case.special) fmt::format_to(std::back_inserter(row), ", {}", *test_case.special);
+    return row;
+}
+
+/** Single cells, odd edges, a full and a partial 256-row panel, then the special-values sweep
+ *  over two rows by four columns, of full vectors or a tail past them. */
+inline std::vector<dots_gradients_case_t> dots_gradients_cases() {
+    std::vector<dots_gradients_case_t> cases {{1, 1, 1}, {7, 9, 13}, {256, 16, 24}, {300, 17, 29}, {513, 25, 270}};
+    for (special_case_t const &sweep : special_cases()) cases.push_back({2, 4, special_width(sweep), sweep});
+    return cases;
+}
+
+/** One @c test_dots_packed_gradients case: random A and C's gradient against the tracked sum of
+ *  their products, or a sweep case against its IEEE result, saturated at the gradient's largest
+ *  value where finite, with B's gradient stride padding untouched. */
+template <typename scalar_type_, typename backend_type_, typename gradients_kernel_type_>
+void check_dots_gradients_case(error_stats_t &stats, backend_type_ &backend, gradients_kernel_type_ gradients_fn,
+                               split_mix_generator_t &generator, dots_gradients_case_t const &test_case) {
+    using scalar_t = scalar_type_;
+    using gradient_t = typename scalar_type_::gradient_t;
+    using raw_gradient_t = typename gradient_t::raw_t;
+    using value_t = tracked<reference_for<scalar_t>>;
+    std::size_t const rows = test_case.rows, columns = test_case.columns, depth = test_case.depth;
+    std::size_t const c_values = columns + 3, a_values = depth + 5, b_values = depth + 7;
+    std::size_t const input_rows = rows + test_case.special.has_value();
+    double const bound = (rows + 2) * nk_accumulation_error_bound(gradient_t::dtype());
+    double const largest = to_double(gradient_t::finite_max());
+    std::uniform_real_distribution<raw_gradient_t> gradient_distribution(-1, 1);
+    auto c_gradient = make_vector<gradient_t>(backend, input_rows * c_values);
+    auto a = make_vector<scalar_t>(backend, input_rows * a_values);
+    auto b_gradient = make_vector<gradient_t>(backend, columns * b_values);
+    fill_random(generator, a), fill_canary(b_gradient);
+    for (std::size_t index = 0; index < c_gradient.size(); ++index)
+        c_gradient[index] = gradient_distribution(generator);
+    if (test_case.special) {
+        special_case_t const &sweep = *test_case.special;
+        bool const placed = sweep.index % 2 == 0 ? place_special(sweep, a, rows, depth, a_values)
+                                                 : place_special(sweep, c_gradient, rows, columns, c_values);
+        if (!placed) return;
+    }
+    auto const inputs = strided_matrix(a.data(), rows, depth, a_values);
+    auto const upstream = strided_matrix(c_gradient.data(), rows, columns, c_values);
+    auto const results = strided_matrix(b_gradient.data(), columns, depth, b_values);
+    backend.call(gradients_fn, upstream.raw_values_data(), inputs.raw_values_data(), results.raw_values_data(), rows,
+                 columns, depth, upstream.stride_bytes(0), inputs.stride_bytes(0), results.stride_bytes(0));
+    if (!stats.expect_status(backend.synchronize())) return;
+    expect_padding_untouched(stats, b_gradient, columns, depth * sizeof(gradient_t), results.stride_bytes(0));
+    for (std::size_t column = 0; column < columns; ++column)
+        for (std::size_t index = 0; index < depth; ++index) {
+            value_t sum;
+            for (std::size_t row = 0; row < rows; ++row)
+                sum = sum + value_t(upstream.operator[](row, column)) * value_t(inputs.operator[](row, index));
+            gradient_t const result = results.operator[](column, index);
+            double const tolerance = bound * sum.magnitude + (rows + 1) * half_ulp<gradient_t>(0);
+            if (!test_case.special) {
+                stats.accumulate_bounded(result, sum.value, tolerance);
+                continue;
+            }
+            double expected = to_double(sum.value);
+            // A finite true gradient saturates at the gradient type's largest value.
+            if (std::isfinite(expected)) expected = nk::min_of(nk::max_of(expected, -largest), largest);
+            if (special_value_holds(result, expected, tolerance)) continue;
+            report_special_failure("packed dots gradients", *test_case.special, column * depth + index,
+                                   to_double(result), expected);
+            return;
+        }
+}
+
 /** The gradient of a packed B, the transposed product of C's gradient and A, against an F64
  *  reference within @c nk_accumulation_error_bound of F32 per row, plus two, of each sum's
  *  magnitude, plus (rows + 1) · 2⁻¹⁵⁰ for products that round to subnormals. The stride padding of
@@ -1737,9 +1877,8 @@ error_stats_t test_dots_packed(pack_size_kernel_type_ packed_size_fn, packed_sha
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename gradients_kernel_type_>
 error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
     using scalar_t = scalar_type_;
-    struct shape_t {
-        std::size_t rows, columns, depth;
-    };
+    using gradient_t = typename scalar_type_::gradient_t;
+    using raw_gradient_t = typename gradient_t::raw_t;
     struct special_t {
         std::vector<double> c_gradient, a;
         std::size_t depth;
@@ -1750,12 +1889,10 @@ error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
     backend_type_ backend = make_backend<backend_type_>();
     error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
-    std::uniform_real_distribution<float> gradient_distribution(-1, 1);
     double const infinity = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
-    double const largest = (std::numeric_limits<float>::max)();
-    // The largest A of each dtype, and one far below it that still overflows past a tiny gradient
-    double const huge = std::is_same_v<scalar_t, bf16_t> ? 0x1p127 : 65504,
-                 wide = std::is_same_v<scalar_t, bf16_t> ? 0x1p100 : 0x1p15;
+    double const largest = to_double(gradient_t::finite_max());
+    double const huge = nk::min_of(0x1p127, to_double(scalar_t::finite_max()));
+    double const wide = std::ldexp(1.0, nk::min_of(100, std::ilogb(huge)));
     for (special_t const &values : {
              special_t {{0x1p127, -0x1p127}, {2, 2}, 1, {0}},
              special_t {{0x1p127, -0x1p127}, {2, 1}, 1, {0x1p127}},
@@ -1774,117 +1911,51 @@ error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
              special_t {{0x1p127, 0x1p127, -0x1p127, -0x1p127}, {huge, 2, huge, 2}, 1, {0}, largest},
          }) {
         std::size_t const rows = values.c_gradient.size(), depth = values.depth;
-        auto c_gradient = make_vector<f32_t>(backend, rows);
+        auto c_gradient = make_vector<gradient_t>(backend, rows);
         auto a = make_vector<scalar_t>(backend, rows * depth);
-        auto b_gradient = make_vector<f32_t>(backend, depth);
-        for (std::size_t row = 0; row < rows; ++row) c_gradient[row] = narrow<f32_t>(values.c_gradient[row]);
+        auto b_gradient = make_vector<gradient_t>(backend, depth);
+        for (std::size_t row = 0; row < rows; ++row) c_gradient[row] = narrow<gradient_t>(values.c_gradient[row]);
         for (std::size_t index = 0; index < rows * depth; ++index) a[index] = narrow<scalar_t>(values.a[index]);
         fill_canary(b_gradient);
         backend.call(gradients_fn, c_gradient.raw_values_data(), a.raw_values_data(), b_gradient.raw_values_data(),
-                     rows, 1, depth, sizeof(nk_f32_t), depth * sizeof(scalar_t), depth * sizeof(nk_f32_t));
+                     rows, 1, depth, sizeof(raw_gradient_t), depth * sizeof(scalar_t), depth * sizeof(raw_gradient_t));
         if (!stats.expect_status(backend.synchronize())) return stats;
         for (std::size_t depth_index = 0; depth_index < depth; ++depth_index) {
             stats.accumulate_bounded(b_gradient[depth_index], values.expected[depth_index], values.bound);
         }
     }
     {
-        // Pitches of 5, 3 and 5 bytes, which no typed read may assume aligned: three rows of one
-        // column and depth one
-        constexpr std::size_t rows = 3, c_pitch = 5, a_pitch = sizeof(scalar_t) + 1, b_pitch = 5;
+        // Odd byte strides deliberately misalign typed reads and writes.
+        constexpr std::size_t rows = 3, c_pitch = sizeof(gradient_t) + 1, a_pitch = sizeof(scalar_t) + 1,
+                              b_pitch = c_pitch;
         auto c_gradient = make_vector<std::byte>(backend, rows * c_pitch);
         auto a = make_vector<std::byte>(backend, rows * a_pitch);
-        auto b_gradient = make_vector<std::byte>(backend, b_pitch + sizeof(nk_f32_t));
+        auto b_gradient = make_vector<std::byte>(backend, b_pitch + sizeof(raw_gradient_t));
         double expected = 0;
         for (std::size_t row = 0; row < rows; ++row) {
-            f32_t const gradient = narrow<f32_t>(0.5 + row);
+            gradient_t const gradient = narrow<gradient_t>(0.5 + row);
             scalar_t const value = narrow<scalar_t>(1.0 - 0.25 * row);
             std::memcpy(c_gradient.raw_values_data() + row * c_pitch, &gradient, sizeof(gradient));
             std::memcpy(a.raw_values_data() + row * a_pitch, &value, sizeof(value));
             expected += to_double(gradient) * to_double(value);
         }
         std::byte *const output = b_gradient.raw_values_data() + 1;
-        backend.call(gradients_fn, reinterpret_cast<nk_f32_t const *>(c_gradient.raw_values_data()),
+        backend.call(gradients_fn, reinterpret_cast<raw_gradient_t const *>(c_gradient.raw_values_data()),
                      reinterpret_cast<typename scalar_t::raw_t const *>(a.raw_values_data()),
-                     reinterpret_cast<nk_f32_t *>(output), rows, 1, 1, c_pitch, a_pitch, b_pitch);
+                     reinterpret_cast<raw_gradient_t *>(output), rows, 1, 1, c_pitch, a_pitch, b_pitch);
         if (!stats.expect_status(backend.synchronize())) return stats;
-        f32_t result;
+        gradient_t result;
         std::memcpy(&result, output, sizeof(result));
-        stats.accumulate_bounded(result, expected, (rows + 2) * nk_accumulation_error_bound(nk_f32_k) * expected);
+        stats.accumulate_bounded(result, expected,
+                                 (rows + 2) * nk_accumulation_error_bound(gradient_t::dtype()) * expected);
     }
-    // The special-values sweep in A or in C's gradient, over two rows of four columns
-    for (special_case_t const &sweep : special_cases()) {
-        std::size_t const rows = 2, columns = 4, depth = special_width(sweep);
-        std::size_t const c_values = columns + 3, a_values = depth + 5, b_values = depth + 7;
-        nk_f64_t const bound = (rows + 2) * nk_accumulation_error_bound(nk_f32_k);
-        auto c_gradient = make_vector<f32_t>(backend, (rows + 1) * c_values);
-        auto a = make_vector<scalar_t>(backend, (rows + 1) * a_values);
-        auto b_gradient = make_vector<f32_t>(backend, columns * b_values);
-        fill_random(generator, a);
-        for (std::size_t index = 0; index < c_gradient.size(); ++index)
-            c_gradient[index] = gradient_distribution(generator);
-        bool const in_a = sweep.index % 2 == 0;
-        if (!(in_a ? place_special(sweep, a, rows, depth, a_values)
-                   : place_special(sweep, c_gradient, rows, columns, c_values)))
-            continue;
-        backend.call(gradients_fn, c_gradient.raw_values_data(), a.raw_values_data(), b_gradient.raw_values_data(),
-                     rows, columns, depth, c_values * sizeof(nk_f32_t), a_values * sizeof(scalar_t),
-                     b_values * sizeof(nk_f32_t));
-        if (!stats.expect_status(backend.synchronize())) return stats;
-        bool reported = false;
-        for (std::size_t column = 0; column < columns && !reported; ++column)
-            for (std::size_t depth_index = 0; depth_index < depth && !reported; ++depth_index) {
-                double expected = 0, magnitude = 0;
-                for (std::size_t row = 0; row < rows; ++row) {
-                    double const term = to_double(c_gradient[row * c_values + column]) *
-                                        to_double(a[row * a_values + depth_index]);
-                    expected += term, magnitude += std::fabs(term);
-                }
-                f32_t const result = b_gradient[column * b_values + depth_index];
-                // A finite true gradient saturates at F32's largest value, as the kernels document
-                if (std::isfinite(expected)) expected = nk::min_of(nk::max_of(expected, -largest), largest);
-                if (special_value_holds(result, expected, bound * magnitude + (rows + 1) * 0x1p-150)) continue;
-                report_special_failure("packed dots gradients", sweep, column * depth + depth_index, to_double(result),
-                                       expected);
-                reported = true;
-            }
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<dots_gradients_case_t> const cases = dots_gradients_cases();
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        dots_gradients_case_t const &test_case = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", test_case, trial);
+        check_dots_gradients_case<scalar_type_>(stats, backend, gradients_fn, generator, test_case);
     }
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
-        for (shape_t const dimensions : {shape_t {1, 1, 1}, shape_t {7, 9, 13}, shape_t {256, 16, 24},
-                                         shape_t {300, 17, 29}, shape_t {513, 25, 270}}) {
-            std::size_t const rows = dimensions.rows, columns = dimensions.columns, depth = dimensions.depth;
-            std::size_t const c_values = columns + 3, a_values = depth + 5, b_values = depth + 7;
-            nk_f64_t const bound = (rows + 2) * nk_accumulation_error_bound(nk_f32_k);
-            auto c_gradient = make_vector<f32_t>(backend, rows * c_values);
-            auto a = make_vector<scalar_t>(backend, rows * a_values);
-            auto b_gradient = make_vector<f32_t>(backend, columns * b_values);
-            fill_random(generator, a), fill_canary(b_gradient);
-            for (std::size_t index = 0; index < rows * c_values; ++index)
-                c_gradient[index] = gradient_distribution(generator);
-            std::vector<nk_f32_t> canaries(columns * b_values);
-            std::memcpy(canaries.data(), b_gradient.raw_values_data(), b_gradient.size_bytes());
-
-            backend.call(gradients_fn, c_gradient.raw_values_data(), a.raw_values_data(), b_gradient.raw_values_data(),
-                         rows, columns, depth, c_values * sizeof(nk_f32_t), a_values * sizeof(scalar_t),
-                         b_values * sizeof(nk_f32_t));
-            if (!stats.expect_status(backend.synchronize())) return stats;
-
-            for (std::size_t column = 0; column < columns; ++column) {
-                for (std::size_t depth_index = 0; depth_index < depth; ++depth_index) {
-                    double expected = 0, magnitude = 0;
-                    for (std::size_t row = 0; row < rows; ++row) {
-                        double const term = to_double(c_gradient[row * c_values + column]) *
-                                            to_double(a[row * a_values + depth_index]);
-                        expected += term, magnitude += std::fabs(term);
-                    }
-                    stats.accumulate_bounded(b_gradient[column * b_values + depth_index], expected,
-                                             bound * magnitude + (rows + 1) * 0x1p-150);
-                }
-                stats.expect_true(std::memcmp(b_gradient.raw_values_data() + column * b_values + depth,
-                                              canaries.data() + column * b_values + depth,
-                                              (b_values - depth) * sizeof(nk_f32_t)) == 0,
-                                  "the gradient wrote past its depth");
-            }
-        }
     return stats;
 }
 
@@ -1922,83 +1993,91 @@ inline std::vector<dots_symmetric_case_t> dots_symmetric_cases() {
     };
 }
 
-/** Symmetric GEMM, A × Aᵀ, over @c dots_symmetric_cases against @c dots_symmetric_reference, on
- *  and above the diagonal of the computed rows, with everything else in the output untouched.
- *  MX vectors of two blocks or more pass through @c fill_cancelling_blocks, the last cancelling.
+/** The row a failed Gram-matrix case prints, like "129×300, rows 5..45, padded". */
+inline std::string format_as(dots_symmetric_case_t const &test_case) {
+    return fmt::format("{}×{}, rows {}..{}, {}", test_case.count, test_case.depth, test_case.rows_begin,
+                       test_case.rows_end, test_case.strides);
+}
+
+/** One @c test_dots_symmetric case against @c dots_symmetric_reference at every workspace size, on
+ *  and above the diagonal of the computed rows, with everything else in the output untouched. */
+template <typename scalar_type_, typename backend_type_, typename symmetric_kernel_type_>
+void check_dots_symmetric_case(error_stats_t &stats, backend_type_ &backend, symmetric_kernel_type_ symmetric_fn,
+                               nk_f64_t baseline_unit, split_mix_generator_t &generator,
+                               dots_symmetric_case_t const &test_case) {
+    static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
+    using scalar_t = typename nk::type_for<format.element_dtype>::type;
+    using result_t = typename scalar_type_::dot_result_t;
+    using reference_t = bounded_reference_for<scalar_type_, result_t>;
+    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
+    std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
+    std::size_t const count = test_case.count, rows_begin = test_case.rows_begin;
+    std::size_t const rows_end = nk::min_of(count, test_case.rows_end);
+    std::size_t const depth = nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple;
+    stats.error_bound = baseline_unit == 0 ? nk_dot_error_bound(scalar_type_::dtype(), depth)
+                                           : nk_error_bound_t {0, nk_error_gamma_(depth + 1, baseline_unit), 0};
+    std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
+    bool const padded = test_case.strides == dots_strides_t::padded_k;
+    std::size_t const stride = backend.row_stride(row_bytes) + (padded ? stride_padding_v<scalar_type_> : 0);
+    // Padded output rows lie an odd number of bytes apart on the host
+    std::size_t const c_stride = count * sizeof(result_t) +
+                                 (padded ? backend_type_::output_padding(3 * sizeof(result_t)) : 0);
+    std::size_t const stride_values = stride / sizeof(scalar_t);
+
+    auto a = make_vector<scalar_t>(backend, count * stride_values * dimensions_per_value);
+    backend_vector<std::byte, backend_type_> c = make_vector<std::byte>(backend, count * c_stride);
+    fill_random(generator, a);
+    // A NaN in a vector past an interior row window still reaches the window's last column
+    if constexpr (std::numeric_limits<scalar_t>::has_quiet_NaN)
+        if (rows_begin != 0 && rows_end < count)
+            strided_matrix(a.data(), count, depth, stride_values).operator[](count - 1, 0) = scalar_t::quiet_nan();
+    fill_padding_canary(a, count, row_bytes, stride);
+    // An NVFP4 tensor scale whose square is an F32 subnormal, never rounded on the way
+    operand_scales<scalar_type_, backend_type_> scales = random_scales<scalar_type_>(backend, generator, count, depth,
+                                                                                     stride, 0x1.4p-66f);
+    if constexpr (format.scale_dtype == nk_ue8m0_k)
+        if (depth >= 2 * format.block_size) fill_cancelling_blocks<scalar_type_>(a, scales, count, stride_values, 1);
+
+    nk_workspace_t const workspace = workspace_of(stats, backend, symmetric_fn, count, depth, rows_begin,
+                                                  test_case.rows_end);
+    auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+    std::vector<reference_t> c_reference(count * count);
+    dots_symmetric_reference(scales.view(a.values_data(), count, depth, stride),
+                             nk::matrix_span<reference_t> {c_reference.data(), count, count}, rows_begin, rows_end);
+    auto const launch = [&](std::span<nk::byte_t> buffer) {
+        fill_canary(c);
+        backend.call(kernel_of(symmetric_fn), scales.operand(a.raw_values_data()), count, depth, stride,
+                     reinterpret_cast<typename result_t::raw_t *>(c.raw_values_data()), c_stride, rows_begin,
+                     test_case.rows_end, buffer.data(), buffer.size());
+        return backend.synchronize();
+    };
+    auto const check = [&] {
+        nk::matrix_view<reference_t> const expected {c_reference.data(), count, count};
+        for (std::size_t row = rows_begin; row < rows_end; row++)
+            for (std::size_t column = row; column < count; column++) {
+                result_t actual;
+                std::memcpy(&actual, c.raw_values_data() + row * c_stride + column * sizeof(actual), sizeof(actual));
+                stats.accumulate(actual, expected.operator[](row, column));
+            }
+        expect_symmetric_untouched<result_t>(stats, c, count, c_stride, rows_begin, rows_end);
+    };
+    [[maybe_unused]] bool const accepted = expect_workspace_sizes(stats, workspace, scratch, launch, check);
+}
+
+/** Symmetric GEMM, A × Aᵀ, over @c dots_symmetric_cases through @c check_dots_symmetric_case. MX
+ *  vectors of two blocks or more pass through @c fill_cancelling_blocks, the last cancelling.
  *  External baselines summing plainly pass the unit roundoff they sum in as @p baseline_unit, and
  *  zero holds the kernel to @c nk_dot_error_bound. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename symmetric_kernel_type_>
 error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ symmetric_fn, nk_f64_t baseline_unit) {
-    constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
-    using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::dot_result_t;
-    using reference_t = bounded_reference_for<scalar_type_, result_t>;
-    constexpr bool host = std::is_same_v<backend_type_, host_backend_t>;
-
     error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
-    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
-    std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
+    deadline_t const deadline = test_run.settings.deadline();
     std::vector<dots_symmetric_case_t> const cases = dots_symmetric_cases();
-
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
-        for (dots_symmetric_case_t const &test_case : cases) {
-            std::size_t const count = test_case.count, rows_begin = test_case.rows_begin;
-            std::size_t const rows_end = nk::min_of(count, test_case.rows_end);
-            std::size_t const depth = nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple;
-            stats.error_bound = baseline_unit == 0 ? nk_dot_error_bound(scalar_type_::dtype(), depth)
-                                                   : nk_error_bound_t {0, nk_error_gamma_(depth + 1, baseline_unit), 0};
-            std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
-            bool const padded = test_case.strides == dots_strides_t::padded_k;
-            std::size_t const stride = backend.row_stride(row_bytes) + (padded ? stride_padding_v<scalar_type_> : 0);
-            // Padded output rows lie an odd number of bytes apart on the host
-            std::size_t const c_stride = count * sizeof(result_t) + (!padded ? 0 : host ? 1 : 3 * sizeof(result_t));
-            std::size_t const stride_values = stride / sizeof(scalar_t);
-
-            auto a = make_vector<scalar_t>(backend, count * stride_values * dimensions_per_value);
-            backend_vector<std::byte, backend_type_> c = make_vector<std::byte>(backend, count * c_stride);
-            fill_random(generator, a);
-            // A NaN in a vector past an interior row window still reaches the window's last column
-            bool const non_finite = std::is_same_v<scalar_t, f64_t> && rows_begin != 0 && rows_end < count;
-            if constexpr (std::is_same_v<scalar_t, f64_t>)
-                if (non_finite) {
-                    f64_t *const vectors = a.values_data();
-                    vectors[(count - 1) * stride_values] = f64_t::quiet_nan();
-                }
-            fill_padding_canary(a, count, row_bytes, stride);
-            // An NVFP4 tensor scale whose square is an F32 subnormal, never rounded on the way
-            operand_scales<scalar_type_, backend_type_> scales = random_scales<scalar_type_>(backend, generator, count,
-                                                                                             depth, stride, 0x1.4p-66f);
-            if constexpr (format.scale_dtype == nk_ue8m0_k)
-                if (depth >= 2 * format.block_size)
-                    fill_cancelling_blocks<scalar_type_>(a, scales, count, stride_values, 1);
-
-            nk_workspace_t const workspace = workspace_of(stats, backend, symmetric_fn, count, depth, rows_begin,
-                                                          test_case.rows_end);
-            auto scratch = make_vector<std::byte>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
-            std::vector<reference_t> c_reference(count * count);
-            dots_symmetric_reference<scalar_type_, reference_t>(scales.operand(a.values_data()), count, depth, stride,
-                                                                c_reference.data(), count * sizeof(reference_t),
-                                                                rows_begin, rows_end);
-            auto const launch = [&](void *scratch_data, std::size_t bytes) {
-                fill_canary(c);
-                backend.call(kernel_of(symmetric_fn), scales.operand(a.raw_values_data()), count, depth, stride,
-                             reinterpret_cast<typename result_t::raw_t *>(c.raw_values_data()), c_stride, rows_begin,
-                             test_case.rows_end, scratch_data, bytes);
-                return backend.synchronize();
-            };
-            auto const check = [&] {
-                for (std::size_t row = rows_begin; row < rows_end; row++)
-                    for (std::size_t column = row; column < count; column++) {
-                        result_t actual;
-                        std::memcpy(&actual, c.raw_values_data() + row * c_stride + column * sizeof(actual),
-                                    sizeof(actual));
-                        stats.accumulate(actual, c_reference[row * count + column]);
-                    }
-                expect_symmetric_untouched<result_t>(stats, c, count, c_stride, rows_begin, rows_end);
-            };
-            if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
-        }
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        dots_symmetric_case_t const &test_case = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", test_case, trial);
+        check_dots_symmetric_case<scalar_type_>(stats, backend, symmetric_fn, baseline_unit, generator, test_case);
     }
     return stats;
 }
@@ -2054,7 +2133,8 @@ error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_
     split_mix_generator_t generator(case_stream_key());
     std::size_t const aligned_stride = backend.row_stride(row_bytes), output_stride = count * sizeof(result_t);
     std::size_t const odd_stride = row_bytes % 16 == 15 ? row_bytes + 2 : row_bytes + 1;
-    auto const scales = random_scales<scalar_type_>(backend, generator, count, depth, aligned_stride, 1.5f);
+    operand_scales<scalar_type_, backend_type_> scales = random_scales<scalar_type_>(backend, generator, count, depth,
+                                                                                     aligned_stride, 1.5f);
     auto rows = make_vector<std::byte>(backend, count * (aligned_stride + odd_stride) + 16);
     auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, count, depth));
     auto output = make_vector<result_t>(backend, count * 2 * count);
@@ -2065,9 +2145,10 @@ error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_
     auto *cells = output.raw_values_data();
     void const *b_packed = packed.raw_values_data();
     // A pack of another capability is refused before its operands, so dots_fn's own packs B
-    using operand_t = decltype(scales.operand(aligned));
+    using operand_t = typename operand_scales<scalar_type_, backend_type_>::template operand_t<raw_t const *>;
     using pack_t = nk_status_t (*)(operand_t, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t, nk_size_t,
                                    nk_stream_t);
+    nk_capability_t packed_by = 0;
     for (nk_capability_t bit = 1; bit; bit <<= 1) {
         nk_kernel_punned_t found = nullptr, pack = nullptr;
         nk_capability_t capability = 0;
@@ -2079,7 +2160,9 @@ error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_
             continue;
         backend.call(reinterpret_cast<pack_t>(pack), scales.operand(aligned), count, depth, aligned_stride,
                      packed.raw_values_data(), 0, count);
+        packed_by |= capability;
     }
+    if (!stats.expect_true(packed_by != 0, "dots_fn is not dispatchable in this build")) return stats;
     stats.expect_true(backend.refuses_misaligned(dots_fn, scales.operand(shifted), b_packed, cells, count, count, depth,
                                                  aligned_stride, output_stride, nullptr, 0),
                       "packed took an A off 16 bytes");
@@ -2134,6 +2217,11 @@ struct matrix_shape_t {
     std::size_t rows, columns, depth;
 };
 
+/** The row a failed distance-matrix case prints, like "17×33×523". */
+inline std::string format_as(matrix_shape_t const &shape) {
+    return fmt::format("{}×{}×{}", shape.rows, shape.columns, shape.depth);
+}
+
 /** The configured shape, then one to three rows and columns over depths off every vector width, and
  *  a depth past one 512-bit tile over odd tile edges. */
 inline std::vector<matrix_shape_t> matrix_shapes() {
@@ -2144,6 +2232,57 @@ inline std::vector<matrix_shape_t> matrix_shapes() {
             {17, 33, 523}};
 }
 
+/** One @c test_sets_packed case against @c jaccards_reference or @c hammings_reference at every
+ *  workspace size, after a different column count is refused. */
+template <typename scalar_type_, nk_kernel_kind_t kind_, typename pack_size_kernel_type_, typename pack_kernel_type_,
+          typename sets_kernel_type_>
+void check_sets_packed_case(error_stats_t &stats, pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
+                            sets_kernel_type_ sets_fn, split_mix_generator_t &generator, matrix_shape_t const &shape) {
+    constexpr bool jaccard = kind_ == nk_kernel_jaccard_k;
+    using scalar_t = scalar_type_;
+    using result_t =
+        std::conditional_t<jaccard, typename scalar_t::jaccard_result_t, typename scalar_t::hamming_result_t>;
+    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
+    std::size_t const rows = shape.rows, columns = shape.columns;
+    std::size_t const depth = nk::divide_round_up(shape.depth, dimensions_per_value) * dimensions_per_value;
+    std::size_t const stride = nk::divide_round_up(depth, 8) * sizeof(scalar_t);
+    std::size_t const stride_dimensions = stride / sizeof(scalar_t) * dimensions_per_value;
+    std::size_t const c_stride = columns * sizeof(result_t);
+
+    auto a = make_vector<scalar_t>(rows * stride_dimensions), b = make_vector<scalar_t>(columns * stride_dimensions);
+    auto c = make_vector<result_t>(rows * columns), c_reference = make_vector<result_t>(rows * columns);
+    nk::vector<std::byte> b_packed = make_vector<std::byte>(pack_size_bytes(stats, packed_size_fn, columns, depth));
+    fill_random(generator, a);
+    fill_random(generator, b);
+    if constexpr (jaccard) std::memset(a.raw_values_data(), 0, stride), std::memset(b.raw_values_data(), 0, stride);
+
+    if (!stats.expect_status(
+            pack_fn(b.raw_values_data(), columns, depth, stride, b_packed.raw_values_data(), 0, columns, nullptr)))
+        return;
+    if constexpr (jaccard)
+        jaccards_reference<scalar_t>({a.data(), rows, depth}, {b.data(), columns, depth},
+                                     {c_reference.data(), rows, columns});
+    else
+        hammings_reference<scalar_t>({a.data(), rows, depth}, {b.data(), columns, depth},
+                                     {c_reference.data(), rows, columns});
+
+    nk_workspace_t const workspace = workspace_of(stats, host_backend_t {}, sets_fn, rows, columns, depth);
+    auto scratch = make_vector<nk::byte_t>(workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+    stats.expect_true(kernel_of(sets_fn)(a.raw_values_data(), b_packed.raw_values_data(), c.raw_values_data(), rows,
+                                         columns + 1, depth, stride, c_stride, scratch.raw_values_data(),
+                                         workspace.fastest_bytes, nullptr) == nk_unexpected_dimensions_k,
+                      "packed distances accepted a different column count");
+    auto const launch = [&](std::span<nk::byte_t> buffer) {
+        fill_canary(c);
+        return kernel_of(sets_fn)(a.raw_values_data(), b_packed.raw_values_data(), c.raw_values_data(), rows, columns,
+                                  depth, stride, c_stride, buffer.data(), buffer.size(), nullptr);
+    };
+    auto const check = [&] {
+        for (std::size_t index = 0; index < rows * columns; index++) stats.accumulate(c[index], c_reference[index]);
+    };
+    [[maybe_unused]] bool const accepted = expect_workspace_sizes(stats, workspace, scratch, launch, check);
+}
+
 /** Batched Hamming or Jaccard distances, as @p kind_ picks, with a packed B matrix over
  *  @c matrix_shapes, exact for Hamming and within F32 rounding for Jaccard against the packed
  *  reference loops. Row 0 of A and column 0 of B are empty for Jaccard, so the union of cell
@@ -2152,59 +2291,61 @@ template <typename scalar_type_, nk_kernel_kind_t kind_, typename pack_size_kern
           typename sets_kernel_type_>
 error_stats_t test_sets_packed(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
                                sets_kernel_type_ sets_fn) {
+    error_stats_t stats(kind_ == nk_kernel_jaccard_k ? nk_jaccard_error_bound(scalar_type_::dtype())
+                                                     : nk_error_bound_t {0, 0, 0});
+    split_mix_generator_t generator(case_stream_key());
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<matrix_shape_t> const cases = matrix_shapes();
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        matrix_shape_t const &shape = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", shape, trial);
+        check_sets_packed_case<scalar_type_, kind_>(stats, packed_size_fn, pack_fn, sets_fn, generator, shape);
+    }
+    return stats;
+}
+
+/** One @c test_sets_symmetric case over @p shape's rows at every workspace size. */
+template <typename scalar_type_, nk_kernel_kind_t kind_, typename symmetric_kernel_type_>
+void check_sets_symmetric_case(error_stats_t &stats, symmetric_kernel_type_ symmetric_fn,
+                               split_mix_generator_t &generator, matrix_shape_t const &shape) {
     constexpr bool jaccard = kind_ == nk_kernel_jaccard_k;
     using scalar_t = scalar_type_;
-    using result_t = std::conditional_t<jaccard, f32_t, u32_t>;
-
-    error_stats_t stats(jaccard ? nk_jaccard_error_bound(scalar_t::dtype()) : nk_error_bound_t {0, 0, 0});
-    split_mix_generator_t generator(case_stream_key());
+    using result_t =
+        std::conditional_t<jaccard, typename scalar_t::jaccard_result_t, typename scalar_t::hamming_result_t>;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
+    std::size_t const count = shape.rows;
+    std::size_t const depth = nk::divide_round_up(shape.depth, dimensions_per_value) * dimensions_per_value;
+    std::size_t const stride = nk::divide_round_up(depth, 8) * sizeof(scalar_t);
+    std::size_t const stride_dimensions = stride / sizeof(scalar_t) * dimensions_per_value;
+    std::size_t const c_stride = count * sizeof(result_t);
 
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
-        for (matrix_shape_t const &shape : matrix_shapes()) {
-            std::size_t const rows = shape.rows, columns = shape.columns;
-            std::size_t const depth = nk::divide_round_up(shape.depth, dimensions_per_value) * dimensions_per_value;
-            std::size_t const stride = nk::divide_round_up(depth, 8) * sizeof(scalar_t);
-            std::size_t const stride_dimensions = stride / sizeof(scalar_t) * dimensions_per_value;
-            std::size_t const c_stride = columns * sizeof(result_t);
+    auto a = make_vector<scalar_t>(count * stride_dimensions);
+    auto c = make_vector<result_t>(count * count), c_reference = make_vector<result_t>(count * count);
+    fill_random(generator, a);
+    if constexpr (jaccard) std::memset(a.raw_values_data(), 0, stride);
 
-            auto a = make_vector<scalar_t>(rows * stride_dimensions),
-                 b = make_vector<scalar_t>(columns * stride_dimensions);
-            auto c = make_vector<result_t>(rows * columns), c_reference = make_vector<result_t>(rows * columns);
-            nk::vector<std::byte> b_packed = make_vector<std::byte>(
-                pack_size_bytes(stats, packed_size_fn, columns, depth));
-            fill_random(generator, a);
-            fill_random(generator, b);
-            if constexpr (jaccard)
-                std::memset(a.raw_values_data(), 0, stride), std::memset(b.raw_values_data(), 0, stride);
+    if constexpr (jaccard)
+        jaccards_reference<scalar_t>({a.data(), count, depth}, {a.data(), count, depth},
+                                     {c_reference.data(), count, count});
+    else
+        hammings_reference<scalar_t>({a.data(), count, depth}, {a.data(), count, depth},
+                                     {c_reference.data(), count, count});
 
-            stats.expect_status(
-                pack_fn(b.raw_values_data(), columns, depth, stride, b_packed.raw_values_data(), 0, columns, nullptr));
-            if constexpr (jaccard)
-                jaccards_packed_reference<scalar_t>(a.values_data(), b.values_data(), c_reference.values_data(), rows,
-                                                    columns, depth, stride, stride, c_stride);
-            else
-                hammings_packed_reference<scalar_t>(a.values_data(), b.values_data(), c_reference.values_data(), rows,
-                                                    columns, depth, stride, stride, c_stride);
-
-            nk_workspace_t const workspace = workspace_of(stats, host_backend_t {}, sets_fn, rows, columns, depth);
-            auto scratch = make_vector<std::byte>(workspace.fastest_bytes + (workspace.fastest_bytes != 0));
-            stats.expect_true(kernel_of(sets_fn)(a.raw_values_data(), b_packed.raw_values_data(), c.raw_values_data(),
-                                                 rows, columns + 1, depth, stride, c_stride, scratch.raw_values_data(),
-                                                 workspace.fastest_bytes, nullptr) == nk_unexpected_dimensions_k,
-                              "packed distances accepted a different column count");
-            auto const launch = [&](void *scratch_data, std::size_t bytes) {
-                fill_canary(c);
-                return kernel_of(sets_fn)(a.raw_values_data(), b_packed.raw_values_data(), c.raw_values_data(), rows,
-                                          columns, depth, stride, c_stride, scratch_data, bytes, nullptr);
-            };
-            auto const check = [&] {
-                for (std::size_t index = 0; index < rows * columns; index++)
-                    stats.accumulate(c[index], c_reference[index]);
-            };
-            if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
-        }
-    return stats;
+    nk_workspace_t const workspace = workspace_of(stats, host_backend_t {}, symmetric_fn, count, depth, 0, count);
+    auto scratch = make_vector<nk::byte_t>(workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+    auto const launch = [&](std::span<nk::byte_t> buffer) {
+        fill_canary(c);
+        return kernel_of(symmetric_fn)(a.raw_values_data(), count, depth, stride, c.raw_values_data(), c_stride, 0,
+                                       count, buffer.data(), buffer.size(), nullptr);
+    };
+    auto const check = [&] {
+        nk::matrix_view<result_t> const actual {c.data(), count, count}, expected {c_reference.data(), count, count};
+        for (std::size_t row = 0; row < count; row++)
+            for (std::size_t column = row; column < count; column++)
+                stats.accumulate(actual.operator[](row, column), expected.operator[](row, column));
+        expect_symmetric_untouched<result_t>(stats, c, count, c_stride, 0, count);
+    };
+    [[maybe_unused]] bool const accepted = expect_workspace_sizes(stats, workspace, scratch, launch, check);
 }
 
 /** Symmetric Hamming or Jaccard distances, as @p kind_ picks, over @c matrix_shapes, exact against
@@ -2212,50 +2353,16 @@ error_stats_t test_sets_packed(pack_size_kernel_type_ packed_size_fn, pack_kerne
  *  untouched below it. Row 0 is empty for Jaccard, so the first diagonal cell's union is empty. */
 template <typename scalar_type_, nk_kernel_kind_t kind_, typename symmetric_kernel_type_>
 error_stats_t test_sets_symmetric(symmetric_kernel_type_ symmetric_fn) {
-    constexpr bool jaccard = kind_ == nk_kernel_jaccard_k;
-    using scalar_t = scalar_type_;
-    using result_t = std::conditional_t<jaccard, f32_t, u32_t>;
-
-    error_stats_t stats(jaccard ? nk_jaccard_error_bound(scalar_t::dtype()) : nk_error_bound_t {0, 0, 0});
+    error_stats_t stats(kind_ == nk_kernel_jaccard_k ? nk_jaccard_error_bound(scalar_type_::dtype())
+                                                     : nk_error_bound_t {0, 0, 0});
     split_mix_generator_t generator(case_stream_key());
-    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
-
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
-        for (matrix_shape_t const &shape : matrix_shapes()) {
-            std::size_t const count = shape.rows;
-            std::size_t const depth = nk::divide_round_up(shape.depth, dimensions_per_value) * dimensions_per_value;
-            std::size_t const stride = nk::divide_round_up(depth, 8) * sizeof(scalar_t);
-            std::size_t const stride_dimensions = stride / sizeof(scalar_t) * dimensions_per_value;
-            std::size_t const c_stride = count * sizeof(result_t);
-
-            auto a = make_vector<scalar_t>(count * stride_dimensions);
-            auto c = make_vector<result_t>(count * count), c_reference = make_vector<result_t>(count * count);
-            fill_random(generator, a);
-            if constexpr (jaccard) std::memset(a.raw_values_data(), 0, stride);
-
-            if constexpr (jaccard)
-                jaccards_symmetric_reference<scalar_t>(a.values_data(), count, depth, stride, c_reference.values_data(),
-                                                       c_stride, 0, count);
-            else
-                hammings_symmetric_reference<scalar_t>(a.values_data(), count, depth, stride, c_reference.values_data(),
-                                                       c_stride, 0, count);
-
-            nk_workspace_t const workspace = workspace_of(stats, host_backend_t {}, symmetric_fn, count, depth, 0,
-                                                          count);
-            auto scratch = make_vector<std::byte>(workspace.fastest_bytes + (workspace.fastest_bytes != 0));
-            auto const launch = [&](void *scratch_data, std::size_t bytes) {
-                fill_canary(c);
-                return kernel_of(symmetric_fn)(a.raw_values_data(), count, depth, stride, c.raw_values_data(), c_stride,
-                                               0, count, scratch_data, bytes, nullptr);
-            };
-            auto const check = [&] {
-                for (std::size_t row = 0; row < count; row++)
-                    for (std::size_t column = row; column < count; column++)
-                        stats.accumulate(c[row * count + column], c_reference[row * count + column]);
-                expect_symmetric_untouched<result_t>(stats, c, count, c_stride, 0, count);
-            };
-            if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
-        }
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<matrix_shape_t> const cases = matrix_shapes();
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        matrix_shape_t const &shape = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", shape, trial);
+        check_sets_symmetric_case<scalar_type_, kind_>(stats, symmetric_fn, generator, shape);
+    }
     return stats;
 }
 
@@ -2307,11 +2414,12 @@ void expect_near_parallel_integers(error_stats_t &stats, backend_type_ &backend,
     std::size_t const stride = backend.row_stride(depth / dimensions_per_value * sizeof(scalar_type_));
     std::size_t const stride_values = stride / sizeof(scalar_type_);
 
-    std::vector<double> values(rows * depth, widest);
-    values[depth + depth / 3] -= widest > 0 ? 1 : -1;
+    std::vector<double> storage(rows * depth, widest);
+    nk::matrix_span<double> const values {storage.data(), rows, depth};
+    values.operator[](1, depth / 3) -= widest > 0 ? 1 : -1;
     auto codes = make_vector<scalar_type_>(backend, rows * stride_values * dimensions_per_value);
     for (std::size_t row = 0; row != rows; ++row)
-        encode_values(values.data() + row * depth, depth, codes.values_data() + row * stride_values);
+        encode_values(values.row(row).data(), depth, codes.values_data() + row * stride_values);
     auto results = make_vector<result_t>(backend, rows * rows);
     if (!stats.expect_status(
             launch(codes.raw_values_data(), rows, depth, stride, results.raw_values_data(), rows * sizeof(result_t))))
@@ -2320,12 +2428,13 @@ void expect_near_parallel_integers(error_stats_t &stats, backend_type_ &backend,
     auto const exact_dot = [&](std::size_t first, std::size_t second) {
         std::int64_t dot = 0;
         for (std::size_t i = 0; i != depth; ++i)
-            dot += static_cast<std::int64_t>(values[first * depth + i] * values[second * depth + i]);
+            dot += static_cast<std::int64_t>(values.operator[](first, i) * values.operator[](second, i));
         return dot;
     };
+    nk::matrix_view<result_t> const distances {results.data(), rows, rows};
     for (std::size_t i = 0; i != rows; ++i)
         for (std::size_t j = symmetric_ ? i + 1 : 0; j != rows; ++j) {
-            double const distance = to_double(results[i * rows + j]);
+            double const distance = to_double(distances.operator[](i, j));
             std::int64_t const dot = exact_dot(i, j), a_sumsq = exact_dot(i, i), b_sumsq = exact_dot(j, j);
             if (dot == a_sumsq && dot == b_sumsq) {
                 stats.expect_true(distance == 0, "equal integer vectors are not exactly 0 apart");
@@ -2372,24 +2481,109 @@ void expect_angular_edges(error_stats_t &stats, backend_type_ &backend, split_mi
                                     results.raw_values_data(), rows * sizeof(result_t))))
         return;
 
+    nk::matrix_view<result_t> const distances {results.data(), rows, rows};
     for (std::size_t i = 0; i != rows; ++i)
         for (std::size_t j = symmetric_ ? i + 1 : 0; j != rows; ++j) {
-            double const angle = to_double(results[i * rows + j]);
+            double const angle = to_double(distances.operator[](i, j));
             if (i == 3 || j == 3) stats.expect_true(std::isnan(angle), "a NaN input gives no NaN angle");
-            else if (i < 2 && j < 2) stats.accumulate_bounded(results[i * rows + j], 0.0, 0.0);
-            else if (i < 2 || j < 2) stats.accumulate_bounded(results[i * rows + j], 1.0, 0.0);
+            else if (i < 2 && j < 2) stats.accumulate_bounded(distances.operator[](i, j), 0.0, 0.0);
+            else if (i < 2 || j < 2) stats.accumulate_bounded(distances.operator[](i, j), 1.0, 0.0);
         }
 }
 
-/** Batched angular or euclidean distances, as @p kind_ picks, with B packed in two column windows.
- *  Row 0 of A is zero for euclidean, so row 0 of C reads every packed norm back as √‖b‖². MX rows
- *  of two blocks or more pass through @c fill_cancelling_blocks, the last row of A cancelling. */
+/** One @c test_spatials_packed case: B packed in two column windows, the second's norms from a pack
+ *  not starting at zero, against @c dots_reference and the squared norms of the rows at every
+ *  workspace size, after a different column count is refused on the host. */
+template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, typename pack_size_kernel_type_,
+          typename pack_kernel_type_, typename spatials_kernel_type_>
+void check_spatials_packed_case(error_stats_t &stats, backend_type_ &backend, pack_size_kernel_type_ packed_size_fn,
+                                pack_kernel_type_ pack_fn, spatials_kernel_type_ spatials_fn,
+                                split_mix_generator_t &generator, matrix_shape_t const &shape) {
+    constexpr bool angular = kind_ == nk_kernel_angular_k;
+    static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
+    using scalar_t = typename nk::type_for<format.element_dtype>::type;
+    using result_t =
+        std::conditional_t<angular, typename scalar_type_::angular_result_t, typename scalar_type_::euclidean_result_t>;
+    using reference_t = reference_for<scalar_type_>;
+    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
+    std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
+    std::size_t const rows = shape.rows, columns = shape.columns;
+    std::size_t const depth = nk::divide_round_up(shape.depth, depth_multiple) * depth_multiple;
+    std::size_t const stride = backend.row_stride(nk::divide_round_up(depth, dimensions_per_value) * sizeof(scalar_t));
+    std::size_t const stride_values = stride / sizeof(scalar_t);
+
+    auto a = make_vector<scalar_t>(backend, rows * stride_values * dimensions_per_value),
+         b = make_vector<scalar_t>(backend, columns * stride_values * dimensions_per_value);
+    auto c = make_vector<result_t>(backend, rows * columns);
+    auto b_packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
+    fill_random(generator, a);
+    fill_random(generator, b);
+    if constexpr (!angular) std::memset(a.raw_values_data(), 0, stride);
+    operand_scales<scalar_type_, backend_type_> a_scales = random_scales<scalar_type_>(backend, generator, rows, depth,
+                                                                                       stride, 1.5f),
+                                                b_scales = random_scales<scalar_type_>(backend, generator, columns,
+                                                                                       depth, stride, 0.75f);
+    if constexpr (format.scale_dtype == nk_ue8m0_k)
+        if (depth >= 2 * format.block_size)
+            fill_cancelling_blocks<scalar_type_>(a, a_scales, rows, stride_values, 1),
+                fill_cancelling_blocks<scalar_type_>(b, b_scales, columns, stride_values, 0);
+
+    // The norms of the second window's columns come from a pack not starting at zero
+    backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, stride, b_packed.raw_values_data(), 0,
+                 columns / 2);
+    backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, stride, b_packed.raw_values_data(),
+                 columns / 2, columns);
+    if (!stats.expect_status(backend.synchronize())) return;
+    nk_workspace_t const workspace = workspace_of(stats, backend, spatials_fn, rows, columns, depth);
+    auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+    auto dots_expected = make_vector<reference_t>(rows * columns);
+    auto a_squared_norms = make_vector<reference_t>(rows), b_squared_norms = make_vector<reference_t>(columns);
+    auto const a_rows = a_scales.view(a.values_data(), rows, depth, stride);
+    auto const b_rows = b_scales.view(b.values_data(), columns, depth, stride);
+    dots_reference(a_rows, b_rows, nk::matrix_span<reference_t> {dots_expected.data(), rows, columns});
+    for (std::size_t row = 0; row < rows; ++row)
+        a_squared_norms[row] = dot_rows_reference<reference_t>(a_rows, row, a_rows, row);
+    for (std::size_t column = 0; column < columns; ++column)
+        b_squared_norms[column] = dot_rows_reference<reference_t>(b_rows, column, b_rows, column);
+    check_host_contract(backend, [&] {
+        backend.call(kernel_of(spatials_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
+                     c.raw_values_data(), rows, columns + 1, depth, stride, columns * sizeof(result_t),
+                     scratch.raw_values_data(), workspace.fastest_bytes);
+        stats.expect_true(backend.synchronize() == nk_unexpected_dimensions_k,
+                          "packed distances accepted a different column count");
+    });
+    auto const launch = [&](std::span<nk::byte_t> buffer) {
+        fill_canary(c);
+        backend.call(kernel_of(spatials_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
+                     c.raw_values_data(), rows, columns, depth, stride, columns * sizeof(result_t), buffer.data(),
+                     buffer.size());
+        return backend.synchronize();
+    };
+    auto const check = [&] {
+        nk::matrix_view<result_t> const actual {c.data(), rows, columns};
+        nk::matrix_view<reference_t> const dots {dots_expected.data(), rows, columns};
+        for (std::size_t row = 0; row < rows; row++)
+            for (std::size_t column = 0; column < columns; column++) {
+                reference_t const first = a_squared_norms[row], second = b_squared_norms[column];
+                accumulate_spatial<scalar_type_, kind_>(
+                    stats, actual.operator[](row, column),
+                    spatial_distance<kind_>(dots.operator[](row, column), first, second), reference_t(first + second),
+                    depth);
+            }
+    };
+    [[maybe_unused]] bool const accepted = expect_workspace_sizes(stats, workspace, scratch, launch, check);
+}
+
+/** Batched angular or euclidean distances, as @p kind_ picks, over @c matrix_shapes through
+ *  @c check_spatials_packed_case, after the edge contracts of the type. Row 0 of A is zero for
+ *  euclidean, so row 0 of C reads every packed norm back as √‖b‖². MX rows of two blocks or more
+ *  pass through @c fill_cancelling_blocks, the last row of A cancelling. */
 template <typename scalar_type_, typename backend_type_, nk_kernel_kind_t kind_, typename pack_size_kernel_type_,
           typename pack_kernel_type_, typename spatials_kernel_type_>
 error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
                                    spatials_kernel_type_ spatials_fn) {
     constexpr bool angular = kind_ == nk_kernel_angular_k;
-    constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
+    static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
     using result_t =
         std::conditional_t<angular, typename scalar_type_::angular_result_t, typename scalar_type_::euclidean_result_t>;
@@ -2429,7 +2623,9 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
         return backend.synchronize();
     };
     if constexpr (angular) expect_angular_edges<scalar_type_, packed_kind>(stats, backend, generator, launch);
-    if constexpr (angular && scalar_type_::dtype() == nk_bf16_k) {
+    if constexpr (angular &&
+                  std::numeric_limits<scalar_type_>::max_exponent == std::numeric_limits<float>::max_exponent &&
+                  std::numeric_limits<scalar_type_>::digits < std::numeric_limits<float>::digits) {
         auto const pack_row = [&](backend_vector<bf16_t, backend_type_> const &b,
                                   std::size_t depth) -> backend_vector<std::byte, backend_type_> {
             backend_vector<std::byte, backend_type_> packed = make_vector<std::byte>(
@@ -2440,93 +2636,84 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
         };
         expect_packed_norm_near_max_bf16(stats, backend, pack_row, spatials_fn);
     }
-    if constexpr (scalar_type_::dtype() == nk_bf16_k) expect_spatials_past_range_bf16<kind_>(stats, backend, launch);
+    if constexpr (std::numeric_limits<scalar_type_>::max_exponent == std::numeric_limits<float>::max_exponent &&
+                  std::numeric_limits<scalar_type_>::digits < std::numeric_limits<float>::digits)
+        expect_spatials_past_range_bf16<kind_>(stats, backend, launch);
     if constexpr (nk::is_integral_dtype<scalar_type_>())
         expect_near_parallel_integers<scalar_type_, packed_kind>(stats, backend, launch);
-    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
-    std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
-
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
-        for (matrix_shape_t const &shape : matrix_shapes()) {
-            std::size_t const rows = shape.rows, columns = shape.columns;
-            std::size_t const depth = nk::divide_round_up(shape.depth, depth_multiple) * depth_multiple;
-            std::size_t const stride = backend.row_stride(nk::divide_round_up(depth, dimensions_per_value) *
-                                                          sizeof(scalar_t));
-            std::size_t const stride_values = stride / sizeof(scalar_t);
-
-            auto a = make_vector<scalar_t>(backend, rows * stride_values * dimensions_per_value),
-                 b = make_vector<scalar_t>(backend, columns * stride_values * dimensions_per_value);
-            auto c = make_vector<result_t>(backend, rows * columns);
-            auto b_packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
-            fill_random(generator, a);
-            fill_random(generator, b);
-            if constexpr (!angular) std::memset(a.raw_values_data(), 0, stride);
-            operand_scales<scalar_type_, backend_type_> a_scales = random_scales<scalar_type_>(backend, generator, rows,
-                                                                                               depth, stride, 1.5f),
-                                                        b_scales = random_scales<scalar_type_>(
-                                                            backend, generator, columns, depth, stride, 0.75f);
-            if constexpr (format.scale_dtype == nk_ue8m0_k)
-                if (depth >= 2 * format.block_size)
-                    fill_cancelling_blocks<scalar_type_>(a, a_scales, rows, stride_values, 1),
-                        fill_cancelling_blocks<scalar_type_>(b, b_scales, columns, stride_values, 0);
-
-            // The norms of the second window's columns come from a pack not starting at zero
-            backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, stride,
-                         b_packed.raw_values_data(), 0, columns / 2);
-            backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, stride,
-                         b_packed.raw_values_data(), columns / 2, columns);
-            if (!stats.expect_status(backend.synchronize())) return stats;
-            nk_workspace_t const workspace = workspace_of(stats, backend, spatials_fn, rows, columns, depth);
-            auto scratch = make_vector<std::byte>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
-            auto dots_expected = make_vector<reference_t>(rows * columns);
-            auto a_squared_norms = make_vector<reference_t>(rows), b_squared_norms = make_vector<reference_t>(columns);
-            dots_reference<scalar_type_, reference_t>(
-                a_scales.operand(a.values_data()), b_scales.operand(b.values_data()), dots_expected.values_data(), rows,
-                columns, depth, stride, stride, columns * sizeof(reference_t));
-            for (std::size_t row = 0; row < rows; row++)
-                dots_symmetric_reference<scalar_type_, reference_t>(
-                    a_scales.operand(a.values_data() + row * stride_values, row), 1, depth, stride,
-                    a_squared_norms.values_data() + row, sizeof(reference_t), 0, 1);
-            for (std::size_t column = 0; column < columns; column++)
-                dots_symmetric_reference<scalar_type_, reference_t>(
-                    b_scales.operand(b.values_data() + column * stride_values, column), 1, depth, stride,
-                    b_squared_norms.values_data() + column, sizeof(reference_t), 0, 1);
-            if constexpr (std::is_same_v<backend_type_, host_backend_t>) {
-                backend.call(kernel_of(spatials_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
-                             c.raw_values_data(), rows, columns + 1, depth, stride, columns * sizeof(result_t),
-                             scratch.raw_values_data(), workspace.fastest_bytes);
-                stats.expect_true(backend.synchronize() == nk_unexpected_dimensions_k,
-                                  "packed distances accepted a different column count");
-            }
-            auto const launch = [&](void *scratch_data, std::size_t bytes) {
-                fill_canary(c);
-                backend.call(kernel_of(spatials_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
-                             c.raw_values_data(), rows, columns, depth, stride, columns * sizeof(result_t),
-                             scratch_data, bytes);
-                return backend.synchronize();
-            };
-            auto const check = [&] {
-                for (std::size_t row = 0; row < rows; row++)
-                    for (std::size_t column = 0; column < columns; column++) {
-                        reference_t const first = a_squared_norms[row], second = b_squared_norms[column];
-                        accumulate_spatial<scalar_type_, kind_>(
-                            stats, c[row * columns + column],
-                            spatial_distance<kind_>(dots_expected[row * columns + column], first, second),
-                            reference_t(first + second), depth);
-                    }
-            };
-            if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
-        }
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<matrix_shape_t> const cases = matrix_shapes();
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        matrix_shape_t const &shape = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", shape, trial);
+        check_spatials_packed_case<scalar_type_, kind_>(stats, backend, packed_size_fn, pack_fn, spatials_fn, generator,
+                                                        shape);
+    }
     return stats;
 }
 
-/** Symmetric angular or euclidean distances, as @p kind_ picks, over the upper triangle, zeros on
- *  the diagonal, and untouched below it. MX vectors of two blocks or more pass through
- *  @c fill_cancelling_blocks, the last one cancelling. */
+/** One @c test_spatials_symmetric case over @p shape's rows against @c dots_symmetric_reference at
+ *  every workspace size. */
+template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, typename symmetric_kernel_type_>
+void check_spatials_symmetric_case(error_stats_t &stats, backend_type_ &backend, symmetric_kernel_type_ symmetric_fn,
+                                   split_mix_generator_t &generator, matrix_shape_t const &shape) {
+    constexpr bool angular = kind_ == nk_kernel_angular_k;
+    static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
+    using scalar_t = typename nk::type_for<format.element_dtype>::type;
+    using result_t =
+        std::conditional_t<angular, typename scalar_type_::angular_result_t, typename scalar_type_::euclidean_result_t>;
+    using reference_t = reference_for<scalar_type_>;
+    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
+    std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
+    std::size_t const count = shape.rows, c_stride = count * sizeof(result_t);
+    std::size_t const depth = nk::divide_round_up(shape.depth, depth_multiple) * depth_multiple;
+    std::size_t const stride = backend.row_stride(nk::divide_round_up(depth, dimensions_per_value) * sizeof(scalar_t));
+    std::size_t const stride_values = stride / sizeof(scalar_t);
+
+    auto a = make_vector<scalar_t>(backend, count * stride_values * dimensions_per_value);
+    auto c = make_vector<result_t>(backend, count * count);
+    fill_random(generator, a);
+    operand_scales<scalar_type_, backend_type_> scales = random_scales<scalar_type_>(backend, generator, count, depth,
+                                                                                     stride, 1.5f);
+    if constexpr (format.scale_dtype == nk_ue8m0_k)
+        if (depth >= 2 * format.block_size) fill_cancelling_blocks<scalar_type_>(a, scales, count, stride_values, 1);
+
+    nk_workspace_t const workspace = workspace_of(stats, backend, symmetric_fn, count, depth, 0, count);
+    auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+    auto dots_expected = make_vector<reference_t>(count * count);
+    dots_symmetric_reference(scales.view(a.values_data(), count, depth, stride),
+                             nk::matrix_span<reference_t> {dots_expected.data(), count, count}, 0, count);
+    auto const launch = [&](std::span<nk::byte_t> buffer) {
+        fill_canary(c);
+        backend.call(kernel_of(symmetric_fn), scales.operand(a.raw_values_data()), count, depth, stride,
+                     c.raw_values_data(), c_stride, 0, count, buffer.data(), buffer.size());
+        return backend.synchronize();
+    };
+    auto const check = [&] {
+        nk::matrix_view<result_t> const actual {c.data(), count, count};
+        nk::matrix_view<reference_t> const dots {dots_expected.data(), count, count};
+        for (std::size_t row = 0; row < count; row++)
+            for (std::size_t column = row; column < count; column++) {
+                reference_t const first = dots.operator[](row, row), second = dots.operator[](column, column);
+                reference_t const distance = row == column
+                                                 ? reference_t(0)
+                                                 : spatial_distance<kind_>(dots.operator[](row, column), first, second);
+                accumulate_spatial<scalar_type_, kind_>(stats, actual.operator[](row, column), distance,
+                                                        reference_t(first + second), depth);
+            }
+        expect_symmetric_untouched<result_t>(stats, c, count, c_stride, 0, count);
+    };
+    [[maybe_unused]] bool const accepted = expect_workspace_sizes(stats, workspace, scratch, launch, check);
+}
+
+/** Symmetric angular or euclidean distances, as @p kind_ picks, over @c matrix_shapes through
+ *  @c check_spatials_symmetric_case: the upper triangle, zeros on the diagonal, and untouched below
+ *  it. MX vectors of two blocks or more pass through @c fill_cancelling_blocks, the last of them
+ *  cancelling its products. */
 template <typename scalar_type_, typename backend_type_, nk_kernel_kind_t kind_, typename symmetric_kernel_type_>
 error_stats_t test_spatials_symmetric(symmetric_kernel_type_ symmetric_fn) {
     constexpr bool angular = kind_ == nk_kernel_angular_k;
-    constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
+    static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
     using result_t =
         std::conditional_t<angular, typename scalar_type_::angular_result_t, typename scalar_type_::euclidean_result_t>;
@@ -2543,59 +2730,22 @@ error_stats_t test_spatials_symmetric(symmetric_kernel_type_ symmetric_fn) {
         return backend.synchronize();
     };
     if constexpr (angular) expect_angular_edges<scalar_type_, symmetric_kind>(stats, backend, generator, launch);
-    if constexpr (angular && scalar_type_::dtype() == nk_bf16_k)
+    if constexpr (angular &&
+                  std::numeric_limits<scalar_type_>::max_exponent == std::numeric_limits<float>::max_exponent &&
+                  std::numeric_limits<scalar_type_>::digits < std::numeric_limits<float>::digits)
         expect_symmetric_norms_near_max_bf16(stats, backend, launch);
-    if constexpr (scalar_type_::dtype() == nk_bf16_k) expect_spatials_past_range_bf16<kind_>(stats, backend, launch);
+    if constexpr (std::numeric_limits<scalar_type_>::max_exponent == std::numeric_limits<float>::max_exponent &&
+                  std::numeric_limits<scalar_type_>::digits < std::numeric_limits<float>::digits)
+        expect_spatials_past_range_bf16<kind_>(stats, backend, launch);
     if constexpr (nk::is_integral_dtype<scalar_type_>())
         expect_near_parallel_integers<scalar_type_, symmetric_kind>(stats, backend, launch);
-    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
-    std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
-
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
-        for (matrix_shape_t const &shape : matrix_shapes()) {
-            std::size_t const count = shape.rows, c_stride = count * sizeof(result_t);
-            std::size_t const depth = nk::divide_round_up(shape.depth, depth_multiple) * depth_multiple;
-            std::size_t const stride = backend.row_stride(nk::divide_round_up(depth, dimensions_per_value) *
-                                                          sizeof(scalar_t));
-            std::size_t const stride_values = stride / sizeof(scalar_t);
-
-            auto a = make_vector<scalar_t>(backend, count * stride_values * dimensions_per_value);
-            auto c = make_vector<result_t>(backend, count * count);
-            fill_random(generator, a);
-            operand_scales<scalar_type_, backend_type_> scales = random_scales<scalar_type_>(backend, generator, count,
-                                                                                             depth, stride, 1.5f);
-            if constexpr (format.scale_dtype == nk_ue8m0_k)
-                if (depth >= 2 * format.block_size)
-                    fill_cancelling_blocks<scalar_type_>(a, scales, count, stride_values, 1);
-
-            nk_workspace_t const workspace = workspace_of(stats, backend, symmetric_fn, count, depth, 0, count);
-            auto scratch = make_vector<std::byte>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
-            auto dots_expected = make_vector<reference_t>(count * count);
-            dots_symmetric_reference<scalar_type_, reference_t>(scales.operand(a.values_data()), count, depth, stride,
-                                                                dots_expected.values_data(),
-                                                                count * sizeof(reference_t), 0, count);
-            auto const launch = [&](void *scratch_data, std::size_t bytes) {
-                fill_canary(c);
-                backend.call(kernel_of(symmetric_fn), scales.operand(a.raw_values_data()), count, depth, stride,
-                             c.raw_values_data(), c_stride, 0, count, scratch_data, bytes);
-                return backend.synchronize();
-            };
-            auto const check = [&] {
-                for (std::size_t row = 0; row < count; row++)
-                    for (std::size_t column = row; column < count; column++) {
-                        reference_t const first = dots_expected[row * count + row],
-                                          second = dots_expected[column * count + column];
-                        reference_t const distance = row == column
-                                                         ? reference_t(0)
-                                                         : spatial_distance<kind_>(dots_expected[row * count + column],
-                                                                                   first, second);
-                        accumulate_spatial<scalar_type_, kind_>(stats, c[row * count + column], distance,
-                                                                reference_t(first + second), depth);
-                    }
-                expect_symmetric_untouched<result_t>(stats, c, count, c_stride, 0, count);
-            };
-            if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
-        }
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<matrix_shape_t> const cases = matrix_shapes();
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        matrix_shape_t const &shape = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", shape, trial);
+        check_spatials_symmetric_case<scalar_type_, kind_>(stats, backend, symmetric_fn, generator, shape);
+    }
     return stats;
 }
 
@@ -2645,11 +2795,13 @@ void attention_score_errors(nk::matrix_view<nk_f64_t> queries, nk::matrix_view<n
             for (std::size_t head = 0; head < layout.head_count; head++) {
                 nk::range_t const query_channels(head * depth, head * depth + depth),
                     key_channels(head / group * depth, head / group * depth + depth);
-                nk::vector_view<nk_f64_t> const query = queries[token, query_channels, nk::slice].as_vector();
+                nk::vector_view<nk_f64_t> const query =
+                    queries.operator[](token, query_channels, nk::slice).as_vector();
                 nk_f64_t largest = 0;
                 for (std::size_t key = key_begin; key < key_end; key++) {
                     std::size_t const key_token = segments.key_offsets[segment] + key;
-                    nk::vector_view<nk_f64_t> const key_row = keys[key_token, key_channels, nk::slice].as_vector();
+                    nk::vector_view<nk_f64_t> const key_row =
+                        keys.operator[](key_token, key_channels, nk::slice).as_vector();
                     nk_f64_t magnitude = 0;
                     for (std::size_t channel = 0; channel < depth; channel++)
                         magnitude += std::fabs(query[channel] * key_row[channel]);
@@ -2672,7 +2824,8 @@ void attention_weight_errors(nk::matrix_view<nk_f64_t> queries, nk::matrix_view<
                              std::size_t keys_before, std::size_t keys_after, nk::matrix_span<nk_f64_t> errors) {
     std::size_t const depth = layout.depth, group = layout.head_count / layout.key_value_head_count;
     std::size_t const channel_blocks = depth / 16;
-    std::vector<nk_f64_t> weights, folded, block_maxima;
+    std::vector<nk_f64_t> weights;
+    nk::matrix<nk_f64_t> folded_values, maxima;
     for (std::size_t segment = 0; segment < segments.count(); segment++)
         for (std::size_t row = 0; row < segments.queries(segment); row++) {
             auto const [key_begin, key_end] = attention_visible_keys(
@@ -2685,14 +2838,17 @@ void attention_weight_errors(nk::matrix_view<nk_f64_t> queries, nk::matrix_view<
                 std::size_t const key_column = head / group * depth;
                 nk::range_t const query_channels(head * depth, head * depth + depth),
                     key_channels(key_column, key_column + depth);
-                nk::vector_view<nk_f64_t> const query = queries[token, query_channels, nk::slice].as_vector();
+                nk::vector_view<nk_f64_t> const query =
+                    queries.operator[](token, query_channels, nk::slice).as_vector();
                 // Keys count from the segment's first, so 16-key blocks align as the panels do
-                weights.assign(key_end, 0.0), folded.assign(key_end * channel_blocks, 0.0);
-                block_maxima.assign(nk::divide_round_up(key_end, 16) * channel_blocks, 0.0);
+                weights.assign(key_end, 0.0);
+                auto const folded = resize_matrix(folded_values, key_end, channel_blocks);
+                auto const block_maxima = resize_matrix(maxima, nk::divide_round_up(key_end, 16), channel_blocks);
+                std::fill_n(block_maxima.data(), block_maxima.numel(), 0.0);
                 nk_f64_t maximum = -std::numeric_limits<nk_f64_t>::infinity(), sum = 0;
                 for (std::size_t key = key_begin; key < key_end; key++) {
                     nk::vector_view<nk_f64_t> const key_row =
-                        keys[first_key + key, key_channels, nk::slice].as_vector();
+                        keys.operator[](first_key + key, key_channels, nk::slice).as_vector();
                     nk_f64_t score = 0;
                     for (std::size_t channel = 0; channel < depth; channel++)
                         score += query[channel] * key_row[channel];
@@ -2703,20 +2859,20 @@ void attention_weight_errors(nk::matrix_view<nk_f64_t> queries, nk::matrix_view<
                     for (std::size_t block = 0; block != channel_blocks; ++block) {
                         nk_f64_t const v_scale = to_double(
                             value_scales.blocks.operator[](first_key + key, key_column / 16 + block));
-                        nk_f64_t &largest = block_maxima[key / 16 * channel_blocks + block];
-                        folded[key * channel_blocks + block] = weights[key] * v_scale;
-                        largest = nk::max_of(largest, folded[key * channel_blocks + block]);
+                        nk_f64_t &largest = block_maxima.operator[](key / 16, block);
+                        folded.operator[](key, block) = weights[key] * v_scale;
+                        largest = nk::max_of(largest, folded.operator[](key, block));
                     }
                 }
                 for (std::size_t key = key_begin; key < key_end; key++) {
                     nk::vector_view<nk_f64_t> const value =
-                        values[first_key + key, key_channels, nk::slice].as_vector();
+                        values.operator[](first_key + key, key_channels, nk::slice).as_vector();
                     for (std::size_t channel = 0; channel < depth; channel++) {
                         std::size_t const block = channel / 16;
-                        nk_f64_t const weight_scale = folded[key * channel_blocks + block];
+                        nk_f64_t const weight_scale = folded.operator[](key, block);
                         if (value[channel] == 0 || weight_scale == 0) continue;
                         nk_f64_t const bound = nk::max_of(weight_scale / 4,
-                                                          block_maxima[key / 16 * channel_blocks + block] / 24);
+                                                          block_maxima.operator[](key / 16, block) / 24);
                         // The value over its V scale leaves the tensor scale and the code
                         errors.operator[](token, head * depth + channel) += bound / weight_scale * weights[key] *
                                                                             std::fabs(value[channel]) / sum;
@@ -2745,6 +2901,214 @@ void expect_log_sum_exp(error_stats_t &stats, actual_vector_type_ const &actual,
     stats.expect_true(held, "log-sum-exp");
 }
 
+/** One @c test_attention_packed case: the whole query tokens × heads grid in one call and in
+ *  shuffled windows, against @c reference_attention_gradients at every workspace size, after a
+ *  segment count past the batch is refused on the host. */
+template <typename scalar_type_, attention_weights_t weights_, typename backend_type_, typename pack_size_kernel_type_,
+          typename pack_kernel_type_, typename attention_kernel_type_>
+void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, pack_size_kernel_type_ packed_size_fn,
+                                 pack_kernel_type_ pack_fn, attention_kernel_type_ attention_fn,
+                                 split_mix_generator_t &generator, attention_case_t const &test_case) {
+    static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
+    using scalar_t = typename nk::type_for<format.element_dtype>::type;
+    using result_t = typename scalar_type_::attention_result_t;
+    std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
+    attention_gradients_t reference;
+    nk::matrix<nk_f64_t> value_values, query_values, key_values, score_errors, weight_errors;
+    nk_error_bound_t const weights_bound = nk_attention_weights_error_bound(scalar_type_::dtype());
+    // E2M1 weights are bounded one by one through `attention_weight_errors` instead
+    double const weights_relative =
+        weights_ == attention_weights_t::unquantized_k || weights_ == attention_weights_t::bits_2_k
+            ? weights_bound.relative
+            : nk::max_of(weights_bound.relative, std::ldexp(1.0, -static_cast<int>(weights_)));
+    auto const segments = test_case.batch == attention_batch_t::decode_k
+                              ? make_attention_segments(backend, {test_case.main_length}, {1})
+                          : test_case.batch == attention_batch_t::many_segments_k
+                              ? make_many_attention_segments(backend, generator)
+                              : make_attention_segments(backend, {test_case.main_length, 0, 33, 5, 60},
+                                                        {attention_main_queries(test_case.main_length), 2, 1, 9, 60},
+                                                        {5, 2, 0, 3, 0});
+    attention_layout_t const layout {attention_key_value_heads_k * test_case.group, attention_key_value_heads_k,
+                                     nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple, 0.05f};
+    std::size_t const query_tokens = segments.query_tokens(), key_tokens = segments.key_tokens();
+    // No row sees more keys than the batch holds, each off by the absolute term at most
+    double const weights_error = weights_relative + key_tokens * weights_bound.absolute;
+    std::size_t const query_stride = attention_row_bytes<scalar_t>(layout.query_width()),
+                      key_value_stride = attention_row_bytes<scalar_t>(layout.key_value_width()),
+                      output_stride = layout.query_width() * sizeof(result_t);
+    std::vector<std::size_t> bounds {0, NUMKONG_SIZE_MAX}, windows {0, 1, 2, 3, 4, 5};
+    std::uniform_int_distribution<std::size_t> bound_distribution(0, query_tokens * layout.head_count);
+    while (bounds.size() < windows.size() + 1) bounds.push_back(bound_distribution(generator));
+    std::sort(bounds.begin(), bounds.end());
+    std::shuffle(windows.begin(), windows.end(), generator);
+
+    auto queries = make_vector<scalar_t>(backend, query_tokens * layout.query_width());
+    auto keys = make_vector<scalar_t>(backend, key_tokens * layout.key_value_width()),
+         values = make_vector<scalar_t>(backend, key_tokens * layout.key_value_width());
+    fill_random(generator, queries), fill_random(generator, keys), fill_random(generator, values);
+    // NVFP4 tensor scales keep scores near 1, as UE4M3 block scales reach 448
+    auto query_scales = random_scales<scalar_type_>(backend, generator, query_tokens, layout.query_width(),
+                                                    query_stride, 0x1.8p-8f);
+    bool const near_one = test_case.value_scale == attention_value_scale_t::near_one_k;
+    float const value_tensor_scale = near_one ? 1.25f
+                                     : test_case.value_scale == attention_value_scale_t::smallest_k
+                                         ? 0x1p-149f
+                                         : 0x1.8p126f / (6 * 448);
+    auto key_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
+                                                  key_value_stride, 0x1.8p-9f),
+         value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
+                                                    key_value_stride, value_tensor_scale);
+    // Near-one cases set every V block to UE4M3's smallest, which weights keep by an F32 factor.
+    // Key k < depth of each segment holds a one in channel k and later keys hold zeros, so every
+    // tested weight lands in an output coordinate of its own; a case setting chosen V block scales
+    // and scores keeps that placement.
+    if constexpr (format.scale_dtype == nk_ue4m3_k)
+        if (near_one) {
+            auto *codes = reinterpret_cast<unsigned char *>(values.raw_values_data());
+            std::memset(codes, 0, values.size_bytes());
+            for (std::size_t row = 0; row != key_tokens; ++row)
+                for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
+                    value_scales.blocks.operator[](row, block) = std::numeric_limits<
+                        typename operand_scales<scalar_type_, backend_type_>::scale_t>::denorm_min();
+            for (std::size_t segment = 0; segment != segments.count(); ++segment)
+                for (std::size_t key = 0; key < nk::min_of<std::size_t>(segments.lengths[segment], layout.depth); ++key)
+                    // E2M1 code 2 is 1.0, the low nibble holding the even element
+                    for (std::size_t head = 0; head != layout.key_value_head_count; ++head) {
+                        std::size_t const element = head * layout.depth + key,
+                                          row = segments.key_offsets[segment] + key;
+                        codes[row * key_value_stride + element / 2] |= 0x2u << (element % 2 * 4);
+                    }
+        }
+    // Equal-halved first query blocks against the last key row's opposite halves under 448
+    if constexpr (format.scale_dtype == nk_ue4m3_k) {
+        fill_cancelling_blocks<scalar_type_>(queries, query_scales, query_tokens, query_stride / sizeof(scalar_t), 0);
+        fill_cancelling_blocks<scalar_type_>(keys, key_scales, key_tokens, key_value_stride / sizeof(scalar_t), 1);
+    }
+    // Near-one unmasked cases give the first segment's queries weights 1 and about 1/8 on keys 0
+    // and 16 alone, scores of 6 · 6 and 6 · 4 at 448² against the other keys' zeros, with key 0's
+    // V scale 448 against key 16's 2⁻⁹ in key 16's channel: key 16 keeps its weight only if the
+    // reduction blocks round apart, and the last key row keeps its cancelling block outside the
+    // first segment, which these keys and queries never reach.
+    if constexpr (format.scale_dtype == nk_ue4m3_k)
+        if (near_one && test_case.unmasked() && segments.key_offsets[1] < key_tokens && segments.lengths[0] > 16 &&
+            layout.depth >= 32) {
+            using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
+            auto *query_codes = reinterpret_cast<unsigned char *>(queries.raw_values_data());
+            auto *key_codes = reinterpret_cast<unsigned char *>(keys.raw_values_data());
+            std::size_t const first_key = segments.key_offsets[0];
+            for (std::size_t key = 0; key != segments.lengths[0]; ++key)
+                std::memset(key_codes + (first_key + key) * key_value_stride, 0, key_value_stride);
+            for (std::size_t head = 0; head != layout.key_value_head_count; ++head) {
+                std::size_t const byte = head * layout.depth / 2, block = head * layout.depth / 16;
+                // E2M1 codes 7 and 6 are 6.0 and 4.0, the low nibble the even element
+                key_codes[first_key * key_value_stride + byte] = 0x7u;
+                key_codes[(first_key + 16) * key_value_stride + byte] = 0x6u;
+                key_scales.blocks.operator[](first_key, block) = scale_t::finite_max();
+                key_scales.blocks.operator[](first_key + 16, block) = scale_t::finite_max();
+                value_scales.blocks.operator[](first_key, block + 1) = scale_t::finite_max();
+            }
+            // Equal elements 0 and 8 keep the block equal-halved against the last key row
+            for (std::size_t token = segments.query_offsets[0]; token != segments.query_offsets[1]; ++token)
+                for (std::size_t head = 0; head != layout.head_count; ++head) {
+                    unsigned char *first_block = query_codes + token * query_stride + head * layout.depth / 2;
+                    std::memset(first_block, 0, format.block_size / 2);
+                    first_block[0] = first_block[4] = 0x7u;
+                    query_scales.blocks.operator[](token, head * layout.depth / 16) = scale_t::finite_max();
+                }
+        }
+    // 2⁻⁹⁰ and 2³ blocks keep the first and last query rows, K and V planes past the window
+    if constexpr (format.scale_dtype == nk_ue8m0_k)
+        if (layout.depth >= 2 * format.block_size)
+            for (auto *blocks : {query_scales.blocks.data(), key_scales.blocks.data(), value_scales.blocks.data(),
+                                 query_scales.blocks.row(query_tokens - 1).data()}) {
+                blocks[0] = narrow<ue8m0_t>(0x1p-90f);
+                blocks[1] = narrow<ue8m0_t>(0x1p3f);
+            }
+    // Crossed 2⁹⁷ and 2⁸ blocks overflow the fourth segment's multipliers, not its scores
+    struct crossed_case_t {
+        operand_scales<scalar_type_, backend_type_> *scales;
+        nk_u32_t const *offsets;
+        std::size_t high;
+    };
+    if constexpr (format.scale_dtype == nk_ue8m0_k) {
+        if (layout.depth >= 2 * format.block_size && segments.count() >= 4)
+            for (crossed_case_t const crossed :
+                 {crossed_case_t {&query_scales, segments.query_offsets.values_data(), 0},
+                  crossed_case_t {&key_scales, segments.key_offsets.values_data(), 1}})
+                for (std::size_t row = crossed.offsets[3]; row != crossed.offsets[4]; row++) {
+                    auto *blocks = crossed.scales->blocks.row(row).data();
+                    std::fill_n(blocks, crossed.scales->scale_stride, narrow<ue8m0_t>(0x1p8f));
+                    blocks[crossed.high] = narrow<ue8m0_t>(0x1p97f);
+                }
+    }
+    auto key_value_packed = make_vector<std::byte>(
+        backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
+                                 segments.count()));
+    // Allocated before any launch: Windows faults on host writes to managed memory then
+    auto output = make_vector<result_t>(backend, query_tokens * layout.query_width()),
+         windowed_output = make_vector<result_t>(backend, query_tokens * layout.query_width());
+    auto log_sum_exp = make_vector<result_t>(backend, query_tokens * layout.head_count),
+         windowed_log_sum_exp = make_vector<result_t>(backend, query_tokens * layout.head_count);
+    nk_workspace_t const workspace_record = workspace_of(stats, backend, attention_fn, layout.head_count,
+                                                         layout.key_value_head_count, layout.depth, query_tokens,
+                                                         test_case.keys_before, test_case.keys_after);
+    auto workspace = make_vector<nk::byte_t>(backend,
+                                             workspace_record.fastest_bytes + (workspace_record.fastest_bytes != 0));
+
+    pack_attention_in_two_windows(backend, pack_fn, keys, values, key_scales, value_scales, segments, layout,
+                                  key_value_packed);
+    if (!stats.expect_status(backend.synchronize())) return;
+    nk::matrix_span<nk_f64_t> const values_view = resize_matrix(value_values, key_tokens, layout.key_value_width());
+    nk::matrix_span<nk_f64_t> const queries_view = resize_matrix(query_values, query_tokens, layout.query_width());
+    nk::matrix_span<nk_f64_t> const keys_view = resize_matrix(key_values, key_tokens, layout.key_value_width());
+    nk::matrix_span<nk_f64_t> const errors_view = resize_matrix(score_errors, format.block_size ? query_tokens : 0,
+                                                                layout.head_count);
+    nk::matrix_span<nk_f64_t> const weight_errors_view = resize_matrix(
+        weight_errors, weights_ == attention_weights_t::bits_2_k ? query_tokens : 0, layout.query_width());
+    decode_scaled_rows<scalar_type_>(values, value_scales, values_view);
+    decode_scaled_rows<scalar_type_>(queries, query_scales, queries_view);
+    decode_scaled_rows<scalar_type_>(keys, key_scales, keys_view);
+    reference_attention_gradients(queries_view, keys_view, values_view, {}, segments, layout, test_case.keys_before,
+                                  test_case.keys_after, reference);
+    if constexpr (format.block_size != 0)
+        attention_score_errors<scalar_type_>(queries_view, keys_view, segments, layout, test_case.keys_before,
+                                             test_case.keys_after, errors_view);
+    if constexpr (weights_ == attention_weights_t::bits_2_k)
+        attention_weight_errors(queries_view, keys_view, values_view, value_scales, segments, layout,
+                                test_case.keys_before, test_case.keys_after, weight_errors_view);
+    auto const attend = [&](auto &into, auto &into_log_sum_exp, std::size_t token_count, std::size_t tasks_begin,
+                            std::size_t tasks_end, std::span<nk::byte_t> buffer) {
+        backend.call(kernel_of(attention_fn), layout.head_count, layout.key_value_head_count, layout.depth,
+                     segments.query_offsets.values_data(), token_count, layout.scale, test_case.keys_before,
+                     test_case.keys_after, query_scales.operand(queries.raw_values_data()), query_stride,
+                     key_value_packed.raw_values_data(), into.raw_values_data(), output_stride,
+                     into_log_sum_exp.raw_values_data(), tasks_begin, tasks_end, buffer.data(), buffer.size());
+    };
+    check_host_contract(backend, [&] {
+        attend(output, log_sum_exp, query_tokens + 1, 0, NUMKONG_SIZE_MAX,
+               {workspace.data(), workspace_record.fastest_bytes});
+        stats.expect_true(backend.synchronize() == nk_unexpected_dimensions_k,
+                          "attention accepted a query count its offsets do not end at");
+    });
+    auto const launch = [&](std::span<nk::byte_t> buffer) {
+        fill_canary(output), fill_canary(windowed_output);
+        fill_canary(log_sum_exp), fill_canary(windowed_log_sum_exp);
+        attend(output, log_sum_exp, query_tokens, 0, NUMKONG_SIZE_MAX, buffer);
+        for (std::size_t window : windows)
+            attend(windowed_output, windowed_log_sum_exp, query_tokens, bounds[window], bounds[window + 1], buffer);
+        return backend.synchronize();
+    };
+    auto const check = [&] {
+        accumulate_attention(stats, output, reference.output, values_view, errors_view, layout.depth, weights_error,
+                             weight_errors_view);
+        accumulate_attention(stats, windowed_output, reference.output, values_view, errors_view, layout.depth,
+                             weights_error, weight_errors_view);
+        expect_log_sum_exp(stats, log_sum_exp, reference.log_sum_exp, weights_error, errors_view);
+        expect_log_sum_exp(stats, windowed_log_sum_exp, reference.log_sum_exp, weights_error, errors_view);
+    };
+    [[maybe_unused]] bool const accepted = expect_workspace_sizes(stats, workspace_record, workspace, launch, check);
+}
+
 /** Ragged attention over @c attention_cases against the F64 forward of
  *  @c reference_attention_gradients, under every case's band. Every case's batch holds the long
  *  segment with about half as many queries, a pad of two queries without keys, a one-query
@@ -2765,218 +3129,16 @@ template <typename scalar_type_, typename backend_type_ = host_backend_t,
           typename pack_kernel_type_, typename attention_kernel_type_>
 error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
                                     attention_kernel_type_ attention_fn) {
-    constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
-    using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::attention_result_t;
-    std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
-
     backend_type_ backend = make_backend<backend_type_>();
     error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
-
+    deadline_t const deadline = test_run.settings.deadline();
     std::vector<attention_case_t> const cases = attention_cases();
-    attention_gradients_t reference;
-    nk::matrix<nk_f64_t> value_values, query_values, key_values, score_errors, weight_errors;
-    nk_error_bound_t const weights_bound = nk_attention_weights_error_bound(scalar_type_::dtype());
-    // E2M1 weights are bounded one by one through `attention_weight_errors` instead
-    double const weights_relative =
-        weights_ == attention_weights_t::unquantized_k || weights_ == attention_weights_t::bits_2_k
-            ? weights_bound.relative
-            : nk::max_of(weights_bound.relative, std::ldexp(1.0, -static_cast<int>(weights_)));
-
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
-        for (attention_case_t const &test_case : cases) {
-            auto const segments =
-                test_case.decode_queries
-                    ? make_attention_segments(backend, {test_case.main_length}, {test_case.decode_queries})
-                : test_case.many_segments
-                    ? make_many_attention_segments(backend, generator)
-                    : make_attention_segments(backend, {test_case.main_length, 0, 33, 5, 60},
-                                              {attention_main_queries(test_case.main_length), 2, 1, 9, 60},
-                                              {5, 2, 0, 3, 0});
-            attention_layout_t const layout {attention_key_value_heads_k * test_case.group, attention_key_value_heads_k,
-                                             nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple,
-                                             0.05f};
-            std::size_t const query_tokens = segments.query_tokens(), key_tokens = segments.key_tokens();
-            // No row sees more keys than the batch holds, each off by the absolute term at most
-            double const weights_error = weights_relative + key_tokens * weights_bound.absolute;
-            std::size_t const query_stride = attention_row_bytes<scalar_t>(layout.query_width()),
-                              key_value_stride = attention_row_bytes<scalar_t>(layout.key_value_width()),
-                              output_stride = layout.query_width() * sizeof(result_t);
-            std::vector<std::size_t> bounds {0, NUMKONG_SIZE_MAX}, windows {0, 1, 2, 3, 4, 5};
-            std::uniform_int_distribution<std::size_t> bound_distribution(0, query_tokens * layout.head_count);
-            while (bounds.size() < windows.size() + 1) bounds.push_back(bound_distribution(generator));
-            std::sort(bounds.begin(), bounds.end());
-            std::shuffle(windows.begin(), windows.end(), generator);
-
-            auto queries = make_vector<scalar_t>(backend, query_tokens * layout.query_width());
-            auto keys = make_vector<scalar_t>(backend, key_tokens * layout.key_value_width()),
-                 values = make_vector<scalar_t>(backend, key_tokens * layout.key_value_width());
-            fill_random(generator, queries), fill_random(generator, keys), fill_random(generator, values);
-            // NVFP4 tensor scales keep scores near 1, as UE4M3 block scales reach 448
-            auto query_scales = random_scales<scalar_type_>(backend, generator, query_tokens, layout.query_width(),
-                                                            query_stride, 0x1.8p-8f);
-            // Every fourth case reaches values of 3 · 2¹²⁶, whose means fit F32 while sums of two
-            // do not, and the cases between them take 2⁻¹⁴⁹, F32's smallest, as the V tensor scale
-            std::size_t const case_index = static_cast<std::size_t>(&test_case - cases.data());
-            float const value_tensor_scale = case_index % 2   ? 1.25f
-                                             : case_index % 4 ? 0x1p-149f
-                                                              : 0x1.8p126f / (6 * 448);
-            auto key_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
-                                                          key_value_stride, 0x1.8p-9f),
-                 value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
-                                                            key_value_stride, value_tensor_scale);
-            // Odd cases set every V block to UE4M3's smallest, which weights keep by an F32 factor.
-            // Key k < depth of each segment holds a one in channel k and later keys hold zeros, so
-            // every tested weight lands in an output coordinate of its own; a case setting chosen V
-            // block scales and scores keeps that placement.
-            if constexpr (format.scale_dtype == nk_ue4m3_k)
-                if (case_index % 2) {
-                    auto *codes = reinterpret_cast<unsigned char *>(values.raw_values_data());
-                    std::memset(codes, 0, values.size_bytes());
-                    for (std::size_t row = 0; row != key_tokens; ++row)
-                        for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
-                            value_scales.blocks.operator[](row, block) = std::numeric_limits<
-                                typename operand_scales<scalar_type_, backend_type_>::scale_t>::denorm_min();
-                    for (std::size_t segment = 0; segment != segments.count(); ++segment)
-                        for (std::size_t key = 0;
-                             key < nk::min_of<std::size_t>(segments.lengths[segment], layout.depth); ++key)
-                            // E2M1 code 2 is 1.0, the low nibble holding the even element
-                            for (std::size_t head = 0; head != layout.key_value_head_count; ++head) {
-                                std::size_t const element = head * layout.depth + key,
-                                                  row = segments.key_offsets[segment] + key;
-                                codes[row * key_value_stride + element / 2] |= 0x2u << (element % 2 * 4);
-                            }
-                }
-            // Equal-halved first query blocks against the last key row's opposite halves under 448
-            if constexpr (format.scale_dtype == nk_ue4m3_k) {
-                fill_cancelling_blocks<scalar_type_>(queries, query_scales, query_tokens,
-                                                     query_stride / sizeof(scalar_t), 0);
-                fill_cancelling_blocks<scalar_type_>(keys, key_scales, key_tokens, key_value_stride / sizeof(scalar_t),
-                                                     1);
-            }
-            // Odd unmasked cases give the first segment's queries weights 1 and about 1/8 on keys 0
-            // and 16 alone, scores of 6 · 6 and 6 · 4 at 448² against the other keys' zeros, with
-            // key 0's V scale 448 against key 16's 2⁻⁹ in key 16's channel: key 16 keeps its weight
-            // only if the reduction blocks round apart. The last key row keeps its cancelling block
-            // outside the first segment.
-            if constexpr (format.scale_dtype == nk_ue4m3_k)
-                if (case_index % 2 && test_case.unmasked() && segments.key_offsets[1] < key_tokens &&
-                    segments.lengths[0] > 16 && layout.depth >= 32) {
-                    using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
-                    auto *query_codes = reinterpret_cast<unsigned char *>(queries.raw_values_data());
-                    auto *key_codes = reinterpret_cast<unsigned char *>(keys.raw_values_data());
-                    std::size_t const first_key = segments.key_offsets[0];
-                    for (std::size_t key = 0; key != segments.lengths[0]; ++key)
-                        std::memset(key_codes + (first_key + key) * key_value_stride, 0, key_value_stride);
-                    for (std::size_t head = 0; head != layout.key_value_head_count; ++head) {
-                        std::size_t const byte = head * layout.depth / 2, block = head * layout.depth / 16;
-                        // E2M1 codes 7 and 6 are 6.0 and 4.0, the low nibble the even element
-                        key_codes[first_key * key_value_stride + byte] = 0x7u;
-                        key_codes[(first_key + 16) * key_value_stride + byte] = 0x6u;
-                        key_scales.blocks.operator[](first_key, block) = scale_t::finite_max();
-                        key_scales.blocks.operator[](first_key + 16, block) = scale_t::finite_max();
-                        value_scales.blocks.operator[](first_key, block + 1) = scale_t::finite_max();
-                    }
-                    // Equal elements 0 and 8 keep the block equal-halved against the last key row
-                    for (std::size_t token = segments.query_offsets[0]; token != segments.query_offsets[1]; ++token)
-                        for (std::size_t head = 0; head != layout.head_count; ++head) {
-                            unsigned char *first_block = query_codes + token * query_stride + head * layout.depth / 2;
-                            std::memset(first_block, 0, format.block_size / 2);
-                            first_block[0] = first_block[4] = 0x7u;
-                            query_scales.blocks.operator[](token, head * layout.depth / 16) = scale_t::finite_max();
-                        }
-                }
-            // 2⁻⁹⁰ and 2³ blocks keep the first and last query rows, K and V planes past the window
-            if constexpr (format.scale_dtype == nk_ue8m0_k)
-                if (layout.depth >= 2 * format.block_size)
-                    for (auto *blocks :
-                         {query_scales.blocks.data(), key_scales.blocks.data(), value_scales.blocks.data(),
-                          query_scales.blocks.data() + (query_tokens - 1) * query_scales.scale_stride}) {
-                        blocks[0] = narrow<ue8m0_t>(0x1p-90f);
-                        blocks[1] = narrow<ue8m0_t>(0x1p3f);
-                    }
-            // Crossed 2⁹⁷ and 2⁸ blocks overflow the fourth segment's multipliers, not its scores
-            struct crossed_case_t {
-                operand_scales<scalar_type_, backend_type_> *scales;
-                nk_u32_t const *offsets;
-                std::size_t high;
-            };
-            if constexpr (format.scale_dtype == nk_ue8m0_k)
-                if (layout.depth >= 2 * format.block_size && segments.count() >= 4)
-                    for (crossed_case_t const crossed :
-                         {crossed_case_t {&query_scales, segments.query_offsets.values_data(), 0},
-                          crossed_case_t {&key_scales, segments.key_offsets.values_data(), 1}})
-                        for (std::size_t row = crossed.offsets[3]; row != crossed.offsets[4]; row++) {
-                            auto *blocks = crossed.scales->blocks.data() + row * crossed.scales->scale_stride;
-                            std::fill_n(blocks, crossed.scales->scale_stride, narrow<ue8m0_t>(0x1p8f));
-                            blocks[crossed.high] = narrow<ue8m0_t>(0x1p97f);
-                        }
-            auto key_value_packed = make_vector<std::byte>(
-                backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
-                                         segments.count()));
-            // Allocated before any launch: Windows faults on host writes to managed memory then
-            auto output = make_vector<result_t>(backend, query_tokens * layout.query_width()),
-                 windowed_output = make_vector<result_t>(backend, query_tokens * layout.query_width());
-            auto log_sum_exp = make_vector<result_t>(backend, query_tokens * layout.head_count),
-                 windowed_log_sum_exp = make_vector<result_t>(backend, query_tokens * layout.head_count);
-            nk_workspace_t const workspace_record = workspace_of(
-                stats, backend, attention_fn, layout.head_count, layout.key_value_head_count, layout.depth,
-                query_tokens, test_case.keys_before, test_case.keys_after);
-            auto workspace = make_vector<std::byte>(
-                backend, workspace_record.fastest_bytes + (workspace_record.fastest_bytes != 0));
-
-            pack_attention_in_two_windows(backend, pack_fn, keys, values, key_scales, value_scales, segments, layout,
-                                          key_value_packed);
-            if (!stats.expect_status(backend.synchronize())) return stats;
-            nk::matrix_span<nk_f64_t> const values_view = resize_matrix(value_values, key_tokens,
-                                                                        layout.key_value_width());
-            nk::matrix_span<nk_f64_t> const queries_view = resize_matrix(query_values, query_tokens,
-                                                                         layout.query_width());
-            nk::matrix_span<nk_f64_t> const keys_view = resize_matrix(key_values, key_tokens, layout.key_value_width());
-            nk::matrix_span<nk_f64_t> const errors_view = resize_matrix(
-                score_errors, format.block_size ? query_tokens : 0, layout.head_count);
-            nk::matrix_span<nk_f64_t> const weight_errors_view = resize_matrix(
-                weight_errors, weights_ == attention_weights_t::bits_2_k ? query_tokens : 0, layout.query_width());
-            decode_scaled_rows<scalar_type_>(values, value_scales, values_view);
-            decode_scaled_rows<scalar_type_>(queries, query_scales, queries_view);
-            decode_scaled_rows<scalar_type_>(keys, key_scales, keys_view);
-            reference_attention_gradients(queries_view, keys_view, values_view, {}, segments, layout,
-                                          test_case.keys_before, test_case.keys_after, reference);
-            if constexpr (format.block_size != 0)
-                attention_score_errors<scalar_type_>(queries_view, keys_view, segments, layout, test_case.keys_before,
-                                                     test_case.keys_after, errors_view);
-            if constexpr (weights_ == attention_weights_t::bits_2_k)
-                attention_weight_errors(queries_view, keys_view, values_view, value_scales, segments, layout,
-                                        test_case.keys_before, test_case.keys_after, weight_errors_view);
-            auto const attend = [&](auto &into, auto &into_log_sum_exp, std::size_t tasks_begin, std::size_t tasks_end,
-                                    void *scratch_data, std::size_t bytes) {
-                backend.call(kernel_of(attention_fn), layout.head_count, layout.key_value_head_count, layout.depth,
-                             segments.query_offsets.values_data(), query_tokens, layout.scale, test_case.keys_before,
-                             test_case.keys_after, query_scales.operand(queries.raw_values_data()), query_stride,
-                             key_value_packed.raw_values_data(), into.raw_values_data(), output_stride,
-                             into_log_sum_exp.raw_values_data(), tasks_begin, tasks_end, scratch_data, bytes);
-            };
-            auto const launch = [&](void *scratch_data, std::size_t bytes) {
-                fill_canary(output), fill_canary(windowed_output);
-                fill_canary(log_sum_exp), fill_canary(windowed_log_sum_exp);
-                attend(output, log_sum_exp, 0, NUMKONG_SIZE_MAX, scratch_data, bytes);
-                for (std::size_t window : windows)
-                    attend(windowed_output, windowed_log_sum_exp, bounds[window], bounds[window + 1], scratch_data,
-                           bytes);
-                return backend.synchronize();
-            };
-            auto const check = [&] {
-                accumulate_attention(stats, output, reference.output, values_view, errors_view, layout.depth,
-                                     weights_error, weight_errors_view);
-                accumulate_attention(stats, windowed_output, reference.output, values_view, errors_view, layout.depth,
-                                     weights_error, weight_errors_view);
-                expect_log_sum_exp(stats, log_sum_exp, reference.log_sum_exp, weights_error, errors_view);
-                expect_log_sum_exp(stats, windowed_log_sum_exp, reference.log_sum_exp, weights_error, errors_view);
-            };
-            if (!expect_workspace_sizes(stats, workspace_record, workspace.raw_values_data(), launch, check))
-                return stats;
-        }
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        attention_case_t const &test_case = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", test_case, trial);
+        check_attention_packed_case<scalar_type_, weights_>(stats, backend, packed_size_fn, pack_fn, attention_fn,
+                                                            generator, test_case);
     }
     return stats;
 }
@@ -3027,8 +3189,6 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, packe
     std::size_t const bytes = pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth,
                                               key_tokens, segments.count());
     auto packed = make_vector<std::byte>(backend, bytes), expected = make_vector<std::byte>(backend, bytes);
-    stats.expect_status(backend.zero(packed.raw_values_data(), bytes));
-    stats.expect_status(backend.zero(expected.raw_values_data(), bytes));
     auto const pack = [&](std::vector<nk_u32_t> const &lengths, backend_vector<std::byte, backend_type_> &into,
                           std::size_t tasks_end) {
         auto const grown = make_attention_segments(backend, lengths, queries, spare(lengths));
@@ -3129,6 +3289,135 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, packe
     return stats;
 }
 
+/** The cases of @c test_attention_packed_gradients over its ragged segments: panel-edge depths and
+ *  GQA groups unmasked, then causal, sliding-window, diagonal and two-sided bands. */
+inline std::vector<attention_case_t> attention_gradients_cases() {
+    std::size_t const all = attention_all_keys_k;
+    std::vector<attention_case_t> cases;
+    for (std::size_t depth : {1ul, 64ul, 65ul, 128ul, 129ul, 256ul, 257ul}) cases.push_back({130, 2, depth, all, all});
+    for (std::size_t group : {1ul, 4ul}) cases.push_back({130, group, 64, all, all});
+    for (std::size_t keys_before : {all, std::size_t(0), std::size_t(32)})
+        cases.push_back({130, 2, 65, keys_before, 0});
+    cases.push_back({130, 2, 65, 3, 5});
+    cases.push_back({130, 2, 192, 32, 0});
+    return cases;
+}
+
+/** One @c test_attention_packed_gradients case over @p segments in two task windows, against
+ *  @c reference_attention_gradients at every workspace size. */
+template <typename scalar_type_, typename backend_type_, typename pack_size_kernel_type_, typename pack_kernel_type_,
+          typename gradients_kernel_type_, typename segments_type_>
+void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend, pack_size_kernel_type_ packed_size_fn,
+                                    pack_kernel_type_ pack_fn, gradients_kernel_type_ gradients_fn,
+                                    segments_type_ const &segments, split_mix_generator_t &generator,
+                                    attention_case_t const &test_case) {
+    static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
+    using scalar_t = typename nk::type_for<format.element_dtype>::type;
+    using result_t = typename scalar_type_::attention_result_t;
+    using gradient_t = typename scalar_type_::gradient_t;
+    std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
+    std::size_t const query_tokens = segments.query_tokens(), key_tokens = segments.key_tokens();
+    attention_gradients_t reference;
+    nk::matrix<nk_f64_t> query_values, key_values, value_values, output_gradient_values;
+    attention_layout_t const layout {attention_key_value_heads_k * test_case.group, attention_key_value_heads_k,
+                                     nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple, 0.05f};
+    // Query gradient rows sit in a wider buffer, so their stride differs from the output's
+    std::size_t const query_gradient_width = layout.query_width() + 4;
+    std::size_t const query_stride = attention_row_bytes<scalar_t>(layout.query_width()),
+                      key_value_stride = attention_row_bytes<scalar_t>(layout.key_value_width()),
+                      output_stride = layout.query_width() * sizeof(result_t),
+                      query_gradient_stride = query_gradient_width * sizeof(gradient_t),
+                      gradient_stride = layout.key_value_width() * sizeof(gradient_t);
+
+    auto queries = make_vector<scalar_t>(backend, query_tokens * layout.query_width());
+    auto keys = make_vector<scalar_t>(backend, key_tokens * layout.key_value_width()),
+         values = make_vector<scalar_t>(backend, key_tokens * layout.key_value_width());
+    auto output_gradient = make_vector<gradient_t>(backend, query_tokens * layout.query_width());
+    fill_random(generator, queries), fill_random(generator, keys), fill_random(generator, values),
+        fill_random(generator, output_gradient);
+    // NVFP4 tensor scales keep scores near 1, as UE4M3 block scales reach 448
+    auto query_scales = random_scales<scalar_type_>(backend, generator, query_tokens, layout.query_width(),
+                                                    query_stride, 0x1.8p-8f);
+    auto key_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
+                                                  key_value_stride, 0x1.8p-9f),
+         value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
+                                                    key_value_stride, 1.25f);
+    // 2⁻⁹⁰ and 2³ blocks keep the first K and V planes raw at magnitudes like the others
+    if constexpr (format.scale_dtype == nk_ue8m0_k) {
+        if (layout.depth >= 2 * format.block_size)
+            for (auto *scales : {&key_scales, &value_scales}) {
+                scales->blocks.operator[](0, 0) = narrow<ue8m0_t>(0x1p-90f);
+                scales->blocks.operator[](0, 1) = narrow<ue8m0_t>(0x1p3f);
+            }
+    }
+    nk::matrix_span<nk_f64_t> const queries_view = resize_matrix(query_values, query_tokens, layout.query_width());
+    nk::matrix_span<nk_f64_t> const keys_view = resize_matrix(key_values, key_tokens, layout.key_value_width()),
+                                    values_view = resize_matrix(value_values, key_tokens, layout.key_value_width());
+    nk::matrix_span<nk_f64_t> const output_gradient_view = resize_matrix(output_gradient_values, query_tokens,
+                                                                         layout.query_width());
+    decode_scaled_rows<scalar_type_>(queries, query_scales, queries_view);
+    decode_scaled_rows<scalar_type_>(keys, key_scales, keys_view);
+    decode_scaled_rows<scalar_type_>(values, value_scales, values_view);
+    decode_rows(output_gradient, layout.query_width(), output_gradient_view);
+    reference_attention_gradients(queries_view, keys_view, values_view, output_gradient_view, segments, layout,
+                                  test_case.keys_before, test_case.keys_after, reference);
+
+    auto output = make_vector<result_t>(backend, query_tokens * layout.query_width());
+    auto log_sum_exp = make_vector<f32_t>(backend, query_tokens * layout.head_count);
+    for (std::size_t index = 0; index < reference.output.size(); index++)
+        output[index] = narrow<result_t>(reference.output[index]);
+    for (std::size_t index = 0; index < reference.log_sum_exp.size(); index++)
+        log_sum_exp[index] = static_cast<float>(reference.log_sum_exp[index]);
+    auto query_gradient = make_vector<gradient_t>(backend, query_tokens * query_gradient_width);
+    auto key_gradient = make_vector<gradient_t>(backend, key_tokens * layout.key_value_width()),
+         value_gradient = make_vector<gradient_t>(backend, key_tokens * layout.key_value_width());
+    auto key_value_packed = make_vector<std::byte>(
+        backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
+                                 segments.count()));
+    nk_workspace_t const workspace_record = workspace_of(stats, backend, gradients_fn, layout.head_count,
+                                                         layout.key_value_head_count, layout.depth, query_tokens,
+                                                         test_case.keys_before, test_case.keys_after);
+    auto workspace = make_vector<nk::byte_t>(backend,
+                                             workspace_record.fastest_bytes + (workspace_record.fastest_bytes != 0));
+
+    pack_attention_in_two_windows(backend, pack_fn, keys, values, key_scales, value_scales, segments, layout,
+                                  key_value_packed);
+    if (!stats.expect_status(backend.synchronize())) return;
+    auto const accumulate_gradient = [&](nk::matrix_view<gradient_t> actual, nk::vector<nk_f64_t> const &expected,
+                                         nk::vector<nk_f64_t> const &magnitudes) {
+        double largest = 0;
+        for (double magnitude : magnitudes) largest = nk::max_of(largest, magnitude);
+        for (std::size_t index = 0; index < expected.size(); index++)
+            stats.accumulate_bounded(actual[index], expected[index], test_run.settings.scale_threshold * largest);
+    };
+    // A workspace takes the single pass where a capability has one, and none the two passes
+    std::size_t const windows[2][2] = {{0, 1}, {1, NUMKONG_SIZE_MAX}};
+    auto const launch = [&](std::span<nk::byte_t> buffer) {
+        fill_canary(query_gradient), fill_canary(key_gradient), fill_canary(value_gradient);
+        for (auto const &window : windows)
+            backend.call(kernel_of(gradients_fn), layout.head_count, layout.key_value_head_count, layout.depth,
+                         segments.query_offsets.values_data(), query_tokens, layout.scale, test_case.keys_before,
+                         test_case.keys_after, query_scales.operand(queries.raw_values_data()), query_stride,
+                         key_value_packed.raw_values_data(), output.raw_values_data(),
+                         output_gradient.raw_values_data(), output_stride, log_sum_exp.raw_values_data(),
+                         query_gradient.raw_values_data(), query_gradient_stride, key_gradient.raw_values_data(),
+                         value_gradient.raw_values_data(), gradient_stride, window[0], window[1], buffer.data(),
+                         buffer.size());
+        return backend.synchronize();
+    };
+    auto const check = [&] {
+        accumulate_gradient(
+            strided_matrix(query_gradient.data(), query_tokens, layout.query_width(), query_gradient_width),
+            reference.query_gradient, reference.query_magnitude);
+        accumulate_gradient({key_gradient.data(), key_tokens, layout.key_value_width()}, reference.key_gradient,
+                            reference.key_magnitude);
+        accumulate_gradient({value_gradient.data(), key_tokens, layout.key_value_width()}, reference.value_gradient,
+                            reference.value_magnitude);
+        expect_padding_untouched(stats, query_gradient, query_tokens, output_stride, query_gradient_stride);
+    };
+    [[maybe_unused]] bool const accepted = expect_workspace_sizes(stats, workspace_record, workspace, launch, check);
+}
+
 /** Attention gradients against @c reference_attention_gradients, fed that reference's own output
  *  and log-sum-exp, over ragged segments that offset their queries differently, one without keys.
  *  Unmasked cases cross panel-edge depths and GQA groups; masked ones cross causal, sliding-window,
@@ -3140,182 +3429,82 @@ template <typename scalar_type_, typename backend_type_ = host_backend_t, typena
           typename pack_kernel_type_, typename gradients_kernel_type_>
 error_stats_t test_attention_packed_gradients(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
                                               gradients_kernel_type_ gradients_fn) {
-    constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
-    using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
-
     backend_type_ backend = make_backend<backend_type_>();
     error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
-
-    std::size_t const all = attention_all_keys_k;
-    std::vector<attention_case_t> cases;
-    for (std::size_t depth : {1ul, 64ul, 65ul, 128ul, 129ul, 256ul, 257ul}) cases.push_back({130, 2, depth, all, all});
-    for (std::size_t group : {1ul, 4ul}) cases.push_back({130, group, 64, all, all});
-    for (std::size_t keys_before : {all, std::size_t(0), std::size_t(32)})
-        cases.push_back({130, 2, 65, keys_before, 0});
-    cases.push_back({130, 2, 65, 3, 5});
-    cases.push_back({130, 2, 192, 32, 0});
     auto const segments = make_attention_segments(backend, {60, 130, 0, 33, 5}, {60, 24, 2, 1, 9});
-    std::size_t const query_tokens = segments.query_tokens(), key_tokens = segments.key_tokens();
-    attention_gradients_t reference;
-    nk::matrix<nk_f64_t> query_values, key_values, value_values, output_gradient_values;
-
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
-        for (attention_case_t const &test_case : cases) {
-            attention_layout_t const layout {attention_key_value_heads_k * test_case.group, attention_key_value_heads_k,
-                                             nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple,
-                                             0.05f};
-            // Query gradient rows sit in a wider buffer, so their stride differs from the output's
-            std::size_t const query_gradient_width = layout.query_width() + 4;
-            std::size_t const query_stride = attention_row_bytes<scalar_t>(layout.query_width()),
-                              key_value_stride = attention_row_bytes<scalar_t>(layout.key_value_width()),
-                              output_stride = layout.query_width() * sizeof(f32_t),
-                              query_gradient_stride = query_gradient_width * sizeof(f32_t),
-                              gradient_stride = layout.key_value_width() * sizeof(f32_t);
-
-            auto queries = make_vector<scalar_t>(backend, query_tokens * layout.query_width());
-            auto keys = make_vector<scalar_t>(backend, key_tokens * layout.key_value_width()),
-                 values = make_vector<scalar_t>(backend, key_tokens * layout.key_value_width());
-            auto output_gradient = make_vector<f32_t>(backend, query_tokens * layout.query_width());
-            fill_random(generator, queries), fill_random(generator, keys), fill_random(generator, values),
-                fill_random(generator, output_gradient);
-            // NVFP4 tensor scales keep scores near 1, as UE4M3 block scales reach 448
-            auto const query_scales = random_scales<scalar_type_>(backend, generator, query_tokens,
-                                                                  layout.query_width(), query_stride, 0x1.8p-8f);
-            auto key_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
-                                                          key_value_stride, 0x1.8p-9f),
-                 value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
-                                                            key_value_stride, 1.25f);
-            // 2⁻⁹⁰ and 2³ blocks keep the first K and V planes raw at magnitudes like the others
-            if constexpr (format.scale_dtype == nk_ue8m0_k)
-                if (layout.depth >= 2 * format.block_size)
-                    for (auto *scales : {&key_scales, &value_scales}) {
-                        scales->blocks.operator[](0, 0) = narrow<ue8m0_t>(0x1p-90f);
-                        scales->blocks.operator[](0, 1) = narrow<ue8m0_t>(0x1p3f);
-                    }
-            nk::matrix_span<nk_f64_t> const queries_view = resize_matrix(query_values, query_tokens,
-                                                                         layout.query_width());
-            nk::matrix_span<nk_f64_t> const keys_view = resize_matrix(key_values, key_tokens, layout.key_value_width()),
-                                            values_view = resize_matrix(value_values, key_tokens,
-                                                                        layout.key_value_width());
-            nk::matrix_span<nk_f64_t> const output_gradient_view = resize_matrix(output_gradient_values, query_tokens,
-                                                                                 layout.query_width());
-            decode_scaled_rows<scalar_type_>(queries, query_scales, queries_view);
-            decode_scaled_rows<scalar_type_>(keys, key_scales, keys_view);
-            decode_scaled_rows<scalar_type_>(values, value_scales, values_view);
-            decode_rows(output_gradient, layout.query_width(), output_gradient_view);
-            reference_attention_gradients(queries_view, keys_view, values_view, output_gradient_view, segments, layout,
-                                          test_case.keys_before, test_case.keys_after, reference);
-
-            auto output = make_vector<f32_t>(backend, query_tokens * layout.query_width());
-            auto log_sum_exp = make_vector<f32_t>(backend, query_tokens * layout.head_count);
-            for (std::size_t index = 0; index < reference.output.size(); index++)
-                output[index] = static_cast<float>(reference.output[index]);
-            for (std::size_t index = 0; index < reference.log_sum_exp.size(); index++)
-                log_sum_exp[index] = static_cast<float>(reference.log_sum_exp[index]);
-            auto query_gradient = make_vector<f32_t>(backend, query_tokens * query_gradient_width);
-            auto key_gradient = make_vector<f32_t>(backend, key_tokens * layout.key_value_width()),
-                 value_gradient = make_vector<f32_t>(backend, key_tokens * layout.key_value_width());
-            auto key_value_packed = make_vector<std::byte>(
-                backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
-                                         segments.count()));
-            nk_workspace_t const workspace_record = workspace_of(
-                stats, backend, gradients_fn, layout.head_count, layout.key_value_head_count, layout.depth,
-                query_tokens, test_case.keys_before, test_case.keys_after);
-            auto workspace = make_vector<std::byte>(
-                backend, workspace_record.fastest_bytes + (workspace_record.fastest_bytes != 0));
-
-            pack_attention_in_two_windows(backend, pack_fn, keys, values, key_scales, value_scales, segments, layout,
-                                          key_value_packed);
-            if (!stats.expect_status(backend.synchronize())) return stats;
-            auto const accumulate_gradient = [&](backend_vector<f32_t, backend_type_> const &actual,
-                                                 std::size_t actual_width, nk::vector<nk_f64_t> const &expected,
-                                                 nk::vector<nk_f64_t> const &magnitudes, std::size_t width) {
-                double largest = 0;
-                for (double magnitude : magnitudes) largest = nk::max_of(largest, magnitude);
-                for (std::size_t index = 0; index < expected.size(); index++)
-                    stats.accumulate_bounded(actual[index / width * actual_width + index % width], expected[index],
-                                             test_run.settings.scale_threshold * largest);
-            };
-            // A workspace takes the single pass where a capability has one, and none the two passes
-            std::size_t const windows[2][2] = {{0, 1}, {1, NUMKONG_SIZE_MAX}};
-            auto const launch = [&](void *scratch_data, std::size_t bytes) {
-                fill_canary(query_gradient), fill_canary(key_gradient), fill_canary(value_gradient);
-                for (auto const &window : windows)
-                    backend.call(
-                        kernel_of(gradients_fn), layout.head_count, layout.key_value_head_count, layout.depth,
-                        segments.query_offsets.values_data(), query_tokens, layout.scale, test_case.keys_before,
-                        test_case.keys_after, query_scales.operand(queries.raw_values_data()), query_stride,
-                        key_value_packed.raw_values_data(), output.raw_values_data(), output_gradient.raw_values_data(),
-                        output_stride, log_sum_exp.raw_values_data(), query_gradient.raw_values_data(),
-                        query_gradient_stride, key_gradient.raw_values_data(), value_gradient.raw_values_data(),
-                        gradient_stride, window[0], window[1], scratch_data, bytes);
-                return backend.synchronize();
-            };
-            auto const check = [&] {
-                accumulate_gradient(query_gradient, query_gradient_width, reference.query_gradient,
-                                    reference.query_magnitude, layout.query_width());
-                accumulate_gradient(key_gradient, layout.key_value_width(), reference.key_gradient,
-                                    reference.key_magnitude, layout.key_value_width());
-                accumulate_gradient(value_gradient, layout.key_value_width(), reference.value_gradient,
-                                    reference.value_magnitude, layout.key_value_width());
-                bool padding_kept = true;
-                for (std::size_t token = 0; token < query_tokens; token++)
-                    for (std::size_t column = layout.query_width(); column < query_gradient_width; column++)
-                        padding_kept &= std::isnan(to_double(query_gradient[token * query_gradient_width + column]));
-                stats.expect_true(padding_kept, "query gradient written past its rows");
-            };
-            if (!expect_workspace_sizes(stats, workspace_record, workspace.raw_values_data(), launch, check))
-                return stats;
-        }
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<attention_case_t> const cases = attention_gradients_cases();
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        attention_case_t const &test_case = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", test_case, trial);
+        check_attention_gradients_case<scalar_type_>(stats, backend, packed_size_fn, pack_fn, gradients_fn, segments,
+                                                     generator, test_case);
     }
     return stats;
 }
 
-/** NeoX split-half RoPE of two heads over padded rows against an F64 reference: into a separate
- *  output, then in place. */
-template <typename scalar_type_, typename backend_type_ = host_backend_t, typename rope_kernel_type_>
-error_stats_t test_attention_rope(rope_kernel_type_ rope_fn) {
-    using scalar_t = scalar_type_;
+/** Where a RoPE case writes: into a separate output, or over its input. */
+enum class rope_output_t { separate_k, in_place_k };
 
-    backend_type_ backend = make_backend<backend_type_>();
-    error_stats_t stats(nk_attention_rope_error_bound(scalar_t::dtype()));
-    split_mix_generator_t generator(case_stream_key());
+inline std::string_view format_as(rope_output_t output) noexcept {
+    return output == rope_output_t::separate_k ? "separate" : "in place";
+}
+
+/** One @c test_attention_rope case over 33 rows of two 74-wide heads, padded by 8 values, against
+ *  the tracked rotation of each channel and its partner half a head away. */
+template <typename scalar_type_, typename backend_type_, typename rope_kernel_type_>
+void check_attention_rope_case(error_stats_t &stats, backend_type_ &backend, rope_kernel_type_ rope_fn,
+                               split_mix_generator_t &generator, rope_output_t output) {
+    using scalar_t = scalar_type_;
+    using value_t = tracked<reference_for<scalar_t>>;
     std::uniform_real_distribution<float> angle_distribution(-3.0f, 3.0f);
     std::size_t const rows = 33, head_count = 2, depth = 74, half_depth = depth / 2;
     std::size_t const row_values = head_count * depth + 8, row_bytes = row_values * sizeof(scalar_t);
-
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
-        for (bool const in_place : {false, true}) {
-            auto x = make_vector<scalar_t>(backend, rows * row_values),
-                 y = make_vector<scalar_t>(backend, rows * row_values);
-            auto cosines = make_vector<f32_t>(backend, rows * half_depth),
-                 sines = make_vector<f32_t>(backend, rows * half_depth);
-            fill_random(generator, x);
-            for (std::size_t index = 0; index < rows * half_depth; index++) {
-                float const angle = angle_distribution(generator);
-                cosines[index] = std::cos(angle), sines[index] = std::sin(angle);
+    std::array const extents {rows, head_count, depth};
+    std::array<std::ptrdiff_t, 3> const strides {row_bytes, depth * sizeof(scalar_t), sizeof(scalar_t)};
+    auto x = make_vector<scalar_t>(backend, rows * row_values), y = make_vector<scalar_t>(backend, rows * row_values);
+    auto cosines = make_vector<f32_t>(backend, rows * half_depth),
+         sines = make_vector<f32_t>(backend, rows * half_depth);
+    fill_random(generator, x);
+    for (std::size_t index = 0; index < rows * half_depth; index++) {
+        float const angle = angle_distribution(generator);
+        cosines[index] = std::cos(angle), sines[index] = std::sin(angle);
+    }
+    bool const in_place = output == rope_output_t::in_place_k;
+    if (in_place && !stats.expect_status(y.copy_from(x.view()))) return;
+    backend.call(rope_fn, in_place ? y.raw_values_data() : x.raw_values_data(), cosines.raw_values_data(),
+                 sines.raw_values_data(), y.raw_values_data(), rows, head_count, depth, row_bytes, row_bytes);
+    if (!stats.expect_status(backend.synchronize())) return;
+    nk::tensor_view<scalar_t, 3> const inputs {x.data(), extents, strides}, outputs {y.data(), extents, strides};
+    nk::matrix_view<f32_t> const cosines_view {cosines.data(), rows, half_depth},
+        sines_view {sines.data(), rows, half_depth};
+    for (std::size_t row = 0; row < rows; row++)
+        for (std::size_t head = 0; head < head_count; head++)
+            for (std::size_t pair = 0; pair < half_depth; pair++) {
+                value_t const low(inputs.operator[](row, head, pair)),
+                    high(inputs.operator[](row, head, pair + half_depth));
+                value_t const cosine(cosines_view.operator[](row, pair)), sine(sines_view.operator[](row, pair));
+                stats.accumulate(outputs.operator[](row, head, pair), low * cosine - high * sine);
+                stats.accumulate(outputs.operator[](row, head, pair + half_depth), low * sine + high * cosine);
             }
+}
 
-            if (in_place &&
-                !stats.expect_status(backend.copy(y.raw_values_data(), x.raw_values_data(), rows * row_bytes)))
-                return stats;
-            backend.call(rope_fn, in_place ? y.raw_values_data() : x.raw_values_data(), cosines.raw_values_data(),
-                         sines.raw_values_data(), y.raw_values_data(), rows, head_count, depth, row_bytes, row_bytes);
-            if (!stats.expect_status(backend.synchronize())) return stats;
-
-            for (std::size_t row = 0; row < rows; row++)
-                for (std::size_t head = 0; head < head_count; head++)
-                    for (std::size_t pair = 0; pair < half_depth; pair++) {
-                        std::size_t const first = row * row_values + head * depth + pair;
-                        tracked<f64_t> const low(x[first]), high(x[first + half_depth]);
-                        tracked<f64_t> const cosine(cosines[row * half_depth + pair]),
-                            sine(sines[row * half_depth + pair]);
-                        stats.accumulate(y[first], low * cosine - high * sine);
-                        stats.accumulate(y[first + half_depth], low * sine + high * cosine);
-                    }
-        }
+/** NeoX split-half RoPE on two heads over padded rows, into a separate output and then in place.
+ *  The reference pairs each channel with its partner half a head away, applying the same
+ *  per-token sine and cosine to both heads at the input's reference precision. */
+template <typename scalar_type_, typename backend_type_ = host_backend_t, typename rope_kernel_type_>
+error_stats_t test_attention_rope(rope_kernel_type_ rope_fn) {
+    backend_type_ backend = make_backend<backend_type_>();
+    error_stats_t stats(nk_attention_rope_error_bound(scalar_type_::dtype()));
+    split_mix_generator_t generator(case_stream_key());
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<rope_output_t> const cases {rope_output_t::separate_k, rope_output_t::in_place_k};
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        rope_output_t const &output = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", output, trial);
+        check_attention_rope_case<scalar_type_>(stats, backend, rope_fn, generator, output);
+    }
     return stats;
 }
 

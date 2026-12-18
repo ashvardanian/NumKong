@@ -11,8 +11,7 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include <cmath>   // `std::fabs`, `std::isfinite`, `std::isnan`, `std::sqrt`
-#include <cstddef> // `std::byte`
+#include <cmath> // `std::fabs`, `std::isfinite`, `std::isnan`, `std::sqrt`
 
 #include <limits> // `std::numeric_limits`
 
@@ -26,7 +25,7 @@ namespace {
 /** Packs @p points of @p scalar_type_ from @p cloud into @p storage, and returns the pack, or
  *  null. */
 template <typename scalar_type_>
-void const *pack_points(typename scalar_type_::raw_t const *cloud, std::size_t points, nk::vector<std::byte> &storage,
+void const *pack_points(typename scalar_type_::raw_t const *cloud, std::size_t points, nk::vector<nk::byte_t> &storage,
                         typename scalar_type_::shapes_pack_size_kernel_t pack_size,
                         typename scalar_type_::shapes_pack_kernel_t pack) {
     nk_size_t bytes = 0;
@@ -39,7 +38,7 @@ void const *pack_points(typename scalar_type_::raw_t const *cloud, std::size_t p
 /** Packs @p points of @p scalar_type_ from @p coordinates into @p storage, as @ref pack_points
  *  does. */
 template <typename scalar_type_>
-void const *pack_cloud(nk_f64_t const *coordinates, std::size_t points, nk::vector<std::byte> &storage,
+void const *pack_cloud(nk_f64_t const *coordinates, std::size_t points, nk::vector<nk::byte_t> &storage,
                        typename scalar_type_::shapes_pack_size_kernel_t pack_size,
                        typename scalar_type_::shapes_pack_kernel_t pack) {
     nk::vector<scalar_type_> cloud = make_vector<scalar_type_>(points * 3);
@@ -60,7 +59,7 @@ error_stats_t test_shapes_fast_math(nk_f64_t top, typename scalar_type_::shapes_
     using distance_wrapper_t = typename scalar_type_::shapes_distance_t;
     using distance_t = typename distance_wrapper_t::raw_t;
     error_stats_t stats(comparison_family_t::bounded_k);
-    nk::vector<std::byte> row_storage, column_storage;
+    nk::vector<nk::byte_t> row_storage, column_storage;
     distance_t const unbounded = std::numeric_limits<distance_t>::infinity();
     distance_t distance;
     nk_f32_t rotation[9];
@@ -75,6 +74,7 @@ error_stats_t test_shapes_fast_math(nk_f64_t top, typename scalar_type_::shapes_
                                          {1, 1, 1, 1, 0.5, 1, 0.5, 1, 1, -1, -1, -1}};
     nk_f64_t const edges[2] = {top * 1.5, top * 1.25};
     for (std::size_t shape = 0; shape != 2; ++shape) {
+        nk::matrix_view<nk_f64_t> const pattern {patterns[shape], 4, 3};
         nk_f64_t cloud[4 * 3], half[4 * 3], centroid[3] = {0, 0, 0}, largest = 0, squares = 0;
         for (std::size_t index = 0; index != 4 * 3; ++index) {
             cloud[index] = patterns[shape][index] * edges[shape], half[index] = cloud[index] / 2;
@@ -83,22 +83,28 @@ error_stats_t test_shapes_fast_math(nk_f64_t top, typename scalar_type_::shapes_
         for (std::size_t point = 0; point != 4; ++point) {
             nk_f64_t norm_squared = 0;
             for (std::size_t axis = 0; axis != 3; ++axis) {
-                nk_f64_t const offset = patterns[shape][point * 3 + axis] - centroid[axis];
+                nk_f64_t const offset = pattern[point, axis] - centroid[axis];
                 norm_squared += offset * offset;
             }
             largest = nk::max_of(largest, std::sqrt(norm_squared)), squares += norm_squared;
         }
-        for (bool const normalized : {false, true}) {
-            typename scalar_type_::shapes_pack_kernel_t const packer = normalized ? pack_normalized : pack;
-            void const *row = pack_cloud<scalar_type_>(cloud, 4, row_storage, pack_size, packer);
-            void const *column = normalized ? pack_cloud<scalar_type_>(origin, 1, column_storage, pack_size, packer)
-                                            : pack_cloud<scalar_type_>(half, 4, column_storage, pack_size, packer);
+        struct case_t {
+            typename scalar_type_::shapes_pack_kernel_t packer;
+            nk_f64_t const *coordinates;
+            std::size_t points;
+            nk_f64_t expected;
+        };
+        for (case_t const &test_case : {case_t {pack, half, 4, (edges[shape] / 2) * largest},
+                                        case_t {pack_normalized, origin, 1, largest / std::sqrt(squares / 4)}}) {
+            void const *row = pack_cloud<scalar_type_>(cloud, 4, row_storage, pack_size, test_case.packer);
+            void const *column = pack_cloud<scalar_type_>(test_case.coordinates, test_case.points, column_storage,
+                                                          pack_size, test_case.packer);
             if (!stats.expect_true(row && column, "a range-edge cloud did not pack")) return stats;
-            nk_f64_t const expected = normalized ? largest / std::sqrt(squares / 4) : (edges[shape] / 2) * largest;
             distance = std::numeric_limits<distance_t>::quiet_NaN();
-            stats.expect_status(hausdorffs(&row, 1, &column, 1, 4, normalized ? 1 : 4, &distance, sizeof(distance),
+            stats.expect_status(hausdorffs(&row, 1, &column, 1, 4, test_case.points, &distance, sizeof(distance),
                                            rotation, &unbounded, nullptr));
-            stats.expect_true(std::isfinite(distance) && std::fabs(distance - expected) <= relative_bound * expected,
+            stats.expect_true(std::isfinite(distance) &&
+                                  std::fabs(distance - test_case.expected) <= relative_bound * test_case.expected,
                               "a range-edge cloud scores off its exact distance");
         }
     }
@@ -151,7 +157,7 @@ error_stats_t test_coincident_fast_math(f16_t::shapes_pack_size_kernel_t pack_si
                                         f16_t::wassersteinprocrustes_packed_kernel_t transport) {
     error_stats_t stats(comparison_family_t::exact_k);
     nk_f64_t const points[3 * 3] = {1, 2, -3, 1, 2, -3, 1, 2, -3};
-    nk::vector<std::byte> row_storage, column_storage, scratch;
+    nk::vector<nk::byte_t> row_storage, column_storage, scratch;
     void const *row = pack_cloud<f16_t>(points, 2, row_storage, pack_size, pack);
     void const *column = pack_cloud<f16_t>(points, 3, column_storage, pack_size, pack);
     if (!stats.expect_true(row && column, "a coincident cloud did not pack")) return stats;
@@ -159,8 +165,8 @@ error_stats_t test_coincident_fast_math(f16_t::shapes_pack_size_kernel_t pack_si
     if (!stats.expect_status(workspace_query(2, 3, &workspace, nullptr))) return stats;
     resize_vector(scratch, workspace.fastest_bytes);
     nk_f32_t distance = std::numeric_limits<nk_f32_t>::quiet_NaN();
-    stats.expect_status(transport(&row, 1, &column, 1, 2, 3, &distance, sizeof(distance), nullptr,
-                                  scratch.raw_values_data(), workspace.fastest_bytes, nullptr));
+    stats.expect_status(transport(&row, 1, &column, 1, 2, 3, &distance, sizeof(distance), nullptr, scratch.data(),
+                                  scratch.size_bytes(), nullptr));
     stats.expect_true(distance == 0, "coincident clouds score above zero");
     return stats;
 }

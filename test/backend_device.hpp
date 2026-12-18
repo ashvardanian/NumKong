@@ -67,23 +67,8 @@ struct device_backend {
         return nk_size_round_up_to_multiple_(row_bytes, 16);
     }
 
-    /** Copies @p bytes once every queued call has finished with them. */
-    nk_status_t copy(void *destination, void const *source, std::size_t bytes) noexcept {
-        if (owner->status != nk_success_k) return owner->status;
-        nk_status_t const status = synchronize_(stream);
-        if (status != nk_success_k) return status;
-        std::memcpy(destination, source, bytes);
-        return nk_success_k;
-    }
-
-    /** Zeroes @p bytes once every queued call has finished with them. */
-    nk_status_t zero(void *destination, std::size_t bytes) noexcept {
-        if (owner->status != nk_success_k) return owner->status;
-        nk_status_t const status = synchronize_(stream);
-        if (status != nk_success_k) return status;
-        std::memset(destination, 0, bytes);
-        return nk_success_k;
-    }
+    /** Pad by whole output values so device stores stay aligned. */
+    static constexpr std::size_t output_padding(std::size_t aligned_bytes) noexcept { return aligned_bytes; }
 
     /** Launches @p kernel with @p arguments on the stream, unless a call failed. */
     template <typename kernel_type_, typename... arguments_types_>
@@ -107,6 +92,9 @@ struct device_backend {
         return failed != nk_success_k ? failed : synchronized;
     }
 };
+
+template <nk::device_kind_t kind_, auto synchronize_, typename check_type_>
+void check_host_contract(device_backend<kind_, synchronize_> &, check_type_) {}
 
 template <typename value_type_, nk::device_kind_t kind_, auto synchronize_>
 auto allocator_of(device_backend<kind_, synchronize_> const &backend) noexcept {

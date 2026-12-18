@@ -23,7 +23,8 @@ void run_each_cases() {
     run_kernel_case("nk_each_sum_f32_serial", test_sum<f32_t>, serial, nk_each_sum_f32_serial);
     run_kernel_case("nk_each_blend_f32_serial", test_blend<f32_t>, serial, nk_each_blend_f32_serial);
     run_kernel_case("nk_each_fma_f32_serial", test_fma<f32_t>, serial, nk_each_fma_f32_serial);
-    run_kernel_case("nk_each_swiglu_f32_serial", test_swiglu<f32_t>, serial, nk_each_swiglu_f32_serial);
+    run_kernel_case("nk_each_swiglu_f32_serial", test_swiglu<f32_t>, serial, nk_each_swiglu_f32_serial,
+                    swiglu_f32_extremes);
     run_kernel_case("nk_each_rmsnorm_f32_serial", test_rmsnorm<f32_t>, serial, nk_each_rmsnorm_f32_serial);
     run_kernel_case("nk_each_scale_e4m3_serial", test_scale<e4m3_t>, serial, nk_each_scale_e4m3_serial);
     run_kernel_case("nk_each_scale_e5m2_serial", test_scale<e5m2_t>, serial, nk_each_scale_e5m2_serial);
@@ -116,7 +117,8 @@ void run_each_cases() {
     run_kernel_case("nk_each_sum_f32_best", test_sum<f32_t>, serial, cpu_best<nk_each_sum_f32_best>);
     run_kernel_case("nk_each_blend_f32_best", test_blend<f32_t>, serial, cpu_best<nk_each_blend_f32_best>);
     run_kernel_case("nk_each_fma_f32_best", test_fma<f32_t>, serial, cpu_best<nk_each_fma_f32_best>);
-    run_kernel_case("nk_each_swiglu_f32_best", test_swiglu<f32_t>, serial, cpu_best<nk_each_swiglu_f32_best>);
+    run_kernel_case("nk_each_swiglu_f32_best", test_swiglu<f32_t>, serial, cpu_best<nk_each_swiglu_f32_best>,
+                    swiglu_f32_extremes);
     run_kernel_case("nk_each_rmsnorm_f32_best", test_rmsnorm<f32_t>, serial, cpu_best<nk_each_rmsnorm_f32_best>);
     run_kernel_case("nk_each_scale_e4m3_best", test_scale<e4m3_t>, serial, cpu_best<nk_each_scale_e4m3_best>);
     run_kernel_case("nk_each_scale_e5m2_best", test_scale<e5m2_t>, serial, cpu_best<nk_each_scale_e5m2_best>);
@@ -247,7 +249,7 @@ void run_each_cases() {
     run_kernel_case("nk_each_scale_f32_neon", test_scale<f32_t>, neon, nk_each_scale_f32_neon);
     run_kernel_case("nk_each_blend_f32_neon", test_blend<f32_t>, neon, nk_each_blend_f32_neon);
     run_kernel_case("nk_each_fma_f32_neon", test_fma<f32_t>, neon, nk_each_fma_f32_neon);
-    run_kernel_case("nk_each_swiglu_f32_neon", test_swiglu<f32_t>, neon, nk_each_swiglu_f32_neon);
+    run_kernel_case("nk_each_swiglu_f32_neon", test_swiglu<f32_t>, neon, nk_each_swiglu_f32_neon, swiglu_f32_extremes);
     run_kernel_case("nk_each_swiglu_gradients_f32_neon", test_swiglu_gradients<f32_t>, neon,
                     nk_each_swiglu_gradients_f32_neon);
     run_kernel_case("nk_each_swiglu_gradients_f16_neon", test_swiglu_gradients<f16_t>, neon,
@@ -399,7 +401,8 @@ void run_each_cases() {
     run_kernel_case("nk_each_scale_i8_haswell", test_scale<i8_t>, haswell, nk_each_scale_i8_haswell);
     run_kernel_case("nk_each_scale_u16_haswell", test_scale<u16_t>, haswell, nk_each_scale_u16_haswell);
     run_kernel_case("nk_each_scale_u8_haswell", test_scale<u8_t>, haswell, nk_each_scale_u8_haswell);
-    run_kernel_case("nk_each_swiglu_f32_haswell", test_swiglu<f32_t>, haswell, nk_each_swiglu_f32_haswell);
+    run_kernel_case("nk_each_swiglu_f32_haswell", test_swiglu<f32_t>, haswell, nk_each_swiglu_f32_haswell,
+                    swiglu_f32_extremes);
     run_kernel_case("nk_each_swiglu_f16_haswell", test_swiglu<f16_t>, haswell, nk_each_swiglu_f16_haswell);
     run_kernel_case("nk_each_swiglu_bf16_haswell", test_swiglu<bf16_t>, haswell, nk_each_swiglu_bf16_haswell);
     run_kernel_case("nk_each_swiglu_e4m3_haswell", test_swiglu<e4m3_t>, haswell, nk_each_swiglu_e4m3_haswell);
@@ -464,7 +467,8 @@ void run_each_cases() {
     run_kernel_case("nk_each_scale_u8_skylake", test_scale<u8_t>, skylake, nk_each_scale_u8_skylake);
     run_kernel_case("nk_each_blend_u8_skylake", test_blend<u8_t>, skylake, nk_each_blend_u8_skylake);
     run_kernel_case("nk_each_fma_u8_skylake", test_fma<u8_t>, skylake, nk_each_fma_u8_skylake);
-    run_kernel_case("nk_each_swiglu_f32_skylake", test_swiglu<f32_t>, skylake, nk_each_swiglu_f32_skylake);
+    run_kernel_case("nk_each_swiglu_f32_skylake", test_swiglu<f32_t>, skylake, nk_each_swiglu_f32_skylake,
+                    swiglu_f32_extremes);
     run_kernel_case("nk_each_swiglu_f16_skylake", test_swiglu<f16_t>, skylake, nk_each_swiglu_f16_skylake);
     run_kernel_case("nk_each_swiglu_bf16_skylake", test_swiglu<bf16_t>, skylake, nk_each_swiglu_bf16_skylake);
     run_kernel_case("nk_each_swiglu_e4m3_skylake", test_swiglu<e4m3_t>, skylake, nk_each_swiglu_e4m3_skylake);

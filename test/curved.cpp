@@ -11,30 +11,37 @@
 
 namespace ashvardanian::numkong::test {
 
-/** aᵀ × C × b in @p result_type_, the oracle of the bilinear kernels. */
-template <typename in_type_, typename result_type_>
-void bilinear_reference(in_type_ const *a, in_type_ const *b, in_type_ const *c, std::size_t d,
-                        result_type_ *r) noexcept {
+/** aᵀ × C × b for vectors of length d and a d × d matrix @p c, without conjugating @p a.
+ *  Accumulate the d² terms at the reference precision of @p in_type_, tracking their magnitudes
+ *  to bound cancellation across rows as well as within a row. */
+template <typename in_type_>
+tracked<reference_for<in_type_>> bilinear_reference(nk::vector_view<in_type_> a, nk::vector_view<in_type_> b,
+                                                    nk::matrix_view<in_type_> c) noexcept {
+    using result_type_ = tracked<reference_for<in_type_>>;
+    std::size_t const d = c.extent(0);
     result_type_ sum {};
     for (std::size_t i = 0; i < d; i++)
-        for (std::size_t j = 0; j < d; j++)
-            sum = sum + result_type_(a[i]) * result_type_(c[i * d + j]) * result_type_(b[j]);
-    *r = sum;
+        for (std::size_t j = 0; j < d; j++) sum = sum + result_type_(a[i]) * result_type_(c[i, j]) * result_type_(b[j]);
+    return sum;
 }
 
-/** √((a−b)ᵀ × C × (a−b)) in @p result_type_, the oracle of the Mahalanobis kernels. */
-template <typename in_type_, typename result_type_>
-void mahalanobis_reference(in_type_ const *a, in_type_ const *b, in_type_ const *c, std::size_t d,
-                           result_type_ *r) noexcept {
+/** √((a−b)ᵀ × C × (a−b)) for vectors of length d under the d × d positive semidefinite @p c.
+ *  Widen the inputs before subtraction and carry the magnitudes of the terms of the quadratic
+ *  form through the square root, so nearly equal vectors retain a meaningful error bound. */
+template <typename in_type_>
+tracked<reference_for<in_type_>> mahalanobis_reference(nk::vector_view<in_type_> a, nk::vector_view<in_type_> b,
+                                                       nk::matrix_view<in_type_> c) noexcept {
+    using result_type_ = tracked<reference_for<in_type_>>;
+    std::size_t const d = c.extent(0);
     result_type_ sum {};
     for (std::size_t i = 0; i < d; i++) {
         result_type_ di = result_type_(a[i]) - result_type_(b[i]);
         for (std::size_t j = 0; j < d; j++) {
             result_type_ dj = result_type_(a[j]) - result_type_(b[j]);
-            sum = sum + di * result_type_(c[i * d + j]) * dj;
+            sum = sum + di * result_type_(c[i, j]) * dj;
         }
     }
-    *r = square_root_reference(sum);
+    return square_root_reference(sum);
 }
 
 /**
@@ -45,18 +52,16 @@ void mahalanobis_reference(in_type_ const *a, in_type_ const *b, in_type_ const 
  *  of their off-diagonal entries is positive definite.
  */
 template <typename scalar_type_>
-void make_psd(scalar_type_ *data, nk_size_t n) {
-    auto at = [=](nk_size_t row, nk_size_t column) { return to_double(data[row * n + column]); };
-    // Symmetrize — m[i][j] = m[j][i] = average of original pair
+void make_psd(nk::matrix_span<scalar_type_> matrix) {
+    nk_size_t const n = matrix.extent(0);
     for (nk_size_t i = 0; i < n; ++i)
         for (nk_size_t j = i + 1; j < n; ++j)
-            data[i * n + j] = data[j * n + i] = narrow<scalar_type_>((at(i, j) + at(j, i)) / 2);
-    // Strict diagonal dominance — set m[i][i] > sum_{j!=i} |m[i][j]|
+            matrix[i, j] = matrix[j, i] = narrow<scalar_type_>((to_double(matrix[i, j]) + to_double(matrix[j, i])) / 2);
     for (nk_size_t i = 0; i < n; ++i) {
         double row_sum = 0;
         for (nk_size_t j = 0; j < n; ++j)
-            if (i != j) row_sum += std::fabs(at(i, j));
-        data[i * n + i] = narrow<scalar_type_>(row_sum + 1);
+            if (i != j) row_sum += std::fabs(to_double(matrix[i, j]));
+        matrix[i, i] = narrow<scalar_type_>(row_sum + 1);
     }
 }
 
@@ -66,9 +71,9 @@ error_stats_t test_bilinear(typename scalar_type_::curved_kernel_t kernel) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
     using result_t = typename scalar_t::curved_result_t;
-    using reference_t = tracked<reference_for<scalar_t>>;
+    std::size_t const dimensions = test_run.settings.curved_dimensions;
 
-    error_stats_t stats(nk_bilinear_error_bound(scalar_t::dtype(), test_run.settings.curved_dimensions));
+    error_stats_t stats(nk_bilinear_error_bound(scalar_t::dtype(), dimensions));
     // (1 + step)(1 − step) − 1 leaves only the rounding error of the outer product.
     using component_t = typename scalar_t::component_t;
     double const step = std::ldexp(1.0, -int(component_t::mantissa_bits() / 2 + 1));
@@ -81,23 +86,19 @@ error_stats_t test_bilinear(typename scalar_type_::curved_kernel_t kernel) {
 
     split_mix_generator_t generator(case_stream_key());
 
-    auto a = make_vector<scalar_t>(test_run.settings.curved_dimensions),
-         b = make_vector<scalar_t>(test_run.settings.curved_dimensions);
-    auto m = make_vector<scalar_t>(test_run.settings.curved_dimensions * test_run.settings.curved_dimensions);
+    auto a = make_vector<scalar_t>(dimensions), b = make_vector<scalar_t>(dimensions);
+    auto m = make_vector<scalar_t>(dimensions * dimensions);
+    nk::matrix_span<scalar_t> const matrix(m.values_data(), dimensions, dimensions);
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         fill_random(generator, a);
         fill_random(generator, b);
         fill_random(generator, m);
 
         result_t result;
-        stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), m.raw_values_data(),
-                                   test_run.settings.curved_dimensions, &result.raw_, nullptr));
+        stats.expect_status(
+            kernel(a.raw_values_data(), b.raw_values_data(), m.raw_values_data(), dimensions, &result.raw_, nullptr));
 
-        reference_t reference;
-        bilinear_reference<scalar_t, reference_t>(a.values_data(), b.values_data(), m.values_data(),
-                                                  test_run.settings.curved_dimensions, &reference);
-
-        stats.accumulate(result, reference);
+        stats.accumulate(result, bilinear_reference<scalar_t>(a.view(), b.view(), matrix));
     }
 
     return stats;
@@ -109,9 +110,9 @@ error_stats_t test_mahalanobis(typename scalar_type_::curved_kernel_t kernel) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
     using result_t = typename scalar_t::curved_result_t;
-    using reference_t = tracked<reference_for<scalar_t>>;
+    std::size_t const dimensions = test_run.settings.curved_dimensions;
 
-    error_stats_t stats(nk_mahalanobis_error_bound(scalar_t::dtype(), test_run.settings.curved_dimensions));
+    error_stats_t stats(nk_mahalanobis_error_bound(scalar_t::dtype(), dimensions));
     // The all-ones matrix gives the absolute sum, including the term lost between 1 and −1.
     double const remainder = half_ulp<scalar_t>(1.0) / 2;
     raw_t const point[] = {scalar_t::one().raw_, narrow<scalar_t>(remainder).raw_, narrow<scalar_t>(-1).raw_};
@@ -124,25 +125,21 @@ error_stats_t test_mahalanobis(typename scalar_type_::curved_kernel_t kernel) {
 
     split_mix_generator_t generator(case_stream_key());
 
-    auto a = make_vector<scalar_t>(test_run.settings.curved_dimensions),
-         b = make_vector<scalar_t>(test_run.settings.curved_dimensions);
-    auto m = make_vector<scalar_t>(test_run.settings.curved_dimensions * test_run.settings.curved_dimensions);
+    auto a = make_vector<scalar_t>(dimensions), b = make_vector<scalar_t>(dimensions);
+    auto m = make_vector<scalar_t>(dimensions * dimensions);
+    nk::matrix_span<scalar_t> const matrix(m.values_data(), dimensions, dimensions);
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         fill_random(generator, a);
         fill_random(generator, b);
         fill_random(generator, m);
-        make_psd(m.values_data(), test_run.settings.curved_dimensions);
+        make_psd(matrix);
 
         result_t result;
-        stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), m.raw_values_data(),
-                                   test_run.settings.curved_dimensions, &result.raw_, nullptr));
+        stats.expect_status(
+            kernel(a.raw_values_data(), b.raw_values_data(), m.raw_values_data(), dimensions, &result.raw_, nullptr));
 
-        reference_t reference;
-        mahalanobis_reference<scalar_t, reference_t>(a.values_data(), b.values_data(), m.values_data(),
-                                                     test_run.settings.curved_dimensions, &reference);
-
-        stats.accumulate(result, reference);
+        stats.accumulate(result, mahalanobis_reference<scalar_t>(a.view(), b.view(), matrix));
     }
     return stats;
 }

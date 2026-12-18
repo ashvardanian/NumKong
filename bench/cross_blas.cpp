@@ -36,8 +36,8 @@ void measure_dots_unpacked(loop_t &loop, bench_settings_t const &env, std::size_
         s.a.resize(m * k);
         s.b.resize(n * k);
         s.c.resize(m * n);
-        nk::fill_uniform(generator, s.a.data(), s.a.size());
-        nk::fill_uniform(generator, s.b.data(), s.b.size());
+        nk::fill_uniform(generator, std::span(s.a));
+        nk::fill_uniform(generator, std::span(s.b));
     }
 
     for (std::size_t call : loop) {
@@ -83,7 +83,7 @@ void measure_dots_symmetric_unpacked(loop_t &loop, bench_settings_t const &env, 
     for (auto &s : sets) {
         s.a.resize(n * k);
         s.c.resize(n * n);
-        nk::fill_uniform(generator, s.a.data(), s.a.size());
+        nk::fill_uniform(generator, std::span(s.a));
     }
 
     for (std::size_t call : loop) {

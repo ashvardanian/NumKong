@@ -42,15 +42,16 @@ __global__ void warp_pack_kernel_(raw_type_ const *points, nk_size_t count, void
 }
 
 /** Each block's warp scores pair @c blockIdx.x through the warp walkers, the transport ones over
- *  its own @p scratch_bytes of @p scratch , and its lane 0 through the single-thread ones, leaving
+ *  its own equal share of @p scratch , and its lane 0 through the single-thread ones, leaving
  *  per pair Chamfer, Hausdorff, their single-thread twins, then Wasserstein-Procrustes and
  *  Gromov-Wasserstein in that order. */
 template <typename distance_type_, auto chamfer_, auto hausdorff_, auto single_chamfer_, auto single_hausdorff_,
           auto procrustes_, auto gromov_>
-__global__ void walkers_kernel_(void const *const *a_packed, void const *const *b_packed, unsigned char *scratch,
-                                std::size_t scratch_bytes, distance_type_ *scores) {
+__global__ void walkers_kernel_(void const *const *a_packed, void const *const *b_packed, std::span<nk::byte_t> scratch,
+                                distance_type_ *scores) {
     unsigned const pair = blockIdx.x, lane = threadIdx.x;
-    void *own = scratch + pair * scratch_bytes;
+    std::size_t const slot_bytes = scratch.size() / gridDim.x;
+    nk::byte_t *own = scratch.data() + pair * slot_bytes;
     distance_type_ const limit = distance_type_(NUMKONG_F64_INF);
     distance_type_ const chamfer = chamfer_(a_packed[pair], b_packed[pair], limit, lane);
     distance_type_ const hausdorff = hausdorff_(a_packed[pair], b_packed[pair], limit, lane);
@@ -78,9 +79,10 @@ error_stats_t test_shapes_walkers() {
     std::size_t const points = test_run.settings.shape_points;
     nk::vector<scalar_type_> coordinates = make_vector<scalar_type_>(4 * points * 3);
     fill_random(generator, coordinates);
-    coordinates[points * 3 + 1] = narrow<scalar_type_>(std::numeric_limits<nk_f64_t>::quiet_NaN());
-    coordinates[2 * points * 3 + 2] = narrow<scalar_type_>(std::numeric_limits<nk_f64_t>::infinity());
-    coordinates[3 * points * 3] = narrow<scalar_type_>(-std::numeric_limits<nk_f64_t>::infinity());
+    nk::tensor_span<scalar_type_, 3> const xyz {coordinates.values_data(), {4, points, 3}};
+    xyz.operator[](1, 0, 1) = narrow<scalar_type_>(std::numeric_limits<nk_f64_t>::quiet_NaN());
+    xyz.operator[](2, 0, 2) = narrow<scalar_type_>(std::numeric_limits<nk_f64_t>::infinity());
+    xyz.operator[](3, 0, 0) = narrow<scalar_type_>(-std::numeric_limits<nk_f64_t>::infinity());
     std::vector<std::span<scalar_type_ const>> clouds = back_to_back_clouds(coordinates, 4, points);
     clouds.push_back({});
     nk::vector<scalar_type_> coincident = make_vector<scalar_type_>(3 * 3);
@@ -98,10 +100,11 @@ error_stats_t test_shapes_walkers() {
     for (auto const &pair : pairs) a_clouds.push_back(clouds[pair[0]]), b_clouds.push_back(clouds[pair[1]]);
     auto const [a_packs, a_status] = device_packs<scalar_type_, pack_>(backend, a_clouds);
     auto const [b_packs, b_status] = device_packs<scalar_type_, pack_>(backend, b_clouds);
-    stats.expect_status(a_status), stats.expect_status(b_status);
-    auto scores = make_vector<distance_t>(backend, std::size(pairs) * 6);
+    if (!stats.expect_status(a_status) || !stats.expect_status(b_status)) return stats;
+    auto results = make_vector<distance_t>(backend, std::size(pairs) * 6);
+    nk::matrix_view<distance_t> const scores {results.values_data(), std::size(pairs), 6};
     if (!stats.expect_status(
-            walkers_(backend, a_packs.data(), b_packs.data(), std::size(pairs), scores.raw_values_data())))
+            walkers_(backend, a_packs.data(), b_packs.data(), std::size(pairs), results.raw_values_data())))
         return stats;
     nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity();
     nk_f64_t const radius = shapes_packed_radius<scalar_type_>(a_packs[0]);
@@ -110,13 +113,14 @@ error_stats_t test_shapes_walkers() {
     nk_f64_t const gromov_bound = shapes_distance_bound<scalar_type_, nk_kernel_gromovwassersteins_packed_k>(
         points, points, radius, radius, 0, 0);
     // Chamfer and Hausdorff bounds scale with the zero a cloud scores against itself
-    for (std::size_t walker = 0; walker != 4; ++walker) stats.accumulate_bounded(scores[walker], 0.0, 0);
-    stats.accumulate_bounded(scores[4], 0.0, procrustes_bound), stats.accumulate_bounded(scores[5], 0.0, gromov_bound);
-    for (std::size_t walker = 0; walker != 6; ++walker) stats.accumulate_bounded(scores[6 + walker], 0.0, 0);
+    for (std::size_t walker = 0; walker != 4; ++walker) stats.accumulate_bounded(scores.operator[](0, walker), 0.0, 0);
+    stats.accumulate_bounded(scores.operator[](0, 4), 0.0, procrustes_bound),
+        stats.accumulate_bounded(scores.operator[](0, 5), 0.0, gromov_bound);
+    for (std::size_t walker = 0; walker != 6; ++walker) stats.accumulate_bounded(scores.operator[](1, walker), 0.0, 0);
     for (std::size_t pair = 2; pair != std::size(pairs); ++pair) {
         bool const finite_pair = pairs[pair][0] % 4 == 0 && pairs[pair][1] % 4 == 0;
         for (std::size_t walker = 0; walker != 6; ++walker) {
-            distance_t const actual = scores[pair * 6 + walker];
+            distance_t const actual = scores.operator[](pair, walker);
             stats.accumulate_bounded(actual, finite_pair ? infinity : std::numeric_limits<nk_f64_t>::quiet_NaN(), 0);
         }
     }
@@ -129,8 +133,8 @@ template <typename backend_type_, typename raw_type_>
 static nk_status_t warp_pack_(void (*kernel)(raw_type_ const *, nk_size_t, void *), raw_type_ const *points,
                               nk_size_t count, void *packed) noexcept {
     backend_type_ backend = make_backend<backend_type_>();
-    auto staged = make_vector<nk::u8_t>(backend, (count * 3 + 1) * sizeof(raw_type_));
-    raw_type_ *staged_points = reinterpret_cast<raw_type_ *>(staged.raw_values_data());
+    auto staged = make_vector<nk::byte_t>(backend, (count * 3 + 1) * sizeof(raw_type_));
+    raw_type_ *staged_points = reinterpret_cast<raw_type_ *>(staged.data());
     if (count) std::memcpy(staged_points, points, count * 3 * sizeof(raw_type_));
     kernel<<<1, 32, 0, reinterpret_cast<shapes_stream_t>(backend.stream)>>>(staged_points, count, packed);
     return backend.synchronize();
@@ -140,13 +144,13 @@ static nk_status_t warp_pack_(void (*kernel)(raw_type_ const *, nk_size_t, void 
  *  over its own @p scratch_bytes of scratch, and waits for it. */
 template <typename distance_type_, typename backend_type_>
 static nk_status_t warp_walkers_(backend_type_ &backend,
-                                 void (*kernel)(void const *const *, void const *const *, unsigned char *, std::size_t,
+                                 void (*kernel)(void const *const *, void const *const *, std::span<nk::byte_t>,
                                                 distance_type_ *),
                                  std::size_t scratch_bytes, void const *const *a_packed, void const *const *b_packed,
                                  std::size_t pairs, distance_type_ *scores) noexcept {
-    auto scratch = make_vector<nk::u8_t>(backend, pairs * scratch_bytes);
+    auto scratch = make_vector<nk::byte_t>(backend, pairs * scratch_bytes);
     kernel<<<static_cast<unsigned>(pairs), 32, 0, reinterpret_cast<shapes_stream_t>(backend.stream)>>>(
-        a_packed, b_packed, reinterpret_cast<unsigned char *>(scratch.raw_values_data()), scratch_bytes, scores);
+        a_packed, b_packed, std::span<nk::byte_t> scratch, scores);
     return backend.synchronize();
 }
 
