@@ -19,7 +19,7 @@
 #include "matrix.h"   // `nk_parallel_worthwhile`
 #include "parallel.h" // `nk_parallel_dots_pack`, `nk_parallel_dots_packed`, `nk_parallel_dots_symmetric`
 #include "tensor.h"   // `PackedBuffer`
-#include "numkong/dots.h"
+#include "numkong/dots.h" // `nk_dots_packed_f32_best`
 
 static PyObject *DotsPackedMatrix_repr(PyObject *self) {
     PackedBuffer *mm = (PackedBuffer *)self;

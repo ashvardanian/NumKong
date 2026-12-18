@@ -10,7 +10,7 @@
 #ifndef NUMKONG_PYTHON_TRIGONOMETRY_H
 #define NUMKONG_PYTHON_TRIGONOMETRY_H
 
-#include "numkong.h"
+#include "numkong.h" // `PyObject`
 
 #ifdef __cplusplus
 extern "C" {

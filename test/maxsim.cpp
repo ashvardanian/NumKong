@@ -9,7 +9,7 @@
 #include "harness.hpp" // `run_kernel_case`, `error_stats_t`
 
 #include "numkong/maxsim.h" // `nk_maxsim_pack_size_bf16_best`
-#include "numkong/maxsim.hpp"
+#include "numkong/maxsim.hpp" // `nk::matrix_view`
 
 namespace ashvardanian::numkong::test {
 

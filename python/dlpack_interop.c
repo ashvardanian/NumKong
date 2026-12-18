@@ -120,11 +120,15 @@
  *  - @c kDLOpenCL, @c kDLVulkan, @c kDLWebGPU, @c kDLHexagon, @c kDLMAIA, @c kDLTrn, @c kDLVPI,
  *    @c kDLExtDev — error names the device code so the caller can debug.
  */
-#include "dlpack_interop.h"
-#include "dlpack_abi.h"
+#define PY_SSIZE_T_CLEAN
+#include <Python.h> // `PyObject`
 
-#include <stdint.h>
-#include <string.h>
+#include <string.h> // `memset`
+
+#include <stdint.h> // `uint64_t`, `int64_t`
+
+#include "dlpack_interop.h" // `Tensor_dlpack`, `nk_dlpack_init`
+#include "dlpack_abi.h"     // `DLDataType`, `DLManagedTensor`
 
 /**
  *  @brief Map a NumKong dtype to a DLPack @c DLDataType.

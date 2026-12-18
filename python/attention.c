@@ -9,13 +9,16 @@
  *  - @c attention_pack: packs keys and values into it.
  *  - @c attention_packed: computes attention over it under a band of visible keys.
  */
-#include "attention.h"
-#include "parallel.h" // `nk_parallel_for_tiles`
-#include "tensor.h"
+#define PY_SSIZE_T_CLEAN
+#include <Python.h> // `PyObject`
 
-#include <numkong/attention.h>
+#include <math.h> // `sqrt`, `exp`
 
-#include <math.h>
+#include "numkong/attention.h" // `nk_attention_output_dtype`
+
+#include "attention.h" // `AttentionPackedMatrixType`
+#include "parallel.h"  // `nk_parallel_for_tiles`
+#include "tensor.h"    // `PackedBuffer`, `Tensor`
 
 /** One window of the segments × key-value heads grid of a KV-cache pack, named as in
  *  `nk_attention_pack_*`. */

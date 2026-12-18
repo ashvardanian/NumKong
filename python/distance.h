@@ -9,7 +9,7 @@
 #ifndef NUMKONG_PYTHON_DISTANCE_H
 #define NUMKONG_PYTHON_DISTANCE_H
 
-#include "numkong.h"
+#include "numkong.h" // `PyObject`
 
 #ifdef __cplusplus
 extern "C" {

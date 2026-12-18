@@ -7,7 +7,7 @@
 #ifndef NUMKONG_PYTHON_ALIGNMENTS_H
 #define NUMKONG_PYTHON_ALIGNMENTS_H
 
-#include "numkong.h"
+#include "numkong.h" // `PyObject`
 
 #ifdef __cplusplus
 extern "C" {

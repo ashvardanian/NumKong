@@ -15,12 +15,16 @@
  *  We define both to avoid struct layout mismatches that caused crashes on NumPy 2.4.
  */
 
-#include "numkong.h" // `nk_cast_best`
-#include "numpy_interop.h"
-#include "types.h"
+#define PY_SSIZE_T_CLEAN
+#include <Python.h> // `PyObject`
 
-#include <string.h>
-#include <stdint.h>
+#include <string.h> // `memcpy`, `memset`
+
+#include <stdint.h> // `uint64_t`
+
+#include "numkong.h"       // `nk_cast_best`
+#include "numpy_interop.h" // `nk_register_numpy_dtypes`, `nk_scalar_dtype`
+#include "types.h"         // `NkBFloat16Scalar_Type`
 
 typedef Py_intptr_t npy_intp;
 typedef Py_hash_t npy_hash_t;

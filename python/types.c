@@ -15,11 +15,15 @@
  *  @endcode
  */
 
-#include "types.h"
-#include "numpy_interop.h"
+#define PY_SSIZE_T_CLEAN
+#include <Python.h> // `PyObject`
 
-#include <structmember.h>
-#include <stdio.h>
+#include <stdio.h> // `snprintf`
+
+#include <structmember.h> // `PyMemberDef`
+
+#include "types.h"         // `NkBFloat16ScalarObject`
+#include "numpy_interop.h" // `nk_scalar_dtype`
 
 static inline PyObject *richcompare_from_int(int comparison_result, int python_opcode) {
     int r;

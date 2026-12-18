@@ -10,7 +10,7 @@
 #ifndef NUMKONG_PYTHON_MAXSIM_H
 #define NUMKONG_PYTHON_MAXSIM_H
 
-#include "numkong.h"
+#include "numkong.h" // `PyObject`
 
 #ifdef __cplusplus
 extern "C" {

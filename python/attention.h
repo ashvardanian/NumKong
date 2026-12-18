@@ -7,7 +7,7 @@
 #ifndef NUMKONG_PYTHON_ATTENTION_H
 #define NUMKONG_PYTHON_ATTENTION_H
 
-#include "numkong.h"
+#include "numkong.h" // `PyObject`
 
 /**
  *  @brief Key and value cache for ragged scaled dot-product attention.

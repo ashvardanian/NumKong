@@ -15,10 +15,10 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h> // `PyObject`
 
-#include <math.h>
-#include <string.h>
+#include <math.h>   // `sqrt`
+#include <string.h> // `memcmp`
 
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_dtype_t`, `nk_capability_t`
 
 #ifdef __cplusplus
 extern "C" {

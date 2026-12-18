@@ -15,13 +15,17 @@
  *  - Arithmetic operators: +, -, *, @.
  *  - Reduction operations: sum, min, max, argmin, argmax.
  */
-#include "tensor.h"
-#include "matrix.h"
-#include "dlpack_interop.h"
+#define PY_SSIZE_T_CLEAN
+#include <Python.h> // `PyObject`
 
-#include <float.h>
-#include <math.h>
-#include <stdint.h>
+#include <math.h> // `sqrt`
+
+#include <float.h>  // `DBL_MAX`
+#include <stdint.h> // `uint64_t`, `SIZE_MAX`
+
+#include "tensor.h"         // `Tensor`, `Tensor_new`
+#include "matrix.h"         // `Tensor_matmul`
+#include "dlpack_interop.h" // `Tensor_dlpack`, `Tensor_dlpack_device`
 
 int buffers_shapes_match(Py_buffer const *first, Py_buffer const *second) {
     if (first->ndim != second->ndim) {

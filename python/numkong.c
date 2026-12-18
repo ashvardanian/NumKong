@@ -87,9 +87,9 @@
 #include <ctype.h> // `toupper`
 #include <stdio.h> // `snprintf`
 
-#include <structmember.h>
+#include <structmember.h> // `PyMemberDef`
 
-#include "numkong/numkong.h"
+#include "numkong/numkong.h" // `nk_find_kernel_punned`, `nk_capability_t`
 
 #include "numkong.h"        // `nk_buffer_backing_t`
 #include "tensor.h"         // `Tensor`

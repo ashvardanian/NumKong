@@ -9,7 +9,7 @@
 #ifndef NUMKONG_PYTHON_MATRIX_H
 #define NUMKONG_PYTHON_MATRIX_H
 
-#include "numkong.h"
+#include "numkong.h" // `PyObject`
 
 /** Below this many multiply-accumulates an auto-threaded op stays serial: waking the thread pool
  *  dominates small products. Explicit dots_packed(..., threads=N) / cdist(..., threads=N) paths are

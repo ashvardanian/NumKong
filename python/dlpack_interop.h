@@ -18,8 +18,8 @@
 #ifndef NUMKONG_PYTHON_DLPACK_INTEROP_H
 #define NUMKONG_PYTHON_DLPACK_INTEROP_H
 
-#include "numkong.h"
-#include "tensor.h"
+#include "numkong.h" // `PyObject`
+#include "tensor.h"  // `Tensor`
 
 #ifdef __cplusplus
 extern "C" {
