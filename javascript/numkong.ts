@@ -32,7 +32,7 @@ import { createRequire } from "node:module";
 import * as path from "node:path";
 import { existsSync } from "node:fs";
 import { getFileName, getRoot } from "bindings";
-import { setConversionFunctions, Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, DotsPackedMatrix, DotsPackedShape, DType, dimensionsToValues, outputDType, KernelFamily, setPackedShapeReader } from "./types.js";
+import { setConversionFunctions, Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, DotsPackedMatrix, DotsPackedShape, DType, dimensionsToValues, outputDType, KernelFamily, MissingKernelError, setPackedShapeReader } from "./types.js";
 
 function loadNativeAddon(): any {
   // Duplicate-libomp guard. We ship our own `libomp.dylib` next to
@@ -86,7 +86,7 @@ if (addon) {
 }
 
 export { Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, DotsPackedMatrix, outputDType };
-export type { DotsPackedShape };
+export type { DotsPackedShape, MissingKernelError };
 
 /** Convert a single FP16 value, as uint16 bits, to FP32. */
 export const castF16ToF32 = addon.castF16ToF32;

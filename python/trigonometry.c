@@ -121,7 +121,7 @@ static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *
     nk_capability_t capability = nk_cap_serial_k;
     nk_find_kernel_punned(kernel_kind, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
     if (!kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No '%c' kernel for dtype '%s'", kernel_kind, nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No '%c' kernel for dtype '%s'", kernel_kind, nk_dtype_python_name(dtype));
         goto cleanup;
     }
 

@@ -152,7 +152,7 @@ static PyObject *implement_dense_metric( //
     nk_find_kernel_punned(metric_kind, dtype, capabilities, (nk_kernel_punned_t *)&metric, &capability);
     if (!metric || !capability) {
         PyErr_Format( //
-            PyExc_LookupError,
+            MissingKernelError,
             "Unsupported metric '%c' and dtype combination across vectors ('%s'/'%s' and '%s'/'%s') and " //
             "`dtype` override ('%s'/'%s')",
             metric_kind,                                                                             //
@@ -347,7 +347,7 @@ static PyObject *implement_curved_metric( //
     nk_find_kernel_punned(metric_kind, dtype, capabilities, (nk_kernel_punned_t *)&metric, &capability);
     if (!metric || !capability) {
         PyErr_Format( //
-            PyExc_LookupError,
+            MissingKernelError,
             "Unsupported metric '%c' and dtype combination across vectors ('%s'/'%s' and '%s'/'%s'), " //
             "tensor ('%s'/'%s'), and `dtype` override ('%s'/'%s')",
             metric_kind,                                                                             //
@@ -417,7 +417,7 @@ static PyObject *implement_sparse_metric( //
     nk_find_kernel_punned(metric_kind, dtype, capabilities, (nk_kernel_punned_t *)&metric, &capability);
     if (!metric || !capability) {
         PyErr_Format( //
-            PyExc_LookupError, "Unsupported metric '%c' and dtype combination ('%s'/'%s' and '%s'/'%s')",
+            MissingKernelError, "Unsupported metric '%c' and dtype combination ('%s'/'%s' and '%s'/'%s')",
             metric_kind,                                                                             //
             a_buffer.format ? a_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(a_parsed.dtype), //
             b_buffer.format ? b_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(b_parsed.dtype));
@@ -664,7 +664,7 @@ static PyObject *implement_cdist(                        //
     nk_find_kernel_punned(metric_kind, dtype, capabilities, (nk_kernel_punned_t *)&metric, &capability);
     if (!metric || !capability) {
         PyErr_Format( //
-            PyExc_LookupError, "Unsupported metric '%c' and dtype combination ('%s'/'%s' and '%s'/'%s')",
+            MissingKernelError, "Unsupported metric '%c' and dtype combination ('%s'/'%s' and '%s'/'%s')",
             metric_kind,                                                                             //
             a_buffer.format ? a_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(a_parsed.dtype), //
             b_buffer.format ? b_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(b_parsed.dtype));
@@ -775,7 +775,7 @@ static PyObject *implement_pointer_access(nk_kernel_kind_t metric_kind, PyObject
     nk_capability_t capability = nk_cap_serial_k;
     nk_find_kernel_punned(metric_kind, dtype, nk_cap_cpus_k, &metric, &capability);
     if (!metric || !capability) {
-        PyErr_SetString(PyExc_LookupError, "No such metric");
+        PyErr_SetString(MissingKernelError, "No such metric");
         return NULL;
     }
 
@@ -1256,7 +1256,7 @@ PyObject *api_sparse_dot(PyObject *self, PyObject *const *args, Py_ssize_t nargs
     nk_find_kernel_punned(nk_kernel_sparse_dot_k, dispatch_dtype, capabilities, (nk_kernel_punned_t *)&kernel,
                           &capability);
     if (!kernel || !capability) {
-        PyErr_SetString(PyExc_LookupError, "No sparse_dot kernel available for this dtype combination");
+        PyErr_SetString(MissingKernelError, "No sparse_dot kernel available for this dtype combination");
         goto cleanup;
     }
 

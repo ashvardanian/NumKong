@@ -80,7 +80,7 @@ static PyObject *GeospatialPackedMatrix_pack_size(PyObject *cls, PyObject *const
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(size_kind, nk_f64_k, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
     if (!size_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No %s kernel for this machine", nk_kernel_name(size_kind));
+        PyErr_Format(MissingKernelError, "No %s kernel for this machine", nk_kernel_name(size_kind));
         return NULL;
     }
     nk_size_t bytes = 0;
@@ -236,7 +236,7 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     nk_find_kernel_punned(size_kind, nk_f64_k, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
     if (size_fn && cap) nk_find_kernel_punned(pack_kind, nk_f64_k, capabilities, (nk_kernel_punned_t *)&pack_fn, &cap);
     if (!size_fn || !pack_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No %s kernel for the given capabilities", name);
+        PyErr_Format(MissingKernelError, "No %s kernel for the given capabilities", name);
         return NULL;
     }
 
@@ -373,7 +373,7 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(kind, nk_f64_k, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
     if (!kernel || !cap) {
-        PyErr_Format(PyExc_LookupError, "No %s kernel for the given capabilities", name);
+        PyErr_Format(MissingKernelError, "No %s kernel for the given capabilities", name);
         return NULL;
     }
 
@@ -548,7 +548,8 @@ PyObject *api_sqeuclideans3d(PyObject *self, PyObject *const *args, Py_ssize_t n
     }
     nk_find_kernel_punned(nk_kernel_sqeuclideans3d_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
     if (!kernel || !cap) {
-        PyErr_Format(PyExc_LookupError, "No sqeuclideans3d kernel for dtype '%s'", nk_dtype_to_pybuffer_typestr(dtype));
+        PyErr_Format(MissingKernelError, "No sqeuclideans3d kernel for dtype '%s'",
+                     nk_dtype_to_pybuffer_typestr(dtype));
         goto cleanup;
     }
     a_data = ensure_contiguous_buffer(a.buf, dtype, dtype, 2, a.shape, a.strides, rows * 3, &a_free);

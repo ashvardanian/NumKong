@@ -2434,7 +2434,8 @@ static PyObject *reduce_on_gpu(Tensor *tensor, reduce_args_t const *parsed, nk_d
     nk_kernel_punned_t kernel = NULL;
     nk_capability_t capability = 0;
     nk_find_kernel_punned(kind, dtype, parsed->capabilities, &kernel, &capability);
-    if (!kernel) return PyErr_Format(PyExc_LookupError, "No %s kernel for dtype '%s'", name, nk_dtype_python_name(dtype));
+    if (!kernel)
+        return PyErr_Format(MissingKernelError, "No %s kernel for dtype '%s'", name, nk_dtype_python_name(dtype));
     nk_size_t count = 1;
     for (size_t i = 0; i != tensor->rank; ++i) count *= (nk_size_t)tensor->shape[i];
     nk_size_t const stride = tensor->rank ? (nk_size_t)tensor->strides[tensor->rank - 1]

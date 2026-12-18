@@ -970,11 +970,25 @@ int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capa
     return 0;
 }
 
+PyObject *MissingKernelError = NULL;
+
+static char const doc_MissingKernelError[] =                                                     //
+    "Raised when no kernel serves the call under the capabilities it may use.\n"                 //
+    "\n"                                                                                         //
+    "A build without multiversioning keeps only its best kernel for each entry, so a narrower\n" //
+    "mask may find none.\n"                                                                      //
+    "Derives from `LookupError`, as the kernel lookup came back empty.\n"                        //
+    "\n"                                                                                         //
+    "Example:\n"                                                                                 //
+    "  >>> issubclass(nk.MissingKernelError, LookupError)\n"                                     //
+    "  True";
+
 int check_status(nk_status_t status) {
     PyObject *type = PyExc_RuntimeError;
     switch (status) {
     case nk_success_k: return 1;
     case nk_bad_alloc_k: type = PyExc_MemoryError; break;
+    case nk_missing_kernel_k: type = MissingKernelError; break;
     case nk_device_memory_mismatch_k: type = PyExc_BufferError; break;
     case nk_unexpected_dimensions_k:
     case nk_misaligned_k:
@@ -1815,6 +1829,15 @@ PyMODINIT_FUNC PyInit__numkong(void) {
     Py_XINCREF(capability_type);
     if (!capability_type || PyModule_AddObject(m, "Capability", capability_type) < 0) {
         Py_XDECREF(capability_type);
+        Py_XDECREF(m);
+        return NULL;
+    }
+
+    MissingKernelError = PyErr_NewExceptionWithDoc("numkong.MissingKernelError", doc_MissingKernelError,
+                                                   PyExc_LookupError, NULL);
+    Py_XINCREF(MissingKernelError);
+    if (!MissingKernelError || PyModule_AddObject(m, "MissingKernelError", MissingKernelError) < 0) {
+        Py_XDECREF(MissingKernelError);
         Py_XDECREF(m);
         return NULL;
     }

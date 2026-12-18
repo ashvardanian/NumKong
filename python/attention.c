@@ -132,7 +132,7 @@ static int attention_packed_shape(PackedBuffer const *packed, nk_capability_t ca
     nk_find_kernel_punned(nk_kernel_attention_packed_shape_k, packed->dtype, capabilities,
                           (nk_kernel_punned_t *)&shape_fn, &cap);
     if (!shape_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No attention_packed_shape kernel for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No attention_packed_shape kernel for dtype '%s'",
                      nk_dtype_python_name(packed->dtype));
         return 0;
     }
@@ -208,7 +208,7 @@ static PyObject *AttentionPackedMatrix_pack_size(PyObject *cls, PyObject *const 
     nk_find_kernel_punned(nk_kernel_attention_pack_size_k, dtype, capabilities, (nk_kernel_punned_t *)&size_fn,
                           &capability);
     if (!size_fn || !capability) {
-        PyErr_Format(PyExc_LookupError, "No attention pack_size kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No attention pack_size kernel for dtype '%s'", nk_dtype_python_name(dtype));
         return NULL;
     }
     nk_size_t bytes = 0;
@@ -481,7 +481,7 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
     if (size_fn && cap)
         nk_find_kernel_punned(nk_kernel_attention_pack_k, dtype, capabilities, (nk_kernel_punned_t *)&pack_fn, &cap);
     if (!size_fn || !pack_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No attention pack kernels for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No attention pack kernels for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
 
@@ -857,7 +857,7 @@ PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t
     nk_find_kernel_punned(nk_kernel_attention_packed_k, packed->dtype, capabilities, (nk_kernel_punned_t *)&task.kernel,
                           &capability);
     if (!task.kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No attention_packed kernel for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No attention_packed kernel for dtype '%s'",
                      nk_dtype_python_name(packed->dtype));
         return attention_buffers_release_(&buffers);
     }
@@ -1022,7 +1022,7 @@ PyObject *api_attention_packed_gradients(PyObject *self, PyObject *const *args, 
     nk_find_kernel_punned(nk_kernel_attention_packed_gradients_k, packed->dtype, capabilities,
                           (nk_kernel_punned_t *)&task.kernel, &capability);
     if (!task.kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No attention_packed_gradients kernel for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No attention_packed_gradients kernel for dtype '%s'",
                      nk_dtype_python_name(packed->dtype));
         goto release;
     }
@@ -1359,7 +1359,7 @@ PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t c
     nk_capability_t capability = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_attention_rope_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
     if (!kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No attention_rope kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No attention_rope kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
 

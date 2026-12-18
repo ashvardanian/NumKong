@@ -108,7 +108,7 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
     nk_find_kernel_punned(kind, dtype, capabilities, &kernel, &capability);
     nk_find_kernel_punned(nk_kernel_alignment_workspace_k, dtype, capabilities, &workspace_kernel, &capability);
     if (!kernel || !workspace_kernel) {
-        PyErr_Format(PyExc_LookupError, "No %s kernel for dtype '%s'", name, nk_dtype_to_pybuffer_typestr(dtype));
+        PyErr_Format(MissingKernelError, "No %s kernel for dtype '%s'", name, nk_dtype_to_pybuffer_typestr(dtype));
         goto cleanup;
     }
     nk_workspace_t record;
@@ -320,7 +320,7 @@ PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t na
     nk_capability_t capability = 0;
     nk_find_kernel_punned(nk_kernel_superposition_k, a_dtype, capabilities, &kernel, &capability);
     if (!kernel) {
-        PyErr_Format(PyExc_LookupError, "No superposition kernel for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No superposition kernel for dtype '%s'",
                      nk_dtype_to_pybuffer_typestr(a_dtype));
         goto cleanup;
     }
@@ -391,7 +391,7 @@ PyObject *api_alignment_workspace(PyObject *self, PyObject *const *args, Py_ssiz
     nk_capability_t capability = 0;
     nk_find_kernel_punned(nk_kernel_alignment_workspace_k, dtype, capabilities, &kernel, &capability);
     if (!kernel)
-        return PyErr_Format(PyExc_LookupError, "No alignment_workspace kernel for dtype '%s'",
+        return PyErr_Format(MissingKernelError, "No alignment_workspace kernel for dtype '%s'",
                             nk_dtype_python_name(dtype));
     nk_workspace_t record;
     if (!check_status(((nk_alignment_workspace_punned_t)kernel)(rows, columns, &record, stream))) return NULL;

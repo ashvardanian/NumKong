@@ -15,7 +15,7 @@
  *  @packageDocumentation
  */
 
-import { TensorBase, Matrix, DotsPackedMatrix, DotsPackedShape, DType, dtypeToString, dimensionsPerValue, outputDType, KernelFamily, setPackedShapeReader } from './types.js';
+import { TensorBase, Matrix, DotsPackedMatrix, DotsPackedShape, DType, dtypeToString, dimensionsPerValue, outputDType, KernelFamily, MissingKernelError, setPackedShapeReader } from './types.js';
 
 /** Emscripten module interface.
  *
@@ -108,13 +108,19 @@ function readWasmWord(ptr: number): number {
   return wasmWordBytes === 8 ? Number(new BigUint64Array(buffer, ptr, 1)[0]) : new Uint32Array(buffer, ptr, 1)[0];
 }
 
+/** An `Error` with the `'ERR_MISSING_KERNEL'` code, for a call no kernel serves. */
+function missingKernelError(message: string): MissingKernelError {
+  return Object.assign(new Error(message), { code: 'ERR_MISSING_KERNEL' as const });
+}
+
 /** Throws the `nk_status_name` text of `status`, an `nk_status_t`, unless it is a success. */
 function checkStatus(status: number): void {
   if (status === 0) return;
   // The C string is decoded by hand, as the module exports `wasmMemory` but not `UTF8ToString`.
   const module = requireModule();
   const text = new Uint8Array(module.wasmMemory.buffer, Number(module._nk_status_name(status)));
-  throw new Error(new TextDecoder().decode(text.subarray(0, text.indexOf(0))));
+  const name = new TextDecoder().decode(text.subarray(0, text.indexOf(0)));
+  throw name === 'nk_missing_kernel_k' ? missingKernelError(name) : new Error(name);
 }
 
 /** Runs a C query writing one `nk_capability_t` through its pointer argument, and returns it. */
@@ -303,7 +309,7 @@ function distance(metric: string, a: TensorBase | any, b: TensorBase | any): num
     const fn = Module[fnName] as any;
 
     if (!fn || typeof fn !== 'function') {
-      throw new Error(`Function ${fnName} not available in WASM module`);
+      throw missingKernelError(`Function ${fnName} not available in WASM module`);
     }
 
     checkStatus(fn(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(n), toWasmWord(resultPtr), cpus, toWasmWord(0)));
@@ -393,7 +399,7 @@ export function hamming(a: TensorBase | Uint8Array | any, b: TensorBase | Uint8A
     const fn = Module._nk_hamming_u1_best as any;
 
     if (!fn || typeof fn !== 'function') {
-      throw new Error('Function _nk_hamming_u1_best not available in WASM module');
+      throw missingKernelError('Function _nk_hamming_u1_best not available in WASM module');
     }
 
     checkStatus(fn(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(lengthA * dimensionsPerValue(DType.U1)),
@@ -439,7 +445,7 @@ export function jaccard(a: TensorBase | Uint8Array | any, b: TensorBase | Uint8A
     const fn = Module._nk_jaccard_u1_best as any;
 
     if (!fn || typeof fn !== 'function') {
-      throw new Error('Function _nk_jaccard_u1_best not available in WASM module');
+      throw missingKernelError('Function _nk_jaccard_u1_best not available in WASM module');
     }
 
     checkStatus(fn(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(lengthA * dimensionsPerValue(DType.U1)),
@@ -484,7 +490,7 @@ export function kullbackleibler(a: TensorBase | Float64Array | Float32Array, b: 
     const fn = Module[fnName] as any;
 
     if (!fn || typeof fn !== 'function') {
-      throw new Error(`Function ${fnName} not available in WASM module`);
+      throw missingKernelError(`Function ${fnName} not available in WASM module`);
     }
 
     checkStatus(fn(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(n), toWasmWord(resultPtr), cpus, toWasmWord(0)));
@@ -530,7 +536,7 @@ export function jensenshannon(a: TensorBase | Float64Array | Float32Array, b: Te
     const fn = Module[fnName] as any;
 
     if (!fn || typeof fn !== 'function') {
-      throw new Error(`Function ${fnName} not available in WASM module`);
+      throw missingKernelError(`Function ${fnName} not available in WASM module`);
     }
 
     checkStatus(fn(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(n), toWasmWord(resultPtr), cpus, toWasmWord(0)));
@@ -668,7 +674,7 @@ export function dotsPackedSize(columns: number, depth: number, dtype: DType): nu
   const fnName = `_nk_dots_pack_size_${dtypeToString(dtype)}_best`;
   const fn = Module[fnName] as any;
   if (!fn || typeof fn !== 'function') {
-    throw new Error(`Function ${fnName} not available in WASM module`);
+    throw missingKernelError(`Function ${fnName} not available in WASM module`);
   }
   checkStatus(fn(toWasmWord(columns), toWasmWord(depth), cpus, toWasmWord(resultPtr)));
   return readWasmWord(resultPtr);
@@ -681,7 +687,7 @@ function dotsPackedShape(packed: WasmDotsPackedMatrix | DotsPackedMatrix): DotsP
   const fnName = `_nk_dots_packed_shape_${dtypeToString(packed.dtype)}_best`;
   const fn = Module[fnName] as any;
   if (!fn || typeof fn !== 'function') {
-    throw new Error(`Function ${fnName} not available in WASM module`);
+    throw missingKernelError(`Function ${fnName} not available in WASM module`);
   }
 
   const pointer = packedPointer(packed);
@@ -703,7 +709,7 @@ function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: nu
   const packFnName = `_nk_${packPrefix}_${dtypeStr}_best`;
   const packFn = Module[packFnName] as any;
   if (!packFn) {
-    throw new Error(`Pack functions not available for dtype ${dtypeStr}`);
+    throw missingKernelError(`Pack functions not available for dtype ${dtypeStr}`);
   }
 
   const packedByteCount = dotsPackedSize(columns, depth, matrix.dtype);
@@ -765,7 +771,7 @@ function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matr
   const fnName = `_nk_${metricPrefix}_${dtypeStr}_best`;
   const fn = Module[fnName] as any;
   if (!fn || typeof fn !== 'function') {
-    throw new Error(`Function ${fnName} not available in WASM module`);
+    throw missingKernelError(`Function ${fnName} not available in WASM module`);
   }
 
   const pointer = packedPointer(packed);
@@ -807,7 +813,7 @@ function wasmSymmetricOperation(metricPrefix: string, family: KernelFamily, vect
   const fnName = `_nk_${metricPrefix}_${dtypeStr}_best`;
   const fn = Module[fnName] as any;
   if (!fn || typeof fn !== 'function') {
-    throw new Error(`Function ${fnName} not available in WASM module`);
+    throw missingKernelError(`Function ${fnName} not available in WASM module`);
   }
 
   const resultByteLength = out.rows * out.columns * out.bytesPerElement;
@@ -872,7 +878,7 @@ export function dotsPackedGradients(a: Matrix, bTransposed: WasmDotsPackedMatrix
   const gradientsFn = Module[`_nk_dots_packed_gradients_${dtypeStr}_best`] as any;
   const workspaceFn = Module[`_nk_dots_packed_gradients_workspace_${dtypeStr}_best`] as any;
   if (!dotsFn || !gradientsFn || !workspaceFn) {
-    throw new Error(`dotsPackedGradients not available for dtype ${dtypeStr}`);
+    throw missingKernelError(`dotsPackedGradients not available for dtype ${dtypeStr}`);
   }
   const aGradient = out?.aGradient ?? new Matrix(a.rows, depth, DType.F32);
   const bGradient = out?.bGradient ?? new Matrix(columns, depth, DType.F32);

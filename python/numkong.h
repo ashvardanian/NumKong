@@ -355,10 +355,13 @@ extern PyTypeObject *GeospatialPackedShapeType;
 /** Fill a named tuple of @p type with @p fields, or return NULL with a Python exception set. */
 PyObject *named_sizes(PyTypeObject *type, nk_size_t const *fields);
 
+/** Exception type raised when no kernel serves a call under its capability mask. */
+extern PyObject *MissingKernelError;
+
 /**
  *  @brief Raise an exception named by @c nk_status_name unless @p status is a success:
- *      @c ValueError when the arguments are at fault, @c MemoryError when allocation failed, else
- *      @c RuntimeError.
+ *      @c ValueError when the arguments are at fault, @c MemoryError when allocation failed,
+ *      @c MissingKernelError when no kernel serves the mask, else @c RuntimeError.
  *  @return 1 on success, 0 with a Python exception set.
  */
 int check_status(nk_status_t status);

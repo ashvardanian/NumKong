@@ -20,7 +20,7 @@
 export {
     TensorBase, VectorBase, VectorView, Vector,
     MatrixBase, Matrix, DotsPackedMatrix, DotsPackedShape,
-    DType, TypedArray, KernelFamily,
+    DType, TypedArray, KernelFamily, MissingKernelError,
     dtypeToString, outputDType,
     Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray,
     isFloat16Array, isBFloat16Array, isE4M3Array, isE5M2Array, isBinaryArray,

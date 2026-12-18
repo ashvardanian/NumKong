@@ -18,10 +18,13 @@
 
 #pragma region Helpers
 
+/** The @c code of an error thrown when no kernel serves the call, in Node's own convention. */
+static char const missing_kernel_code[] = "ERR_MISSING_KERNEL";
+
 /** Throws the @c nk_status_name of a failed @p status; returns whether it succeeded. */
 static int check_status(napi_env env, nk_status_t status) {
     if (status == nk_success_k) return 1;
-    napi_throw_error(env, NULL, nk_status_name(status));
+    napi_throw_error(env, status == nk_missing_kernel_k ? missing_kernel_code : NULL, nk_status_name(status));
     return 0;
 }
 
@@ -149,7 +152,7 @@ static napi_value dense(napi_env env, napi_callback_info info, nk_kernel_kind_t 
     nk_capability_t capability = nk_cap_serial_k;
     nk_find_kernel_punned(kernel_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&metric, &capability);
     if (!metric || !capability) {
-        napi_throw_error(env, NULL, "Unsupported dtype for given metric");
+        napi_throw_error(env, missing_kernel_code, "Unsupported dtype for given metric");
         return NULL;
     }
 
@@ -469,7 +472,7 @@ static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
     nk_find_kernel_punned(nk_kernel_dots_pack_size_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&size_fn,
                           &cap);
     if (!size_fn) {
-        napi_throw_error(env, NULL, "dots_pack_size not available for this dtype");
+        napi_throw_error(env, missing_kernel_code, "dots_pack_size not available for this dtype");
         return NULL;
     }
 
@@ -513,7 +516,7 @@ static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk
     nk_find_kernel_punned(nk_kernel_dots_pack_size_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&size_fn,
                           &cap);
     if (!size_fn) {
-        napi_throw_error(env, NULL, "dots_pack_size not available for this dtype");
+        napi_throw_error(env, missing_kernel_code, "dots_pack_size not available for this dtype");
         return NULL;
     }
     nk_size_t packed_byte_count = 0;
@@ -532,7 +535,7 @@ static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk
     cap = nk_cap_serial_k;
     nk_find_kernel_punned(pack_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&pack_fn, &cap);
     if (!pack_fn) {
-        napi_throw_error(env, NULL, "Packing not available for this dtype");
+        napi_throw_error(env, missing_kernel_code, "Packing not available for this dtype");
         return NULL;
     }
     if (!check_status(env, pack_fn(data, (nk_size_t)columns, (nk_size_t)depth, (nk_size_t)stride, packed_data,
@@ -570,7 +573,7 @@ static napi_value api_dots_packed_shape(napi_env env, napi_callback_info info) {
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_dots_packed_shape_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&shape_fn, &cap);
     if (!shape_fn) {
-        napi_throw_error(env, NULL, "dots_packed_shape not available for this dtype");
+        napi_throw_error(env, missing_kernel_code, "dots_packed_shape not available for this dtype");
         return NULL;
     }
 
@@ -643,7 +646,7 @@ static napi_value api_packed_common(napi_env env, napi_callback_info info, nk_ke
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(kernel_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&kernel, &cap);
     if (!kernel) {
-        napi_throw_error(env, NULL, "Packed kernel not available for this dtype");
+        napi_throw_error(env, missing_kernel_code, "Packed kernel not available for this dtype");
         return NULL;
     }
 
@@ -727,7 +730,7 @@ static napi_value api_dots_packed_gradients(napi_env env, napi_callback_info inf
     nk_find_kernel_punned(nk_kernel_dots_packed_gradients_workspace_k, dtype, b_capability,
                           (nk_kernel_punned_t *)&b_workspace_kernel, &b_capability);
     if (!a_kernel || !b_kernel || !b_workspace_kernel) {
-        napi_throw_error(env, NULL, "dotsPackedGradients not available for this dtype");
+        napi_throw_error(env, missing_kernel_code, "dotsPackedGradients not available for this dtype");
         return NULL;
     }
     nk_workspace_t b_workspace = {0, 0, 0};
@@ -814,7 +817,7 @@ static napi_value api_symmetric_common(napi_env env, napi_callback_info info, nk
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(kernel_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&kernel, &cap);
     if (!kernel) {
-        napi_throw_error(env, NULL, "Symmetric kernel not available for this dtype");
+        napi_throw_error(env, missing_kernel_code, "Symmetric kernel not available for this dtype");
         return NULL;
     }
 

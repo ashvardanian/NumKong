@@ -7,6 +7,7 @@
 package numkong_test
 
 import (
+	"errors"
 	"testing"
 
 	numkong "github.com/ashvardanian/NumKong/golang"
@@ -93,6 +94,9 @@ func TestDevices(t *testing.T) {
 	if count, err := numkong.CountDevices(numkong.DeviceCPU); count != 1 || err != nil {
 		t.Errorf("CountDevices(DeviceCPU) = %d, %v, expected one CPU", count, err)
 	}
+	if _, err := (numkong.Device{Kind: numkong.DeviceCUDA}).ConfigureThread(numkong.CapAny); !errors.Is(err, numkong.ErrMissingKernel) {
+		t.Errorf("a CUDA device configured a CPU thread: %v, expected ErrMissingKernel", err)
+	}
 	for _, kind := range []numkong.DeviceKind{numkong.DeviceCPU, numkong.DeviceCUDA, numkong.DeviceROCm, numkong.DeviceMetal} {
 		count, _ := numkong.CountDevices(kind)
 		if _, err := numkong.NewDevice(kind, count); err == nil {
@@ -104,9 +108,6 @@ func TestDevices(t *testing.T) {
 		gpu, err := numkong.NewDevice(kind, 0)
 		if err != nil || gpu.CapabilitiesCompiled()&numkong.CapCPUs != 0 {
 			t.Errorf("NewDevice(%d, 0) = %v, compiling %v", kind, err, gpu.CapabilitiesCompiled())
-		}
-		if _, err := gpu.ConfigureThread(numkong.CapAny); err == nil {
-			t.Errorf("a GPU of kind %d configured a CPU thread", kind)
 		}
 	}
 }

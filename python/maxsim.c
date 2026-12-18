@@ -43,7 +43,7 @@ static int maxsim_packed_shape(MaxSimPackedMatrix const *mm, nk_capability_t cap
     nk_find_kernel_punned(nk_kernel_maxsim_packed_shape_k, mm->dtype, capabilities, (nk_kernel_punned_t *)&shape_fn,
                           &cap);
     if (!shape_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No maxsim_packed_shape kernel for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No maxsim_packed_shape kernel for dtype '%s'",
                      nk_dtype_python_name(mm->dtype));
         return 0;
     }
@@ -122,7 +122,7 @@ static PyObject *MaxSimPackedMatrix_pack_size(PyObject *cls, PyObject *const *ar
     nk_find_kernel_punned(nk_kernel_maxsim_pack_size_k, dtype, capabilities & nk_cap_cpus_k,
                           (nk_kernel_punned_t *)&size_fn, &cap);
     if (!size_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No maxsim pack_size kernel for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No maxsim pack_size kernel for dtype '%s'",
                      nk_dtype_to_pybuffer_typestr(dtype));
         return NULL;
     }
@@ -270,7 +270,7 @@ PyObject *api_maxsim_pack(PyObject *self, PyObject *const *args, Py_ssize_t narg
                           &cap);
     if (!size_fn || !cap) {
         PyBuffer_Release(&b_buffer);
-        PyErr_Format(PyExc_LookupError, "No maxsim pack_size kernel for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No maxsim pack_size kernel for dtype '%s'",
                      nk_dtype_to_pybuffer_typestr(target_dtype));
         return NULL;
     }
@@ -295,7 +295,7 @@ PyObject *api_maxsim_pack(PyObject *self, PyObject *const *args, Py_ssize_t narg
     if (!pack_fn || !cap) {
         Py_DECREF(packed);
         PyBuffer_Release(&b_buffer);
-        PyErr_Format(PyExc_LookupError, "No maxsim pack kernel for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No maxsim pack kernel for dtype '%s'",
                      nk_dtype_to_pybuffer_typestr(target_dtype));
         return NULL;
     }
@@ -384,7 +384,7 @@ PyObject *api_maxsim_packed(PyObject *self, PyObject *const *args, Py_ssize_t na
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_maxsim_packed_k, queries->dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
     if (!kernel || !cap) {
-        PyErr_Format(PyExc_LookupError, "No maxsim_packed kernel for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No maxsim_packed kernel for dtype '%s'",
                      nk_dtype_to_pybuffer_typestr(queries->dtype));
         return NULL;
     }
@@ -527,7 +527,7 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
         nk_find_kernel_punned(nk_kernel_maxsim_pack_size_k, target_dtype, capabilities, (nk_kernel_punned_t *)&size_fn,
                               &cap);
         if (!size_fn || !cap) {
-            PyErr_Format(PyExc_LookupError, "No maxsim pack_size kernel for dtype '%s'",
+            PyErr_Format(MissingKernelError, "No maxsim pack_size kernel for dtype '%s'",
                          nk_dtype_to_pybuffer_typestr(target_dtype));
             goto cleanup;
         }
@@ -537,7 +537,7 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
         nk_find_kernel_punned(nk_kernel_maxsim_pack_k, target_dtype, capabilities, (nk_kernel_punned_t *)&pack_fn,
                               &cap);
         if (!pack_fn || !cap) {
-            PyErr_Format(PyExc_LookupError, "No maxsim pack kernel for dtype '%s'",
+            PyErr_Format(MissingKernelError, "No maxsim pack kernel for dtype '%s'",
                          nk_dtype_to_pybuffer_typestr(target_dtype));
             goto cleanup;
         }
@@ -547,7 +547,7 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
         nk_find_kernel_punned(nk_kernel_maxsim_packed_k, target_dtype, capabilities, (nk_kernel_punned_t *)&kernel,
                               &cap);
         if (!kernel || !cap) {
-            PyErr_Format(PyExc_LookupError, "No maxsim_packed kernel for dtype '%s'",
+            PyErr_Format(MissingKernelError, "No maxsim_packed kernel for dtype '%s'",
                          nk_dtype_to_pybuffer_typestr(target_dtype));
             goto cleanup;
         }

@@ -63,7 +63,7 @@ static PyObject *ShapesPackedMatrix_get_nbytes(PyObject *self, void *closure) {
     nk_find_kernel_punned(nk_kernel_shapes_pack_size_k, packed->dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&size_fn,
                           &cap);
     if (!size_fn || !cap) {
-        PyErr_SetString(PyExc_LookupError, "No shapes pack_size kernel");
+        PyErr_SetString(MissingKernelError, "No shapes pack_size kernel");
         return NULL;
     }
     nk_size_t total = 0;
@@ -273,7 +273,7 @@ static PyObject *ShapesPackedMatrix_pack_size(PyObject *cls, PyObject *const *ar
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_shapes_pack_size_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&size_fn, &cap);
     if (!size_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No shapes pack_size kernel for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No shapes pack_size kernel for dtype '%s'",
                      nk_dtype_to_pybuffer_typestr(dtype));
         return NULL;
     }
@@ -349,7 +349,7 @@ static PyObject *ShapesPackedMatrix_copy(PyObject *self, PyObject *const *args, 
     nk_find_kernel_punned(nk_kernel_shapes_pack_size_k, source->dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&size_fn,
                           &cap);
     if (!size_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No shapes pack_size kernel for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No shapes pack_size kernel for dtype '%s'",
                      nk_dtype_to_pybuffer_typestr(source->dtype));
         return NULL;
     }
@@ -542,7 +542,7 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
             if (size_fn && cap)
                 nk_find_kernel_punned(pack_kind, dtype, capabilities, (nk_kernel_punned_t *)&pack_fn, &cap);
             if (!size_fn || !pack_fn || !cap) {
-                PyErr_Format(PyExc_LookupError, "No %s kernel for dtype '%s'", name,
+                PyErr_Format(MissingKernelError, "No %s kernel for dtype '%s'", name,
                              nk_dtype_to_pybuffer_typestr(dtype));
                 goto cleanup;
             }
@@ -667,7 +667,7 @@ static int shapes_workspace_record(nk_kernel_kind_t workspace_kind, nk_dtype_t d
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(workspace_kind, dtype, capabilities, (nk_kernel_punned_t *)&workspace_fn, &cap);
     if (!workspace_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No %s kernel for dtype '%s'", nk_kernel_name(workspace_kind),
+        PyErr_Format(MissingKernelError, "No %s kernel for dtype '%s'", nk_kernel_name(workspace_kind),
                      nk_dtype_to_pybuffer_typestr(dtype));
         return 0;
     }
@@ -801,7 +801,7 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(kind, dtype, capabilities, &kernel, &cap);
     if (!kernel || !cap) {
-        PyErr_Format(PyExc_LookupError, "No %s kernel for dtype '%s'", name, nk_dtype_to_pybuffer_typestr(dtype));
+        PyErr_Format(MissingKernelError, "No %s kernel for dtype '%s'", name, nk_dtype_to_pybuffer_typestr(dtype));
         return NULL;
     }
 

@@ -170,6 +170,17 @@ def capabilities(request: pytest.FixtureRequest) -> nk.Capability:
     return nk.Capability[request.param.upper()] | nk.Capability.SERIAL
 
 
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item):
+    """A sweep skips a tier the build folded away; a missing kernel under the default mask still fails."""
+    try:
+        return (yield)
+    except nk.MissingKernelError as error:
+        if "capabilities" not in item.fixturenames:
+            raise
+        pytest.skip(f"{item.callspec.params['capabilities']}: {error}")
+
+
 _stats_reports = pytest.StashKey[dict[str, Stats]]()
 
 

@@ -410,6 +410,12 @@ export class DotsPackedMatrix {
   }
 }
 
+/** The error a call throws when no kernel serves its dtype under the capabilities it may use,
+ *  told apart by its `code` in Node's own convention. */
+export interface MissingKernelError extends Error {
+  code: 'ERR_MISSING_KERNEL';
+}
+
 /** Kernel family identifiers for output dtype resolution. */
 export type KernelFamily = 'dots' | 'angulars' | 'euclideans';
 

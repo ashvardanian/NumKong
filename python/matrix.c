@@ -34,7 +34,7 @@ static int dots_packed_shape(PackedBuffer const *mm, nk_capability_t capabilitie
     nk_find_kernel_punned(nk_kernel_dots_packed_shape_k, mm->dtype, capabilities, (nk_kernel_punned_t *)&shape_fn,
                           &cap);
     if (!shape_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No dots_packed_shape kernel for dtype '%s'", nk_dtype_python_name(mm->dtype));
+        PyErr_Format(MissingKernelError, "No dots_packed_shape kernel for dtype '%s'", nk_dtype_python_name(mm->dtype));
         return 0;
     }
     return check_status(shape_fn(PackedBuffer_data(mm), columns, depth, stream));
@@ -57,7 +57,7 @@ static int dots_pack_size(nk_dtype_t dtype, nk_size_t columns, nk_size_t depth, 
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_dots_pack_size_k, dtype, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
     if (!size_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No pack_size kernel for dtype '%s'", nk_dtype_to_pybuffer_typestr(dtype));
+        PyErr_Format(MissingKernelError, "No pack_size kernel for dtype '%s'", nk_dtype_to_pybuffer_typestr(dtype));
         return 0;
     }
     return check_status(size_fn(columns, depth, bytes));
@@ -215,7 +215,7 @@ PyObject *Tensor_matmul(PyObject *self, PyObject *other) {
     nk_find_kernel_punned(nk_kernel_dots_packed_k, packed->dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&matmul_fn,
                           &cap);
     if (!matmul_fn || !cap) {
-        PyErr_SetString(PyExc_LookupError, "No matmul kernel for this dtype");
+        PyErr_SetString(MissingKernelError, "No matmul kernel for this dtype");
         return NULL;
     }
 
@@ -477,7 +477,7 @@ static PyObject *api_packed_common( //
     nk_find_kernel_punned(spec->packed_kind, packed->dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
     if (!kernel || !cap) {
         PyBuffer_Release(&a_buffer);
-        PyErr_Format(PyExc_LookupError, "No %s_packed kernel for this dtype", spec->name);
+        PyErr_Format(MissingKernelError, "No %s_packed kernel for this dtype", spec->name);
         return NULL;
     }
 
@@ -656,7 +656,7 @@ static PyObject *api_symmetric_common( //
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(spec->symmetric_kind, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
     if (!kernel || !cap) {
-        PyErr_Format(PyExc_LookupError, "No %s_symmetric kernel for dtype '%s'", spec->name,
+        PyErr_Format(MissingKernelError, "No %s_symmetric kernel for dtype '%s'", spec->name,
                      nk_dtype_to_pybuffer_typestr(dtype));
         goto cleanup;
     }
@@ -802,7 +802,7 @@ static PyObject *packed_workspace_common( //
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(spec->packed_workspace_kind, packed->dtype, capabilities, (nk_kernel_punned_t *)&query, &cap);
     if (!query || !cap) {
-        PyErr_Format(PyExc_LookupError, "No %s kernel for dtype '%s'", nk_kernel_name(spec->packed_workspace_kind),
+        PyErr_Format(MissingKernelError, "No %s kernel for dtype '%s'", nk_kernel_name(spec->packed_workspace_kind),
                      nk_dtype_to_pybuffer_typestr(packed->dtype));
         return NULL;
     }
@@ -888,7 +888,7 @@ static PyObject *symmetric_workspace_common( //
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(spec->symmetric_workspace_kind, dtype, capabilities, (nk_kernel_punned_t *)&query, &cap);
     if (!query || !cap) {
-        PyErr_Format(PyExc_LookupError, "No %s kernel for dtype '%s'", nk_kernel_name(spec->symmetric_workspace_kind),
+        PyErr_Format(MissingKernelError, "No %s kernel for dtype '%s'", nk_kernel_name(spec->symmetric_workspace_kind),
                      nk_dtype_to_pybuffer_typestr(dtype));
         return NULL;
     }
@@ -1079,7 +1079,7 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
     if (!pack_fn || !cap) {
         Py_DECREF(packed);
         PyBuffer_Release(&b_buffer);
-        PyErr_Format(PyExc_LookupError, "No pack kernel for dtype '%s'", nk_dtype_to_pybuffer_typestr(target_dtype));
+        PyErr_Format(MissingKernelError, "No pack kernel for dtype '%s'", nk_dtype_to_pybuffer_typestr(target_dtype));
         return NULL;
     }
 
@@ -1418,7 +1418,7 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
                         &cast_capability);
     if (!task.a_kernel || !task.b_kernel || !task.b_workspace_kernel || !task.cast_kernel ||
         nk_kernel_output_dtype(nk_kernel_dots_packed_k, task.dtype) != nk_f32_k) {
-        PyErr_Format(PyExc_LookupError, "No dots_packed_gradients kernels for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No dots_packed_gradients kernels for dtype '%s'",
                      nk_dtype_python_name(task.dtype));
         goto cleanup;
     }
@@ -1533,7 +1533,7 @@ PyObject *api_dots_packed_gradients_workspace(PyObject *self, PyObject *const *a
     nk_find_kernel_punned(nk_kernel_dots_packed_gradients_workspace_k, task.dtype, b_capability,
                           (nk_kernel_punned_t *)&task.b_workspace_kernel, &b_capability);
     if (!task.b_kernel || !task.b_workspace_kernel) {
-        PyErr_Format(PyExc_LookupError, "No dots_packed_gradients kernels for dtype '%s'",
+        PyErr_Format(MissingKernelError, "No dots_packed_gradients kernels for dtype '%s'",
                      nk_dtype_python_name(task.dtype));
         return NULL;
     }

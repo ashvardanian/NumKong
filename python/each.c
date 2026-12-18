@@ -459,7 +459,7 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
     nk_capability_t capability = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_each_fma_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
     if (!kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No fma kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No fma kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
 
@@ -630,7 +630,7 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
     nk_capability_t capability = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_each_blend_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
     if (!kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No blend kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No blend kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
 
@@ -788,7 +788,7 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
     nk_capability_t capability = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_each_scale_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
     if (!kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No scale kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No scale kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
 
@@ -944,7 +944,7 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
     nk_capability_t capability = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_each_rmsnorm_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
     if (!kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No rmsnorm kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No rmsnorm kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
 
@@ -1136,7 +1136,7 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
     nk_capability_t capability = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_each_rmscast_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
     if (!kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No rmscast kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No rmscast kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
 
@@ -1298,7 +1298,7 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
     nk_capability_t capability = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_each_swiglu_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
     if (!kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No swiglu kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No swiglu kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
 
@@ -1395,7 +1395,7 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
     nk_find_kernel_punned(nk_kernel_each_scale_k, dtype, capabilities, (nk_kernel_punned_t *)&scale_kernel,
                           &capability);
     if (!scale_kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No scale kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No scale kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
 
@@ -1539,7 +1539,7 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
     nk_capability_t capability = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_each_sum_k, dtype, capabilities, (nk_kernel_punned_t *)&sum_kernel, &capability);
     if (!sum_kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No sum kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No sum kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
 
@@ -1739,7 +1739,7 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
     nk_find_kernel_punned(nk_kernel_each_scale_k, dtype, capabilities, (nk_kernel_punned_t *)&scale_kernel,
                           &capability);
     if (!scale_kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No scale kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No scale kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
 
@@ -1883,7 +1883,7 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
     nk_capability_t capability = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_each_fma_k, dtype, capabilities, (nk_kernel_punned_t *)&fma_kernel, &capability);
     if (!fma_kernel || !capability) {
-        PyErr_Format(PyExc_LookupError, "No fma kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No fma kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
 
@@ -2195,7 +2195,7 @@ PyObject *api_swiglu_gradients(PyObject *self, PyObject *const *args, Py_ssize_t
     nk_find_kernel_punned(nk_kernel_each_swiglu_gradients_k, dtype, capabilities, (nk_kernel_punned_t *)&call.kernel,
                           &(nk_capability_t) {0});
     if (!call.kernel) {
-        PyErr_Format(PyExc_LookupError, "No swiglu_gradients kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No swiglu_gradients kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
     if (!each_f32_rows_out_(gate_gradient_given, &gate_buffer, "gate_gradient", &gate_gradient_buffer,
@@ -2398,7 +2398,7 @@ PyObject *api_rmsnorm_gradients(PyObject *self, PyObject *const *args, Py_ssize_
     nk_find_kernel_punned(nk_kernel_each_rmsnorm_gradients_k, dtype, capabilities, (nk_kernel_punned_t *)&call.kernel,
                           &(nk_capability_t) {0});
     if (!call.kernel) {
-        PyErr_Format(PyExc_LookupError, "No rmsnorm_gradients kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No rmsnorm_gradients kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
     if (!each_f32_rows_out_(x_gradient_given, &x_buffer, "out", &x_gradient_buffer, &x_gradient_backing,
@@ -2557,7 +2557,7 @@ static PyObject *each_crossentropy_(PyObject *const *args, Py_ssize_t const posi
     nk_find_kernel_punned(nk_kernel_each_crossentropy_k, dtype, capabilities, (nk_kernel_punned_t *)&call.kernel,
                           &(nk_capability_t) {0});
     if (!call.kernel) {
-        PyErr_Format(PyExc_LookupError, "No cross-entropy kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        PyErr_Format(MissingKernelError, "No cross-entropy kernel for dtype '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
     if (gradients && !each_f32_rows_out_(out_given, &logits_buffer, "out", &out_buffer, &out_backing, &out_object,

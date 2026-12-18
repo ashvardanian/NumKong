@@ -196,10 +196,17 @@ func (d Device) ConfigureThread(capabilities Capability) (func(), error) {
 	return runtime.UnlockOSThread, nil
 }
 
+// ErrMissingKernel reports that no kernel serves the call under its capabilities, as on a GPU
+// device or under a mask a build without multiversioning folded away. Match it with [errors.Is].
+var ErrMissingKernel = errors.New(C.GoString(C.nk_status_name(C.nk_missing_kernel_k)))
+
 // statusError names a failed status, or returns nil on success.
 func statusError(status C.nk_status_t) error {
-	if status == C.nk_success_k {
+	switch status {
+	case C.nk_success_k:
 		return nil
+	case C.nk_missing_kernel_k:
+		return ErrMissingKernel
 	}
 	return errors.New(C.GoString(C.nk_status_name(status)))
 }

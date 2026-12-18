@@ -162,6 +162,11 @@ test("Kullback-Leibler", () => {
   assertAlmostEqual(numkong.kullbackleibler(f32sOne, f32sTwo), 0.16, 0.01);
 });
 
+test("Kullback-Leibler over integers has no kernel", () => {
+  const i8s = new Int8Array([1, 2, 3]);
+  assert.throws(() => numkong.kullbackleibler(i8s, i8s), { code: "ERR_MISSING_KERNEL" });
+});
+
 test("Jensen-Shannon", () => {
   const f64sOne = new Float64Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
   const f64sTwo = new Float64Array([4.0 / 17, 5.0 / 17, 6.0 / 17]);

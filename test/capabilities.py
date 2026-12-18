@@ -142,7 +142,7 @@ def test_capabilities_keyword_narrows_one_call():
     assert nk.dot(a, b, capabilities=nk.Capability.SERIAL) == pytest.approx(8.0)
     assert nk.dot(a, b) == pytest.approx(8.0)
     assert nk.capabilities_enabled_cpu() == enabled
-    with pytest.raises(LookupError):
+    with pytest.raises(nk.MissingKernelError):
         nk.dot(a, b, capabilities=nk.Capability(0))
     with pytest.raises(TypeError):
         nk.dot(a, b, stream="not a pointer")
