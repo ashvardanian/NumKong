@@ -763,9 +763,9 @@ Keep the output and its operands alive through synchronization, then read or reu
 ## Chain Alignments
 
 `alignment`, `warping` and `superposition` compare ordered chains, like protein backbones or time series, one pair at a time over `float64` or `float32` inputs.
-`alignment` is the semiglobal alignment of a similarity matrix with affine gaps, free at both ends, and returns the matched `(row, column)` pairs and the score.
-`warping` is the dynamic time warping of a cost matrix anchored at both corners, and returns its path and the cost.
-`superposition` takes two `(points, 3)` chains and `(pairs, 2)` index pairs, like either path, and returns the rotation, the translation and the RMSD of `b ≈ R a + t`.
+`alignment` is the semiglobal alignment of a similarity matrix with affine gaps, free at both ends, and returns the rows and the columns of the matched pairs and the score.
+`warping` is the dynamic time warping of a cost matrix anchored at both corners, and returns the rows and the columns of its path and the cost.
+`superposition` takes two `(points, 3)` chains and the indices of the paired points in each, like either path, and returns the rotation, the translation and the RMSD of `b ≈ R a + t`.
 
 ```python
 import numpy as np
@@ -775,9 +775,9 @@ a = np.random.randn(5, 3)                                     # the moving chain
 b = np.random.randn(7, 3)                                     # the target chain
 distances = np.linalg.norm(a[:, None] - b[None, :], axis=-1)  # 5 × 7
 
-pairs, score = nk.alignment(2.0 - distances, gap_open=1.0, gap_extend=0.5)
-path, cost = nk.warping(distances)
-rotation, translation, rmsd = nk.superposition(a, b, pairs)
+pairs_a, pairs_b, score = nk.alignment(2.0 - distances, gap_open=1.0, gap_extend=0.5)
+path_rows, path_columns, cost = nk.warping(distances)
+rotation, translation, rmsd = nk.superposition(a, b, pairs_a, pairs_b)
 
 assert np.asarray(rotation).shape == (3, 3)
 ```

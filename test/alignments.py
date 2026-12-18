@@ -57,17 +57,18 @@ def _alignment_reference(similarities, gap_open, gap_extend):
 def test_warping_and_alignment_match_numpy(dtype: str, np_rng: np.random.Generator):
     for rows, columns in [(1, 1), (3, 7), (9, 4), (12, 12)]:
         costs = np_rng.random((rows, columns)).astype(dtype)
-        path, cost = nk.warping(costs)
-        path = np.asarray(path)
+        path_rows, path_columns, cost = nk.warping(costs)
+        path_rows, path_columns = np.asarray(path_rows), np.asarray(path_columns)
         assert math.isclose(cost, _warping_reference(costs.astype(np.float64)), rel_tol=1e-12)
-        assert tuple(path[0]) == (0, 0) and tuple(path[-1]) == (rows - 1, columns - 1)
-        assert math.isclose(float(costs.astype(np.float64)[path[:, 0], path[:, 1]].sum()), cost, rel_tol=1e-12)
+        assert (path_rows[0], path_columns[0]) == (0, 0)
+        assert (path_rows[-1], path_columns[-1]) == (rows - 1, columns - 1)
+        assert math.isclose(float(costs.astype(np.float64)[path_rows, path_columns].sum()), cost, rel_tol=1e-12)
         similarities = (np_rng.random((rows, columns)) * 2 - 1).astype(dtype)
         for gap_open, gap_extend in [(0.6, 0.6), (0.6, 0.0), (0.5, 0.125)]:
-            matches, score = nk.alignment(similarities, gap_open=gap_open, gap_extend=gap_extend)
+            pairs_a, pairs_b, score = nk.alignment(similarities, gap_open=gap_open, gap_extend=gap_extend)
             expected = _alignment_reference(similarities.astype(np.float64), gap_open, gap_extend)
             assert math.isclose(score, expected, abs_tol=1e-12)
-            assert np.asarray(matches).shape[1] == 2
+            assert np.asarray(pairs_a).shape == np.asarray(pairs_b).shape
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -91,18 +92,21 @@ def test_alignments_fill_out_as_the_kernels_lay_it_out(capabilities, np_rng: np.
             nk.synchronize(capabilities)
         for found, wanted in zip(allocated, out):
             np.testing.assert_array_equal(np.asarray(found), np.asarray(wanted))
-        path, score = verb(matrix)
+        path_rows, path_columns, score = verb(matrix)
         count = np.asarray(out[2]).item()
-        pairs = np.stack([np.asarray(out[0])[:count], np.asarray(out[1])[:count]], axis=1)
-        np.testing.assert_array_equal(pairs, np.asarray(path))
+        np.testing.assert_array_equal(np.asarray(out[0])[:count], np.asarray(path_rows))
+        np.testing.assert_array_equal(np.asarray(out[1])[:count], np.asarray(path_columns))
         assert np.asarray(out[3]).item() == pytest.approx(score, rel=1e-12)
     a, b, indices = np_rng.standard_normal((6, 3)), np_rng.standard_normal((6, 3)), np.arange(6, dtype=np.uint32)
     fit = tuple(place(nk.zeros(shape, dtype="float64")) for shape in ((3, 3), (3,), ()))
-    split_path = (place(nk.Tensor(indices)), place(nk.Tensor(indices)))
-    assert nk.superposition(place(nk.Tensor(a)), place(nk.Tensor(b)), split_path, out=fit, capabilities=capabilities) == fit
+    pairs = place(nk.Tensor(indices))
+    assert (
+        nk.superposition(place(nk.Tensor(a)), place(nk.Tensor(b)), pairs, pairs, out=fit, capabilities=capabilities)
+        == fit
+    )
     if capabilities:
         nk.synchronize(capabilities)
-    expected = nk.superposition(a, b, np.stack([indices, indices], axis=1))
+    expected = nk.superposition(a, b, indices, indices)
     for found, wanted in zip(fit, expected):
         assert_allclose(np.asarray(found), np.asarray(wanted), atol=1e-9, rtol=1e-9)
 
@@ -111,8 +115,9 @@ def test_alignments_fill_out_as_the_kernels_lay_it_out(capabilities, np_rng: np.
 def test_warping_propagates_nan():
     costs = np.ones((3, 3))
     costs[1, 2] = math.nan
-    path, cost = nk.warping(costs)
-    assert math.isnan(cost) and np.asarray(path).shape == (0, 2)
+    path_rows, path_columns, cost = nk.warping(costs)
+    assert math.isnan(cost)
+    assert np.asarray(path_rows).shape == np.asarray(path_columns).shape == (0,)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -122,14 +127,14 @@ def test_superposition_recovers_a_rigid_motion(dtype: str, np_rng: np.random.Gen
     angle = 0.9
     rotation = np.array([[math.cos(angle), -math.sin(angle), 0], [math.sin(angle), math.cos(angle), 0], [0, 0, 1]])
     b = a @ rotation.T + np.array([1.0, -2.0, 3.0])
-    path = np.stack([np.arange(20), np.arange(20)], axis=1).astype(np.uint32)
-    fitted, translation, rmsd = nk.superposition(a.astype(dtype), b.astype(dtype), path)
+    pairs = np.arange(20, dtype=np.uint32)
+    fitted, translation, rmsd = nk.superposition(a.astype(dtype), b.astype(dtype), pairs, pairs)
     tolerance = 1e-9 if dtype == "float64" else 1e-4
     np.testing.assert_allclose(np.asarray(fitted), rotation, atol=tolerance)
     np.testing.assert_allclose(np.asarray(translation), [1.0, -2.0, 3.0], atol=tolerance * 10)
     assert rmsd < tolerance * 10
     with pytest.raises(Exception):
-        nk.superposition(a, b[:5], path)
+        nk.superposition(a, b[:5], pairs, pairs)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

@@ -56,8 +56,8 @@ static int alignments_tuple_items(PyObject *object, Py_ssize_t count, PyObject *
     return 1;
 }
 
-/** Runs @c alignment or @c warping over one matrix and returns @b (path,result), or the four
- *  buffers of out=, which the kernel fills as C lays them out. */
+/** Runs @c alignment or @c warping over one matrix and returns @b (path_rows,path_columns,result),
+ *  or the four buffers of out=, which the kernel fills as C lays them out. */
 static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames,
                                            nk_kernel_kind_t kind) {
     char const *name = nk_kernel_name(kind);
@@ -101,8 +101,7 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
     nk_size_t const rows = (nk_size_t)matrix.shape[0], columns = (nk_size_t)matrix.shape[1];
     nk_size_t const stride = rows > 1 ? (nk_size_t)matrix.strides[0] : columns * nk_dtype_bytes_per_value(dtype);
     PyObject *returned = NULL, *score = NULL;
-    Tensor *path = NULL;
-    nk_u32_t *pairs = NULL;
+    Tensor *rows_path = NULL, *columns_path = NULL;
     nk_kernel_punned_t kernel = NULL, workspace_kernel = NULL;
     nk_capability_t capability = 0;
     nk_find_kernel_punned(kind, dtype, capabilities, &kernel, &capability);
@@ -131,12 +130,10 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
         count_pointer = views[2].buf, result_pointer = views[3].buf;
     }
     else {
-        pairs = PyMem_Malloc(2 * (capacity + 1) * sizeof(nk_u32_t));
-        if (!pairs) {
-            PyErr_NoMemory();
-            goto cleanup;
-        }
-        path_rows = pairs, path_columns = pairs + capacity + 1;
+        Py_ssize_t const shape[1] = {(Py_ssize_t)capacity};
+        rows_path = Tensor_new(nk_u32_k, 1, shape), columns_path = Tensor_new(nk_u32_k, 1, shape);
+        if (!rows_path || !columns_path) goto cleanup;
+        path_rows = (nk_u32_t *)rows_path->data, path_columns = (nk_u32_t *)columns_path->data;
     }
     PyThreadState *save = PyEval_SaveThread();
     nk_status_t status = nk_py_workspace_begin(&scratch, record, 1, capabilities, stream);
@@ -156,20 +153,16 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
         returned = Py_NewRef(out_object);
         goto cleanup;
     }
-    Py_ssize_t const shape[2] = {(Py_ssize_t)count, 2};
-    path = Tensor_new(nk_u32_k, 2, shape);
-    if (!path) goto cleanup;
-    nk_u32_t *path_pairs = (nk_u32_t *)path->data;
-    for (nk_size_t index = 0; index != count; ++index)
-        path_pairs[2 * index] = path_rows[index], path_pairs[2 * index + 1] = path_columns[index];
+    // Both paths keep their capacity and expose the cells the kernel wrote
+    rows_path->shape[0] = columns_path->shape[0] = (Py_ssize_t)count;
     score = PyFloat_FromDouble(result);
-    if (score) returned = PyTuple_Pack(2, (PyObject *)path, score);
+    if (score) returned = PyTuple_Pack(3, (PyObject *)rows_path, (PyObject *)columns_path, score);
 
 cleanup:
     nk_py_workspace_close(&scratch);
-    PyMem_Free(pairs);
     Py_XDECREF(score);
-    Py_XDECREF((PyObject *)path);
+    Py_XDECREF((PyObject *)rows_path);
+    Py_XDECREF((PyObject *)columns_path);
     for (int i = 0; i != 4; ++i) PyBuffer_Release(views + i);
     PyBuffer_Release(&matrix);
     return returned;
@@ -192,7 +185,7 @@ char const doc_alignment[] =                                                    
     "    call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"       //
     "    allocates `fastest_bytes` itself, and on a GPU waits on the device to free it.\n\n"      //
     "Returns:\n"                                                                                  //
-    "  tuple: The [matches,2] uint32 matched (row, column) pairs and the score, or out.\n\n"      //
+    "  tuple: The uint32 rows and columns of the matched pairs and the score, or out.\n\n"        //
     "On a GPU, out= is required in memory the device reaches.\n\n"                                //
     "Signature:\n"                                                                                //
     "  >>> def alignment(similarities, /, *, gap_open=0.0, gap_extend=0.0, out=None,\n"           //
@@ -214,7 +207,7 @@ char const doc_warping[] =                                                      
     "    call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"       //
     "    allocates `fastest_bytes` itself, and on a GPU waits on the device to free it.\n\n"      //
     "Returns:\n"                                                                                  //
-    "  tuple: The [cells,2] uint32 (row, column) warping path and its cost, or out.\n\n"          //
+    "  tuple: The uint32 rows and columns of the warping path and its cost, or out.\n\n"          //
     "Signature:\n"                                                                                //
     "  >>> def warping(costs, /, *, out=None, workspace=None, capabilities=None,\n"               //
     "  ...             stream=None) -> tuple: ...";
@@ -224,28 +217,30 @@ PyObject *api_warping(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
     return alignments_program_common(args, nargs, kwnames, nk_kernel_warping_k);
 }
 
-char const doc_superposition[] =                                                                      //
-    "superposition(a, b, path, /, *, out=None, capabilities=None, stream=None) -> tuple\n\n"            //
-    "The proper rotation and translation taking the paired points of a onto b, b ~ R a + t.\n\n"      //
-    "Args:\n"                                                                                         //
-    "  a (array_like): The [a_count,3] moving points, float64 or float32.\n"                          //
-    "  b (array_like): The [b_count,3] target points, of the same dtype.\n"                           //
-    "  path (array_like): The [pairs,2] uint32 index pairs into a and b, like alignment() gives,\n"   //
-    "    or a tuple of the uint32 indices into a and those into b, like its out= holds.\n"            //
-    "  out (tuple, optional): The float64 rotation of 9 values, translation of 3 and RMSD.\n\n"      //
-    "Returns:\n"                                                                                      //
-    "  tuple: The [3,3] float64 rotation, the [3] translation and the RMSD, or out.\n\n"             //
-    "On a GPU, out= and a tuple path are required in memory the device reaches.\n\n"                //
-    "Signature:\n"                                                                                    //
-    "  >>> def superposition(a, b, path, /, *, out=None, capabilities=None, stream=None) -> tuple: ...";
+char const doc_superposition[] =                                                                         //
+    "superposition(a, b, pairs_a, pairs_b, /, *, out=None, capabilities=None, stream=None) -> tuple\n\n" //
+    "The proper rotation and translation taking the paired points of a onto b, b ~ R a + t.\n\n"         //
+    "Args:\n"                                                                                            //
+    "  a (array_like): The [a_count,3] moving points, float64 or float32.\n"                             //
+    "  b (array_like): The [b_count,3] target points, of the same dtype.\n"                              //
+    "  pairs_a (array_like): The uint32 index into a of each pair, like alignment()'s path rows.\n"      //
+    "  pairs_b (array_like): The uint32 index into b of each pair, as many as pairs_a.\n"                //
+    "  out (tuple, optional): The float64 rotation of 9 values, translation of 3 and RMSD.\n\n"          //
+    "Returns:\n"                                                                                         //
+    "  tuple: The [3,3] float64 rotation, the [3] translation and the RMSD, or out.\n\n"                 //
+    "On a GPU, out= is required in memory the device reaches.\n\n"                                       //
+    "Signature:\n"                                                                                       //
+    "  >>> def superposition(a, b, pairs_a, pairs_b, /, *, out=None, capabilities=None,\n"               //
+    "  ...                   stream=None) -> tuple: ...";
 
 PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
-    if (nargs != 3) {
-        PyErr_SetString(PyExc_TypeError, "superposition() requires exactly 3 positional arguments: a, b, path");
+    if (nargs != 4) {
+        PyErr_SetString(PyExc_TypeError,
+                        "superposition() requires exactly 4 positional arguments: a, b, pairs_a, pairs_b");
         return NULL;
     }
-    PyObject *out_object = NULL, *outputs[3] = {NULL, NULL, NULL}, *indices[2] = {NULL, NULL};
+    PyObject *out_object = NULL, *outputs[3] = {NULL, NULL, NULL};
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
@@ -257,65 +252,28 @@ PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t na
         else if (!parse_dispatch_keyword(key, args[nargs + i], &capabilities, &stream)) return NULL;
     }
     if (out_object && !alignments_tuple_items(out_object, 3, outputs, "out")) return NULL;
-    // A tuple names the two index vectors the kernel reads in place, as a GPU cannot gather them
-    int const split_path = PyTuple_Check(args[2]);
-    if (split_path && !alignments_tuple_items(args[2], 2, indices, "path")) return NULL;
-    PyObject *const operands[] = {args[0], args[1], split_path ? indices[0] : args[2], indices[1], outputs[1],
-                                  outputs[2]};
+    PyObject *const operands[] = {args[0], args[1], args[2], args[3], outputs[1], outputs[2]};
     int const on_gpu = dispatch_device(operands, 6, outputs[0], "superposition", &capabilities);
     if (on_gpu < 0) return NULL;
-    if (on_gpu && !split_path) {
-        PyErr_SetString(PyExc_ValueError, "superposition on a GPU needs path as a tuple of its two index vectors");
-        return NULL;
-    }
-    Py_buffer a, b, path, views[2], out_views[3];
+    Py_buffer a, b, views[2], out_views[3];
     nk_dtype_t a_dtype, b_dtype;
-    nk_buffer_backing_t a_backing, b_backing, path_backing, backings[2], out_backings[3];
+    nk_buffer_backing_t a_backing, b_backing, backings[2], out_backings[3];
     if (!alignments_matrix_buffer(args[0], 3, "a", &a, &a_dtype, &a_backing, on_gpu)) return NULL;
     if (!alignments_matrix_buffer(args[1], 3, "b", &b, &b_dtype, &b_backing, on_gpu)) {
         PyBuffer_Release(&a);
         return NULL;
     }
-    path.obj = views[0].obj = views[1].obj = out_views[0].obj = out_views[1].obj = out_views[2].obj = NULL;
+    views[0].obj = views[1].obj = out_views[0].obj = out_views[1].obj = out_views[2].obj = NULL;
     PyObject *returned = NULL, *deviation = NULL;
     Tensor *rotation = NULL, *translation = NULL;
-    nk_u32_t *pairs = NULL, *pairs_a, *pairs_b;
-    nk_size_t count;
     if (a_dtype != b_dtype) {
         PyErr_SetString(PyExc_TypeError, "a and b must share a dtype");
         goto cleanup;
     }
-    if (split_path) {
-        Py_ssize_t const held_a = alignments_vector_buffer(indices[0], nk_u32_k, 0, "path[0]", 0, views, backings,
-                                                           on_gpu);
-        Py_ssize_t const held_b = held_a < 0 ? -1
-                                             : alignments_vector_buffer(indices[1], nk_u32_k, held_a, "path[1]", 0,
-                                                                        views + 1, backings + 1, on_gpu);
-        if (held_b < 0) goto cleanup;
-        pairs_a = views[0].buf, pairs_b = views[1].buf, count = (nk_size_t)held_a;
-    }
-    else {
-        if (!nk_get_buffer(args[2], &path, PyBUF_STRIDES | PyBUF_FORMAT, &path_backing)) {
-            path.obj = NULL;
-            PyErr_SetString(PyExc_TypeError, "path must support buffer protocol or __array_interface__");
-            goto cleanup;
-        }
-        if (path.ndim != 2 || path.shape[1] != 2 || resolve_nk_dtype_in_py_buffer(&path) != nk_u32_k) {
-            PyErr_SetString(PyExc_ValueError, "path must be a [pairs,2] uint32 matrix");
-            goto cleanup;
-        }
-        count = (nk_size_t)path.shape[0];
-        pairs = PyMem_Malloc((2 * count + 1) * sizeof(nk_u32_t));
-        if (!pairs) {
-            PyErr_NoMemory();
-            goto cleanup;
-        }
-        for (nk_size_t index = 0; index != count; ++index) {
-            nk_byte_t const *row = (nk_byte_t const *)path.buf + index * path.strides[0];
-            pairs[index] = *(nk_u32_t const *)row, pairs[count + index] = *(nk_u32_t const *)(row + path.strides[1]);
-        }
-        pairs_a = pairs, pairs_b = pairs + count;
-    }
+    Py_ssize_t const count = alignments_vector_buffer(args[2], nk_u32_k, 0, "pairs_a", 0, views, backings, on_gpu);
+    if (count < 0 ||
+        alignments_vector_buffer(args[3], nk_u32_k, count, "pairs_b", 0, views + 1, backings + 1, on_gpu) < 0)
+        goto cleanup;
     nk_kernel_punned_t kernel = NULL;
     nk_capability_t capability = 0;
     nk_find_kernel_punned(nk_kernel_superposition_k, a_dtype, capabilities, &kernel, &capability);
@@ -342,21 +300,18 @@ PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t na
         if (!rotation || !translation) goto cleanup;
         rotation_data = rotation->data, translation_data = translation->data;
     }
-    nk_status_t const status = ((nk_superposition_punned_t)kernel)(a.buf, (nk_size_t)a.shape[0], b.buf,
-                                                                   (nk_size_t)b.shape[0], pairs_a, pairs_b, count,
-                                                                   rotation_data, translation_data, rmsd_pointer,
-                                                                   stream);
+    nk_status_t const status = ((nk_superposition_punned_t)kernel)(
+        a.buf, (nk_size_t)a.shape[0], b.buf, (nk_size_t)b.shape[0], views[0].buf, views[1].buf, (nk_size_t)count,
+        rotation_data, translation_data, rmsd_pointer, stream);
     if (!check_status(status)) goto cleanup;
     if (out_object) returned = Py_NewRef(out_object);
     else if ((deviation = PyFloat_FromDouble(rmsd)))
         returned = PyTuple_Pack(3, (PyObject *)rotation, (PyObject *)translation, deviation);
 
 cleanup:
-    PyMem_Free(pairs);
     Py_XDECREF(deviation);
     Py_XDECREF((PyObject *)rotation);
     Py_XDECREF((PyObject *)translation);
-    PyBuffer_Release(&path);
     for (int i = 0; i != 2; ++i) PyBuffer_Release(views + i);
     for (int i = 0; i != 3; ++i) PyBuffer_Release(out_views + i);
     PyBuffer_Release(&a);

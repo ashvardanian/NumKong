@@ -3288,7 +3288,7 @@ def alignment(
     out: tuple[_BufferType, _BufferType, _BufferType, _BufferType] | None = None,
     workspace: _BufferType | None = None,
     **dispatch: Unpack[_Dispatch],
-) -> tuple[Tensor, float] | tuple[_BufferType, _BufferType, _BufferType, _BufferType]:
+) -> tuple[Tensor, Tensor, float] | tuple[_BufferType, _BufferType, _BufferType, _BufferType]:
     """Align the rows and columns of a similarity matrix semiglobally, with affine gaps and free end gaps.
 
     Ties prefer the diagonal, then the row gap, then the column gap.
@@ -3305,8 +3305,8 @@ def alignment(
         on the device to free it.
 
     Returns:
-      The [matches,2] uint32 matched (row, column) pairs, and the score: the best cell of the last row
-      or column, or zero. With `out=`, `out` itself.
+      The uint32 rows and the uint32 columns of the matched pairs, and the score: the best cell of
+      the last row or column, or zero. With `out=`, `out` itself.
 
     On a GPU, `out=` and `workspace=` are required in memory the device reaches.
     """
@@ -3319,7 +3319,7 @@ def warping(
     out: tuple[_BufferType, _BufferType, _BufferType, _BufferType] | None = None,
     workspace: _BufferType | None = None,
     **dispatch: Unpack[_Dispatch],
-) -> tuple[Tensor, float] | tuple[_BufferType, _BufferType, _BufferType, _BufferType]:
+) -> tuple[Tensor, Tensor, float] | tuple[_BufferType, _BufferType, _BufferType, _BufferType]:
     """Warp the rows onto the columns of a cost matrix, anchored at both corners.
 
     Args:
@@ -3331,7 +3331,8 @@ def warping(
         on the device to free it.
 
     Returns:
-      The [cells,2] uint32 (row, column) warping path, and its cost. With `out=`, `out` itself.
+      The uint32 rows and the uint32 columns of the warping path, and its cost. With `out=`, `out`
+      itself.
     """
     ...
 
@@ -3348,7 +3349,8 @@ def alignment_workspace(
 def superposition(
     a: _BufferType,
     b: _BufferType,
-    path: _BufferType | tuple[_BufferType, _BufferType],
+    pairs_a: _BufferType,
+    pairs_b: _BufferType,
     /,
     *,
     out: tuple[_BufferType, _BufferType, _BufferType] | None = None,
@@ -3359,15 +3361,15 @@ def superposition(
     Args:
       a: The [a_count,3] moving points, C-contiguous float64 or float32.
       b: The [b_count,3] target points, of the same dtype.
-      path: The [pairs,2] uint32 index pairs into `a` and `b`, like alignment() and warping() return,
-        or a tuple of the uint32 indices into `a` and those into `b`, like their `out=` holds.
+      pairs_a: The uint32 index into `a` of each pair, like the path rows alignment() returns.
+      pairs_b: The uint32 index into `b` of each pair, as many as `pairs_a`.
       out: The float64 rotation of 9 values, translation of 3 and RMSD, filled in place.
 
     Returns:
       The [3,3] float64 rotation, the [3] float64 translation and the RMSD of the paired points.
       With `out=`, `out` itself.
 
-    On a GPU, `out=` and a tuple `path` are required in memory the device reaches.
+    On a GPU, `out=` is required in memory the device reaches.
     """
     ...
 
