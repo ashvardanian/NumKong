@@ -93,6 +93,12 @@ if (CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND EXISTS "${CMAKE_CURRE
         COMMAND git config core.hooksPath .githooks WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         RESULT_VARIABLE numkong_hooks_status_ OUTPUT_QUIET ERROR_QUIET
     )
+    # `git clang-format` skips `.hip` and `.metal` unless told, while `pre-commit` judges them.
+    execute_process(
+        COMMAND git config clangFormat.extensions c,h,cc,cpp,hpp,cu,cuh,hip,metal
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_QUIET ERROR_QUIET
+    )
     if (numkong_hooks_status_ EQUAL 0)
         message(STATUS "numkong: Git hooks enabled (core.hooksPath -> .githooks)")
     endif ()

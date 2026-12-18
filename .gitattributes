@@ -6,3 +6,14 @@
 # never pass on Windows. `eol=lf` is the operative part — `text=auto` alone still yields CRLF
 # worktrees there.
 * text=auto eol=lf
+
+# GitHub's Linguist doesn't properly classify many languages
+# https://github.com/github-linguist/linguist/blob/main/docs/overrides.md
+*.h linguist-language=C
+*.c linguist-language=C
+*.hpp linguist-language=C++
+*.cpp linguist-language=C++
+*.cu linguist-language=CUDA
+*.cuh linguist-language=CUDA
+*.hip linguist-language=CUDA
+*.metal linguist-language=Metal
