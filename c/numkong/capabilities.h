@@ -1128,9 +1128,8 @@ typedef nk_dots_symmetric_workspace_punned_t nk_angulars_symmetric_workspace_pun
 typedef nk_dots_packed_workspace_punned_t nk_euclideans_packed_workspace_punned_t;
 typedef nk_dots_symmetric_workspace_punned_t nk_euclideans_symmetric_workspace_punned_t;
 
-typedef nk_status_t (*nk_maxsim_packed_punned_t)(void const *query_packed, void const *document_packed,
-                                                 nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
-                                                 void *result, nk_stream_t stream);
+typedef nk_status_t (*nk_maxsim_packed_punned_t)(void const *query_packed, void const *document_packed, void *result,
+                                                 nk_stream_t stream);
 
 typedef nk_status_t (*nk_shapes_pack_size_punned_t)(nk_size_t points, nk_size_t *bytes);
 

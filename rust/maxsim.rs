@@ -70,9 +70,6 @@ unsafe extern "C" {
     fn nk_maxsim_packed_f32_best(
         queries: *const u8,
         documents: *const u8,
-        query_count: nk_size_t,
-        document_count: nk_size_t,
-        depth: nk_size_t,
         result: *mut f64,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -96,9 +93,6 @@ unsafe extern "C" {
     fn nk_maxsim_packed_f16_best(
         queries: *const u8,
         documents: *const u8,
-        query_count: nk_size_t,
-        document_count: nk_size_t,
-        depth: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -122,9 +116,6 @@ unsafe extern "C" {
     fn nk_maxsim_packed_bf16_best(
         queries: *const u8,
         documents: *const u8,
-        query_count: nk_size_t,
-        document_count: nk_size_t,
-        depth: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -192,16 +183,9 @@ pub trait MaxSim: StorageElement + Clone {
     /// Compute MaxSim score on pre-packed buffers.
     ///
     /// # Safety
-    /// - Both buffers must be complete `maxsim_pack` results. The CPU checks their dimensions.
+    /// - Both buffers must be complete `maxsim_pack` results, whose headers hold every size.
     /// - `result` must point to valid, writable memory for `Self::Score`
-    unsafe fn maxsim_packed(
-        queries: *const u8,
-        documents: *const u8,
-        query_count: usize,
-        document_count: usize,
-        depth: usize,
-        result: *mut Self::Score,
-    ) -> Result<(), Error>;
+    unsafe fn maxsim_packed(queries: *const u8, documents: *const u8, result: *mut Self::Score) -> Result<(), Error>;
 }
 
 // endregion: MaxSim trait
@@ -238,27 +222,8 @@ impl MaxSim for f32 {
         }
     }
 
-    unsafe fn maxsim_packed(
-        queries: *const u8,
-        documents: *const u8,
-        query_count: usize,
-        document_count: usize,
-        depth: usize,
-        result: *mut Self::Score,
-    ) -> Result<(), Error> {
-        unsafe {
-            nk_maxsim_packed_f32_best(
-                queries,
-                documents,
-                query_count,
-                document_count,
-                depth,
-                result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-            .check()
-        }
+    unsafe fn maxsim_packed(queries: *const u8, documents: *const u8, result: *mut Self::Score) -> Result<(), Error> {
+        unsafe { nk_maxsim_packed_f32_best(queries, documents, result, Capabilities::CPUS.bits(), null_mut()).check() }
     }
 }
 
@@ -292,27 +257,8 @@ impl MaxSim for f16 {
         }
     }
 
-    unsafe fn maxsim_packed(
-        queries: *const u8,
-        documents: *const u8,
-        query_count: usize,
-        document_count: usize,
-        depth: usize,
-        result: *mut Self::Score,
-    ) -> Result<(), Error> {
-        unsafe {
-            nk_maxsim_packed_f16_best(
-                queries,
-                documents,
-                query_count,
-                document_count,
-                depth,
-                result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-            .check()
-        }
+    unsafe fn maxsim_packed(queries: *const u8, documents: *const u8, result: *mut Self::Score) -> Result<(), Error> {
+        unsafe { nk_maxsim_packed_f16_best(queries, documents, result, Capabilities::CPUS.bits(), null_mut()).check() }
     }
 }
 
@@ -347,27 +293,8 @@ impl MaxSim for bf16 {
         }
     }
 
-    unsafe fn maxsim_packed(
-        queries: *const u8,
-        documents: *const u8,
-        query_count: usize,
-        document_count: usize,
-        depth: usize,
-        result: *mut Self::Score,
-    ) -> Result<(), Error> {
-        unsafe {
-            nk_maxsim_packed_bf16_best(
-                queries,
-                documents,
-                query_count,
-                document_count,
-                depth,
-                result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-            .check()
-        }
+    unsafe fn maxsim_packed(queries: *const u8, documents: *const u8, result: *mut Self::Score) -> Result<(), Error> {
+        unsafe { nk_maxsim_packed_bf16_best(queries, documents, result, Capabilities::CPUS.bits(), null_mut()).check() }
     }
 }
 
@@ -459,19 +386,8 @@ impl<Scalar: MaxSim, Alloc: Allocator> MaxSimPackedMatrix<Scalar, Alloc> {
         &self,
         other: &MaxSimPackedMatrix<Scalar, OtherAlloc>,
     ) -> Result<Scalar::Score, Error> {
-        let queries = self.shape()?;
-        let documents = other.shape()?;
         let mut score = Scalar::Score::default();
-        unsafe {
-            Scalar::maxsim_packed(
-                self.as_ptr(),
-                other.as_ptr(),
-                queries.vectors,
-                documents.vectors,
-                queries.depth,
-                &mut score,
-            )
-        }?;
+        unsafe { Scalar::maxsim_packed(self.buffer.packed()?, other.buffer.packed()?, &mut score) }?;
         Ok(score)
     }
 

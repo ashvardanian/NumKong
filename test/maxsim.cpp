@@ -96,7 +96,7 @@ inline std::vector<maxsim_case_t> maxsim_cases() {
 }
 
 /** One @c test_maxsim_packed case: packs random or extreme vectors, expects the packed shape back
- *  and every wrong count or depth refused, and judges the score against @c maxsim_reference. A
+ *  and packs of different depths refused, and judges the score against @c maxsim_reference. A
  *  zero query beside a zero document scores 0, as two zero vectors do in <tt>spatials.h</tt>. */
 template <typename scalar_type_, typename pack_size_kernel_type_, typename packed_shape_kernel_type_,
           typename pack_kernel_type_, typename maxsim_kernel_type_>
@@ -150,17 +150,18 @@ void check_maxsim_case(error_stats_t &stats, pack_size_kernel_type_ packed_size_
                       "packed_shape disagrees with the pack");
 
     result_t result;
-    auto const score = [&](std::size_t queries, std::size_t documents, std::size_t dimensions) {
-        return maxsim_fn(query_packed.raw_values_data(), document_packed.raw_values_data(), queries, documents,
-                         dimensions, &result.raw_, nullptr);
-    };
-    stats.expect_true(score(query_count - 1, document_count, depth) == nk_unexpected_dimensions_k,
-                      "accepted a wrong query count");
-    stats.expect_true(score(query_count, document_count - 1, depth) == nk_unexpected_dimensions_k,
-                      "accepted a wrong document count");
-    stats.expect_true(score(query_count, document_count, depth - 1) == nk_unexpected_dimensions_k,
-                      "accepted a wrong depth");
-    stats.expect_status(score(query_count, document_count, depth));
+    if (depth > 1) {
+        nk_size_t shallow_pack_size = 0;
+        stats.expect_status(packed_size_fn(document_count, depth - 1, &shallow_pack_size));
+        auto shallow_packed = make_vector<nk::byte_t>(shallow_pack_size);
+        stats.expect_status(pack_fn(documents.raw_values_data(), document_count, depth - 1, stride,
+                                    shallow_packed.raw_values_data(), nullptr));
+        stats.expect_true(maxsim_fn(query_packed.raw_values_data(), shallow_packed.raw_values_data(), &result.raw_,
+                                    nullptr) == nk_unexpected_dimensions_k,
+                          "accepted packs of different depths");
+    }
+    stats.expect_status(
+        maxsim_fn(query_packed.raw_values_data(), document_packed.raw_values_data(), &result.raw_, nullptr));
 
     reference_t const reference = maxsim_reference<scalar_t, reference_t>(
         {queries.values_data(), query_count, depth}, {documents.values_data(), document_count, depth});

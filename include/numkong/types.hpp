@@ -419,8 +419,7 @@ struct f32_t {
     using angulars_symmetric_kernel_t = dots_symmetric_kernel_t;
     using euclideans_symmetric_kernel_t = dots_symmetric_kernel_t;
     using maxsim_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_stream_t);
-    using maxsim_packed_kernel_t = nk_status_t (*)(void const *, void const *, nk_size_t, nk_size_t, nk_size_t,
-                                                   nk_f64_t *, nk_stream_t);
+    using maxsim_packed_kernel_t = nk_status_t (*)(void const *, void const *, nk_f64_t *, nk_stream_t);
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_f32_k; }
     static constexpr char const *dtype_name() noexcept { return "f32"; }
@@ -1487,8 +1486,7 @@ struct f16_t {
     using angulars_symmetric_kernel_t = dots_symmetric_kernel_t;
     using euclideans_symmetric_kernel_t = dots_symmetric_kernel_t;
     using maxsim_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_stream_t);
-    using maxsim_packed_kernel_t = nk_status_t (*)(void const *, void const *, nk_size_t, nk_size_t, nk_size_t,
-                                                   nk_f32_t *, nk_stream_t);
+    using maxsim_packed_kernel_t = nk_status_t (*)(void const *, void const *, nk_f32_t *, nk_stream_t);
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_f16_k; }
     static constexpr char const *dtype_name() noexcept { return "f16"; }
@@ -1650,8 +1648,7 @@ struct bf16_t {
     using angulars_symmetric_kernel_t = dots_symmetric_kernel_t;
     using euclideans_symmetric_kernel_t = dots_symmetric_kernel_t;
     using maxsim_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_stream_t);
-    using maxsim_packed_kernel_t = nk_status_t (*)(void const *, void const *, nk_size_t, nk_size_t, nk_size_t,
-                                                   nk_f32_t *, nk_stream_t);
+    using maxsim_packed_kernel_t = nk_status_t (*)(void const *, void const *, nk_f32_t *, nk_stream_t);
     using attention_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t, nk_size_t, nk_size_t *);
     using attention_pack_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_size_t,
                                                     nk_u32_t const *, nk_u32_t const *, nk_size_t, nk_size_t, nk_size_t,

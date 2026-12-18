@@ -107,12 +107,12 @@ NUMKONG_INLINE void nk_maxsim_refine_candidates_bf16_genoa_(nk_maxsim_packed_reg
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_genoa( //
-    void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
-    nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
+    void const *query_packed, void const *document_packed, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, query_count,
-                                                                 document_count, depth, nk_cap_genoa_k);
+    nk_size_t query_count, document_count, depth;
+    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, nk_cap_genoa_k,
+                                                                 &query_count, &document_count, &depth);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_maxsim_packed_regions_f32_t regions = nk_maxsim_extract_packed_regions_f32_serial_(query_packed,

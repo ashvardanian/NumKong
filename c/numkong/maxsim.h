@@ -41,7 +41,7 @@
  *
  *  // Compute MaxSim score
  *  nk_f32_t score;
- *  nk_maxsim_packed_bf16_best(query_packed, document_packed, query_count, document_count, depth, &score, caps, NULL);
+ *  nk_maxsim_packed_bf16_best(query_packed, document_packed, &score, caps, NULL);
  *  @endcode
  *
  *  @section maxsim_packed_layout Packed Buffer Layout
@@ -148,28 +148,22 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_best(nk_f16_t const *vectors, nk_size
  *
  *  @param[in] query_packed Packed query vectors (from nk_maxsim_pack_bf16_best).
  *  @param[in] document_packed Packed document vectors (from nk_maxsim_pack_bf16_best).
- *  @param[in] query_count Number of query vectors.
- *  @param[in] document_count Number of document vectors.
- *  @param[in] depth Number of dimensions per vector.
  *  @param[out] result Pointer to store the sum of per-query minimum angular distances.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
- *  - @c nk_unexpected_dimensions_k A vector count or depth differs from its pack on the CPU.
+ *  - @c nk_unexpected_dimensions_k The two packs hold vectors of different depths.
  *  - @c nk_pack_mismatch_k Either pack from another capability.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_best(void const *query_packed, void const *document_packed,
-                                                   nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                    nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_best(void const *query_packed, void const *document_packed,
-                                                  nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                   nk_f64_t *result, nk_capability_t capabilities, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_best(void const *query_packed, void const *document_packed,
-                                                  nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                   nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream);
 
 /** @copydoc nk_maxsim_pack_size_bf16_best */
@@ -198,15 +192,12 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_serial(nk_f16_t const *vectors, nk_si
                                                   nk_size_t stride, void *packed, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_serial(void const *query_packed, void const *document_packed,
-                                                     nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                      nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_serial(void const *query_packed, void const *document_packed,
-                                                    nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                     nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_serial(void const *query_packed, void const *document_packed,
-                                                    nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                     nk_f32_t *result, nk_stream_t stream);
 
 #if NUMKONG_TARGET_ICELAKE
@@ -228,11 +219,9 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_icelake(nk_f16_t const *vectors, nk_s
                                                    nk_size_t stride, void *packed, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_icelake(void const *query_packed, void const *document_packed,
-                                                     nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                      nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_icelake(void const *query_packed, void const *document_packed,
-                                                     nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                      nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_ICELAKE
 
@@ -247,7 +236,6 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_genoa(nk_bf16_t const *vectors, nk_s
                                                   nk_size_t stride, void *packed, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_genoa(void const *query_packed, void const *document_packed,
-                                                    nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                     nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_GENOA
 
@@ -284,16 +272,13 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sapphireamx(nk_f16_t const *vectors, 
  *      f32 accumulators into per-document dot products with AVX-512.
  */
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sapphireamx(void const *query_packed, void const *document_packed,
-                                                          nk_size_t query_count, nk_size_t document_count,
-                                                          nk_size_t depth, nk_f32_t *result, nk_stream_t stream);
+                                                          nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_sapphireamx(void const *query_packed, void const *document_packed,
-                                                         nk_size_t query_count, nk_size_t document_count,
-                                                         nk_size_t depth, nk_f64_t *result, nk_stream_t stream);
+                                                         nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_sapphireamx(void const *query_packed, void const *document_packed,
-                                                         nk_size_t query_count, nk_size_t document_count,
-                                                         nk_size_t depth, nk_f32_t *result, nk_stream_t stream);
+                                                         nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SAPPHIREAMX
 
 #if NUMKONG_TARGET_HASWELL
@@ -323,15 +308,12 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_haswell(nk_f16_t const *vectors, nk_s
                                                    nk_size_t stride, void *packed, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_haswell(void const *query_packed, void const *document_packed,
-                                                      nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                       nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_haswell(void const *query_packed, void const *document_packed,
-                                                     nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                      nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_haswell(void const *query_packed, void const *document_packed,
-                                                     nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                      nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_HASWELL
 
@@ -362,15 +344,12 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_alder(nk_f16_t const *vectors, nk_siz
                                                  nk_size_t stride, void *packed, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_alder(void const *query_packed, void const *document_packed,
-                                                    nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                     nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_alder(void const *query_packed, void const *document_packed,
-                                                   nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                    nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_alder(void const *query_packed, void const *document_packed,
-                                                   nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                    nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_ALDER
 
@@ -402,16 +381,13 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_v128relaxed(nk_f16_t const *vectors, 
                                                        nk_size_t stride, void *packed, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_v128relaxed(void const *query_packed, void const *document_packed,
-                                                          nk_size_t query_count, nk_size_t document_count,
-                                                          nk_size_t depth, nk_f32_t *result, nk_stream_t stream);
+                                                          nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_v128relaxed(void const *query_packed, void const *document_packed,
-                                                         nk_size_t query_count, nk_size_t document_count,
-                                                         nk_size_t depth, nk_f64_t *result, nk_stream_t stream);
+                                                         nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_v128relaxed(void const *query_packed, void const *document_packed,
-                                                         nk_size_t query_count, nk_size_t document_count,
-                                                         nk_size_t depth, nk_f32_t *result, nk_stream_t stream);
+                                                         nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_V128RELAXED
 
 #if NUMKONG_TARGET_NEONSDOT
@@ -441,15 +417,12 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_neonsdot(nk_f16_t const *vectors, nk_
                                                     nk_size_t stride, void *packed, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_neonsdot(void const *query_packed, void const *document_packed,
-                                                       nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                        nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_neonsdot(void const *query_packed, void const *document_packed,
-                                                      nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                       nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_neonsdot(void const *query_packed, void const *document_packed,
-                                                      nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                       nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEONSDOT
 
@@ -480,11 +453,9 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sme(nk_f32_t const *vectors, nk_size_
                                                nk_size_t stride, void *packed, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sme(void const *query_packed, void const *document_packed,
-                                                  nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                   nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_maxsim_packed_bf16_best */
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_sme(void const *query_packed, void const *document_packed,
-                                                 nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                  nk_f32_t *result, nk_stream_t stream);
 
 /**
@@ -493,7 +464,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_sme(void const *query_packed, void 
  *      pairs in f64 into the angular distance 1 − dot / √(‖q‖² × ‖d‖²).
  */
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_sme(void const *query_packed, void const *document_packed,
-                                                 nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                  nk_f64_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SME
 
@@ -576,10 +546,9 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_best(nk_f32_t const *b, nk_size_t vec
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_best(void const *query_packed, void const *document_packed,
-                                                  nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                   nk_f64_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_unused_(query_packed), nk_unused_(document_packed), nk_unused_(query_count), nk_unused_(document_count),
-        nk_unused_(depth), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
+    nk_unused_(query_packed), nk_unused_(document_packed), nk_unused_(result), nk_unused_(capabilities),
+        nk_unused_(stream);
     return nk_missing_library_k;
 }
 
@@ -604,10 +573,9 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_best(nk_bf16_t const *b, nk_size_t v
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_best(void const *query_packed, void const *document_packed,
-                                                   nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                    nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_unused_(query_packed), nk_unused_(document_packed), nk_unused_(query_count), nk_unused_(document_count),
-        nk_unused_(depth), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
+    nk_unused_(query_packed), nk_unused_(document_packed), nk_unused_(result), nk_unused_(capabilities),
+        nk_unused_(stream);
     return nk_missing_library_k;
 }
 
@@ -632,10 +600,9 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_best(nk_f16_t const *b, nk_size_t vec
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_best(void const *query_packed, void const *document_packed,
-                                                  nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
                                                   nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_unused_(query_packed), nk_unused_(document_packed), nk_unused_(query_count), nk_unused_(document_count),
-        nk_unused_(depth), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
+    nk_unused_(query_packed), nk_unused_(document_packed), nk_unused_(result), nk_unused_(capabilities),
+        nk_unused_(stream);
     return nk_missing_library_k;
 }
 

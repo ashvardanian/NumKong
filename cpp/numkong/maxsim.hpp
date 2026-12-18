@@ -177,15 +177,11 @@ expected<typename value_type_::maxsim_result_t> maxsim(
     maxsim_packed_matrix<value_type_, document_allocator_type_> const &documents,
     nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
     using result_t = typename value_type_::maxsim_result_t;
-    auto const [query_shape, query_status] = maxsim_packed_shape(queries, capabilities, stream);
-    if (failed(query_status)) return {result_t {}, query_status};
-    auto const [document_shape, document_status] = maxsim_packed_shape(documents, capabilities, stream);
-    if (failed(document_status)) return {result_t {}, document_status};
-    auto const call = [&queries, &documents, &query_shape, &document_shape, capabilities, stream](auto kernel) {
+    if (queries.empty() || documents.empty()) return {result_t {}, status_t::unexpected_dimensions_k};
+    auto const call = [&queries, &documents, capabilities, stream](auto kernel) {
         result_t result {};
-        status_t const status = static_cast<status_t>(kernel(queries.data(), documents.data(), query_shape.vectors,
-                                                             document_shape.vectors, query_shape.depth, &result.raw_,
-                                                             capabilities, stream));
+        status_t const status = static_cast<status_t>(
+            kernel(queries.data(), documents.data(), &result.raw_, capabilities, stream));
         return expected<result_t> {result, status};
     };
     if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_maxsim_packed_bf16_best);

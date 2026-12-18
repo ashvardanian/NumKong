@@ -325,8 +325,7 @@ char const doc_maxsim_packed[] =                                             //
 
 static PyObject *maxsim_result_to_py_number(                                      //
     nk_maxsim_packed_punned_t kernel, nk_stream_t stream, nk_dtype_t input_dtype, //
-    void const *queries, void const *documents,                                   //
-    nk_size_t query_count, nk_size_t document_count, nk_size_t depth) {
+    void const *queries, void const *documents) {
 
     nk_dtype_t out_dtype = nk_kernel_output_dtype(nk_kernel_maxsim_packed_k, input_dtype);
     if (out_dtype != nk_f64_k && out_dtype != nk_f32_k) {
@@ -337,7 +336,7 @@ static PyObject *maxsim_result_to_py_number(                                    
 
     nk_scalar_buffer_t result = {0};
     PyThreadState *save = PyEval_SaveThread();
-    nk_status_t const status = kernel(queries, documents, query_count, document_count, depth, &result, stream);
+    nk_status_t const status = kernel(queries, documents, &result, stream);
     PyEval_RestoreThread(save);
     if (!check_status(status)) return NULL;
 
@@ -375,11 +374,6 @@ PyObject *api_maxsim_packed(PyObject *self, PyObject *const *args, Py_ssize_t na
                      nk_dtype_to_pybuffer_typestr(queries->dtype), nk_dtype_to_pybuffer_typestr(documents->dtype));
         return NULL;
     }
-    nk_size_t query_count, document_count, depth, document_depth;
-    if (!maxsim_packed_shape(queries, capabilities, stream, &query_count, &depth) ||
-        !maxsim_packed_shape(documents, capabilities, stream, &document_count, &document_depth))
-        return NULL;
-
     nk_maxsim_packed_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_maxsim_packed_k, queries->dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
@@ -389,8 +383,7 @@ PyObject *api_maxsim_packed(PyObject *self, PyObject *const *args, Py_ssize_t na
         return NULL;
     }
 
-    return maxsim_result_to_py_number(kernel, stream, queries->dtype, queries->start, documents->start, query_count,
-                                      document_count, depth);
+    return maxsim_result_to_py_number(kernel, stream, queries->dtype, queries->start, documents->start);
 }
 
 char const doc_maxsim[] =                                                            //
@@ -581,7 +574,7 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
         if (!check_status(status)) goto cleanup;
 
         return_obj = maxsim_result_to_py_number(kernel, stream, target_dtype, query_packed->start,
-                                                document_packed->start, query_count, document_count, query_depth);
+                                                document_packed->start);
     }
 
 cleanup:

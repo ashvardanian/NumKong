@@ -67,19 +67,11 @@ func NewMaxSimPackedMatrixF32(vectorsData []float32, vectorsCount, depth int) (M
 // MaxSimF32 sums, over the query vectors, the angular distance from each to its nearest document
 // vector. Both matrices must have the same depth.
 func MaxSimF32(query, document MaxSimPackedMatrix) (float64, error) {
-	queryShape, err := query.Shape()
-	if err != nil {
-		return 0, err
-	}
-	documentShape, err := document.Shape()
-	if err != nil {
-		return 0, err
+	if len(query.data) == 0 || len(document.data) == 0 {
+		return 0, statusError(C.nk_pack_mismatch_k)
 	}
 	var result C.nk_f64_t
-	status := C.nk_maxsim_packed_f32_best(
-		unsafe.Pointer(&query.data[0]),
-		unsafe.Pointer(&document.data[0]),
-		C.nk_size_t(queryShape.Vectors), C.nk_size_t(documentShape.Vectors), C.nk_size_t(queryShape.Depth),
-		&result, C.nk_cap_cpus_k, nil)
+	status := C.nk_maxsim_packed_f32_best(unsafe.Pointer(&query.data[0]), unsafe.Pointer(&document.data[0]), &result,
+		C.nk_cap_cpus_k, nil)
 	return float64(result), statusError(status)
 }

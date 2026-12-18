@@ -58,9 +58,7 @@ void measure_maxsim_packed(                                                     
     for (std::size_t call : loop) {
         auto &s = sets[call & (sets_count - 1)];
         result_t result;
-        if (!succeeded(loop, maxsim_fn(s.query_packed.data(), s.document_packed.data(), query_count, document_count,
-                                       depth, &result.raw_, nullptr)))
-            break;
+        if (!succeeded(loop, maxsim_fn(s.query_packed.data(), s.document_packed.data(), &result.raw_, nullptr))) break;
         do_not_optimize(result);
     }
 

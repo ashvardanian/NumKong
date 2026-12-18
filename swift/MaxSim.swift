@@ -19,8 +19,8 @@ public protocol NumKongMaxSimElement {
         _ vectorsData: UnsafePointer<Self>, _ vectorsCount: Int, _ depth: Int, _ stride: Int,
         _ packed: UnsafeMutableRawPointer) throws
     static func _nkMaxsimPacked(
-        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ queryCount: Int, _ docCount: Int,
-        _ depth: Int, _ result: UnsafeMutablePointer<MaxSimOutput>) throws
+        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<MaxSimOutput>
+    ) throws
 }
 
 // MARK: - MaxSimPackedMatrix
@@ -64,11 +64,8 @@ public final class MaxSimPackedMatrix<Element: NumKongMaxSimElement>: @unchecked
 
     /// Computes the MaxSim score between this query and a document's packed matrix.
     public func score(_ document: MaxSimPackedMatrix<Element>) throws -> Element.MaxSimOutput {
-        let query = try shape()
-        let documentVectors = try document.shape().vectors
         var score: Element.MaxSimOutput = 0
-        try Element._nkMaxsimPacked(
-            storage.baseAddress!, document.storage.baseAddress!, query.vectors, documentVectors, query.depth, &score)
+        try Element._nkMaxsimPacked(storage.baseAddress!, document.storage.baseAddress!, &score)
         return score
     }
 
@@ -114,13 +111,11 @@ extension Float32: NumKongMaxSimElement {
     }
 
     public static func _nkMaxsimPacked(
-        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ queryCount: Int, _ docCount: Int,
-        _ depth: Int, _ result: UnsafeMutablePointer<Float64>
+        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float64>
     ) throws {
         try _nkCheck(
             nk_maxsim_packed_f32_best(
-                queryPacked, docPacked, nk_size_t(queryCount), nk_size_t(docCount), nk_size_t(depth), result,
-                Capabilities.cpus.native, nil))
+                queryPacked, docPacked, result, Capabilities.cpus.native, nil))
     }
 }
 
@@ -158,13 +153,11 @@ extension BFloat16: NumKongMaxSimElement {
     }
 
     public static func _nkMaxsimPacked(
-        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ queryCount: Int, _ docCount: Int,
-        _ depth: Int, _ result: UnsafeMutablePointer<Float32>
+        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>
     ) throws {
         try _nkCheck(
             nk_maxsim_packed_bf16_best(
-                queryPacked, docPacked, nk_size_t(queryCount), nk_size_t(docCount), nk_size_t(depth), result,
-                Capabilities.cpus.native, nil))
+                queryPacked, docPacked, result, Capabilities.cpus.native, nil))
     }
 }
 
@@ -203,13 +196,11 @@ extension Float16: NumKongMaxSimElement {
     }
 
     public static func _nkMaxsimPacked(
-        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ queryCount: Int, _ docCount: Int,
-        _ depth: Int, _ result: UnsafeMutablePointer<Float32>
+        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>
     ) throws {
         try _nkCheck(
             nk_maxsim_packed_f16_best(
-                queryPacked, docPacked, nk_size_t(queryCount), nk_size_t(docCount), nk_size_t(depth), result,
-                Capabilities.cpus.native, nil))
+                queryPacked, docPacked, result, Capabilities.cpus.native, nil))
     }
 }
 #endif
