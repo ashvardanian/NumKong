@@ -164,27 +164,25 @@ NUMKONG_INLINE nk_f32_t nk_maxsim_scale_f32_serial_(nk_f32_t absmax, nk_f32_t li
     return scale == 0.0f ? 1.0f : scale;
 }
 
-/** Fills @p metadata from a vector's @p scale, F32 sum of squares and sum of I8 codes; a NaN sum
- *  of squares keeps a NaN inverse norm, which marks the vector for
- *  @c nk_maxsim_nan_poison_f32_serial_ . */
+/** Fills @p metadata from a vector's @p scale, F32 sum of squares and sum of I8 codes; a nonfinite
+ *  sum marks the vector with a NaN inverse norm for @c nk_maxsim_nan_poison_f32_serial_ . */
 NUMKONG_INLINE void nk_maxsim_vector_metadata_f32_serial_(nk_f32_t scale, nk_f32_t norm_squared, nk_i32_t sum,
                                                           nk_maxsim_vector_metadata_f32_t *metadata) {
-    metadata->inverse_norm = norm_squared > 0.0f    ? nk_rsqrt_f32_serial_(norm_squared)
-                             : norm_squared == 0.0f ? 0.0f
-                                                    : norm_squared;
+    metadata->inverse_norm = norm_squared == 0                ? 0
+                             : norm_squared < NUMKONG_F32_INF ? nk_rsqrt_f32_serial_(norm_squared)
+                                                              : nk_f32_nan_();
     metadata->screen_weight_f32 = scale * metadata->inverse_norm;
     metadata->sum_i8_i32 = sum;
     metadata->reserved = 0;
 }
 
-/** Fills @p metadata from a vector's @p scale, F64 sum of squares and sum of I8 codes; a NaN sum
- *  of squares keeps a NaN inverse norm, which marks the vector for
- *  @c nk_maxsim_nan_poison_f64_serial_ . */
+/** Fills @p metadata from a vector's @p scale, F64 sum of squares and sum of I8 codes; a nonfinite
+ *  sum marks the vector with a NaN inverse norm for @c nk_maxsim_nan_poison_f64_serial_ . */
 NUMKONG_INLINE void nk_maxsim_vector_metadata_f64_serial_(nk_f32_t scale, nk_f64_t norm_squared, nk_i32_t sum,
                                                           nk_maxsim_vector_metadata_f64_t *metadata) {
-    metadata->inverse_norm = norm_squared > 0.0    ? nk_rsqrt_f64_serial_(norm_squared)
-                             : norm_squared == 0.0 ? 0.0
-                                                   : norm_squared;
+    metadata->inverse_norm = norm_squared == 0                ? 0
+                             : norm_squared < NUMKONG_F64_INF ? nk_rsqrt_f64_serial_(norm_squared)
+                                                              : nk_f64_nan_();
     metadata->screen_weight_f32 = scale * (nk_f32_t)metadata->inverse_norm;
     metadata->sum_i8_i32 = sum;
 }
@@ -199,6 +197,22 @@ NUMKONG_INLINE void nk_maxsim_pack_vector_bf16_serial_(nk_bf16_t const *source, 
         nk_bf16_to_f32_serial_(original + index, &value);
         if (nk_f32_abs_(value) > absmax) absmax = nk_f32_abs_(value);
         norm_squared += value * value;
+    }
+    if (!nk_reduce_moments_in_range_bf16_serial_(norm_squared, depth)) {
+        // 2⁹⁶ brings even 2⁻¹³³ into range for squaring, and 2⁻⁹⁶ leaves room to sum 2³² squares.
+        nk_f32_t const factor = norm_squared < 0x1p-100f ? 0x1p96f : 0x1p-96f;
+        absmax = norm_squared = 0;
+        for (nk_size_t index = 0; index < depth; ++index) {
+            nk_fui16_t bits;
+            bits.bf = original[index];
+            nk_i32_t const magnitude = bits.u & 0x7FFF;
+            nk_bf16_to_f32_serial_(original + index, &value);
+            value = factor > 1 && magnitude < 128 ? (bits.u & 0x8000 ? -magnitude : magnitude) * 0x1p-37f
+                                                  : value * factor;
+            nk_f32_to_bf16_serial_(&value, original + index);
+            absmax = nk_max_of_two(absmax, nk_f32_abs_(value));
+            norm_squared += value * value;
+        }
     }
     nk_f32_t const scale = nk_maxsim_scale_f32_serial_(absmax, 127.0f);
     nk_i32_t sum = 0;
@@ -354,15 +368,15 @@ NUMKONG_INLINE nk_size_t nk_maxsim_pack_size_serial_( //
     return header_size + i8_region_size + metadata_region_size + originals_region_size;
 }
 
-/**
- *  @brief Reads a packed maxsim buffer's shape from its header.
- *
- *  Shared by every per-(dtype, ISA) nk_maxsim_packed_shape_serial_* accessor.
- */
-NUMKONG_INLINE void nk_maxsim_packed_shape_serial_(void const *packed, nk_size_t *vectors, nk_size_t *depth) {
-    nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
-    *vectors = header->vectors;
-    *depth = header->depth;
+/** Every CPU MaxSim pack opens with its vector count and depth, whichever capability packed it. */
+NUMKONG_INLINE nk_status_t nk_maxsim_packed_shape_(void const *packed, nk_size_t *vectors, nk_size_t *depth) {
+    nk_maxsim_packed_header_t header;
+    nk_copy_bytes_(&header, packed, sizeof(header));
+    nk_capability_t const producer = header.capability;
+    if (!(producer & nk_cap_cpus_k) || (producer & (producer - 1))) return nk_pack_mismatch_k;
+    *vectors = header.vectors;
+    *depth = header.depth;
+    return nk_success_k;
 }
 
 /** How far one query's screened score s = dot_i8 · w_d may stray from dot(q, d) / (scale_q · ‖d‖),
@@ -550,17 +564,16 @@ NUMKONG_INLINE void nk_maxsim_angular_accumulate_f64_serial_(nk_f64_t const *bes
     }
 }
 
-/** Whether @p packed was packed by @p capability, as every pack sharing this header records. */
-NUMKONG_INLINE int nk_maxsim_packed_by_serial_(void const *packed, nk_capability_t capability) {
-    return ((nk_maxsim_packed_header_t const *)packed)->capability == capability;
-}
-
-/** Whether the shape read back from @p packed holds the @p columns and @p depth a packed kernel is
- *  about to trust. */
-NUMKONG_INLINE int nk_packed_shape_matches_serial_(void const *packed, nk_size_t columns, nk_size_t depth) {
-    nk_size_t packed_width = 0, packed_depth = 0;
-    nk_maxsim_packed_shape_serial_(packed, &packed_width, &packed_depth);
-    return packed_width == columns && packed_depth == depth;
+NUMKONG_INLINE nk_status_t nk_maxsim_packed_validate_(void const *query_packed, void const *document_packed,
+                                                      nk_size_t query_count, nk_size_t document_count, nk_size_t depth,
+                                                      nk_capability_t capability) {
+    nk_maxsim_packed_header_t const *query_header = (nk_maxsim_packed_header_t const *)query_packed;
+    nk_maxsim_packed_header_t const *document_header = (nk_maxsim_packed_header_t const *)document_packed;
+    if (query_header->capability != capability || document_header->capability != capability) return nk_pack_mismatch_k;
+    if (query_header->vectors != query_count || document_header->vectors != document_count ||
+        query_header->depth != depth || document_header->depth != depth)
+        return nk_unexpected_dimensions_k;
+    return nk_success_k;
 }
 
 #if NUMKONG_TARGET_SERIAL
@@ -585,9 +598,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_serial(void const *packed, n
                                                            nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_maxsim_packed_by_serial_(packed, nk_cap_serial_k)) return nk_pack_mismatch_k;
-    nk_maxsim_packed_shape_serial_(packed, vectors, depth);
-    return nk_success_k;
+    return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_serial(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
@@ -600,9 +611,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_serial(void const *packed, nk
                                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_maxsim_packed_by_serial_(packed, nk_cap_serial_k)) return nk_pack_mismatch_k;
-    nk_maxsim_packed_shape_serial_(packed, vectors, depth);
-    return nk_success_k;
+    return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_bf16_serial( //
@@ -663,9 +672,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_serial(void const *packed, nk
                                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_maxsim_packed_by_serial_(packed, nk_cap_serial_k)) return nk_pack_mismatch_k;
-    nk_maxsim_packed_shape_serial_(packed, vectors, depth);
-    return nk_success_k;
+    return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_f16_serial( //
@@ -797,12 +804,10 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_serial( //
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_maxsim_packed_by_serial_(query_packed, nk_cap_serial_k) ||
-        !nk_maxsim_packed_by_serial_(document_packed, nk_cap_serial_k))
-        return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, query_count,
+                                                                 document_count, depth, nk_cap_serial_k);
+    if (packed_status != nk_success_k) return packed_status;
 
-    nk_assert_(nk_packed_shape_matches_serial_(query_packed, query_count, depth) &&
-               nk_packed_shape_matches_serial_(document_packed, document_count, depth));
     nk_maxsim_packed_regions_f32_t regions = nk_maxsim_extract_packed_regions_f32_serial_(query_packed,
                                                                                           document_packed);
     nk_f32_t const poison = nk_maxsim_packed_poison_f32_serial_(&regions, query_count, document_count);
@@ -874,12 +879,10 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_serial( //
     nk_size_t depth, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_maxsim_packed_by_serial_(query_packed, nk_cap_serial_k) ||
-        !nk_maxsim_packed_by_serial_(document_packed, nk_cap_serial_k))
-        return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, query_count,
+                                                                 document_count, depth, nk_cap_serial_k);
+    if (packed_status != nk_success_k) return packed_status;
 
-    nk_assert_(nk_packed_shape_matches_serial_(query_packed, query_count, depth) &&
-               nk_packed_shape_matches_serial_(document_packed, document_count, depth));
     nk_maxsim_packed_regions_f64_t regions = nk_maxsim_extract_packed_regions_f64_serial_(query_packed,
                                                                                           document_packed);
     nk_f64_t const poison = nk_maxsim_packed_poison_f64_serial_(&regions, query_count, document_count);
@@ -952,12 +955,10 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_serial( //
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_maxsim_packed_by_serial_(query_packed, nk_cap_serial_k) ||
-        !nk_maxsim_packed_by_serial_(document_packed, nk_cap_serial_k))
-        return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, query_count,
+                                                                 document_count, depth, nk_cap_serial_k);
+    if (packed_status != nk_success_k) return packed_status;
 
-    nk_assert_(nk_packed_shape_matches_serial_(query_packed, query_count, depth) &&
-               nk_packed_shape_matches_serial_(document_packed, document_count, depth));
     nk_maxsim_packed_regions_f32_t regions = nk_maxsim_extract_packed_regions_f32_serial_(query_packed,
                                                                                           document_packed);
     nk_f32_t const poison = nk_maxsim_packed_poison_f32_serial_(&regions, query_count, document_count);

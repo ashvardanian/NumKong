@@ -37,8 +37,8 @@ void measure_sparse(loop_t &loop, bench_settings_t const &env, kernel_type_ kern
     for (std::size_t index = 0; index != vector_count; ++index) {
         first_vectors[index] = make_vector<input_t>(first_size);
         second_vectors[index] = make_vector<input_t>(second_size);
-        nk::fill_sorted_unique(generator, first_vectors[index].values_data(), first_size, max_val);
-        nk::fill_sorted_unique(generator, second_vectors[index].values_data(), second_size, max_val);
+        nk::fill_sorted_unique(generator, first_vectors[index], max_val);
+        nk::fill_sorted_unique(generator, second_vectors[index], max_val);
     }
 
     // Benchmark loop
@@ -147,12 +147,12 @@ void measure_sparse_dot(loop_t &loop, bench_settings_t const &env, kernel_type_ 
         first_weights[index] = make_vector<weight_t>(first_size);
         second_weights[index] = make_vector<weight_t>(second_size);
 
-        nk::fill_sorted_unique(generator, first_indices[index].values_data(), first_size, max_val);
-        nk::fill_sorted_unique(generator, second_indices[index].values_data(), second_size, max_val);
+        nk::fill_sorted_unique(generator, first_indices[index], max_val);
+        nk::fill_sorted_unique(generator, second_indices[index], max_val);
 
         // Fill weights with small random values
-        nk::fill_uniform(generator, first_weights[index].values_data(), first_size);
-        nk::fill_uniform(generator, second_weights[index].values_data(), second_size);
+        nk::fill_uniform(generator, first_weights[index]);
+        nk::fill_uniform(generator, second_weights[index]);
     }
 
     product_t product;

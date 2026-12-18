@@ -824,7 +824,7 @@ nk_angular_i8_powervsx_cycle:
     // biased − 128 · (Σ(a+128) − 128 · count_padded).
     nk_i64_t correction = 128LL * (nk_i64_t)nk_hsum_u32x4_powervsx_(sum_a_biased_u32x4) -
                           16384LL * (nk_i64_t)count_padded;
-    nk_i32_t dot_product_i32 = (nk_i32_t)((nk_i64_t)nk_hsum_i32x4_powervsx_(dot_product_i32x4) - correction);
+    nk_i32_t dot_product_i32 = (nk_i32_t)((nk_u32_t)nk_hsum_i32x4_powervsx_(dot_product_i32x4) - (nk_u32_t)correction);
     nk_u32_t a_norm_sq_u32 = nk_hsum_u32x4_powervsx_(a_norm_sq_u32x4);
     nk_u32_t b_norm_sq_u32 = nk_hsum_u32x4_powervsx_(b_norm_sq_u32x4);
     *result = nk_angular_normalize_f32_powervsx_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_u32,

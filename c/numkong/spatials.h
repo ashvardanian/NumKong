@@ -4,6 +4,9 @@
  *  @date February 22, 2026
  *  @brief SIMD-accelerated batched spatial distances, angular and euclidean.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  This module provides efficient batched computation of angular and euclidean distances via a
  *  two-pass approach: compute dot products first, then post-process with spatial distance formulas
  *  using pre-computed norms stored in the packed buffer.
@@ -19,18 +22,18 @@
  *  - e2m3: 8-bit e2m3 floating point numbers (MX) → 32-bit floats
  *  - e3m2: 8-bit e3m2 floating point numbers (MX) → 32-bit floats
  *  - e2m1: 4-bit e2m1 floating point numbers (packed pairs) → 32-bit floats
+ *  - i8/u8: 8-bit integers → 32-bit floats
+ *  - i4/u4: 4-bit integers (packed pairs) → 32-bit floats
+ *  - block-scaled NVFP4, MXFP4, MXFP6 (E2M3, E3M2) and MXFP8 (E4M3, E5M2) → 32-bit floats
  *
  *  For hardware architectures:
  *
- *  - Arm: NEON, NEON+HALF, NEON+FHM, NEON+BF16, NEON+SDOT, SME, SME+F64
- *  - x86: Haswell, Skylake, Ice Lake, Genoa, Sapphire Rapids (AMX), Sierra Forest
- *  - RISC-V: RVV
+ *  Those of <tt>dots.h</tt> but SME+BI32, as these kernels reuse its packs and products.
  *
  *  @section spatials_numerical_stability Numerical Stability
  *
  *  Inherits dot-product precision from nk_dots_packed_* and keeps packed payloads narrow. @c f32
- *  batched spatial kernels now normalize from widened @c f64 dots and norms, storing the @c f64
- *  results directly, without narrowing back to @c f32.
+ *  batched spatial kernels normalize from widened @c f64 dots and norms into @c f64 results.
  *
  *  @section spatials_approach Two-Pass Approach
  *
@@ -167,7 +170,9 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_f32_best(nk_size_t vec
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
- *  - @c nk_misaligned_k A misaligned @p workspace.
+ *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
+ *  - @c nk_unexpected_dimensions_k The column count or depth differs from the pack on the CPU.
+ *  - @c nk_pack_mismatch_k A pack from another capability, on the CPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_angulars_packed_f32_best(nk_f32_t const *a, void const *b_packed, nk_f64_t *result,
@@ -194,7 +199,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_f32_best(nk_f32_t const *a, void cons
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
- *  - @c nk_misaligned_k A misaligned @p workspace.
+ *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_angulars_symmetric_f32_best(nk_f32_t const *vectors, nk_size_t vector_count, nk_size_t depth,
@@ -221,7 +226,9 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_f32_best(nk_f32_t const *vectors, 
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
- *  - @c nk_misaligned_k A misaligned @p workspace.
+ *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
+ *  - @c nk_unexpected_dimensions_k The column count or depth differs from the pack on the CPU.
+ *  - @c nk_pack_mismatch_k A pack from another capability, on the CPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_euclideans_packed_f32_best(nk_f32_t const *a, void const *b_packed, nk_f64_t *result,
@@ -248,7 +255,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_f32_best(nk_f32_t const *a, void co
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
- *  - @c nk_misaligned_k A misaligned @p workspace.
+ *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_euclideans_symmetric_f32_best(nk_f32_t const *vectors, nk_size_t vector_count,
@@ -2715,7 +2722,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp6e3m2_sapphireamx(nk_mxfp6e3
 #endif // NUMKONG_TARGET_SAPPHIREAMX
 
 /*  Granite Rapids backends using Intel AMX-FP16.
- *  Native FP16 spatial kernels. */
+ *  Native FP16 spatial kernels, and E5M2 ones widened to FP16. */
 #if NUMKONG_TARGET_GRANITEAMX
 /** @copydoc nk_angulars_packed_workspace_f32_best */
 NUMKONG_API nk_status_t nk_angulars_packed_workspace_f16_graniteamx(nk_size_t rows, nk_size_t columns, nk_size_t depth,
@@ -2797,7 +2804,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_e5m2_graniteamx(nk_e5m2_t const 
 
 /*  ARM SME backends using Scalable Matrix Extension.
  *  SME provides ZA tile registers for outer product operations.
- *  F16/BF16/I8/U8/E4M3 use ZA32 tiles, F32/F64 use ZA64 tiles (FEAT_SME_F64F64). */
+ *  Every dtype here accumulates in ZA32 tiles; F32 and F64 have a capability of their own. */
 #if NUMKONG_TARGET_SME
 /** @copydoc nk_angulars_packed_workspace_f32_best */
 NUMKONG_API nk_status_t nk_angulars_packed_workspace_f16_sme(nk_size_t rows, nk_size_t columns, nk_size_t depth,
@@ -5398,8 +5405,8 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp6e2m3_alder(nk_mxfp6e2m3_cre
                                                                 nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_ALDER
 
-/*  Sierra backends using AVX10.2 with VMPSADBW.
- *  Optimized for I8/U8 via VMPSADBW (vector multiply-sum of absolute differences). */
+/*  Sierra backends using 256-bit AVX-VNNI-INT8.
+ *  Optimized for I8/U8 and the formats whose codes scale into I8, via VPDPBSSD and VPDPBUUD. */
 #if NUMKONG_TARGET_SIERRA
 /** @copydoc nk_angulars_packed_workspace_f32_best */
 NUMKONG_API nk_status_t nk_angulars_packed_workspace_i8_sierra(nk_size_t rows, nk_size_t columns, nk_size_t depth,
@@ -5663,8 +5670,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp6e2m3_sierra(nk_mxfp6e2m3_cr
                                                                  nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SIERRA
 
-/*  WASM Relaxed SIMD backends for angular/euclidean distances.
- *  Covers I8/U8/E2M3/BF16/F32/F64 spatial distance operations. */
+/*  WASM Relaxed SIMD backends for angular/euclidean distances. */
 #if NUMKONG_TARGET_V128RELAXED
 /** @copydoc nk_angulars_packed_workspace_f32_best */
 NUMKONG_API nk_status_t nk_angulars_packed_workspace_i8_v128relaxed(nk_size_t rows, nk_size_t columns, nk_size_t depth,
@@ -6548,8 +6554,8 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_u8_v128(nk_u8_t const *vectors, 
                                                         nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_V128
 
-/*  ARM NEON backends (base NEON with F32/F64 support).
- *  Uses FMLA for F32 dots, FMLA (scalar) for F64. */
+/*  ARM NEON backends, the AArch64 baseline.
+ *  Uses FMLA for floats, widening the narrower ones first. */
 #if NUMKONG_TARGET_NEON
 /** @copydoc nk_angulars_packed_workspace_f32_best */
 NUMKONG_API nk_status_t nk_angulars_packed_workspace_f32_neon(nk_size_t rows, nk_size_t columns, nk_size_t depth,
@@ -6975,7 +6981,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_bf16_neonbfdot(nk_bf16_t const *
 #endif // NUMKONG_TARGET_NEONBFDOT
 
 /*  ARM NEON with signed/unsigned dot product (ARMv8.2-A DotProd).
- *  Provides SDOT/UDOT for I8/U8 vector dot products. */
+ *  Provides SDOT/UDOT for I8/U8 and the formats whose codes scale into 8-bit integers. */
 #if NUMKONG_TARGET_NEONSDOT
 /** @copydoc nk_angulars_packed_workspace_f32_best */
 NUMKONG_API nk_status_t nk_angulars_packed_workspace_i8_neonsdot(nk_size_t rows, nk_size_t columns, nk_size_t depth,
@@ -7361,7 +7367,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp6e2m3_neonsdot(nk_mxfp6e2m3_
 #endif // NUMKONG_TARGET_NEONSDOT
 
 /*  ARM NEON with FP16 FML (fused multiply-long, ARMv8.2-A FP16FML).
- *  Uses FMLAL/FMLSL for F16 and custom FP8 (E2M3/E3M2) operations. */
+ *  Uses FMLAL/FMLSL for F16 and for FP8 (E4M3/E5M2) widened to F16. */
 #if NUMKONG_TARGET_NEONFHM
 /** @copydoc nk_angulars_packed_workspace_f32_best */
 NUMKONG_API nk_status_t nk_angulars_packed_workspace_f16_neonfhm(nk_size_t rows, nk_size_t columns, nk_size_t depth,
@@ -9981,11 +9987,11 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_e5m2_powermma(nk_e5m2_t const *v
 #endif // NUMKONG_TARGET_POWERMMA
 
 /*  GPU kernels take their CPU counterparts' arguments and return without waiting on the device,
- *  each reading a B packed by its own capability's `nk_dots_pack_*`. Apple GPUs have none.
+ *  each reading a B packed by its own capability's `nk_dots_pack_*`.
  *
  *  NVIDIA backends on every device, reusing the baseline dots packs and scalar-FMA tile with
- *  the metric applied in the epilogue. Products and norms accumulate in F64, F64 inputs in
- *  Dot2; outputs are F64 for F64 and F32 inputs, F32 for the rest. */
+ *  the metric applied in the epilogue. Products and norms accumulate as the dots do; outputs
+ *  are F64 for F64 and F32 inputs, F32 for the rest. */
 #if NUMKONG_TARGET_CUDA
 /** @copydoc nk_angulars_packed_workspace_f32_best */
 NUMKONG_API nk_status_t nk_angulars_packed_workspace_f64_cuda(nk_size_t rows, nk_size_t columns, nk_size_t depth,

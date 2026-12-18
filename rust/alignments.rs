@@ -336,7 +336,6 @@ pub trait Alignments: private::Sealed {
     /// [`UnifiedAllocator`](crate::UnifiedAllocator), or the runtime's check refuses them with
     /// [`Status::DeviceMemoryMismatch`](crate::Status).
     fn alignment_on<'scope>(
-        scope: &'scope Scope<'scope, '_>,
         similarities: &'scope [Self],
         rows: usize,
         columns: usize,
@@ -347,6 +346,7 @@ pub trait Alignments: private::Sealed {
         path_count: &'scope mut usize,
         score: &'scope mut f64,
         workspace: &'scope mut [u8],
+        scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error> {
         let stream = scope.stream();
         alignment_with(
@@ -368,7 +368,6 @@ pub trait Alignments: private::Sealed {
     /// [`alignment_on`](Self::alignment_on), writing the path length into `path_count` and the cost
     /// into `cost`.
     fn warping_on<'scope>(
-        scope: &'scope Scope<'scope, '_>,
         costs: &'scope [Self],
         rows: usize,
         columns: usize,
@@ -377,6 +376,7 @@ pub trait Alignments: private::Sealed {
         path_count: &'scope mut usize,
         cost: &'scope mut f64,
         workspace: &'scope mut [u8],
+        scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error> {
         warping_with(costs, rows, columns, path_rows, path_columns, path_count, cost, workspace, scope.stream())
     }
@@ -384,12 +384,12 @@ pub trait Alignments: private::Sealed {
     /// [`superposition`](Self::superposition) queued on the stream of `scope`, as in
     /// [`alignment_on`](Self::alignment_on), writing the fit into `fit`.
     fn superposition_on<'scope>(
-        scope: &'scope Scope<'scope, '_>,
         a: &'scope [[Self; 3]],
         b: &'scope [[Self; 3]],
         pairs_a: &'scope [u32],
         pairs_b: &'scope [u32],
         fit: &'scope mut Superposition,
+        scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error> {
         superposition_with(a, b, pairs_a, pairs_b, fit, scope.stream())
     }
@@ -604,7 +604,6 @@ mod tests {
         stream
             .scope(|scope| {
                 f32::alignment_on(
-                    scope,
                     &scores,
                     rows,
                     columns,
@@ -615,6 +614,7 @@ mod tests {
                     &mut count,
                     &mut result,
                     &mut scratch,
+                    scope,
                 )
             })
             .unwrap();
@@ -639,7 +639,6 @@ mod tests {
         stream
             .scope(|scope| {
                 f32::warping_on(
-                    scope,
                     &scores,
                     rows,
                     columns,
@@ -648,6 +647,7 @@ mod tests {
                     &mut count,
                     &mut result,
                     &mut scratch,
+                    scope,
                 )
             })
             .unwrap();
@@ -667,7 +667,7 @@ mod tests {
         indices.extend(0..5_u32);
         let unset = Superposition { rotation: [f64::NAN; 9], translation: [f64::NAN; 3], rmsd: f64::NAN };
         let mut fit = Box::new_in(unset, unified);
-        stream.scope(|scope| f32::superposition_on(scope, &a, &b, &indices, &indices, &mut fit)).unwrap();
+        stream.scope(|scope| f32::superposition_on(&a, &b, &indices, &indices, &mut fit, scope)).unwrap();
         let expected = f32::superposition(&a, &b, &indices, &indices).unwrap();
         let found = fit.rotation.iter().chain(&fit.translation).chain([&fit.rmsd]);
         for (found, wanted) in found.zip(expected.rotation.iter().chain(&expected.translation).chain([&expected.rmsd]))

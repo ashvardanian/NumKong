@@ -18,32 +18,26 @@
  * *, nk_capability_t, nk_stream_t);
  *  @endcode
  *
- *  As opposed to C++, where the same kernels come in three layers. The raw-pointer layer mirrors
- *  the C ABI one to one, keeping lengths, strides and task windows for sharded launches:
- *
- *  @code{.cpp}
- *  template <typename in_type_>
- *  status_t dot(in_type_ const *, in_type_ const *, std::size_t, typename in_type_::dot_result_t *,
- *               nk_capability_t = default_capabilities(), nk_stream_t = nullptr);
- *  @endcode
- *
- *  The concept layer takes any contiguous run satisfying @c a_vector_of, or a matrix satisfying
- *  @c a_const_matrix_of, and returns the result with the @c status_t explaining it:
+ *  In C++, a vector operand can be a contiguous run satisfying @c a_vector_of, including C arrays,
+ *  standard containers and @c vector_view. A matrix carries its extents and byte strides.
+ *  Scalar results return with the @c status_t explaining success or failure.
  *
  *  @code{.cpp}
  *  std::vector<nk::f32_t> a {1, 2, 3}, b {4, 5, 6};
- *  auto [dot, status] = nk::dot<nk::f32_t>(a, b); // nk::expected<nk::f64_t>
+ *  auto [dot, status] = nk::dot(a, b); // nk::expected<nk::f64_t>
  *  @endcode
  *
  *  Runs must fill whole storage values, so odd bit and nibble lengths pad with zero bits up to the
  *  next byte; a view ending mid-value is refused with @c unexpected_dimensions_k.
  *
- *  The owning layer allocates through a caller's allocator for repeated workloads, like
- *  @c tensor, @c packed_matrix, @c packed_maxsim and @c packed_attention:
+ *  Supply mutable spans for outputs. Packing grows its owner as needed, and the owner's storage
+ *  is reused across calls once the preceding reads and writes have completed.
  *
  *  @code{.cpp}
  *  auto [b_matrix, b_status] = nk::matrix<nk::f32_t>::zeros({256, 512});
- *  auto [packed, packed_status] = nk::dots_pack<nk::f32_t>(b_matrix.view());
+ *  if (nk::failed(b_status)) return b_status;
+ *  nk::dots_packed_matrix<nk::f32_t> packed;
+ *  return nk::dots_pack(b_matrix, packed);
  *  @endcode
  *
  *  The containers and scalar types live in the header-only @c numkong::types layer, and the verbs
@@ -81,7 +75,7 @@
 #include "numkong/alignments.hpp"
 #include "numkong/trigonometry.hpp"
 #include "numkong/dots.hpp"
-#include "numkong/matrix.hpp"
+#include "numkong/attention.hpp"
 #include "numkong/maxsim.hpp"
 #include "numkong/tensor.hpp"
 

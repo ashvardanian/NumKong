@@ -2,230 +2,153 @@
  *  @file swift/NumKong.swift
  *  @author Ash Vardanian
  *  @date March 14, 2026
- *  @brief Geospatial distance protocols, capability detection, and thread configuration.
+ *  @brief Geospatial packs, capability detection, and thread configuration.
  */
 
 import NumKongC
 
-// MARK: - Geospatial Protocols
+// MARK: - Geospatial Packs
 
-/// A type that can compute SIMD-accelerated great-circle Haversine distances from every point of
-/// one set to every point of another, row-major with one row per `a` point.
-public protocol NumKongHaversines: BinaryFloatingPoint {
-    /// Writes Haversine distances from every `a` point to every `b` point into `results`.
-    ///
-    /// Coordinates are in radians, with as many longitudes as latitudes in each set.
-    /// `results` receives meters, row-major with one row per `a` point.
-    ///
-    /// - Returns: `false` if a set is empty or its coordinate counts differ, if `results`
-    ///   does not hold one value per pair, or if a kernel reports an error.
-    static func haversines(
-        aLatitudes: UnsafeBufferPointer<Self>,
-        aLongitudes: UnsafeBufferPointer<Self>,
-        bLatitudes: UnsafeBufferPointer<Self>,
-        bLongitudes: UnsafeBufferPointer<Self>,
-        results: UnsafeMutableBufferPointer<Self>
-    ) -> Bool
-
-    /// Computes Haversine distances from every `a` point to every `b` point.
-    ///
-    /// Coordinates are in radians, with as many longitudes as latitudes in each set.
-    ///
-    /// - Returns: The distances in meters, row-major with one row per `a` point, or `nil` if
-    ///   a set is empty or its coordinate counts differ, or if a kernel reports an error.
-    static func haversines<A: Sequence, B: Sequence, C: Sequence, D: Sequence>(
-        aLatitudes: A, aLongitudes: B, bLatitudes: C, bLongitudes: D
-    ) -> [Self]?
-    where A.Element == Self, B.Element == Self, C.Element == Self, D.Element == Self
+/// The logical shape of a ``HaversinesPackedMatrix`` or a ``VincentysPackedMatrix``.
+public struct GeospatialPackedShape: Equatable, Sendable {
+    /// Packed points.
+    public let points: Int
 }
 
-/// A type that can compute SIMD-accelerated Vincenty ellipsoidal geodesic distances from every
-/// point of one set to every point of another, row-major with one row per `a` point.
-public protocol NumKongVincentys: BinaryFloatingPoint {
-    /// Writes Vincenty geodesic distances from every `a` point to every `b` point into `results`.
-    ///
-    /// Coordinates are in radians, with as many longitudes as latitudes in each set.
-    /// `results` receives meters, row-major with one row per `a` point.
-    ///
-    /// - Returns: `false` if a set is empty or its coordinate counts differ, if `results`
-    ///   does not hold one value per pair, or if a kernel reports an error.
-    static func vincentys(
-        aLatitudes: UnsafeBufferPointer<Self>,
-        aLongitudes: UnsafeBufferPointer<Self>,
-        bLatitudes: UnsafeBufferPointer<Self>,
-        bLongitudes: UnsafeBufferPointer<Self>,
-        results: UnsafeMutableBufferPointer<Self>
-    ) -> Bool
+/// Owns points packed once as unit vectors on the mean sphere, for great-circle distances.
+public final class HaversinesPackedMatrix: @unchecked Sendable {
+    @usableFromInline
+    let storage: UnsafeMutableRawBufferPointer
 
-    /// Computes Vincenty geodesic distances from every `a` point to every `b` point.
-    ///
-    /// Coordinates are in radians, with as many longitudes as latitudes in each set.
-    ///
-    /// - Returns: The distances in meters, row-major with one row per `a` point, or `nil` if
-    ///   a set is empty or its coordinate counts differ, or if a kernel reports an error.
-    static func vincentys<A: Sequence, B: Sequence, C: Sequence, D: Sequence>(
-        aLatitudes: A, aLongitudes: B, bLatitudes: C, bLongitudes: D
-    ) -> [Self]?
-    where A.Element == Self, B.Element == Self, C.Element == Self, D.Element == Self
-}
-
-/// Convenience alias for types supporting both Haversine and Vincenty geospatial distances.
-public typealias NumKongGeospatial = NumKongHaversines & NumKongVincentys
-
-extension Float64: NumKongHaversines {
-    @inlinable @inline(__always)
-    public static func haversines(
-        aLatitudes: UnsafeBufferPointer<Float64>,
-        aLongitudes: UnsafeBufferPointer<Float64>,
-        bLatitudes: UnsafeBufferPointer<Float64>,
-        bLongitudes: UnsafeBufferPointer<Float64>,
-        results: UnsafeMutableBufferPointer<Float64>
-    ) -> Bool {
-        _nkGeodesics(
-            aLatitudes, aLongitudes, bLatitudes, bLongitudes, results,
-            packSize: nk_haversines_pack_size_f64_best,
-            pack: nk_haversines_pack_f64_best,
-            packed: nk_haversines_packed_f64_best
-        )
-    }
-}
-
-extension Float64: NumKongVincentys {
-    @inlinable @inline(__always)
-    public static func vincentys(
-        aLatitudes: UnsafeBufferPointer<Float64>,
-        aLongitudes: UnsafeBufferPointer<Float64>,
-        bLatitudes: UnsafeBufferPointer<Float64>,
-        bLongitudes: UnsafeBufferPointer<Float64>,
-        results: UnsafeMutableBufferPointer<Float64>
-    ) -> Bool {
-        _nkGeodesics(
-            aLatitudes, aLongitudes, bLatitudes, bLongitudes, results,
-            packSize: nk_vincentys_pack_size_f64_best,
-            pack: nk_vincentys_pack_f64_best,
-            packed: nk_vincentys_packed_f64_best
-        )
-    }
-}
-
-/// Packs both point sets with `pack` into `nk_default_alignment_k`-aligned buffers `packSize`
-/// sizes, then fills `results` with `packed`, reporting whether every call succeeded.
-@usableFromInline
-func _nkGeodesics(
-    _ aLatitudes: UnsafeBufferPointer<Float64>,
-    _ aLongitudes: UnsafeBufferPointer<Float64>,
-    _ bLatitudes: UnsafeBufferPointer<Float64>,
-    _ bLongitudes: UnsafeBufferPointer<Float64>,
-    _ results: UnsafeMutableBufferPointer<Float64>,
-    packSize: (nk_size_t, nk_capability_t, UnsafeMutablePointer<nk_size_t>?) -> nk_status_t,
-    pack: (
-        UnsafePointer<Float64>?, UnsafePointer<Float64>?, nk_size_t, UnsafeMutableRawPointer?, nk_capability_t,
-        OpaquePointer?
-    ) -> nk_status_t,
-    packed: (
-        UnsafeRawPointer?, UnsafeRawPointer?, UnsafeMutablePointer<Float64>?, nk_size_t, nk_capability_t,
-        OpaquePointer?
-    ) -> nk_status_t
-) -> Bool {
-    let rows = aLatitudes.count
-    let columns = bLatitudes.count
-    guard
-        rows > 0 && columns > 0 && rows == aLongitudes.count && columns == bLongitudes.count
-            && rows * columns == results.count
-    else {
-        return false
-    }
-    let capabilities = Capabilities.cpus.native
-    var aBytes: nk_size_t = 0
-    var bBytes: nk_size_t = 0
-    guard
-        packSize(nk_size_t(rows), capabilities, &aBytes) == nk_success_k
-            && packSize(nk_size_t(columns), capabilities, &bBytes) == nk_success_k
-    else {
-        return false
-    }
-    let alignment = Int(nk_default_alignment_k)
-    let aPacked = UnsafeMutableRawPointer.allocate(byteCount: Int(aBytes), alignment: alignment)
-    defer { aPacked.deallocate() }
-    let bPacked = UnsafeMutableRawPointer.allocate(byteCount: Int(bBytes), alignment: alignment)
-    defer { bPacked.deallocate() }
-    let resultsStride = nk_size_t(columns * MemoryLayout<Float64>.stride)
-    return pack(aLatitudes.baseAddress, aLongitudes.baseAddress, nk_size_t(rows), aPacked, capabilities, nil)
-        == nk_success_k
-        && pack(bLatitudes.baseAddress, bLongitudes.baseAddress, nk_size_t(columns), bPacked, capabilities, nil)
-            == nk_success_k
-        && packed(aPacked, bPacked, results.baseAddress, resultsStride, capabilities, nil) == nk_success_k
-}
-
-// MARK: - Geospatial Sequence Extensions
-
-extension Float64 {
-    @inlinable @inline(__always)
-    public static func haversines<A: Sequence, B: Sequence, C: Sequence, D: Sequence>(
-        aLatitudes: A, aLongitudes: B, bLatitudes: C, bLongitudes: D
-    ) -> [Float64]?
-    where A.Element == Float64, B.Element == Float64, C.Element == Float64, D.Element == Float64 {
-        _nkWithGeodesicsBuffers(
-            Array(aLatitudes), Array(aLongitudes), Array(bLatitudes), Array(bLongitudes),
-            haversines(aLatitudes:aLongitudes:bLatitudes:bLongitudes:results:)
-        )
+    @usableFromInline
+    init(storage: UnsafeMutableRawBufferPointer) {
+        self.storage = storage
     }
 
-    @inlinable @inline(__always)
-    public static func vincentys<A: Sequence, B: Sequence, C: Sequence, D: Sequence>(
-        aLatitudes: A, aLongitudes: B, bLatitudes: C, bLongitudes: D
-    ) -> [Float64]?
-    where A.Element == Float64, B.Element == Float64, C.Element == Float64, D.Element == Float64 {
-        _nkWithGeodesicsBuffers(
-            Array(aLatitudes), Array(aLongitudes), Array(bLatitudes), Array(bLongitudes),
-            vincentys(aLatitudes:aLongitudes:bLatitudes:bLongitudes:results:)
-        )
+    deinit {
+        storage.deallocate()
     }
-}
 
-/// Runs `body` over the buffers of four coordinate arrays and of one result per pair, returning the
-/// results when `body` succeeds.
-@usableFromInline
-func _nkWithGeodesicsBuffers(
-    _ aLatitudes: [Float64], _ aLongitudes: [Float64], _ bLatitudes: [Float64], _ bLongitudes: [Float64],
-    _ body: (
-        UnsafeBufferPointer<Float64>, UnsafeBufferPointer<Float64>, UnsafeBufferPointer<Float64>,
-        UnsafeBufferPointer<Float64>, UnsafeMutableBufferPointer<Float64>
-    ) -> Bool
-) -> [Float64]? {
-    var results = [Float64](repeating: 0, count: aLatitudes.count * bLatitudes.count)
-    let succeeded = aLatitudes.withUnsafeBufferPointer { aLatitudes in
-        aLongitudes.withUnsafeBufferPointer { aLongitudes in
-            bLatitudes.withUnsafeBufferPointer { bLatitudes in
-                bLongitudes.withUnsafeBufferPointer { bLongitudes in
-                    results.withUnsafeMutableBufferPointer { results in
-                        body(aLatitudes, aLongitudes, bLatitudes, bLongitudes, results)
-                    }
-                }
+    /// Lends the packed bytes, header included, to `body`.
+    public func withBytes<Result>(_ body: (RawSpan) throws -> Result) rethrows -> Result {
+        try body(UnsafeRawBufferPointer(storage).bytes)
+    }
+
+    /// Packs the points at `latitudes` and `longitudes`, in radians, one value per point in each.
+    public convenience init(latitudes: Span<Float64>, longitudes: Span<Float64>) throws {
+        guard latitudes.count > 0 && latitudes.count == longitudes.count else {
+            throw fail(.unexpectedDimensions, "latitudes and longitudes must hold the same positive count")
+        }
+        let capabilities = Capabilities.cpus.native
+        var bytes: nk_size_t = 0
+        try _nkCheck(nk_haversines_pack_size_f64_best(nk_size_t(latitudes.count), capabilities, &bytes))
+        self.init(storage: .allocate(byteCount: Int(bytes), alignment: Int(nk_default_alignment_k)))
+        try latitudes.withUnsafeBufferPointer { latitudes in
+            try longitudes.withUnsafeBufferPointer { longitudes in
+                try _nkCheck(
+                    nk_haversines_pack_f64_best(
+                        latitudes.baseAddress, longitudes.baseAddress, nk_size_t(latitudes.count),
+                        storage.baseAddress, capabilities, nil))
             }
         }
     }
-    return succeeded ? results : nil
+
+    /// Reads the packed point count from the buffer's self-describing header.
+    public func shape() throws -> GeospatialPackedShape {
+        var points: nk_size_t = 0
+        try _nkCheck(nk_haversines_packed_shape_f64_best(storage.baseAddress, &points, Capabilities.cpus.native, nil))
+        return GeospatialPackedShape(points: Int(points))
+    }
+
+    /// Computes great-circle distances in meters from every point of `self` to every point of
+    /// `columns`, owning the result.
+    public func haversinesPacked(_ columns: HaversinesPackedMatrix) throws -> Tensor<Float64> {
+        let result = try Tensor<Float64>._zeroInitialized(rows: shape().points, columns: columns.shape().points)
+        var resultSpan = result.span()
+        try NumKong.haversinesPacked(self, columns, &resultSpan)
+        return result
+    }
 }
 
-// MARK: - Geospatial Functions
-
-@inlinable @inline(__always)
-public func haversines<A: Sequence>(
-    aLatitudes: A, aLongitudes: A, bLatitudes: A, bLongitudes: A
-) -> [Float64]?
-where A.Element == Float64 {
-    Float64.haversines(
-        aLatitudes: aLatitudes, aLongitudes: aLongitudes, bLatitudes: bLatitudes, bLongitudes: bLongitudes)
+/// Computes great-circle distances in meters from every point of `rows` to every point of `columns`
+/// into `result`, one row per point of `rows`.
+public func haversinesPacked(
+    _ rows: HaversinesPackedMatrix, _ columns: HaversinesPackedMatrix, _ result: inout MatrixSpan<Float64>
+) throws {
+    try _nkValidateMatrixSpan(result)
+    try _nkCheck(
+        nk_haversines_packed_f64_best(
+            rows.storage.baseAddress, nk_size_t(result.rows),
+            columns.storage.baseAddress, nk_size_t(result.columns),
+            result.baseAddress, nk_size_t(result.rowStrideBytes), Capabilities.cpus.native, nil))
 }
 
-@inlinable @inline(__always)
-public func vincentys<A: Sequence>(
-    aLatitudes: A, aLongitudes: A, bLatitudes: A, bLongitudes: A
-) -> [Float64]?
-where A.Element == Float64 {
-    Float64.vincentys(
-        aLatitudes: aLatitudes, aLongitudes: aLongitudes, bLatitudes: bLatitudes, bLongitudes: bLongitudes)
+/// Owns points packed once on the WGS-84 ellipsoid, for Vincenty geodesic distances.
+public final class VincentysPackedMatrix: @unchecked Sendable {
+    @usableFromInline
+    let storage: UnsafeMutableRawBufferPointer
+
+    @usableFromInline
+    init(storage: UnsafeMutableRawBufferPointer) {
+        self.storage = storage
+    }
+
+    deinit {
+        storage.deallocate()
+    }
+
+    /// Lends the packed bytes, header included, to `body`.
+    public func withBytes<Result>(_ body: (RawSpan) throws -> Result) rethrows -> Result {
+        try body(UnsafeRawBufferPointer(storage).bytes)
+    }
+
+    /// Packs the points at `latitudes` and `longitudes`, in radians, one value per point in each.
+    public convenience init(latitudes: Span<Float64>, longitudes: Span<Float64>) throws {
+        guard latitudes.count > 0 && latitudes.count == longitudes.count else {
+            throw fail(.unexpectedDimensions, "latitudes and longitudes must hold the same positive count")
+        }
+        let capabilities = Capabilities.cpus.native
+        var bytes: nk_size_t = 0
+        try _nkCheck(nk_vincentys_pack_size_f64_best(nk_size_t(latitudes.count), capabilities, &bytes))
+        self.init(storage: .allocate(byteCount: Int(bytes), alignment: Int(nk_default_alignment_k)))
+        try latitudes.withUnsafeBufferPointer { latitudes in
+            try longitudes.withUnsafeBufferPointer { longitudes in
+                try _nkCheck(
+                    nk_vincentys_pack_f64_best(
+                        latitudes.baseAddress, longitudes.baseAddress, nk_size_t(latitudes.count),
+                        storage.baseAddress, capabilities, nil))
+            }
+        }
+    }
+
+    /// Reads the packed point count from the buffer's self-describing header.
+    public func shape() throws -> GeospatialPackedShape {
+        var points: nk_size_t = 0
+        try _nkCheck(nk_vincentys_packed_shape_f64_best(storage.baseAddress, &points, Capabilities.cpus.native, nil))
+        return GeospatialPackedShape(points: Int(points))
+    }
+
+    /// Computes Vincenty geodesic distances in meters from every point of `self` to every point of
+    /// `columns`, owning the result.
+    public func vincentysPacked(_ columns: VincentysPackedMatrix) throws -> Tensor<Float64> {
+        let result = try Tensor<Float64>._zeroInitialized(rows: shape().points, columns: columns.shape().points)
+        var resultSpan = result.span()
+        try NumKong.vincentysPacked(self, columns, &resultSpan)
+        return result
+    }
+}
+
+/// Computes Vincenty geodesic distances in meters from every point of `rows` to every point of
+/// `columns` into `result`, one row per point of `rows`.
+public func vincentysPacked(
+    _ rows: VincentysPackedMatrix, _ columns: VincentysPackedMatrix, _ result: inout MatrixSpan<Float64>
+) throws {
+    try _nkValidateMatrixSpan(result)
+    try _nkCheck(
+        nk_vincentys_packed_f64_best(
+            rows.storage.baseAddress, nk_size_t(result.rows),
+            columns.storage.baseAddress, nk_size_t(result.columns),
+            result.baseAddress, nk_size_t(result.rowStrideBytes), Capabilities.cpus.native, nil))
 }
 
 // MARK: - Capabilities and Devices

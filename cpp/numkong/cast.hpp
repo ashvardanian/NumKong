@@ -23,6 +23,7 @@
 
 #include <cstddef> // `std::size_t`
 
+#include <span>        // `std::span`
 #include <type_traits> // `std::is_same_v`
 
 #include "numkong/cast.h"
@@ -36,35 +37,32 @@ namespace ashvardanian::numkong {
 
 /**
  *  @brief Elementwise type-cast from one numeric type to another.
- *  @param[in] from Input array of @p n elements.
- *  @param[in] n Counts dimensions, a multiple of the values per byte.
- *  @param[out] to Output array of @p n elements.
+ *  @param[in] from Source, a run or a tensor of any rank.
+ *  @param[out] to Destination of the same dimensions.
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return @c unexpected_dimensions_k when the shapes differ, or an operand is strided or ends
+ *      mid-value; each row must contain whole storage values on both sides.
  *
- *  @tparam from_type_ Source element type.
- *  @tparam to_type_ Destination element type.
+ *  @tparam from_dtype_ The source type, when the storage is raw.
+ *  @tparam to_dtype_ The destination type, when the storage is raw.
  */
-template <a_numeric_dtype from_type_, a_numeric_dtype to_type_>
-status_t cast(from_type_ const *from, std::size_t n, to_type_ *to,
-              nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    return static_cast<status_t>(
-        nk_cast_best(from, from_type_::dtype(), to, to_type_::dtype(), n, capabilities, stream));
-}
-
-/** Elementwise type-cast of one run into another of equal dimensions; @c unexpected_dimensions_k
- *  when they differ or either run is strided or ends mid-value. */
-template <a_numeric_dtype from_type_, a_numeric_dtype to_type_, a_vector_of<from_type_> from_vector_type_,
-          a_mutable_vector_of<to_type_> to_vector_type_>
-status_t cast(from_vector_type_ const &from, to_vector_type_ &&to,
-              nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    auto from_values = contiguous_values_<from_type_ const>(from);
-    auto to_values = contiguous_values_<to_type_>(to);
-    std::size_t const dimensions = from_values.value.size() * dimensions_per_value<from_type_>();
-    if (!from_values || !to_values || dimensions != to_values.value.size() * dimensions_per_value<to_type_>())
+template <typename from_dtype_ = void, typename to_dtype_ = void, a_vector_operand<from_dtype_> from_type_,
+          typename to_type_, typename from_value_type_ = dtype_of<from_type_, from_dtype_>,
+          a_numeric_dtype to_value_type_ = dtype_of<std::remove_cvref_t<to_type_>, to_dtype_>>
+    requires a_mutable_vector_of<to_type_, to_value_type_> &&
+             (!a_block_scaled_dtype<from_value_type_> && !a_block_scaled_dtype<to_value_type_>)
+status_t cast(from_type_ const &from, to_type_ &&to, nk_capability_t capabilities = default_capabilities(),
+              nk_stream_t stream = nullptr) noexcept {
+    auto const [from_view, from_status] = view_of<from_value_type_>(from);
+    auto const [to_span, to_status] = span_of<to_value_type_>(to);
+    if (failed(from_status) || failed(to_status) || !shapes_match_out_(from_view, to_span))
         return status_t::unexpected_dimensions_k;
-    return cast<from_type_, to_type_>(from_values.value.data(), dimensions, to_values.value.data(), capabilities,
-                                      stream);
+    auto const [source, source_status] = from_view.values();
+    auto const [destination, destination_status] = to_span.values();
+    if (failed(source_status) || failed(destination_status)) return status_t::unexpected_dimensions_k;
+    return static_cast<status_t>(nk_cast_best(source.data(), from_value_type_::dtype(), destination.data(),
+                                              to_value_type_::dtype(), from_view.numel(), capabilities, stream));
 }
 
 #pragma region Scalar Casts
@@ -116,8 +114,8 @@ scalar_type_ narrow_from_f32_(float value, nk_capability_t capabilities) noexcep
  *  The narrow floats and the scale formats convert through their scalar kernels, by way of @c f32
  *  between two of them, and every other pair through @c nk_cast_best.
  *
- *  @tparam from_type_ Source type, with one dimension per value.
- *  @tparam to_type_ Destination type, with one dimension per value.
+ *  @tparam from_type_ The source type, with one dimension per value.
+ *  @tparam to_type_ The destination type, with one dimension per value.
  */
 template <a_numeric_dtype from_type_, a_numeric_dtype to_type_>
 to_type_ cast(from_type_ value) noexcept {
@@ -148,8 +146,11 @@ to_type_ cast(from_type_ value) noexcept {
  */
 template <a_numeric_dtype from_type_, a_numeric_dtype to_type_>
 expected<to_type_> cast(from_type_ value, nk_capability_t capabilities, nk_stream_t stream) noexcept {
+    static_assert(dimensions_per_value<from_type_>() == 1 && dimensions_per_value<to_type_>() == 1,
+                  "a scalar cast converts one dimension");
     to_type_ result {};
-    status_t const status = cast<from_type_, to_type_>(&value, 1, &result, capabilities, stream);
+    status_t const status = static_cast<status_t>(
+        nk_cast_best(&value, from_type_::dtype(), &result, to_type_::dtype(), 1, capabilities, stream));
     return {result, status};
 }
 
@@ -162,43 +163,45 @@ float to_f32(scalar_type_ value) noexcept {
 /** Decodes the 32 elements of one MX block into @p destination, through @c nk_mxfp4_to_f32x32_best
  *  and its twins. */
 template <a_numeric_dtype block_type_>
-void decode_to(block_type_ const &block, float *destination) noexcept {
+void decode_to(block_type_ const &block, std::span<float, 32> destination) noexcept {
     nk_capability_t const capabilities = default_capabilities();
-    if constexpr (std::is_same_v<block_type_, mxfp4_t>) nk_mxfp4_to_f32x32_best(&block.raw_, destination, capabilities);
+    if constexpr (std::is_same_v<block_type_, mxfp4_t>)
+        nk_mxfp4_to_f32x32_best(&block.raw_, destination.data(), capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp6e2m3_t>)
-        nk_mxfp6e2m3_to_f32x32_best(&block.raw_, destination, capabilities);
+        nk_mxfp6e2m3_to_f32x32_best(&block.raw_, destination.data(), capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp6e3m2_t>)
-        nk_mxfp6e3m2_to_f32x32_best(&block.raw_, destination, capabilities);
+        nk_mxfp6e3m2_to_f32x32_best(&block.raw_, destination.data(), capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp8e4m3_t>)
-        nk_mxfp8e4m3_to_f32x32_best(&block.raw_, destination, capabilities);
+        nk_mxfp8e4m3_to_f32x32_best(&block.raw_, destination.data(), capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp8e5m2_t>)
-        nk_mxfp8e5m2_to_f32x32_best(&block.raw_, destination, capabilities);
+        nk_mxfp8e5m2_to_f32x32_best(&block.raw_, destination.data(), capabilities);
     else if constexpr (std::is_same_v<block_type_, mxint8_t>)
-        nk_mxint8_to_f32x32_best(&block.raw_, destination, capabilities);
+        nk_mxint8_to_f32x32_best(&block.raw_, destination.data(), capabilities);
     else static_assert(false, "no MX block codec for this dtype");
 }
 
 /** Decodes the 16 elements of one NVFP4 block into @p destination, times @p tensor_scale. */
-inline void decode_to(nvfp4_t const &block, float *destination, float tensor_scale) noexcept {
-    nk_nvfp4_to_f32x16_best(&block.raw_, tensor_scale, destination, default_capabilities());
+inline void decode_to(nvfp4_t const &block, float tensor_scale, std::span<float, 16> destination) noexcept {
+    nk_nvfp4_to_f32x16_best(&block.raw_, tensor_scale, destination.data(), default_capabilities());
 }
 
 /** Encodes 32 values of @p source into one MX block, deriving its scale. */
 template <a_numeric_dtype block_type_>
-block_type_ encode_from(float const *source) noexcept {
+block_type_ encode_from(std::span<float const, 32> source) noexcept {
     nk_capability_t const capabilities = default_capabilities();
     block_type_ block;
-    if constexpr (std::is_same_v<block_type_, mxfp4_t>) nk_f32x32_to_mxfp4_best(source, &block.raw_, capabilities);
+    if constexpr (std::is_same_v<block_type_, mxfp4_t>)
+        nk_f32x32_to_mxfp4_best(source.data(), &block.raw_, capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp6e2m3_t>)
-        nk_f32x32_to_mxfp6e2m3_best(source, &block.raw_, capabilities);
+        nk_f32x32_to_mxfp6e2m3_best(source.data(), &block.raw_, capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp6e3m2_t>)
-        nk_f32x32_to_mxfp6e3m2_best(source, &block.raw_, capabilities);
+        nk_f32x32_to_mxfp6e3m2_best(source.data(), &block.raw_, capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp8e4m3_t>)
-        nk_f32x32_to_mxfp8e4m3_best(source, &block.raw_, capabilities);
+        nk_f32x32_to_mxfp8e4m3_best(source.data(), &block.raw_, capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp8e5m2_t>)
-        nk_f32x32_to_mxfp8e5m2_best(source, &block.raw_, capabilities);
+        nk_f32x32_to_mxfp8e5m2_best(source.data(), &block.raw_, capabilities);
     else if constexpr (std::is_same_v<block_type_, mxint8_t>)
-        nk_f32x32_to_mxint8_best(source, &block.raw_, capabilities);
+        nk_f32x32_to_mxint8_best(source.data(), &block.raw_, capabilities);
     else static_assert(false, "no MX block codec for this dtype");
     return block;
 }
@@ -206,9 +209,9 @@ block_type_ encode_from(float const *source) noexcept {
 /** Encodes 16 values of @p source into one NVFP4 block under @p tensor_scale, deriving a scale. */
 template <a_numeric_dtype block_type_>
     requires std::is_same_v<block_type_, nvfp4_t>
-nvfp4_t encode_from(float const *source, float tensor_scale) noexcept {
+nvfp4_t encode_from(std::span<float const, 16> source, float tensor_scale) noexcept {
     nvfp4_t block;
-    nk_f32x16_to_nvfp4_best(source, tensor_scale, &block.raw_, default_capabilities());
+    nk_f32x16_to_nvfp4_best(source.data(), tensor_scale, &block.raw_, default_capabilities());
     return block;
 }
 
@@ -217,157 +220,94 @@ nvfp4_t encode_from(float const *source, float tensor_scale) noexcept {
 #pragma region Block Scaled Casts
 
 /**
- *  @brief One side of a block-scaled cast, already marshalled to C-ABI terms.
- *
- *  @c elements and @c scales are the byte buffers, with @c scales NULL for a plain f32 side.
- *  @c tensor_scale is a value carrier: seed it from the source on decode or transcode, or leave it
- *  zero on a destination so the kernel derives it and writes it back. Both buffers stay <tt>void *</tt>
- *  even for a source — the kernel only reads a source side, so the builders' const_cast is safe.
- */
-struct block_scaled_operand_ {
-    void *elements = nullptr;
-    void *scales = nullptr;
-    nk_f32_t tensor_scale = 0.0f;
-    bool has_tensor_scale = false;
-    nk_dtype_t dtype = nk_f32_k;
-};
-
-/** A plain contiguous f32 side. */
-inline block_scaled_operand_ plain_f32_operand_(void const *bytes) noexcept {
-    block_scaled_operand_ operand;
-    operand.elements = const_cast<void *>(bytes);
-    return operand;
-}
-
-/** A block-scaled side; @p tensor_scale seeds the value on a source, or is 0 to derive it on a
- *  destination. */
-template <typename format_>
-block_scaled_operand_ scaled_operand_(void const *elements, void const *scales, float tensor_scale) noexcept {
-    block_scaled_operand_ operand;
-    operand.elements = const_cast<void *>(elements);
-    operand.scales = const_cast<void *>(scales);
-    operand.tensor_scale = tensor_scale;
-    operand.has_tensor_scale = format_::has_tensor_scale();
-    operand.dtype = format_::dtype();
-    return operand;
-}
-
-/** Every block-scaled reference starts as the NVFP4 one does; MX formats never read the scale. */
-struct block_scaled_reference_ {
-    void *elements;
-    void *scales;
-    nk_f32_t *tensor_scale;
-};
-
-/** The one place the cast kernel is invoked on block-scaled operands. */
-inline status_t block_scaled_cast_(block_scaled_operand_ &source, block_scaled_operand_ &destination, std::size_t count,
-                                   nk_capability_t capabilities, nk_stream_t stream) noexcept {
-    block_scaled_reference_ source_reference = {source.elements, source.scales,
-                                                source.has_tensor_scale ? &source.tensor_scale : nullptr};
-    block_scaled_reference_ destination_reference = {
-        destination.elements, destination.scales, destination.has_tensor_scale ? &destination.tensor_scale : nullptr};
-    void const *from = source.scales ? static_cast<void const *>(&source_reference) : source.elements;
-    void *to = destination.scales ? static_cast<void *>(&destination_reference) : destination.elements;
-    return static_cast<status_t>(nk_cast_best(from, source.dtype, to, destination.dtype, count, capabilities, stream));
-}
-
-/** Writes a destination span's per-tensor scale slot from the derived value, NVFP4 only. */
-template <typename format_>
-void store_derived_tensor_scale_(scaled_tensor_span<format_> const &destination,
-                                 block_scaled_operand_ const &operand) noexcept {
-    if constexpr (format_::has_tensor_scale())
-        if (destination.tensor_scale_slot()) *destination.tensor_scale_slot() = operand.tensor_scale;
-}
-
-/**
- *  @brief Encode (quantize) a dense f32 tensor into a preallocated block-scaled tensor.
+ *  @brief Encode (quantize) a dense f32 run or tensor into a preallocated block-scaled tensor.
+ *  @param[in] from Source, contiguous, with the extents of the destination.
+ *  @param[out] to Destination, packed and contiguous.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return @c unexpected_dimensions_k when the extents differ,
+ *      @c misaligned_k when an operand is strided.
  *
  *  Derives the per-tensor scale (NVFP4) over the whole tensor in one contiguous pass and writes it
- *  back through the destination's scale slot. The source must be contiguous (the scale is a
- *  whole-tensor reduction). Allocate the destination with
+ *  back through the destination's scale slot. Allocate the destination with
  *  <tt>scaled_tensor<format_>::uninitialized(...)</tt>, which reports the allocation's own status.
+ *  For GPU work keep every plane and scale slot device-accessible until the stream finishes.
+ *  Supply a zeroed tensor scale there to derive it, or a nonzero scale to use it unchanged.
  */
-template <typename format_, std::size_t max_rank_>
-status_t cast(tensor_view<f32_t, max_rank_> from, scaled_tensor_span<format_, max_rank_> to,
-              nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    auto source = plain_f32_operand_(from.byte_data());
-    auto destination = scaled_operand_<format_>(to.elements().byte_data(), to.block_scales().byte_data(),
-                                                /*derive*/ 0.0f);
-    status_t const status = block_scaled_cast_(source, destination, from.numel(), capabilities, stream);
-    if (succeeded(status)) store_derived_tensor_scale_(to, destination);
-    return status;
-}
-
-/** Encode, or quantize, a dense f32 vector into a preallocated single-row block-scaled tensor. */
-template <typename format_>
-status_t cast(vector_view<f32_t> from, scaled_tensor_span<format_> to,
-              nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    auto source = plain_f32_operand_(from.byte_data());
-    auto destination = scaled_operand_<format_>(to.elements().byte_data(), to.block_scales().byte_data(),
-                                                /*derive*/ 0.0f);
-    status_t const status = block_scaled_cast_(source, destination, from.size(), capabilities, stream);
-    if (succeeded(status)) store_derived_tensor_scale_(to, destination);
-    return status;
-}
-
-/** Decode, or dequantize, one block-scaled row into a dense f32 vector. */
-template <typename format_, std::size_t max_rank_>
-status_t cast(scaled_tensor_view<format_, max_rank_> from, vector_span<f32_t> to,
-              nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    float tensor_scale = 0.0f;
-    if constexpr (format_::has_tensor_scale()) tensor_scale = from.tensor_scale().raw_;
-    auto source = scaled_operand_<format_>(from.elements().byte_data(), from.block_scales().byte_data(), tensor_scale);
-    auto destination = plain_f32_operand_(to.data());
-    std::size_t count = from.numel() < to.size() ? from.numel() : to.size();
-    return block_scaled_cast_(source, destination, count, capabilities, stream);
+template <a_vector_operand<f32_t> from_type_, typename to_type_,
+          a_block_scaled_dtype format_ = typename to_type_::format_type>
+    requires std::is_same_v<to_type_, scaled_tensor_span<format_>>
+status_t cast(from_type_ const &from, to_type_ to, nk_capability_t capabilities = default_capabilities(),
+              nk_stream_t stream = nullptr) noexcept {
+    auto const [from_view, from_status] = view_of<f32_t>(from);
+    if (failed(from_status) || !shapes_match_out_(from_view, to.elements()) || !to.is_packed())
+        return status_t::unexpected_dimensions_k;
+    if (!from_view.is_contiguous() || !to.elements().is_contiguous() || !to.block_scales().is_contiguous())
+        return status_t::misaligned_k;
+    typename format_::ref_t destination = to.ref();
+    if constexpr (format_::has_tensor_scale())
+        if (destination.tensor_scale && !(capabilities & nk_cap_gpus_k)) *destination.tensor_scale = 0.0f;
+    return static_cast<status_t>(
+        nk_cast_best(from_view.data(), nk_f32_k, &destination, format_::dtype(), to.numel(), capabilities, stream));
 }
 
 /**
- *  @brief Decode (dequantize) a block-scaled tensor into a dense f32 tensor.
+ *  @brief Decode (dequantize) a block-scaled tensor into a dense f32 run or tensor.
+ *  @param[in] from Source, packed.
+ *  @param[out] to Destination with the extents of @p from.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return @c unexpected_dimensions_k when the extents differ or the planes are not packed.
  *
- *  Contiguous tensors decode in a single kernel call; a strided view (e.g. a block-aligned column
- *  tile) decodes row by row, since each row is a contiguous run even when the tile is not.
+ *  Contiguous tensors decode in a single kernel call; a strided view, such as a block-aligned
+ *  column tile, decodes row by row, since each row is a contiguous run even when the tile is not.
  */
-template <typename format_, std::size_t max_rank_>
-status_t cast(scaled_tensor_view<format_, max_rank_> from, tensor_span<f32_t, max_rank_> to,
-              nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    bool const contiguous = from.elements().is_contiguous() && from.block_scales().is_contiguous() &&
-                            to.is_contiguous();
-    if (from.rank() <= 1 || contiguous) {
-        float tensor_scale = 0.0f;
-        if constexpr (format_::has_tensor_scale()) tensor_scale = from.tensor_scale().raw_;
-        auto source = scaled_operand_<format_>(from.elements().byte_data(), from.block_scales().byte_data(),
-                                               tensor_scale);
-        auto destination = plain_f32_operand_(to.byte_data());
-        std::size_t count = from.numel() < to.numel() ? from.numel() : to.numel();
-        return block_scaled_cast_(source, destination, count, capabilities, stream);
-    }
-    std::size_t rows = from.extent(0) < to.extent(0) ? from.extent(0) : to.extent(0);
-    for (std::size_t i = 0; i < rows; ++i)
-        if (status_t const status = cast<format_, max_rank_>(from.row(i), to.slice_leading(i), capabilities, stream);
-            failed(status))
+template <a_block_scaled_dtype format_, typename to_type_>
+    requires a_mutable_vector_of<to_type_, f32_t>
+status_t cast(scaled_tensor_view<format_> from, to_type_ &&to, nk_capability_t capabilities = default_capabilities(),
+              nk_stream_t stream = nullptr) noexcept {
+    auto const [to_span, to_status] = span_of<f32_t>(to);
+    if (failed(to_status) || !shapes_match_out_(from.elements(), to_span) || !from.is_packed())
+        return status_t::unexpected_dimensions_k;
+    if (from.elements().is_contiguous() && from.block_scales().is_contiguous() && to_span.is_contiguous())
+        return static_cast<status_t>(
+            nk_cast_best(from.data(), format_::dtype(), to_span.data(), nk_f32_k, from.numel(), capabilities, stream));
+    if (from.rank() <= 1) return status_t::misaligned_k;
+    for (std::size_t i = 0; i < from.extent(0); ++i)
+        if (status_t const status = cast(from.row(i), to_span.slice_leading(i), capabilities, stream); failed(status))
             return status;
     return status_t::success_k;
 }
 
 /**
- *  @brief Transcode one block-scaled tensor into another (e.g. MXFP8 → NVFP4).
+ *  @brief Transcode one block-scaled tensor into another, such as MXFP8 → NVFP4.
+ *  @param[in] from Source, packed and contiguous.
+ *  @param[out] to Destination, packed and contiguous, with the extents of @p from.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return @c unexpected_dimensions_k when the extents differ or a plane is not packed,
+ *      @c misaligned_k when an operand is strided.
  *
  *  One contiguous pass, so a per-tensor scale on the destination (NVFP4) is derived over the whole
- *  tensor and written back through its scale slot. Both operands must be contiguous.
+ *  tensor and written back through its scale slot. As for encoding, every GPU scale slot must stay
+ *  device-accessible until the stream finishes.
  */
-template <typename from_format_, typename to_format_, std::size_t max_rank_>
-status_t cast(scaled_tensor_view<from_format_, max_rank_> from, scaled_tensor_span<to_format_, max_rank_> to,
-              nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    float from_tensor_scale = 0.0f;
-    if constexpr (from_format_::has_tensor_scale()) from_tensor_scale = from.tensor_scale().raw_;
-    auto source = scaled_operand_<from_format_>(from.elements().byte_data(), from.block_scales().byte_data(),
-                                                from_tensor_scale);
-    auto destination = scaled_operand_<to_format_>(to.elements().byte_data(), to.block_scales().byte_data(),
-                                                   /*derive*/ 0.0f);
-    status_t const status = block_scaled_cast_(source, destination, from.numel(), capabilities, stream);
-    if (succeeded(status)) store_derived_tensor_scale_(to, destination);
-    return status;
+template <typename from_type_, typename to_type_, a_block_scaled_dtype from_format_ = typename from_type_::value_type,
+          a_block_scaled_dtype to_format_ = typename to_type_::format_type>
+    requires std::is_same_v<from_type_, scaled_tensor_view<from_format_>> &&
+             std::is_same_v<to_type_, scaled_tensor_span<to_format_>>
+status_t cast(from_type_ from, to_type_ to, nk_capability_t capabilities = default_capabilities(),
+              nk_stream_t stream = nullptr) noexcept {
+    if (!shapes_match_out_(from.elements(), to.elements()) || !from.is_packed() || !to.is_packed())
+        return status_t::unexpected_dimensions_k;
+    if (!from.elements().is_contiguous() || !from.block_scales().is_contiguous() || !to.elements().is_contiguous() ||
+        !to.block_scales().is_contiguous())
+        return status_t::misaligned_k;
+    typename to_format_::ref_t destination = to.ref();
+    if constexpr (to_format_::has_tensor_scale())
+        if (destination.tensor_scale && !(capabilities & nk_cap_gpus_k)) *destination.tensor_scale = 0.0f;
+    return static_cast<status_t>(nk_cast_best(from.data(), from_format_::dtype(), &destination, to_format_::dtype(),
+                                              to.numel(), capabilities, stream));
 }
 
 #pragma endregion Block Scaled Casts

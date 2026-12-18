@@ -381,10 +381,10 @@ void shapes_unit_root_(math_type_ real, math_type_ imaginary, int order, math_ty
 
 /** The centered point @p index of a cloud of @p in_type_ in @p math_type_ . */
 template <typename in_type_, typename math_type_>
-void shapes_centered_(typename in_type_::raw_t const *points, std::size_t index, math_type_ const *centroid,
+void shapes_centered_(nk::matrix_view<in_type_> points, std::size_t index, math_type_ const *centroid,
                       math_type_ *centered) noexcept {
     for (std::size_t axis = 0; axis != 3; ++axis)
-        centered[axis] = math_type_(to_double(in_type_::from_raw(points[index * 3 + axis]))) - centroid[axis];
+        centered[axis] = widen<math_type_>(points.operator[](index, axis)) - centroid[axis];
 }
 
 /** The dot product of two 3D vectors. */
@@ -398,8 +398,9 @@ math_type_ shapes_dot_(math_type_ const *left, math_type_ const *right) noexcept
  *  choices of a by the next harmonic that tells them apart, as @c shapes/serial.h settles a tied
  *  plane. First orients c by Σh³. */
 template <typename in_type_, typename math_type_>
-void shapes_turn_plane_(typename in_type_::raw_t const *points, std::size_t count, math_type_ const *centroid,
-                        math_type_ tie_tolerance, math_type_ *basis) noexcept {
+void shapes_turn_plane_(nk::matrix_view<in_type_> points, math_type_ const *centroid, math_type_ tie_tolerance,
+                        math_type_ *basis) noexcept {
+    std::size_t const count = points.extent(0);
     using math_t = math_type_;
     math_t const zero(0.0), one(1.0);
     math_t centered[3], cubes = zero, cube_magnitudes = zero;
@@ -484,8 +485,9 @@ void shapes_turn_plane_(typename in_type_::raw_t const *points, std::size_t coun
  *  cubic clears @p tie_tolerance , completes a proper basis and turns the plane about c, as
  *  @c shapes/serial.h settles three tied eigenvalues. */
 template <typename in_type_, typename math_type_>
-void shapes_pick_axis_(typename in_type_::raw_t const *points, std::size_t count, math_type_ const *centroid,
-                       math_type_ tie_tolerance, math_type_ *basis) noexcept {
+void shapes_pick_axis_(nk::matrix_view<in_type_> points, math_type_ const *centroid, math_type_ tie_tolerance,
+                       math_type_ *basis) noexcept {
+    std::size_t const count = points.extent(0);
     using math_t = math_type_;
     math_t const zero(0.0);
     math_t centered[3], candidate[3], cube_magnitudes = zero, best_cubes = zero, best_quartics = zero;
@@ -524,16 +526,16 @@ void shapes_pick_axis_(typename in_type_::raw_t const *points, std::size_t count
     // b = c × a completes a proper basis
     for (int cell = 0; cell != 3; ++cell)
         basis[3 + cell] = axis[(cell + 1) % 3] * basis[(cell + 2) % 3] - axis[(cell + 2) % 3] * basis[(cell + 1) % 3];
-    shapes_turn_plane_<in_type_>(points, count, centroid, tie_tolerance, basis);
+    shapes_turn_plane_<in_type_>(points, centroid, tie_tolerance, basis);
 }
 
 /** Settles the eigenvector columns of @p frame , sorted by the descending @p eigenvalues , where
  *  neighbors tie within the serial tolerance: rounding alone picks tied eigenvectors, so higher
  *  moments settle them as @c shapes/serial.h does. */
 template <typename in_type_, typename math_type_>
-void shapes_settle_ties_(typename in_type_::raw_t const *points, std::size_t count, math_type_ const *centroid,
-                         math_type_ const *eigenvalues, math_type_ *frame) noexcept {
-    math_type_ const tie_tolerance(std::is_same_v<in_type_, f16_t> ? 0x1p-7 : 0x1p-16);
+void shapes_settle_ties_(nk::matrix_view<in_type_> points, math_type_ const *centroid, math_type_ const *eigenvalues,
+                         math_type_ *frame) noexcept {
+    math_type_ const tie_tolerance(in_type_::mantissa_bits() < f32_t::mantissa_bits() ? 0x1p-7 : 0x1p-16);
     bool const upper_tied = eigenvalues[0] - eigenvalues[1] <= tie_tolerance * eigenvalues[0];
     bool const lower_tied = eigenvalues[1] - eigenvalues[2] <= tie_tolerance * eigenvalues[0];
     if (!upper_tied && !lower_tied) return;
@@ -542,8 +544,8 @@ void shapes_settle_ties_(typename in_type_::raw_t const *points, std::size_t cou
     math_type_ basis[9];
     for (std::size_t row = 0; row != 3; ++row)
         for (std::size_t cell = 0; cell != 3; ++cell) basis[row * 3 + cell] = frame[cell * 3 + (first + row) % 3];
-    if (upper_tied && lower_tied) shapes_pick_axis_<in_type_>(points, count, centroid, tie_tolerance, basis);
-    else shapes_turn_plane_<in_type_>(points, count, centroid, tie_tolerance, basis);
+    if (upper_tied && lower_tied) shapes_pick_axis_<in_type_>(points, centroid, tie_tolerance, basis);
+    else shapes_turn_plane_<in_type_>(points, centroid, tie_tolerance, basis);
     for (std::size_t row = 0; row != 3; ++row)
         for (std::size_t cell = 0; cell != 3; ++cell) frame[cell * 3 + (first + row) % 3] = basis[row * 3 + cell];
 }
@@ -560,36 +562,36 @@ struct shapes_reference_cloud_ {
     math_type_ principal_axes[9] {};
 
     /** The packed points, x, y and z of each in turn. */
-    std::vector<math_type_> coordinates;
+    nk::matrix<math_type_> coordinates;
 
-    math_type_ coordinate(std::size_t point, std::size_t axis) const noexcept { return coordinates[point * 3 + axis]; }
     void frame(math_type_ *matrix) const noexcept {
         for (std::size_t i = 0; i != 9; ++i) matrix[i] = principal_axes[i];
     }
 };
 
-/** Packs one cloud by the algorithm of @c shapes.h in @p math_type_, divided by its RMS distance
- *  from the centroid when @p kind_ is @c nk_kernel_shapes_pack_normalized_k. */
-template <typename in_type_, typename math_type_, nk_kernel_kind_t kind_>
-shapes_reference_cloud_<math_type_> shapes_pack_reference(typename in_type_::raw_t const *points, std::size_t count) {
-    using raw_t = typename in_type_::raw_t;
-    using math_t = math_type_;
+/** Packs one @b [points,3] cloud by the algorithm of @c shapes.h in the input's reference type,
+ *  dividing by its RMS distance from the centroid for @c nk_kernel_shapes_pack_normalized_k. */
+template <typename in_type_, nk_kernel_kind_t kind_ = nk_kernel_shapes_pack_k>
+shapes_reference_cloud_<reference_for<in_type_>> shapes_pack_reference(nk::matrix_view<in_type_> points) {
+    using math_t = reference_for<in_type_>;
+    std::size_t const count = points.extent(0);
     shapes_reference_cloud_<math_t> cloud;
     cloud.points = count;
     for (std::size_t axis = 0; axis != 3; ++axis) cloud.principal_axes[axis * 4] = math_t(1.0);
     if (!count) return cloud;
-    auto const widen = [](raw_t value) noexcept { return math_t(to_double(in_type_::from_raw(value))); };
     math_t const count_math = math_t(to_double(count));
     math_t centroid[3] {};
     for (std::size_t i = 0; i != count; ++i)
-        for (std::size_t axis = 0; axis != 3; ++axis) centroid[axis] = centroid[axis] + widen(points[i * 3 + axis]);
+        for (std::size_t axis = 0; axis != 3; ++axis)
+            centroid[axis] = centroid[axis] + widen<math_t>(points.operator[](i, axis));
     for (math_t &value : centroid) value = value / count_math;
 
     // The 6 unique entries in the order Jacobi takes them: c00, c10, c11, c20, c21, c22
     math_t covariance[6] {};
     for (std::size_t i = 0; i != count; ++i) {
-        math_t const x = widen(points[i * 3 + 0]) - centroid[0], y = widen(points[i * 3 + 1]) - centroid[1],
-                     z = widen(points[i * 3 + 2]) - centroid[2];
+        math_t const x = widen<math_t>(points.operator[](i, 0)) - centroid[0],
+                     y = widen<math_t>(points.operator[](i, 1)) - centroid[1],
+                     z = widen<math_t>(points.operator[](i, 2)) - centroid[2];
         covariance[0] = covariance[0] + x * x, covariance[1] = covariance[1] + y * x;
         covariance[2] = covariance[2] + y * y, covariance[3] = covariance[3] + z * x;
         covariance[4] = covariance[4] + z * y, covariance[5] = covariance[5] + z * z;
@@ -599,7 +601,8 @@ shapes_reference_cloud_<math_type_> shapes_pack_reference(typename in_type_::raw
     math_t scale(1.0);
     if constexpr (kind_ == nk_kernel_shapes_pack_normalized_k) {
         bool coincident = true;
-        for (std::size_t i = 0; i != count * 3; ++i) coincident &= widen(points[i]) == widen(points[i % 3]);
+        for (std::size_t i = 0; i != count * 3; ++i)
+            coincident &= widen<math_t>(points[i]) == widen<math_t>(points[i % 3]);
         math_t const spread = covariance[0] + covariance[2] + covariance[5];
         if (!coincident && math_t(0.0) < spread) scale = square_root_reference(spread);
     }
@@ -609,22 +612,23 @@ shapes_reference_cloud_<math_type_> shapes_pack_reference(typename in_type_::raw
     quaternion_to_mat3x3_(quaternion, frame);
     math_t eigenvalues[3] = {covariance[0], covariance[2], covariance[5]};
     sort_eigenvectors_(eigenvalues, frame);
-    shapes_settle_ties_<in_type_>(points, count, centroid, eigenvalues, frame);
+    shapes_settle_ties_<in_type_>(points, centroid, eigenvalues, frame);
     mat3x3_to_quaternion_(frame, quaternion);
     quaternion_to_mat3x3_(quaternion, frame);
 
     // Rounding into the input type past its range goes through a power of two, as packing divides
     // such clouds by one, and as rounding commutes with it, by the least that keeps them finite
-    cloud.coordinates.resize(count * 3);
+    auto coordinates = resize_matrix(cloud.coordinates, count, 3);
     nk_f64_t largest = 0;
     for (std::size_t i = 0; i != count; ++i) {
-        math_t const centered[3] = {widen(points[i * 3 + 0]) - centroid[0], widen(points[i * 3 + 1]) - centroid[1],
-                                    widen(points[i * 3 + 2]) - centroid[2]};
+        math_t const centered[3] = {widen<math_t>(points.operator[](i, 0)) - centroid[0],
+                                    widen<math_t>(points.operator[](i, 1)) - centroid[1],
+                                    widen<math_t>(points.operator[](i, 2)) - centroid[2]};
         for (std::size_t axis = 0; axis != 3; ++axis) {
             math_t const value = (frame[0 * 3 + axis] * centered[0] + frame[1 * 3 + axis] * centered[1] +
                                   frame[2 * 3 + axis] * centered[2]) /
                                  scale;
-            cloud.coordinates[i * 3 + axis] = value;
+            coordinates.operator[](i, axis) = value;
             largest = nk::max_of(largest, std::fabs(to_double(value)));
         }
     }
@@ -632,9 +636,9 @@ shapes_reference_cloud_<math_type_> shapes_pack_reference(typename in_type_::raw
     while (largest / storage > to_double(in_type_::finite_max())) storage *= 2;
     math_t moments[6] {}, max_norm {};
     for (std::size_t i = 0; i != count; ++i) {
-        math_t *packed = &cloud.coordinates[i * 3];
+        auto packed = coordinates.row(i);
         for (std::size_t axis = 0; axis != 3; ++axis)
-            packed[axis] = widen(narrow<in_type_>(to_double(packed[axis]) / storage).raw_) * math_t(storage);
+            packed[axis] = widen<math_t>(narrow<in_type_>(to_double(packed[axis]) / storage)) * math_t(storage);
         moments[0] = moments[0] + packed[0] * packed[0], moments[1] = moments[1] + packed[1] * packed[0];
         moments[2] = moments[2] + packed[1] * packed[1], moments[3] = moments[3] + packed[2] * packed[0];
         moments[4] = moments[4] + packed[2] * packed[1], moments[5] = moments[5] + packed[2] * packed[2];
@@ -657,38 +661,31 @@ shapes_reference_cloud_<math_type_> shapes_pack_reference(typename in_type_::raw
     return cloud;
 }
 
-/** Packs every cloud of @p clouds as @c shapes_pack_reference does, plainly or normalized by
- *  @p kind_. */
-template <typename in_type_, typename math_type_, nk_kernel_kind_t kind_>
-std::vector<shapes_reference_cloud_<math_type_>> shapes_pack_references_(
+/** Packs the ragged clouds once for both the reference distances and the storage bounds. */
+template <typename in_type_>
+std::vector<shapes_reference_cloud_<reference_for<in_type_>>> shapes_pack_references_(
     std::span<std::span<in_type_ const> const> clouds) {
-    std::vector<shapes_reference_cloud_<math_type_>> packs;
+    std::vector<shapes_reference_cloud_<reference_for<in_type_>>> packs;
     packs.reserve(clouds.size());
     for (std::span<in_type_ const> cloud : clouds)
-        packs.push_back(shapes_pack_reference<in_type_, math_type_, kind_>(
-            reinterpret_cast<typename in_type_::raw_t const *>(cloud.data()), cloud.size() / 3));
+        packs.push_back(shapes_pack_reference<in_type_>({cloud.data(), cloud.size() / 3, 3}));
     return packs;
 }
 
-/** Chamfer or Hausdorff of every pair of clouds in @p distance_type_, by the 8-flip passes of
- *  @c shapes.h over the packs the reference makes of them. */
-template <typename in_type_, nk_kernel_kind_t kind_, nk_kernel_kind_t pack_kind_ = nk_kernel_shapes_pack_k,
-          typename distance_type_, typename rotation_type_>
-void shapes_nearest_reference(std::span<std::span<in_type_ const> const> a_clouds,
-                              std::span<std::span<in_type_ const> const> b_clouds, distance_type_ *results,
-                              std::size_t results_stride, rotation_type_ *rotations) {
-    using math_t = distance_type_;
-    std::size_t const rows = a_clouds.size(), columns = b_clouds.size();
-    std::vector<shapes_reference_cloud_<math_t>> const a_packs = shapes_pack_references_<in_type_, math_t, pack_kind_>(
-        a_clouds);
-    std::vector<shapes_reference_cloud_<math_t>> const b_packs = shapes_pack_references_<in_type_, math_t, pack_kind_>(
-        b_clouds);
+/** Chamfer or Hausdorff distances in @p results for every pair of reference packs, by the 8-flip
+ *  passes of @c shapes.h. Optional @p rotations stores the winning rotations as 3 × 3 matrices. */
+template <typename in_type_, nk_kernel_kind_t kind_>
+void shapes_nearest_reference(std::span<shapes_reference_cloud_<reference_for<in_type_>> const> a_packs,
+                              std::span<shapes_reference_cloud_<reference_for<in_type_>> const> b_packs,
+                              nk::matrix_span<reference_for<in_type_>> results,
+                              nk::tensor_span<reference_for<in_type_>, 4> rotations = {}) {
+    using math_t = reference_for<in_type_>;
+    std::size_t const rows = a_packs.size(), columns = b_packs.size();
     for (std::size_t row = 0; row != rows; ++row)
         for (std::size_t column = 0; column != columns; ++column) {
             shapes_reference_cloud_<math_t> const &a = a_packs[row], &b = b_packs[column];
-            distance_type_ &result = reinterpret_cast<distance_type_ *>(reinterpret_cast<char *>(results) +
-                                                                        row * results_stride)[column];
-            rotation_type_ *rotation = rotations ? rotations + (row * columns + column) * 9 : nullptr;
+            math_t &result = results.operator[](row, column);
+            math_t *rotation = rotations ? &rotations.operator[](row, column, 0, 0) : nullptr;
             if (!a.points || !b.points) {
                 result = a.points == b.points ? math_t(0.0) : math_t::positive_infinity();
                 if (rotation) shapes_write_identity_(rotation);
@@ -697,8 +694,8 @@ void shapes_nearest_reference(std::span<std::span<in_type_ const> const> a_cloud
             auto const squared = [&](std::size_t i, std::size_t j, unsigned flip) noexcept {
                 math_t sum {};
                 for (std::size_t axis = 0; axis != 3; ++axis) {
-                    math_t const ai = a.coordinate(i, axis);
-                    math_t const bj = b.coordinate(j, axis);
+                    math_t const ai = a.coordinates.operator[](i, axis);
+                    math_t const bj = b.coordinates.operator[](j, axis);
                     math_t const difference = (flip >> axis) & 1 ? ai + bj : ai - bj;
                     sum = sum + difference * difference;
                 }
@@ -738,58 +735,54 @@ void shapes_nearest_reference(std::span<std::span<in_type_ const> const> a_cloud
         }
 }
 
-/** Superposed RMSD of every pair in @p distance_type_: the proper rotation the SVD of the
+/** Superposed RMSD of every pair in @p results using the proper rotation the SVD of the
  *  cross-covariance H = Σ bᵢ × aᵢᵀ yields, then Σ‖aᵢ − R × bᵢ‖² summed directly. Every cloud must
  *  hold as many points as the first, and empty ones score zero. */
-template <typename in_type_, typename distance_type_>
-status_t shapes_rmsds_reference(std::span<std::span<in_type_ const> const> a_clouds,
-                                std::span<std::span<in_type_ const> const> b_clouds, distance_type_ *results,
-                                std::size_t results_stride) {
-    using math_t = distance_type_;
-    std::size_t const rows = a_clouds.size(), columns = b_clouds.size();
+template <typename in_type_>
+status_t shapes_rmsds_reference(std::span<shapes_reference_cloud_<reference_for<in_type_>> const> a_packs,
+                                std::span<shapes_reference_cloud_<reference_for<in_type_>> const> b_packs,
+                                nk::matrix_span<reference_for<in_type_>> results) {
+    using math_t = reference_for<in_type_>;
+    std::size_t const rows = a_packs.size(), columns = b_packs.size();
     if (!rows || !columns) return status_t::success_k;
-    std::size_t const points = a_clouds[0].size() / 3;
-    for (std::span<in_type_ const> cloud : a_clouds)
-        if (cloud.size() / 3 != points) return status_t::unexpected_dimensions_k;
-    for (std::span<in_type_ const> cloud : b_clouds)
-        if (cloud.size() / 3 != points) return status_t::unexpected_dimensions_k;
-    std::vector<shapes_reference_cloud_<math_t>> const a_packs =
-        shapes_pack_references_<in_type_, math_t, nk_kernel_shapes_pack_k>(a_clouds);
-    std::vector<shapes_reference_cloud_<math_t>> const b_packs =
-        shapes_pack_references_<in_type_, math_t, nk_kernel_shapes_pack_k>(b_clouds);
-    // One pass per pair, its row and column read off the pair's index
-    for (std::size_t pair = 0; pair != rows * columns; ++pair) {
-        std::size_t const row = pair / columns, column = pair % columns;
-        shapes_reference_cloud_<math_t> const &a = a_packs[row], &b = b_packs[column];
-        distance_type_ &result = reinterpret_cast<distance_type_ *>(reinterpret_cast<char *>(results) +
-                                                                    row * results_stride)[column];
-        if (!points) {
-            result = math_t(0.0);
-            continue;
-        }
-        // Entry 3 × j + k of H sums b_j × a_k over the points
-        math_t cross[9] {};
-        for (std::size_t i = 0; i != points; ++i)
-            for (std::size_t entry = 0; entry != 9; ++entry)
-                cross[entry] = cross[entry] + b.coordinate(i, entry / 3) * a.coordinate(i, entry % 3);
-        math_t svd_u[9], svd_v[9], rotation[9];
-        svd3x3_(cross, svd_u, svd_v);
-        rotation_from_svd_(svd_u, svd_v, rotation);
-        // A reflection flips the axis of the smallest singular value back into a rotation
-        if (det3x3_(rotation) < math_t(0.0)) {
-            for (std::size_t axis = 0; axis != 3; ++axis) svd_v[axis * 3 + 2] = math_t(0.0) - svd_v[axis * 3 + 2];
-            rotation_from_svd_(svd_u, svd_v, rotation);
-        }
-        math_t sum {};
-        for (std::size_t i = 0; i != points; ++i)
-            for (std::size_t axis = 0; axis != 3; ++axis) {
-                math_t const residual = a.coordinate(i, axis) - rotation[axis * 3 + 0] * b.coordinate(i, 0) -
-                                        rotation[axis * 3 + 1] * b.coordinate(i, 1) -
-                                        rotation[axis * 3 + 2] * b.coordinate(i, 2);
-                sum = sum + residual * residual;
+    std::size_t const points = a_packs[0].points;
+    for (auto const &cloud : a_packs)
+        if (cloud.points != points) return status_t::unexpected_dimensions_k;
+    for (auto const &cloud : b_packs)
+        if (cloud.points != points) return status_t::unexpected_dimensions_k;
+    for (std::size_t row = 0; row != rows; ++row)
+        for (std::size_t column = 0; column != columns; ++column) {
+            shapes_reference_cloud_<math_t> const &a = a_packs[row], &b = b_packs[column];
+            math_t &result = results.operator[](row, column);
+            if (!points) {
+                result = math_t(0.0);
+                continue;
             }
-        result = square_root_reference(sum / math_t(to_double(points)));
-    }
+            // Entry 3 × j + k of H sums b_j × a_k over the points
+            math_t cross[9] {};
+            for (std::size_t i = 0; i != points; ++i)
+                for (std::size_t entry = 0; entry != 9; ++entry)
+                    cross[entry] = cross[entry] +
+                                   b.coordinates.operator[](i, entry / 3) * a.coordinates.operator[](i, entry % 3);
+            math_t svd_u[9], svd_v[9], rotation[9];
+            svd3x3_(cross, svd_u, svd_v);
+            rotation_from_svd_(svd_u, svd_v, rotation);
+            // A reflection flips the axis of the smallest singular value back into a rotation
+            if (det3x3_(rotation) < math_t(0.0)) {
+                for (std::size_t axis = 0; axis != 3; ++axis) svd_v[axis * 3 + 2] = math_t(0.0) - svd_v[axis * 3 + 2];
+                rotation_from_svd_(svd_u, svd_v, rotation);
+            }
+            math_t sum {};
+            for (std::size_t i = 0; i != points; ++i)
+                for (std::size_t axis = 0; axis != 3; ++axis) {
+                    math_t const residual = a.coordinates.operator[](i, axis) -
+                                            rotation[axis * 3 + 0] * b.coordinates.operator[](i, 0) -
+                                            rotation[axis * 3 + 1] * b.coordinates.operator[](i, 1) -
+                                            rotation[axis * 3 + 2] * b.coordinates.operator[](i, 2);
+                    sum = sum + residual * residual;
+                }
+            result = square_root_reference(sum / math_t(to_double(points)));
+        }
     return status_t::success_k;
 }
 
@@ -803,8 +796,8 @@ int shapes_compare_(shapes_reference_cloud_<math_type_> const &a,
     if (a.max_radius != b.max_radius) return a.max_radius < b.max_radius ? -1 : 1;
     for (std::size_t axis = 0; axis != 3; ++axis)
         for (std::size_t point = 0; point != a.points; ++point)
-            if (a.coordinate(point, axis) != b.coordinate(point, axis))
-                return a.coordinate(point, axis) < b.coordinate(point, axis) ? -1 : 1;
+            if (a.coordinates.operator[](point, axis) != b.coordinates.operator[](point, axis))
+                return a.coordinates.operator[](point, axis) < b.coordinates.operator[](point, axis) ? -1 : 1;
     return 0;
 }
 
@@ -821,7 +814,7 @@ void scaled_cloud(nk::vector<scalar_type_> const &cloud, nk_f64_t factor, nk::ve
  *  packed points or their squares overflow unless packing divides them by a power of two. */
 template <typename scalar_type_>
 nk_f64_t range_power(std::initializer_list<nk::vector<scalar_type_> const *> clouds) noexcept {
-    if constexpr (std::is_same_v<scalar_type_, f64_t>) return 0x1p664;
+    if constexpr (scalar_type_::max_exponent() > 1023) return 0x1p664;
     nk_f64_t largest = 0;
     for (nk::vector<scalar_type_> const *cloud : clouds)
         for (std::size_t i = 0; i != cloud->size_values(); ++i)
@@ -833,7 +826,7 @@ nk_f64_t range_power(std::initializer_list<nk::vector<scalar_type_> const *> clo
  *  whatever their length, and one per term otherwise. */
 template <typename scalar_type_>
 nk_f64_t shapes_sum_terms(std::size_t points) noexcept {
-    return std::is_same_v<scalar_type_, f64_t> ? 8 : to_double(points);
+    return scalar_type_::max_exponent() > 1023 ? 8 : to_double(points);
 }
 
 /**
@@ -1019,19 +1012,15 @@ struct shapes_simplex_ {
         for (;;) {
             dual_t entering_cost {};
             std::size_t entering = arcs, arc = cursor, block_start = cursor, in_block = 0;
-            bool found = false;
             for (std::size_t scanned = 0; scanned != arcs; ++scanned) {
                 if (dual_t const value = reduced(arc); value < entering_cost) entering_cost = value, entering = arc;
                 arc = arc + 1 == arcs ? 0 : arc + 1;
                 if (++in_block == block || scanned + 1 == arcs) {
-                    if (entering_cost < threshold) {
-                        found = true;
-                        break;
-                    }
+                    if (entering_cost < threshold) break;
                     in_block = 0, block_start = arc;
                 }
             }
-            if (!found) return;
+            if (!(entering_cost < threshold)) return;
             dual_t const tie_cost = entering_cost + tolerance;
             for (std::size_t tied = block_start; tied != entering; tied = tied + 1 == arcs ? 0 : tied + 1)
                 if (dual_t const value = reduced(tied); value < tie_cost) {
@@ -1106,7 +1095,7 @@ struct shapes_simplex_ {
 /** The transport references' workspace arrays, each on an @c nk_default_alignment_k boundary. */
 template <typename math_type_>
 struct shapes_transport_workspace_ {
-    math_type_ *row_points = nullptr, *column_points = nullptr, *rotated_columns = nullptr;
+    math_type_ *rotated_columns = nullptr;
     shapes_simplex_<math_type_> simplex;
 
     /** The best proper and improper plans, as (row, column, flow) triples. */
@@ -1119,8 +1108,8 @@ struct shapes_transport_workspace_ {
 };
 
 template <typename value_type_>
-value_type_ *shapes_carve_(char *base, std::size_t &offset, std::size_t count) noexcept {
-    value_type_ *carved = base ? reinterpret_cast<value_type_ *>(base + offset) : nullptr;
+value_type_ *shapes_carve_(std::span<nk::byte_t> base, std::size_t &offset, std::size_t count) noexcept {
+    value_type_ *carved = base.empty() ? nullptr : reinterpret_cast<value_type_ *>(base.data() + offset);
     offset += nk_size_round_up_to_multiple_(count * sizeof(value_type_), nk_default_alignment_k);
     return carved;
 }
@@ -1130,7 +1119,7 @@ value_type_ *shapes_carve_(char *base, std::size_t &offset, std::size_t count) n
  *  matrices of @p row_points × @p column_points cells and @p row_points² + @p column_points²
  *  distances, which fit either canonical order of a pair. */
 template <typename math_type_, nk_kernel_kind_t kind_>
-std::size_t shapes_transport_layout_(shapes_transport_workspace_<math_type_> &workspace, char *base,
+std::size_t shapes_transport_layout_(shapes_transport_workspace_<math_type_> &workspace, std::span<nk::byte_t> base,
                                      std::size_t row_points, std::size_t column_points) noexcept {
     std::size_t offset = 0;
     std::size_t const points = row_points < column_points ? column_points : row_points;
@@ -1139,8 +1128,6 @@ std::size_t shapes_transport_layout_(shapes_transport_workspace_<math_type_> &wo
                                                                   nk_default_alignment_k) /
                                     sizeof(std::uint32_t);
     std::size_t const plan_values = 3 * plan_stride;
-    workspace.row_points = shapes_carve_<math_type_>(base, offset, 3 * points);
-    workspace.column_points = shapes_carve_<math_type_>(base, offset, 3 * points);
     workspace.rotated_columns = shapes_carve_<math_type_>(base, offset, 3 * points);
     workspace.simplex.parent = shapes_carve_<std::uint32_t>(base, offset, nodes);
     workspace.simplex.flow = shapes_carve_<std::uint32_t>(base, offset, nodes);
@@ -1181,17 +1168,17 @@ nk_f64_t rotation_fit(shapes_reference_cloud_<reference_type_> const &a,
                     turn[row * 3 + column] = turn[row * 3 + column] +
                                              a_frame[i * 3 + row] * shapes_output_<reference_t>(rotation[i * 3 + j]) *
                                                  b_frame[j * 3 + column];
-    std::vector<reference_t> a_points(a.points * 3), b_points(b.points * 3);
-    for (std::size_t i = 0; i != a.points; ++i)
-        for (std::size_t axis = 0; axis != 3; ++axis) a_points[i * 3 + axis] = a.coordinate(i, axis);
+    std::vector<reference_t> rotated(b.points * 3);
+    nk::matrix_span<reference_t> b_points {rotated.data(), b.points, 3};
     for (std::size_t j = 0; j != b.points; ++j)
         for (std::size_t axis = 0; axis != 3; ++axis)
             for (std::size_t k = 0; k != 3; ++k)
-                b_points[j * 3 + axis] = b_points[j * 3 + axis] + turn[axis * 3 + k] * b.coordinate(j, k);
+                b_points.operator[](j, axis) = b_points.operator[](j, axis) +
+                                               turn[axis * 3 + k] * b.coordinates.operator[](j, k);
     auto const squared = [&](std::size_t i, std::size_t j) {
         reference_t sum {};
         for (std::size_t axis = 0; axis != 3; ++axis) {
-            reference_t const difference = a_points[i * 3 + axis] - b_points[j * 3 + axis];
+            reference_t const difference = a.coordinates.operator[](i, axis) - b_points.operator[](j, axis);
             sum = sum + difference * difference;
         }
         return sum;
@@ -1218,10 +1205,9 @@ nk_f64_t rotation_fit(shapes_reference_cloud_<reference_type_> const &a,
     }
     else {
         shapes_transport_workspace_<reference_t> arrays;
-        auto workspace = make_vector<std::byte>(
-            shapes_transport_layout_<reference_t, wassersteinprocrustes_k>(arrays, nullptr, a.points, b.points));
-        shapes_transport_layout_<reference_t, wassersteinprocrustes_k>(
-            arrays, reinterpret_cast<char *>(workspace.raw_values_data()), a.points, b.points);
+        auto workspace = make_vector<nk::byte_t>(
+            shapes_transport_layout_<reference_t, wassersteinprocrustes_k>(arrays, {}, a.points, b.points));
+        shapes_transport_layout_<reference_t, wassersteinprocrustes_k>(arrays, workspace, a.points, b.points);
         using dual_t = typename shapes_simplex_<reference_t>::dual_t;
         reference_t const radii = a.max_radius + b.max_radius;
         arrays.simplex.rows = a.points, arrays.simplex.columns = b.points;
@@ -1236,7 +1222,7 @@ nk_f64_t rotation_fit(shapes_reference_cloud_<reference_type_> const &a,
  *  @brief Wasserstein-Procrustes of one ordered pair, the best squared plan value of 8 flip starts.
  *  @param[out] rotation The best start's rotation in the packed frames, taking @p b onto @p a.
  *
- *  It leaves the widened clouds and the best proper and improper plans in @p workspace, where
+ *  It leaves the best proper and improper plans in @p workspace, where
  *  Gromov-Wasserstein reads them.
  */
 template <typename math_type_>
@@ -1246,12 +1232,8 @@ math_type_ shapes_procrustes_pair_(shapes_reference_cloud_<math_type_> const &a,
                                    nk_dtype_t dtype) noexcept {
     using math_t = math_type_;
     std::size_t const n = a.points, m = b.points;
-    math_t *const a_points = workspace.row_points, *const b_points = workspace.column_points;
-    math_t *const rotated = workspace.rotated_columns;
-    for (std::size_t i = 0; i != n; ++i)
-        for (std::size_t axis = 0; axis != 3; ++axis) a_points[i * 3 + axis] = a.coordinate(i, axis);
-    for (std::size_t j = 0; j != m; ++j)
-        for (std::size_t axis = 0; axis != 3; ++axis) b_points[j * 3 + axis] = b.coordinate(j, axis);
+    auto const a_points = a.coordinates.view(), b_points = b.coordinates.view();
+    nk::matrix_span<math_t> rotated {workspace.rotated_columns, m, 3};
 
     shapes_simplex_<math_t> &simplex = workspace.simplex;
     simplex.rows = n, simplex.columns = m;
@@ -1263,17 +1245,18 @@ math_type_ shapes_procrustes_pair_(shapes_reference_cloud_<math_type_> const &a,
     auto const cost = [&](std::size_t i, std::size_t j) noexcept {
         math_t squared {};
         for (std::size_t axis = 0; axis != 3; ++axis) {
-            math_t const difference = a_points[i * 3 + axis] - rotated[j * 3 + axis];
+            math_t const difference = a_points.operator[](i, axis) - rotated.operator[](j, axis);
             squared = squared + difference * difference;
         }
         return squared;
     };
-    auto const save_plan = [&](std::uint32_t *plan, std::size_t &arcs) noexcept {
+    auto const save_plan = [&](std::uint32_t *storage, std::size_t &arcs) noexcept {
+        nk::matrix_span<std::uint32_t> plan {storage, n + m - 1, 3};
         arcs = 0;
         simplex.arcs([&](std::size_t row, std::size_t column, std::uint32_t moved) noexcept {
-            plan[arcs * 3 + 0] = static_cast<std::uint32_t>(row),
-                            plan[arcs * 3 + 1] = static_cast<std::uint32_t>(column);
-            plan[arcs * 3 + 2] = moved, ++arcs;
+            plan.operator[](arcs, 0) = static_cast<std::uint32_t>(row),
+                                  plan.operator[](arcs, 1) = static_cast<std::uint32_t>(column);
+            plan.operator[](arcs, 2) = moved, ++arcs;
         });
     };
 
@@ -1287,9 +1270,9 @@ math_type_ shapes_procrustes_pair_(shapes_reference_cloud_<math_type_> const &a,
         for (std::size_t round = 0;; ++round) {
             for (std::size_t j = 0; j != m; ++j)
                 for (std::size_t axis = 0; axis != 3; ++axis)
-                    rotated[j * 3 + axis] = current[axis * 3 + 0] * b_points[j * 3 + 0] +
-                                            current[axis * 3 + 1] * b_points[j * 3 + 1] +
-                                            current[axis * 3 + 2] * b_points[j * 3 + 2];
+                    rotated.operator[](j, axis) = current[axis * 3 + 0] * b_points.operator[](j, 0) +
+                                                  current[axis * 3 + 1] * b_points.operator[](j, 1) +
+                                                  current[axis * 3 + 2] * b_points.operator[](j, 2);
             if (round == 0) simplex.northwest_corner(cost);
             else simplex.recompute_potentials(cost);
             simplex.solve(cost, tolerance);
@@ -1307,8 +1290,9 @@ math_type_ shapes_procrustes_pair_(shapes_reference_cloud_<math_type_> const &a,
                 math_t const weight = math_t(to_double(moved)) / mass;
                 for (std::size_t b_axis = 0; b_axis != 3; ++b_axis)
                     for (std::size_t a_axis = 0; a_axis != 3; ++a_axis)
-                        cross[b_axis * 3 + a_axis] = cross[b_axis * 3 + a_axis] +
-                                                     weight * b_points[j * 3 + b_axis] * a_points[i * 3 + a_axis];
+                        cross[b_axis * 3 + a_axis] = cross[b_axis * 3 + a_axis] + weight *
+                                                                                      b_points.operator[](j, b_axis) *
+                                                                                      a_points.operator[](i, a_axis);
             });
             math_t svd_u[9], svd_v[9];
             svd3x3_(cross, svd_u, svd_v);
@@ -1351,43 +1335,45 @@ shapes_wide_<math_type_> shapes_gromov_pair_(shapes_reference_cloud_<math_type_>
     wide_t const tolerance = shapes_output_<wide_t>(radii * radii) *
                              wide_t(nk_shapes_transport_tolerance_(dtype, n + m));
 
-    math_t const *const a_points = workspace.row_points, *const b_points = workspace.column_points;
-    wide_t *const row_distances = workspace.distances, *const column_distances = workspace.distances + n * n;
-    wide_t *const plan = workspace.plan, *const gradient = workspace.gradient;
-    wide_t *const vertex_gradient = workspace.vertex_gradient;
-    auto const distances = [](math_t const *points, std::size_t count, wide_t *matrix) noexcept {
+    auto const a_points = a.coordinates.view(), b_points = b.coordinates.view();
+    nk::matrix_span<wide_t> row_distances {workspace.distances, n, n};
+    nk::matrix_span<wide_t> column_distances {workspace.distances + row_distances.numel(), m, m};
+    nk::matrix_span<wide_t> plan {workspace.plan, n, m}, gradient {workspace.gradient, n, m};
+    nk::matrix_span<wide_t> vertex_gradient {workspace.vertex_gradient, n, m};
+    auto const distances = [](nk::matrix_view<math_t> points, nk::matrix_span<wide_t> matrix) noexcept {
+        std::size_t const count = points.extent(0);
         wide_t sum {};
         for (std::size_t i = 0; i != count; ++i)
             for (std::size_t k = 0; k != count; ++k) {
                 wide_t squared {};
                 for (std::size_t axis = 0; axis != 3; ++axis) {
-                    wide_t const difference = shapes_output_<wide_t>(points[i * 3 + axis]) -
-                                              shapes_output_<wide_t>(points[k * 3 + axis]);
+                    wide_t const difference = shapes_output_<wide_t>(points.operator[](i, axis)) -
+                                              shapes_output_<wide_t>(points.operator[](k, axis));
                     squared = squared + difference * difference;
                 }
-                matrix[i * count + k] = square_root_reference(squared);
-                sum = sum + matrix[i * count + k] * matrix[i * count + k];
+                matrix.operator[](i, k) = square_root_reference(squared);
+                sum = sum + matrix.operator[](i, k) * matrix.operator[](i, k);
             }
         return sum / wide_t(to_double(count * count));
     };
-    wide_t const row_mean_square = distances(a_points, n, row_distances);
-    wide_t const column_mean_square = distances(b_points, m, column_distances);
+    wide_t const row_mean_square = distances(a_points, row_distances);
+    wide_t const column_mean_square = distances(b_points, column_distances);
 
     shapes_simplex_<math_t> &simplex = workspace.simplex;
     wide_t const mass = wide_t(to_double(n * m));
-    auto const cost = [&](std::size_t i, std::size_t j) noexcept { return wide_t(0.0) - gradient[i * m + j]; };
+    auto const cost = [&](std::size_t i, std::size_t j) noexcept { return wide_t(0.0) - gradient.operator[](i, j); };
     // Dx × V × Dy for a plan V of weighted arcs, written into `target`
-    auto const sparse_product = [&](auto &&for_each_arc, wide_t *target) noexcept {
+    auto const sparse_product = [&](auto &&for_each_arc, nk::matrix_span<wide_t> target) noexcept {
         for (std::size_t cell = 0; cell != n * m; ++cell) target[cell] = wide_t(0.0);
         for_each_arc([&](std::size_t k, std::size_t l, wide_t weight) noexcept {
             for (std::size_t i = 0; i != n; ++i) {
-                wide_t const left = weight * row_distances[i * n + k];
+                wide_t const left = weight * row_distances.operator[](i, k);
                 for (std::size_t j = 0; j != m; ++j)
-                    target[i * m + j] = target[i * m + j] + left * column_distances[l * m + j];
+                    target.operator[](i, j) = target.operator[](i, j) + left * column_distances.operator[](l, j);
             }
         });
     };
-    auto const inner = [&](wide_t const *left, wide_t const *right) noexcept {
+    auto const inner = [&](nk::matrix_view<wide_t> left, nk::matrix_view<wide_t> right) noexcept {
         wide_t sum {};
         for (std::size_t cell = 0; cell != n * m; ++cell) sum = sum + left[cell] * right[cell];
         return sum;
@@ -1395,16 +1381,19 @@ shapes_wide_<math_type_> shapes_gromov_pair_(shapes_reference_cloud_<math_type_>
 
     wide_t best_loss = wide_t::positive_infinity(), best_cross[9] {};
     for (unsigned start = 0; start != 3; ++start) {
-        std::uint32_t const *saved = start == 0 ? workspace.proper_plan : workspace.improper_plan;
+        std::uint32_t const *storage = start == 0 ? workspace.proper_plan : workspace.improper_plan;
         std::size_t const saved_arcs = start == 0 ? workspace.proper_arcs : workspace.improper_arcs;
+        nk::matrix_view<std::uint32_t> const saved {storage, saved_arcs, 3};
         auto const saved_arc_weights = [&](auto &&visit) noexcept {
             for (std::size_t arc = 0; arc != saved_arcs; ++arc)
-                if (saved[arc * 3 + 2])
-                    visit(saved[arc * 3 + 0], saved[arc * 3 + 1], wide_t(to_double(saved[arc * 3 + 2])) / mass);
+                if (saved.operator[](arc, 2))
+                    visit(saved.operator[](arc, 0), saved.operator[](arc, 1),
+                          wide_t(to_double(saved.operator[](arc, 2))) / mass);
         };
         if (start < 2) {
             for (std::size_t cell = 0; cell != n * m; ++cell) plan[cell] = wide_t(0.0);
-            saved_arc_weights([&](std::size_t k, std::size_t l, wide_t weight) noexcept { plan[k * m + l] = weight; });
+            saved_arc_weights(
+                [&](std::size_t k, std::size_t l, wide_t weight) noexcept { plan.operator[](k, l) = weight; });
             sparse_product(saved_arc_weights, gradient);
         }
         else {
@@ -1412,11 +1401,11 @@ shapes_wide_<math_type_> shapes_gromov_pair_(shapes_reference_cloud_<math_type_>
             for (std::size_t cell = 0; cell != n * m; ++cell) plan[cell] = uniform;
             for (std::size_t i = 0; i != n; ++i) {
                 wide_t row_sum {};
-                for (std::size_t k = 0; k != n; ++k) row_sum = row_sum + row_distances[i * n + k];
+                for (std::size_t k = 0; k != n; ++k) row_sum = row_sum + row_distances.operator[](i, k);
                 for (std::size_t j = 0; j != m; ++j) {
                     wide_t column_sum {};
-                    for (std::size_t l = 0; l != m; ++l) column_sum = column_sum + column_distances[l * m + j];
-                    gradient[i * m + j] = row_sum * column_sum / mass;
+                    for (std::size_t l = 0; l != m; ++l) column_sum = column_sum + column_distances.operator[](l, j);
+                    gradient.operator[](i, j) = row_sum * column_sum / mass;
                 }
             }
         }
@@ -1433,8 +1422,8 @@ shapes_wide_<math_type_> shapes_gromov_pair_(shapes_reference_cloud_<math_type_>
             sparse_product(vertex_arc_weights, vertex_gradient);
             wide_t gradient_vertex {}, vertex_vertex {};
             vertex_arc_weights([&](std::size_t k, std::size_t l, wide_t weight) noexcept {
-                gradient_vertex = gradient_vertex + gradient[k * m + l] * weight;
-                vertex_vertex = vertex_vertex + vertex_gradient[k * m + l] * weight;
+                gradient_vertex = gradient_vertex + gradient.operator[](k, l) * weight;
+                vertex_vertex = vertex_vertex + vertex_gradient.operator[](k, l) * weight;
             });
             wide_t const linear = gradient_vertex - gradient_plan;
             if (!(tolerance < wide_t(4.0) * linear)) break;
@@ -1451,7 +1440,7 @@ shapes_wide_<math_type_> shapes_gromov_pair_(shapes_reference_cloud_<math_type_>
             for (std::size_t cell = 0; cell != n * m; ++cell)
                 plan[cell] = keep * plan[cell], gradient[cell] = keep * gradient[cell] + gamma * vertex_gradient[cell];
             vertex_arc_weights([&](std::size_t k, std::size_t l, wide_t weight) noexcept {
-                plan[k * m + l] = plan[k * m + l] + gamma * weight;
+                plan.operator[](k, l) = plan.operator[](k, l) + gamma * weight;
             });
             gradient_plan = inner(gradient, plan);
         }
@@ -1464,9 +1453,9 @@ shapes_wide_<math_type_> shapes_gromov_pair_(shapes_reference_cloud_<math_type_>
                 for (std::size_t b_axis = 0; b_axis != 3; ++b_axis)
                     for (std::size_t a_axis = 0; a_axis != 3; ++a_axis)
                         best_cross[b_axis * 3 + a_axis] = best_cross[b_axis * 3 + a_axis] +
-                                                          plan[i * m + j] *
-                                                              shapes_output_<wide_t>(b_points[j * 3 + b_axis]) *
-                                                              shapes_output_<wide_t>(a_points[i * 3 + a_axis]);
+                                                          plan.operator[](i, j) *
+                                                              shapes_output_<wide_t>(b_points.operator[](j, b_axis)) *
+                                                              shapes_output_<wide_t>(a_points.operator[](i, a_axis));
     }
     // The O(3) Procrustes fit: McAdams keeps U and V proper, folding the sign of det(H′) into σ₃
     wide_t svd_u[9], svd_v[9], fit[9];
@@ -1478,36 +1467,30 @@ shapes_wide_<math_type_> shapes_gromov_pair_(shapes_reference_cloud_<math_type_>
     return best_loss;
 }
 
-/** The transport kinds between every pair, in canonical order, by the templates above. */
-template <typename in_type_, nk_kernel_kind_t kind_, nk_kernel_kind_t pack_kind_ = nk_kernel_shapes_pack_k,
-          typename distance_type_, typename rotation_type_>
-status_t shapes_transport_reference(std::span<std::span<in_type_ const> const> a_clouds,
-                                    std::span<std::span<in_type_ const> const> b_clouds, distance_type_ *results,
-                                    std::size_t results_stride, rotation_type_ *rotations) {
-    using math_t = distance_type_;
-    std::size_t const rows = a_clouds.size(), columns = b_clouds.size();
+/** Solves each transport pair in canonical order. For swapped clouds the optimal distance is
+ *  unchanged but the rotation must transpose back to take the column cloud onto the row cloud. */
+template <typename in_type_, nk_kernel_kind_t kind_>
+status_t shapes_transport_reference(std::span<shapes_reference_cloud_<reference_for<in_type_>> const> a_packs,
+                                    std::span<shapes_reference_cloud_<reference_for<in_type_>> const> b_packs,
+                                    nk::matrix_span<reference_for<in_type_>> results,
+                                    nk::tensor_span<reference_for<in_type_>, 4> rotations = {}) {
+    using math_t = reference_for<in_type_>;
+    std::size_t const rows = a_packs.size(), columns = b_packs.size();
     if (!rows || !columns) return status_t::success_k;
-    std::vector<shapes_reference_cloud_<math_t>> const a_packs = shapes_pack_references_<in_type_, math_t, pack_kind_>(
-        a_clouds);
-    std::vector<shapes_reference_cloud_<math_t>> const b_packs = shapes_pack_references_<in_type_, math_t, pack_kind_>(
-        b_clouds);
     std::size_t row_points = 0, column_points = 0;
     for (shapes_reference_cloud_<math_t> const &pack : a_packs) row_points = nk::max_of(row_points, pack.points);
     for (shapes_reference_cloud_<math_t> const &pack : b_packs) column_points = nk::max_of(column_points, pack.points);
     shapes_transport_workspace_<math_t> arrays;
-    std::size_t const workspace_bytes = shapes_transport_layout_<math_t, kind_>(arrays, nullptr, row_points,
-                                                                                column_points);
-    auto [workspace, workspace_status] = nk::vector<std::byte>::zeros(workspace_bytes + 1);
+    std::size_t const workspace_bytes = shapes_transport_layout_<math_t, kind_>(arrays, {}, row_points, column_points);
+    auto [workspace, workspace_status] = nk::vector<nk::byte_t>::zeros(workspace_bytes + 1);
     if (failed(workspace_status)) return workspace_status;
-    shapes_transport_layout_<math_t, kind_>(arrays, reinterpret_cast<char *>(workspace.raw_values_data()), row_points,
-                                            column_points);
+    shapes_transport_layout_<math_t, kind_>(arrays, workspace, row_points, column_points);
 
     for (std::size_t row = 0; row != rows; ++row)
         for (std::size_t column = 0; column != columns; ++column) {
             shapes_reference_cloud_<math_t> const *a = &a_packs[row], *b = &b_packs[column];
-            distance_type_ &result = reinterpret_cast<distance_type_ *>(reinterpret_cast<char *>(results) +
-                                                                        row * results_stride)[column];
-            rotation_type_ *rotation = rotations ? rotations + (row * columns + column) * 9 : nullptr;
+            math_t &result = results.operator[](row, column);
+            math_t *rotation = rotations ? &rotations.operator[](row, column, 0, 0) : nullptr;
             if (!a->points || !b->points) {
                 result = a->points == b->points ? math_t(0.0) : math_t::positive_infinity();
                 if (rotation) shapes_write_identity_(rotation);
@@ -1521,7 +1504,7 @@ status_t shapes_transport_reference(std::span<std::span<in_type_ const> const> a
             else {
                 // ½ · √loss in the wide type, rounded once into the distance type
                 shapes_wide_<math_t> const loss = shapes_gromov_pair_(*a, *b, arrays, core, in_type_::dtype());
-                result = shapes_output_<distance_type_>(
+                result = shapes_output_<math_t>(
                     square_root_reference(loss < shapes_wide_<math_t>(0.0) ? shapes_wide_<math_t>(0.0) : loss) *
                     shapes_wide_<math_t>(0.5));
             }
@@ -1539,13 +1522,29 @@ status_t shapes_transport_reference(std::span<std::span<in_type_ const> const> a
     return status_t::success_k;
 }
 
-/** The largest packed point norm of @p packed, read through the public verb, or NaN when it
- *  fails. */
+/** Reads the point count, centroid, frame 𝑄, scale, spreads and largest radius of a raw kernel pack
+ *  through the host packed-shape kernel of the capabilities under test; any output may be null. */
+template <typename scalar_type_>
+nk::status_t shapes_packed_shape(void const *packed, nk_size_t *points,
+                                 typename scalar_type_::shapes_distance_t *centroid,
+                                 typename scalar_type_::shapes_distance_t *frame,
+                                 typename scalar_type_::shapes_distance_t *scale,
+                                 typename scalar_type_::shapes_distance_t *spreads,
+                                 typename scalar_type_::shapes_distance_t *max_radius) noexcept {
+    using raw_t = typename scalar_type_::shapes_distance_t::raw_t;
+    return static_cast<nk::status_t>(
+        host_kernel<typename scalar_type_::shapes_packed_shape_kernel_t, scalar_type_>(nk_kernel_shapes_packed_shape_k)(
+            packed, points, reinterpret_cast<raw_t *>(centroid), reinterpret_cast<raw_t *>(frame),
+            reinterpret_cast<raw_t *>(scale), reinterpret_cast<raw_t *>(spreads), reinterpret_cast<raw_t *>(max_radius),
+            nullptr));
+}
+
+/** Largest point norm of a raw kernel pack, or NaN when the header cannot be read. */
 template <typename scalar_type_>
 nk_f64_t shapes_packed_radius(void const *packed) noexcept {
     typename scalar_type_::shapes_distance_t max_radius {};
-    nk::status_t const status = nk::shapes_packed_shape<scalar_type_>(packed, nullptr, nullptr, nullptr, nullptr,
-                                                                      nullptr, &max_radius, nk::default_capabilities());
+    nk::status_t const status = shapes_packed_shape<scalar_type_>(packed, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                                                  &max_radius);
     return nk::succeeded(status) ? to_double(max_radius) : std::numeric_limits<nk_f64_t>::quiet_NaN();
 }
 

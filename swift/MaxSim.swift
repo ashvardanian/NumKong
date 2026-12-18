@@ -12,7 +12,7 @@ import NumKongC
 /// Element type that supports late-interaction MaxSim scoring with packed representations.
 public protocol NumKongMaxSimElement {
     /// The type of the score that `MaxSimPackedMatrix.score(_:)` returns.
-    associatedtype MaxSimOutput
+    associatedtype MaxSimOutput: BinaryFloatingPoint
     static func _nkMaxsimPackSize(_ vectors: Int, _ depth: Int) throws -> Int
     static func _nkMaxsimPackedShape(_ packed: UnsafeRawPointer, _ vectors: inout Int, _ depth: inout Int) throws
     static func _nkMaxsimPack(
@@ -25,64 +25,59 @@ public protocol NumKongMaxSimElement {
 
 // MARK: - MaxSimPackedMatrix
 
+/// The logical shape of a ``MaxSimPackedMatrix``.
+public struct MaxSimPackedShape: Equatable, Sendable {
+    /// Packed vectors.
+    public let vectors: Int
+    /// Dimensions per packed vector.
+    public let depth: Int
+}
+
 /// Owns a packed representation of multi-vector embeddings for MaxSim scoring.
 public final class MaxSimPackedMatrix<Element: NumKongMaxSimElement>: @unchecked Sendable {
-    public let vectors: Int
-    public let depth: Int
-    public let byteCount: Int
+    @usableFromInline
+    let storage: UnsafeMutableRawBufferPointer
 
     @usableFromInline
-    let rawPointer: UnsafeMutableRawPointer
-
-    @usableFromInline
-    init(vectors: Int, depth: Int, byteCount: Int, rawPointer: UnsafeMutableRawPointer) {
-        self.vectors = vectors
-        self.depth = depth
-        self.byteCount = byteCount
-        self.rawPointer = rawPointer
+    init(storage: UnsafeMutableRawBufferPointer) {
+        self.storage = storage
     }
 
     deinit {
-        rawPointer.deallocate()
+        storage.deallocate()
+    }
+
+    /// Lends the packed bytes, header included, to `body`.
+    public func withBytes<Result>(_ body: (RawSpan) throws -> Result) rethrows -> Result {
+        try body(UnsafeRawBufferPointer(storage).bytes)
     }
 
     /// Packs a matrix view into the MaxSim-optimized layout.
     public convenience init(packing matrix: MatrixView<Element>) throws {
-        guard matrix.rows > 0 && matrix.columns > 0 else {
-            throw fail(.unexpectedDimensions, "rows and columns must be positive")
-        }
+        try _nkValidateMatrixView(matrix)
         let bytes = try Element._nkMaxsimPackSize(matrix.rows, matrix.columns)
         guard bytes > 0 else { throw fail(.missingKernel, "no capability sized a pack") }
-        let ptr = UnsafeMutableRawPointer.allocate(byteCount: bytes, alignment: 64)
-        self.init(vectors: matrix.rows, depth: matrix.columns, byteCount: bytes, rawPointer: ptr)
-        try Element._nkMaxsimPack(matrix.baseAddress, matrix.rows, matrix.columns, matrix.rowStrideBytes, ptr)
+        self.init(storage: .allocate(byteCount: bytes, alignment: Int(nk_default_alignment_k)))
+        try Element._nkMaxsimPack(
+            matrix.baseAddress, matrix.rows, matrix.columns, matrix.rowStrideBytes, storage.baseAddress!)
     }
 
     /// Computes the MaxSim score between this query and a document's packed matrix.
     public func score(_ document: MaxSimPackedMatrix<Element>) throws -> Element.MaxSimOutput {
-        let ptr = UnsafeMutablePointer<Element.MaxSimOutput>.allocate(capacity: 1)
-        let raw = UnsafeMutableRawPointer(ptr)
-        raw.initializeMemory(as: UInt8.self, repeating: 0, count: MemoryLayout<Element.MaxSimOutput>.size)
-        defer { ptr.deallocate() }
+        let query = try shape()
+        let documentVectors = try document.shape().vectors
+        var score: Element.MaxSimOutput = 0
         try Element._nkMaxsimPacked(
-            UnsafeRawPointer(rawPointer),
-            UnsafeRawPointer(document.rawPointer),
-            vectors,
-            document.vectors,
-            depth,
-            ptr
-        )
-        return ptr.pointee
+            storage.baseAddress!, document.storage.baseAddress!, query.vectors, documentVectors, query.depth, &score)
+        return score
     }
 
-    /// Reads the packed shape, __[vectors,depth]__, from the buffer's self-describing header.
-    public var shape: (vectors: Int, depth: Int) {
-        get throws {
-            var v = 0
-            var d = 0
-            try Element._nkMaxsimPackedShape(UnsafeRawPointer(rawPointer), &v, &d)
-            return (v, d)
-        }
+    /// Reads the packed vector count and depth from the buffer's self-describing header.
+    public func shape() throws -> MaxSimPackedShape {
+        var vectors = 0
+        var depth = 0
+        try Element._nkMaxsimPackedShape(storage.baseAddress!, &vectors, &depth)
+        return MaxSimPackedShape(vectors: vectors, depth: depth)
     }
 }
 

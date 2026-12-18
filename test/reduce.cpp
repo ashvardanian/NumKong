@@ -13,7 +13,6 @@ namespace ashvardanian::numkong::test {
 
 /** Known-value test for the vector-shaped reduction wrappers. */
 inline error_stats_t test_vector_reductions() {
-    // Known values, not `assert` — Release defines `NDEBUG`, which would delete the checks.
     error_stats_t stats(comparison_family_t::exact_k);
     nk::f32_t data[] = {nk::f32_t(1), nk::f32_t(2), nk::f32_t(3), nk::f32_t(4), nk::f32_t(5)};
     auto view = nk::vector_view<nk::f32_t>(data, std::size_t {5});
@@ -84,32 +83,35 @@ void check_packed_axis_reductions(error_stats_t &stats, std::array<std::array<in
     extents[rank_ - 1] = cols_;
     auto [t, t_status] = tensor_t::zeros(extents.data(), rank_);
     if (!stats.expect_status(t_status)) return;
-    auto values = t.span().flatten().as_vector();
+    auto values = t.template reshape<2>({rows_, cols_});
     for (std::size_t row = 0; row < rows_; ++row)
-        for (std::size_t i = 0; i < cols_; ++i) values[row * cols_ + i] = rows[row][i];
+        for (std::size_t i = 0; i < cols_; ++i) values[row, i] = rows[row][i];
 
+    constexpr std::size_t capacity = rows_ * cols_ / 2;
+    sum_t sum_values[capacity] {}, moment_sums[capacity] {};
+    sumsq_t moment_sumsqs[capacity] {};
+    minmax_t min_values[capacity] {}, max_values[capacity] {};
+    std::array<std::size_t, rank_ - 1> output_shape;
+    output_shape.fill(2);
+    auto output = [&]<typename scalar_type_>(scalar_type_ *data) {
+        return nk::tensor_span<scalar_type_, rank_ - 1>(data, output_shape);
+    };
+    output_shape.back() = cols_;
     for (std::size_t axis = 0; axis + 1 < rank_; ++axis) {
-        stats.expect_true(nk::sum<value_type_>(t.view(), axis).status == nk::status_t::misaligned_k,
+        stats.expect_true(nk::sum(t.view(), axis, output(sum_values)) == nk::status_t::misaligned_k,
                           "leading-axis sum must refuse");
-        stats.expect_true(nk::moments<value_type_>(t.view(), axis).status == nk::status_t::misaligned_k,
-                          "leading-axis moments must refuse");
-        stats.expect_true(nk::minmax<value_type_>(t.view(), axis).status == nk::status_t::misaligned_k,
-                          "leading-axis minmax must refuse");
+        stats.expect_true(
+            nk::moments(t.view(), axis, output(moment_sums), output(moment_sumsqs)) == nk::status_t::misaligned_k,
+            "leading-axis moments must refuse");
+        stats.expect_true(
+            nk::minmax(t.view(), axis, output(min_values), output(max_values)) == nk::status_t::misaligned_k,
+            "leading-axis minmax must refuse");
     }
 
-    auto [sums, sums_status] = nk::sum<value_type_>(t.view(), rank_ - 1);
-    auto [moments, moments_status] = nk::moments<value_type_>(t.view(), rank_ - 1);
-    auto [minmax, minmax_status] = nk::minmax<value_type_>(t.view(), rank_ - 1);
-    if (!stats.expect_status(sums_status) || !stats.expect_status(moments_status) ||
-        !stats.expect_status(minmax_status))
-        return;
-    auto sum_values = sums.view().flatten().as_vector();
-    auto moment_sums = moments.sum.view().flatten().as_vector();
-    auto moment_sumsqs = moments.sumsq.view().flatten().as_vector();
-    auto min_values = minmax.min_value.view().flatten().as_vector();
-    auto max_values = minmax.max_value.view().flatten().as_vector();
-    if (!stats.expect_true(sum_values.size() == rows_ && moment_sumsqs.size() == rows_ && min_values.size() == rows_,
-                           "innermost-axis reduction must keep one value per row"))
+    output_shape.back() = 2;
+    if (!stats.expect_status(nk::sum(t.view(), rank_ - 1, output(sum_values))) ||
+        !stats.expect_status(nk::moments(t.view(), rank_ - 1, output(moment_sums), output(moment_sumsqs))) ||
+        !stats.expect_status(nk::minmax(t.view(), rank_ - 1, output(min_values), output(max_values))))
         return;
     for (std::size_t row = 0; row < rows_; ++row) {
         int sum = 0, sumsq = 0, min = rows[row][0], max = rows[row][0];
@@ -144,14 +146,12 @@ error_stats_t test_packed_axis_reductions() {
  *  kernels is validated by @c test_reduce_moments and @c test_reduce_minmax above. */
 template <typename value_type_>
 error_stats_t test_vector_reductions_agree() {
-    using sum_reference_t = bounded_reference_for<value_type_, typename value_type_::reduce_moments_sum_t>;
-    using sumsq_reference_t = bounded_reference_for<value_type_, typename value_type_::reduce_moments_sumsq_t>;
     std::size_t const count = 32;
     error_stats_t stats(nk_reduce_moments_error_bound(value_type_::dtype(), count));
     auto v = make_vector<value_type_>(count);
     split_mix_generator_t generator(case_stream_key());
     fill_random(generator, v);
-    auto view = nk::vector_view<value_type_>(v.values_data(), static_cast<std::size_t>(v.size()));
+    auto const view = v.view();
 
     auto [mm, minmax_status] = nk::minmax(view);
     auto [minimum, min_status] = (nk::min)(view);
@@ -170,11 +170,10 @@ error_stats_t test_vector_reductions_agree() {
     stats.expect_true(to_double(maximum) == to_double(mm.max_value), "max disagrees with minmax");
     stats.expect_true(minimum_index == mm.min_index, "argmin disagrees with minmax");
     stats.expect_true(maximum_index == mm.max_index, "argmax disagrees with minmax");
-    sum_reference_t sum_reference;
-    sumsq_reference_t sumsq_reference;
-    reduce_moments_reference<value_type_, sum_reference_t, sumsq_reference_t>(
-        v.values_data(), count, sizeof(value_type_), &sum_reference, &sumsq_reference);
-    stats.accumulate(sum, sum_reference), stats.accumulate(moments.sum, sum_reference);
+    auto const reference = moments_reference(view);
+    stats.accumulate(sum, reference.sum);
+    stats.accumulate(moments.sum, reference.sum);
+    stats.accumulate(moments.sumsq, reference.sumsq);
     return stats;
 }
 

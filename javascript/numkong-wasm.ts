@@ -15,7 +15,7 @@
  *  @packageDocumentation
  */
 
-import { TensorBase, Matrix, PackedMatrix, DType, dtypeToString, dimensionsPerValue, outputDType, KernelFamily } from './types.js';
+import { TensorBase, Matrix, DotsPackedMatrix, DotsPackedShape, DType, dtypeToString, dimensionsPerValue, outputDType, KernelFamily, setPackedShapeReader } from './types.js';
 
 /** Emscripten module interface.
  *
@@ -130,6 +130,7 @@ function queryCapabilities(fnName: string): bigint {
  */
 export function initWasm(wasmModule: EmscriptenModule): void {
   Module = wasmModule;
+  setPackedShapeReader(dotsPackedShape);
 
   // Create heap views from the WASM memory buffer
   const buffer = wasmModule.wasmMemory.buffer;
@@ -603,43 +604,48 @@ export class Device {
  *  `gpus` and `any` groups to theirs, by {@link initWasm}. */
 export let Capability: Readonly<Record<string, bigint>>;
 
-/** `FinalizationRegistry` for WASM `PackedMatrix` cleanup, an ES2021 feature from Node 14. */
-declare class FinalizationRegistry<T> { constructor(callback: (value: T) => void); register(target: object, value: T): void; }
+/** `FinalizationRegistry` for {@link WasmDotsPackedMatrix} cleanup, from ES2021 and Node 14. */
+declare class FinalizationRegistry<T> { constructor(callback: (value: T) => void); register(target: object, value: T, token: object): void; unregister(token: object): void; }
 let packedRegistry: FinalizationRegistry<number> | null = null;
 
-/** WASM-backed PackedMatrix that owns a WASM heap allocation. */
-class WasmPackedMatrix extends PackedMatrix {
-  private _heapPointer: number;
-  private _wasmDisposed: boolean = false;
+/** Packed matrix that `dotsPack` wrote on the WASM heap, read there by the kernels without a copy.
+ *  It keeps a heap offset, as growing the module's memory detaches every view of it. */
+export class WasmDotsPackedMatrix {
+  /** Heap offset of the pack, zero once `dispose()` freed it. */
+  private heapPointer: number;
 
-  constructor(heapPointer: number, byteLength: number, columns: number, depth: number, dtype: DType) {
-    // Create a JS ArrayBuffer that is a copy of the WASM heap region for read access
-    const buffer = new ArrayBuffer(byteLength);
-    new Uint8Array(buffer).set(HEAPU8.subarray(heapPointer, heapPointer + byteLength));
-    super(buffer, columns, depth, dtype, byteLength);
-    this._heapPointer = heapPointer;
-
-    // Register with FinalizationRegistry as safety net
+  constructor(heapPointer: number, readonly byteLength: number, readonly dtype: DType) {
+    this.heapPointer = heapPointer;
     if (!packedRegistry && typeof FinalizationRegistry !== 'undefined') {
-      packedRegistry = new FinalizationRegistry((ptr: number) => {
-        if (Module) Module._free(ptr);
+      packedRegistry = new FinalizationRegistry((pointer: number) => {
+        if (Module) Module._free(pointer);
       });
     }
-    if (packedRegistry) {
-      packedRegistry.register(this, heapPointer);
-    }
+    packedRegistry?.register(this, heapPointer, this);
   }
 
-  get heapPointer(): number { return this._heapPointer; }
-
+  /** Frees the pack at once; later calls with it throw. */
   dispose(): void {
-    if (!this._wasmDisposed && Module) {
-      Module._free(this._heapPointer);
-      this._wasmDisposed = true;
-    }
-    // Call parent dispose to set disposed flag
-    super.dispose();
+    if (!this.heapPointer) return;
+    packedRegistry?.unregister(this);
+    requireModule()._free(this.heapPointer);
+    this.heapPointer = 0;
   }
+
+  /** Reads the packed columns and depth from the pack. */
+  shape(): DotsPackedShape { return dotsPackedShape(this); }
+
+  toString(): string {
+    return `WasmDotsPackedMatrix(${dtypeToString(this.dtype)})`;
+  }
+}
+
+/** Heap offset of a pack, copying an `ArrayBuffer` pack in, which the caller then frees. */
+function packedPointer(packed: WasmDotsPackedMatrix | DotsPackedMatrix): number {
+  if (packed instanceof DotsPackedMatrix) return allocAndCopyResolved(packed.buffer, 0, packed.buffer.byteLength);
+  const pointer = packed['heapPointer'];
+  if (!pointer) throw new Error('Packed matrix is disposed');
+  return pointer;
 }
 
 /** Allocate WASM heap, copy matrix data, return pointer. Caller must free. */
@@ -668,12 +674,8 @@ export function dotsPackedSize(columns: number, depth: number, dtype: DType): nu
   return readWasmWord(resultPtr);
 }
 
-/**
- *  Reads a packed matrix's __[columns,depth]__ back from its self-describing header.
- *  @param packed - The packed matrix to inspect.
- *  @returns The packed matrix's columns and depth.
- */
-export function dotsPackedShape(packed: PackedMatrix): { columns: number; depth: number } {
+/** Reads a packed matrix's __[columns,depth]__ back from its self-describing header. */
+function dotsPackedShape(packed: WasmDotsPackedMatrix | DotsPackedMatrix): DotsPackedShape {
   if (!Module) throw new Error('WASM module not initialized');
 
   const fnName = `_nk_dots_packed_shape_${dtypeToString(packed.dtype)}_best`;
@@ -682,19 +684,19 @@ export function dotsPackedShape(packed: PackedMatrix): { columns: number; depth:
     throw new Error(`Function ${fnName} not available in WASM module`);
   }
 
-  const blobPtr = allocAndCopyResolved(packed.buffer, 0, packed.byteLength);
+  const pointer = packedPointer(packed);
   const outPtr = Module._malloc(2 * wasmWordBytes);
   try {
-    checkStatus(fn(toWasmWord(blobPtr), toWasmWord(outPtr), toWasmWord(outPtr + wasmWordBytes), cpus, toWasmWord(0)));
+    checkStatus(fn(toWasmWord(pointer), toWasmWord(outPtr), toWasmWord(outPtr + wasmWordBytes), cpus, toWasmWord(0)));
     return { columns: readWasmWord(outPtr), depth: readWasmWord(outPtr + wasmWordBytes) };
   } finally {
     Module._free(outPtr);
-    Module._free(blobPtr);
+    if (packed instanceof DotsPackedMatrix) Module._free(pointer);
   }
 }
 
 /** Packs @p matrix through `_nk_<packPrefix>_<dtype>_best` as @p columns vectors of @p depth. */
-function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: number): PackedMatrix {
+function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: number): WasmDotsPackedMatrix {
   if (!Module) throw new Error('WASM module not initialized');
 
   const dtypeStr = dtypeToString(matrix.dtype);
@@ -724,7 +726,7 @@ function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: nu
     Module._free(matrixPtr);
   }
 
-  return new WasmPackedMatrix(packedPtr, packedByteCount, columns, depth, matrix.dtype);
+  return new WasmDotsPackedMatrix(packedPtr, packedByteCount, matrix.dtype);
 }
 
 /**
@@ -732,7 +734,7 @@ function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: nu
  *  @param matrix - The matrix to pack, __[rows,columns]__ shaped.
  *  @returns The packed matrix, sized via `dotsPackedSize`.
  */
-export function dotsPack(matrix: Matrix): PackedMatrix {
+export function dotsPack(matrix: Matrix): WasmDotsPackedMatrix {
   return wasmPack('dots_pack', matrix, matrix.rows, matrix.columns);
 }
 
@@ -742,20 +744,22 @@ export function dotsPack(matrix: Matrix): PackedMatrix {
  *  @param matrix - The matrix whose transpose to pack, __[depth,columns]__ shaped.
  *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackedSize`.
  */
-export function dotsPackTransposed(matrix: Matrix): PackedMatrix {
+export function dotsPackTransposed(matrix: Matrix): WasmDotsPackedMatrix {
   return wasmPack('dots_pack_transposed', matrix, matrix.columns, matrix.rows);
 }
 
-function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matrix, packed: PackedMatrix, out?: Matrix): Matrix {
+function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matrix, packed: WasmDotsPackedMatrix | DotsPackedMatrix, out?: Matrix): Matrix {
   if (!Module) throw new Error('WASM module not initialized');
-  if (a.columns !== packed.depth) {
-    throw new Error(`Matrix columns (${a.columns}) must match packed depth (${packed.depth})`);
-  }
 
   const outDType = outputDType(family, a.dtype);
   if (!out) {
-    out = new Matrix(a.rows, packed.columns, outDType);
+    out = new Matrix(a.rows, packed.shape().columns, outDType);
   }
+  if (packed.dtype !== a.dtype || out.dtype !== outDType || out.rows !== a.rows)
+    throw new Error('Incompatible packed matrix dtype or output shape');
+  const packedBytes = packed instanceof DotsPackedMatrix ? packed.buffer.byteLength : packed.byteLength;
+  if (packedBytes < dotsPackedSize(out.columns, a.columns, packed.dtype))
+    throw new RangeError('Packed buffer is too short');
 
   const dtypeStr = dtypeToString(a.dtype);
   const fnName = `_nk_${metricPrefix}_${dtypeStr}_best`;
@@ -764,27 +768,15 @@ function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matr
     throw new Error(`Function ${fnName} not available in WASM module`);
   }
 
-  const outBpe = out.bytesPerElement;
-  const resultByteLength = out.rows * out.columns * outBpe;
+  const pointer = packedPointer(packed);
+  const resultByteLength = out.rows * out.rowStride;
   const aPtr = allocAndCopyMatrix(a);
   const resultPtr = Module._malloc(resultByteLength);
 
-  // For WasmPackedMatrix, copy the packed data to heap; otherwise use the buffer directly
-  let packedPtr: number;
-  let packedAllocated = false;
-  if (packed instanceof WasmPackedMatrix) {
-    // The heap pointer may have been freed if disposed; re-copy from JS buffer
-    packedPtr = allocAndCopyResolved(packed.buffer, 0, packed.byteLength);
-    packedAllocated = true;
-  } else {
-    packedPtr = allocAndCopyResolved(packed.buffer, 0, packed.byteLength);
-    packedAllocated = true;
-  }
-
   try {
     checkStatus(fn(
-      toWasmWord(aPtr), toWasmWord(packedPtr), toWasmWord(resultPtr),
-      toWasmWord(a.rows), toWasmWord(packed.columns), toWasmWord(a.columns),
+      toWasmWord(aPtr), toWasmWord(pointer), toWasmWord(resultPtr),
+      toWasmWord(a.rows), toWasmWord(out.columns), toWasmWord(a.columns),
       toWasmWord(a.rowStride), toWasmWord(out.rowStride),
       toWasmWord(0), toWasmWord(0), // workspace, workspace_bytes: the CPU path takes no scratch
       cpus, toWasmWord(0),
@@ -794,9 +786,9 @@ function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matr
     const outArray = new Uint8Array(out.buffer, out.byteOffset, resultByteLength);
     outArray.set(HEAPU8.subarray(resultPtr, resultPtr + resultByteLength));
   } finally {
+    if (packed instanceof DotsPackedMatrix) Module._free(pointer);
     Module._free(aPtr);
     Module._free(resultPtr);
-    if (packedAllocated) Module._free(packedPtr);
   }
 
   return out;
@@ -848,15 +840,12 @@ function wasmSymmetricOperation(metricPrefix: string, family: KernelFamily, vect
  *  Computes the dot products between every row of `a` and every packed vector in `packed`.
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
  *  @param packed - The packed matrix produced by `dotsPack`.
- *  @param out - Optional output matrix to write into, __[a.rows,packed.columns]__ shaped.
+ *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function dotsPacked(a: Matrix, packed: PackedMatrix, out?: Matrix): Matrix {
+export function dotsPacked(a: Matrix, packed: WasmDotsPackedMatrix | DotsPackedMatrix, out?: Matrix): Matrix {
   return wasmPackedOperation('dots_packed', 'dots', a, packed, out);
 }
-
-/** The `nk_dtype_t` codes of `c/numkong/types.h` that `_nk_cast_best` reads. */
-const castDTypeCodes: Partial<Record<DType, number>> = { [DType.F32]: 1 << 11, [DType.F16]: 1 << 12, [DType.BF16]: 1 << 13 };
 
 /**
  *  Computes both gradients of c = a @ b.T in float32: the gradient of `a` narrows `cGradient` into
@@ -869,30 +858,30 @@ const castDTypeCodes: Partial<Record<DType, number>> = { [DType.F32]: 1 << 11, [
  *      __[columns,depth]__.
  *  @returns The gradients of `a` and `b`: the given ones, otherwise newly allocated Matrices.
  */
-export function dotsPackedGradients(a: Matrix, bTransposed: PackedMatrix, cGradient: Matrix, out?: { aGradient?: Matrix; bGradient?: Matrix }): { aGradient: Matrix; bGradient: Matrix } {
+export function dotsPackedGradients(a: Matrix, bTransposed: WasmDotsPackedMatrix | DotsPackedMatrix, cGradient: Matrix, out?: { aGradient?: Matrix; bGradient?: Matrix }): { aGradient: Matrix; bGradient: Matrix } {
   if (!Module) throw new Error('WASM module not initialized');
-  if (a.dtype !== bTransposed.dtype || a.columns !== bTransposed.columns) {
-    throw new Error(`a must have the dtype and ${bTransposed.columns} columns of the transposed pack`);
+  const { columns: depth, depth: columns } = bTransposed.shape();
+  if (a.dtype !== bTransposed.dtype || a.columns !== depth) {
+    throw new Error(`a must have the dtype and ${depth} columns of the transposed pack`);
   }
-  if (cGradient.dtype !== DType.F32 || cGradient.rows !== a.rows || cGradient.columns !== bTransposed.depth) {
-    throw new Error(`cGradient must be a float32 [${a.rows},${bTransposed.depth}] Matrix`);
+  if (cGradient.dtype !== DType.F32 || cGradient.rows !== a.rows || cGradient.columns !== columns) {
+    throw new Error(`cGradient must be a float32 [${a.rows},${columns}] Matrix`);
   }
   const dtypeStr = dtypeToString(a.dtype);
   const dotsFn = Module[`_nk_dots_packed_${dtypeStr}_best`] as any;
   const gradientsFn = Module[`_nk_dots_packed_gradients_${dtypeStr}_best`] as any;
   const workspaceFn = Module[`_nk_dots_packed_gradients_workspace_${dtypeStr}_best`] as any;
-  const narrowedCode = castDTypeCodes[a.dtype];
-  if (!dotsFn || !gradientsFn || !workspaceFn || narrowedCode === undefined) {
+  if (!dotsFn || !gradientsFn || !workspaceFn) {
     throw new Error(`dotsPackedGradients not available for dtype ${dtypeStr}`);
   }
-  const aGradient = out?.aGradient ?? new Matrix(a.rows, a.columns, DType.F32);
-  const bGradient = out?.bGradient ?? new Matrix(bTransposed.depth, a.columns, DType.F32);
-  const rows = a.rows, columns = bTransposed.depth, depth = a.columns;
+  const aGradient = out?.aGradient ?? new Matrix(a.rows, depth, DType.F32);
+  const bGradient = out?.bGradient ?? new Matrix(columns, depth, DType.F32);
+  const rows = a.rows;
   const narrowedStride = columns * a.bytesPerElement, outputRowBytes = depth * 4;
 
+  const packedPtr = packedPointer(bTransposed);
   const aPtr = allocAndCopyMatrix(a);
   const cGradientPtr = allocAndCopyMatrix(cGradient);
-  const packedPtr = allocAndCopyResolved(bTransposed.buffer, 0, bTransposed.byteLength);
   const narrowedPtr = Module._malloc(rows * narrowedStride);
   const aGradientPtr = Module._malloc(rows * outputRowBytes);
   const bGradientPtr = Module._malloc(columns * outputRowBytes);
@@ -902,8 +891,8 @@ export function dotsPackedGradients(a: Matrix, bTransposed: PackedMatrix, cGradi
   try {
     for (let row = 0; row < rows; ++row)
       checkStatus(Module._nk_cast_best(
-        toWasmWord(cGradientPtr + row * cGradient.rowStride), castDTypeCodes[DType.F32],
-        toWasmWord(narrowedPtr + row * narrowedStride), narrowedCode,
+        toWasmWord(cGradientPtr + row * cGradient.rowStride), DType.F32,
+        toWasmWord(narrowedPtr + row * narrowedStride), a.dtype,
         toWasmWord(columns), cpus, toWasmWord(0),
       ));
     checkStatus(dotsFn(
@@ -931,8 +920,9 @@ export function dotsPackedGradients(a: Matrix, bTransposed: PackedMatrix, cGradi
         new Uint8Array(target.buffer, target.byteOffset + row * target.rowStride, outputRowBytes)
           .set(HEAPU8.subarray(sourcePtr + row * outputRowBytes, sourcePtr + (row + 1) * outputRowBytes));
   } finally {
-    for (const ptr of [aPtr, cGradientPtr, packedPtr, narrowedPtr, aGradientPtr, bGradientPtr, workspaceRecordPtr])
+    for (const ptr of [aPtr, cGradientPtr, narrowedPtr, aGradientPtr, bGradientPtr, workspaceRecordPtr])
       Module._free(ptr);
+    if (bTransposed instanceof DotsPackedMatrix) Module._free(packedPtr);
     if (workspaceAllocationPtr) Module._free(workspaceAllocationPtr);
   }
   return { aGradient, bGradient };
@@ -942,10 +932,10 @@ export function dotsPackedGradients(a: Matrix, bTransposed: PackedMatrix, cGradi
  *  Computes the angular distances between every row of `a` and every packed vector in `packed`.
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
  *  @param packed - The packed matrix produced by `dotsPack`.
- *  @param out - Optional output matrix to write into, __[a.rows,packed.columns]__ shaped.
+ *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function angularsPacked(a: Matrix, packed: PackedMatrix, out?: Matrix): Matrix {
+export function angularsPacked(a: Matrix, packed: WasmDotsPackedMatrix | DotsPackedMatrix, out?: Matrix): Matrix {
   return wasmPackedOperation('angulars_packed', 'angulars', a, packed, out);
 }
 
@@ -953,10 +943,10 @@ export function angularsPacked(a: Matrix, packed: PackedMatrix, out?: Matrix): M
  *  Computes the Euclidean distances between every row of `a` and every packed vector in `packed`.
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
  *  @param packed - The packed matrix produced by `dotsPack`.
- *  @param out - Optional output matrix to write into, __[a.rows,packed.columns]__ shaped.
+ *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function euclideansPacked(a: Matrix, packed: PackedMatrix, out?: Matrix): Matrix {
+export function euclideansPacked(a: Matrix, packed: WasmDotsPackedMatrix | DotsPackedMatrix, out?: Matrix): Matrix {
   return wasmPackedOperation('euclideans_packed', 'euclideans', a, packed, out);
 }
 

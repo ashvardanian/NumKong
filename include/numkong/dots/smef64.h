@@ -1380,11 +1380,7 @@ NUMKONG_API nk_status_t nk_dots_packed_shape_f32_smef64(void const *b_packed, nk
                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_dots_sme_packed_header_t const *header = (nk_dots_sme_packed_header_t const *)b_packed;
-    if (header->capability != nk_cap_smef64_k) return nk_pack_mismatch_k;
-    *columns = header->columns;
-    *depth = header->depth;
-    return nk_success_k;
+    return nk_cross_packed_shape_(b_packed, columns, depth);
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_f32_smef64(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
@@ -1431,7 +1427,8 @@ NUMKONG_API nk_status_t nk_dots_packed_f32_smef64( //
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_dots_sme_packed_header_t const *)b_packed)->capability != nk_cap_smef64_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_packed_validate_sme_(b_packed, columns, depth, nk_cap_smef64_k);
+    if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
     nk_dots_packed_f32_smef64_streaming_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
@@ -1509,11 +1506,7 @@ NUMKONG_API nk_status_t nk_dots_packed_shape_f64_smef64(void const *b_packed, nk
                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_dots_sme_packed_header_t const *header = (nk_dots_sme_packed_header_t const *)b_packed;
-    if (header->capability != nk_cap_smef64_k) return nk_pack_mismatch_k;
-    *columns = header->columns;
-    *depth = header->depth;
-    return nk_success_k;
+    return nk_cross_packed_shape_(b_packed, columns, depth);
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_f64_smef64(nk_f64_t const *b, nk_size_t columns, nk_size_t depth,
@@ -1566,7 +1559,8 @@ NUMKONG_API nk_status_t nk_dots_packed_f64_smef64( //
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_dots_sme_packed_header_t const *)b_packed)->capability != nk_cap_smef64_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_packed_validate_sme_(b_packed, columns, depth, nk_cap_smef64_k);
+    if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
     nk_dots_packed_f64_smef64_streaming_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);

@@ -17,6 +17,7 @@
 #if NUMKONG_ARCH_X8664_SKYLAKE_
 
 #include "numkong/types.h"
+#include "numkong/dot/skylake.h"
 
 #if defined(__cplusplus)
 extern "C" {
@@ -323,139 +324,34 @@ NUMKONG_API nk_status_t nk_bilinear_f64c_skylake(nk_f64c_t const *a, nk_f64c_t c
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
 
-    // We take into account, that FMS is the same as FMA with a negative multiplier.
-    // To multiply a floating-point value by -1, we can use the `XOR` instruction to flip the sign bit.
-    // This way we can avoid the shuffling and the need for separate real and imaginary parts.
-    // For the imaginary part of the product, we would need to swap the real and imaginary parts of
-    // one of the vectors.
-    // Using Dot2 algorithm (Ogita-Rump-Oishi 2005) for compensated summation.
-    __m512i const sign_flip_i64x8 = _mm512_set_epi64(                                   //
-        0x8000000000000000, 0x0000000000000000, 0x8000000000000000, 0x0000000000000000, //
-        0x8000000000000000, 0x0000000000000000, 0x8000000000000000, 0x0000000000000000  //
-    );
-
-    // Default case for arbitrary size `n`
-    nk_size_t const tail_length = n % 4;
-    nk_size_t const tail_start = n - tail_length;
-    __mmask8 const tail_m8 = (__mmask8)_bzhi_u32(0xFFFFFFFF, tail_length * 2);
-    nk_f64_t sum_real = 0;
-    nk_f64_t sum_imag = 0;
-    nk_f64_t compensation_real = 0;
-    nk_f64_t compensation_imag = 0;
-
-    for (nk_size_t i = 0; i != n; ++i) {
-        nk_f64_t const a_i_real = a[i].real;
-        nk_f64_t const a_i_imag = a[i].imag;
-        __m512d cb_j_real_f64x8 = _mm512_setzero_pd();
-        __m512d cb_j_imag_f64x8 = _mm512_setzero_pd();
-        __m512d compensation_real_f64x8 = _mm512_setzero_pd();
-        __m512d compensation_imag_f64x8 = _mm512_setzero_pd();
-        __m512d b_f64x8, c_f64x8;
-        nk_size_t j = 0;
-
-    nk_bilinear_f64c_skylake_cycle:
-        if (j + 4 <= n) {
-            b_f64x8 = _mm512_loadu_pd((nk_f64_t const *)(b + j));
-            c_f64x8 = _mm512_loadu_pd((nk_f64_t const *)(c + i * n + j));
+    __m512d const signs_f64x8 = _mm512_maskz_mov_pd(0xAA, _mm512_set1_pd(-0.0));
+    __m512d real_f64x8 = _mm512_setzero_pd(), imag_f64x8 = _mm512_setzero_pd();
+    __m512d real_error_f64x8 = _mm512_setzero_pd(), imag_error_f64x8 = _mm512_setzero_pd();
+    for (nk_size_t i = 0; i < n; ++i) {
+        __m512d row_real_f64x8 = _mm512_setzero_pd(), row_imag_f64x8 = _mm512_setzero_pd();
+        __m512d row_real_error_f64x8 = _mm512_setzero_pd(), row_imag_error_f64x8 = _mm512_setzero_pd();
+        for (nk_size_t j = 0; j < n; j += 4) {
+            __mmask8 const active_m8 = n - j >= 4 ? 0xFF : (__mmask8)_bzhi_u32(0xFF, (unsigned)(n - j) * 2);
+            __m512d const b_f64x8 = _mm512_maskz_loadu_pd(active_m8, b + j);
+            __m512d const c_f64x8 = _mm512_maskz_loadu_pd(active_m8, c + i * n + j);
+            nk_dot2_f64x8_skylake_(&row_real_f64x8, &row_real_error_f64x8, c_f64x8, b_f64x8);
+            nk_dot2_f64x8_skylake_(&row_imag_f64x8, &row_imag_error_f64x8, _mm512_permute_pd(c_f64x8, 0x55), b_f64x8);
         }
-        else {
-            b_f64x8 = _mm512_maskz_loadu_pd(tail_m8, (nk_f64_t const *)(b + tail_start));
-            c_f64x8 = _mm512_maskz_loadu_pd(tail_m8, (nk_f64_t const *)(c + i * n + tail_start));
-        }
-        // The real part of the product: b.real * c.real - b.imag * c.imag.
-        // The subtraction will be performed later with a sign flip.
-        // Inner loop Dot2 for real accumulator
-        {
-            __m512d product_f64x8 = _mm512_mul_pd(c_f64x8, b_f64x8);
-            __m512d product_error_f64x8 = _mm512_fmsub_pd(c_f64x8, b_f64x8, product_f64x8);
-            __m512d tentative_sum_f64x8 = _mm512_add_pd(cb_j_real_f64x8, product_f64x8);
-            __m512d virtual_addend_f64x8 = _mm512_sub_pd(tentative_sum_f64x8, cb_j_real_f64x8);
-            __m512d sum_error_f64x8 = _mm512_add_pd(
-                _mm512_sub_pd(cb_j_real_f64x8, _mm512_sub_pd(tentative_sum_f64x8, virtual_addend_f64x8)),
-                _mm512_sub_pd(product_f64x8, virtual_addend_f64x8));
-            cb_j_real_f64x8 = tentative_sum_f64x8;
-            compensation_real_f64x8 = _mm512_add_pd(compensation_real_f64x8,
-                                                    _mm512_add_pd(sum_error_f64x8, product_error_f64x8));
-        }
-        // The imaginary part of the product: b.real * c.imag + b.imag * c.real.
-        // Swap the imaginary and real parts of `c` before multiplication:
-        c_f64x8 = _mm512_permute_pd(c_f64x8, 0x55); //? Same as 0b01010101.
-        // Inner loop Dot2 for imaginary accumulator
-        {
-            __m512d product_f64x8 = _mm512_mul_pd(c_f64x8, b_f64x8);
-            __m512d product_error_f64x8 = _mm512_fmsub_pd(c_f64x8, b_f64x8, product_f64x8);
-            __m512d tentative_sum_f64x8 = _mm512_add_pd(cb_j_imag_f64x8, product_f64x8);
-            __m512d virtual_addend_f64x8 = _mm512_sub_pd(tentative_sum_f64x8, cb_j_imag_f64x8);
-            __m512d sum_error_f64x8 = _mm512_add_pd(
-                _mm512_sub_pd(cb_j_imag_f64x8, _mm512_sub_pd(tentative_sum_f64x8, virtual_addend_f64x8)),
-                _mm512_sub_pd(product_f64x8, virtual_addend_f64x8));
-            cb_j_imag_f64x8 = tentative_sum_f64x8;
-            compensation_imag_f64x8 = _mm512_add_pd(compensation_imag_f64x8,
-                                                    _mm512_add_pd(sum_error_f64x8, product_error_f64x8));
-        }
-        j += 4;
-        if (j < n) goto nk_bilinear_f64c_skylake_cycle;
-
-        // Flip the sign bit in every second scalar before accumulation:
-        cb_j_real_f64x8 = _mm512_castsi512_pd(_mm512_xor_si512(_mm512_castpd_si512(cb_j_real_f64x8), sign_flip_i64x8));
-        compensation_real_f64x8 = _mm512_castsi512_pd(
-            _mm512_xor_si512(_mm512_castpd_si512(compensation_real_f64x8), sign_flip_i64x8));
-
-        // Combine inner sums with compensation before horizontal reduce
-        cb_j_real_f64x8 = _mm512_add_pd(cb_j_real_f64x8, compensation_real_f64x8);
-        cb_j_imag_f64x8 = _mm512_add_pd(cb_j_imag_f64x8, compensation_imag_f64x8);
-
-        // Horizontal sums are the expensive part of the computation:
-        nk_f64_t const cb_j_real = _mm512_reduce_add_pd(cb_j_real_f64x8);
-        nk_f64_t const cb_j_imag = _mm512_reduce_add_pd(cb_j_imag_f64x8);
-
-        // Outer loop Dot2 for real part: sum_real += a_i_real * cb_j_real - a_i_imag * cb_j_imag
-        {
-            // First term: a_i_real * cb_j_real
-            nk_f64_t product1 = a_i_real * cb_j_real;
-            nk_f64_t product_error1 = (a_i_real * cb_j_real) - product1;
-            // Second term: -a_i_imag * cb_j_imag
-            nk_f64_t product2 = a_i_imag * cb_j_imag;
-            nk_f64_t product_error2 = (a_i_imag * cb_j_imag) - product2;
-            // TwoSum for first addition: t = sum_real + product1
-            nk_f64_t t1 = sum_real + product1;
-            nk_f64_t z1 = t1 - sum_real;
-            nk_f64_t sum_error1 = (sum_real - (t1 - z1)) + (product1 - z1);
-            sum_real = t1;
-            compensation_real += sum_error1 + product_error1;
-            // TwoSum for subtraction: t = sum_real - product2
-            nk_f64_t t2 = sum_real - product2;
-            nk_f64_t z2 = t2 - sum_real;
-            nk_f64_t sum_error2 = (sum_real - (t2 - z2)) + (-product2 - z2);
-            sum_real = t2;
-            compensation_real += sum_error2 - product_error2;
-        }
-
-        // Outer loop Dot2 for imaginary part: sum_imag += a_i_real * cb_j_imag + a_i_imag * cb_j_real
-        {
-            // First term: a_i_real * cb_j_imag
-            nk_f64_t product1 = a_i_real * cb_j_imag;
-            nk_f64_t product_error1 = (a_i_real * cb_j_imag) - product1;
-            // Second term: a_i_imag * cb_j_real
-            nk_f64_t product2 = a_i_imag * cb_j_real;
-            nk_f64_t product_error2 = (a_i_imag * cb_j_real) - product2;
-            // TwoSum for first addition: t = sum_imag + product1
-            nk_f64_t t1 = sum_imag + product1;
-            nk_f64_t z1 = t1 - sum_imag;
-            nk_f64_t sum_error1 = (sum_imag - (t1 - z1)) + (product1 - z1);
-            sum_imag = t1;
-            compensation_imag += sum_error1 + product_error1;
-            // TwoSum for second addition: t = sum_imag + product2
-            nk_f64_t t2 = sum_imag + product2;
-            nk_f64_t z2 = t2 - sum_imag;
-            nk_f64_t sum_error2 = (sum_imag - (t2 - z2)) + (product2 - z2);
-            sum_imag = t2;
-            compensation_imag += sum_error2 + product_error2;
-        }
+        // Odd lanes hold the imaginary products subtracted from the real part.
+        row_real_f64x8 = _mm512_xor_pd(row_real_f64x8, signs_f64x8);
+        row_real_error_f64x8 = _mm512_xor_pd(row_real_error_f64x8, signs_f64x8);
+        __m512d const a_real_f64x8 = _mm512_set1_pd(a[i].real), a_imag_f64x8 = _mm512_set1_pd(a[i].imag);
+        nk_dot2_f64x8_skylake_(&real_f64x8, &real_error_f64x8, a_real_f64x8, row_real_f64x8);
+        nk_dot2_f64x8_skylake_(&real_f64x8, &real_error_f64x8, _mm512_set1_pd(-a[i].imag), row_imag_f64x8);
+        nk_dot2_f64x8_skylake_(&imag_f64x8, &imag_error_f64x8, a_real_f64x8, row_imag_f64x8);
+        nk_dot2_f64x8_skylake_(&imag_f64x8, &imag_error_f64x8, a_imag_f64x8, row_real_f64x8);
+        real_error_f64x8 = _mm512_fmadd_pd(a_real_f64x8, row_real_error_f64x8, real_error_f64x8);
+        real_error_f64x8 = _mm512_fnmadd_pd(a_imag_f64x8, row_imag_error_f64x8, real_error_f64x8);
+        imag_error_f64x8 = _mm512_fmadd_pd(a_real_f64x8, row_imag_error_f64x8, imag_error_f64x8);
+        imag_error_f64x8 = _mm512_fmadd_pd(a_imag_f64x8, row_real_error_f64x8, imag_error_f64x8);
     }
-
-    results->real = nk_f64_compensated_sum_(sum_real, compensation_real);
-    results->imag = nk_f64_compensated_sum_(sum_imag, compensation_imag);
+    results->real = nk_dot_stable_sum_f64x8_skylake_(real_f64x8, real_error_f64x8);
+    results->imag = nk_dot_stable_sum_f64x8_skylake_(imag_f64x8, imag_error_f64x8);
     return nk_success_k;
 }
 

@@ -2,6 +2,7 @@
 //
 // File: golang/probability_test.go
 // Author: Ash Vardanian
+// Date: September 25, 2026
 
 package numkong_test
 
@@ -15,14 +16,20 @@ import (
 func TestKullbackLeiblerF64(t *testing.T) {
 	// KLD of identical distributions = 0
 	a := []float64{0.25, 0.25, 0.25, 0.25}
-	result := numkong.KullbackLeiblerF64(a, a)
+	result, err := numkong.KullbackLeiblerF64(a, a)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if math.Abs(result) > 1e-6 {
 		t.Errorf("Expected ~0 for identical distributions, got %v", result)
 	}
 
 	// KLD is non-negative
 	b := []float64{0.1, 0.2, 0.3, 0.4}
-	result = numkong.KullbackLeiblerF64(a, b)
+	result, err = numkong.KullbackLeiblerF64(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if result < -1e-6 {
 		t.Errorf("Expected non-negative KLD, got %v", result)
 	}
@@ -31,14 +38,20 @@ func TestKullbackLeiblerF64(t *testing.T) {
 func TestKullbackLeiblerF32(t *testing.T) {
 	// KLD of identical distributions = 0
 	a := []float32{0.25, 0.25, 0.25, 0.25}
-	result := numkong.KullbackLeiblerF32(a, a)
+	result, err := numkong.KullbackLeiblerF32(a, a)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if math.Abs(result) > 1e-3 {
 		t.Errorf("Expected ~0 for identical distributions, got %v", result)
 	}
 
 	// KLD is non-negative
 	b := []float32{0.1, 0.2, 0.3, 0.4}
-	result = numkong.KullbackLeiblerF32(a, b)
+	result, err = numkong.KullbackLeiblerF32(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if result < -1e-3 {
 		t.Errorf("Expected non-negative KLD, got %v", result)
 	}
@@ -47,15 +60,24 @@ func TestKullbackLeiblerF32(t *testing.T) {
 func TestJensenShannonF64(t *testing.T) {
 	// JSD of identical distributions = 0
 	a := []float64{0.25, 0.25, 0.25, 0.25}
-	result := numkong.JensenShannonF64(a, a)
+	result, err := numkong.JensenShannonF64(a, a)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if math.Abs(result) > 1e-6 {
 		t.Errorf("Expected ~0 for identical distributions, got %v", result)
 	}
 
 	// JSD is symmetric
 	b := []float64{0.1, 0.2, 0.3, 0.4}
-	ab := numkong.JensenShannonF64(a, b)
-	ba := numkong.JensenShannonF64(b, a)
+	ab, err := numkong.JensenShannonF64(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ba, err := numkong.JensenShannonF64(b, a)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if math.Abs(ab-ba) > 1e-6 {
 		t.Errorf("JSD should be symmetric: JSD(a,b)=%v, JSD(b,a)=%v", ab, ba)
 	}
@@ -69,15 +91,24 @@ func TestJensenShannonF64(t *testing.T) {
 func TestJensenShannonF32(t *testing.T) {
 	// JSD of identical distributions = 0
 	a := []float32{0.25, 0.25, 0.25, 0.25}
-	result := numkong.JensenShannonF32(a, a)
+	result, err := numkong.JensenShannonF32(a, a)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if math.Abs(result) > 1e-3 {
 		t.Errorf("Expected ~0 for identical distributions, got %v", result)
 	}
 
 	// JSD is symmetric
 	b := []float32{0.1, 0.2, 0.3, 0.4}
-	ab := numkong.JensenShannonF32(a, b)
-	ba := numkong.JensenShannonF32(b, a)
+	ab, err := numkong.JensenShannonF32(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ba, err := numkong.JensenShannonF32(b, a)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if math.Abs(ab-ba) > 1e-3 {
 		t.Errorf("JSD should be symmetric: JSD(a,b)=%v, JSD(b,a)=%v", ab, ba)
 	}

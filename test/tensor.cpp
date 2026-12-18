@@ -67,16 +67,16 @@ error_stats_t test_vector_indexing() {
 
     auto view = nk::vector_view<float>(v.values_data(), unsigned(v.size()));
     auto span = nk::vector_span<float>(v.values_data(), unsigned(v.size()));
-    auto strided = nk::vector_view<float>(reinterpret_cast<char const *>(v.values_data()), 3u, sizeof(float));
+    auto strided = nk::vector_view<float>(reinterpret_cast<nk::byte_t const *>(v.values_data()), 3u, sizeof(float));
 
     stats.expect_true(v[std::size_t {2}] == 3.0f, "vector unsigned indexing failed");
     stats.expect_true(view[2u] == 3.0f, "view unsigned indexing failed");
     stats.expect_true(view[std::ptrdiff_t {-1}] == 5.0f, "view signed indexing failed");
     stats.expect_true(span[unsigned {3}] == 4.0f, "span unsigned indexing failed");
     stats.expect_true(strided[2u] == 3.0f, "raw view unsigned stride ctor failed");
-    nk::vector_view<float> const spanned = std::span<float const>(v.values_data(), v.size());
+    nk::vector_view<float> const spanned = std::span<float const>(v);
     stats.expect_true(spanned.size() == 5 && spanned[4u] == 5.0f, "view from a span failed");
-    nk::vector_span<float> const writable = std::span<float>(v.values_data(), v.size());
+    nk::vector_span<float> const writable = std::span<float>(v);
     writable[0u] = 7.0f;
     stats.expect_true(writable.size() == 5 && v[std::size_t {0}] == 7.0f, "span from a span failed");
     v[std::size_t {0}] = 1.0f;
@@ -232,8 +232,8 @@ error_stats_t test_packed_dimension_access() {
                           "a write sets its dimension and leaves the next one alone");
     }
 
-    nk::vector_view<packed_type_> const view = std::span<packed_type_ const>(v.values_data(), v.size_values());
-    nk::tensor_view<packed_type_, 1> const tensor = std::span<packed_type_ const>(v.values_data(), v.size_values());
+    nk::vector_view<packed_type_> const view = std::span<packed_type_ const>(v);
+    nk::tensor_view<packed_type_, 1> const tensor = std::span<packed_type_ const>(v);
     auto const [values, values_status] = tensor.values();
     stats.expect_true(
         view.size() == 64 && tensor.extent(0) == 64 && nk::succeeded(values_status) && values.size() == v.size_values(),
@@ -446,25 +446,9 @@ error_stats_t test_tensor_iteration() {
     return stats;
 }
 
-template <typename tensor_type_, typename expected_type_>
-void assert_scalar_tensor_equals(error_stats_t &stats, tensor_type_ const &tensor, expected_type_ expected) {
-    auto flat = tensor.view().flatten();
-    stats.expect_true(!flat.empty(), "tensor flatten failed");
-    auto vec = flat.as_vector();
-    stats.expect_true(vec.size() == 1, "scalar tensor should flatten to one value");
-    using actual_t = typename tensor_type_::value_type;
-    stats.expect_true(vec[0u] == actual_t(expected), "scalar tensor value mismatch");
-}
-
-template <typename value_type_>
-void expect_nonempty(error_stats_t &stats, nk::expected<value_type_> const &result, char const *what) {
-    stats.expect_true(nk::succeeded(result.status) && !result.value.empty(), what);
-}
-
 error_stats_t test_rank1_negative_stride_reductions() {
     error_stats_t stats(comparison_family_t::bounded_k);
     using value_t = nk::f32_t;
-    using sum_t = typename value_t::reduce_moments_sum_t;
     using minmax_t = typename value_t::reduce_minmax_value_t;
 
     value_t data[] = {1.0f, 2.0f, 3.0f, 4.0f};
@@ -472,7 +456,7 @@ error_stats_t test_rank1_negative_stride_reductions() {
     shape.rank = 1;
     shape.extents[0] = 4;
     shape.strides[0] = -static_cast<std::ptrdiff_t>(sizeof(value_t));
-    nk::tensor_view<value_t> reversed(reinterpret_cast<char const *>(data + 3), shape);
+    nk::tensor_view<value_t> reversed(reinterpret_cast<nk::byte_t const *>(data + 3), shape);
 
     auto [m, moments_status] = nk::moments(reversed);
     auto [mm, minmax_status] = nk::minmax(reversed);
@@ -495,28 +479,21 @@ error_stats_t test_rank1_axis_reductions() {
     values[2u] = 7;
     values[3u] = -5;
 
-    auto [sums, sums_status] = nk::sum<nk::i8_t>(v.view(), 0);
-    auto [moments, moments_status] = nk::moments<nk::i8_t>(v.view(), 0);
-    auto [mins, mins_status] = nk::min<nk::i8_t>(v.view(), 0);
-    auto [maxs, maxs_status] = nk::max<nk::i8_t>(v.view(), 0);
-    auto [argmins, argmins_status] = nk::argmin<nk::i8_t>(v.view(), 0);
-    auto [argmaxs, argmaxs_status] = nk::argmax<nk::i8_t>(v.view(), 0);
-
-    stats.expect_true(
-        nk::succeeded(sums_status) && nk::succeeded(moments_status) && !sums.empty() && !moments.sum.empty(),
-        "rank-1 axis moments failed");
-    stats.expect_true(nk::succeeded(mins_status) && nk::succeeded(maxs_status) && nk::succeeded(argmins_status) &&
-                          nk::succeeded(argmaxs_status) && !mins.empty() && !maxs.empty() && !argmins.empty() &&
-                          !argmaxs.empty(),
-                      "rank-1 axis minmax failed");
-    stats.expect_true(sums.rank() == 0 && moments.sum.rank() == 0,
-                      "collapsed rank-1 reductions should produce rank-0 tensors");
-    assert_scalar_tensor_equals(stats, sums, 4);
-    assert_scalar_tensor_equals(stats, moments.sum, 4);
-    assert_scalar_tensor_equals(stats, mins, -5);
-    assert_scalar_tensor_equals(stats, maxs, 7);
-    assert_scalar_tensor_equals(stats, argmins, 3);
-    assert_scalar_tensor_equals(stats, argmaxs, 2);
+    using value_t = nk::i8_t;
+    value_t::reduce_moments_sum_t sum {};
+    value_t::reduce_moments_sumsq_t squares {};
+    value_t::reduce_minmax_value_t minimum {}, maximum {};
+    std::size_t first_min = 0, first_max = 0;
+    auto scalar = []<typename type_>(type_ &value) {
+        return nk::tensor_span<type_>(&value, std::array<std::size_t, 0> {});
+    };
+    stats.expect_status(nk::moments(v.view(), 0, scalar(sum), scalar(squares)));
+    stats.expect_status(nk::minmax(v.view(), 0, scalar(minimum), scalar(maximum)));
+    stats.expect_status(nk::argmin(v.view(), 0, scalar(first_min)));
+    stats.expect_status(nk::argmax(v.view(), 0, scalar(first_max)));
+    stats.expect_true(sum == decltype(sum)(4) && squares == decltype(squares)(94), "rank-1 moments");
+    stats.expect_true(minimum == decltype(minimum)(-5) && maximum == decltype(maximum)(7), "rank-1 extremes");
+    stats.expect_true(first_min == 3 && first_max == 2, "rank-1 positions");
     return stats;
 }
 
@@ -539,58 +516,48 @@ error_stats_t test_tensor_ops() {
     auto av = a.view();
     auto bv = b.view();
 
-    // Scalar reductions
-    { [[maybe_unused]] auto r = nk::sum<value_type_>(av); }
-    { [[maybe_unused]] auto r = nk::moments<value_type_>(av); }
-    { [[maybe_unused]] auto r = nk::min<value_type_>(av); }
-    { [[maybe_unused]] auto r = nk::max<value_type_>(av); }
-    { [[maybe_unused]] auto r = nk::argmin<value_type_>(av); }
-    { [[maybe_unused]] auto r = nk::argmax<value_type_>(av); }
-    { [[maybe_unused]] auto r = nk::minmax<value_type_>(av); }
+    stats.expect_status(nk::sum(av).status);
+    stats.expect_status(nk::moments(av).status);
+    stats.expect_status((nk::min)(av).status);
+    stats.expect_status((nk::max)(av).status);
+    stats.expect_status(nk::argmin(av).status);
+    stats.expect_status(nk::argmax(av).status);
+    stats.expect_status(nk::minmax(av).status);
 
-    // Axis reductions
-    expect_nonempty(stats, nk::sum<value_type_>(av, 0), "sum returned empty");
-    expect_nonempty(stats, nk::sum<value_type_>(av, 1, nk::keep_dims_k), "sum returned empty");
-    { [[maybe_unused]] auto r = nk::moments<value_type_>(av, 1); }
-    { [[maybe_unused]] auto r = nk::minmax<value_type_>(av, 0); }
-    { [[maybe_unused]] auto r = nk::minmax<value_type_>(av, 1, nk::keep_dims_k); }
-    expect_nonempty(stats, nk::min<value_type_>(av, 0), "min returned empty");
-    expect_nonempty(stats, nk::min<value_type_>(av, 1, nk::keep_dims_k), "min returned empty");
-    expect_nonempty(stats, nk::max<value_type_>(av, 0), "max returned empty");
-    expect_nonempty(stats, nk::max<value_type_>(av, 1, nk::keep_dims_k), "max returned empty");
-    expect_nonempty(stats, nk::argmin<value_type_>(av, 0), "argmin returned empty");
-    expect_nonempty(stats, nk::argmax<value_type_>(av, 1, nk::keep_dims_k), "argmax returned empty");
+    using sum_t = typename value_type_::reduce_moments_sum_t;
+    using square_t = typename value_type_::reduce_moments_sumsq_t;
+    using extreme_t = typename value_type_::reduce_minmax_value_t;
+    sum_t sums[8] {};
+    square_t squares[4] {};
+    extreme_t mins[8] {}, maxs[8] {};
+    std::size_t indices[8] {};
+    stats.expect_status(nk::sum(av, 0, nk::tensor_span<sum_t>(sums, 8u)));
+    stats.expect_status(
+        nk::moments(av, 1, nk::matrix_span<sum_t>(sums, 4u, 1u), nk::matrix_span<square_t>(squares, 4u, 1u)));
+    stats.expect_status(nk::minmax(av, 0, nk::tensor_span<extreme_t>(mins, 8u), nk::tensor_span<extreme_t>(maxs, 8u)));
+    stats.expect_status((nk::min)(av, 0, nk::tensor_span<extreme_t>(mins, 8u)));
+    stats.expect_status((nk::max)(av, 1, nk::matrix_span<extreme_t>(maxs, 4u, 1u)));
+    stats.expect_status(nk::argmin(av, 0, nk::tensor_span<std::size_t>(indices, 8u)));
+    stats.expect_status(nk::argmax(av, 1, nk::matrix_span<std::size_t>(indices, 4u, 1u)));
+    stats.expect_true(nk::sum(av, 1, nk::tensor_span<sum_t>(sums, 8u)) == nk::status_t::unexpected_dimensions_k,
+                      "sum accepted the unreduced axis length");
 
-    // Elementwise binary
-    expect_nonempty(stats, nk::add<value_type_>(av, bv), "add returned empty");
-    expect_nonempty(stats, nk::sub<value_type_>(av, bv), "sub returned empty");
-    expect_nonempty(stats, nk::mul<value_type_>(av, bv), "mul returned empty");
-
-    // Elementwise binary with scalar
     using scale_t = typename value_type_::scale_t;
     scale_t scalar {1};
-    expect_nonempty(stats, nk::add<value_type_>(av, scalar), "add returned empty");
-    expect_nonempty(stats, nk::sub<value_type_>(av, scalar), "sub returned empty");
-    expect_nonempty(stats, nk::mul<value_type_>(av, scalar), "mul returned empty");
-
-    // Elementwise into
     auto [out, out_status] = tensor_t::zeros({4, 8});
     stats.expect_true(nk::succeeded(out_status), "output allocation");
-    stats.expect_true(nk::succeeded(nk::add<value_type_>(av, bv, out.span())), "add into span failed");
-    stats.expect_true(nk::succeeded(nk::sub<value_type_>(av, bv, out.span())), "sub into span failed");
-    stats.expect_true(nk::succeeded(nk::mul<value_type_>(av, bv, out.span())), "mul into span failed");
-    stats.expect_true(nk::succeeded(nk::add<value_type_>(av, scalar, out.span())), "add into span failed");
-    stats.expect_true(nk::succeeded(nk::sub<value_type_>(av, scalar, out.span())), "sub into span failed");
-    stats.expect_true(nk::succeeded(nk::mul<value_type_>(av, scalar, out.span())), "mul into span failed");
+    stats.expect_status(nk::add(av, bv, out.span()));
+    stats.expect_status(nk::sub(av, bv, out.span()));
+    stats.expect_status(nk::mul(av, bv, out.span()));
+    stats.expect_status(nk::add(av, scalar, out.span()));
+    stats.expect_status(nk::sub(av, scalar, out.span()));
+    stats.expect_status(nk::mul(av, scalar, out.span()));
 
     // Affine
     scale_t alpha {1}, beta {0};
-    expect_nonempty(stats, nk::scale<value_type_>(av, alpha, beta), "scale returned empty");
-    expect_nonempty(stats, nk::blend<value_type_>(av, bv, alpha, beta), "blend returned empty");
-    expect_nonempty(stats, nk::fma<value_type_>(av, bv, av, alpha, beta), "fma returned empty");
-    stats.expect_true(nk::succeeded(nk::scale<value_type_>(av, alpha, beta, out.span())), "scale into span failed");
-    stats.expect_true(nk::succeeded(nk::blend<value_type_>(av, bv, alpha, beta, out.span())), "blend into span failed");
-    stats.expect_true(nk::succeeded(nk::fma<value_type_>(av, bv, av, alpha, beta, out.span())), "fma into span failed");
+    stats.expect_status(nk::scale(av, alpha, beta, out.span()));
+    stats.expect_status(nk::blend(av, bv, alpha, beta, out.span()));
+    stats.expect_status(nk::fma(av, bv, av, alpha, beta, out.span()));
 
     // from 1D
     {
@@ -630,9 +597,15 @@ error_stats_t test_tensor_symmetric() {
     stats.expect_true(nk::succeeded(a_status), "tensor allocation");
     auto am = a.as_matrix();
 
-    expect_nonempty(stats, nk::dots_symmetric<value_type_>(am), "dots_symmetric returned empty");
-    expect_nonempty(stats, nk::angulars_symmetric<value_type_>(am), "angulars_symmetric returned empty");
-    expect_nonempty(stats, nk::euclideans_symmetric<value_type_>(am), "euclideans_symmetric returned empty");
+    using dot_t = typename value_type_::dot_result_t;
+    using angular_t = typename value_type_::angular_result_t;
+    using euclidean_t = typename value_type_::euclidean_result_t;
+    dot_t products[16] {};
+    angular_t angles[16] {};
+    euclidean_t distances[16] {};
+    stats.expect_status(nk::dots_symmetric(am, nk::matrix_span<dot_t>(products, 4, 4), 0, 4, {}));
+    stats.expect_status(nk::angulars_symmetric(am, nk::matrix_span<angular_t>(angles, 4, 4), 0, 4, {}));
+    stats.expect_status(nk::euclideans_symmetric(am, nk::matrix_span<euclidean_t>(distances, 4, 4), 0, 4, {}));
     return stats;
 }
 
@@ -644,14 +617,24 @@ error_stats_t test_tensor_packed() {
     auto [b, b_status] = tensor_t::zeros({6, 8});
     stats.expect_true(nk::succeeded(a_status) && nk::succeeded(b_status), "tensor allocation");
 
-    // packed_matrix
-    auto bm = b.as_matrix();
-    auto [packed, packed_status] = nk::dots_pack<value_type_, nk::aligned_allocator<char>>(bm);
+    nk::dots_packed_matrix<value_type_> packed;
+    auto const packed_status = nk::dots_pack(b, packed);
     auto am = a.as_matrix();
     auto [result, result_status] = nk::matrix<typename value_type_::dot_result_t>::zeros({4, 6});
     stats.expect_true(nk::succeeded(packed_status) && !packed.empty(), "packed matrix empty");
     stats.expect_true(nk::succeeded(result_status) && !result.empty(), "packed result empty");
-    stats.expect_true(nk::succeeded(nk::dots_packed<value_type_>(am, packed, result.span())), "dots_packed failed");
+    if (stats.failed_expectations) return stats;
+    auto const [shape, shape_status] = nk::dots_packed_shape(packed);
+    stats.expect_status(shape_status);
+    stats.expect_true(shape.columns == b.extent(0) && shape.depth == b.extent(1), "wrong packed dimensions");
+    stats.expect_true(nk::dots_packed_shape(packed, 0).status == nk::status_t::missing_kernel_k,
+                      "empty capability mask ignored");
+    stats.expect_status(nk::dots_packed(am, packed, result.span(), {}));
+    auto [narrow, narrow_status] = nk::matrix<typename value_type_::dot_result_t>::zeros({4, 5});
+    stats.expect_status(narrow_status);
+    if (nk::failed(narrow_status)) return stats;
+    stats.expect_true(nk::dots_packed(am, packed, narrow.span(), {}) == nk::status_t::unexpected_dimensions_k,
+                      "wrong output width accepted");
     return stats;
 }
 
@@ -663,13 +646,8 @@ error_stats_t test_tensor_maxsim() {
     auto [d, d_status] = tensor_t::zeros({5, 16});
     stats.expect_true(nk::succeeded(q_status) && nk::succeeded(d_status), "tensor allocation");
 
-    auto qm = q.as_matrix();
-    auto dm = d.as_matrix();
-
-    auto [pq, pq_status] = nk::maxsim_pack<value_type_>(qm);
-    auto [pd, pd_status] = nk::maxsim_pack<value_type_>(dm);
-    stats.expect_true(nk::succeeded(pq_status) && !pq.empty(), "packed query empty");
-    stats.expect_true(nk::succeeded(pd_status) && !pd.empty(), "packed document empty");
+    nk::maxsim_packed_matrix<value_type_> pq, pd;
+    if (!stats.expect_status(nk::maxsim_pack(q, pq)) || !stats.expect_status(nk::maxsim_pack(d, pd))) return stats;
     stats.expect_status(nk::maxsim(pq, pd).status);
     return stats;
 }
@@ -681,43 +659,58 @@ error_stats_t test_view_overloads() {
     std::vector<nk::f32_t> b_vector(8);
     std::vector<float> b_raw(8);
     auto a_view = nk::vector_view<nk::f32_t>(a_data, 8u);
-    auto c_view = nk::vector_view<nk::f32_t>(c_data, 64u);
+    auto c_view = nk::matrix_view<nk::f32_t>(c_data, 8u, 8u);
 
     // Inputs are all zero, so the metrics that are defined there must come back zero.
-    auto [dot, dot_status] = nk::dot<nk::f32_t>(a_data, b_array);
+    auto [dot, dot_status] = nk::dot(a_data, b_array);
     stats.expect_status(dot_status);
     stats.accumulate_bounded(dot, 0.0, 0.0);
-    auto [euclidean, euclidean_status] = nk::euclidean<nk::f32_t>(a_view, b_vector);
+    auto [euclidean, euclidean_status] = nk::euclidean(a_view, b_vector);
     stats.expect_status(euclidean_status);
     stats.accumulate_bounded(euclidean, 0.0, 0.0);
-    auto [sqeuclidean, sqeuclidean_status] = nk::sqeuclidean<nk::f32_t>(std::span<nk::f32_t const>(b_vector), a_view);
+    auto [sqeuclidean, sqeuclidean_status] = nk::sqeuclidean(std::span<nk::f32_t const>(b_vector), a_view);
     stats.expect_status(sqeuclidean_status);
     stats.accumulate_bounded(sqeuclidean, 0.0, 0.0);
-    auto [raw_dot, raw_dot_status] = nk::dot<nk::f32_t>(a_view, b_raw);
+    auto [raw_dot, raw_dot_status] = nk::dot(a_view, b_raw);
     stats.expect_status(raw_dot_status);
     stats.accumulate_bounded(raw_dot, 0.0, 0.0);
     double raw_matrix[2][4] {{1, 2, 3, 4}, {1, 1, 1, 1}};
     nk::tensor_view<double, 2> const raw_tensor {&raw_matrix[0][0], 2u, 4u};
-    auto [raw_row_dot, raw_row_dot_status] = nk::dot<nk::f64_t>(raw_tensor[0, nk::slice], raw_tensor[1, nk::slice]);
+    auto [raw_row_dot, raw_row_dot_status] = nk::dot<nk::f64_t>(raw_tensor[0, nk::slice].as_vector(),
+                                                                raw_tensor[1, nk::slice].as_vector());
     stats.expect_status(raw_row_dot_status);
     stats.accumulate_bounded(raw_row_dot, 10.0, 0.0);
     float raw_rows[16] {};
     double raw_products[16] {};
     stats.expect_status(nk::dots_symmetric<nk::f32_t>(nk::matrix_view<float>(raw_rows, 4u, 4u),
-                                                      nk::matrix_span<double>(raw_products, 4u, 4u)));
-    stats.expect_status(nk::angular<nk::f32_t>(a_view, b_array).status);
-    stats.expect_status(nk::bilinear<nk::f32_t>(a_view, b_array, c_view).status);
-    stats.expect_status(nk::mahalanobis<nk::f32_t>(a_view, b_vector, c_data).status);
+                                                      nk::matrix_span<double>(raw_products, 4u, 4u), 0, 4, {}));
+    stats.expect_status(nk::angular(a_view, b_array).status);
+    stats.expect_status(nk::bilinear(a_view, b_array, c_view).status);
+    stats.expect_status(nk::mahalanobis(a_view, b_vector, c_view).status);
 
     auto short_view = nk::vector_view<nk::f32_t>(a_data, 7u);
-    stats.expect_true(nk::dot<nk::f32_t>(a_view, short_view).status == nk::status_t::unexpected_dimensions_k,
+    stats.expect_true(nk::dot(a_view, short_view).status == nk::status_t::unexpected_dimensions_k,
                       "dot of mismatched lengths");
-    stats.expect_true(
-        nk::bilinear<nk::f32_t>(a_view, b_array, short_view).status == nk::status_t::unexpected_dimensions_k,
-        "bilinear with a non-square metric");
-    auto strided_view = nk::vector_view<nk::f32_t>(reinterpret_cast<char const *>(a_data), 4u, 2 * sizeof(nk::f32_t));
-    stats.expect_true(nk::dot<nk::f32_t>(strided_view, strided_view).status == nk::status_t::unexpected_dimensions_k,
+    nk::tensor_view<nk::f32_t, 3> const flat {c_data, {64}}, rectangular {c_data, {4, 16}}, cube {c_data, {8, 8, 1}};
+    nk::f32_t padded_data[8 * 9] {};
+    auto const padded = strided_matrix(padded_data, 8, 8, 9);
+    for (auto const &metric : {flat, rectangular, cube}) {
+        stats.expect_true(nk::bilinear(a_view, b_array, metric).status == nk::status_t::unexpected_dimensions_k,
+                          "bilinear accepted a metric with the wrong shape");
+    }
+    stats.expect_true(nk::mahalanobis(a_view, b_array, padded).status == nk::status_t::unexpected_dimensions_k,
+                      "Mahalanobis accepted a padded metric");
+    auto strided_view = nk::vector_view<nk::f32_t>(reinterpret_cast<nk::byte_t const *>(a_data), 4u,
+                                                   2 * sizeof(nk::f32_t));
+    stats.expect_true(nk::dot(strided_view, strided_view).status == nk::status_t::unexpected_dimensions_k,
                       "dot of strided views");
+    auto const row = nk::matrix_view<nk::f32_t>(a_data, 1, 4);
+    auto const destination = nk::matrix_span<nk::f32_t>(c_data, 1, 4);
+    stats.expect_true(nk::rmsnorm(row, strided_view, destination, 1, 1e-5f) == nk::status_t::unexpected_dimensions_k,
+                      "RMSNorm accepted strided gains");
+    stats.expect_true(
+        nk::attention_rope(row, strided_view, strided_view, destination, 1, 4) == nk::status_t::unexpected_dimensions_k,
+        "RoPE accepted strided tables");
     stats.expect_true(strided_view.values().status == nk::status_t::unexpected_dimensions_k,
                       "values of a strided view");
     auto const [a_values, a_values_status] = a_view.values();
@@ -737,28 +730,28 @@ error_stats_t test_view_overloads() {
     auto odd_nibbles = nk::vector_view<nk::i4x2_t>(nibbles, 5u);
     auto odd_bits = nk::vector_view<nk::u1x8_t>(bits, 13u);
     stats.expect_true(odd_nibbles.values().status == nk::status_t::unexpected_dimensions_k, "values of 5 nibbles");
-    stats.expect_true(nk::dot<nk::i4x2_t>(odd_nibbles, odd_nibbles).status == nk::status_t::unexpected_dimensions_k,
+    stats.expect_true(nk::dot(odd_nibbles, odd_nibbles).status == nk::status_t::unexpected_dimensions_k,
                       "dot of 5 nibbles");
-    stats.expect_true(nk::hamming<nk::u1x8_t>(odd_bits, odd_bits).status == nk::status_t::unexpected_dimensions_k,
+    stats.expect_true(nk::hamming(odd_bits, odd_bits).status == nk::status_t::unexpected_dimensions_k,
                       "hamming of 13 bits");
     auto even_nibbles = nk::vector_view<nk::i4x2_t>(nibbles, 6u);
-    auto [nibbles_dot, nibbles_status] = nk::dot<nk::i4x2_t>(even_nibbles, even_nibbles);
+    auto [nibbles_dot, nibbles_status] = nk::dot(even_nibbles, even_nibbles);
     stats.expect_true(nk::succeeded(nibbles_status) && nibbles_dot == nk::i32_t(0), "dot of 6 nibbles");
 
     std::vector<nk::f32_t> output(8);
-    stats.expect_status(nk::scale<nk::f32_t>(a_view, 2.0f, 1.0f, output));
+    stats.expect_status(nk::scale(a_view, 2.0f, 1.0f, output));
     stats.accumulate_bounded(output[7], 1.0, 0.0);
-    stats.expect_status(nk::add<nk::f32_t>(output, b_array, nk::vector_span<nk::f32_t>(a_data, 8u)));
+    stats.expect_status(nk::add(output, b_array, nk::vector_span<nk::f32_t>(a_data, 8u)));
     stats.accumulate_bounded(a_data[0], 1.0, 0.0);
-    stats.expect_status(nk::sin<nk::f32_t>(b_array, output));
+    stats.expect_status(nk::sin(b_array, output));
     stats.accumulate_bounded(output[0], 0.0, 0.0);
-    stats.expect_true(nk::add<nk::f32_t>(a_view, short_view, output) == nk::status_t::unexpected_dimensions_k,
+    stats.expect_true(nk::add(a_view, short_view, output) == nk::status_t::unexpected_dimensions_k,
                       "add of mismatched lengths");
 
-    auto [moments, moments_status] = nk::reduce_moments<nk::f32_t>(a_data);
+    auto [moments, moments_status] = nk::moments(a_data);
     stats.expect_status(moments_status);
     stats.accumulate_bounded(moments.sum, 8.0, 0.0);
-    auto [extremes, extremes_status] = nk::reduce_minmax<nk::f32_t>(b_vector);
+    auto [extremes, extremes_status] = nk::minmax(b_vector);
     stats.expect_true(nk::succeeded(extremes_status) && extremes.min_index == 0, "minmax of zeros");
     return stats;
 }
@@ -789,37 +782,39 @@ struct counting_allocator {
 
 error_stats_t test_custom_allocator_factories() {
     error_stats_t stats(comparison_family_t::exact_k);
-    using custom_alloc_t = nk::aligned_allocator<nk::f32_t, 128>;
-    auto [a, a_status] = nk::tensor<nk::f32_t>::zeros({4, 8});
-    stats.expect_true(nk::succeeded(a_status), "tensor allocation");
-    auto av = a.view();
-
-    expect_nonempty(stats, nk::scale<nk::f32_t, 8, custom_alloc_t>(av, 1.0, 0.0), "scale returned empty");
-    expect_nonempty(stats, nk::sin<nk::f32_t, 8, custom_alloc_t>(av), "sin returned empty");
-
-    using sum_alloc_t = nk::aligned_allocator<nk::f64_t, 128>;
-    expect_nonempty(stats, nk::sum<nk::f32_t, 8, sum_alloc_t>(av, 0), "sum returned empty");
-
+    using value_t = nk::f32_t;
+    using sum_t = value_t::reduce_moments_sum_t;
     std::size_t allocations = 0;
-    counting_allocator<nk::f32_t> counting(&allocations);
-    auto expect_counted = [&](auto const &result, std::size_t expected, char const *what) {
-        expect_nonempty(stats, result, what);
-        stats.expect_true(allocations == expected, what);
-    };
-    expect_counted(nk::scale(av, 1.0, 0.0, counting), 1, "scale ignored the allocator instance");
-    expect_counted(nk::sin(av, counting), 2, "sin ignored the allocator instance");
-    expect_counted(nk::copy(av, counting), 3, "copy ignored the allocator instance");
-    expect_counted(nk::sum(av, 0, nk::collapse_dims_k, counting_allocator<nk::f64_t>(counting)), 4,
-                   "sum ignored the allocator instance");
-    auto rows = a.as_matrix();
-    expect_counted(nk::dots_symmetric<nk::f32_t>(rows, counting_allocator<nk::f64_t>(counting)), 5,
-                   "dots_symmetric ignored the allocator instance");
+    counting_allocator<value_t> counting(&allocations);
+    auto [a, a_status] = nk::tensor<value_t>::zeros({4, 8});
+    auto [out, out_status] = nk::tensor<value_t, counting_allocator<value_t>>::zeros({4, 8}, counting);
+    auto [sums, sum_status] = nk::tensor<sum_t, counting_allocator<sum_t>>::zeros({8}, counting);
+    if (!stats.expect_status(a_status) || !stats.expect_status(out_status) || !stats.expect_status(sum_status))
+        return stats;
+    auto av = a.view();
+    stats.expect_status(nk::scale(av, 1.0, 0.0, out.span()));
+    stats.expect_status(nk::sin(av, out.span()));
+    stats.expect_status(nk::copy(av, out.span()));
+    stats.expect_status(nk::sum(av, 0, sums.span()));
+    stats.expect_true(allocations == 2, "reusing a destination allocated storage");
+
+    auto const [bytes, size_status] = nk::dots_pack_size<nk::f32_t>(4, 8);
+    nk::dots_packed_matrix<nk::f32_t, counting_allocator<nk::byte_t>> packed(counting);
+    if (!stats.expect_status(size_status) || !stats.expect_status(packed.reserve(bytes))) return stats;
+    auto const *storage = packed.data();
+    stats.expect_status(nk::dots_pack(av.as_matrix(), packed));
+    stats.expect_status(nk::dots_pack(nk::matrix_view<nk::f32_t>(a.data(), 1, 8), packed));
+    stats.expect_true(allocations == 3 && packed.data() == storage && packed.capacity_bytes() >= bytes,
+                      "repacking moved the reserved buffer");
+    auto const [shape, shape_status] = nk::dots_packed_shape(packed);
+    stats.expect_status(shape_status);
+    stats.expect_true(shape.columns == 1 && shape.depth == 8, "repacking kept the old shape");
 
     using mx_t = nk::mxfp8e4m3_t;
     using mx_tensor_t = nk::scaled_tensor<mx_t, counting_allocator<mx_t::element_t>, counting_allocator<mx_t::scale_t>>;
-    expect_counted(mx_tensor_t::uninitialized({4, 64}, counting_allocator<mx_t::element_t>(counting),
-                                              counting_allocator<mx_t::scale_t>(counting)),
-                   7, "scaled_tensor ignored the allocator instances");
+    auto mx = mx_tensor_t::uninitialized({4, 64}, counting_allocator<mx_t::element_t>(counting),
+                                         counting_allocator<mx_t::scale_t>(counting));
+    stats.expect_true(mx && allocations == 5, "scaled_tensor ignored the allocator instances");
     return stats;
 }
 
@@ -834,11 +829,11 @@ error_stats_t test_tensor_cast() {
     auto src_view = nk::vector_view<from_type_>(src.values_data(), static_cast<std::size_t>(src.size()));
     auto dst_span = nk::vector_span<to_type_>(dst.values_data(), static_cast<std::size_t>(dst.size()));
 
-    // The pointer-level and view/span APIs must agree element for element.
+    // Vector owners and borrowed views must agree element for element.
     auto dst_via_views = make_vector<to_type_>(64);
     auto dst_via_views_span = nk::vector_span<to_type_>(dst_via_views.values_data(),
                                                         static_cast<std::size_t>(dst_via_views.size()));
-    stats.expect_status(nk::cast<from_type_, to_type_>(src.values_data(), src.size(), dst.values_data()));
+    stats.expect_status(nk::cast(src, dst_span));
     stats.expect_status(nk::cast<from_type_, to_type_>(src_view, dst_via_views_span));
     for (std::size_t i = 0; i < dst.size(); ++i) stats.accumulate(dst[i], dst_via_views[i]);
     return stats;
@@ -1053,9 +1048,7 @@ error_stats_t test_resize_capacity() {
     return stats;
 }
 
-/** Smoke-test for the tensor-shaped trig wrappers @c nk::sin, @c cos and @c atan, running
- *  allocating and into-span variants on a small zero tensor, just exercising the dispatch paths,
- *  not the numerical accuracy, which the kernel tests above cover. */
+/** Exercise tensor trigonometry with a shared destination, including the caller's strides. */
 template <typename value_type_>
 error_stats_t test_tensor_trig() {
     error_stats_t stats(comparison_family_t::exact_k);
@@ -1065,12 +1058,9 @@ error_stats_t test_tensor_trig() {
     stats.expect_true(nk::succeeded(a_status) && nk::succeeded(out_status), "tensor allocation");
     auto av = a.view();
 
-    expect_nonempty(stats, nk::sin<value_type_>(av), "sin returned empty");
-    expect_nonempty(stats, nk::cos<value_type_>(av), "cos returned empty");
-    expect_nonempty(stats, nk::atan<value_type_>(av), "atan returned empty");
-    stats.expect_true(nk::succeeded(nk::sin<value_type_>(av, out.span())), "sin into span failed");
-    stats.expect_true(nk::succeeded(nk::cos<value_type_>(av, out.span())), "cos into span failed");
-    stats.expect_true(nk::succeeded(nk::atan<value_type_>(av, out.span())), "atan into span failed");
+    stats.expect_status(nk::sin(av, out.span()));
+    stats.expect_status(nk::cos(av, out.span()));
+    stats.expect_status(nk::atan(av, out.span()));
     return stats;
 }
 
@@ -1086,8 +1076,7 @@ void accumulate_elements(error_stats_t &stats, nk::tensor_view<value_type_> actu
         stats.accumulate_bounded(actual[index], wanted[index], test_run.settings.scale_threshold * largest);
 }
 
-/** Packs through @c packed_attention and runs the view overloads, which must land within the
- *  raw-pointer layer's bound on the same capabilities, in place and allocating. */
+/** Compare the packed attention view against direct dispatch for full and causal windows. */
 template <typename value_type_>
 error_stats_t test_tensor_attention() {
     using result_t = typename value_type_::attention_result_t;
@@ -1105,79 +1094,86 @@ error_stats_t test_tensor_attention() {
     auto reference = nk::tensor<result_t>::zeros({tokens, heads, depth});
     stats.expect_true(keys && values && queries && output && reference, "attention operands allocation failed");
     if (stats.failed_expectations) return stats;
-    nk::fill_uniform(generator, keys.value.data(), keys.value.numel());
-    nk::fill_uniform(generator, values.value.data(), values.value.numel());
-    nk::fill_uniform(generator, queries.value.data(), queries.value.numel());
+    for (auto *input : {&keys.value, &values.value, &queries.value}) {
+        auto const [storage, status] = input->values();
+        if (!stats.expect_status(status)) return stats;
+        nk::fill_uniform(generator, storage);
+    }
 
-    auto packed = nk::attention_pack<value_type_>(keys.value.view(), values.value.view(), key_offsets, key_lengths);
-    stats.expect_status(packed.status);
-    if (!packed) return stats;
-    stats.expect_true(packed.value.key_value_head_count() == key_value_heads && packed.value.depth() == depth &&
-                          packed.value.segment_count() == 2,
+    nk::attention_packed_matrix<value_type_> packed;
+    auto const pack_status = nk::attention_pack(keys.value.view(), values.value.view(), key_offsets, key_lengths,
+                                                packed);
+    if (!stats.expect_status(pack_status)) return stats;
+    auto const [shape, shape_status] = nk::attention_packed_shape(packed);
+    stats.expect_status(shape_status);
+    if (nk::failed(shape_status)) return stats;
+    stats.expect_true(shape.heads == key_value_heads && shape.depth == depth && shape.segments == key_lengths.size(),
                       "packed attention shape mismatch");
-    nk::vector_view<nk_u32_t> const packed_offsets = nk::attention_key_offsets(packed.value),
-                                    packed_lengths = nk::attention_key_lengths(packed.value);
-    stats.expect_true(packed_offsets.size() == 3 && std::equal(offsets, offsets + 3, packed_offsets.data()) &&
-                          packed_lengths.size() == 2 && std::equal(lengths, lengths + 2, packed_lengths.data()),
+    if (stats.failed_expectations) return stats;
+    stats.expect_true(std::equal(std::begin(offsets), std::end(offsets), shape.key_offsets) &&
+                          std::equal(std::begin(lengths), std::end(lengths), shape.key_lengths),
                       "packed attention must report the slots it was packed with");
 
-    auto packed_bytes = nk::attention_pack_size<value_type_>(key_value_heads, depth, tokens, 2);
-    stats.expect_status(packed_bytes.status);
-    if (!packed_bytes) return stats;
-    auto raw_packed = make_vector<std::byte>(packed_bytes.value);
+    auto raw_packed = make_vector<nk::byte_t>(packed.size_bytes());
     std::size_t const key_value_stride = key_value_heads * depth * sizeof(value_type_),
                       query_stride = heads * depth * sizeof(value_type_),
                       output_stride = heads * depth * sizeof(result_t);
-    stats.expect_status(nk::attention_pack<value_type_>(key_value_heads, depth, offsets, lengths, 2, keys.value.data(),
-                                                        key_value_stride, values.value.data(), key_value_stride,
-                                                        raw_packed.values_data()));
+    auto const reference_attention = [&](auto pack_kernel, auto attention_kernel, std::size_t keys_before,
+                                         std::size_t keys_after) {
+        stats.expect_status(static_cast<nk::status_t>(pack_kernel(
+            key_value_heads, depth, offsets, lengths, 2, &keys.value.data()->raw_, key_value_stride,
+            &values.value.data()->raw_, key_value_stride, raw_packed.values_data(), 0, NUMKONG_SIZE_MAX, nullptr)));
+        stats.expect_status(static_cast<nk::status_t>(attention_kernel(
+            heads, key_value_heads, depth, offsets, tokens, scale, keys_before, keys_after, &queries.value.data()->raw_,
+            query_stride, raw_packed.values_data(), reinterpret_cast<nk_f32_t *>(reference.value.data()), output_stride,
+            nullptr, 0, NUMKONG_SIZE_MAX, nullptr, 0, nullptr)));
+    };
+    auto const reference_window = [&](std::size_t keys_before, std::size_t keys_after) {
+        reference_attention(host_kernel<nk_attention_pack_punned_t, value_type_>(nk_kernel_attention_pack_k),
+                            host_kernel<nk_attention_packed_punned_t, value_type_>(nk_kernel_attention_packed_k),
+                            keys_before, keys_after);
+    };
 
-    stats.expect_status(nk::attention_packed<value_type_>(
-        heads, key_value_heads, depth, offsets, tokens, scale, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX, queries.value.data(),
-        query_stride, raw_packed.values_data(), reference.value.data(), output_stride, nullptr));
-    stats.expect_status(
-        nk::attention_packed<value_type_>(queries.value.view(), packed.value, output.value.span(), scale));
+    reference_window(NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX);
+    stats.expect_status(nk::attention_packed(queries.value.view(), packed, key_offsets, output.value.span(), {},
+                                             key_value_heads, scale, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX, {}));
     accumulate_elements(stats, output.value.view(), reference.value.view());
-    auto bidirectional = nk::attention_packed<value_type_>(queries.value.view(), packed.value, scale);
-    stats.expect_status(bidirectional.status);
-    if (bidirectional) accumulate_elements(stats, bidirectional.value.view(), reference.value.view());
 
     // A sliding window of three keys, causal
     std::size_t const keys_before = 2, keys_after = 0;
-    stats.expect_status(nk::attention_packed<value_type_>(
-        heads, key_value_heads, depth, offsets, tokens, scale, keys_before, keys_after, queries.value.data(),
-        query_stride, raw_packed.values_data(), reference.value.data(), output_stride, nullptr));
-    stats.expect_status(nk::attention_packed<value_type_>(queries.value.view(), packed.value, output.value.span(),
-                                                          scale, keys_before, keys_after));
+    reference_window(keys_before, keys_after);
+    stats.expect_status(nk::attention_packed(queries.value.view(), packed, key_offsets, output.value.span(), {},
+                                             key_value_heads, scale, keys_before, keys_after, {}));
     accumulate_elements(stats, output.value.view(), reference.value.view());
-    auto windowed = nk::attention_packed<value_type_>(queries.value.view(), packed.value, scale, keys_before,
-                                                      keys_after);
-    stats.expect_status(windowed.status);
-    if (windowed) accumulate_elements(stats, windowed.value.view(), reference.value.view());
 
+    nk_u32_t const single_segment[] = {0, tokens};
+    stats.expect_true(nk::attention_packed(queries.value.view(), packed, nk::vector_view<nk_u32_t>(single_segment, 2u),
+                                           output.value.span(), {}, key_value_heads, scale, NUMKONG_SIZE_MAX,
+                                           NUMKONG_SIZE_MAX, {}) == nk::status_t::unexpected_dimensions_k,
+                      "a query directory missing a segment was accepted");
     auto narrow = nk::tensor<result_t>::zeros({tokens, heads, depth / 2});
-    stats.expect_true(
-        narrow && nk::attention_packed<value_type_>(queries.value.view(), packed.value, narrow.value.span(), scale) ==
-                      nk::status_t::unexpected_dimensions_k,
-        "mismatched output shape must be rejected");
-    stats.expect_true(
-        nk::attention_pack<value_type_>(keys.value.view(), values.value.view(), key_lengths, key_lengths).status ==
-            nk::status_t::unexpected_dimensions_k,
-        "key offsets must hold one more entry than lengths");
+    stats.expect_true(narrow && nk::attention_packed(queries.value.view(), packed, key_offsets, narrow.value.span(), {},
+                                                     key_value_heads, scale, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX,
+                                                     {}) == nk::status_t::unexpected_dimensions_k,
+                      "mismatched output shape must be rejected");
+    stats.expect_true(nk::attention_pack(keys.value.view(), values.value.view(), key_lengths, key_lengths, packed) ==
+                          nk::status_t::unexpected_dimensions_k,
+                      "key offsets must hold one more entry than lengths");
 
     // Slots wider than their keys, as a decode cache with spare capacity has
     nk_u32_t const slot_offsets[] = {0, 6, 10}, slot_lengths[] = {4, 4}, overfull_lengths[] = {4, 5};
     nk::vector_view<nk_u32_t> const slot_offsets_view(slot_offsets, 3u), slot_lengths_view(slot_lengths, 2u);
-    auto spare = nk::attention_pack<value_type_>(keys.value.view(), values.value.view(), slot_offsets_view,
-                                                 slot_lengths_view);
-    stats.expect_status(spare.status);
-    nk::vector_view<nk_u32_t> const spare_offsets = nk::attention_key_offsets(spare.value),
-                                    spare_lengths = nk::attention_key_lengths(spare.value);
-    stats.expect_true(spare && spare_offsets[1] == 6 && spare_lengths[0] == 4,
+    if (!stats.expect_status(
+            nk::attention_pack(keys.value.view(), values.value.view(), slot_offsets_view, slot_lengths_view, packed)))
+        return stats;
+    auto const [spare_shape, spare_status] = nk::attention_packed_shape(packed);
+    stats.expect_status(spare_status);
+    stats.expect_true(nk::succeeded(spare_status) && spare_shape.segments == slot_lengths_view.size() &&
+                          spare_shape.key_offsets[1] == 6 && spare_shape.key_lengths[0] == 4,
                       "spare slot capacity must survive the pack");
-    stats.expect_true(nk::attention_pack<value_type_>(keys.value.view(), values.value.view(), slot_offsets_view,
-                                                      nk::vector_view<nk_u32_t>(overfull_lengths, 2u))
-                              .status == nk::status_t::unexpected_dimensions_k,
+    stats.expect_true(nk::attention_pack(keys.value.view(), values.value.view(), slot_offsets_view,
+                                         nk::vector_view<nk_u32_t>(overfull_lengths, 2u),
+                                         packed) == nk::status_t::unexpected_dimensions_k,
                       "keys must fit their slot");
     return stats;
 }

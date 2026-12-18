@@ -103,9 +103,9 @@ NUMKONG_API nk_status_t nk_angular_i8_svesdot(nk_i8_t const *a, nk_i8_t const *b
         i += svcntb();
     } while (i < n);
 
-    nk_i32_t ab = (nk_i32_t)nk_svaddv_s32_(svptrue_b32(), ab_i32x);
-    nk_i32_t a2 = (nk_i32_t)nk_svaddv_s32_(svptrue_b32(), a2_i32x);
-    nk_i32_t b2 = (nk_i32_t)nk_svaddv_s32_(svptrue_b32(), b2_i32x);
+    nk_i32_t ab = (nk_i32_t)(nk_u32_t)nk_svaddv_s32_(svptrue_b32(), ab_i32x);
+    nk_u32_t a2 = (nk_u32_t)nk_svaddv_s32_(svptrue_b32(), a2_i32x);
+    nk_u32_t b2 = (nk_u32_t)nk_svaddv_s32_(svptrue_b32(), b2_i32x);
 
     *result = nk_angular_normalize_f32_neon_((nk_f32_t)ab, (nk_f32_t)a2, (nk_f32_t)b2);
     return nk_success_k;

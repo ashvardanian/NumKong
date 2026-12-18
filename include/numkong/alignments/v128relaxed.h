@@ -273,8 +273,7 @@ NUMKONG_API nk_status_t nk_superposition_f64_v128relaxed(nk_f64_t const *a_point
                                                          nk_f64_t *rmsd, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(stream);
-    if (!nk_superposition_shape_valid_serial_(a_count, b_count, pairs_a, pairs_b, pairs))
-        return nk_unexpected_dimensions_k;
+    if (!nk_superposition_shape_valid_(a_count, b_count, pairs_a, pairs_b, pairs)) return nk_unexpected_dimensions_k;
     nk_alignments_chain_serial_t const a = {a_points, 3, 1, 1}, b = {b_points, 3, 1, 1};
     nk_superposition_chains_v128relaxed_(&a, &b, pairs_a, pairs_b, pairs, 1, rotation, translation, rmsd);
     return nk_success_k;
@@ -287,8 +286,7 @@ NUMKONG_API nk_status_t nk_superposition_f32_v128relaxed(nk_f32_t const *a_point
                                                          nk_f64_t *rmsd, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(stream);
-    if (!nk_superposition_shape_valid_serial_(a_count, b_count, pairs_a, pairs_b, pairs))
-        return nk_unexpected_dimensions_k;
+    if (!nk_superposition_shape_valid_(a_count, b_count, pairs_a, pairs_b, pairs)) return nk_unexpected_dimensions_k;
     nk_alignments_chain_serial_t const a = {a_points, 3, 1, 0}, b = {b_points, 3, 1, 0};
     nk_superposition_chains_v128relaxed_(&a, &b, pairs_a, pairs_b, pairs, 0, rotation, translation, rmsd);
     return nk_success_k;

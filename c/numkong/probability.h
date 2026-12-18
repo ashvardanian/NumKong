@@ -4,6 +4,9 @@
  *  @date October 20, 2023
  *  @brief SIMD-accelerated similarity measures for probability distributions.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains following similarity measures:
  *
  *  - Kullback-Leibler Divergence (KLD)
@@ -31,7 +34,8 @@
  *  For hardware architectures:
  *
  *  - Arm: NEON
- *  - x86: Haswell, Skylake, Sapphire
+ *  - x86: Haswell, Skylake
+ *  - RISC-V: RVV
  *
  *  @section probability_x86_instructions Relevant x86 Instructions
  *

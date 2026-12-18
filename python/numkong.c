@@ -1001,8 +1001,60 @@ static PyStructSequence_Desc workspace_description = {
     3,
 };
 
+static PyStructSequence_Field dots_packed_shape_fields[] = {
+    {"columns", "Packed vectors, one output column each"},
+    {"depth", "Values per vector"},
+    {NULL, NULL},
+};
+
+static PyStructSequence_Desc dots_packed_shape_description = {
+    "numkong.DotsPackedShape", "Logical dimensions of a packed right operand.", dots_packed_shape_fields, 2};
+
+static PyStructSequence_Field maxsim_packed_shape_fields[] = {
+    {"vectors", "Packed vectors"},
+    {"depth", "Values per vector"},
+    {NULL, NULL},
+};
+
+static PyStructSequence_Desc maxsim_packed_shape_description = {"numkong.MaxSimPackedShape",
+                                                                "Logical dimensions of a packed query or document set.",
+                                                                maxsim_packed_shape_fields, 2};
+
+static PyStructSequence_Field attention_packed_shape_fields[] = {
+    {"heads", "Key and value heads"},
+    {"depth", "Values per head"},
+    {"segments", "Segments packed together"},
+    {NULL, NULL},
+};
+
+static PyStructSequence_Desc attention_packed_shape_description = {
+    "numkong.AttentionPackedShape", "Geometry of a packed key and value cache.", attention_packed_shape_fields, 3};
+
+static PyStructSequence_Field geospatial_packed_shape_fields[] = {
+    {"points", "Packed points"},
+    {NULL, NULL},
+};
+
+static PyStructSequence_Desc geospatial_packed_shape_description = {
+    "numkong.GeospatialPackedShape", "Logical dimensions of a Haversine or Vincenty pack.",
+    geospatial_packed_shape_fields, 1};
+
 /** The <tt>numkong.Workspace</tt> named tuple of @c nk_workspace_t fields, built at import. */
 static PyTypeObject *WorkspaceType = NULL;
+PyTypeObject *DotsPackedShapeType = NULL;
+PyTypeObject *MaxSimPackedShapeType = NULL;
+PyTypeObject *AttentionPackedShapeType = NULL;
+PyTypeObject *GeospatialPackedShapeType = NULL;
+
+PyObject *named_sizes(PyTypeObject *type, nk_size_t const *fields) {
+    PyObject *record = PyStructSequence_New(type);
+    for (Py_ssize_t i = 0; record && i != Py_SIZE(record); ++i) {
+        PyObject *size = PyLong_FromSize_t(fields[i]);
+        if (size) PyStructSequence_SetItem(record, i, size);
+        else Py_CLEAR(record);
+    }
+    return record;
+}
 
 nk_size_t nk_py_workspace_span(nk_size_t bytes, nk_size_t slots) {
     nk_size_t span;
@@ -1014,15 +1066,9 @@ nk_size_t nk_py_workspace_span(nk_size_t bytes, nk_size_t slots) {
 }
 
 PyObject *workspace_from_record(nk_workspace_t const *record, nk_size_t slots) {
-    PyObject *workspace = PyStructSequence_New(WorkspaceType);
     nk_size_t const fields[3] = {nk_py_workspace_span(record->fastest_bytes, slots),
                                  nk_py_workspace_span(record->smallest_bytes, slots), slots * record->bytes_per_slot};
-    for (Py_ssize_t i = 0; workspace && i != 3; ++i) {
-        PyObject *bytes = PyLong_FromSize_t(fields[i]);
-        if (bytes) PyStructSequence_SetItem(workspace, i, bytes);
-        else Py_CLEAR(workspace);
-    }
-    return workspace;
+    return named_sizes(WorkspaceType, fields);
 }
 
 int nk_py_workspace_open(nk_py_workspace_t *workspace, PyObject *object, int on_gpu) {
@@ -1069,7 +1115,7 @@ nk_status_t nk_py_workspace_begin(nk_py_workspace_t *workspace, nk_workspace_t r
     nk_size_t const padding = (nk_default_alignment_k - (uintptr_t)workspace->data % nk_default_alignment_k) %
                               nk_default_alignment_k;
     nk_size_t const usable = workspace->bytes > padding ? workspace->bytes - padding : 0;
-    workspace->data = (nk_byte_t *)workspace->data + padding;
+    workspace->data += padding;
     workspace->slot_bytes = slots == 1 ? usable : usable / slots / nk_default_alignment_k * nk_default_alignment_k;
     return nk_success_k;
 }
@@ -1641,7 +1687,7 @@ PyMODINIT_FUNC PyInit__numkong(void) {
     if (!(TensorType = (PyTypeObject *)PyType_FromSpec(&Tensor_spec))) return NULL;
     if (!(ScaledTensorType = (PyTypeObject *)PyType_FromSpec(&ScaledTensor_spec))) return NULL;
     if (!(TensorIterType = (PyTypeObject *)PyType_FromSpec(&TensorIter_spec))) return NULL;
-    if (!(PackedMatrixType = (PyTypeObject *)PyType_FromSpec(&PackedMatrix_spec))) return NULL;
+    if (!(DotsPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&DotsPackedMatrix_spec))) return NULL;
     if (!(MaxSimPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&MaxSimPackedMatrix_spec))) return NULL;
     if (!(AttentionPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&AttentionPackedMatrix_spec))) return NULL;
     if (!(ShapesPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&ShapesPackedMatrix_spec))) return NULL;
@@ -1684,10 +1730,10 @@ PyMODINIT_FUNC PyInit__numkong(void) {
         return NULL;
     }
 
-    // Register PackedMatrix type
-    Py_INCREF((PyObject *)PackedMatrixType);
-    if (PyModule_AddObject(m, "PackedMatrix", (PyObject *)PackedMatrixType) < 0) {
-        Py_XDECREF((PyObject *)PackedMatrixType);
+    // Register DotsPackedMatrix type
+    Py_INCREF((PyObject *)DotsPackedMatrixType);
+    if (PyModule_AddObject(m, "DotsPackedMatrix", (PyObject *)DotsPackedMatrixType) < 0) {
+        Py_XDECREF((PyObject *)DotsPackedMatrixType);
         Py_XDECREF(m);
         return NULL;
     }
@@ -1766,13 +1812,26 @@ PyMODINIT_FUNC PyInit__numkong(void) {
         return NULL;
     }
 
-    // Register the Workspace record that every workspace query returns
-    WorkspaceType = PyStructSequence_NewType(&workspace_description);
-    Py_XINCREF((PyObject *)WorkspaceType);
-    if (!WorkspaceType || PyModule_AddObject(m, "Workspace", (PyObject *)WorkspaceType) < 0) {
-        Py_XDECREF((PyObject *)WorkspaceType);
-        Py_XDECREF(m);
-        return NULL;
+    // Register the Workspace record that every workspace query returns, and the shapes packs report
+    struct {
+        PyTypeObject **type;
+        PyStructSequence_Desc *description;
+        char const *name;
+    } const records[] = {
+        {&WorkspaceType, &workspace_description, "Workspace"},
+        {&DotsPackedShapeType, &dots_packed_shape_description, "DotsPackedShape"},
+        {&MaxSimPackedShapeType, &maxsim_packed_shape_description, "MaxSimPackedShape"},
+        {&AttentionPackedShapeType, &attention_packed_shape_description, "AttentionPackedShape"},
+        {&GeospatialPackedShapeType, &geospatial_packed_shape_description, "GeospatialPackedShape"},
+    };
+    for (size_t i = 0; i != sizeof(records) / sizeof(records[0]); ++i) {
+        *records[i].type = PyStructSequence_NewType(records[i].description);
+        Py_XINCREF((PyObject *)*records[i].type);
+        if (!*records[i].type || PyModule_AddObject(m, records[i].name, (PyObject *)*records[i].type) < 0) {
+            Py_XDECREF((PyObject *)*records[i].type);
+            Py_XDECREF(m);
+            return NULL;
+        }
     }
 
     // Register scalar types (bfloat16, float8_e4m3, float8_e5m2)

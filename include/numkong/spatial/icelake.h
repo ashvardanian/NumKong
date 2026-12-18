@@ -647,12 +647,12 @@ nk_angular_u8_icelake_cycle:
     b_high_i16x32 = _mm512_unpackhi_epi8(b_u8x64, zeros_i8x64);
 
     // Multiply and accumulate as `int16`, accumulate products as `int32`:
-    dot_product_low_i32x16 = _mm512_dpwssds_epi32(dot_product_low_i32x16, a_low_i16x32, b_low_i16x32);
-    dot_product_high_i32x16 = _mm512_dpwssds_epi32(dot_product_high_i32x16, a_high_i16x32, b_high_i16x32);
-    a_norm_sq_low_i32x16 = _mm512_dpwssds_epi32(a_norm_sq_low_i32x16, a_low_i16x32, a_low_i16x32);
-    a_norm_sq_high_i32x16 = _mm512_dpwssds_epi32(a_norm_sq_high_i32x16, a_high_i16x32, a_high_i16x32);
-    b_norm_sq_low_i32x16 = _mm512_dpwssds_epi32(b_norm_sq_low_i32x16, b_low_i16x32, b_low_i16x32);
-    b_norm_sq_high_i32x16 = _mm512_dpwssds_epi32(b_norm_sq_high_i32x16, b_high_i16x32, b_high_i16x32);
+    dot_product_low_i32x16 = _mm512_dpwssd_epi32(dot_product_low_i32x16, a_low_i16x32, b_low_i16x32);
+    dot_product_high_i32x16 = _mm512_dpwssd_epi32(dot_product_high_i32x16, a_high_i16x32, b_high_i16x32);
+    a_norm_sq_low_i32x16 = _mm512_dpwssd_epi32(a_norm_sq_low_i32x16, a_low_i16x32, a_low_i16x32);
+    a_norm_sq_high_i32x16 = _mm512_dpwssd_epi32(a_norm_sq_high_i32x16, a_high_i16x32, a_high_i16x32);
+    b_norm_sq_low_i32x16 = _mm512_dpwssd_epi32(b_norm_sq_low_i32x16, b_low_i16x32, b_low_i16x32);
+    b_norm_sq_high_i32x16 = _mm512_dpwssd_epi32(b_norm_sq_high_i32x16, b_high_i16x32, b_high_i16x32);
     if (n) goto nk_angular_u8_icelake_cycle;
 
     nk_i32_t dot_product_i32 = _mm512_reduce_add_epi32(
@@ -786,9 +786,9 @@ nk_angular_i4_icelake_cycle:
     nk_i64_t ab = (nk_i64_t)ab_raw - 8 * (ax_sum + bx_sum) + 64 * (nk_i64_t)n;
 
     nk_size_t const n_bytes_total = n / NUMKONG_NIBBLES_PER_BYTE;
-    nk_i32_t norm_excess = 128 * (nk_i32_t)(nk_size_round_up_to_multiple_(n_bytes_total, 64) - n_bytes_total);
-    nk_i32_t a2 = _mm512_reduce_add_epi32(a2_i32x16) - norm_excess;
-    nk_i32_t b2 = _mm512_reduce_add_epi32(b2_i32x16) - norm_excess;
+    nk_u32_t norm_excess = 128 * (nk_u32_t)(nk_size_round_up_to_multiple_(n_bytes_total, 64) - n_bytes_total);
+    nk_u32_t a2 = (nk_u32_t)_mm512_reduce_add_epi32(a2_i32x16) - norm_excess;
+    nk_u32_t b2 = (nk_u32_t)_mm512_reduce_add_epi32(b2_i32x16) - norm_excess;
     *result = nk_angular_normalize_f32_haswell_((nk_f32_t)ab, (nk_f32_t)a2, (nk_f32_t)b2);
     return nk_success_k;
 }

@@ -50,8 +50,8 @@ NUMKONG_INLINE v128_t nk_attention_load_bf16x4_v128_(void const *plane_chunk) {
 NUMKONG_INLINE nk_size_t nk_attention_pack_size_v128_(nk_size_t key_value_head_count, nk_size_t depth,
                                                       nk_size_t token_count, nk_size_t segment_count,
                                                       nk_size_t element_bytes) {
-    return nk_attention_pack_bound_serial_(key_value_head_count, token_count, segment_count, 1,
-                                           nk_size_round_up_to_multiple_(depth, 8) * element_bytes);
+    return nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1,
+                                    nk_size_round_up_to_multiple_(depth, 8) * element_bytes);
 }
 
 /** Copies @p row_bytes of @p source into @p destination in 16-byte chunks, zeroing it up to
@@ -78,10 +78,10 @@ NUMKONG_INLINE void nk_attention_pack_v128_(                               //
     nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 8);
     nk_size_t const row_bytes = depth * element_bytes;
     nk_size_t const padded_row_bytes = depth_padded * element_bytes;
-    nk_attention_pack_directory_serial_(key_value_packed, key_value_head_count, depth, key_offsets, key_lengths,
-                                        segment_count, tasks_begin, 1, padded_row_bytes, capability);
+    nk_attention_pack_directory_(key_value_packed, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
+                                 tasks_begin, 1, padded_row_bytes, capability);
     char *payload_base = (char *)key_value_packed + sizeof(nk_attention_packed_header_t) +
-                         nk_attention_pack_directory_size_serial_(segment_count);
+                         nk_attention_pack_directory_size_(segment_count);
 
     nk_size_t const total_tasks = segment_count * key_value_head_count;
     if (tasks_begin >= total_tasks) return;

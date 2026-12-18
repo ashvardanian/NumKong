@@ -13,58 +13,62 @@ import "C"
 
 // AngularF64 computes the angular distance between two float64 vectors.
 // Both slices must have the same length.
-func AngularF64(a, b []float64) float64 {
+func AngularF64(a, b []float64) (float64, error) {
 	if len(a) != len(b) {
-		panic("both vectors must have the same length")
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	if len(a) == 0 {
-		return 0
+		return 0, nil
 	}
 	var result C.nk_f64_t
-	check(C.nk_angular_f64_best((*C.nk_f64_t)(&a[0]), (*C.nk_f64_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil))
-	return float64(result)
+	status := C.nk_angular_f64_best(
+		(*C.nk_f64_t)(&a[0]), (*C.nk_f64_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
+	return float64(result), statusError(status)
 }
 
 // AngularF32 computes the angular distance between two float32 vectors.
 // Both slices must have the same length.
-func AngularF32(a, b []float32) float64 {
+func AngularF32(a, b []float32) (float64, error) {
 	if len(a) != len(b) {
-		panic("both vectors must have the same length")
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	if len(a) == 0 {
-		return 0
+		return 0, nil
 	}
 	var result C.nk_f64_t
-	check(C.nk_angular_f32_best((*C.nk_f32_t)(&a[0]), (*C.nk_f32_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil))
-	return float64(result)
+	status := C.nk_angular_f32_best(
+		(*C.nk_f32_t)(&a[0]), (*C.nk_f32_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
+	return float64(result), statusError(status)
 }
 
 // AngularI8 computes the angular distance between two int8 vectors.
 // Both slices must have the same length.
-func AngularI8(a, b []int8) float32 {
+func AngularI8(a, b []int8) (float32, error) {
 	if len(a) != len(b) {
-		panic("both vectors must have the same length")
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	if len(a) == 0 {
-		return 0
+		return 0, nil
 	}
 	var result C.nk_f32_t
-	check(C.nk_angular_i8_best((*C.nk_i8_t)(&a[0]), (*C.nk_i8_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil))
-	return float32(result)
+	status := C.nk_angular_i8_best(
+		(*C.nk_i8_t)(&a[0]), (*C.nk_i8_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
+	return float32(result), statusError(status)
 }
 
 // AngularU8 computes the angular distance between two uint8 vectors.
 // Both slices must have the same length.
-func AngularU8(a, b []uint8) float32 {
+func AngularU8(a, b []uint8) (float32, error) {
 	if len(a) != len(b) {
-		panic("both vectors must have the same length")
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	if len(a) == 0 {
-		return 0
+		return 0, nil
 	}
 	var result C.nk_f32_t
-	check(C.nk_angular_u8_best((*C.nk_u8_t)(&a[0]), (*C.nk_u8_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil))
-	return float32(result)
+	status := C.nk_angular_u8_best(
+		(*C.nk_u8_t)(&a[0]), (*C.nk_u8_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
+	return float32(result), statusError(status)
 }
 
 // endregion
@@ -73,58 +77,62 @@ func AngularU8(a, b []uint8) float32 {
 
 // EuclideanF64 computes the Euclidean distance between two float64 vectors.
 // Both slices must have the same length.
-func EuclideanF64(a, b []float64) float64 {
+func EuclideanF64(a, b []float64) (float64, error) {
 	if len(a) != len(b) {
-		panic("both vectors must have the same length")
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	if len(a) == 0 {
-		return 0
+		return 0, nil
 	}
 	var result C.nk_f64_t
-	check(C.nk_euclidean_f64_best((*C.nk_f64_t)(&a[0]), (*C.nk_f64_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil))
-	return float64(result)
+	status := C.nk_euclidean_f64_best(
+		(*C.nk_f64_t)(&a[0]), (*C.nk_f64_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
+	return float64(result), statusError(status)
 }
 
 // EuclideanF32 computes the Euclidean distance between two float32 vectors.
 // Both slices must have the same length.
-func EuclideanF32(a, b []float32) float64 {
+func EuclideanF32(a, b []float32) (float64, error) {
 	if len(a) != len(b) {
-		panic("both vectors must have the same length")
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	if len(a) == 0 {
-		return 0
+		return 0, nil
 	}
 	var result C.nk_f64_t
-	check(C.nk_euclidean_f32_best((*C.nk_f32_t)(&a[0]), (*C.nk_f32_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil))
-	return float64(result)
+	status := C.nk_euclidean_f32_best(
+		(*C.nk_f32_t)(&a[0]), (*C.nk_f32_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
+	return float64(result), statusError(status)
 }
 
 // EuclideanI8 computes the Euclidean distance between two int8 vectors.
 // Both slices must have the same length.
-func EuclideanI8(a, b []int8) float32 {
+func EuclideanI8(a, b []int8) (float32, error) {
 	if len(a) != len(b) {
-		panic("both vectors must have the same length")
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	if len(a) == 0 {
-		return 0
+		return 0, nil
 	}
 	var result C.nk_f32_t
-	check(C.nk_euclidean_i8_best((*C.nk_i8_t)(&a[0]), (*C.nk_i8_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil))
-	return float32(result)
+	status := C.nk_euclidean_i8_best(
+		(*C.nk_i8_t)(&a[0]), (*C.nk_i8_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
+	return float32(result), statusError(status)
 }
 
 // EuclideanU8 computes the Euclidean distance between two uint8 vectors.
 // Both slices must have the same length.
-func EuclideanU8(a, b []uint8) float32 {
+func EuclideanU8(a, b []uint8) (float32, error) {
 	if len(a) != len(b) {
-		panic("both vectors must have the same length")
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	if len(a) == 0 {
-		return 0
+		return 0, nil
 	}
 	var result C.nk_f32_t
-	check(C.nk_euclidean_u8_best((*C.nk_u8_t)(&a[0]), (*C.nk_u8_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil))
-	return float32(result)
+	status := C.nk_euclidean_u8_best(
+		(*C.nk_u8_t)(&a[0]), (*C.nk_u8_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
+	return float32(result), statusError(status)
 }
 
 // endregion
@@ -133,58 +141,62 @@ func EuclideanU8(a, b []uint8) float32 {
 
 // SqEuclideanF64 computes the squared Euclidean distance between two float64 vectors.
 // Both slices must have the same length.
-func SqEuclideanF64(a, b []float64) float64 {
+func SqEuclideanF64(a, b []float64) (float64, error) {
 	if len(a) != len(b) {
-		panic("both vectors must have the same length")
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	if len(a) == 0 {
-		return 0
+		return 0, nil
 	}
 	var result C.nk_f64_t
-	check(C.nk_sqeuclidean_f64_best((*C.nk_f64_t)(&a[0]), (*C.nk_f64_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil))
-	return float64(result)
+	status := C.nk_sqeuclidean_f64_best(
+		(*C.nk_f64_t)(&a[0]), (*C.nk_f64_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
+	return float64(result), statusError(status)
 }
 
 // SqEuclideanF32 computes the squared Euclidean distance between two float32 vectors.
 // Both slices must have the same length.
-func SqEuclideanF32(a, b []float32) float64 {
+func SqEuclideanF32(a, b []float32) (float64, error) {
 	if len(a) != len(b) {
-		panic("both vectors must have the same length")
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	if len(a) == 0 {
-		return 0
+		return 0, nil
 	}
 	var result C.nk_f64_t
-	check(C.nk_sqeuclidean_f32_best((*C.nk_f32_t)(&a[0]), (*C.nk_f32_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil))
-	return float64(result)
+	status := C.nk_sqeuclidean_f32_best(
+		(*C.nk_f32_t)(&a[0]), (*C.nk_f32_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
+	return float64(result), statusError(status)
 }
 
 // SqEuclideanI8 computes the squared Euclidean distance between two int8 vectors.
 // Both slices must have the same length.
-func SqEuclideanI8(a, b []int8) uint32 {
+func SqEuclideanI8(a, b []int8) (uint32, error) {
 	if len(a) != len(b) {
-		panic("both vectors must have the same length")
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	if len(a) == 0 {
-		return 0
+		return 0, nil
 	}
 	var result C.nk_u32_t
-	check(C.nk_sqeuclidean_i8_best((*C.nk_i8_t)(&a[0]), (*C.nk_i8_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil))
-	return uint32(result)
+	status := C.nk_sqeuclidean_i8_best(
+		(*C.nk_i8_t)(&a[0]), (*C.nk_i8_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
+	return uint32(result), statusError(status)
 }
 
 // SqEuclideanU8 computes the squared Euclidean distance between two uint8 vectors.
 // Both slices must have the same length.
-func SqEuclideanU8(a, b []uint8) uint32 {
+func SqEuclideanU8(a, b []uint8) (uint32, error) {
 	if len(a) != len(b) {
-		panic("both vectors must have the same length")
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	if len(a) == 0 {
-		return 0
+		return 0, nil
 	}
 	var result C.nk_u32_t
-	check(C.nk_sqeuclidean_u8_best((*C.nk_u8_t)(&a[0]), (*C.nk_u8_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil))
-	return uint32(result)
+	status := C.nk_sqeuclidean_u8_best(
+		(*C.nk_u8_t)(&a[0]), (*C.nk_u8_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
+	return uint32(result), statusError(status)
 }
 
 // endregion

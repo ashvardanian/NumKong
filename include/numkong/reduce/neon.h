@@ -3939,6 +3939,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_f64_neon(              //
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_moments_chunked_f64_neon_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
+    if (!nk_f64_is_finite_serial_(*sum_ptr)) *sum_ptr = nk_reduce_sum_rescaled_f64_serial_(data_ptr, count, stride);
     return nk_success_k;
 }
 

@@ -20,9 +20,10 @@
  *  whose sums stay F64, sum with Neumaier compensation like their serial kernel. Signed integers
  *  sum exactly in 128 bits per block and saturate into the outputs, so their sums match the serial
  *  ones unless a block's partial overflows I64, unsigned sums and all squares saturate in U64 like
- *  the serial ones, and E2M1 sums twice its values as exact integers. BF16 sums plain F32 too, and
- *  one block launched after the grid rescans every value in fixed point when the F32 sum of squares
- *  nears F32's range, so a finite true result stays finite whatever order the blocks added in.
+ *  the serial ones, and E2M1 sums twice its values as exact integers. BF16 sums plain F32 too. One
+ *  block launched after the grid rescans every value when the sums may have left the range: BF16's
+ *  in fixed point when the F32 sum of squares nears F32's range, and F64's sum scaled by 2⁻⁶⁴ when
+ *  it is not finite, so a finite true result stays finite whatever order the blocks added in.
  *
  *  Min/max orders every value by a signed key: the narrow floats by the sign-magnitude order of
  *  @c nk_*_order_, -0 below +0, and F32 and F64 by value, ±0 tied, both skipping NaNs. Ties go to
@@ -480,12 +481,44 @@ NUMKONG_DEVICE void nk_reduce_moments_finish_bf16_simt_(nk_reduce_arguments_t co
     nk_reduce_moments_rescan_bf16_simt_(arguments);
 }
 
+/** Sums every F64 value of @p arguments again as one block, each scaled by 2⁻⁶⁴ and compensated
+ *  like the serial kernel, whose threads merge in shared memory, and writes the sum, scaled back,
+ *  over the first output. Outlined, so the finishing kernel's early return stays short. */
+static __device__ __noinline__ void nk_reduce_moments_rescan_f64_simt_(nk_reduce_arguments_t const *arguments) {
+    __shared__ nk_reduce_compensated_moments_t states[nk_reduce_threads_simt_k];
+    nk_reduce_compensated_moments_t state = {0};
+    for (nk_size_t index = threadIdx.x; index < arguments->count; index += blockDim.x) {
+        nk_u64_t const bits = nk_reduce_load_simt_(arguments->data + index * arguments->stride, sizeof(nk_f64_t),
+                                                   arguments->aligned);
+        nk_reduce_neumaier_f64_simt_(&state.sum, &state.sum_compensation,
+                                     __longlong_as_double((long long)bits) * 0x1p-64);
+    }
+    states[threadIdx.x] = state;
+    __syncthreads();
+    for (unsigned half = blockDim.x / 2; half; half >>= 1) {
+        if (threadIdx.x < half)
+            nk_reduce_compensated_moments_merge_simt_(&states[threadIdx.x], &states[threadIdx.x + half]);
+        __syncthreads();
+    }
+    if (threadIdx.x) return;
+    nk_f64_t const sum = states[0].sum + states[0].sum_compensation;
+    *(nk_f64_t *)arguments->first = (nk_f64_is_nan_simt_(sum) ? states[0].sum : sum) * 0x1p64;
+}
+
+/** Sums the F64 values of @p arguments again in units of 2⁶⁴ once every block added its sums, when
+ *  their sum left the finite range, so it overflows only where the exact sum does. */
+NUMKONG_DEVICE void nk_reduce_moments_finish_f64_simt_(nk_reduce_arguments_t const *arguments) {
+    nk_f64_t const sum = *(nk_f64_t const *)arguments->first;
+    if (!nk_f64_is_nan_simt_(sum - sum)) return;
+    nk_reduce_moments_rescan_f64_simt_(arguments);
+}
+
 /** Generates the moments kernel of @p input_type for @p isa_suffix and its entry point, launched
  *  through the helpers of @p vendor, @c cuda or @c rocm . Each thread loads @p input_value_type
  *  values a grid apart, widens each to @p dimensions_per_value values of @p sum_type through
  *  @p load_and_convert, and adds them to its @c nk_reduce_<accumulator>_moments_t , which the
  *  block merges in shared memory before thread 0 adds it to the outputs. A non-null
- *  @p finish_kernel, BF16's alone, runs as one block after the grid. */
+ *  @p finish_kernel, BF16's or F64's, runs as one block after the grid. */
 #define nk_define_reduce_moments_simt_(input_type, input_value_type, dimensions_per_value, accumulator, sum_type,      \
                                        sumsq_type, isa_suffix, vendor, load_and_convert, finish_kernel)                \
     static __global__ void __launch_bounds__(nk_reduce_threads_simt_k, 1)                                              \

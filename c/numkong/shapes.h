@@ -4,6 +4,9 @@
  *  @date June 19, 2024
  *  @brief Many-to-many shape distances between 3D point clouds of any size.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains:
  *
  *  - RMSD: the root mean square deviation of matched frames after the best rotation
@@ -109,7 +112,7 @@
  *  - @c f16 inputs pack with @c f32 constants, compute in @c f32, return @c f32 distances
  *  - Rotations are @c f32 for every input type
  *
- *  RMSD keeps the rules of the one-to-one Kabsch kernels it replaces:
+ *  RMSD follows rules of its own:
  *
  *  - @c f64 packs sum M and the residuals with TwoProd and TwoSum, or otherwise follow @c f32 ones
  *  - @c f32 packs sum M in @c f64, fit the Kabsch rotation in @c f64, then sum ‖aᵢ − R × bᵢ‖²
@@ -307,12 +310,13 @@ NUMKONG_API nk_status_t nk_shapes_unpack_f16_to_f32_best(void const *packed, nk_
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
- *  - @c nk_unexpected_dimensions_k The packs differ in points, on a capability whose host reads
- *    them. On @c nk_cap_cuda_k, @c nk_cap_rocm_k and @c nk_cap_blackwell_k, whose host cannot,
- *    such a pair instead reports NaN in @p results.
+ *  - @c nk_unexpected_dimensions_k A CPU point bound is too small or the clouds differ in size.
+ *    On @c nk_cap_cuda_k, @c nk_cap_rocm_k and @c nk_cap_blackwell_k, unequal sizes instead
+ *    produce NaN in @p results.
+ *  - @c nk_misaligned_k A misaligned output or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
- *  - @c nk_device_memory_mismatch_k A GPU capability's device cannot reach the pack tables, outputs
- *    or @p workspace, which the runtime answers per call.
+ *  - @c nk_device_memory_mismatch_k A GPU capability's device cannot reach the pack tables or
+ *    outputs, which the runtime answers per call.
  */
 NUMKONG_API nk_status_t nk_rmsds_packed_f64_best(void const *const *a_packed, nk_size_t rows,
                                                  void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
@@ -351,7 +355,9 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_best(void const *const *a_packed, nk
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_unexpected_dimensions_k A CPU point bound is smaller than a cloud in its window.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c nk_misaligned_k A misaligned output or stride on a GPU.
  *  - @c nk_device_memory_mismatch_k A GPU capability's device cannot reach the pack tables or
  *    outputs, which the runtime answers per call.
  */

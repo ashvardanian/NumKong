@@ -21,7 +21,8 @@ void run_each_metal_cases() {
     run_kernel_case("nk_each_sum_f32_metal", test_sum<f32_t, metal_backend_t>, metal, nk_each_sum_f32_metal);
     run_kernel_case("nk_each_sum_f16_metal", test_sum<f16_t, metal_backend_t>, metal, nk_each_sum_f16_metal);
     run_kernel_case("nk_each_sum_bf16_metal", test_sum<bf16_t, metal_backend_t>, metal, nk_each_sum_bf16_metal);
-    run_kernel_case("nk_each_swiglu_f32_metal", test_swiglu<f32_t, metal_backend_t>, metal, nk_each_swiglu_f32_metal);
+    run_kernel_case("nk_each_swiglu_f32_metal", test_swiglu<f32_t, metal_backend_t>, metal, nk_each_swiglu_f32_metal,
+                    swiglu_f32_extremes);
     run_kernel_case("nk_each_swiglu_f16_metal", test_swiglu<f16_t, metal_backend_t>, metal, nk_each_swiglu_f16_metal);
     run_kernel_case("nk_each_swiglu_bf16_metal", test_swiglu<bf16_t, metal_backend_t>, metal,
                     nk_each_swiglu_bf16_metal);

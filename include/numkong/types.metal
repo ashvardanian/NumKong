@@ -55,6 +55,10 @@ inline float nk_exp2_split_metal_(float x, thread int &whole) {
     return poly;
 }
 
+/** The exponent of the largest power of two at or below the magnitude of @p value : −127 for zeros
+ *  and subnormals, and 128 for infinities and NaNs. */
+inline int nk_f32_exponent_metal_(float value) { return int((as_type<uint>(value) >> 23) & 0xFFu) - 127; }
+
 /** @p mantissa times two to the power of @p exponent for a normal or zero mantissa, rounded once:
  *  its own exponent folds in, results past F32 are ±∞, and subnormal results form their bits as
  *  integers, as Apple GPUs flush subnormal products. Zeros, infinities and NaNs pass. */

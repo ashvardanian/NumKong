@@ -67,7 +67,7 @@ void measure_reduce_minmax(loop_t &loop, bench_settings_t const &env, kernel_typ
     if (nk::failed(vectors_status)) return loop.skip("vector allocation failed");
     split_mix_generator_t generator(env.seed);
     std::span<input_t> const values = vectors.span().values().value;
-    nk::fill_uniform(generator, values.data(), values.size());
+    nk::fill_uniform(generator, values);
 
     for (std::size_t call : loop) {
         typename output_t::raw_t min_val, max_val;

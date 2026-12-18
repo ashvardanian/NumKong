@@ -53,7 +53,7 @@ void measure_trigonometry(loop_t &loop, bench_settings_t const &env, kernel_type
     for (std::size_t index = 0; index != vector_count; ++index) {
         input_a[index] = make_vector<input_t>(dimensions);
         output[index] = make_vector<input_t>(dimensions);
-        nk::fill_uniform(generator, input_a[index].values_data(), dimensions);
+        nk::fill_uniform(generator, input_a[index]);
     }
 
     // Benchmark loop

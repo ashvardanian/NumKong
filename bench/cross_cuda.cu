@@ -69,12 +69,14 @@ void run_transport_cuda(bench_settings_t const &env, std::string const &name, cu
 void measure_geodesics_cuda(loop_t &loop, bench_settings_t const &env, cuda_backend_t backend,
                             nk_status_t (*pack_size)(nk_size_t, nk_size_t *),
                             nk_status_t (*pack)(nk_f64_t const *, nk_f64_t const *, nk_size_t, void *, nk_stream_t),
-                            nk_status_t (*kernel)(void const *, void const *, nk_f64_t *, nk_size_t, nk_stream_t),
+                            nk_status_t (*kernel)(void const *, nk_size_t, void const *, nk_size_t, nk_f64_t *,
+                                                  nk_size_t, nk_stream_t),
                             std::size_t rows, std::size_t columns) {
     std::size_t const points = rows + columns;
     split_mix_generator_t generator(env.seed);
     std::vector<nk_f64_t> latitudes(points), longitudes(points);
-    nk::fill_coordinates(generator, latitudes.data(), longitudes.data(), points);
+    if (auto status = nk::fill_coordinates(generator, std::span(latitudes), std::span(longitudes)); nk::failed(status))
+        return loop.skip(nk::status_name(status));
     nk_size_t a_bytes = 0, b_bytes = 0;
     if (!succeeded(loop, pack_size(rows, &a_bytes)) || !succeeded(loop, pack_size(columns, &b_bytes))) return;
     auto coordinates = nk::vector<nk::f64_t, cuda_backend_t::allocator<nk::f64_t>>::uninitialized(
@@ -100,8 +102,9 @@ void measure_geodesics_cuda(loop_t &loop, bench_settings_t const &env, cuda_back
         return;
     void const *a = a_packed.value.raw_values_data(), *b = b_packed.value.raw_values_data();
     nk_f64_t *outputs = results.value.raw_values_data();
-    bool const timed = time_rotating(
-        loop, backend, 1, [&](std::size_t) { return backend.call(kernel, a, b, outputs, columns * sizeof(nk_f64_t)); });
+    bool const timed = time_rotating(loop, backend, 1, [&](std::size_t) {
+        return backend.call(kernel, a, nk_size_t(rows), b, nk_size_t(columns), outputs, columns * sizeof(nk_f64_t));
+    });
     if (!timed) return;
     loop.rate("distances", static_cast<double>(rows * columns));
 }

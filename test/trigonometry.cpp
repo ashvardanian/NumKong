@@ -16,7 +16,6 @@ namespace ashvardanian::numkong::test {
 template <typename scalar_type_>
 error_stats_t test_sin(typename scalar_type_::trigonometry_kernel_t kernel) {
     using scalar_t = scalar_type_;
-    using raw_t = typename scalar_t::raw_t;
     using reference_t = reference_for<scalar_t>;
 
     error_stats_t stats(nk_trigonometry_error_bound(scalar_t::dtype(), nk_kernel_trig_sin_k));
@@ -25,8 +24,7 @@ error_stats_t test_sin(typename scalar_type_::trigonometry_kernel_t kernel) {
     auto outputs = make_vector<scalar_t>(test_run.settings.dense_dimensions);
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
-        nk::fill_uniform(generator, inputs.values_data(), inputs.size_values(), -f64_t::two_pi_k().raw_,
-                         f64_t::two_pi_k().raw_);
+        nk::fill_uniform(generator, inputs, -f64_t::two_pi_k().raw_, f64_t::two_pi_k().raw_);
 
         stats.expect_status(
             kernel(inputs.raw_values_data(), test_run.settings.dense_dimensions, outputs.raw_values_data(), nullptr));
@@ -41,7 +39,6 @@ error_stats_t test_sin(typename scalar_type_::trigonometry_kernel_t kernel) {
 template <typename scalar_type_>
 error_stats_t test_cos(typename scalar_type_::trigonometry_kernel_t kernel) {
     using scalar_t = scalar_type_;
-    using raw_t = typename scalar_t::raw_t;
     using reference_t = reference_for<scalar_t>;
 
     error_stats_t stats(nk_trigonometry_error_bound(scalar_t::dtype(), nk_kernel_trig_cos_k));
@@ -50,8 +47,7 @@ error_stats_t test_cos(typename scalar_type_::trigonometry_kernel_t kernel) {
     auto outputs = make_vector<scalar_t>(test_run.settings.dense_dimensions);
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
-        nk::fill_uniform(generator, inputs.values_data(), inputs.size_values(), -f64_t::two_pi_k().raw_,
-                         f64_t::two_pi_k().raw_);
+        nk::fill_uniform(generator, inputs, -f64_t::two_pi_k().raw_, f64_t::two_pi_k().raw_);
 
         stats.expect_status(
             kernel(inputs.raw_values_data(), test_run.settings.dense_dimensions, outputs.raw_values_data(), nullptr));
@@ -66,7 +62,6 @@ error_stats_t test_cos(typename scalar_type_::trigonometry_kernel_t kernel) {
 template <typename scalar_type_>
 error_stats_t test_atan(typename scalar_type_::trigonometry_kernel_t kernel) {
     using scalar_t = scalar_type_;
-    using raw_t = typename scalar_t::raw_t;
     using reference_t = reference_for<scalar_t>;
 
     error_stats_t stats(nk_trigonometry_error_bound(scalar_t::dtype(), nk_kernel_trig_atan_k));
@@ -75,7 +70,7 @@ error_stats_t test_atan(typename scalar_type_::trigonometry_kernel_t kernel) {
     auto outputs = make_vector<scalar_t>(test_run.settings.dense_dimensions);
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
-        nk::fill_uniform(generator, inputs.values_data(), inputs.size_values(), -10.0, 10.0);
+        nk::fill_uniform(generator, inputs, -10.0, 10.0);
 
         stats.expect_status(
             kernel(inputs.raw_values_data(), test_run.settings.dense_dimensions, outputs.raw_values_data(), nullptr));

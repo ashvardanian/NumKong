@@ -5,8 +5,9 @@
  *  @brief Swift Testing correctness tests for the NumKong Swift bindings.
  */
 
-import NumKong
 import Testing
+
+@testable import NumKong
 
 /// One kernel call on fixed inputs, and the value it must land within `tolerance` of.
 struct Kernel: Sendable, CustomTestStringConvertible {
@@ -29,27 +30,7 @@ struct Kernel: Sendable, CustomTestStringConvertible {
 /// New York then London, as latitude and longitude in radians.
 let newYorkLondon: [Float64] = [40.7128, -74.0060, 51.5074, -0.1278].map { $0 * .pi / 180 }
 
-/// Calls a buffer-pointer geodesic on one coordinate pair, the path the sequence overloads bypass.
-func viaBuffers<T: BinaryFloatingPoint>(
-    _ kernel: (
-        UnsafeBufferPointer<T>, UnsafeBufferPointer<T>, UnsafeBufferPointer<T>, UnsafeBufferPointer<T>,
-        UnsafeMutableBufferPointer<T>
-    ) -> Bool,
-    _ coordinates: [T]
-) -> Double? {
-    var result: [T] = [0]
-    let succeeded = coordinates.withUnsafeBufferPointer { c in
-        result.withUnsafeMutableBufferPointer { r in
-            kernel(
-                .init(rebasing: c[0..<1]), .init(rebasing: c[1..<2]), .init(rebasing: c[2..<3]),
-                .init(rebasing: c[3..<4]), r)
-        }
-    }
-    return succeeded ? Double(result[0]) : nil
-}
-
 let kernels: [Kernel] = {
-    let c64 = newYorkLondon
     var kernels = [
         Kernel("Int8 angular", 0) { [Int8](arrayLiteral: 3, 97, 127).angular([3, 97, 127]).map(Double.init) },
         Kernel("Float32 angular", 0) { [Float32](arrayLiteral: 1, 2, 3).angular([1, 2, 3]) },
@@ -89,20 +70,6 @@ let kernels: [Kernel] = {
             [U1x8(0xFF), U1x8(0xFF)].hamming([U1x8(0x00), U1x8(0x00)]).map(Double.init)
         },
         Kernel("U1x8 jaccard", 0) { [U1x8(0xFF)].jaccard([U1x8(0xFF)]).map(Double.init) },
-        Kernel("Float64 haversines buffers", 5_570_000, within: 5_000) {
-            viaBuffers(Float64.haversines(aLatitudes:aLongitudes:bLatitudes:bLongitudes:results:), c64)
-        },
-        Kernel("Float64 vincentys buffers", 5_585_000, within: 20_000) {
-            viaBuffers(Float64.vincentys(aLatitudes:aLongitudes:bLatitudes:bLongitudes:results:), c64)
-        },
-        Kernel("Float64 haversines", 5_570_000, within: 5_000) {
-            haversines(aLatitudes: [c64[0]], aLongitudes: [c64[1]], bLatitudes: [c64[2]], bLongitudes: [c64[3]])?
-                .first
-        },
-        Kernel("Float64 vincentys", 5_585_000, within: 20_000) {
-            vincentys(aLatitudes: [c64[0]], aLongitudes: [c64[1]], bLatitudes: [c64[2]], bLongitudes: [c64[3]])?
-                .first
-        },
     ]
     #if !((os(macOS) || targetEnvironment(macCatalyst)) && arch(x86_64))
     kernels += [
@@ -220,7 +187,10 @@ func kernel(_ kernel: Kernel) throws {
 @Test func tensorDotsPacked() throws {
     let a = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6], rows: 2, columns: 3)
     let b = try Tensor<Float32>.fromArray([7, 8, 9, 1, 0, 1], rows: 2, columns: 3)
-    let result = try a.dotsPacked(b.packForDots())
+    let packed = try b.packForDots()
+    #expect(try packed.shape() == DotsPackedShape(columns: 2, depth: 3))
+    #expect(packed.withBytes { $0.byteCount } > 0)
+    let result = try a.dotsPacked(packed)
     #expect((result.rows, result.columns) == (2, 2))
     for (row, column, expected) in [(0, 0, 50.0), (0, 1, 4.0), (1, 0, 122.0), (1, 1, 10.0)] {
         #expect(abs(Double(result[row, column]) - expected) <= 0.01)
@@ -252,9 +222,19 @@ func kernel(_ kernel: Kernel) throws {
     let a = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6], rows: 2, columns: 3)
     let packed = try a.packForDots()
     // Every capability stamps its packs, so bytes no capability wrote are refused rather than read.
-    UnsafeMutableRawPointer(mutating: packed.rawBuffer.baseAddress!)
-        .initializeMemory(as: UInt8.self, repeating: 0xFF, count: packed.byteCount)
+    packed.storage.initializeMemory(as: UInt8.self, repeating: 0xFF)
     #expect { try a.dotsPacked(packed) } throws: { ($0 as? NumKong.Error)?.status == .packMismatch }
+}
+
+@Test func packedSizeMismatchThrows() throws {
+    let packed = try Tensor<Float32>.zeros(rows: 2, columns: 3).packForDots()
+    for (depth, columns) in [(4, 2), (3, 3)] {
+        let a = try Tensor<Float32>.zeros(rows: 1, columns: depth)
+        var span = try Tensor<Float64>.zeros(rows: 1, columns: columns).span()
+        #expect { try dotsPacked(a.view(), packed, &span) } throws: {
+            ($0 as? NumKong.Error)?.status == .unexpectedDimensions
+        }
+    }
 }
 
 @Test func tensorAngularsPacked() throws {
@@ -297,7 +277,24 @@ func kernel(_ kernel: Kernel) throws {
 
 @Test func maxSimFloat32() throws {
     let t = try Tensor<Float32>.fromArray([1, 0, 0, 0, 0, 1, 0, 0], rows: 2, columns: 4)
-    #expect(try t.maxSimPack().score(t.maxSimPack()).isFinite)
+    let packed = try t.maxSimPack()
+    #expect(try packed.shape() == MaxSimPackedShape(vectors: 2, depth: 4))
+    #expect(packed.withBytes { $0.byteCount } > 0)
+    #expect(try packed.score(packed).isFinite)
+}
+
+@Test func geospatialPacked() throws {
+    let c = newYorkLondon
+    let newYork = try HaversinesPackedMatrix(latitudes: [c[0]].span, longitudes: [c[1]].span)
+    let london = try HaversinesPackedMatrix(latitudes: [c[2]].span, longitudes: [c[3]].span)
+    #expect(try london.shape() == GeospatialPackedShape(points: 1))
+    #expect(abs(try newYork.haversinesPacked(london)[0, 0] - 5_570_000) <= 5_000)
+    let newYorkEllipsoid = try VincentysPackedMatrix(latitudes: [c[0]].span, longitudes: [c[1]].span)
+    let londonEllipsoid = try VincentysPackedMatrix(latitudes: [c[2]].span, longitudes: [c[3]].span)
+    #expect(abs(try newYorkEllipsoid.vincentysPacked(londonEllipsoid)[0, 0] - 5_585_000) <= 20_000)
+    var refused = false
+    do { _ = try HaversinesPackedMatrix(latitudes: [c[0]].span, longitudes: [Float64]().span) } catch { refused = true }
+    #expect(refused)
 }
 
 @Test func maxSimBFloat16() throws {

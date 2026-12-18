@@ -62,9 +62,10 @@
  *  subnormal rules: when exp=0, the implicit leading bit is 0, giving value = (-1)^s × 0.mmm ×
  *  2^(1-bias), which provides gradual underflow to zero.
  *
- *  No hardware directly computes on FP6. On Arm with FEAT_FP8DOT4, E2M3 values can be losslessly
- *  promoted to E4M3 — same mantissa width, rebias exponent by +6 — and E3M2 to E5M2 — same mantissa
- *  width, rebias exponent by +12 — then fed to FDOT instructions. Subnormal values, exp=0, require
+ *  NVIDIA GPUs of compute capability 12.x and AMD ones from CDNA4 on multiply FP6 codes natively,
+ *  while CPUs widen them. On Arm with FEAT_FP8DOT4, E2M3 values can be losslessly promoted to
+ *  E4M3 — same mantissa width, rebias exponent by +6 — and E3M2 to E5M2 — same mantissa width,
+ *  rebias exponent by +12 — then fed to FDOT instructions. Subnormal values, exp=0, require
  *  normalization during this promotion.
  *
  *  @see https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf
@@ -1656,8 +1657,8 @@ extern "C" {
 #endif
 
 /** Packed 8-bit bit-vector (8 booleans in one byte), element 0 in the least significant bit. Used
- *  for Hamming distance and Jaccard similarity via popcount. Dimension count must be a multiple of
- *  8, the values per byte. */
+ *  for dot products, Hamming and Jaccard distances via popcount. Dimension count must be a multiple
+ *  of 8, the values per byte. */
 typedef unsigned char nk_u1x8_t;
 
 /** Packed 4-bit signed integer pair (2 × i4 in one byte), element 0 in the low nibble. Range per

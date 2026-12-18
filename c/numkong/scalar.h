@@ -4,6 +4,9 @@
  *  @date November 20, 2024
  *  @brief SIMD-accelerated scalar math helpers.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Provides dispatchable scalar helpers: sqrt, rsqrt, fma, saturating arithmetic, and ordering,
  *  each behind a dispatch point like @c nk_f32_sqrt_best, which runs the best CPU capability of its
  *  capability mask and falls back to serial. Trigonometry of one value, like
@@ -12,12 +15,12 @@
  *  For hardware architectures:
  *
  *  - Serial: software-emulated (Quake 3 rsqrt, bit-manipulation casts)
- *  - Arm: NEON (sqrt, fma, saturating_add)
- *  - x86: Haswell (sqrt, rsqrt, fma)
- *  - RISC-V: RVV (sqrt, rsqrt, fma, saturating_add via vfrsqrt7 + Newton-Raphson)
- *  - WASM: V128 (sqrt, rsqrt), V128Relaxed (fma)
- *  - Power: VSX (sqrt, rsqrt, fma)
- *  - LoongArch: LASX (sqrt, rsqrt)
+ *  - Arm: NEON, NEON+F16
+ *  - x86: Haswell, Sapphire Rapids
+ *  - RISC-V: RVV
+ *  - WASM: V128, V128Relaxed
+ *  - Power: VSX
+ *  - LoongArch: LASX
  */
 #ifndef NUMKONG_SCALAR_H
 #define NUMKONG_SCALAR_H

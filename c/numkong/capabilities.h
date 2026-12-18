@@ -51,6 +51,7 @@
  *  3. AMD Genoa (2023+): brain-floating point support.
  *  4. Intel Sapphire Rapids (2023+): advanced mixed-precision float processing.
  *  5. AMD Turin (2024+): advanced sparse algorithms.
+ *  6. Intel Diamond Rapids: AVX10.2 conversions from FP8 and dot products of FP16 pairs.
  *
  *  Beyond those, AVX2 serves Haswell, AVX2+VNNI serves 12th and 13th gen Alder Lake, and Sierra
  *  Forest gets AVX2+VNNI-INT8, whose 8-bit dot products natively take signed × signed and
@@ -435,7 +436,7 @@ NUMKONG_CONSTEXPR nk_size_t nk_capabilities_name_(nk_capability_t capabilities, 
     return length;
 }
 
-/** Enumeration of supported metric kinds. Some have aliases for convenience/discoverability. */
+/** Enumeration of supported kernel kinds. Some have aliases for convenience/discoverability. */
 typedef enum {
 
     /** Unknown kernel kind. */
@@ -498,7 +499,7 @@ typedef enum {
     /** Grouped RMSNorm: y = x · rsqrt(mean(x²) + epsilon) · γ. */
     nk_kernel_each_rmsnorm_k = 'H',
 
-    /** Grouped RMSNorm of F32 dot products into the narrower type they came from. */
+    /** Grouped RMSNorm of dot products back into the type they multiplied. */
     nk_kernel_each_rmscast_k = 'u',
 
     /** Gradients of SwiGLU, from the forward's gate and up inputs. */
@@ -672,7 +673,7 @@ typedef enum {
     /** Attention packed shape read (heads, depth, segments). */
     nk_kernel_attention_packed_shape_k = 'z',
 
-    /** NeoX split-half rotary position embedding (in place). */
+    /** NeoX split-half rotary position embedding, in place or into another matrix. */
     nk_kernel_attention_rope_k = 'I',
 
     /** Many-to-many squared Euclidean distances between 3D points. */
@@ -729,8 +730,17 @@ typedef enum {
     /** Workspace record of Warping-Procrustes. */
     nk_kernel_warpingprocrustes_packed_workspace_k = 0x85,
 
+    /** Haversine packed shape read (points). */
+    nk_kernel_haversines_packed_shape_k = 0x86,
+
+    /** Vincenty packed shape read (points). */
+    nk_kernel_vincentys_packed_shape_k = 0x87,
+
+    /** Terrain packed shape read (rows, columns). */
+    nk_kernel_terrain_packed_shape_k = 0x88,
+
     /** The workspace record of the gradient of the packed GEMM's B matrix. */
-    nk_kernel_dots_packed_gradients_workspace_k = 0x86,
+    nk_kernel_dots_packed_gradients_workspace_k = 0x89,
 } nk_kernel_kind_t;
 
 /** Canonical name of a kernel kind - the spelling bindings parse and interchange formats carry;
@@ -821,11 +831,14 @@ NUMKONG_CONSTEXPR char const *nk_kernel_name(nk_kernel_kind_t kind) {
     case nk_kernel_haversines_pack_size_k: return "haversines_pack_size";
     case nk_kernel_haversines_pack_k: return "haversines_pack";
     case nk_kernel_haversines_packed_k: return "haversines_packed";
+    case nk_kernel_haversines_packed_shape_k: return "haversines_packed_shape";
     case nk_kernel_vincentys_pack_size_k: return "vincentys_pack_size";
     case nk_kernel_vincentys_pack_k: return "vincentys_pack";
     case nk_kernel_vincentys_packed_k: return "vincentys_packed";
+    case nk_kernel_vincentys_packed_shape_k: return "vincentys_packed_shape";
     case nk_kernel_terrain_pack_size_k: return "terrain_pack_size";
     case nk_kernel_terrain_pack_k: return "terrain_pack";
+    case nk_kernel_terrain_packed_shape_k: return "terrain_packed_shape";
     case nk_kernel_terrain_heights_packed_k: return "terrain_heights_packed";
     case nk_kernel_clearances_packed_k: return "clearances_packed";
     case nk_kernel_cast_k: return "cast";
@@ -930,11 +943,14 @@ NUMKONG_CONSTEXPR nk_kernel_kind_t nk_kernel_named(char const *name, nk_size_t l
     if (nk_same_literal_(name, length, "haversines_pack_size")) return nk_kernel_haversines_pack_size_k;
     if (nk_same_literal_(name, length, "haversines_pack")) return nk_kernel_haversines_pack_k;
     if (nk_same_literal_(name, length, "haversines_packed")) return nk_kernel_haversines_packed_k;
+    if (nk_same_literal_(name, length, "haversines_packed_shape")) return nk_kernel_haversines_packed_shape_k;
     if (nk_same_literal_(name, length, "vincentys_pack_size")) return nk_kernel_vincentys_pack_size_k;
     if (nk_same_literal_(name, length, "vincentys_pack")) return nk_kernel_vincentys_pack_k;
     if (nk_same_literal_(name, length, "vincentys_packed")) return nk_kernel_vincentys_packed_k;
+    if (nk_same_literal_(name, length, "vincentys_packed_shape")) return nk_kernel_vincentys_packed_shape_k;
     if (nk_same_literal_(name, length, "terrain_pack_size")) return nk_kernel_terrain_pack_size_k;
     if (nk_same_literal_(name, length, "terrain_pack")) return nk_kernel_terrain_pack_k;
+    if (nk_same_literal_(name, length, "terrain_packed_shape")) return nk_kernel_terrain_packed_shape_k;
     if (nk_same_literal_(name, length, "terrain_heights_packed")) return nk_kernel_terrain_heights_packed_k;
     if (nk_same_literal_(name, length, "clearances_packed")) return nk_kernel_clearances_packed_k;
     if (nk_same_literal_(name, length, "cast")) return nk_kernel_cast_k;
@@ -971,14 +987,20 @@ typedef nk_status_t (*nk_geospatial_pack_size_punned_t)(nk_size_t points, nk_siz
 typedef nk_status_t (*nk_geospatial_pack_punned_t)(void const *latitudes, void const *longitudes, nk_size_t count,
                                                    void *packed, nk_stream_t stream);
 
-typedef nk_status_t (*nk_geospatial_packed_punned_t)(void const *a_packed, void const *b_packed, void *results,
-                                                     nk_size_t results_stride, nk_stream_t stream);
+typedef nk_status_t (*nk_geospatial_packed_shape_punned_t)(void const *packed, nk_size_t *points, nk_stream_t stream);
+
+typedef nk_status_t (*nk_geospatial_packed_punned_t)(void const *a_packed, nk_size_t rows, void const *b_packed,
+                                                     nk_size_t columns, void *results, nk_size_t results_stride,
+                                                     nk_stream_t stream);
 
 typedef nk_status_t (*nk_terrain_pack_size_punned_t)(nk_size_t rows, nk_size_t columns, nk_size_t *bytes);
 
 typedef nk_status_t (*nk_terrain_pack_punned_t)(void const *heights, nk_size_t rows, nk_size_t columns,
                                                 nk_size_t heights_stride, nk_f64_t row_metres, nk_f64_t column_metres,
                                                 void *packed, nk_stream_t stream);
+
+typedef nk_status_t (*nk_terrain_packed_shape_punned_t)(void const *packed, nk_size_t *rows, nk_size_t *columns,
+                                                        nk_stream_t stream);
 
 typedef nk_status_t (*nk_terrain_heights_packed_punned_t)(void const *heights, void const *packed, void const *points,
                                                           nk_size_t count, void *results, nk_stream_t stream);

@@ -4,14 +4,12 @@
  *  @date February 20, 2026
  *  @brief Matrix multiplication and symmetric operations for NumKong Python bindings.
  *
- *  Declares the PackedMatrix type and API functions for packed/symmetric cross operations used by
- *  the Python module.
+ *  Declares DotsPackedMatrix and the packed and symmetric cross operations.
  */
 #ifndef NUMKONG_PYTHON_MATRIX_H
 #define NUMKONG_PYTHON_MATRIX_H
 
 #include "numkong.h"
-#include "dlpack_abi.h"
 
 /** Below this many multiply-accumulates an auto-threaded op stays serial: waking the thread pool
  *  dominates small products. Explicit dots_packed(..., threads=N) / cdist(..., threads=N) paths are
@@ -40,43 +38,14 @@ extern "C" {
 #endif
 
 /**
- *  @brief Pre-packed matrix optimized for matrix multiplication or set distances.
+ *  @brief Packed right operand of a matrix product or a batch of distances.
  *
- *  Stores matrix data in a hardware-optimized layout, e.g. for AMX, AVX-512. Created via
- *  `nk.dots_pack()` or `nk.hammings_pack()` and used with packed batch APIs, `nk.*_packed()`, or
- *  the `@` operator for dot products.
+ *  @c dots_pack and @c hammings_pack store the original @b [columns,depth] matrix in the layout
+ *  selected by the packing capabilities. The packed kernels reuse the same @c PackedBuffer for
+ *  every batch of queries. The @c Tensor matrix multiplication operator calls @c dots_packed.
  */
-typedef struct PackedMatrix {
-    PyObject_HEAD
-
-    /** Packed dtype, bf16, i8, f32, etc. */
-    nk_dtype_t dtype;
-
-    /** Number of rows in the original matrix, the columns of the result. */
-    nk_size_t columns;
-
-    /** Number of columns in original matrix, the depth. */
-    nk_size_t depth;
-
-    /** Bytes of the packed layout at @ref data, which the mask that packed it sized. */
-    nk_size_t bytes;
-
-    /** Where @ref data lives: a GPU when @c dots_pack packed a GPU matrix, else the CPU. */
-    DLDevice device;
-
-    /** The `out=` Tensor holding the packed bytes, or NULL when they follow in @ref start. */
-    PyObject *storage;
-
-    /** The packed bytes: @ref start, or the memory of @ref storage. */
-    char *data;
-
-    /** Variable-length packed data, empty when @ref storage holds it. */
-    char start[];
-} PackedMatrix;
-
-/** PackedMatrix Python type object. */
-extern PyTypeObject *PackedMatrixType;
-extern PyType_Spec PackedMatrix_spec;
+extern PyTypeObject *DotsPackedMatrixType;
+extern PyType_Spec DotsPackedMatrix_spec;
 
 /** Pack a matrix into hardware-optimized layout for dot-product matmul. */
 PyObject *api_dots_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
@@ -175,7 +144,7 @@ extern char const doc_euclideans_symmetric_workspace[];
 extern char const doc_hammings_symmetric_workspace[];
 extern char const doc_jaccards_symmetric_workspace[];
 
-/** Tensor @ PackedMatrix operator implementation, used by Tensor's nb_matrix_multiply slot. */
+/** Tensor @ DotsPackedMatrix operator implementation, used by Tensor's nb_matrix_multiply slot. */
 PyObject *Tensor_matmul(PyObject *self, PyObject *other);
 
 #ifdef __cplusplus

@@ -204,13 +204,6 @@ func statusError(status C.nk_status_t) error {
 	return errors.New(C.GoString(C.nk_status_name(status)))
 }
 
-// check panics when a kernel reports a failure, as the package does on invalid inputs.
-func check(status C.nk_status_t) {
-	if err := statusError(status); err != nil {
-		panic(err)
-	}
-}
-
 // Has reports whether any bit of capability is in c.
 func (c Capability) Has(capability Capability) bool { return c&capability != 0 }
 

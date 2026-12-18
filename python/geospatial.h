@@ -17,28 +17,6 @@
 extern "C" {
 #endif
 
-/** Points packed for the Haversine or the Vincenty kernels, the type telling which. */
-typedef struct GeospatialPackedMatrix {
-    PyObject_HEAD
-
-    /** Number of packed points. */
-    nk_size_t points;
-
-    /** Size of the pack in bytes. */
-    nk_size_t bytes;
-
-    /** The mask @c copy allocated the pack with in unified memory, which frees it, or 0 for a pack
-     *  in @ref storage. */
-    nk_capability_t placement;
-
-    /** The pack the kernels take, aligned to @c nk_default_alignment_k inside @ref storage, or the
-     *  unified block of a copy. */
-    void const *pack;
-
-    /** The pack and the padding that aligns it. */
-    char storage[];
-} GeospatialPackedMatrix;
-
 extern PyTypeObject *HaversinesPackedMatrixType;
 extern PyType_Spec HaversinesPackedMatrix_spec;
 extern PyTypeObject *VincentysPackedMatrixType;

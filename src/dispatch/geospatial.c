@@ -318,6 +318,60 @@ static nk_capability_kernels_t const *nk_vincentys_pack_f64_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
+static nk_capability_kernels_t const *nk_haversines_packed_shape_f64_capabilities(void) {
+    enum { kept_k = NUMKONG_FAMILY_GEOSPATIAL && NUMKONG_DTYPE_F64 };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_haversines_packed_shape_f64_serial,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_haversines_packed_shape_f64_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_haversines_packed_shape_f64_rocm,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {0, nk_no_kernels_},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
+static nk_capability_kernels_t const *nk_vincentys_packed_shape_f64_capabilities(void) {
+    enum { kept_k = NUMKONG_FAMILY_GEOSPATIAL && NUMKONG_DTYPE_F64 };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_vincentys_packed_shape_f64_serial,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_vincentys_packed_shape_f64_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_vincentys_packed_shape_f64_rocm,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {0, nk_no_kernels_},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
 static nk_capability_kernels_t const *nk_terrain_pack_size_f32_capabilities(void) {
     enum { kept_k = NUMKONG_FAMILY_GEOSPATIAL && NUMKONG_DTYPE_F32 };
     static nk_kernel_punned_t const cpu[] = {
@@ -361,6 +415,33 @@ static nk_capability_kernels_t const *nk_terrain_pack_f32_capabilities(void) {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_terrain_pack_f32_rocm,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {0, nk_no_kernels_},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
+static nk_capability_kernels_t const *nk_terrain_packed_shape_f32_capabilities(void) {
+    enum { kept_k = NUMKONG_FAMILY_GEOSPATIAL && NUMKONG_DTYPE_F32 };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_terrain_packed_shape_f32_serial,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_terrain_packed_shape_f32_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_terrain_packed_shape_f32_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -474,20 +555,36 @@ NUMKONG_API nk_status_t nk_vincentys_pack_f64_best(nk_f64_t const *latitudes, nk
     return kernel ? kernel(latitudes, longitudes, count, packed, stream) : nk_kernel_miss_(lists);
 }
 
-NUMKONG_API nk_status_t nk_haversines_packed_f64_best(void const *a_packed, void const *b_packed, nk_f64_t *results,
-                                                      nk_size_t results_stride, nk_capability_t capabilities,
-                                                      nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_haversines_packed_f64_capabilities();
-    nk_geospatial_packed_punned_t const kernel = (nk_geospatial_packed_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(a_packed, b_packed, results, results_stride, stream) : nk_kernel_miss_(lists);
+NUMKONG_API nk_status_t nk_haversines_packed_shape_f64_best(void const *packed, nk_size_t *points,
+                                                            nk_capability_t capabilities, nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_haversines_packed_shape_f64_capabilities();
+    nk_geospatial_packed_shape_punned_t const kernel = (nk_geospatial_packed_shape_punned_t)nk_kernel_pick_(
+        capabilities, lists);
+    return kernel ? kernel(packed, points, stream) : nk_kernel_miss_(lists);
 }
 
-NUMKONG_API nk_status_t nk_vincentys_packed_f64_best(void const *a_packed, void const *b_packed, nk_f64_t *results,
-                                                     nk_size_t results_stride, nk_capability_t capabilities,
-                                                     nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_vincentys_packed_shape_f64_best(void const *packed, nk_size_t *points,
+                                                           nk_capability_t capabilities, nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_vincentys_packed_shape_f64_capabilities();
+    nk_geospatial_packed_shape_punned_t const kernel = (nk_geospatial_packed_shape_punned_t)nk_kernel_pick_(
+        capabilities, lists);
+    return kernel ? kernel(packed, points, stream) : nk_kernel_miss_(lists);
+}
+
+NUMKONG_API nk_status_t nk_haversines_packed_f64_best(void const *a_packed, nk_size_t rows, void const *b_packed,
+                                                      nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
+                                                      nk_capability_t capabilities, nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_haversines_packed_f64_capabilities();
+    nk_geospatial_packed_punned_t const kernel = (nk_geospatial_packed_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, stream) : nk_kernel_miss_(lists);
+}
+
+NUMKONG_API nk_status_t nk_vincentys_packed_f64_best(void const *a_packed, nk_size_t rows, void const *b_packed,
+                                                     nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
+                                                     nk_capability_t capabilities, nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_vincentys_packed_f64_capabilities();
     nk_geospatial_packed_punned_t const kernel = (nk_geospatial_packed_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(a_packed, b_packed, results, results_stride, stream) : nk_kernel_miss_(lists);
+    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, stream) : nk_kernel_miss_(lists);
 }
 
 NUMKONG_API nk_status_t nk_terrain_pack_size_f32_best(nk_size_t rows, nk_size_t columns, nk_capability_t capabilities,
@@ -504,6 +601,14 @@ NUMKONG_API nk_status_t nk_terrain_pack_f32_best(nk_f32_t const *heights, nk_siz
     nk_terrain_pack_punned_t const kernel = (nk_terrain_pack_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(heights, rows, columns, heights_stride, row_metres, column_metres, packed, stream)
                   : nk_kernel_miss_(lists);
+}
+
+NUMKONG_API nk_status_t nk_terrain_packed_shape_f32_best(void const *packed, nk_size_t *rows, nk_size_t *columns,
+                                                         nk_capability_t capabilities, nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_terrain_packed_shape_f32_capabilities();
+    nk_terrain_packed_shape_punned_t const kernel = (nk_terrain_packed_shape_punned_t)nk_kernel_pick_(capabilities,
+                                                                                                      lists);
+    return kernel ? kernel(packed, rows, columns, stream) : nk_kernel_miss_(lists);
 }
 
 NUMKONG_API nk_status_t nk_terrain_heights_packed_f32_best(nk_f32_t const *heights, void const *packed,
@@ -539,9 +644,11 @@ NUMKONG_API nk_status_t nk_geospatial_find_kernel(nk_kernel_kind_t kind, nk_dtyp
         case nk_kernel_sqeuclideans3d_k: lists = nk_sqeuclideans3d_f64_capabilities(); break;
         case nk_kernel_haversines_pack_size_k: lists = nk_haversines_pack_size_f64_capabilities(); break;
         case nk_kernel_haversines_pack_k: lists = nk_haversines_pack_f64_capabilities(); break;
+        case nk_kernel_haversines_packed_shape_k: lists = nk_haversines_packed_shape_f64_capabilities(); break;
         case nk_kernel_haversines_packed_k: lists = nk_haversines_packed_f64_capabilities(); break;
         case nk_kernel_vincentys_pack_size_k: lists = nk_vincentys_pack_size_f64_capabilities(); break;
         case nk_kernel_vincentys_pack_k: lists = nk_vincentys_pack_f64_capabilities(); break;
+        case nk_kernel_vincentys_packed_shape_k: lists = nk_vincentys_packed_shape_f64_capabilities(); break;
         case nk_kernel_vincentys_packed_k: lists = nk_vincentys_packed_f64_capabilities(); break;
         default: break;
         }
@@ -550,6 +657,7 @@ NUMKONG_API nk_status_t nk_geospatial_find_kernel(nk_kernel_kind_t kind, nk_dtyp
         switch (kind) {
         case nk_kernel_terrain_pack_size_k: lists = nk_terrain_pack_size_f32_capabilities(); break;
         case nk_kernel_terrain_pack_k: lists = nk_terrain_pack_f32_capabilities(); break;
+        case nk_kernel_terrain_packed_shape_k: lists = nk_terrain_packed_shape_f32_capabilities(); break;
         case nk_kernel_terrain_heights_packed_k: lists = nk_terrain_heights_packed_f32_capabilities(); break;
         case nk_kernel_clearances_packed_k: lists = nk_clearances_packed_f32_capabilities(); break;
         default: break;

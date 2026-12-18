@@ -19,7 +19,7 @@
 
 export {
     TensorBase, VectorBase, VectorView, Vector,
-    MatrixBase, Matrix, PackedMatrix,
+    MatrixBase, Matrix, DotsPackedMatrix, DotsPackedShape,
     DType, TypedArray, KernelFamily,
     dtypeToString, outputDType,
     Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray,
@@ -31,7 +31,7 @@ export {
     dot, inner, euclidean, sqeuclidean, angular,
     hamming, jaccard, kullbackleibler, jensenshannon,
     Device, Capability,
-    dotsPack, dotsPackTransposed, dotsPackedSize,
+    WasmDotsPackedMatrix, dotsPack, dotsPackTransposed, dotsPackedSize,
     dotsPacked, dotsPackedGradients, angularsPacked, euclideansPacked,
     dotsSymmetric, angularsSymmetric, euclideansSymmetric,
 } from './numkong-wasm.js';

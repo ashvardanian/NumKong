@@ -4,6 +4,9 @@
  *  @date March 23, 2023
  *  @brief SIMD-accelerated set similarity measures.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains following similarity measures:
  *
  *  - Bit-level Hamming distance → @c u32 counter
@@ -18,13 +21,15 @@
  *  - x86: Haswell, Ice Lake
  *  - RISC-V: RVV, RVV+BB
  *  - WASM: V128
+ *  - Power: VSX
+ *  - LoongArch: LASX
  *
  *  @section set_numerical_stability Numerical Stability
  *
  *  - Hamming u1: u32 popcount accumulator, overflowing at n_bits > 2^32, about 4.3 billion.
  *  - Jaccard u1: u32 intersection and union counts, f32 division at finalization. Popcounts above
  *    2^24 lose precision in the f32 cast, as its mantissa has 24 bits.
- *  - Byte-level Hamming and Jaccard u8: u32 mismatch counter, overflowing at n > 2^32.
+ *  - Byte-level Hamming and word-level Jaccard: u32 counters, overflowing at n > 2^32.
  *
  *  @section popcount_strategies Population Count Strategies
  *

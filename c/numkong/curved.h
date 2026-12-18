@@ -4,6 +4,9 @@
  *  @date August 27, 2024
  *  @brief SIMD-accelerated similarity measures for curved spaces.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains following similarity measures:
  *
  *  - Mahalanobis distance: √((a-b)ᵀ × C × (a-b))
@@ -16,10 +19,11 @@
  *  - 32-bit floating point numbers → 64-bit floats
  *  - 16-bit floating point numbers → 32-bit floats
  *  - 16-bit brain-floating point numbers → 32-bit floats
+ *  - complex pairs of each, in bilinear forms → complex pairs of the same widened floats
  *
  *  For hardware architectures:
  *
- *  - Arm: NEON, NEON+F16, NEON+BF16, SME+F64
+ *  - Arm: NEON, NEON+BF16, SME+F64
  *  - x86: Haswell, Skylake, Genoa
  *  - RISC-V: RVV
  *
@@ -27,8 +31,8 @@
  *
  *  To minimize catastrophic cancellation in large-magnitude sums:
  *  - f32 kernels widen public outputs to f64/f64c and accumulate in f64 precision where possible
- *  - f64 kernels use Dot2 algorithm (Ogita-Rump-Oishi 2005) in SIMD paths
- *  - Serial kernels use Neumaier compensated summation for all types
+ *  - f64 kernels use Dot2 algorithm (Ogita-Rump-Oishi 2005), serial ones included
+ *  - f16 and bf16 kernels accumulate in f32
  *
  *  @section curved_usage Usage and Benefits
  *

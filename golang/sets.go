@@ -10,47 +10,37 @@ package numkong
 import "C"
 import "unsafe"
 
-// HammingsPackedU1 computes the Hamming distance from each of rows binary vectors to every packed
-// query. Each vector has [DotsPackedMatrix.Depth] dimensions, and result holds at least rows *
-// [DotsPackedMatrix.Columns] entries.
-func HammingsPackedU1(vectors []byte, query DotsPackedMatrix, result []uint32, rows int) {
-	if query.DType() != "u1" {
-		panic("DotsPackedMatrix dtype must be u1")
+// HammingsPackedU1 writes the Hamming distances from vectors to every packed query into result. For
+// columns and depth from [DotsPackedMatrix.Shape], vectors holds at least rows * (depth / 8) bytes.
+// The row-major result holds at least rows * columns distances.
+func HammingsPackedU1(vectors []byte, query DotsPackedMatrix, result []uint32, rows int) error {
+	columns, depth, err := query.checkedShape(C.nk_u1_k, rows, len(vectors), len(result))
+	if err != nil || rows == 0 {
+		return err
 	}
-	bytesPerVec := DimensionsToValues("u1", query.depth)
-	if len(vectors) < rows*bytesPerVec {
-		panic("input slice too short for the given rows and depth")
-	}
-	if len(result) < rows*query.columns {
-		panic("output slice too short for the given rows and columns")
-	}
-	check(C.nk_hammings_packed_u1_best(
+	bytesPerVec := depth / int(C.nk_dimensions_per_value(C.nk_u1_k))
+	return statusError(C.nk_hammings_packed_u1_best(
 		(*C.nk_u1x8_t)(&vectors[0]),
 		unsafe.Pointer(&query.data[0]),
 		(*C.nk_u32_t)(&result[0]),
-		C.nk_size_t(rows), C.nk_size_t(query.columns), C.nk_size_t(query.depth),
+		C.nk_size_t(rows), C.nk_size_t(columns), C.nk_size_t(depth),
 		C.nk_size_t(bytesPerVec),
-		C.nk_size_t(query.columns*4), nil, 0, C.nk_cap_cpus_k, nil))
+		C.nk_size_t(columns*4), nil, 0, C.nk_cap_cpus_k, nil))
 }
 
 // HammingsSymmetricU1 computes the Hamming distance between every pair of nVectors binary vectors
 // of depth dimensions. The depth is a multiple of 8, and only entries with row <= column are
 // written into result, which holds at least nVectors * nVectors entries.
-func HammingsSymmetricU1(vectors []byte, nVectors, depth int, result []uint32) {
-	validateDimensions("u1", depth)
-	bytesPerVec := DimensionsToValues("u1", depth)
-	if len(vectors) < nVectors*bytesPerVec {
-		panic("input slice too short for the given nVectors and depth")
+func HammingsSymmetricU1(vectors []byte, nVectors, depth int, result []uint32) error {
+	if err := checkRows(C.nk_u1_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	hammingsSymmetricU1(vectors, nVectors, depth, result, 0, nVectors)
+	return hammingsSymmetricU1(vectors, nVectors, depth, result, 0, nVectors)
 }
 
-func hammingsSymmetricU1(vectors []byte, nVectors, depth int, result []uint32, rowsBegin, rowsEnd int) {
+func hammingsSymmetricU1(vectors []byte, nVectors, depth int, result []uint32, rowsBegin, rowsEnd int) error {
 	bytesPerVec := DimensionsToValues("u1", depth)
-	check(C.nk_hammings_symmetric_u1_best(
+	return statusError(C.nk_hammings_symmetric_u1_best(
 		(*C.nk_u1x8_t)(&vectors[0]),
 		C.nk_size_t(nVectors), C.nk_size_t(depth),
 		C.nk_size_t(bytesPerVec),
@@ -59,47 +49,37 @@ func hammingsSymmetricU1(vectors []byte, nVectors, depth int, result []uint32, r
 		C.nk_size_t(rowsBegin), C.nk_size_t(rowsEnd), nil, 0, C.nk_cap_cpus_k, nil))
 }
 
-// JaccardsPackedU1 computes the Jaccard distance from each of rows binary vectors to every packed
-// query. Each vector has [DotsPackedMatrix.Depth] dimensions, and result holds at least rows *
-// [DotsPackedMatrix.Columns] entries.
-func JaccardsPackedU1(vectors []byte, query DotsPackedMatrix, result []float32, rows int) {
-	if query.DType() != "u1" {
-		panic("DotsPackedMatrix dtype must be u1")
+// JaccardsPackedU1 writes the Jaccard distances from vectors to every packed query into result. For
+// columns and depth from [DotsPackedMatrix.Shape], vectors holds at least rows * (depth / 8) bytes.
+// The row-major result holds at least rows * columns distances.
+func JaccardsPackedU1(vectors []byte, query DotsPackedMatrix, result []float32, rows int) error {
+	columns, depth, err := query.checkedShape(C.nk_u1_k, rows, len(vectors), len(result))
+	if err != nil || rows == 0 {
+		return err
 	}
-	bytesPerVec := DimensionsToValues("u1", query.depth)
-	if len(vectors) < rows*bytesPerVec {
-		panic("input slice too short for the given rows and depth")
-	}
-	if len(result) < rows*query.columns {
-		panic("output slice too short for the given rows and columns")
-	}
-	check(C.nk_jaccards_packed_u1_best(
+	bytesPerVec := depth / int(C.nk_dimensions_per_value(C.nk_u1_k))
+	return statusError(C.nk_jaccards_packed_u1_best(
 		(*C.nk_u1x8_t)(&vectors[0]),
 		unsafe.Pointer(&query.data[0]),
 		(*C.nk_f32_t)(&result[0]),
-		C.nk_size_t(rows), C.nk_size_t(query.columns), C.nk_size_t(query.depth),
+		C.nk_size_t(rows), C.nk_size_t(columns), C.nk_size_t(depth),
 		C.nk_size_t(bytesPerVec),
-		C.nk_size_t(query.columns*4), nil, 0, C.nk_cap_cpus_k, nil))
+		C.nk_size_t(columns*4), nil, 0, C.nk_cap_cpus_k, nil))
 }
 
 // JaccardsSymmetricU1 computes the Jaccard distance between every pair of nVectors binary vectors
 // of depth dimensions. The depth is a multiple of 8, and only entries with row <= column are
 // written into result, which holds at least nVectors * nVectors entries.
-func JaccardsSymmetricU1(vectors []byte, nVectors, depth int, result []float32) {
-	validateDimensions("u1", depth)
-	bytesPerVec := DimensionsToValues("u1", depth)
-	if len(vectors) < nVectors*bytesPerVec {
-		panic("input slice too short for the given nVectors and depth")
+func JaccardsSymmetricU1(vectors []byte, nVectors, depth int, result []float32) error {
+	if err := checkRows(C.nk_u1_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+		return err
 	}
-	if len(result) < nVectors*nVectors {
-		panic("result slice too short for nVectors × nVectors")
-	}
-	jaccardsSymmetricU1(vectors, nVectors, depth, result, 0, nVectors)
+	return jaccardsSymmetricU1(vectors, nVectors, depth, result, 0, nVectors)
 }
 
-func jaccardsSymmetricU1(vectors []byte, nVectors, depth int, result []float32, rowsBegin, rowsEnd int) {
+func jaccardsSymmetricU1(vectors []byte, nVectors, depth int, result []float32, rowsBegin, rowsEnd int) error {
 	bytesPerVec := DimensionsToValues("u1", depth)
-	check(C.nk_jaccards_symmetric_u1_best(
+	return statusError(C.nk_jaccards_symmetric_u1_best(
 		(*C.nk_u1x8_t)(&vectors[0]),
 		C.nk_size_t(nVectors), C.nk_size_t(depth),
 		C.nk_size_t(bytesPerVec),

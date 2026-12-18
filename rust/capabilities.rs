@@ -33,6 +33,7 @@ use core::{
     ffi::{CStr, c_char, c_void},
     fmt,
     marker::PhantomData,
+    mem::ManuallyDrop,
     ops::BitOr,
     ptr::NonNull,
 };
@@ -667,7 +668,6 @@ fn stream_producers(capabilities: Capabilities) -> Option<StreamProducers> {
 pub struct Stream {
     capabilities: Capabilities,
     handle: *mut c_void,
-    owned: bool,
 }
 
 // C calls enter the device the handle names, or the caller's for null (`nk_device_enter_cuda_`).
@@ -677,7 +677,7 @@ impl Stream {
     /// The default stream of the default device of the group `capabilities` name, which on CUDA and
     /// ROCm is the device current on the thread that queues on it.
     pub fn default(capabilities: Capabilities) -> Self {
-        Stream { capabilities, handle: core::ptr::null_mut(), owned: false }
+        Stream { capabilities, handle: core::ptr::null_mut() }
     }
 
     /// A new stream on device `ordinal` of the vendor `capabilities` name, a `cudaStream_t`, a
@@ -690,16 +690,17 @@ impl Stream {
         };
         let mut handle = core::ptr::null_mut();
         unsafe { init(ordinal, &mut handle) }.check()?;
-        Ok(Stream { capabilities, handle, owned: true })
+        Ok(Stream { capabilities, handle })
     }
 
-    /// Borrows a stream the caller made and keeps owning, which is never freed here.
+    /// Borrows a stream the caller made and keeps owning, wrapped so that dropping it never frees
+    /// the handle.
     ///
     /// # Safety
     /// `handle` must be null or a live stream of the vendor `capabilities` name, a `cudaStream_t`,
     /// a `hipStream_t` or an `id<MTLCommandQueue>`, null on the CPU, and outlive the result.
-    pub unsafe fn from_raw(capabilities: Capabilities, handle: *mut c_void) -> Self {
-        Stream { capabilities, handle, owned: false }
+    pub unsafe fn from_raw(capabilities: Capabilities, handle: *mut c_void) -> ManuallyDrop<Self> {
+        ManuallyDrop::new(Stream { capabilities, handle })
     }
 
     /// The capabilities every consumer of this stream dispatches with.
@@ -729,10 +730,10 @@ impl Stream {
     /// use numkong::{Capabilities, ShapesPackedMatrix, Stream};
     ///
     /// let triangle = [[1.0_f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    /// let packs = ShapesPackedMatrix::new(&[&triangle[..]])?;
+    /// let packs = ShapesPackedMatrix::new(&triangle, &[0, 3])?;
     /// let stream = Stream::default(Capabilities::enabled_cpu());
     /// let mut distances = [1.0_f64; 1];
-    /// stream.scope(|scope| packs.rmsds_on(scope, &packs, &mut distances))?;
+    /// stream.scope(|scope| packs.rmsds_into_on(&packs, &mut distances, scope))?;
     /// assert!(distances[0] < 1e-6);
     /// # Ok::<(), numkong::Error>(())
     /// ```
@@ -751,7 +752,8 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if let Some((_, free)) = stream_producers(self.capabilities).filter(|_| self.owned) {
+        // Default streams are null and belong to the vendor
+        if let Some((_, free)) = stream_producers(self.capabilities).filter(|_| !self.handle.is_null()) {
             // A drop has nowhere to report a failed release.
             let _ = unsafe { free(self.handle) }.check();
         }
@@ -1052,7 +1054,15 @@ mod tests {
             assert_eq!(Stream::new(gpu, count).map(|_| ()), past_the_last);
             if count == 0 {
                 assert_eq!(Stream::default(gpu).scope(|_| Ok(())), past_the_last);
+                continue;
             }
+            // A borrowed handle outlives its wrapper, which never frees it
+            let owner = Stream::new(gpu, 0).unwrap();
+            {
+                let borrowed = unsafe { Stream::from_raw(gpu, owner.as_raw()) };
+                assert_eq!(borrowed.synchronize(), Ok(()));
+            }
+            assert_eq!(owner.synchronize(), Ok(()));
         }
 
         // The body's failure outranks the join's
@@ -1088,10 +1098,10 @@ mod tests {
         let worker = std::thread::spawn(move || {
             let triangle = [[1.0_f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
             let unified = UnifiedAllocator::new(&stream);
-            let packs = ShapesPackedMatrix::new_in(&[&triangle[..]], unified)?;
+            let packs = ShapesPackedMatrix::new_in(&triangle, &[0, 3], unified)?;
             let mut distances = Vec::new_in(unified);
             distances.resize(1, f64::NAN);
-            stream.scope(|scope| packs.rmsds_on(scope, &packs, &mut distances))?;
+            stream.scope(|scope| packs.rmsds_into_on(&packs, &mut distances, scope))?;
             Ok::<f64, Error>(distances[0])
         });
         assert!(worker.join().unwrap().unwrap() < 1e-6);

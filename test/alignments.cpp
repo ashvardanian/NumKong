@@ -63,278 +63,422 @@ inline reference_sum_t max_of(reference_sum_t first, reference_sum_t second) noe
     return first < second ? second : first;
 }
 
-/** Whether a reference program skips the cells outside the bands. */
-enum class band_t { full_k, banded_k };
-
 /** Which recurrence @c alignments_reference runs. */
 enum class recurrence_t { alignment_k, warping_k };
 
 /** The textbook dynamic program over the full matrix, with cells outside the bands unreachable:
  *  max-plus with free end gaps for an alignment, and anchored min-plus for warping. */
-inline long double alignments_reference(std::vector<long double> const &matrix, std::size_t rows, std::size_t columns,
-                                        std::vector<nk_u32_t> const &begins, std::vector<nk_u32_t> const &ends,
-                                        band_t band, recurrence_t recurrence, long double gap) {
-    bool const banded = band == band_t::banded_k, warping = recurrence == recurrence_t::warping_k;
+inline long double alignments_reference(nk::matrix_view<long double> matrix, nk::vector_view<nk_u32_t> begins,
+                                        nk::vector_view<nk_u32_t> ends, recurrence_t recurrence, long double gap) {
+    std::size_t const rows = matrix.extent(0), columns = matrix.extent(1);
+    bool const warping = recurrence == recurrence_t::warping_k;
     reference_sum_t const outside(warping ? INFINITY : -INFINITY);
     std::vector<reference_sum_t> values((rows + 1) * (columns + 1), outside);
-    auto at = [&](std::size_t row, std::size_t column) -> reference_sum_t & {
-        return values[row * (columns + 1) + column];
-    };
-    if (warping) at(0, 0) = 0;
+    nk::matrix_span<reference_sum_t> scores {values.data(), rows + 1, columns + 1};
+    if (warping) scores[0, 0] = 0;
     else {
-        for (std::size_t row = 0; row <= rows; ++row) at(row, 0) = 0;
-        for (std::size_t column = 0; column <= columns; ++column) at(0, column) = 0;
+        for (std::size_t row = 0; row <= rows; ++row) scores[row, 0] = 0;
+        for (std::size_t column = 0; column <= columns; ++column) scores[0, column] = 0;
     }
     reference_sum_t best = 0;
     for (std::size_t row = 1; row <= rows; ++row)
         for (std::size_t column = 1; column <= columns; ++column) {
-            if (banded && (column - 1 < begins[row - 1] || column - 1 >= ends[row - 1])) continue;
-            long double const cell = matrix[(row - 1) * columns + column - 1];
-            reference_sum_t const diagonal = at(row - 1, column - 1), left = at(row, column - 1);
-            reference_sum_t const up = at(row - 1, column);
-            if (warping) at(row, column) = min_of(min_of(diagonal, left), up) + cell;
+            if (begins && (column - 1 < begins[row - 1] || column - 1 >= ends[row - 1])) continue;
+            long double const cell = matrix[row - 1, column - 1];
+            reference_sum_t const diagonal = scores[row - 1, column - 1], left = scores[row, column - 1];
+            reference_sum_t const up = scores[row - 1, column];
+            if (warping) scores[row, column] = min_of(min_of(diagonal, left), up) + cell;
             else {
                 reference_sum_t const matched = diagonal.high == -INFINITY ? diagonal : diagonal + cell;
-                at(row, column) = max_of(max_of(matched, left + -gap), up + -gap);
-                if ((row == rows || column == columns) && best < at(row, column)) best = at(row, column);
+                scores[row, column] = max_of(max_of(matched, left + -gap), up + -gap);
+                if ((row == rows || column == columns) && best < scores[row, column]) best = scores[row, column];
             }
         }
-    return warping ? at(rows, columns).total() : best.total();
+    return warping ? scores[rows, columns].total() : best.total();
 }
 
 /** Gotoh's affine program over the full matrix, as @c nk_alignment_f64_best documents it, with
  *  cells outside the bands unreachable. */
-inline long double alignment_affine_reference(std::vector<long double> const &matrix, std::size_t rows,
-                                              std::size_t columns, std::vector<nk_u32_t> const &begins,
-                                              std::vector<nk_u32_t> const &ends, band_t band, long double gap_open,
+inline long double alignment_affine_reference(nk::matrix_view<long double> matrix, nk::vector_view<nk_u32_t> begins,
+                                              nk::vector_view<nk_u32_t> ends, long double gap_open,
                                               long double gap_extend) {
-    std::size_t const width = columns + 1;
-    std::vector<reference_sum_t> h((rows + 1) * width, reference_sum_t(-INFINITY)), e(h), f(h);
-    for (std::size_t row = 0; row <= rows; ++row) h[row * width] = 0;
-    for (std::size_t column = 0; column <= columns; ++column) h[column] = 0;
+    std::size_t const rows = matrix.extent(0), columns = matrix.extent(1);
+    std::vector<reference_sum_t> scores((rows + 1) * (columns + 1), reference_sum_t(-INFINITY));
+    std::vector<reference_sum_t> horizontal(scores), vertical(scores);
+    nk::matrix_span<reference_sum_t> h {scores.data(), rows + 1, columns + 1};
+    nk::matrix_span<reference_sum_t> e {horizontal.data(), rows + 1, columns + 1};
+    nk::matrix_span<reference_sum_t> f {vertical.data(), rows + 1, columns + 1};
+    for (std::size_t row = 0; row <= rows; ++row) h[row, 0] = 0;
+    for (std::size_t column = 0; column <= columns; ++column) h[0, column] = 0;
     reference_sum_t best = 0;
     for (std::size_t row = 1; row <= rows; ++row)
         for (std::size_t column = 1; column <= columns; ++column) {
-            if (band == band_t::banded_k && (column - 1 < begins[row - 1] || column - 1 >= ends[row - 1])) continue;
-            std::size_t const cell = row * width + column;
-            e[cell] = max_of(h[cell - 1] + -gap_open, e[cell - 1] + -gap_extend);
-            f[cell] = max_of(h[cell - width] + -gap_open, f[cell - width] + -gap_extend);
-            reference_sum_t const diagonal = h[cell - width - 1];
-            reference_sum_t const matched = diagonal.high == -INFINITY
-                                                ? diagonal
-                                                : diagonal + matrix[(row - 1) * columns + column - 1];
-            h[cell] = max_of(max_of(matched, e[cell]), f[cell]);
-            if ((row == rows || column == columns) && best < h[cell]) best = h[cell];
+            if (begins && (column - 1 < begins[row - 1] || column - 1 >= ends[row - 1])) continue;
+            e[row, column] = max_of(h[row, column - 1] + -gap_open, e[row, column - 1] + -gap_extend);
+            f[row, column] = max_of(h[row - 1, column] + -gap_open, f[row - 1, column] + -gap_extend);
+            reference_sum_t const diagonal = h[row - 1, column - 1];
+            reference_sum_t const matched = diagonal.high == -INFINITY ? diagonal
+                                                                       : diagonal + matrix[row - 1, column - 1];
+            h[row, column] = max_of(max_of(matched, e[row, column]), f[row, column]);
+            if ((row == rows || column == columns) && best < h[row, column]) best = h[row, column];
         }
     return best.total();
 }
 
 /** The cost of the gaps between consecutive matched pairs of a path, by the affine rule. */
-inline long double alignment_gaps_cost(std::vector<nk_u32_t> const &path_rows,
-                                       std::vector<nk_u32_t> const &path_columns, std::size_t count,
+inline long double alignment_gaps_cost(nk::vector_view<nk_u32_t> path_rows, nk::vector_view<nk_u32_t> path_columns,
                                        long double gap_open, long double gap_extend) {
     long double cost = 0;
-    for (std::size_t index = 1; index < count; ++index)
+    for (std::size_t index = 1; index < path_rows.size(); ++index)
         for (std::size_t length : {(std::size_t)(path_rows[index] - path_rows[index - 1] - 1),
                                    (std::size_t)(path_columns[index] - path_columns[index - 1] - 1)})
             if (length) cost += gap_open + (long double)(length - 1) * gap_extend;
     return cost;
 }
 
-/** Alignment and warping against the long double program over random, banded, disconnected, NaN,
- *  empty, short-path and ±2⁶⁰⁰ matrices. */
+inline void check_alignment_path(error_stats_t &stats, nk::matrix_view<long double> wide,
+                                 nk::vector_view<nk_u32_t> path_rows, nk::vector_view<nk_u32_t> path_columns,
+                                 long double gap_open, long double gap_extend, nk_f64_t result, long double magnitude) {
+    std::size_t const rows = wide.extent(0), columns = wide.extent(1);
+    reference_sum_t matches = 0;
+    for (std::size_t i = 0; i < path_rows.size(); ++i) {
+        if (!stats.expect_true(path_rows[i] < rows && path_columns[i] < columns, "a match left the matrix")) return;
+        if (i)
+            stats.expect_true(path_rows[i] > path_rows[i - 1] && path_columns[i] > path_columns[i - 1],
+                              "matches did not advance on both axes");
+        matches = matches + wide[path_rows[i], path_columns[i]];
+    }
+    long double const gaps = alignment_gaps_cost(path_rows, path_columns, gap_open, gap_extend);
+    stats.expect_true(matches.total() - gaps + 1e-9L * (magnitude + 1) >= result,
+                      "the matches and their gaps score below the result");
+}
+
+inline void check_warping_path(error_stats_t &stats, nk::matrix_view<long double> wide,
+                               nk::vector_view<nk_u32_t> path_rows, nk::vector_view<nk_u32_t> path_columns,
+                               f64_t result, long double magnitude) {
+    std::size_t const rows = wide.extent(0), columns = wide.extent(1), count = path_rows.size();
+    stats.expect_true(path_rows[0] == 0 && path_columns[0] == 0 && path_rows[count - 1] == rows - 1 &&
+                          path_columns[count - 1] == columns - 1,
+                      "warping's path left its anchors");
+    reference_sum_t path_sum = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!stats.expect_true(path_rows[i] < rows && path_columns[i] < columns, "a path left the matrix")) return;
+        path_sum = path_sum + wide[path_rows[i], path_columns[i]];
+        if (!i) continue;
+        std::size_t const row_step = path_rows[i] - path_rows[i - 1];
+        std::size_t const column_step = path_columns[i] - path_columns[i - 1];
+        stats.expect_true(row_step <= 1 && column_step <= 1 && row_step + column_step,
+                          "a path stepped backwards or skipped");
+    }
+    stats.accumulate(f64_t((nk_f64_t)path_sum.total()), tracked(result, static_cast<double>(magnitude)));
+}
+
+/** The magnitude of the cells and gap penalties of one alignment case. */
+enum class alignments_scale_t {
+
+    /** Cells within ±1. */
+    unit_k,
+
+    /** Cells within ±2⁶⁰⁰. */
+    large_k,
+
+    /** Cells within ±1e165. */
+    huge_k,
+};
+
+inline std::string_view format_as(alignments_scale_t scale) noexcept {
+    constexpr std::string_view names[] = {"unit", "2^600", "1e165"};
+    return names[static_cast<std::size_t>(scale)];
+}
+
+/** One case: a random matrix of up to 24 rows and columns, solved within a band under some gaps. */
+struct alignments_case_t {
+
+    /** The band each row is restricted to. */
+    alignments_band_t band;
+
+    /** The gap penalties, before scaling. */
+    alignments_gaps_t gaps;
+
+    /** The magnitude of cells and penalties. */
+    alignments_scale_t scale;
+};
+
+/** The row a failed alignment case prints, like "banded, affine, unit". */
+inline std::string format_as(alignments_case_t const &test_case) {
+    return fmt::format("{}, {}, {}", test_case.band, test_case.gaps, test_case.scale);
+}
+
+/** Every band a CPU solves under every gap pair at unit scale, and for types past 2⁶⁰⁰ also at
+ *  large ones. */
 template <typename scalar_type_>
-error_stats_t test_alignments(alignments_workspace_kernel_t workspace_kernel,
-                              alignment_kernel_t<typename scalar_type_::raw_t> alignment,
-                              warping_kernel_t<typename scalar_type_::raw_t> warping) {
+std::vector<alignments_case_t> alignments_cases() {
+    std::vector<alignments_case_t> cases;
+    for (alignments_band_t const band :
+         {alignments_band_t::full_k, alignments_band_t::banded_k, alignments_band_t::disconnected_k})
+        for (alignments_gaps_t const gaps : {alignments_gaps_t::linear_k, alignments_gaps_t::open_only_k,
+                                             alignments_gaps_t::wide_affine_k, alignments_gaps_t::affine_k}) {
+            cases.push_back({band, gaps, alignments_scale_t::unit_k});
+            if (scalar_type_::max_exponent() <= 600) continue;
+            cases.push_back({band, gaps, alignments_scale_t::large_k});
+            cases.push_back({band, gaps, alignments_scale_t::huge_k});
+        }
+    return cases;
+}
+
+/** Alignment and warping of one random matrix against the long double program. */
+template <typename scalar_type_>
+void check_alignments_case(error_stats_t &stats, alignments_workspace_kernel_t workspace_kernel,
+                           alignment_kernel_t<typename scalar_type_::raw_t> alignment,
+                           warping_kernel_t<typename scalar_type_::raw_t> warping, split_mix_generator_t &generator,
+                           alignments_case_t const &test_case) {
     using raw_t = typename scalar_type_::raw_t;
-    error_stats_t stats(comparison_family_t::bounded_k);
-    split_mix_generator_t generator(case_stream_key());
+    using reference_t = reference_for<scalar_type_>;
     std::uniform_real_distribution<nk_f64_t> uniform(-1, 1);
     std::size_t const largest = 24;
     nk_workspace_t record;
-    stats.expect_status(workspace_kernel(largest, largest, &record, nullptr));
-    auto workspace = make_vector<nk_u8_t>(record.fastest_bytes + nk_default_alignment_k);
-    void *aligned = (void *)(((std::uintptr_t)workspace.data() + nk_default_alignment_k - 1) &
-                             ~(std::uintptr_t)(nk_default_alignment_k - 1));
+    if (!stats.expect_status(workspace_kernel(largest, largest, &record, nullptr))) return;
+    auto workspace = make_vector<nk::byte_t>(record.fastest_bytes);
     std::vector<raw_t> matrix(largest * largest);
-    std::vector<long double> wide(largest * largest);
+    std::vector<long double> wide_storage(largest * largest);
     std::vector<nk_u32_t> begins(largest), ends(largest), path_rows(2 * largest), path_columns(2 * largest);
-    // Linear gaps pin the plain recurrence, open-only gaps the chain metrics, and the rest
-    nk_f64_t const gap_opens[3] = {0.375, 0.6, 0.5}, gap_extends[3] = {0.375, 0.0, 0.125};
-    nk_f64_t const gap = 0.375;
-    for (std::size_t trial = 0; trial != 256; ++trial) {
-        std::size_t const rows = 1 + generator() % largest, columns = 1 + generator() % largest;
-        bool const banded = trial % 3 == 1, disconnected = trial % 9 == 4 && rows > 2;
-        nk_f64_t const scale = !std::is_same_v<raw_t, nk_f64_t> ? 1
-                               : trial % 8 == 3                 ? 0x1p600
-                               : trial % 8 == 7                 ? 1e165
-                                                                : 1;
-        long double magnitude = 0;
-        for (std::size_t cell = 0; cell != rows * columns; ++cell) {
-            nk_f64_t const value = uniform(generator) * scale;
-            matrix[cell] = (raw_t)value, wide[cell] = (long double)matrix[cell];
-            magnitude += std::fabs(wide[cell]);
-        }
-        for (std::size_t row = 0; row != rows; ++row) {
-            std::size_t const center = row * columns / rows;
-            begins[row] = (nk_u32_t)(center > 3 ? center - 3 : 0);
-            ends[row] = (nk_u32_t)nk::min_of<std::size_t>(center + 4, columns);
-        }
-        if (disconnected) begins[rows / 2] = ends[rows / 2] = 0;
-        nk_u32_t const *band_begins = banded || disconnected ? begins.data() : nullptr;
-        nk_u32_t const *band_ends = banded || disconnected ? ends.data() : nullptr;
-        stats.error_bound = nk_alignments_error_bound(scalar_type_::dtype(), rows, columns);
-        nk_f64_t const gap_open = gap_opens[trial % 3] * scale, gap_extend = gap_extends[trial % 3] * scale;
-        for (bool const is_warping : {false, true}) {
-            // Warping sums the magnitudes of non-negative costs
-            if (is_warping)
-                for (std::size_t cell = 0; cell != rows * columns; ++cell)
-                    matrix[cell] = (raw_t)std::fabs((nk_f64_t)matrix[cell]), wide[cell] = std::fabs(wide[cell]);
-            band_t const band = banded || disconnected ? band_t::banded_k : band_t::full_k;
-            long double const expected =
-                is_warping ? alignments_reference(wide, rows, columns, begins, ends, band, recurrence_t::warping_k, 0)
-                           : alignment_affine_reference(wide, rows, columns, begins, ends, band, gap_open, gap_extend);
-            // Equal penalties are the linear gap exactly
-            if (!is_warping && gap_open == gap_extend)
-                stats.expect_true(expected == alignments_reference(wide, rows, columns, begins, ends, band,
-                                                                   recurrence_t::alignment_k, gap_open),
-                                  "an affine gap with equal penalties left the linear one");
-            nk_size_t count = 0;
-            nk_f64_t result = 0;
-            nk_status_t const status = is_warping
-                                           ? warping(matrix.data(), rows, columns, columns * sizeof(raw_t), band_begins,
-                                                     band_ends, path_rows.data(), path_columns.data(), rows + columns,
-                                                     &count, &result, aligned, record.fastest_bytes, nullptr)
-                                           : alignment(matrix.data(), rows, columns, columns * sizeof(raw_t),
-                                                       band_begins, band_ends, gap_open, gap_extend, path_rows.data(),
-                                                       path_columns.data(), rows + columns, &count, &result, aligned,
-                                                       record.fastest_bytes, nullptr);
-            stats.expect_status(status);
-            stats.accumulate(f64_t(result), tracked<f64_t>(f64_t((nk_f64_t)expected), (nk_f64_t)magnitude));
-            // The path walks the result's cells: each for warping, the matches for an alignment
-            // The path's own cells, summed exactly, as long double is only double on some targets
-            reference_sum_t path_sum = 0;
-            for (std::size_t index = 0; index != count; ++index) {
-                path_sum = path_sum + wide[path_rows[index] * columns + path_columns[index]];
-                if (!index) continue;
-                std::size_t const row_step = path_rows[index] - path_rows[index - 1];
-                std::size_t const column_step = path_columns[index] - path_columns[index - 1];
-                stats.expect_true(is_warping ? row_step <= 1 && column_step <= 1 && row_step + column_step
-                                             : path_rows[index] > path_rows[index - 1] &&
-                                                   path_columns[index] > path_columns[index - 1],
-                                  "a path stepped backwards or skipped");
-            }
-            if (is_warping) {
-                stats.expect_true(std::isinf((nk_f64_t)expected) == (count == 0), "warping's path broke its band");
-                if (count)
-                    stats.expect_true(path_rows[0] == 0 && path_columns[0] == 0 && path_rows[count - 1] == rows - 1 &&
-                                          path_columns[count - 1] == columns - 1,
-                                      "warping's path left its anchors"),
-                        stats.accumulate(f64_t((nk_f64_t)path_sum.total()),
-                                         tracked<f64_t>(f64_t(result), (nk_f64_t)magnitude));
-            }
-            // An alignment's matches and inner gaps score the result, short of a trailing gap
-            else
-                stats.expect_true(path_sum.total() -
-                                          alignment_gaps_cost(path_rows, path_columns, count, gap_open, gap_extend) +
-                                          1e-9L * (magnitude + 1) >=
-                                      result,
-                                  "the matches and their gaps score below the result");
-        }
+    bool const banded = test_case.band == alignments_band_t::banded_k;
+    bool const disconnected = test_case.band == alignments_band_t::disconnected_k;
+    std::size_t const rows = disconnected ? 3 + generator() % (largest - 2) : 1 + generator() % largest;
+    std::size_t const columns = 1 + generator() % largest;
+    nk::matrix_span<long double> wide {wide_storage.data(), rows, columns};
+    nk_f64_t const scales[3] = {1, 0x1p600, 1e165};
+    nk_f64_t const scale = scales[static_cast<std::size_t>(test_case.scale)];
+    nk_f64_t const gap_open = alignments_gap_open(test_case.gaps) * scale;
+    nk_f64_t const gap_extend = alignments_gap_extend(test_case.gaps) * scale;
+    long double magnitude = 0;
+    for (std::size_t cell = 0; cell != rows * columns; ++cell) {
+        nk_f64_t const value = uniform(generator) * scale;
+        matrix[cell] = (raw_t)value, wide[cell] = (long double)matrix[cell];
+        magnitude += std::fabs(wide[cell]);
     }
+    for (std::size_t row = 0; row != rows; ++row) {
+        std::size_t const center = row * columns / rows;
+        begins[row] = (nk_u32_t)(center > 3 ? center - 3 : 0);
+        ends[row] = (nk_u32_t)nk::min_of<std::size_t>(center + 4, columns);
+    }
+    if (disconnected) begins[rows / 2] = ends[rows / 2] = 0;
+    std::size_t const band_rows = banded || disconnected ? rows : 0;
+    nk::vector_view<nk_u32_t> const starts {band_rows ? begins.data() : nullptr, band_rows};
+    nk::vector_view<nk_u32_t> const stops {band_rows ? ends.data() : nullptr, band_rows};
+    stats.error_bound = nk_alignments_error_bound(scalar_type_::dtype(), rows, columns);
+    nk_size_t count = 0;
+    nk_f64_t result = 0;
+    long double const score = alignment_affine_reference(wide, starts, stops, gap_open, gap_extend);
+    if (gap_open == gap_extend)
+        stats.expect_true(score == alignments_reference(wide, starts, stops, recurrence_t::alignment_k, gap_open),
+                          "an affine gap with equal penalties left the linear one");
+    if (!stats.expect_status(alignment(matrix.data(), rows, columns, columns * sizeof(raw_t), starts.data(),
+                                       stops.data(), gap_open, gap_extend, path_rows.data(), path_columns.data(),
+                                       rows + columns, &count, &result, workspace.data(), workspace.size_bytes(),
+                                       nullptr)))
+        return;
+    stats.accumulate(f64_t(result),
+                     tracked<reference_t>(reference_t(static_cast<double>(score)), static_cast<double>(magnitude)));
+    if (!stats.expect_true(count <= rows + columns, "alignment exceeded the path capacity")) return;
+    check_alignment_path(stats, wide, {path_rows.data(), count}, {path_columns.data(), count}, gap_open, gap_extend,
+                         result, magnitude);
+
+    // Warping uses non-negative costs from the same cells.
+    for (std::size_t cell = 0; cell < wide.numel(); ++cell)
+        matrix[cell] = (raw_t)std::fabs((nk_f64_t)matrix[cell]), wide[cell] = std::fabs(wide[cell]);
+    long double const cost = alignments_reference(wide, starts, stops, recurrence_t::warping_k, 0);
+    count = 0;
+    result = 0;
+    if (!stats.expect_status(warping(matrix.data(), rows, columns, columns * sizeof(raw_t), starts.data(), stops.data(),
+                                     path_rows.data(), path_columns.data(), rows + columns, &count, &result,
+                                     workspace.data(), workspace.size_bytes(), nullptr)))
+        return;
+    stats.accumulate(f64_t(result),
+                     tracked<reference_t>(reference_t(static_cast<double>(cost)), static_cast<double>(magnitude)));
+    stats.expect_true(std::isinf((nk_f64_t)cost) == (count == 0), "warping's path broke its band");
+    if (!count) return;
+    if (!stats.expect_true(count <= rows + columns, "warping exceeded the path capacity")) return;
+    check_warping_path(stats, wide, {path_rows.data(), count}, {path_columns.data(), count}, f64_t(result), magnitude);
+}
+
+/** The refusals, empty sides, NaN, infinite and subnormal cells of alignment and warping, once. */
+template <typename scalar_type_>
+void check_alignments_contracts(error_stats_t &stats, alignments_workspace_kernel_t workspace_kernel,
+                                alignment_kernel_t<typename scalar_type_::raw_t> alignment,
+                                warping_kernel_t<typename scalar_type_::raw_t> warping) {
+    using raw_t = typename scalar_type_::raw_t;
+    std::size_t const largest = 24;
+    nk_workspace_t record;
+    if (!stats.expect_status(workspace_kernel(largest, largest, &record, nullptr))) return;
+    auto workspace = make_vector<nk::byte_t>(record.fastest_bytes);
+    std::vector<nk_u32_t> path_rows(2 * largest), path_columns(2 * largest);
+    nk_f64_t const gap = 0.375;
     nk_size_t count = 7;
     nk_f64_t result = 0;
     raw_t specials[4] = {1, 2, 3, 4};
     // A short path, or a band past the columns, is refused before anything runs
     stats.expect_true(
         warping(specials, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.data(), path_columns.data(), 3, &count,
-                &result, aligned, record.fastest_bytes, nullptr) == nk_unexpected_dimensions_k,
+                &result, workspace.data(), workspace.size_bytes(), nullptr) == nk_unexpected_dimensions_k,
         "a short path was accepted");
     nk_u32_t const wide_begins[2] = {0, 0}, wide_ends[2] = {2, 3};
     stats.expect_true(alignment(specials, 2, 2, 2 * sizeof(raw_t), wide_begins, wide_ends, gap, gap, path_rows.data(),
-                                path_columns.data(), 4, &count, &result, aligned, record.fastest_bytes,
+                                path_columns.data(), 4, &count, &result, workspace.data(), workspace.size_bytes(),
                                 nullptr) == nk_unexpected_dimensions_k,
                       "a band past the columns was accepted");
     stats.expect_true(
         warping(specials, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.data(), path_columns.data(), 4, &count,
-                &result, aligned, 0, nullptr) == nk_unexpected_dimensions_k,
+                &result, workspace.data(), 0, nullptr) == nk_unexpected_dimensions_k,
         "a short workspace was accepted");
     // Empty sides: warping is infinite and an alignment scores zero, both without a path
     stats.expect_status(warping(specials, 0, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.data(),
-                                path_columns.data(), 4, &count, &result, aligned, record.fastest_bytes, nullptr));
+                                path_columns.data(), 4, &count, &result, workspace.data(), workspace.size_bytes(),
+                                nullptr));
     stats.expect_true(result == INFINITY && count == 0, "an empty warping was finite");
     stats.expect_status(alignment(specials, 2, 0, 0, nullptr, nullptr, gap, gap, path_rows.data(), path_columns.data(),
-                                  4, &count, &result, aligned, record.fastest_bytes, nullptr));
+                                  4, &count, &result, workspace.data(), workspace.size_bytes(), nullptr));
     stats.expect_true(result == 0 && count == 0, "an empty alignment scored");
     // NaN wins over every case, an infinite cost stays infinite, and subnormals keep their sums
     specials[3] = (raw_t)NAN;
-    for (bool const is_warping : {false, true}) {
-        nk_status_t const status = is_warping ? warping(specials, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr,
-                                                        path_rows.data(), path_columns.data(), 4, &count, &result,
-                                                        aligned, record.fastest_bytes, nullptr)
-                                              : alignment(specials, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, gap, gap,
-                                                          path_rows.data(), path_columns.data(), 4, &count, &result,
-                                                          aligned, record.fastest_bytes, nullptr);
-        stats.expect_status(status);
-        stats.expect_true(std::isnan(result) && count == 0, "a NaN cell gave a number");
-    }
+    stats.expect_status(alignment(specials, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, gap, gap, path_rows.data(),
+                                  path_columns.data(), 4, &count, &result, workspace.data(), workspace.size_bytes(),
+                                  nullptr));
+    stats.expect_true(std::isnan(result) && count == 0, "a NaN cell gave an alignment score");
+    stats.expect_status(warping(specials, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.data(),
+                                path_columns.data(), 4, &count, &result, workspace.data(), workspace.size_bytes(),
+                                nullptr));
+    stats.expect_true(std::isnan(result) && count == 0, "a NaN cell gave a warping cost");
     specials[3] = (raw_t)INFINITY;
     stats.expect_status(warping(specials, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.data(),
-                                path_columns.data(), 4, &count, &result, aligned, record.fastest_bytes, nullptr));
+                                path_columns.data(), 4, &count, &result, workspace.data(), workspace.size_bytes(),
+                                nullptr));
     stats.expect_true(result == INFINITY && count == 0, "an infinite last cost gave a finite warp");
     raw_t const tiny = std::numeric_limits<raw_t>::denorm_min();
     raw_t const subnormals[4] = {tiny, 0, 0, tiny};
     stats.expect_status(warping(subnormals, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.data(),
-                                path_columns.data(), 4, &count, &result, aligned, record.fastest_bytes, nullptr));
+                                path_columns.data(), 4, &count, &result, workspace.data(), workspace.size_bytes(),
+                                nullptr));
     stats.expect_true(result == 2 * (nk_f64_t)tiny && count == 2, "subnormal costs lost their sum");
-    return stats;
 }
 
-/** Superposition recovers a random proper rotation and translation of its own chain, at unit and
- *  ±2⁶⁰⁰ scales, and keeps the NaN, identity and index contracts. */
+/** The magnitude of the points and shift of one superposition case. */
+enum class superposition_scale_t {
+
+    /** Points within a few units. */
+    unit_k,
+
+    /** Points and shift within a few 2⁶⁰⁰. */
+    large_k,
+};
+
+/** How many point pairs one superposition case fits. */
+enum class superposition_pairs_t {
+
+    /** Every point of the chain. */
+    all_k,
+
+    /** The first three, the fewest that fix a rotation. */
+    three_k,
+};
+
+inline std::string_view format_as(superposition_scale_t scale) noexcept {
+    return scale == superposition_scale_t::unit_k ? "unit" : "2^600";
+}
+
+inline std::string_view format_as(superposition_pairs_t pairs) noexcept {
+    return pairs == superposition_pairs_t::all_k ? "all pairs" : "three pairs";
+}
+
+/** One case: a random chain of 32 points, moved by a random rotation and shift, then refitted. */
+struct superposition_case_t {
+
+    /** The magnitude of the points and shift. */
+    superposition_scale_t scale;
+
+    /** How many point pairs the fit reads. */
+    superposition_pairs_t pairs;
+};
+
+/** The row a failed superposition case prints, like "unit, all pairs". */
+inline std::string format_as(superposition_case_t const &test_case) {
+    return fmt::format("{}, {}", test_case.scale, test_case.pairs);
+}
+
+/** Both pair counts at unit scale, and for types past 2⁶⁰⁰ also at the large one. */
 template <typename scalar_type_>
-error_stats_t test_superposition(superposition_kernel_t<typename scalar_type_::raw_t> superposition) {
+std::vector<superposition_case_t> superposition_cases() {
+    std::vector<superposition_case_t> cases {{superposition_scale_t::unit_k, superposition_pairs_t::all_k},
+                                             {superposition_scale_t::unit_k, superposition_pairs_t::three_k}};
+    if (scalar_type_::max_exponent() > 600) {
+        cases.push_back({superposition_scale_t::large_k, superposition_pairs_t::all_k});
+        cases.push_back({superposition_scale_t::large_k, superposition_pairs_t::three_k});
+    }
+    return cases;
+}
+
+/** Fits a random proper rotation and shift of one random chain. */
+template <typename scalar_type_>
+void check_superposition_case(error_stats_t &stats, superposition_kernel_t<typename scalar_type_::raw_t> superposition,
+                              split_mix_generator_t &generator, superposition_case_t const &test_case) {
     using raw_t = typename scalar_type_::raw_t;
-    error_stats_t stats(comparison_family_t::bounded_k);
-    split_mix_generator_t generator(case_stream_key());
     std::normal_distribution<nk_f64_t> normal(0, 1);
     std::size_t const points = 32;
-    std::vector<raw_t> a(points * 3), b(points * 3);
+    std::vector<raw_t> first(points * 3), second(points * 3);
+    nk::matrix_span<raw_t> a {first.data(), points, 3}, b {second.data(), points, 3};
     std::vector<nk_u32_t> order(points);
     std::iota(order.begin(), order.end(), 0u);
     nk_f64_t rotation[9], translation[3], rmsd;
-    for (std::size_t trial = 0; trial != 64; ++trial) {
-        nk_f64_t quaternion[4], norm = 0;
-        for (nk_f64_t &value : quaternion) value = normal(generator), norm += value * value;
-        for (nk_f64_t &value : quaternion) value /= std::sqrt(norm);
-        nk_f64_t const w = quaternion[0], x = quaternion[1], y = quaternion[2], z = quaternion[3];
-        nk_f64_t const expected[9] = {1 - 2 * (y * y + z * z), 2 * (x * y - w * z),     2 * (x * z + w * y),
-                                      2 * (x * y + w * z),     1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
-                                      2 * (x * z - w * y),     2 * (y * z + w * x),     1 - 2 * (x * x + y * y)};
-        nk_f64_t const scale = std::is_same_v<raw_t, nk_f64_t> && trial % 2 ? 0x1p600 : 1;
-        nk_f64_t shift[3];
-        for (nk_f64_t &value : shift) value = normal(generator) * 4 * scale;
-        std::size_t const pairs = trial == 0 ? 3 : points;
-        for (std::size_t point = 0; point != points; ++point)
-            for (std::size_t axis = 0; axis != 3; ++axis) a[point * 3 + axis] = (raw_t)(normal(generator) * scale);
-        for (std::size_t point = 0; point != points; ++point)
+    nk_f64_t quaternion[4], norm = 0;
+    for (nk_f64_t &value : quaternion) value = normal(generator), norm += value * value;
+    for (nk_f64_t &value : quaternion) value /= std::sqrt(norm);
+    nk_f64_t const w = quaternion[0], x = quaternion[1], y = quaternion[2], z = quaternion[3];
+    nk_f64_t const entries[9] = {1 - 2 * (y * y + z * z), 2 * (x * y - w * z),     2 * (x * z + w * y),
+                                 2 * (x * y + w * z),     1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                                 2 * (x * z - w * y),     2 * (y * z + w * x),     1 - 2 * (x * x + y * y)};
+    nk::matrix_view<nk_f64_t> const expected {entries, 3, 3};
+    nk_f64_t const scale = test_case.scale == superposition_scale_t::large_k ? 0x1p600 : 1;
+    nk_f64_t shift[3];
+    for (nk_f64_t &value : shift) value = normal(generator) * 4 * scale;
+    std::size_t const pairs = test_case.pairs == superposition_pairs_t::three_k ? 3 : points;
+    for (std::size_t point = 0; point != points; ++point)
+        for (std::size_t axis = 0; axis != 3; ++axis) a[point, axis] = (raw_t)(normal(generator) * scale);
+    // Three pairs fix the rotation only through a triangle far from collinear, which a draw is not
+    if (pairs == 3)
+        for (std::size_t point = 0; point != 3; ++point)
             for (std::size_t axis = 0; axis != 3; ++axis)
-                b[point * 3 + axis] = (raw_t)(expected[axis * 3] * (nk_f64_t)a[point * 3] +
-                                              expected[axis * 3 + 1] * (nk_f64_t)a[point * 3 + 1] +
-                                              expected[axis * 3 + 2] * (nk_f64_t)a[point * 3 + 2] + shift[axis]);
-        stats.expect_status(superposition(a.data(), points, b.data(), points, order.data(), order.data(), pairs,
-                                          rotation, translation, &rmsd, nullptr));
-        // Inputs rounded into their type move the fit by about their own precision
-        nk_f64_t const input_unit = 16 * half_ulp<scalar_type_>(1.0);
-        nk_f64_t const entry_bound = nk_superposition_error_bound(scalar_type_::dtype(), pairs).magnitude +
-                                     64 * input_unit;
-        for (std::size_t cell = 0; cell != 9; ++cell)
-            stats.accumulate_bounded(f64_t(rotation[cell]), expected[cell], entry_bound);
+                a[point, axis] = (raw_t)((point == axis ? 2 : 0) * scale + normal(generator) * scale / 16);
+    for (std::size_t point = 0; point != points; ++point)
         for (std::size_t axis = 0; axis != 3; ++axis)
-            stats.accumulate_bounded(f64_t(translation[axis]), shift[axis], entry_bound * 64 * scale);
-        stats.accumulate_bounded(f64_t(rmsd), 0.0, entry_bound * 16 * scale);
-    }
+            b[point, axis] = (raw_t)(expected[axis, 0] * (nk_f64_t)a[point, 0] +
+                                     expected[axis, 1] * (nk_f64_t)a[point, 1] +
+                                     expected[axis, 2] * (nk_f64_t)a[point, 2] + shift[axis]);
+    stats.expect_status(superposition(a.data(), points, b.data(), points, order.data(), order.data(), pairs, rotation,
+                                      translation, &rmsd, nullptr));
+    // Inputs rounded into their type move the fit by about their own precision
+    nk_f64_t const input_unit = 16 * half_ulp<scalar_type_>(1.0);
+    nk_f64_t const entry_bound = nk_superposition_error_bound(scalar_type_::dtype(), pairs).magnitude + 64 * input_unit;
+    for (std::size_t cell = 0; cell != 9; ++cell)
+        stats.accumulate_bounded(f64_t(rotation[cell]), expected[cell], entry_bound);
+    for (std::size_t axis = 0; axis != 3; ++axis)
+        stats.accumulate_bounded(f64_t(translation[axis]), shift[axis], entry_bound * 64 * scale);
+    stats.accumulate_bounded(f64_t(rmsd), 0.0, entry_bound * 16 * scale);
+}
+
+/** The pair index, identity and NaN or infinite point contracts of superposition, once. */
+template <typename scalar_type_>
+void check_superposition_contracts(error_stats_t &stats,
+                                   superposition_kernel_t<typename scalar_type_::raw_t> superposition,
+                                   split_mix_generator_t &generator) {
+    using raw_t = typename scalar_type_::raw_t;
+    std::normal_distribution<nk_f64_t> normal(0, 1);
+    std::size_t const points = 32;
+    std::vector<raw_t> first(points * 3), second(points * 3);
+    nk::matrix_span<raw_t> a {first.data(), points, 3}, b {second.data(), points, 3};
+    std::vector<nk_u32_t> order(points);
+    std::iota(order.begin(), order.end(), 0u);
+    nk_f64_t rotation[9], translation[3], rmsd;
+    for (std::size_t cell = 0; cell != points * 3; ++cell) first[cell] = second[cell] = (raw_t)normal(generator);
     stats.expect_true(superposition(a.data(), points, b.data(), points - 1, order.data(), order.data(), points,
                                     rotation, translation, &rmsd, nullptr) == nk_unexpected_dimensions_k,
                       "a pair index past its count was accepted");
@@ -345,15 +489,52 @@ error_stats_t test_superposition(superposition_kernel_t<typename scalar_type_::r
     stats.accumulate_bounded(f64_t(rotation[4]), 1.0, 0.0);
     stats.accumulate_bounded(f64_t(translation[0]), 0.0, 0.0);
     stats.accumulate_bounded(f64_t(rmsd), 0.0, 0.0);
-    a[4] = (raw_t)NAN;
+    a[1, 1] = (raw_t)NAN;
     stats.expect_status(superposition(a.data(), points, b.data(), points, order.data(), order.data(), 2, rotation,
                                       translation, &rmsd, nullptr));
     stats.expect_true(std::isnan(rotation[0]) && std::isnan(translation[2]) && std::isnan(rmsd),
                       "a NaN point gave a number");
-    a[4] = (raw_t)INFINITY;
+    a[1, 1] = (raw_t)INFINITY;
     stats.expect_status(superposition(a.data(), points, b.data(), points, order.data(), order.data(), points, rotation,
                                       translation, &rmsd, nullptr));
     stats.expect_true(std::isnan(rmsd), "an infinite point gave a number");
+}
+
+/** Alignment and warping against the long double program over random, banded, disconnected, NaN,
+ *  empty, short-path and ±2⁶⁰⁰ matrices. */
+template <typename scalar_type_>
+error_stats_t test_alignments(alignments_workspace_kernel_t workspace_kernel,
+                              alignment_kernel_t<typename scalar_type_::raw_t> alignment,
+                              warping_kernel_t<typename scalar_type_::raw_t> warping) {
+    error_stats_t stats(comparison_family_t::bounded_k);
+    split_mix_generator_t generator(case_stream_key());
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<alignments_case_t> const cases = alignments_cases<scalar_type_>();
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        alignments_case_t const &test_case = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", test_case, trial);
+        check_alignments_case<scalar_type_>(stats, workspace_kernel, alignment, warping, generator, test_case);
+    }
+    stats.row.clear();
+    check_alignments_contracts<scalar_type_>(stats, workspace_kernel, alignment, warping);
+    return stats;
+}
+
+/** Superposition recovers a random proper rotation and translation of its own chain, at unit and
+ *  ±2⁶⁰⁰ scales, and keeps the NaN, identity and index contracts. */
+template <typename scalar_type_>
+error_stats_t test_superposition(superposition_kernel_t<typename scalar_type_::raw_t> superposition) {
+    error_stats_t stats(comparison_family_t::bounded_k);
+    split_mix_generator_t generator(case_stream_key());
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<superposition_case_t> const cases = superposition_cases<scalar_type_>();
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        superposition_case_t const &test_case = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", test_case, trial);
+        check_superposition_case<scalar_type_>(stats, superposition, generator, test_case);
+    }
+    stats.row.clear();
+    check_superposition_contracts<scalar_type_>(stats, superposition, generator);
     return stats;
 }
 
@@ -364,7 +545,6 @@ error_stats_t test_warpingprocrustes_packed(
     shapes_pack_size_kernel_t pack_size, shapes_pack_kernel_t<typename scalar_type_::raw_t> pack,
     alignments_workspace_kernel_t workspace_kernel,
     warpingprocrustes_kernel_t<typename scalar_type_::shapes_distance_t::raw_t> warpingprocrustes) {
-    using raw_type_ = typename scalar_type_::raw_t;
     using result_type_ = typename scalar_type_::shapes_distance_t::raw_t;
     error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
@@ -372,72 +552,70 @@ error_stats_t test_warpingprocrustes_packed(
     std::size_t const counts[4] = {24, 24, 17, 0};
     std::size_t const chains = 4, largest = 24;
     nk_size_t pack_bytes = 0;
-    stats.expect_status(pack_size(largest, &pack_bytes));
+    if (!stats.expect_status(pack_size(largest, &pack_bytes))) return stats;
     pack_bytes = nk::divide_round_up(pack_bytes, nk_default_alignment_k) * nk_default_alignment_k;
-    auto packs_memory = make_vector<nk_u8_t>(chains * pack_bytes + nk_default_alignment_k);
-    nk_u8_t *packs_base = (nk_u8_t *)(((std::uintptr_t)packs_memory.data() + nk_default_alignment_k - 1) &
-                                      ~(std::uintptr_t)(nk_default_alignment_k - 1));
-    std::vector<scalar_type_> points(largest * 3);
-    std::vector<nk_f64_t> curve(largest * 3);
+    auto packs_memory = make_vector<nk::byte_t>(chains * pack_bytes);
+    std::vector<scalar_type_> point_values(largest * 3);
+    std::vector<nk_f64_t> curve_values(largest * 3);
+    nk::matrix_span<scalar_type_> points {point_values.data(), largest, 3};
+    nk::matrix_span<nk_f64_t> curve {curve_values.data(), largest, 3};
     for (std::size_t index = 0; index != largest; ++index)
-        curve[index * 3] = (nk_f64_t)index, curve[index * 3 + 1] = 3 * std::sin(index * 0.5) + noise(generator),
-                      curve[index * 3 + 2] = 2 * std::cos(index * 0.3) + noise(generator);
+        curve[index, 0] = (nk_f64_t)index, curve[index, 1] = 3 * std::sin(index * 0.5) + noise(generator),
+                     curve[index, 2] = 2 * std::cos(index * 0.3) + noise(generator);
     void const *packs[chains];
     nk_f64_t const turn = angle(generator), cosine = std::cos(turn), sine = std::sin(turn);
     for (std::size_t chain = 0; chain != chains; ++chain) {
         for (std::size_t index = 0; index != counts[chain]; ++index) {
-            nk_f64_t const *point = &curve[index * 3];
+            auto const point = curve.row(index);
             bool const rotate = chain == 1;
-            points[index * 3] = narrow<scalar_type_>(rotate ? cosine * point[0] - sine * point[1] + 5 : point[0]);
-            points[index * 3 + 1] = narrow<scalar_type_>(rotate ? sine * point[0] + cosine * point[1] - 1 : point[1]);
-            points[index * 3 + 2] = narrow<scalar_type_>(rotate ? point[2] + 2 : point[2]);
+            points[index, 0] = narrow<scalar_type_>(rotate ? cosine * point[0] - sine * point[1] + 5 : point[0]);
+            points[index, 1] = narrow<scalar_type_>(rotate ? sine * point[0] + cosine * point[1] - 1 : point[1]);
+            points[index, 2] = narrow<scalar_type_>(rotate ? point[2] + 2 : point[2]);
         }
-        packs[chain] = packs_base + chain * pack_bytes;
-        stats.expect_status(
-            pack(reinterpret_cast<raw_type_ const *>(points.data()), counts[chain], (void *)packs[chain], nullptr));
+        packs[chain] = packs_memory.data() + chain * pack_bytes;
+        stats.expect_status(pack(points.raw_values_data(), counts[chain], (void *)packs[chain], nullptr));
     }
     nk_workspace_t record;
-    stats.expect_status(workspace_kernel(largest, largest, &record, nullptr));
-    auto workspace = make_vector<nk_u8_t>(record.fastest_bytes + nk_default_alignment_k);
-    void *aligned = (void *)(((std::uintptr_t)workspace.data() + nk_default_alignment_k - 1) &
-                             ~(std::uintptr_t)(nk_default_alignment_k - 1));
-    result_type_ results[chains * chains];
-    nk_f32_t rotations[chains * chains * 9];
-    stats.expect_status(warpingprocrustes(packs, chains, packs, chains, largest, largest, results,
-                                          chains * sizeof(result_type_), rotations, aligned, record.fastest_bytes,
-                                          nullptr));
+    if (!stats.expect_status(workspace_kernel(largest, largest, &record, nullptr))) return stats;
+    auto workspace = make_vector<nk::byte_t>(record.fastest_bytes);
+    result_type_ scores[chains * chains];
+    nk_f32_t turns[chains * chains * 9];
+    nk::matrix_view<result_type_> const results {scores, chains, chains};
+    nk::tensor_view<nk_f32_t, 3> const rotations {turns, {chains, chains, 9}};
+    stats.expect_status(warpingprocrustes(packs, chains, packs, chains, largest, largest, scores,
+                                          chains * sizeof(result_type_), turns, workspace.data(),
+                                          workspace.size_bytes(), nullptr));
     nk_f64_t const spread = 24;
     nk_f64_t const bound = std::sqrt(nk_warpingprocrustes_error_bound(scalar_type_::dtype(), 2 * largest).magnitude) *
                            spread;
-    stats.accumulate_bounded(f64_t((nk_f64_t)results[0 * chains + 1]), 0.0, bound);
-    stats.accumulate_bounded(f64_t((nk_f64_t)results[1 * chains + 0]), 0.0, bound);
-    stats.accumulate_bounded(f64_t((nk_f64_t)results[0 * chains + 0]), 0.0, bound);
+    stats.accumulate_bounded(f64_t((nk_f64_t)results[0, 1]), 0.0, bound);
+    stats.accumulate_bounded(f64_t((nk_f64_t)results[1, 0]), 0.0, bound);
+    stats.accumulate_bounded(f64_t((nk_f64_t)results[0, 0]), 0.0, bound);
     for (std::size_t row = 0; row != chains; ++row)
         for (std::size_t column = 0; column != chains; ++column)
-            stats.accumulate_bounded(f64_t((nk_f64_t)results[row * chains + column]),
-                                     (nk_f64_t)results[column * chains + row], bound);
-    stats.accumulate_bounded(f64_t((nk_f64_t)results[3 * chains + 3]), 0.0, 0.0);
-    stats.expect_true(std::isinf((nk_f64_t)results[2 * chains + 3]), "empty chains broke their infinity");
-    stats.expect_true(results[0 * chains + 2] > 0, "different chains scored zero");
+            stats.accumulate_bounded(f64_t((nk_f64_t)results[row, column]), (nk_f64_t)results[column, row], bound);
+    stats.accumulate_bounded(f64_t((nk_f64_t)results[3, 3]), 0.0, 0.0);
+    stats.expect_true(std::isinf((nk_f64_t)results[2, 3]), "empty chains broke their infinity");
+    stats.expect_true(results[0, 2] > 0, "different chains scored zero");
     // The rotation of chain 1 onto chain 0 undoes the turn about z
     // Rotations come out in f32 for every input type
     nk_f64_t const rotation_bound = nk::max_of<nk_f64_t>(bound / spread, nk_accumulation_error_bound(nk_f32_k));
-    stats.accumulate_bounded(f64_t(rotations[(0 * chains + 1) * 9 + 0]), cosine, rotation_bound);
-    stats.accumulate_bounded(f64_t(rotations[(0 * chains + 1) * 9 + 1]), sine, rotation_bound);
+    stats.accumulate_bounded(f64_t(rotations[0, 1, 0]), cosine, rotation_bound);
+    stats.accumulate_bounded(f64_t(rotations[0, 1, 1]), sine, rotation_bound);
     stats.expect_true(
-        warpingprocrustes(packs, chains, packs, chains, largest, largest, results, chains * sizeof(result_type_),
-                          rotations, aligned, record.fastest_bytes - 1, nullptr) == nk_unexpected_dimensions_k,
+        warpingprocrustes(packs, chains, packs, chains, largest, largest, scores, chains * sizeof(result_type_), turns,
+                          workspace.data(), workspace.size_bytes() - 1, nullptr) == nk_unexpected_dimensions_k,
         "a short workspace was accepted");
     stats.expect_true(
-        warpingprocrustes(packs, chains, packs, chains, 16, largest, results, chains * sizeof(result_type_), rotations,
-                          aligned, record.fastest_bytes, nullptr) == nk_unexpected_dimensions_k,
+        warpingprocrustes(packs, chains, packs, chains, 16, largest, scores, chains * sizeof(result_type_), turns,
+                          workspace.data(), workspace.size_bytes(), nullptr) == nk_unexpected_dimensions_k,
         "a pack above its side's largest was accepted");
-    points[5] = narrow<scalar_type_>(NAN);
-    stats.expect_status(pack(reinterpret_cast<raw_type_ const *>(points.data()), counts[2], (void *)packs[2], nullptr));
-    stats.expect_status(warpingprocrustes(packs, chains, packs, chains, largest, largest, results,
-                                          chains * sizeof(result_type_), rotations, aligned, record.fastest_bytes,
-                                          nullptr));
-    stats.expect_true(std::isnan((nk_f64_t)results[0 * chains + 2]) && std::isnan(rotations[(0 * chains + 2) * 9]),
+    points[1, 2] = narrow<scalar_type_>(NAN);
+    stats.expect_status(pack(points.raw_values_data(), counts[2], (void *)packs[2], nullptr));
+    stats.expect_status(warpingprocrustes(packs, chains, packs, chains, largest, largest, scores,
+                                          chains * sizeof(result_type_), turns, workspace.data(),
+                                          workspace.size_bytes(), nullptr));
+    stats.expect_true(std::isnan((nk_f64_t)results[0, 2]) && std::isnan(rotations[0, 2, 0]),
                       "a NaN chain gave a number");
     return stats;
 }

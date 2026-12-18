@@ -36,7 +36,7 @@
 
 #if NUMKONG_ARCH_METAL_
 #include "numkong/metal.h"            // `nk_metal_call_t`
-#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`, `nk_attention_pack_bound_serial_`
+#include "numkong/attention/serial.h" // `nk_attention_packed_header_t`, `nk_attention_pack_bound_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -191,7 +191,7 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_size_metal_(nk_size_t key_value_hea
                                                          nk_size_t token_count, nk_size_t segment_count,
                                                          nk_size_t head_bytes, nk_size_t *bytes) {
     nk_unused_(depth);
-    *bytes = nk_attention_pack_bound_serial_(key_value_head_count, token_count, segment_count, 1, head_bytes);
+    *bytes = nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1, head_bytes);
     return nk_success_k;
 }
 
@@ -212,8 +212,8 @@ NUMKONG_INLINE nk_status_t nk_attention_packed_shape_metal_(void const *packed, 
         return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
     nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)packed;
     if (header->capability != capability) return nk_abort_metal_(&call, nk_pack_mismatch_k);
-    return nk_abort_metal_(&call, nk_attention_packed_shape_serial_(header, packed, key_value_head_count, depth,
-                                                                    segments, key_offsets, key_lengths));
+    return nk_abort_metal_(&call, nk_attention_packed_shape_(header, packed, key_value_head_count, depth, segments,
+                                                             key_offsets, key_lengths));
 }
 
 /** Encodes @p directory_kernel, recording the packing @p capability, for a window starting at task
@@ -240,7 +240,7 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_metal_(
     if (tasks_begin != 0 && !payload) return nk_success_k;
     if (payload && scale_blocks && (!keys.scales || !values.scales)) return nk_device_memory_mismatch_k;
     nk_size_t const directory_bytes = sizeof(nk_attention_packed_header_t) +
-                                      nk_attention_pack_directory_size_serial_(segment_count);
+                                      nk_attention_pack_directory_size_(segment_count);
 
     nk_metal_call_t call;
     nk_status_t const status = nk_enter_metal_(stream, &call);
@@ -342,7 +342,7 @@ NUMKONG_INLINE nk_status_t nk_attention_append_launch_metal_(
     nk_size_t const row_bytes = key_value_head_count * code_bytes,
                     scales_row_bytes = key_value_head_count * scale_blocks;
     nk_size_t const directory_bytes = sizeof(nk_attention_packed_header_t) +
-                                      nk_attention_pack_directory_size_serial_(segment_count);
+                                      nk_attention_pack_directory_size_(segment_count);
 
     nk_metal_call_t call;
     nk_status_t const status = nk_enter_metal_(stream, &call);

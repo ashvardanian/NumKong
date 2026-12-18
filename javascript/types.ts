@@ -18,7 +18,7 @@ let conversionFunctions: {
   castF32ToE4M3: (value: number) => number;
   castE5M2ToF32: (bits: number) => number;
   castF32ToE5M2: (value: number) => number;
-  cast: (src: TypedArray, srcType: string, dst: TypedArray, dstType: string) => void;
+  cast: (src: TypedArray, srcType: DType, dst: TypedArray, dstType: DType) => void;
 };
 
 /** Installs the native conversion functions; `numkong.ts` calls it once the module loads. */
@@ -26,33 +26,43 @@ export function setConversionFunctions(fns: typeof conversionFunctions) {
   conversionFunctions = fns;
 }
 
+/** Reads a pack's shape with the loaded backend, the native module or the WASM one. */
+let packedShapeReader: (packed: DotsPackedMatrix) => DotsPackedShape;
+
+/** Installs the loaded backend's pack shape reader; `numkong.ts` and `initWasm` call it. */
+export function setPackedShapeReader(reader: typeof packedShapeReader) {
+  packedShapeReader = reader;
+}
+
 /** Any TypedArray a NumKong buffer can view. */
 export type TypedArray = Float64Array | Float32Array | Int32Array | Int8Array | Uint8Array | Uint16Array | Uint32Array;
 
-/** Numeric data type enum, an integer switch that compiles to a jump table. */
+/** Numeric data type enum, valued as the native library numbers its dtypes. */
 export enum DType {
-  F64 = 0,
-  F32 = 1,
-  F16 = 2,
-  BF16 = 3,
-  E4M3 = 4,
-  E5M2 = 5,
-  E2M3 = 6,
-  E3M2 = 7,
-  I8 = 8,
-  U8 = 9,
-  U1 = 10,
-  I32 = 11,
-  U32 = 12,
+  F64 = 1 << 10,
+  F32 = 1 << 11,
+  F16 = 1 << 12,
+  BF16 = 1 << 13,
+  E4M3 = 1 << 14,
+  E5M2 = 1 << 15,
+  E2M3 = 1 << 18,
+  E3M2 = 1 << 19,
+  I8 = 1 << 2,
+  U8 = 1 << 6,
+  U1 = 1 << 1,
+  I32 = 1 << 4,
+  U32 = 1 << 8,
 }
 
-/** O(1) array lookup for DType → string conversion (needed at N-API/WASM boundaries). */
-export const DTYPE_STRINGS: readonly string[] = [
-  'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2', 'i8', 'u8', 'u1', 'i32', 'u32',
-];
+/** Lowercase dtype names, as the WASM kernel symbols spell them. */
+const dtypeNames: Readonly<Record<DType, string>> = {
+  [DType.F64]: 'f64', [DType.F32]: 'f32', [DType.F16]: 'f16', [DType.BF16]: 'bf16',
+  [DType.E4M3]: 'e4m3', [DType.E5M2]: 'e5m2', [DType.E2M3]: 'e2m3', [DType.E3M2]: 'e3m2',
+  [DType.I8]: 'i8', [DType.U8]: 'u8', [DType.U1]: 'u1', [DType.I32]: 'i32', [DType.U32]: 'u32',
+};
 
 /** Convert a DType enum value to its string representation. */
-export function dtypeToString(d: DType): string { return DTYPE_STRINGS[d]; }
+export function dtypeToString(d: DType): string { return dtypeNames[d]; }
 
 /** Logical dimensions packed into one storage value, mirroring `nk_dimensions_per_value`. */
 export function dimensionsPerValue(dtype: DType): number { return dtype === DType.U1 ? 8 : 1; }
@@ -78,8 +88,8 @@ function inferDType(arr: TypedArray): DType {
 
 /** Abstract base class for all tensor types.
  *
- *  All fields are embedded, with zero dynamic allocation. DType is a numeric enum, letting a switch
- *  over it compile to a jump table. Mirrors the C++ pattern: buffer + byteOffset + dtype. */
+ *  All fields are embedded, with zero dynamic allocation. DType is a numeric enum, so a switch over
+ *  it compares integers. Mirrors the C++ pattern: buffer + byteOffset + dtype. */
 export abstract class TensorBase {
   // Mutable so subclasses can `reserve()` a larger buffer; `tryResize()`/`clear()` leave it alone.
   buffer: ArrayBuffer;
@@ -95,7 +105,7 @@ export abstract class TensorBase {
   abstract get length(): number;
   abstract get rank(): number;
 
-  /** Bytes per element for this tensor's dtype; the switch compiles to a jump table. */
+  /** Bytes per element for this tensor's dtype. */
   get bytesPerElement(): number {
     switch (this.dtype) {
       case DType.F64: return 8;
@@ -371,32 +381,28 @@ export class Matrix extends MatrixBase {
   }
 }
 
-/** Opaque packed matrix container.
- *
- *  Packed layout is not indexable — this is a data container for packed GEMM kernels.
- *  - N-API path: buffer is a V8-managed ArrayBuffer, auto-freed by GC.
- *  - WASM path: stores a heap pointer, `dispose()` calls Module._free(). */
-export class PackedMatrix {
-  readonly columns: number;
-  readonly depth: number;
-  readonly dtype: DType;
-  readonly byteLength: number;
-  readonly buffer: ArrayBuffer;
-  private _disposed: boolean = false;
+/** Logical shape of a {@link DotsPackedMatrix}. */
+export interface DotsPackedShape {
+  /** Packed vectors, one per result column. */
+  columns: number;
+  /** Dimensions per vector, bits for binary vectors. */
+  depth: number;
+}
 
-  constructor(buffer: ArrayBuffer, columns: number, depth: number, dtype: DType, byteLength: number) {
-    this.buffer = buffer;
-    this.columns = columns;
-    this.depth = depth;
-    this.dtype = dtype;
-    this.byteLength = byteLength;
+/** Opaque packed matrix container, whose sizes `shape()` reads from its header.
+ *
+ *  Packed layout is not indexable — this is a data container for packed GEMM kernels. `buffer` is
+ *  a garbage-collected `ArrayBuffer`, exactly the pack's bytes. */
+export class DotsPackedMatrix {
+  constructor(readonly buffer: ArrayBuffer, readonly dtype: DType) {
+    if (buffer.byteLength < 64) throw new RangeError('Packed buffer is shorter than its header');
   }
 
-  dispose(): void { this._disposed = true; }
-  get disposed(): boolean { return this._disposed; }
+  /** Reads the packed columns and depth from the pack. */
+  shape(): DotsPackedShape { return packedShapeReader(this); }
 
   toString(): string {
-    return `PackedMatrix(${this.columns}\u00d7${this.depth}, ${dtypeToString(this.dtype)}, ${this.byteLength} bytes)`;
+    return `DotsPackedMatrix(${dtypeToString(this.dtype)})`;
   }
 
   [Symbol.for('nodejs.util.inspect.custom')](): string {

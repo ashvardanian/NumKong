@@ -4,6 +4,9 @@
  *  @date March 14, 2023
  *  @brief SIMD-accelerated spatial similarity measures.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains following similarity measures:
  *
  *  - L2 (Euclidean) regular and squared distance
@@ -23,13 +26,16 @@
  *  - u8: 8-bit unsigned integers → 32-bit floats
  *  - i4: 4-bit signed integers (packed pairs) → 32-bit floats
  *  - u4: 4-bit unsigned integers (packed pairs) → 32-bit floats
+ *  - block-scaled NVFP4, MXFP4, MXFP6 (E2M3, E3M2) and MXFP8 (E4M3, E5M2) → 32-bit floats
  *
  *  For hardware architectures:
  *
- *  - Arm: NEON, NEON+F16, NEON+BF16, NEON+SDOT, SVE, SVE+F16, SVE+BF16
- *  - x86: Haswell, Skylake, Ice Lake, Genoa, Sapphire Rapids, Sierra Forest
+ *  - Arm: NEON, NEON+FHM, NEON+BF16, NEON+SDOT, NEON+FP8, SVE, SVE+SDOT, SVE+F16, SVE+BF16
+ *  - x86: Haswell, Skylake, Ice Lake, Genoa, Alder Lake, Sierra Forest, Diamond Rapids
  *  - RISC-V: RVV, RVV+BF16, RVV+HALF
  *  - WASM: V128, V128Relaxed
+ *  - Power: VSX
+ *  - LoongArch: LASX
  *
  *  @section spatial_numerical_stability Numerical Stability
  *
@@ -117,10 +123,10 @@
  *  @section spatial_arm_instructions Relevant Arm Instructions
  *
  *  The NEON/SVE kernels in this header are structured around FMLA/SDOT/BFDOT loops, which is why we
- *  avoid mul+add splits and keep reductions to scalars before square roots. Dot-product kernels for
- *  i8/u8 are only built when the "dotprod+i8mm" target is enabled; otherwise we rely on the serial
- *  backends. BF16 kernels are enabled only with BF16 dot instructions, skipping @c vbfmlal and
- *  @c vbfmlalt to limit shuffle overhead and complexity.
+ *  avoid mul+add splits and keep reductions to scalars before square roots. Integer kernels need
+ *  FEAT_DotProd; without it we rely on the serial backends. BF16 kernels take BF16 dot instructions
+ *  where present, skipping @c vbfmlal and @c vbfmlalt to limit shuffle overhead and complexity, and
+ *  widen to F32 elsewhere.
  *
  *  @verbatim
  *  Intrinsic     Instruction      M1 Firestorm
@@ -905,9 +911,7 @@ NUMKONG_API nk_status_t nk_angular_bf16_svebfdot(nk_bf16_t const *a, nk_bf16_t c
 /*  SIMD-powered backends for AVX2 CPUs of Haswell generation and newer, using 32-bit arithmetic
  *  over 256-bit words. First demonstrated in 2011, at least one Haswell-based processor was
  *  still being sold in 2022 — the Pentium G3420. Practically all modern x86 CPUs support AVX2,
- *  FMA, and F16C, making it a perfect baseline for SIMD algorithms. On other hand, there is no
- *  need to implement AVX2 versions of @c f32 and @c f64 functions, as those are properly
- *  vectorized by recent compilers. */
+ *  FMA, and F16C, making it a perfect baseline for SIMD algorithms. */
 #if NUMKONG_TARGET_HASWELL
 /** @copydoc nk_euclidean_f64_best */
 NUMKONG_API nk_status_t nk_euclidean_i8_haswell(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,

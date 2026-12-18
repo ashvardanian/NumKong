@@ -246,9 +246,7 @@ test("Packed GEMM (dotsPacked)", () => {
   const matB = numkong.Matrix.fromTypedArray(bData, 5, 3, numkong.DType.F32);
 
   const packed = numkong.dotsPack(matB);
-  assert.strictEqual(packed.columns, 5);
-  assert.strictEqual(packed.depth, 3);
-  assert.strictEqual(packed.disposed, false);
+  assert.deepStrictEqual(packed.shape(), { columns: 5, depth: 3 });
 
   const result = numkong.dotsPacked(matA, packed);
   assert.strictEqual(result.rows, 4);
@@ -296,8 +294,7 @@ test("Matmul gradients (dotsPackTransposed, dotsPackedGradients)", () => {
   const b = numkong.Matrix.fromTypedArray(new numkong.BFloat16Array([1, 0, 2, 0, 1, 1]), 2, 3, numkong.DType.BF16);
   const cGradient = numkong.Matrix.fromTypedArray(new Float32Array([1, 2, 3, 4]), 2, 2);
   const packed = numkong.dotsPackTransposed(b);
-  assert.strictEqual(packed.columns, 3);
-  assert.strictEqual(packed.depth, 2);
+  assert.deepStrictEqual(packed.shape(), { columns: 3, depth: 2 });
   const { aGradient, bGradient } = numkong.dotsPackedGradients(a, packed, cGradient);
   assert.deepStrictEqual(Array.from(aGradient.toTypedArray()), [1, 2, 4, 3, 4, 10]);
   assert.deepStrictEqual(Array.from(bGradient.toTypedArray()), [13, 17, 21, 18, 24, 30]);
@@ -413,19 +410,6 @@ test("euclideansSymmetric — diagonal zero, upper triangle non-negative", () =>
   }
 });
 
-test("PackedMatrix lifecycle", () => {
-  const bData = new Float32Array([1, 0, 0, 0, 1, 0]);
-  const matB = numkong.Matrix.fromTypedArray(bData, 2, 3, numkong.DType.F32);
-  const packed = numkong.dotsPack(matB);
-
-  assert.strictEqual(packed.disposed, false);
-  packed.dispose();
-  assert.strictEqual(packed.disposed, true);
-  // Double dispose should not throw
-  packed.dispose();
-  assert.strictEqual(packed.disposed, true);
-});
-
 test("Cast compatibility with Matrix.toTypedArray", () => {
   const data = new Float32Array([1.0, 2.0, 3.0, 4.0]);
   const matrix = numkong.Matrix.fromTypedArray(data, 2, 2, numkong.DType.F32);
@@ -434,12 +418,19 @@ test("Cast compatibility with Matrix.toTypedArray", () => {
 
   // Cast to bf16 via existing cast pipeline
   const target = new Uint16Array(4);
-  numkong.cast(arr, "f32", target, "bf16");
+  numkong.cast(arr, numkong.DType.F32, target, numkong.DType.BF16);
   // Cast back to verify round-trip
   const back = new Float32Array(4);
-  numkong.cast(target, "bf16", back, "f32");
+  numkong.cast(target, numkong.DType.BF16, back, numkong.DType.F32);
   assertAlmostEqual(back[0], 1.0, 0.1);
   assertAlmostEqual(back[3], 4.0, 0.1);
+});
+
+test("Packed operations reject mismatched sizes", () => {
+  const packed = numkong.dotsPack(new numkong.Matrix(2, 3, numkong.DType.F32));
+  const wrongOut = new numkong.Matrix(1, 3, numkong.DType.F64);
+  assert.throws(() => numkong.dotsPacked(new numkong.Matrix(1, 4, numkong.DType.F32), packed));
+  assert.throws(() => numkong.dotsPacked(new numkong.Matrix(1, 3, numkong.DType.F32), packed, wrongOut));
 });
 
 test("dotsPackedSize", () => {

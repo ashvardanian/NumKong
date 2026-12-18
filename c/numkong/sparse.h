@@ -4,6 +4,9 @@
  *  @date March 21, 2024
  *  @brief SIMD-accelerated sparse vector dot products.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains:
  *
  *  - Set intersection for sorted unique arrays → @c u32 count

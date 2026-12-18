@@ -267,8 +267,9 @@ static PyObject *implement_curved_metric( //
     // Parse the arguments
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
-    if (args_count < 3 || args_count > 6) {
-        PyErr_Format(PyExc_TypeError, "Function expects 2-6 arguments, got %zd", args_count);
+    if (positional_args_count < 3 || args_count > 6) {
+        PyErr_Format(PyExc_TypeError, "Expected three positional operands and up to three options, got %zd arguments",
+                     args_count);
         return NULL;
     }
     if (positional_args_count > 4) {
@@ -295,7 +296,7 @@ static PyObject *implement_curved_metric( //
     capabilities &= nk_cap_cpus_k;
 
     // Convert `dtype_obj` to `dtype`
-    if (dtype_obj) {
+    if (dtype_obj && dtype_obj != Py_None) {
         dtype = py_object_to_nk_dtype(dtype_obj);
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
@@ -316,12 +317,13 @@ static PyObject *implement_curved_metric( //
         PyErr_SetString(PyExc_ValueError, "Third argument must be a matrix (rank-2 tensor)");
         goto cleanup;
     }
-    if (a_parsed.rows == 0 || b_parsed.rows == 0) {
-        PyErr_SetString(PyExc_ValueError, "Collections can't be empty");
+    nk_size_t const depth = a_parsed.columns;
+    if (!depth || b_parsed.columns != depth || c_parsed.rows != depth || c_parsed.columns != depth) {
+        PyErr_SetString(PyExc_ValueError, "Expected two nonempty vectors of length d and a d by d matrix");
         goto cleanup;
     }
-    if (a_parsed.rows > 1 && b_parsed.rows > 1 && a_parsed.rows != b_parsed.rows) {
-        PyErr_SetString(PyExc_ValueError, "Collections must have the same number of elements or just one element");
+    if (!PyBuffer_IsContiguous(&c_buffer, 'C')) {
+        PyErr_SetString(PyExc_ValueError, "The metric matrix must be C-contiguous");
         goto cleanup;
     }
 
@@ -332,6 +334,12 @@ static PyObject *implement_curved_metric( //
         goto cleanup;
     }
     if (dtype == nk_dtype_unknown_k) dtype = a_parsed.dtype;
+
+    Py_ssize_t const item_size = (Py_ssize_t)nk_dtype_bytes_per_value(dtype);
+    if (a_buffer.itemsize != item_size || b_buffer.itemsize != item_size || c_buffer.itemsize != item_size) {
+        PyErr_SetString(PyExc_TypeError, "Input element sizes must match the requested dtype");
+        goto cleanup;
+    }
 
     // Look up the metric and the capability
     nk_metric_curved_punned_t metric = NULL;
@@ -353,7 +361,7 @@ static PyObject *implement_curved_metric( //
     // Return a scalar
     nk_dtype_t const kernel_out_dtype = nk_kernel_output_dtype(metric_kind, dtype);
     nk_scalar_buffer_t distance;
-    if (check_status(metric(a_parsed.data, b_parsed.data, c_parsed.data, a_parsed.columns, &distance, stream)))
+    if (check_status(metric(a_parsed.data, b_parsed.data, c_parsed.data, depth, &distance, stream)))
         return_obj = nk_scalar_buffer_to_py_number(&distance, kernel_out_dtype);
 
 cleanup:
@@ -1114,36 +1122,36 @@ PyObject *api_jaccard(PyObject *self, PyObject *const *args, Py_ssize_t const po
     return implement_dense_metric(nk_kernel_jaccard_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_bilinear[] =                                                     //
-    "Compute the bilinear form between two vectors given a metric tensor.\n\n"  //
-    "Args:\n"                                                                   //
-    "  a (Tensor): First vector.\n"                                             //
-    "  b (Tensor): Second vector.\n"                                            //
-    "  metric_tensor (Tensor): The metric tensor defining the bilinear form.\n" //
-    "  dtype (FloatType, optional): Override the presumed input type name.\n\n" //
-    "Returns:\n"                                                                //
-    "  float: The bilinear form.\n\n"                                           //
-    "Equivalent to: `numpy.dot` with a metric tensor.\n\n"                      //
-    "Signature:\n"                                                              //
-    "  >>> def bilinear(a, b, metric_tensor, /, dtype) -> float: ...";
+char const doc_bilinear[] =                                                                                 //
+    "Compute the bilinear form aᵀ × M × b of two vectors under a metric tensor M.\n\n"                      //
+    "Args:\n"                                                                                               //
+    "  a (Tensor): First contiguous vector of length d.\n"                                                  //
+    "  b (Tensor): Second contiguous vector of length d.\n"                                                 //
+    "  metric_tensor (Tensor): C-contiguous [d,d] matrix C in a.T @ C @ b.\n"                               //
+    "  dtype (str, optional): Interpret all three buffers as this dtype without changing element size.\n\n" //
+    "Returns:\n"                                                                                            //
+    "  float or complex: The bilinear form.\n\n"                                                            //
+    "For complex vectors the first operand is transposed without conjugation.\n\n"                          //
+    "Signature:\n"                                                                                          //
+    "  >>> def bilinear(a, b, metric_tensor, /, dtype=None) -> float | complex: ...";
 
 PyObject *api_bilinear(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                        PyObject *args_names_tuple) {
     return implement_curved_metric(nk_kernel_bilinear_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_mahalanobis[] =                                                                     //
-    "Compute the Mahalanobis distance between two vectors given an inverse covariance matrix.\n\n" //
-    "Args:\n"                                                                                      //
-    "  a (Tensor): First vector.\n"                                                                //
-    "  b (Tensor): Second vector.\n"                                                               //
-    "  inverse_covariance (Tensor): The inverse of the covariance matrix.\n"                       //
-    "  dtype (FloatType, optional): Override the presumed input type name.\n\n"                    //
-    "Returns:\n"                                                                                   //
-    "  float: The Mahalanobis distance.\n\n"                                                       //
-    "Equivalent to: `scipy.spatial.distance.mahalanobis`.\n\n"                                     //
-    "Signature:\n"                                                                                 //
-    "  >>> def mahalanobis(a, b, inverse_covariance, /, dtype) -> float: ...";
+char const doc_mahalanobis[] =                                                                              //
+    "Compute the Mahalanobis distance between two vectors given an inverse covariance matrix.\n\n"          //
+    "Args:\n"                                                                                               //
+    "  a (Tensor): First contiguous vector of length d.\n"                                                  //
+    "  b (Tensor): Second contiguous vector of length d.\n"                                                 //
+    "  inverse_covariance (Tensor): C-contiguous [d,d] inverse covariance matrix.\n"                        //
+    "  dtype (str, optional): Interpret all three buffers as this dtype without changing element size.\n\n" //
+    "Returns:\n"                                                                                            //
+    "  float: The Mahalanobis distance.\n\n"                                                                //
+    "Equivalent to: `scipy.spatial.distance.mahalanobis`.\n\n"                                              //
+    "Signature:\n"                                                                                          //
+    "  >>> def mahalanobis(a, b, inverse_covariance, /, dtype=None) -> float: ...";
 
 PyObject *api_mahalanobis(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                           PyObject *args_names_tuple) {

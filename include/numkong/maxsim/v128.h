@@ -107,9 +107,23 @@ NUMKONG_INLINE void nk_maxsim_pack_bf16_v128_( //
             nk_maxsim_moments_f32x4x2_v128_(wasm_i32x4_shl(raw_vec.v128, 16),
                                             wasm_v128_and(raw_vec.v128, high_mask_u32x4), &absmax_f32x4, &sumsq_f32x4);
         }
-        nk_f32_t scale = nk_reduce_max_f32x4_v128_(absmax_f32x4) / 63.0f;
-        if (scale == 0.0f) scale = 1.0f;
-        nk_f32_t const norm_squared = nk_reduce_add_f32x4_v128_(sumsq_f32x4);
+        nk_f32_t norm_squared = nk_reduce_add_f32x4_v128_(sumsq_f32x4);
+        nk_f32_t absmax = nk_reduce_max_f32x4_v128_(absmax_f32x4);
+        if (!nk_reduce_moments_in_range_bf16_serial_(norm_squared, depth)) {
+            v128_t const factor_f32x4 = wasm_f32x4_splat(norm_squared < 0x1p-100f ? 0x1p96f : 0x1p-96f);
+            absmax_f32x4 = sumsq_f32x4 = wasm_f32x4_splat(0);
+            for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
+                v128_t const raw_u16x8 = wasm_v128_load(original_row + depth_index);
+                v128_t const even_f32x4 = wasm_f32x4_mul(wasm_i32x4_shl(raw_u16x8, 16), factor_f32x4);
+                v128_t const odd_f32x4 = wasm_f32x4_mul(wasm_v128_and(raw_u16x8, high_mask_u32x4), factor_f32x4);
+                wasm_v128_store(original_row + depth_index, wasm_v128_or(wasm_u32x4_shr(even_f32x4, 16),
+                                                                         wasm_v128_and(odd_f32x4, high_mask_u32x4)));
+                nk_maxsim_moments_f32x4x2_v128_(even_f32x4, odd_f32x4, &absmax_f32x4, &sumsq_f32x4);
+            }
+            absmax = nk_reduce_max_f32x4_v128_(absmax_f32x4);
+            norm_squared = nk_reduce_add_f32x4_v128_(sumsq_f32x4);
+        }
+        nk_f32_t const scale = nk_maxsim_scale_f32_serial_(absmax, 63.0f);
 
         v128_t const scale_f32x4 = wasm_f32x4_splat(scale);
         v128_t sum_i32x4 = wasm_i32x4_splat(0);

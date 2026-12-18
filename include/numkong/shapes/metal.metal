@@ -626,7 +626,7 @@ struct nk_shapes_network_metal_t {
     device long const *gradient;
     device half const *row_axes, *column_axes;
     uint row_stride, column_stride, points_stride, rows, columns, gradient_shift;
-    float cost_scales[2], cost_cap, tolerance, gradient_tolerance, column_factor;
+    float cost_scale, cost_cap, tolerance, gradient_tolerance, column_factor;
 };
 
 /** The network of one pair over the slot at @p slot , for clouds of up to @p largest points,
@@ -653,13 +653,11 @@ inline nk_shapes_network_metal_t nk_shapes_network_f16_metal_(device uchar *slot
     network.column_factor = nk_shapes_unit_f16_metal_(column_packed) / nk_shapes_unit_f16_metal_(row_packed);
     float const radii = nk_shapes_packed_header_f16_metal_(row_packed)->max_radius +
                         nk_shapes_packed_header_f16_metal_(column_packed)->max_radius * network.column_factor;
-    // 2⁴⁰ over the power of two above radii², in two normal halves, so capped costs scale exactly
-    int const exponent = int((as_type<uint>(radii * radii) >> 23) & 0xFF), scale_exponent = 166 - exponent;
-    network.cost_scales[0] = ldexp(1.0f, scale_exponent / 2);
-    network.cost_scales[1] = ldexp(1.0f, scale_exponent - scale_exponent / 2);
-    network.cost_cap = as_type<float>(uint(min(exponent + 2, 254)) << 23);
-    network.tolerance = radii * radii * network.cost_scales[0] * network.cost_scales[1] * point_tolerance *
-                        float(network.rows + network.columns);
+    // The grid takes radii² under 2⁴⁰ exactly, and zero radii stop at F32's largest power of two
+    int const reach_exponent = nk_f32_exponent_metal_(radii * radii);
+    network.cost_scale = ldexp(1.0f, min(39 - reach_exponent, 127));
+    network.cost_cap = ldexp(1.0f, min(reach_exponent + 2, 127));
+    network.tolerance = radii * radii * network.cost_scale * point_tolerance * float(network.rows + network.columns);
     network.gradient_tolerance = 0;
     return network;
 }
@@ -700,10 +698,9 @@ inline float nk_shapes_point_cost_f16_metal_(thread nk_shapes_network_metal_t co
 }
 
 /** An arc's cost on the pair's fixed-point grid: its F32 squared distance capped, scaled to the
- *  grid in two halves and truncated, all exact, with NaN at the cap. */
+ *  grid and truncated, all exact, with NaN at the cap. */
 inline long nk_shapes_fixed_cost_f16_metal_(thread nk_shapes_network_metal_t const &network, uint row, uint column) {
-    return long(fmin(nk_shapes_point_cost_f16_metal_(network, row, column), network.cost_cap) * network.cost_scales[0] *
-                network.cost_scales[1]);
+    return long(fmin(nk_shapes_point_cost_f16_metal_(network, row, column), network.cost_cap) * network.cost_scale);
 }
 
 /** An arc's cost in a Frank-Wolfe step: its negated gradient on the simplex's fixed point. */
@@ -1317,9 +1314,9 @@ inline nk_shapes_gromov_metal_t nk_shapes_gromov_f16_metal_(uint largest, thread
     gromov.gradient_shift = gradient_bits > solver_bits ? gradient_bits - solver_bits : 0;
     network.gradient = gromov.gradient, network.gradient_shift = gromov.gradient_shift;
     // The pair's tolerance per unit of flow, on the shifted gradient's scale
-    network.gradient_tolerance = ldexp(network.tolerance / network.cost_scales[0] / network.cost_scales[1] *
-                                           float(cells) * gromov.distance_scale * gromov.distance_scale,
-                                       -int(gromov.gradient_shift));
+    network.gradient_tolerance = ldexp(
+        network.tolerance / network.cost_scale * float(cells) * gromov.distance_scale * gromov.distance_scale,
+        -int(gromov.gradient_shift));
     return gromov;
 }
 

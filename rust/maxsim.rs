@@ -173,7 +173,7 @@ pub trait MaxSim: StorageElement + Clone {
     /// Reads the packed vector count and depth from the buffer header.
     /// # Safety
     /// `packed` must point to a buffer produced by `maxsim_pack`.
-    unsafe fn maxsim_packed_shape(packed: *const u8) -> Result<(usize, usize), Error>;
+    unsafe fn maxsim_packed_shape(packed: *const u8) -> Result<MaxSimPackedShape, Error>;
 
     /// Pack vectors into backend-specific quantized format. Packing fuses no transposition, so
     /// depth-major vectors are transposed in a separate pass first.
@@ -192,7 +192,7 @@ pub trait MaxSim: StorageElement + Clone {
     /// Compute MaxSim score on pre-packed buffers.
     ///
     /// # Safety
-    /// - Both buffers must have been produced by `maxsim_pack` with matching depth
+    /// - Both buffers must be complete `maxsim_pack` results. The CPU checks their dimensions.
     /// - `result` must point to valid, writable memory for `Self::Score`
     unsafe fn maxsim_packed(
         queries: *const u8,
@@ -217,12 +217,12 @@ impl MaxSim for f32 {
         Ok(bytes)
     }
 
-    unsafe fn maxsim_packed_shape(packed: *const u8) -> Result<(usize, usize), Error> {
+    unsafe fn maxsim_packed_shape(packed: *const u8) -> Result<MaxSimPackedShape, Error> {
         unsafe {
             let (mut vectors, mut depth) = (0usize, 0usize);
             nk_maxsim_packed_shape_f32_best(packed, &mut vectors, &mut depth, Capabilities::CPUS.bits(), null_mut())
                 .check()?;
-            Ok((vectors, depth))
+            Ok(MaxSimPackedShape { vectors, depth })
         }
     }
 
@@ -271,12 +271,12 @@ impl MaxSim for f16 {
         Ok(bytes)
     }
 
-    unsafe fn maxsim_packed_shape(packed: *const u8) -> Result<(usize, usize), Error> {
+    unsafe fn maxsim_packed_shape(packed: *const u8) -> Result<MaxSimPackedShape, Error> {
         unsafe {
             let (mut vectors, mut depth) = (0usize, 0usize);
             nk_maxsim_packed_shape_f16_best(packed, &mut vectors, &mut depth, Capabilities::CPUS.bits(), null_mut())
                 .check()?;
-            Ok((vectors, depth))
+            Ok(MaxSimPackedShape { vectors, depth })
         }
     }
 
@@ -325,12 +325,12 @@ impl MaxSim for bf16 {
         Ok(bytes)
     }
 
-    unsafe fn maxsim_packed_shape(packed: *const u8) -> Result<(usize, usize), Error> {
+    unsafe fn maxsim_packed_shape(packed: *const u8) -> Result<MaxSimPackedShape, Error> {
         unsafe {
             let (mut vectors, mut depth) = (0usize, 0usize);
             nk_maxsim_packed_shape_bf16_best(packed, &mut vectors, &mut depth, Capabilities::CPUS.bits(), null_mut())
                 .check()?;
-            Ok((vectors, depth))
+            Ok(MaxSimPackedShape { vectors, depth })
         }
     }
 
@@ -382,9 +382,16 @@ impl MaxSim for bf16 {
 #[derive(Debug)]
 pub struct MaxSimPackedMatrix<Scalar: MaxSim, Alloc: Allocator = Global> {
     buffer: PackedBuffer<Alloc>,
-    vectors: usize,
-    depth: usize,
     _marker: PhantomData<Scalar>,
+}
+
+/// Logical dimensions of a packed query or document set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MaxSimPackedShape {
+    /// Packed vectors.
+    pub vectors: usize,
+    /// Values per vector.
+    pub depth: usize,
 }
 
 // Safety: MaxSimPackedMatrix owns its data and is just bytes
@@ -395,7 +402,7 @@ impl<Scalar: MaxSim, Alloc: Allocator + Clone> MaxSimPackedMatrix<Scalar, Alloc>
     /// Clone this packed matrix, returning an error on allocation failure.
     #[allow(clippy::should_implement_trait)]
     pub fn clone(&self) -> Result<Self, Error> {
-        Ok(Self { buffer: self.buffer.clone()?, vectors: self.vectors, depth: self.depth, _marker: PhantomData })
+        Ok(Self { buffer: self.buffer.clone()?, _marker: PhantomData })
     }
 }
 
@@ -403,7 +410,7 @@ impl<Scalar: MaxSim, Alloc: Allocator> MaxSimPackedMatrix<Scalar, Alloc> {
     /// An empty packed set owning no allocation; fill it with
     /// [`pack_into`](Self::pack_into).
     pub fn empty_in(alloc: Alloc) -> Self {
-        Self { buffer: PackedBuffer::empty_in(alloc), vectors: 0, depth: 0, _marker: PhantomData }
+        Self { buffer: PackedBuffer::empty_in(alloc), _marker: PhantomData }
     }
 
     /// Pack vectors from a 2D tensor view using a custom allocator.
@@ -430,10 +437,9 @@ impl<Scalar: MaxSim, Alloc: Allocator> MaxSimPackedMatrix<Scalar, Alloc> {
         // The packer zeros the whole buffer up front, so it owns every byte — no pre-zeroing here.
         let destination = self.buffer.reset_for_pack(size)?;
         if size > 0 {
-            unsafe { Scalar::maxsim_pack(data.as_ptr(), vectors, depth, row_stride, destination) }?;
+            unsafe { Scalar::maxsim_pack(data.as_ptr(), vectors, depth, row_stride, destination) }
+                .inspect_err(|_| self.clear())?;
         }
-        self.vectors = vectors;
-        self.depth = depth;
         Ok(())
     }
 
@@ -453,12 +459,18 @@ impl<Scalar: MaxSim, Alloc: Allocator> MaxSimPackedMatrix<Scalar, Alloc> {
         &self,
         other: &MaxSimPackedMatrix<Scalar, OtherAlloc>,
     ) -> Result<Scalar::Score, Error> {
-        if self.depth != other.depth {
-            return Err(Error::DimensionMismatch { expected: self.depth, got: other.depth });
-        }
+        let queries = self.shape()?;
+        let documents = other.shape()?;
         let mut score = Scalar::Score::default();
         unsafe {
-            Scalar::maxsim_packed(self.as_ptr(), other.as_ptr(), self.vectors, other.vectors, self.depth, &mut score)
+            Scalar::maxsim_packed(
+                self.as_ptr(),
+                other.as_ptr(),
+                queries.vectors,
+                documents.vectors,
+                queries.depth,
+                &mut score,
+            )
         }?;
         Ok(score)
     }
@@ -468,14 +480,13 @@ impl<Scalar: MaxSim, Alloc: Allocator> MaxSimPackedMatrix<Scalar, Alloc> {
         self.buffer.allocator()
     }
 
-    /// Number of vectors in the packed set.
-    pub fn vectors(&self) -> usize {
-        self.vectors
-    }
-
-    /// Returns the shape __\[vectors,depth\]__ of the original vector set.
-    pub fn shape(&self) -> (usize, usize) {
-        (self.vectors, self.depth)
+    /// Read the original vector count and depth from a packed query or document set.
+    ///
+    /// Returns an error when the pack is empty, has been cleared, or uses an incompatible
+    /// layout. The two sets passed to [`score`](Self::score) may differ in count but must
+    /// have the same depth.
+    pub fn shape(&self) -> Result<MaxSimPackedShape, Error> {
+        unsafe { Scalar::maxsim_packed_shape(self.buffer.packed()?) }
     }
 
     /// Bytes a packed buffer occupies for `vectors` vectors of the given `depth` under the active
@@ -484,23 +495,18 @@ impl<Scalar: MaxSim, Alloc: Allocator> MaxSimPackedMatrix<Scalar, Alloc> {
         Scalar::maxsim_pack_size(vectors, depth)
     }
 
-    /// Adopt an externally-produced packed buffer by copying `bytes` into a container-owned
-    /// allocation tagged with the given `vectors` and `depth`. The packed layout is not
-    /// self-describing, so the caller must supply the shape the bytes were packed for.
+    /// Adopt an externally produced vector set by copying `bytes` into an allocation from
+    /// `alloc`. The header supplies the vector count and depth, so an adopted set can be
+    /// used on either side of [`score`](Self::score) without supplying its dimensions.
     ///
     /// # Safety
-    /// `bytes` must be a valid packing of `vectors` vectors of `depth` for `Scalar`, produced by
-    /// this build's packer; anything else makes a later `score` read out of bounds.
-    pub unsafe fn from_packed_bytes_in(
-        bytes: &[u8],
-        vectors: usize,
-        depth: usize,
-        alloc: Alloc,
-    ) -> Result<Self, Error> {
+    /// `bytes` must contain a complete MaxSim packing for `Scalar` produced by this build's packer
+    /// for a compatible CPU. A readable header cannot establish that all screening and refinement
+    /// data is present. An incomplete set can make `score` read out of bounds.
+    pub unsafe fn from_packed_bytes_in(bytes: &[u8], alloc: Alloc) -> Result<Self, Error> {
         let mut packed = Self::empty_in(alloc);
         packed.buffer.fill_from_bytes(bytes)?;
-        packed.vectors = vectors;
-        packed.depth = depth;
+        packed.shape()?;
         Ok(packed)
     }
 
@@ -580,10 +586,15 @@ mod tests {
         let queries_packed = MaxSimPackedMatrix::new(&queries).unwrap();
         let docs_packed = MaxSimPackedMatrix::new(&docs).unwrap();
 
-        assert_eq!(queries_packed.shape(), (4, 16));
-        assert_eq!(queries_packed.vectors(), 4);
-        assert_eq!(docs_packed.shape(), (8, 16));
+        assert_eq!(queries_packed.shape().unwrap(), MaxSimPackedShape { vectors: 4, depth: 16 });
+        assert_eq!(docs_packed.shape().unwrap(), MaxSimPackedShape { vectors: 8, depth: 16 });
         assert!(queries_packed.score(&docs_packed).unwrap().is_finite());
+        let short = Tensor::<f32>::full(&[8, 8], 1.0).unwrap();
+        let short = MaxSimPackedMatrix::new(&short).unwrap();
+        assert_eq!(
+            queries_packed.score(&short),
+            Err(Error::KernelFailed { status: crate::Status::UnexpectedDimensions })
+        );
     }
 
     #[test]
@@ -600,7 +611,7 @@ mod tests {
         let odd_rows = queries.slice(&[SliceRange::range_step(1, 7, 2), SliceRange::range_step(0, 16, 1)]).unwrap();
 
         let queries_packed = MaxSimPackedMatrix::new(&odd_rows).unwrap();
-        assert_eq!(queries_packed.shape(), (3, 16));
+        assert_eq!(queries_packed.shape().unwrap(), MaxSimPackedShape { vectors: 3, depth: 16 });
     }
 
     #[test]
@@ -618,10 +629,10 @@ mod tests {
         fn check<Scalar: MaxSim>(vectors: usize, depth: usize, fill: Scalar) {
             let data = Tensor::<Scalar>::full(&[vectors, depth], fill).unwrap();
             let packed = MaxSimPackedMatrix::new(&data).unwrap();
-            let (read_vectors, read_depth) = unsafe { Scalar::maxsim_packed_shape(packed.as_ptr()) }.unwrap();
+            let read = unsafe { Scalar::maxsim_packed_shape(packed.as_ptr()) }.unwrap();
             assert_eq!(
-                (read_vectors, read_depth),
-                (vectors, depth),
+                read,
+                MaxSimPackedShape { vectors, depth },
                 "maxsim packed_shape<{}>",
                 core::any::type_name::<Scalar>()
             );
@@ -648,7 +659,7 @@ mod tests {
         for vectors in [8usize, 33, 64] {
             let data = Tensor::<f32>::full(&[vectors, depth], 1.0).unwrap();
             packed.pack_into(&data).unwrap();
-            assert_eq!(packed.shape(), (vectors, depth));
+            assert_eq!(packed.shape().unwrap(), MaxSimPackedShape { vectors, depth });
             assert_eq!(packed.capacity(), reserved_capacity, "reserved capacity must not change");
             assert_eq!(packed.as_ptr(), reserved_ptr, "reserved pointer must stay stable");
         }
@@ -659,9 +670,8 @@ mod tests {
         crate::capabilities::configure_cpu_thread().unwrap();
         let data = Tensor::<f32>::full(&[6, 24], 0.7f32).unwrap();
         let packed = MaxSimPackedMatrix::new(&data).unwrap();
-        let adopted =
-            unsafe { MaxSimPackedMatrix::<f32>::from_packed_bytes_in(packed.as_bytes(), 6, 24, Global) }.unwrap();
-        assert_eq!(adopted.shape(), (6, 24));
+        let adopted = unsafe { MaxSimPackedMatrix::<f32>::from_packed_bytes_in(packed.as_bytes(), Global) }.unwrap();
+        assert_eq!(adopted.shape().unwrap(), MaxSimPackedShape { vectors: 6, depth: 24 });
         assert_eq!(adopted.as_bytes(), packed.as_bytes());
     }
 

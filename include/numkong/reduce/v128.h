@@ -539,6 +539,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_f64_v128(          //
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_moments_recursive_f64_v128_(data, count, stride, sum, sumsq);
+    if (!nk_f64_is_finite_serial_(*sum)) *sum = nk_reduce_sum_rescaled_f64_serial_(data, count, stride);
     return nk_success_k;
 }
 

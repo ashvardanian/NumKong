@@ -15,81 +15,111 @@ using sqeuclideans3d_i32_kernel_t = nk_status_t (*)(nk_i32_t const *, nk_size_t,
 using sqeuclideans3d_f64_kernel_t = nk_status_t (*)(nk_f64_t const *, nk_size_t, nk_f64_t const *, nk_size_t,
                                                     nk_f64_t *, nk_size_t, nk_stream_t);
 
-/** One rows × columns case of a many-to-many family. */
-struct geospatial_shape_t {
-    std::size_t rows, columns;
+/** One case: squared distances shaped @b [rows,columns] between row and column points in 3D. */
+struct sqeuclideans3d_case_t {
+
+    /** Row points. */
+    std::size_t rows;
+
+    /** Column points. */
+    std::size_t columns;
 };
 
-/** The configured shape, then single cells and odd edges off every vector width, as
- *  @c matrix_shapes lists them. */
-static std::vector<geospatial_shape_t> geospatial_shapes() {
+/** The row a failed case prints, like "17×33". */
+std::string format_as(sqeuclideans3d_case_t const &test_case) {
+    return fmt::format("{}×{}", test_case.rows, test_case.columns);
+}
+
+/** The configured shape, then single cells and odd edges off every vector width. */
+std::vector<sqeuclideans3d_case_t> sqeuclideans3d_cases() {
     return {{test_run.settings.matrix_height, test_run.settings.matrix_width}, {1, 1}, {2, 3}, {3, 2}, {17, 33}};
 }
 
-/** Exact squares of Earth-fixed centimetres against brute force in 64-bit integers. */
+/** One @c test_sqeuclideans3d_i32 case: random Earth-fixed centimetres, the first column on the
+ *  first row to pin the zero. */
+void check_sqeuclideans3d_i32_case(error_stats_t &stats, sqeuclideans3d_i32_kernel_t kernel,
+                                   split_mix_generator_t &generator, sqeuclideans3d_case_t const &test_case) {
+    // Earth-fixed centimetres reach ±6.4e8 on the surface, so their differences fit 32 bits.
+    std::uniform_int_distribution<nk_i32_t> coordinate(-680'000'000, 680'000'000);
+    std::size_t const rows = test_case.rows, columns = test_case.columns;
+    nk::matrix<nk_i32_t> a_storage, b_storage;
+    nk::matrix<nk_u64_t> result_storage;
+    auto a = resize_matrix(a_storage, rows, 3), b = resize_matrix(b_storage, columns, 3);
+    auto results = resize_matrix(result_storage, rows, columns);
+    // A cell the kernel skips reads as zero.
+    std::fill_n(results.data(), results.numel(), 0);
+    for (auto &value : a.dims()) value = coordinate(generator);
+    for (auto &value : b.dims()) value = coordinate(generator);
+    for (std::size_t axis = 0; axis != 3; ++axis) b[0, axis] = a[0, axis];
+    if (!stats.expect_status(
+            kernel(a.data(), rows, b.data(), columns, results.data(), columns * sizeof(nk_u64_t), nullptr)))
+        return;
+    for (std::size_t row = 0; row != rows; ++row)
+        for (std::size_t column = 0; column != columns; ++column) {
+            nk_u64_t expected = 0;
+            for (std::size_t axis = 0; axis != 3; ++axis) {
+                nk_i64_t const difference = (nk_i64_t)a[row, axis] - (nk_i64_t)b[column, axis];
+                expected += (nk_u64_t)(difference * difference);
+            }
+            stats.accumulate(results[row, column], expected);
+        }
+}
+
+/** Exact squares of Earth-fixed centimetres against brute force in 64-bit integers, over
+ *  @c sqeuclideans3d_cases through @c check_sqeuclideans3d_i32_case until the deadline. */
 error_stats_t test_sqeuclideans3d_i32(sqeuclideans3d_i32_kernel_t kernel) {
     error_stats_t stats(comparison_family_t::exact_k);
     split_mix_generator_t generator(case_stream_key());
-    // Earth-fixed centimetres reach ±6.4e8 on the surface, so their differences fit 32 bits.
-    std::uniform_int_distribution<nk_i32_t> coordinate(-680'000'000, 680'000'000);
-    nk::vector<nk_i32_t> a, b;
-    nk::vector<nk_u64_t> results;
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
-        for (geospatial_shape_t const &shape : geospatial_shapes()) {
-            resize_vector(a, shape.rows * 3), resize_vector(b, shape.columns * 3);
-            resize_vector(results, shape.rows * shape.columns);
-            // A cell the kernel skips reads as zero, not as the previous shape's value.
-            std::memset(results.data(), 0, results.size() * sizeof(*results.data()));
-            for (nk_i32_t &value : a) value = coordinate(generator);
-            for (nk_i32_t &value : b) value = coordinate(generator);
-            // A coincident pair pins the zero.
-            for (std::size_t axis = 0; axis != 3; ++axis) b[axis] = a[axis];
-            if (!stats.expect_status(kernel(a.data(), shape.rows, b.data(), shape.columns, results.data(),
-                                            shape.columns * sizeof(nk_u64_t), nullptr)))
-                return stats;
-            for (std::size_t row = 0; row != shape.rows; ++row)
-                for (std::size_t column = 0; column != shape.columns; ++column) {
-                    nk_u64_t expected = 0;
-                    for (std::size_t axis = 0; axis != 3; ++axis) {
-                        nk_i64_t const difference = (nk_i64_t)a[row * 3 + axis] - (nk_i64_t)b[column * 3 + axis];
-                        expected += (nk_u64_t)(difference * difference);
-                    }
-                    stats.expect_true(results[row * shape.columns + column] == expected,
-                                      "squared distance differs from brute force");
-                }
-        }
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<sqeuclideans3d_case_t> const cases = sqeuclideans3d_cases();
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        sqeuclideans3d_case_t const &test_case = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", test_case, trial);
+        check_sqeuclideans3d_i32_case(stats, kernel, generator, test_case);
+    }
     return stats;
 }
 
-/** Dot2 squares of doubles against the double-double sum of exact differences. */
+/** One @c test_sqeuclideans3d_f64 case: random doubles within 10⁷ of the origin. */
+void check_sqeuclideans3d_f64_case(error_stats_t &stats, sqeuclideans3d_f64_kernel_t kernel,
+                                   split_mix_generator_t &generator, sqeuclideans3d_case_t const &test_case) {
+    using reference_t = reference_for<f64_t>;
+    std::uniform_real_distribution<double> coordinate(-1e7, 1e7);
+    std::size_t const rows = test_case.rows, columns = test_case.columns;
+    nk::matrix<nk_f64_t> a_storage, b_storage, result_storage;
+    auto a = resize_matrix(a_storage, rows, 3), b = resize_matrix(b_storage, columns, 3);
+    auto results = resize_matrix(result_storage, rows, columns);
+    // A cell the kernel skips reads as zero.
+    std::fill_n(results.data(), results.numel(), 0);
+    for (auto &value : a.dims()) value = coordinate(generator);
+    for (auto &value : b.dims()) value = coordinate(generator);
+    if (!stats.expect_status(
+            kernel(a.data(), rows, b.data(), columns, results.data(), columns * sizeof(nk_f64_t), nullptr)))
+        return;
+    for (std::size_t row = 0; row != rows; ++row)
+        for (std::size_t column = 0; column != columns; ++column) {
+            reference_t expected {};
+            for (std::size_t axis = 0; axis != 3; ++axis) {
+                reference_t const difference = reference_t(a[row, axis]) - reference_t(b[column, axis]);
+                expected = expected + difference * difference;
+            }
+            // Squares are non-negative, so the distance is its own magnitude
+            stats.accumulate(f64_t(results[row, column]), tracked<reference_t>(expected, to_double(expected)));
+        }
+}
+
+/** Dot2 squares of doubles against the double-double sum of exact differences, over
+ *  @c sqeuclideans3d_cases through @c check_sqeuclideans3d_f64_case until the deadline. */
 error_stats_t test_sqeuclideans3d_f64(sqeuclideans3d_f64_kernel_t kernel) {
     error_stats_t stats(nk_sqeuclidean_error_bound(nk_f64_k, 3));
     split_mix_generator_t generator(case_stream_key());
-    std::uniform_real_distribution<double> coordinate(-1e7, 1e7);
-    nk::vector<nk_f64_t> a, b, results;
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
-        for (geospatial_shape_t const &shape : geospatial_shapes()) {
-            resize_vector(a, shape.rows * 3), resize_vector(b, shape.columns * 3);
-            resize_vector(results, shape.rows * shape.columns);
-            // A cell the kernel skips reads as zero, not as the previous shape's value.
-            std::memset(results.data(), 0, results.size() * sizeof(*results.data()));
-            for (nk_f64_t &value : a) value = coordinate(generator);
-            for (nk_f64_t &value : b) value = coordinate(generator);
-            if (!stats.expect_status(kernel(a.data(), shape.rows, b.data(), shape.columns, results.data(),
-                                            shape.columns * sizeof(nk_f64_t), nullptr)))
-                return stats;
-            for (std::size_t row = 0; row != shape.rows; ++row)
-                for (std::size_t column = 0; column != shape.columns; ++column) {
-                    f118_t expected = f118_t(0.0);
-                    for (std::size_t axis = 0; axis != 3; ++axis) {
-                        f118_t const difference = f118_t(a[row * 3 + axis]) - f118_t(b[column * 3 + axis]);
-                        expected = expected + difference * difference;
-                    }
-                    // Squares are non-negative, so the distance is its own magnitude
-                    stats.accumulate(f64_t(results[row * shape.columns + column]),
-                                     tracked<f64_t>(f64_t(to_double(expected)), to_double(expected)));
-                }
-        }
+    deadline_t const deadline = test_run.settings.deadline();
+    std::vector<sqeuclideans3d_case_t> const cases = sqeuclideans3d_cases();
+    for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
+        sqeuclideans3d_case_t const &test_case = cases[trial % cases.size()];
+        stats.row = fmt::format("{}, trial {}", test_case, trial);
+        check_sqeuclideans3d_f64_case(stats, kernel, generator, test_case);
+    }
     return stats;
 }
 

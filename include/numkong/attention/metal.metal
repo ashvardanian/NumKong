@@ -140,7 +140,7 @@ constant int nk_attention_plane_window_metal_k = 89, nk_attention_raw_plane_meta
              nk_attention_headroom_metal_k = 31;
 
 /** Bytes from the start of a pack of @p segments segments to its payload: the header and the
- *  directory, padded as @c nk_attention_pack_directory_size_serial_ pads it. */
+ *  directory, padded as @c nk_attention_pack_directory_size_ pads it. */
 inline ulong nk_attention_payload_offset_metal_(ulong segments) {
     return 64 + nk::round_up_to_multiple(segments * 8 + (2 * segments + 1) * 4, 64ul);
 }
@@ -937,12 +937,26 @@ inline float nk_attention_normalization_ue8m0_metal_(thread nk_attention_scaled_
     return nk_attention_scaled_normalization_metal_(query, sum);
 }
 
+/** @p value times @p query's factor and 2 to the power of @p exponent, rounded once from their
+ *  bits, since Metal flushes subnormal operands and results of F32 arithmetic. */
+inline float nk_attention_scaled_output_metal_(thread nk_attention_scaled_query_metal_t const &query, float value,
+                                               int exponent) {
+#pragma clang fp contract(off) reassociate(off)
+    int value_exponent, factor_exponent;
+    float const value_mantissa = nk_cross_float_mantissa_metal_(value, value_exponent);
+    float const factor_mantissa = nk_cross_float_mantissa_metal_(query.factor, factor_exponent);
+    float const product = value_mantissa * factor_mantissa;
+    return as_type<float>(nk_cross_scaled_bits_metal_(
+        float2(product, isfinite(product) ? fma(value_mantissa, factor_mantissa, -product) : 0),
+        value_exponent + factor_exponent + exponent));
+}
+
 inline float nk_attention_output_plain_metal_(device uchar const *, float value) { return value; }
 inline float nk_attention_output_ue4m3_metal_(thread nk_attention_scaled_query_metal_t const &query, float value) {
-    return ldexp(value * query.factor, query.exponent);
+    return nk_attention_scaled_output_metal_(query, value, query.exponent);
 }
 inline float nk_attention_output_ue8m0_metal_(thread nk_attention_scaled_query_metal_t const &query, float value) {
-    return ldexp(value * query.factor, query.exponent);
+    return nk_attention_scaled_output_metal_(query, value, query.exponent);
 }
 
 /*  How each kind of softmax weights forms, as the stamps below paste its name: @c f32 weights
@@ -1174,7 +1188,8 @@ inline void nk_attention_plane_blocks_metal_(nk_attention_scaled_rows_metal_t ro
         }                                                                                                              \
         float const normalization = nk_attention_scaled_normalization_metal_(query, weights_sum);                      \
         for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)             \
-            result[channel] = ldexp(result[channel] * normalization * query.factor, raw ? 0 : query.exponent);         \
+            result[channel] = nk_attention_scaled_output_metal_(query, result[channel] * normalization,                \
+                                                                raw ? 0 : query.exponent);                             \
         if (!lane)                                                                                                     \
             nk_attention_store_log_sum_exp_metal_(log_sum_exp, a, row, head,                                           \
                                                   nk_attention_log_sum_exp_metal_(maximum, weights_sum, 1));           \

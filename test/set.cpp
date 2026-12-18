@@ -13,22 +13,20 @@ namespace ashvardanian::numkong::test {
 
 /** Σ(aᵢ ⊕ bᵢ) counted in @p result_type_, the oracle of the Hamming kernels. */
 template <typename in_type_, typename result_type_>
-void hamming_reference(in_type_ const *a, in_type_ const *b, std::size_t d, result_type_ *r) noexcept {
-    std::size_t const n = d / nk::dimensions_per_value<in_type_>();
+result_type_ hamming_reference(std::span<in_type_ const> a, std::span<in_type_ const> b) noexcept {
     typename result_type_::raw_t count = 0;
-    for (std::size_t i = 0; i < n; i++) count += count_differences(a[i], b[i]);
-    *r = result_type_::from_raw(count);
+    for (std::size_t i = 0; i < a.size(); i++) count += count_differences(a[i], b[i]);
+    return result_type_::from_raw(count);
 }
 
 /** 1 − |A ∩ B| / |A ∪ B| in @p result_type_, the oracle of the Jaccard kernels. */
 template <typename in_type_, typename result_type_>
-void jaccard_reference(in_type_ const *a, in_type_ const *b, std::size_t d, result_type_ *r) noexcept {
-    std::size_t const n = d / nk::dimensions_per_value<in_type_>();
+result_type_ jaccard_reference(std::span<in_type_ const> a, std::span<in_type_ const> b) noexcept {
     std::uint32_t intersection_count = 0, union_count = 0;
-    for (std::size_t i = 0; i < n; i++)
+    for (std::size_t i = 0; i < a.size(); i++)
         intersection_count += count_intersection(a[i], b[i]), union_count += count_union(a[i], b[i]);
-    if (union_count == 0) *r = result_type_();
-    else *r = result_type_(1) - result_type_(intersection_count) / result_type_(union_count);
+    if (union_count == 0) return result_type_();
+    return result_type_(1) - result_type_(intersection_count) / result_type_(union_count);
 }
 
 /** Test Hamming distance for binary or integer vectors. */
@@ -51,9 +49,7 @@ error_stats_t test_hamming(typename scalar_type_::hamming_kernel_t kernel) {
         stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), test_run.settings.dense_dimensions,
                                    &result.raw_, nullptr));
 
-        result_t reference;
-        hamming_reference<scalar_t, result_t>(a.values_data(), b.values_data(), test_run.settings.dense_dimensions,
-                                              &reference);
+        result_t const reference = hamming_reference<scalar_t, result_t>(a, b);
 
         stats.accumulate(result, reference);
     }
@@ -81,9 +77,7 @@ error_stats_t test_jaccard(typename scalar_type_::jaccard_kernel_t kernel) {
         stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), test_run.settings.dense_dimensions,
                                    &result.raw_, nullptr));
 
-        result_t reference;
-        jaccard_reference<scalar_t, result_t>(a.values_data(), b.values_data(), test_run.settings.dense_dimensions,
-                                              &reference);
+        result_t const reference = jaccard_reference<scalar_t, result_t>(a, b);
 
         stats.accumulate(result, reference);
     }

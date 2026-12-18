@@ -414,6 +414,59 @@ float normalized(float count) { return (count + 15) / 16.0f; }
 
 CPP_SOURCES = ["*.cpp", "*.hpp", "*.cc", "*.cu", "*.cuh", "*.hip", "*.metal"]
 
+def _packed_owners_in_sdk(c):
+    code = "\n".join(c.lines(view = "code"))
+    if not re.search(r"\b(class|struct)\s+(\w+_packed_matrix|packed_matrix|packed_maxsim|packed_attention|shapes_packed)\b|\bpack(_size)?_type_\s+pack(_size)?\b", code):
+        return []
+    return [c.deny(None, "%s gives a types header a packed owner or a packing callback. Keep the owner with its verb in cpp/." % c.path())]
+
+check("packed_owners_in_sdk", _packed_owners_in_sdk, paths = ["include/numkong/*.hpp"], when = "always")
+example(rejects = "packed_owners_in_sdk", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""template <typename scalar_type_> class dots_packed_matrix {};
+"""))
+example(rejects = "packed_owners_in_sdk", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""template <typename pack_type_> void make(pack_type_ pack);
+"""))
+example(accepts = "packed_owners_in_sdk", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""/** A class dots_packed_matrix uses this view. */
+struct matrix_view_t {};
+"""))
+
+def _sdk_dispatch_boundary(c):
+    code = "\n".join(c.lines(view = "code"))
+    if not code.strip():
+        return []
+    if ("namespace ashvardanian::numkong" in code or "#ifndef NUMKONG_" in code) and not re.search(r"#\s*if\s+(defined\(NUMKONG_HEADER_ONLY\)\s*&&\s*)?NUMKONG_HEADER_ONLY\s*#\s*error\b", code):
+        return [c.deny(None, "%s must reject NUMKONG_HEADER_ONLY with #error." % c.path())]
+    capabilities = "|".join(c.setting("generation_suffixes"))
+    calls = re.findall(r"\bnk_\w+_(?:" + capabilities + r")\b", code)
+    leaks = [name for name in calls if not re.match(r"nk_(count_devices|capabilities_(detected|enabled|compiled))_(cuda|rocm|metal)$", name)]
+    if leaks:
+        return [c.deny(leaks, "%s selects a kernel capability in the C++ SDK. Call the _best export:" % c.path())]
+    depth = 0
+    for line in code.splitlines():
+        if not depth and not re.search(r"\b(class|struct)\s+\w+_packed_matrix\s*\{", line):
+            continue
+        if re.search(r"\bnk_\w+_best\b", line):
+            return [c.deny(None, "%s dispatches from a pack owner. Select the dtype in a free SDK function." % c.path())]
+        depth += line.count("{") - line.count("}")
+    return []
+
+check("sdk_dispatch_boundary", _sdk_dispatch_boundary, paths = ["cpp/numkong/*.hpp"], when = "always")
+SDK_GUARD = """#if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
+#error "Link the C++ SDK"
+#endif
+"""
+example(rejects = "sdk_dispatch_boundary", path = "cpp/numkong/probe.hpp", text = source_file("cpp/numkong/probe.hpp", "namespace ashvardanian::numkong { struct probe_t {}; }\n"))
+example(rejects = "sdk_dispatch_boundary", path = "cpp/numkong/probe.hpp", text = source_file("cpp/numkong/probe.hpp", SDK_GUARD + "auto kernel = &nk_dots_packed_f32_haswell;\n"))
+example(rejects = "sdk_dispatch_boundary", path = "cpp/numkong/probe.hpp", text = source_file("cpp/numkong/probe.hpp", SDK_GUARD + """template <typename scalar_type_> class dots_packed_matrix {
+    void shape() { nk_dots_packed_shape_f32_best(); }
+};
+"""))
+example(accepts = "sdk_dispatch_boundary", path = "cpp/numkong/probe.hpp", text = source_file("cpp/numkong/probe.hpp", SDK_GUARD + """vector<byte_t> storage_;
+template <typename scalar_type_> class dots_packed_matrix { void shape() { dots_packed_shape(); } };
+auto kernel = &nk_dots_packed_f32_best;
+auto mask = nk_cap_haswell_k;
+auto devices = &nk_count_devices_cuda;
+"""))
+
 check("call_chained_subscript", paths = CPP_SOURCES, unless = ["dereferenced"],
       patterns = {"chained": r"[A-Za-z0-9_>]\([^()]*\)\[", "dereferenced": r"\([*&][A-Za-z0-9_]*\)\["},
       message = "{path} subscripts a call result; write matrix[row, column] or results[index],\n" +
@@ -422,6 +475,89 @@ example(rejects = "call_chained_subscript", path = "include/numkong/probe.hpp", 
 """))
 example(accepts = "call_chained_subscript", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""inline int probe(matrix_t matrix, int *owner, int const(*rows)[4]) { return matrix(0, 1) + (*owner)[1] + rows[0][1]; }
 """))
+
+check("multi_argument_subscript", paths = ["test/*.hpp", "test/*.cu"],
+      patterns = {"subscript": r"[A-Za-z0-9_\]]\[([^\]\[(),]|\([^()]*\)|\[[^\]\[]*\])*,"},
+      message = "{path} subscripts with several arguments, which nvcc misreads; call matrix.operator[](row, column):")
+example(rejects = "multi_argument_subscript", path = "test/probe.hpp", text = source_file("test/probe.hpp", r"""namespace @project_namespace@::test {
+inline void probe(matrix_t scores) { scores[1, 2] = 0; }
+} // namespace @project_namespace@::test
+"""))
+example(rejects = "multi_argument_subscript", path = "test/probe.cu", text = source_file("test/probe.cu", r"""inline void probe(matrix_t logits, int const *targets) { logits[0, (targets[0] + 1) % 3] = 0; }
+"""))
+example(accepts = "multi_argument_subscript", path = "test/probe.hpp", text = source_file("test/probe.hpp", r"""namespace @project_namespace@::test {
+inline int probe(matrix_t scores, int const *row) {
+    auto [found, status] = find(row[0], 1);
+    auto both = [&, found](int at) { return scores.operator[](row[at], (at + 1) % 3); };
+    return both(row[found]);
+}
+} // namespace @project_namespace@::test
+"""))
+example(accepts = "multi_argument_subscript", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""inline void probe(matrix_t scores) { scores[1, 2] = 0; }
+"""))
+
+_cast_chain = r"\(\s*([A-Za-z_][A-Za-z0-9_:]*(?:\s*\*)?)\s*\)\s*\(\s*\(\s*([A-Za-z_][A-Za-z0-9_:]*(?:\s*\*)?)\s*\)"
+
+def _repeated_cast_chains(c):
+    lines = c.lines(view = "code")
+    chains = {}
+    order = []
+    blocks = [0]
+    opened = 0
+    for number in range(1, len(lines) + 1):
+        segment = ""
+        line = lines[number - 1] + "\n"
+        for index in range(len(line)):
+            character = line[index]
+            if character in "{}\n":
+                for outer, inner in re.findall(_cast_chain, segment):
+                    key = "%d %s %s" % (blocks[-1], outer.replace(" ", ""), inner.replace(" ", ""))
+                    if key not in chains:
+                        chains[key] = []
+                        order.append(key)
+                    chains[key].append(number)
+                segment = ""
+                if character == "{":
+                    opened += 1
+                    blocks.append(opened)
+                elif character == "}" and len(blocks) > 1:
+                    blocks.pop()
+            else:
+                segment += character
+    repeated = []
+    for key in order:
+        numbers = chains[key]
+        if len(numbers) > 1 and any([c.is_added(number) for number in numbers]):
+            repeated += [number for number in numbers if c.is_added(number) and number not in repeated]
+    if repeated:
+        return [c.deny(sorted(repeated), "%s repeats one nested cast chain like (T)((U)x * y) within a block; give each value\n" % c.path() +
+                       "            one typed variable, or run the vector tail through partial loads, instead:")]
+    return []
+
+check("repeated_cast_chains", _repeated_cast_chains,
+      paths = within(["c", "include", "cpp"], [".c", ".h", ".cpp", ".hpp", ".cu", ".cuh", ".hip", ".metal"]), when = "always")
+example(rejects = "repeated_cast_chains", path = "c/numkong/probe.c", text = source_file("c/numkong/probe.c", r"""void probe(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *dot, nk_u32_t *a2) {
+    for (nk_size_t i = 0; i != n; ++i) {
+        *dot += (nk_u32_t)((nk_i32_t)a[i] * b[i]);
+        *a2 += (nk_u32_t)((nk_i32_t)a[i] * a[i]);
+    }
+}
+"""))
+example(accepts = "repeated_cast_chains", path = "c/numkong/probe.c", text = source_file("c/numkong/probe.c", r"""void probe(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *dot, nk_u32_t *a2) {
+    for (nk_size_t i = 0; i != n; ++i) {
+        nk_i32_t const a_value = a[i], b_value = b[i];
+        *dot += (nk_u32_t)(a_value * b_value), *a2 += (nk_u32_t)(a_value * a_value);
+    }
+}
+"""))
+example(accepts = "repeated_cast_chains", path = "c/numkong/probe.c", text = source_file("c/numkong/probe.c", r"""nk_u32_t probe(nk_i8_t const *a, nk_i8_t const *b) {
+    if (a) { return (nk_u32_t)((nk_i32_t)a[0] * b[0]); }
+    else { return (nk_u32_t)((nk_i32_t)a[1] * b[1]); }
+}
+"""))
+example(accepts = "repeated_cast_chains", path = "c/numkong/probe.c",
+        head = source_file("c/numkong/probe.c", "void probe(nk_i8_t const *a, nk_u32_t *dot, nk_u32_t *a2) {\n    *dot += (nk_u32_t)((nk_i32_t)a[0] * a[1]);\n    *a2 += (nk_u32_t)((nk_i32_t)a[0] * a[0]);\n}\n"),
+        text = source_file("c/numkong/probe.c", "void probe(nk_i8_t const *a, nk_u32_t *dot, nk_u32_t *a2) {\n    *dot += (nk_u32_t)((nk_i32_t)a[0] * a[1]);\n    *a2 += (nk_u32_t)((nk_i32_t)a[0] * a[0]);\n    *dot += 1;\n}\n"))
 
 check("call_value_unwrap", paths = CPP_SOURCES, patterns = {"unwrap": r"\)\.value\b([^(]|$)"},
       message = "{path} unwraps a call result with .value; bind it as auto [value, status] = call(...),\n" +
@@ -691,26 +827,54 @@ example(rejects = "kernels_store_no_function_pointers", path = "include/numkong/
 def _helpers_end_in_capability(c):
     capability = _capability(c)
     ending = "_" + capability + "_((kernel|streaming)_)?$"
+    shared = "nk_(" + "|".join([
+        "(cross|maxsim|attention)_packed_(shape|validate)",
+        "(maxsim|attention)_packed_by",
+        "attention_(pack_validate|append_validate|pack_bound|pack_directory|pack_directory_size)",
+        "attention_packed_(payload_offsets|key_offsets|key_lengths)",
+        "chamfers_workspace_validate_(f16|f32|f64|##input_type##)",
+        "(shapes_points_in_range|rmsds_points_fit)_(u32|u64|##count_type##)",
+        "shapes_pack_fits_f16",
+        "superposition_shape_valid",
+    ]) + ")_"
     named = []
+    redundant = []
     for hit in c.hits("definition"):
-        match = re.search(r"nk_[a-z0-9_]+_\s*\(", hit.text)
+        match = re.search(r"nk_[a-z0-9_#]+_\s*\(", hit.text)
         name = re.sub(r"\s*\($", "", match.group(0), 1) if match != None else ""
-        if name != "" and not re.search(ending, name):
+        if _file_name(c) == "serial.h" and re.fullmatch(shared + "(serial_)?", name):
+            if name.endswith("_serial_"):
+                redundant.append("line %d: %s" % (hit.line, name))
+        elif name != "" and not re.search(ending, name):
             named.append([hit.line, name])
+    verdicts = []
+    if redundant:
+        verdicts.append(c.deny(redundant, "%s gives a shared validator or layout helper a redundant _serial_ suffix:" % c.path()))
     if not named:
-        return []
+        return verdicts
     seen = {}
     for line in c.lines(rev = "head"):
-        for match in re.finditer(r"\bnk_[a-z0-9_]+_\(", line):
+        for match in re.finditer(r"\bnk_[a-z0-9_#]+_\(", line):
             seen[match.group(0)[:-1]] = True
     misnamed = ["line %d: %s" % (number, name) for number, name in named if not name in seen]
-    if not misnamed:
-        return []
-    return [c.deny(misnamed, "%s defines a helper whose name does not end in its capability, %s;\n" % (c.path(), capability) +
-                             "            name it nk_<operation>_<dtype>_%s_, a role like kernel_ or streaming_ after it at most:" % capability)]
+    if misnamed:
+        verdicts.append(c.deny(misnamed, "%s defines a helper whose name does not end in its capability, %s;\n" % (c.path(), capability) +
+                                        "            name it nk_<operation>_<dtype>_%s_, a role like kernel_ or streaming_ after it at most:" % capability))
+    return verdicts
 
 check("helpers_end_in_capability", _helpers_end_in_capability, paths = KERNEL_HEADERS,
       patterns = {"definition": r"^\s*(static\s+)?(NUMKONG_INLINE|NUMKONG_OUTLINED|NUMKONG_DEVICE|NUMKONG_CONSTEXPR|__global__)"})
+
+example(accepts = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE int nk_maxsim_packed_by_(void) { return 1; }
+NUMKONG_INLINE int nk_alignments_validate_serial_(void) { return 1; }
+"""))
+example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE int nk_attention_pack_validate_serial_(void) { return 1; }
+"""))
+example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_shapes_sizes_(input_type, math_type, state_type, count_type) \
+    NUMKONG_INLINE int nk_chamfers_workspace_validate_##input_type##_serial_(void) { return 1; }
+"""))
+example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/sme.h", text = _kernel_header("include/numkong/probe/sme.h", r"""NUMKONG_INLINE int nk_cross_packed_validate_(void) { return 1; }
+"""))
 
 NARROW_DTYPE_WORD = "(bf16|f16|e5m2|e4m3|e3m2|e2m3|e2m1|i8|i4|u8|u4|u1)(c|x[0-9]+|m[1248])?"
 KERNEL_DTYPE_WORD = "(f64|f32|f16|bf16|e5m2|e4m3|e3m2|e2m3|e2m1|i64|i32|i16|i8|i4|u64|u32|u16|u8|u4|u1)(c|x[0-9]+|m[1248])?"
@@ -2341,6 +2505,60 @@ example(accepts = "vendor_tested_only_in_kernels", path = "bench/probe.cpp", tex
 int probe();
 #endif
 """))
+
+def _harness_scenarios(c):
+    lines = c.lines(view = "code")
+    choices = []
+    scenario = False
+    for number in c.hit_lines(["declaration", "scenario", "choice"]):
+        if c.has("declaration", number):
+            scenario = c.has("scenario", number)
+        if not scenario or not c.has("choice", number):
+            continue
+        statement = lines[number - 1]
+        if not re.search(r"\b(is_same_v|same_as|dtype\(\))", c.lines(view = "prose")[number - 1]):
+            continue
+        last = number
+        for index in range(number, len(lines)):
+            if ")" in statement or ">" in statement or ";" in statement:
+                break
+            statement += " " + lines[index]
+            last += 1
+        if any([c.is_added(i) for i in range(number, last + 1)]) and re.search(_concrete_choice, statement):
+            choices.append(number)
+    if choices:
+        return [c.deny(choices, "%s selects a concrete backend or dtype in a shared scenario. Use a capability, a result trait or a separate fixture." % c.path())]
+    return []
+
+_harness_type = r"(host_backend_t|cuda_backend_t|rocm_backend_t|metal_backend_t|(nk::|nk_)?(bf16c?|f(16|32|64)c?|[iu][0-9]+(x[0-9]+)?|u?e[0-9]m[0-9](x2)?|nvfp4|mxint8|mxfp[0-9](e[0-9]m[0-9])?)_t)"
+_concrete_choice = r"(is_same_v|same_as)\s*<\s*((typename\s+)?[a-zA-Z_0-9:]+\s*,\s*)?" + _harness_type + r"\s*[,>]|\bdtype\(\)\s*[!=]=\s*nk_\w+_k\b"
+check("harness_scenarios", _harness_scenarios, paths = within(["test"], [".hpp", ".cpp", ".cu", ".hip"]),
+      when = "always", patterns = {
+          "scenario": r"^(static\s+|inline\s+)*(error_stats_t|void|bool|case_result_t)\s+(test|check)_[a-z0-9_]+\(",
+          "declaration": r"^[a-zA-Z_}]",
+          "choice": r"\b(is_same_v|same_as)\b|\bdtype\(\)\s*[!=]=",
+      })
+
+def _scenario(body):
+    return source_file("test/probe.cpp", "void test_probe() {\n" + body + "\n}\n")
+
+example(rejects = "harness_scenarios", path = "test/probe.cpp", text = _scenario("    if constexpr (std::is_same_v<backend_type_, host_backend_t>) run();"))
+example(rejects = "harness_scenarios", path = "test/probe.cpp",
+        head = _scenario("    if constexpr (std::is_same_v<scalar_t,\n                                 gradient_t>) run();"),
+        text = _scenario("    if constexpr (std::is_same_v<scalar_t,\n                                 f32_t>) run();"))
+example(accepts = "harness_scenarios", path = "test/probe.cpp", text = _scenario("    if constexpr (std::is_same_v<scalar_t, gradient_t>) run();"))
+example(accepts = "harness_scenarios", path = "test/probe.cpp", text = source_file("test/probe.cpp", "void run_probe_cases() { bind<host_backend_t, f32_t>(); }\n"))
+example(rejects = "harness_scenarios", path = "test/probe.cpp", text = _scenario("    if constexpr (scalar_type_::dtype() == nk_bf16_k) run();"))
+example(accepts = "harness_scenarios", path = "test/probe.cpp", text = _scenario("    if constexpr (std::numeric_limits<scalar_t>::has_quiet_NaN) run();"))
+
+example(rejects = "harness_scenarios", path = "test/probe.cpp", text = _scenario("    if constexpr (std::same_as<typename scalar_type_::gradient_t, f32_t>) run();"))
+example(accepts = "harness_scenarios", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void test_probe() {}
+void test_other();
+void run_probe_cases() {
+    if constexpr (std::is_same_v<scalar_t, f32_t>) bind();
+}
+"""))
+example(accepts = "harness_scenarios", path = "test/probe.cpp", text = _scenario("    compare(\"std::is_same_v<scalar_t, f32_t>\");"))
 
 def _registration_paths_unmixed(c):
     if not c.added() or not c.hit_lines("opener"):

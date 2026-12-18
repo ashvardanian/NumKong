@@ -110,9 +110,9 @@ void measure_curved(loop_t &loop, bench_settings_t const &env, kernel_type_ kern
         first_vectors[index] = make_vector<input_t>(dimensions);
         second_vectors[index] = make_vector<input_t>(dimensions);
         tensors[index] = make_vector<input_t>(dimensions * dimensions);
-        nk::fill_uniform(generator, first_vectors[index].values_data(), first_vectors[index].size_values());
-        nk::fill_uniform(generator, second_vectors[index].values_data(), second_vectors[index].size_values());
-        nk::fill_uniform(generator, tensors[index].values_data(), tensors[index].size_values());
+        nk::fill_uniform(generator, first_vectors[index]);
+        nk::fill_uniform(generator, second_vectors[index]);
+        nk::fill_uniform(generator, tensors[index]);
     }
 
     // Benchmark loop

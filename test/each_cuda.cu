@@ -18,7 +18,8 @@ namespace ashvardanian::numkong::test {
 void run_each_cuda_cases() {
 #if NUMKONG_TARGET_CUDA
     auto const cuda = nk_cap_cuda_k;
-    run_kernel_case("nk_each_swiglu_f32_cuda", test_swiglu<f32_t, cuda_backend_t>, cuda, nk_each_swiglu_f32_cuda);
+    run_kernel_case("nk_each_swiglu_f32_cuda", test_swiglu<f32_t, cuda_backend_t>, cuda, nk_each_swiglu_f32_cuda,
+                    swiglu_f32_extremes);
     run_kernel_case("nk_each_swiglu_bf16_cuda", test_swiglu<bf16_t, cuda_backend_t>, cuda, nk_each_swiglu_bf16_cuda);
     run_kernel_case("nk_each_swiglu_e4m3_cuda", test_swiglu<e4m3_t, cuda_backend_t>, cuda, nk_each_swiglu_e4m3_cuda);
     run_kernel_case("nk_each_sum_f32_cuda", test_sum<f32_t, cuda_backend_t>, cuda, nk_each_sum_f32_cuda);

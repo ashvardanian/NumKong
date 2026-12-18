@@ -416,6 +416,19 @@ typedef struct {
             sizeof(nk_##real_type##_t), a, b, c, alpha, beta, n, result, stream);                                      \
     }
 
+/** The binary scales of the serial reductions, chosen after merging every team's squares. */
+NUMKONG_DEVICE nk_f32_t nk_each_rms_scale_f32_simt_(nk_f32_t sumsq, nk_f32_t epsilon) {
+    if (sumsq >= 0x1p126f) return 0x1p-96f;
+    if (sumsq < 0x1p-96f && epsilon < 0x1p-96f) return 0x1p96f;
+    return 1.0f;
+}
+
+NUMKONG_DEVICE nk_f64_t nk_each_rms_scale_f64_simt_(nk_f64_t sumsq, nk_f32_t epsilon) {
+    if (sumsq > 0x1p968) return 0x1p-768;
+    if (sumsq < 0x1p-968 && epsilon == 0) return 0x1p768;
+    return 1.0;
+}
+
 /** The unit @p scale and the F32 inverse RMS @p factor of @p count values from the merged F32 sum
  *  of their squares, all in F32, the inverse from the vendor's @c rsqrtf. */
 NUMKONG_DEVICE void nk_each_inverse_rms_f32_simt_(nk_f32_t sum, nk_size_t count, nk_f32_t epsilon, nk_f32_t *scale,
@@ -459,9 +472,8 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
  *  a launch, one block per vector, which @c nk_define_each_rmsnorm_kernel_simt_ launches.
  *  Squares sum in @p reduction_type, rounded and shuffled through the primitives of @p vendor,
  *  @c cuda or @c rocm, the @p inverse_rms helper turns them into a scale and a factor of
- *  @p element_type, and every value scales in that @p element_type. F64 vectors whose sum of
- *  squares leaves @c [2⁻⁹⁶⁸,2⁹⁶⁸] sum again scaled by the power of two of their largest
- *  magnitude, as @c nk_each_inverse_rms_f64_serial_ does. */
+ *  @p element_type, and every value scales in that @p element_type. Extreme sums retry with the
+ *  same power of two in every lane before squaring and before normalization. */
 #define nk_define_each_rmsnorm_simt_(verb, input_type, output_type, reduction_type, element_type, inverse_rms,         \
                                      isa_suffix, vendor, load_and_convert, convert_and_store)                          \
     NUMKONG_DEVICE void nk_each_##verb##_##output_type##_##isa_suffix##_chunk_(                                        \
@@ -542,65 +554,32 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
                 load_and_convert(x + column, &value);                                                                  \
                 sum += nk_##reduction_type##_mul_rn_##vendor##_(value, value);                                         \
             }                                                                                                          \
-            for (unsigned offset = nk_each_team_lanes_simt_k / 2; offset; offset >>= 1)                                \
-                sum += nk_shuffle_xor_##reduction_type##_##vendor##_(sum, offset);                                     \
-            if (teams > 1) {                                                                                           \
-                if (threadIdx.x % nk_each_team_lanes_simt_k == 0)                                                      \
-                    partials[threadIdx.x / nk_each_team_lanes_simt_k] = sum;                                           \
-                __syncthreads();                                                                                       \
-                sum = partials[0];                                                                                     \
-                for (unsigned team = 1; team < teams; ++team) sum += partials[team];                                   \
-                __syncthreads();                                                                                       \
-            }                                                                                                          \
-            nk_##element_type##_t scale, factor;                                                                       \
-            inverse_rms(sum, arguments.columns, arguments.epsilon, &scale, &factor);                                   \
-            if (sizeof(nk_##input_type##_t) == 8 && sum == sum &&                                                      \
-                !(sum >= (nk_##reduction_type##_t)0x1p-968 && sum <= (nk_##reduction_type##_t)0x1p968)) {              \
-                nk_##reduction_type##_t largest = 0, scaled_sum = 0;                                                   \
-                for (nk_size_t column = threadIdx.x; column < arguments.columns; column += blockDim.x) {               \
-                    load_and_convert(x + column, &value);                                                              \
-                    largest = fmax(largest, fabs((nk_##reduction_type##_t)value));                                     \
-                }                                                                                                      \
+            nk_##reduction_type##_t power = 1;                                                                         \
+            for (;;) {                                                                                                 \
                 for (unsigned offset = nk_each_team_lanes_simt_k / 2; offset; offset >>= 1)                            \
-                    largest = fmax(largest, nk_shuffle_xor_##reduction_type##_##vendor##_(largest, offset));           \
+                    sum += nk_shuffle_xor_##reduction_type##_##vendor##_(sum, offset);                                 \
                 if (teams > 1) {                                                                                       \
                     if (threadIdx.x % nk_each_team_lanes_simt_k == 0)                                                  \
-                        partials[threadIdx.x / nk_each_team_lanes_simt_k] = largest;                                   \
+                        partials[threadIdx.x / nk_each_team_lanes_simt_k] = sum;                                       \
                     __syncthreads();                                                                                   \
-                    largest = partials[0];                                                                             \
-                    for (unsigned team = 1; team < teams; ++team) largest = fmax(largest, partials[team]);             \
+                    sum = partials[0];                                                                                 \
+                    for (unsigned team = 1; team < teams; ++team) sum += partials[team];                               \
                     __syncthreads();                                                                                   \
                 }                                                                                                      \
-                if (largest != 0 && largest != (nk_##reduction_type##_t)NUMKONG_F64_INF) {                             \
-                    int exponent = (int)(((nk_u64_t)__double_as_longlong(largest) >> 52) & 0x7FFu) - 1023;             \
-                    exponent = exponent < -1022 ? -1022 : exponent > 1022 ? 1022 : exponent;                           \
-                    nk_##reduction_type##_t const power = __longlong_as_double(                                        \
-                        (long long)((nk_u64_t)(1023 - exponent) << 52));                                               \
-                    for (nk_size_t column = threadIdx.x; column < arguments.columns; column += blockDim.x) {           \
-                        load_and_convert(x + column, &value);                                                          \
-                        nk_##reduction_type##_t const scaled = (nk_##reduction_type##_t)value * power;                 \
-                        scaled_sum += nk_##reduction_type##_mul_rn_##vendor##_(scaled, scaled);                        \
-                    }                                                                                                  \
-                    for (unsigned offset = nk_each_team_lanes_simt_k / 2; offset; offset >>= 1)                        \
-                        scaled_sum += nk_shuffle_xor_##reduction_type##_##vendor##_(scaled_sum, offset);               \
-                    if (teams > 1) {                                                                                   \
-                        if (threadIdx.x % nk_each_team_lanes_simt_k == 0)                                              \
-                            partials[threadIdx.x / nk_each_team_lanes_simt_k] = scaled_sum;                            \
-                        __syncthreads();                                                                               \
-                        scaled_sum = partials[0];                                                                      \
-                        for (unsigned team = 1; team < teams; ++team) scaled_sum += partials[team];                    \
-                        __syncthreads();                                                                               \
-                    }                                                                                                  \
-                    nk_##reduction_type##_t const scaled_epsilon = (nk_##reduction_type##_t)arguments.epsilon *        \
-                                                                   power * power;                                      \
-                    scale = 1;                                                                                         \
-                    factor =                                                                                           \
-                        scaled_epsilon == (nk_##reduction_type##_t)NUMKONG_F64_INF                                     \
-                            ? 1 / sqrt((nk_##reduction_type##_t)arguments.epsilon)                                     \
-                            : 1 / sqrt(scaled_sum / (nk_##reduction_type##_t)arguments.columns + scaled_epsilon) *     \
-                                  power;                                                                               \
+                if (power != 1) break;                                                                                 \
+                power = nk_each_rms_scale_##reduction_type##_simt_(sum, arguments.epsilon);                            \
+                if (power == 1) break;                                                                                 \
+                sum = 0;                                                                                               \
+                for (nk_size_t column = threadIdx.x; column < arguments.columns; column += blockDim.x) {               \
+                    load_and_convert(x + column, &value);                                                              \
+                    nk_##reduction_type##_t const scaled = (nk_##reduction_type##_t)value * power;                     \
+                    sum += nk_##reduction_type##_mul_rn_##vendor##_(scaled, scaled);                                   \
                 }                                                                                                      \
             }                                                                                                          \
+            nk_##element_type##_t scale, factor;                                                                       \
+            nk_f32_t const epsilon = (nk_f32_t)(arguments.epsilon * power * power);                                    \
+            inverse_rms(sum, arguments.columns, epsilon, &scale, &factor);                                             \
+            scale *= (nk_##element_type##_t)power;                                                                     \
             _Pragma("unroll kept_chunks") for (unsigned slot = 0; slot != kept_chunks; ++slot) {                       \
                 nk_size_t const chunk = threadIdx.x + slot * blockDim.x;                                               \
                 if (chunk >= chunks) continue;                                                                         \
@@ -666,21 +645,30 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
         for (nk_size_t vector = blockIdx.x; vector < arguments.vectors; vector += gridDim.x) {                         \
             nk_size_t const row = vector / arguments.groups, first = vector % arguments.groups * arguments.columns;    \
             nk_f32_t const *x = (nk_f32_t const *)(arguments.x + row * arguments.x_stride) + first;                    \
-            nk_f32_t sum = 0;                                                                                          \
-            for (nk_size_t column = threadIdx.x; column < arguments.columns; column += blockDim.x)                     \
-                sum += nk_f32_mul_rn_##vendor##_(x[column], x[column]);                                                \
-            for (unsigned offset = nk_each_team_lanes_simt_k / 2; offset; offset >>= 1)                                \
-                sum += nk_shuffle_xor_f32_##vendor##_(sum, offset);                                                    \
-            if (teams > 1) {                                                                                           \
-                if (threadIdx.x % nk_each_team_lanes_simt_k == 0)                                                      \
-                    partials[threadIdx.x / nk_each_team_lanes_simt_k] = sum;                                           \
-                __syncthreads();                                                                                       \
-                sum = partials[0];                                                                                     \
-                for (unsigned team = 1; team < teams; ++team) sum += partials[team];                                   \
-                __syncthreads();                                                                                       \
+            nk_f32_t power = 1, sum;                                                                                   \
+            for (;;) {                                                                                                 \
+                sum = 0;                                                                                               \
+                for (nk_size_t column = threadIdx.x; column < arguments.columns; column += blockDim.x) {               \
+                    nk_f32_t const value = x[column] * power;                                                          \
+                    sum += nk_f32_mul_rn_##vendor##_(value, value);                                                    \
+                }                                                                                                      \
+                for (unsigned offset = nk_each_team_lanes_simt_k / 2; offset; offset >>= 1)                            \
+                    sum += nk_shuffle_xor_f32_##vendor##_(sum, offset);                                                \
+                if (teams > 1) {                                                                                       \
+                    if (threadIdx.x % nk_each_team_lanes_simt_k == 0)                                                  \
+                        partials[threadIdx.x / nk_each_team_lanes_simt_k] = sum;                                       \
+                    __syncthreads();                                                                                   \
+                    sum = partials[0];                                                                                 \
+                    for (unsigned team = 1; team < teams; ++team) sum += partials[team];                               \
+                    __syncthreads();                                                                                   \
+                }                                                                                                      \
+                if (power != 1) break;                                                                                 \
+                power = nk_each_rms_scale_f32_simt_(sum, arguments.epsilon);                                           \
+                if (power == 1) break;                                                                                 \
             }                                                                                                          \
             nk_f32_t scale, factor;                                                                                    \
-            nk_each_inverse_rms_f32_simt_(sum, arguments.columns, arguments.epsilon, &scale, &factor);                 \
+            nk_each_inverse_rms_f32_simt_(sum, arguments.columns, arguments.epsilon * power * power, &scale, &factor); \
+            scale *= power;                                                                                            \
             for (nk_size_t block = threadIdx.x; block < blocks; block += blockDim.x) {                                 \
                 nk_size_t const column = block * format.block_size, value = first + column;                            \
                 for (unsigned offset = 0; offset != format.block_size; ++offset)                                       \

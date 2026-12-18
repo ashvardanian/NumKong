@@ -41,6 +41,8 @@ __No hidden threading.__
 NumKong does not own a thread pool.
 __No hidden allocation.__
 Every call takes caller-owned buffers, and batched kernels take a caller's workspace.
+__BLAS-minimal signatures.__
+Each independent dimension appears exactly once, as GEMM's M, N and K describe all three matrices, and callers own their arrays' lengths.
 __Mixed precision by default.__
 Small storage types widen into safer accumulator and output types.
 __Unaligned inputs are fine.__
@@ -274,13 +276,13 @@ nk_vincentys_pack_f64_best(latitudes, longitudes, 2, vincentys_pack, capabilitie
 
 // Every row against every column, so the diagonal is zero
 nk_f64_t distances[2][2];
-nk_vincentys_packed_f64_best(vincentys_pack, vincentys_pack, &distances[0][0], 2 * sizeof(nk_f64_t), capabilities,
+nk_vincentys_packed_f64_best(vincentys_pack, 2, vincentys_pack, 2, &distances[0][0], 2 * sizeof(nk_f64_t), capabilities,
                              NULL); // distances[0][1] ≈ 5,589,857 m on WGS-84
 
 nk_haversines_pack_size_f64_best(2, capabilities, &bytes);
 void *haversines_pack = aligned_alloc(nk_default_alignment_k, bytes);
 nk_haversines_pack_f64_best(latitudes, longitudes, 2, haversines_pack, capabilities, NULL);
-nk_haversines_packed_f64_best(haversines_pack, haversines_pack, &distances[0][0], 2 * sizeof(nk_f64_t),
+nk_haversines_packed_f64_best(haversines_pack, 2, haversines_pack, 2, &distances[0][0], 2 * sizeof(nk_f64_t),
                               capabilities, NULL); // distances[0][1] ≈ 5,574,848 m on the mean sphere, 15 km less
 ```
 
@@ -320,7 +322,7 @@ nk_dots_packed_f32_best(a, b_packed, c, 2, 3, 4, 4 * sizeof(nk_f32_t), 3 * sizeo
                         scratch.fastest_bytes, capabilities, NULL);
 ```
 
-This is GEMM-like in the workload shape, not in the strict BLAS API.
+This is GEMM-like in the workload shape and in its arguments, `2, 3, 4` being M, N and K once each, though not in the strict BLAS API.
 The useful economics are:
 
 - one-time packing of `B`
@@ -407,7 +409,7 @@ Gromov-Wasserstein and Wasserstein-Procrustes take a caller's workspace, since a
 Each kind compares the packed coordinates, so mixing absolute and normalized packs in one call is the caller's choice.
 Between normalized packs, a rotation takes column cloud `b` onto row cloud `a` as aᵢ ≈ (scale_a / scale_b) × R × (bⱼ − b̄) + ā.
 
-In C++, [`nk::shapes_packed`](../cpp/README.md#many-to-many-shape-distances) owns many packs in one allocation.
+In C++, [`nk::shapes_packed_matrix`](../cpp/README.md#many-to-many-shape-distances) owns many packs in one allocation.
 
 ## Chain Alignments
 

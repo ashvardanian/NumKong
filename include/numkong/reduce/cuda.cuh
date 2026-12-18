@@ -65,7 +65,14 @@ NUMKONG_INLINE nk_status_t nk_reduce_minmax_launch_cuda_(void const *kernel, voi
 #if NUMKONG_TARGET_CUDA
 #if NUMKONG_FAMILY_REDUCE
 #if NUMKONG_DTYPE_F64
-nk_define_reduce_moments_simt_(f64, f64, 1, compensated, f64, f64, cuda, cuda, nk_assign_from_to_, NUMKONG_NULL)
+
+/** Sums F64 values again in units of 2⁶⁴ after the grid, when their sum left the finite range. */
+static __global__ void __launch_bounds__(nk_reduce_threads_simt_k, 1)
+    nk_reduce_moments_f64_finish_cuda_kernel_(nk_reduce_arguments_t arguments) {
+    nk_reduce_moments_finish_f64_simt_(&arguments);
+}
+nk_define_reduce_moments_simt_(f64, f64, 1, compensated, f64, f64, cuda, cuda, nk_assign_from_to_,
+                               (void const *)&nk_reduce_moments_f64_finish_cuda_kernel_)
 #endif
 #if NUMKONG_DTYPE_F32
 nk_define_reduce_moments_simt_(f32, f32, 1, f64, f64, f64, cuda, cuda, nk_assign_from_to_, NUMKONG_NULL)

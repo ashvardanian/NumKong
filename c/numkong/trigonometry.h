@@ -4,10 +4,13 @@
  *  @date July 1, 2023
  *  @brief SIMD-accelerated trigonometric functions.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  Contains:
  *
- *  - Sine and Cosine approximations: fast for @c f32 vs accurate for @c f64
- *  - Tangent and the 2-argument arctangent: fast for @c f32 vs accurate for @c f64
+ *  - Sine and Cosine approximations: fast for @c f16 and @c f32 vs accurate for @c f64
+ *  - Arctangent approximations: fast for @c f16 and @c f32 vs accurate for @c f64
  *
  *  For dtypes:
  *
@@ -19,6 +22,8 @@
  *
  *  - Arm: NEON, NEON FP16, SVE FP16
  *  - x86: Haswell, Skylake, Sapphire Rapids
+ *  - RISC-V: RVV
+ *  - WASM: V128Relaxed
  *
  *  Those functions partially complement the <tt>each.h</tt> module, and are necessary for the
  *  <tt>geospatial.h</tt> module, among others. Both Haversine and Vincenty's formulas require
@@ -324,9 +329,7 @@ NUMKONG_API nk_status_t nk_trig_atan_f16_svehalf(nk_f16_t const *ins, nk_size_t 
 /*  SIMD-powered backends for AVX2 CPUs of Haswell generation and newer, using 32-bit arithmetic
  *  over 256-bit words. First demonstrated in 2011, at least one Haswell-based processor was
  *  still being sold in 2022 — the Pentium G3420. Practically all modern x86 CPUs support AVX2,
- *  FMA, and F16C, making it a perfect baseline for SIMD algorithms. On other hand, there is no
- *  need to implement AVX2 versions of @c f32 and @c f64 functions, as those are properly
- *  vectorized by recent compilers. */
+ *  FMA, and F16C, making it a perfect baseline for SIMD algorithms. */
 
 #if NUMKONG_TARGET_HASWELL
 /** @copydoc nk_trig_sin_f64_best */

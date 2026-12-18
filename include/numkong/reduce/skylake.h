@@ -3098,6 +3098,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_f64_skylake(           //
             else *sum_ptr += sum, *sumsq_ptr += sumsq;
         }
     }
+    if (!nk_f64_is_finite_serial_(*sum_ptr)) *sum_ptr = nk_reduce_sum_rescaled_f64_serial_(data_ptr, count, stride);
     return nk_success_k;
 }
 

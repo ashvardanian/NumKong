@@ -98,7 +98,7 @@ typedef struct {
     nk_u32_t *team_meeting;
 
     /** The potentials, Dijkstra distances and tree potentials of a pair of f16 clouds as 64-bit
-     *  fixed point: every F32 cost, capped at @c fixed_cap , scales by @c fixed_scales onto a grid
+     *  fixed point: every F32 cost, capped at @c fixed_cap , scales by @c fixed_scale onto a grid
      *  that sums of them never leave, so no reduced cost is rounding. The F64 state of f32 clouds
      *  takes the same words through @c nk_shapes_potentials_f64_simt_t . */
     nk_i64_t *fixed_row_potentials, *fixed_column_potentials, *fixed_distances, *fixed_tree_potentials;
@@ -107,9 +107,8 @@ typedef struct {
      *  enters. */
     nk_i64_t fixed_tolerance;
 
-    /** The grid's scale as two powers of two that stay normal, and the cap every cost takes first,
-     *  NaN among them. */
-    nk_f32_t fixed_scales[2], fixed_cap;
+    /** The grid's scale, a power of two, and the cap every cost takes first, NaN among them. */
+    nk_f32_t fixed_scale, fixed_cap;
 
     /** The Frank-Wolfe gradient whose negation, shifted down by @c gradient_shift , replaces the
      *  squared distances as the arcs' costs on the grid. Null for Wasserstein-Procrustes. */
@@ -207,7 +206,7 @@ NUMKONG_DEVICE void nk_shapes_network_carve_simt_(void *scratch, void *state, nk
     network->row_arcs = words, words += largest_rows;
     network->visits = words;
     network->fixed_tree_potentials = (nk_i64_t *)shared_region;
-    network->fixed_tolerance = 0, network->fixed_scales[0] = network->fixed_scales[1] = network->fixed_cap = 0;
+    network->fixed_tolerance = 0, network->fixed_scale = network->fixed_cap = 0;
     network->gradient = NUMKONG_NULL, network->gradient_shift = 0;
     nk_u32_t *tree_words = (nk_u32_t *)(network->fixed_tree_potentials + nodes);
     network->tree_parents = tree_words, network->tree_flows = tree_words + nodes;
@@ -596,21 +595,18 @@ NUMKONG_DEVICE nk_f32_t nk_shapes_transport_tolerance_f16_simt_(nk_f32_t radii, 
 }
 
 /** Lays the fixed-point grid of a pair whose radii sum to the root of @p reach_squared , and moves
- *  its @p tolerance onto it. A cost up to that square maps under 2^(59 − 𝑏) for the 𝑏 bits of the
- *  pair's points and the cap at 2^(60 − 𝑏), and no potential or distance passes 4 costs per point,
- *  so every sum stays under 2⁶². */
+ *  its @p tolerance onto it, with the exponents @c nk_shapes_pair_tolerance_f16_serial_ derives:
+ *  the cap every cost takes lands at 2^(60 − point_bits), and no potential or distance passes 4
+ *  costs per point, so every sum stays under 2⁶². */
 NUMKONG_DEVICE void nk_shapes_network_fix_simt_(nk_shapes_network_simt_t *network, nk_f32_t reach_squared,
                                                 nk_f32_t tolerance) {
-    nk_fui32_t bits;
-    bits.f = reach_squared;
     int point_bits = 2;
     while ((network->rows + network->columns) >> point_bits) ++point_bits;
-    int const exponent = (int)(bits.u >> 23), scale_exponent = 150 + 35 - point_bits - exponent;
-    network->fixed_scales[0] = ldexpf(1, scale_exponent / 2);
-    network->fixed_scales[1] = ldexpf(1, scale_exponent - scale_exponent / 2);
-    bits.u = (nk_u32_t)(exponent + 2 < 254 ? exponent + 2 : 254) << 23;
-    network->fixed_cap = bits.f;
-    network->fixed_tolerance = (nk_i64_t)ldexpf(tolerance, scale_exponent);
+    int const reach_exponent = nk_f32_exponent_simt_(reach_squared);
+    int const grid_exponent = nk_min_of_two(58 - point_bits - reach_exponent, 127);
+    network->fixed_scale = ldexpf(1, grid_exponent);
+    network->fixed_cap = ldexpf(1, nk_min_of_two(reach_exponent + 2, 127));
+    network->fixed_tolerance = (nk_i64_t)ldexpf(tolerance, grid_exponent);
 }
 
 #pragma endregion Transport F16
@@ -735,7 +731,7 @@ NUMKONG_DEVICE void nk_shapes_network_fix_simt_(nk_shapes_network_simt_t *networ
         if (network->gradient)                                                                                         \
             return -(network->gradient[(nk_size_t)row * network->columns + column] >> network->gradient_shift);        \
         nk_f32_t const cost = fminf(nk_shapes_point_cost_f16_##vendor##_(points, row, column), network->fixed_cap);    \
-        return __float2ll_rz(cost * network->fixed_scales[0] * network->fixed_scales[1]);                              \
+        return __float2ll_rz(cost * network->fixed_scale);                                                             \
     }                                                                                                                  \
                                                                                                                        \
     /* Relaxes the open columns through @p row , reached at distance @p base , for a Dijkstra step:                    \

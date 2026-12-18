@@ -43,7 +43,7 @@
 #include "numkong/cast/neon.h"     // `nk_partial_load_b8x8_neon_`, `nk_partial_store_b8x8_neon_`
 #include "numkong/scalar/serial.h" // `nk_saturating_add_i16_serial_` and its siblings
 #include "numkong/scalar/neon.h"   // `nk_rsqrt_f32_neon_`
-#include "numkong/each/serial.h"   // `nk_each_prescale_f32_serial_`, `nk_each_inverse_rms_f64_serial_`
+#include "numkong/each/serial.h"   // `nk_each_prescale_f32_serial_`, `nk_each_rms_scale_f64_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -3199,15 +3199,28 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f16_neon(nk_f16_t const *x, nk_f32_t con
     return nk_success_k;
 }
 
+/** Sums the squares of @p columns BF16 values, each multiplied by @p scale first. */
+NUMKONG_INLINE nk_f32_t nk_each_sumsq_bf16_neon_(nk_bf16_t const *input, nk_size_t columns, nk_f32_t scale) {
+    float32x4_t sum_f32x4 = vdupq_n_f32(0);
+    for (nk_size_t c = 0; c < columns; c += 4) {
+        nk_b64_vec_t input_vec;
+        if (columns - c >= 4) input_vec.u16x4 = vld1_u16((nk_u16_t const *)(input + c));
+        else nk_partial_load_b16x4_neon_(input + c, &input_vec, columns - c);
+        float32x4_t const value_f32x4 = vmulq_n_f32(nk_bf16x4_to_f32x4_neon_(input_vec.u16x4), scale);
+        sum_f32x4 = vfmaq_f32(sum_f32x4, value_f32x4, value_f32x4);
+    }
+    return vaddvq_f32(sum_f32x4);
+}
+
 /** Scales one row of @p columns BF16 values by @p inv_rms and the optional @p gamma. */
 NUMKONG_INLINE void nk_each_rmsnorm_bf16_row_neon_(nk_bf16_t const *input, nk_f32_t const *gamma, nk_bf16_t *output,
-                                                   nk_size_t columns, nk_f32_t inv_rms) {
+                                                   nk_size_t columns, nk_f32_t scale, nk_f32_t inv_rms) {
     for (nk_size_t c = 0; c < columns; c += 4) {
         nk_size_t count = columns - c;
         nk_b64_vec_t input_vec, result_vec;
         if (count >= 4) input_vec.u16x4 = vld1_u16((nk_u16_t const *)(input + c));
         else nk_partial_load_b16x4_neon_(input + c, &input_vec, count);
-        float32x4_t result_f32x4 = vmulq_n_f32(nk_bf16x4_to_f32x4_neon_(input_vec.u16x4), inv_rms);
+        float32x4_t result_f32x4 = vmulq_n_f32(vmulq_n_f32(nk_bf16x4_to_f32x4_neon_(input_vec.u16x4), scale), inv_rms);
         if (gamma) {
             nk_b128_vec_t gamma_vec;
             if (count >= 4) gamma_vec.f32x4 = vld1q_f32(gamma + c);
@@ -3238,8 +3251,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_bf16_neon(nk_bf16_t const *x, nk_f32_t c
                 nk_dot_bf16_through_f32_neon_(input + c, input + c, count, &partial_sumsq);
                 sumsq += partial_sumsq;
             }
-            nk_f32_t const inv_rms = nk_rsqrt_f32_neon_(sumsq / (nk_f32_t)columns + epsilon);
-            nk_each_rmsnorm_bf16_row_neon_(input, gamma, output, columns, inv_rms);
+            nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);
+            if (scale != 1) sumsq = nk_each_sumsq_bf16_neon_(input, columns, scale);
+            nk_f32_t const inv_rms = nk_rsqrt_f32_neon_(sumsq / (nk_f32_t)columns + epsilon * scale * scale);
+            nk_each_rmsnorm_bf16_row_neon_(input, gamma, output, columns, scale, inv_rms);
         }
     }
     return nk_success_k;
@@ -3288,31 +3303,31 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f32_neon(nk_f32_t const *x, nk_f32_t con
     return nk_success_k;
 }
 
-/** Sums the squares of @p count F32 values in F32 FMA lanes. */
-NUMKONG_INLINE nk_f32_t nk_each_sumsq_f32_neon_(nk_f32_t const *data, nk_size_t count) {
+/** Sums the squares of @p count F32 values, each multiplied by @p scale first, in F32 FMA lanes. */
+NUMKONG_INLINE nk_f32_t nk_each_sumsq_f32_neon_(nk_f32_t const *data, nk_size_t count, nk_f32_t scale) {
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
     nk_size_t i = 0;
 
     for (; i + 4 <= count; i += 4) {
-        float32x4_t const data_f32x4 = vld1q_f32(data + i);
+        float32x4_t const data_f32x4 = vmulq_n_f32(vld1q_f32(data + i), scale);
         sum_f32x4 = vfmaq_f32(sum_f32x4, data_f32x4, data_f32x4);
     }
     nk_f32_t sum = vaddvq_f32(sum_f32x4);
 
-    for (; i < count; ++i) sum += data[i] * data[i];
+    for (; i < count; ++i) sum += (data[i] * scale) * (data[i] * scale);
     return sum;
 }
 
-/** Sums the squares of @p count F64 values in F64 FMA lanes. */
-NUMKONG_INLINE nk_f64_t nk_each_sumsq_f64_neon_(nk_f64_t const *data, nk_size_t count) {
+/** Sums the squares of @p count F64 values, each multiplied by @p scale first, in F64 FMA lanes. */
+NUMKONG_INLINE nk_f64_t nk_each_sumsq_f64_neon_(nk_f64_t const *data, nk_size_t count, nk_f64_t scale) {
     float64x2_t sum_f64x2 = vdupq_n_f64(0);
     nk_size_t i = 0;
     for (; i + 2 <= count; i += 2) {
-        float64x2_t const data_f64x2 = vld1q_f64(data + i);
+        float64x2_t const data_f64x2 = vmulq_n_f64(vld1q_f64(data + i), scale);
         sum_f64x2 = vfmaq_f64(sum_f64x2, data_f64x2, data_f64x2);
     }
     nk_f64_t sum = vaddvq_f64(sum_f64x2);
-    for (; i < count; ++i) sum += data[i] * data[i];
+    for (; i < count; ++i) sum += (data[i] * scale) * (data[i] * scale);
     return sum;
 }
 
@@ -3326,15 +3341,17 @@ NUMKONG_API nk_status_t nk_each_rmscast_bf16_neon(nk_f32_t const *x, nk_f32_t co
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f32_t const *input = (nk_f32_t const *)((nk_u8_t const *)x + r * x_stride) + group * columns;
             nk_bf16_t *output = (nk_bf16_t *)((nk_u8_t *)y + r * y_stride) + group * columns;
-            nk_f32_t const sumsq = nk_each_sumsq_f32_neon_(input, columns);
-            nk_f32_t const inverse_rms = nk_rsqrt_f32_neon_(sumsq / (nk_f32_t)columns + epsilon);
+            nk_f32_t sumsq = nk_each_sumsq_f32_neon_(input, columns, 1);
+            nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);
+            if (scale != 1) sumsq = nk_each_sumsq_f32_neon_(input, columns, scale);
+            nk_f32_t const inverse_rms = nk_rsqrt_f32_neon_(sumsq / (nk_f32_t)columns + epsilon * scale * scale);
             for (nk_size_t c = 0; c < columns; c += 4) {
                 nk_size_t count = columns - c;
                 nk_b128_vec_t input_vec;
                 nk_b64_vec_t result_vec;
                 if (count >= 4) input_vec.f32x4 = vld1q_f32(input + c);
                 else nk_partial_load_b32x4_neon_(input + c, &input_vec, count);
-                float32x4_t result_f32x4 = vmulq_n_f32(input_vec.f32x4, inverse_rms);
+                float32x4_t result_f32x4 = vmulq_n_f32(vmulq_n_f32(input_vec.f32x4, scale), inverse_rms);
                 if (gamma) {
                     nk_b128_vec_t gamma_vec;
                     if (count >= 4) gamma_vec.f32x4 = vld1q_f32(gamma + c);
@@ -3359,15 +3376,17 @@ NUMKONG_API nk_status_t nk_each_rmscast_f16_neon(nk_f32_t const *x, nk_f32_t con
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f32_t const *input = (nk_f32_t const *)((nk_u8_t const *)x + r * x_stride) + group * columns;
             nk_f16_t *output = (nk_f16_t *)((nk_u8_t *)y + r * y_stride) + group * columns;
-            nk_f32_t const sumsq = nk_each_sumsq_f32_neon_(input, columns);
-            nk_f32_t const inverse_rms = nk_rsqrt_f32_neon_(sumsq / (nk_f32_t)columns + epsilon);
+            nk_f32_t sumsq = nk_each_sumsq_f32_neon_(input, columns, 1);
+            nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);
+            if (scale != 1) sumsq = nk_each_sumsq_f32_neon_(input, columns, scale);
+            nk_f32_t const inverse_rms = nk_rsqrt_f32_neon_(sumsq / (nk_f32_t)columns + epsilon * scale * scale);
             for (nk_size_t c = 0; c < columns; c += 4) {
                 nk_size_t count = columns - c;
                 nk_b128_vec_t input_vec;
                 nk_b64_vec_t result_vec;
                 if (count >= 4) input_vec.f32x4 = vld1q_f32(input + c);
                 else nk_partial_load_b32x4_neon_(input + c, &input_vec, count);
-                float32x4_t result_f32x4 = vmulq_n_f32(input_vec.f32x4, inverse_rms);
+                float32x4_t result_f32x4 = vmulq_n_f32(vmulq_n_f32(input_vec.f32x4, scale), inverse_rms);
                 if (gamma) {
                     nk_b128_vec_t gamma_vec;
                     if (count >= 4) gamma_vec.f32x4 = vld1q_f32(gamma + c);
@@ -3393,15 +3412,17 @@ NUMKONG_API nk_status_t nk_each_rmscast_e4m3_neon(nk_f32_t const *x, nk_f32_t co
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f32_t const *input = (nk_f32_t const *)((nk_u8_t const *)x + r * x_stride) + group * columns;
             nk_e4m3_t *output = (nk_e4m3_t *)((nk_u8_t *)y + r * y_stride) + group * columns;
-            nk_f32_t const sumsq = nk_each_sumsq_f32_neon_(input, columns);
-            nk_f32_t const inverse_rms = nk_rsqrt_f32_neon_(sumsq / (nk_f32_t)columns + epsilon);
+            nk_f32_t sumsq = nk_each_sumsq_f32_neon_(input, columns, 1);
+            nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);
+            if (scale != 1) sumsq = nk_each_sumsq_f32_neon_(input, columns, scale);
+            nk_f32_t const inverse_rms = nk_rsqrt_f32_neon_(sumsq / (nk_f32_t)columns + epsilon * scale * scale);
             for (nk_size_t c = 0; c < columns; c += 4) {
                 nk_size_t count = columns - c;
                 nk_b128_vec_t input_vec;
                 nk_b32_vec_t result_vec;
                 if (count >= 4) input_vec.f32x4 = vld1q_f32(input + c);
                 else nk_partial_load_b32x4_neon_(input + c, &input_vec, count);
-                float32x4_t result_f32x4 = vmulq_n_f32(input_vec.f32x4, inverse_rms);
+                float32x4_t result_f32x4 = vmulq_n_f32(vmulq_n_f32(input_vec.f32x4, scale), inverse_rms);
                 if (gamma) {
                     nk_b128_vec_t gamma_vec;
                     if (count >= 4) gamma_vec.f32x4 = vld1q_f32(gamma + c);
@@ -3426,12 +3447,14 @@ NUMKONG_API nk_status_t nk_each_rmscast_f32_neon(nk_f64_t const *x, nk_f32_t con
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f64_t const *input = (nk_f64_t const *)((nk_u8_t const *)x + r * x_stride) + group * columns;
             nk_f32_t *output = (nk_f32_t *)((nk_u8_t *)y + r * y_stride) + group * columns;
-            nk_f64_t const sumsq = nk_each_sumsq_f64_neon_(input, columns);
-            nk_f64_t const inverse_rms = nk_each_inverse_rms_f64_serial_(input, columns, sumsq, epsilon);
+            nk_f64_t sumsq = nk_each_sumsq_f64_neon_(input, columns, 1);
+            nk_f64_t const scale = nk_each_rms_scale_f64_serial_(sumsq, epsilon);
+            if (scale != 1) sumsq = nk_each_sumsq_f64_neon_(input, columns, scale);
+            nk_f64_t const inverse_rms = nk_rsqrt_f64_serial_(sumsq / (nk_f64_t)columns + epsilon * scale * scale);
             nk_size_t c = 0;
             for (; c + 4 <= columns; c += 4) {
-                float64x2_t low_f64x2 = vmulq_n_f64(vld1q_f64(input + c), inverse_rms);
-                float64x2_t high_f64x2 = vmulq_n_f64(vld1q_f64(input + c + 2), inverse_rms);
+                float64x2_t low_f64x2 = vmulq_n_f64(vmulq_n_f64(vld1q_f64(input + c), scale), inverse_rms);
+                float64x2_t high_f64x2 = vmulq_n_f64(vmulq_n_f64(vld1q_f64(input + c + 2), scale), inverse_rms);
                 if (gamma) {
                     float32x4_t const gamma_f32x4 = vld1q_f32(gamma + c);
                     low_f64x2 = vmulq_f64(low_f64x2, vcvt_f64_f32(vget_low_f32(gamma_f32x4)));
@@ -3439,7 +3462,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_f32_neon(nk_f64_t const *x, nk_f32_t con
                 }
                 vst1q_f32(output + c, vcvt_high_f32_f64(vcvt_f32_f64(low_f64x2), high_f64x2));
             }
-            for (; c != columns; ++c) output[c] = (nk_f32_t)(input[c] * inverse_rms * (gamma ? gamma[c] : 1.0f));
+            for (; c != columns; ++c)
+                output[c] = (nk_f32_t)(input[c] * scale * inverse_rms * (gamma ? gamma[c] : 1.0f));
         }
     }
     return nk_success_k;

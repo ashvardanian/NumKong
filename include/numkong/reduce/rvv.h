@@ -3169,6 +3169,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_f64_rvv(           //
     else if (!aligned) nk_reduce_moments_strided_f64_serial_(data, count, stride, sum, sumsq);
     else if (stride_elements == 1) nk_reduce_moments_contiguous_f64_rvv_(data, count, sum, sumsq);
     else nk_reduce_moments_strided_f64_rvv_(data, count, stride, sum, sumsq);
+    if (!nk_f64_is_finite_serial_(*sum)) *sum = nk_reduce_sum_rescaled_f64_serial_(data, count, stride);
     return nk_success_k;
 }
 

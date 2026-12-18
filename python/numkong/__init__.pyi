@@ -324,7 +324,7 @@ class Tensor:
         """Element-wise product with another same-shape Tensor, or a broadcast scalar."""
         ...
 
-    def __matmul__(self, other: PackedMatrix) -> Tensor:
+    def __matmul__(self, other: DotsPackedMatrix) -> Tensor:
         """Dot-product matrix multiplication against a pre-packed matrix; see `dots_packed`."""
         ...
 
@@ -580,23 +580,13 @@ class ScaledTensor:
         """Return a string representation."""
         ...
 
-class PackedMatrix:
+class DotsPackedMatrix:
     """Opaque pre-packed matrix for repeated cross operations.
 
     Created by dots_pack() or hammings_pack() and used with
     dots_packed(), hammings_packed(), jaccards_packed(), angulars_packed(),
     euclideans_packed(), or the @ operator.
     """
-
-    @property
-    def columns(self) -> int:
-        """Number of packed vectors, the columns of the result."""
-        ...
-
-    @property
-    def depth(self) -> int:
-        """Number of columns in the original matrix."""
-        ...
 
     @property
     def dtype(self) -> _IntegralTypeName | _FloatTypeName | _ComplexTypeName:
@@ -609,8 +599,8 @@ class PackedMatrix:
         ...
 
     @property
-    def shape(self) -> tuple[int, int]:
-        """Dimensions (columns, depth) read from the packed buffer header."""
+    def shape(self) -> DotsPackedShape:
+        """Dimensions (columns, depth) read on the pack's own device."""
         ...
 
     @classmethod
@@ -627,6 +617,58 @@ class PackedMatrix:
 
     def __repr__(self) -> str:
         """Return a string representation."""
+        ...
+
+class DotsPackedShape(tuple[int, int]):
+    """Logical dimensions of a packed right operand."""
+
+    @property
+    def columns(self) -> int:
+        """Packed vectors, one output column each."""
+        ...
+
+    @property
+    def depth(self) -> int:
+        """Values per vector."""
+        ...
+
+class MaxSimPackedShape(tuple[int, int]):
+    """Logical dimensions of a packed query or document set."""
+
+    @property
+    def vectors(self) -> int:
+        """Packed vectors."""
+        ...
+
+    @property
+    def depth(self) -> int:
+        """Values per vector."""
+        ...
+
+class AttentionPackedShape(tuple[int, int, int]):
+    """Geometry of a packed key and value cache."""
+
+    @property
+    def heads(self) -> int:
+        """Key and value heads."""
+        ...
+
+    @property
+    def depth(self) -> int:
+        """Values per head."""
+        ...
+
+    @property
+    def segments(self) -> int:
+        """Segments packed together."""
+        ...
+
+class GeospatialPackedShape(tuple[int]):
+    """Logical dimensions of a Haversine or Vincenty pack."""
+
+    @property
+    def points(self) -> int:
+        """Packed points."""
         ...
 
 class Workspace(tuple[int, int, int]):
@@ -655,16 +697,6 @@ class MaxSimPackedMatrix:
     """Opaque pre-packed matrix for MaxSim late-interaction scoring."""
 
     @property
-    def vectors(self) -> int:
-        """Number of vectors."""
-        ...
-
-    @property
-    def depth(self) -> int:
-        """Number of dimensions per vector (depth)."""
-        ...
-
-    @property
     def dtype(self) -> _IntegralTypeName | _FloatTypeName | _ComplexTypeName:
         """Data type of the packed vectors."""
         ...
@@ -675,12 +707,20 @@ class MaxSimPackedMatrix:
         ...
 
     @property
-    def shape(self) -> tuple[int, int]:
+    def shape(self) -> MaxSimPackedShape:
         """Dimensions (vectors, depth) read from the packed buffer header."""
         ...
 
     @classmethod
-    def pack_size(cls, vectors: int, depth: int, /, dtype: _FloatTypeName | _MiniFloatType) -> int:
+    def pack_size(
+        cls,
+        vectors: int,
+        depth: int,
+        /,
+        dtype: _FloatTypeName | _MiniFloatType,
+        *,
+        capabilities: Capability | int | None = None,
+    ) -> int:
         """Return packed buffer size in bytes for given dimensions and dtype."""
         ...
 
@@ -695,28 +735,13 @@ class AttentionPackedMatrix:
     """
 
     @property
-    def segments(self) -> int:
-        """Number of ragged segments."""
-        ...
-
-    @property
-    def key_value_head_count(self) -> int:
-        """Number of KV heads."""
-        ...
-
-    @property
-    def depth(self) -> int:
-        """Channels per head."""
-        ...
-
-    @property
     def tokens(self) -> int:
-        """Total KV tokens across segments."""
+        """Stored keys across all segments, excluding unused slots."""
         ...
 
     @property
-    def shape(self) -> tuple[int, int, int]:
-        """Dimensions (key_value_head_count, depth, segments) read from the packed buffer header."""
+    def shape(self) -> AttentionPackedShape:
+        """Geometry (heads, depth, segments) read on the pack's own device."""
         ...
 
     @property
@@ -1306,18 +1331,19 @@ def bilinear(
     b: _BufferType,
     metric_tensor: _BufferType,
     /,
-    dtype: _FloatTypeName | _MiniFloatType | None = None,
+    dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
-) -> float:
+) -> float | complex:
     """Compute the bilinear form aᵀ × M × b of two vectors under a metric tensor M.
 
-    Similar to `numpy.dot(a, metric_tensor @ b)`.
+    Like `numpy.dot(a, metric_tensor @ b)`, this returns a complex number for complex inputs
+    and does not conjugate the first vector.
 
     Args:
-      a: First vector.
-      b: Second vector.
-      metric_tensor: Matrix M defining the bilinear form.
-      dtype: Input dtype to read every buffer as, overriding the one they report.
+      a: First contiguous vector of length d.
+      b: Second contiguous vector of length d.
+      metric_tensor: C-contiguous [d,d] matrix M defining the bilinear form.
+      dtype: Interpret all three buffers as this dtype without changing element size.
     """
     ...
 
@@ -1334,10 +1360,10 @@ def mahalanobis(
     Similar to `scipy.spatial.distance.mahalanobis`.
 
     Args:
-      a: First vector.
-      b: Second vector.
-      inverse_covariance: Inverse of the covariance matrix.
-      dtype: Input dtype to read every buffer as, overriding the one they report.
+      a: First contiguous vector of length d.
+      b: Second contiguous vector of length d.
+      inverse_covariance: C-contiguous [d,d] inverse covariance matrix.
+      dtype: Interpret all three buffers as this dtype without changing element size.
     """
     ...
 
@@ -1359,13 +1385,8 @@ class HaversinesPackedMatrix:
     """
 
     @property
-    def points(self) -> int:
-        """Number of packed points."""
-        ...
-
-    @property
-    def shape(self) -> tuple[int, int]:
-        """Dimensions (points, 2) of the packed latitude and longitude pairs."""
+    def shape(self) -> GeospatialPackedShape:
+        """Dimensions (points,) read on the pack's own device."""
         ...
 
     @property
@@ -1398,13 +1419,8 @@ class VincentysPackedMatrix:
     """
 
     @property
-    def points(self) -> int:
-        """Number of packed points."""
-        ...
-
-    @property
-    def shape(self) -> tuple[int, int]:
-        """Dimensions (points, 2) of the packed latitude and longitude pairs."""
+    def shape(self) -> GeospatialPackedShape:
+        """Dimensions (points,) read on the pack's own device."""
         ...
 
     @property
@@ -2472,11 +2488,11 @@ def dots_pack(
     /,
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: Tensor | None = None,
     transposed: bool = False,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> PackedMatrix:
+) -> DotsPackedMatrix:
     """Pack a matrix with contiguous rows for repeated dot-product cross operations.
 
     The pack serves dots_packed(), angulars_packed(), euclideans_packed() and the `@` operator of
@@ -2487,7 +2503,7 @@ def dots_pack(
         on that GPU.
       dtype: Packing dtype, inferred from `b` when None.
       out: C-contiguous Tensor on the GPU of `b` holding the pack, required for a GPU `b`, of at
-        least PackedMatrix.pack_size() bytes.
+        least DotsPackedMatrix.pack_size() bytes.
       transposed: Read `b` as [depth,columns], packing its transpose, as dots_packed_gradients() needs
         for a weight `w` of `y = x @ w.T`; CPU only.
       threads: Worker threads, ignored on a GPU.
@@ -2496,7 +2512,7 @@ def dots_pack(
 
 def dots_packed(
     a: _BufferType,
-    b: PackedMatrix,
+    b: DotsPackedMatrix,
     /,
     *,
     out: _BufferType | None = None,
@@ -2527,7 +2543,7 @@ def dots_packed(
 
 def dots_packed_gradients(
     a: _BufferType,
-    b_transposed: PackedMatrix,
+    b_transposed: DotsPackedMatrix,
     c_gradient: _BufferType,
     /,
     *,
@@ -2571,7 +2587,7 @@ def dots_packed_gradients(
 
 def dots_packed_gradients_workspace(
     a: _BufferType,
-    b_transposed: PackedMatrix,
+    b_transposed: DotsPackedMatrix,
     /,
     *,
     threads: int = 1,
@@ -2585,10 +2601,10 @@ def hammings_pack(
     /,
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: Tensor | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> PackedMatrix:
+) -> DotsPackedMatrix:
     """Pack a matrix for repeated Hamming and Jaccard cross operations.
 
     The pack serves hammings_packed() and jaccards_packed().
@@ -2597,14 +2613,14 @@ def hammings_pack(
       b: Source matrix of shape [columns,depth], with 'uint1' bits packed into uint8 bytes.
       dtype: Packing dtype, 'uint1' when None.
       out: C-contiguous Tensor on the GPU of `b` holding the pack, required for a GPU `b`, of at
-        least PackedMatrix.pack_size() bytes.
+        least DotsPackedMatrix.pack_size() bytes.
       threads: Worker threads, ignored on a GPU.
     """
     ...
 
 def hammings_packed(
     a: _BufferType,
-    b: PackedMatrix,
+    b: DotsPackedMatrix,
     /,
     *,
     out: _BufferType | None = None,
@@ -2634,7 +2650,7 @@ def hammings_packed(
 
 def jaccards_packed(
     a: _BufferType,
-    b: PackedMatrix,
+    b: DotsPackedMatrix,
     /,
     *,
     out: _BufferType | None = None,
@@ -2664,7 +2680,7 @@ def jaccards_packed(
 
 def angulars_packed(
     a: _BufferType,
-    b: PackedMatrix,
+    b: DotsPackedMatrix,
     /,
     *,
     out: _BufferType | None = None,
@@ -2695,7 +2711,7 @@ def angulars_packed(
 
 def euclideans_packed(
     a: _BufferType,
-    b: PackedMatrix,
+    b: DotsPackedMatrix,
     /,
     *,
     out: _BufferType | None = None,
@@ -2726,9 +2742,10 @@ def euclideans_packed(
 
 def dots_packed_workspace(
     a: _BufferType,
-    b: PackedMatrix,
+    b: DotsPackedMatrix,
     /,
     *,
+    columns: int | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
@@ -2738,9 +2755,10 @@ def dots_packed_workspace(
 
 def hammings_packed_workspace(
     a: _BufferType,
-    b: PackedMatrix,
+    b: DotsPackedMatrix,
     /,
     *,
+    columns: int | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
@@ -2750,9 +2768,10 @@ def hammings_packed_workspace(
 
 def jaccards_packed_workspace(
     a: _BufferType,
-    b: PackedMatrix,
+    b: DotsPackedMatrix,
     /,
     *,
+    columns: int | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
@@ -2762,9 +2781,10 @@ def jaccards_packed_workspace(
 
 def angulars_packed_workspace(
     a: _BufferType,
-    b: PackedMatrix,
+    b: DotsPackedMatrix,
     /,
     *,
+    columns: int | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
@@ -2774,9 +2794,10 @@ def angulars_packed_workspace(
 
 def euclideans_packed_workspace(
     a: _BufferType,
-    b: PackedMatrix,
+    b: DotsPackedMatrix,
     /,
     *,
+    columns: int | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
@@ -2836,6 +2857,8 @@ def attention_packed(
     kv: AttentionPackedMatrix,
     /,
     query_offsets: _BufferType,
+    key_value_head_count: int,
+    depth: int | None = None,
     out: Tensor | None = None,
     scale: float | None = None,
     keys_before: int | None = None,
@@ -2848,7 +2871,9 @@ def attention_packed(
     """Ragged scaled-dot-product attention against a pre-packed KV-cache, under a band of keys.
 
     Query row r of q queries over k keys sees the keys from `r + k - q - keys_before` through
-    `r + k - q + keys_after`, each side unbounded at None.
+    `r + k - q + keys_after`, each side unbounded at None. `key_value_head_count` names the K/V heads
+    kv was packed with, and `depth` splits the rows of a 2-D q; the call never reads the cache, whose
+    CPU kernels check them against its header, while a GPU launch relies on the caller to match it.
 
     Args:
       workspace: Writable contiguous scratch the call's device reaches, at least `smallest_bytes` of
@@ -2863,6 +2888,8 @@ def attention_packed_workspace(
     kv: AttentionPackedMatrix,
     /,
     query_offsets: _BufferType,
+    key_value_head_count: int,
+    depth: int | None = None,
     keys_before: int | None = None,
     keys_after: int | None = None,
     threads: int = 1,
@@ -2875,7 +2902,10 @@ def attention_packed_gradients(
     q: _BufferType,
     kv: AttentionPackedMatrix,
     /,
+    *,
     query_offsets: _BufferType,
+    key_value_head_count: int,
+    depth: int | None = None,
     output: _BufferType,
     output_gradient: _BufferType,
     log_sum_exp: _BufferType,
@@ -2907,6 +2937,8 @@ def attention_packed_gradients_workspace(
     kv: AttentionPackedMatrix,
     /,
     query_offsets: _BufferType,
+    key_value_head_count: int,
+    depth: int | None = None,
     keys_before: int | None = None,
     keys_after: int | None = None,
     threads: int = 1,

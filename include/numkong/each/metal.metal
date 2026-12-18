@@ -200,22 +200,57 @@ inline uint2 nk_each_chunk_columns_metal_(uint columns, uint chunk, uint chunk_v
     return uint2(first, first + min(columns - first, chunk_values));
 }
 
-/** The inverse RMS of @p count values from each thread's sum of their squares, the same in every
- *  thread: down each SIMD-group through shuffles, then across the SIMD-groups of @p threads through
- *  @p partials, one sum per SIMD-group. */
-inline float nk_each_inverse_rms_metal_(float sum, uint count, float epsilon, uint lane, uint threads,
-                                        threadgroup float *partials) {
-    uint const simd_lane = lane % 32, simd_group = lane / 32, simd_groups = threads / 32;
-    for (uint offset = 16; offset; offset >>= 1) sum += simd_shuffle_down(sum, offset);
-    if (!simd_lane) partials[simd_group] = sum;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (!simd_group) {
-        sum = simd_lane < simd_groups ? partials[simd_lane] : 0;
-        for (uint offset = 4; offset; offset >>= 1) sum += simd_shuffle_down(sum, offset);
-        if (!simd_lane) partials[0] = precise::divide(sum, float(count));
+/** @p value times 2^shift, @p inverse_rms and @p gain, keeping the subnormal operands and products
+ *  that Metal's F32 arithmetic flushes to zero. */
+inline float nk_each_rms_product_metal_(float value, int shift, float inverse_rms, float gain) {
+#pragma METAL fp math_mode(safe)
+    if (!shift && (as_type<uint>(value) & 0x7f800000u) && (as_type<uint>(gain) & 0x7f800000u)) {
+        float const product = value * inverse_rms * gain;
+        if (as_type<uint>(product) & 0x7f800000u) return product;
     }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    return precise::divide(1.0f, precise::sqrt(partials[0] + epsilon));
+    int value_exponent, gain_exponent;
+    float const x = nk_cross_float_mantissa_metal_(value, value_exponent);
+    float const g = nk_cross_float_mantissa_metal_(gain, gain_exponent);
+    return nk_f32_scale_metal_(x * inverse_rms * g, shift + value_exponent + gain_exponent);
+}
+
+/** The inverse RMS of x · 2^shift. Each SIMD group contributes a partial sum, then the first
+ *  group merges them. An extreme sum retries at one common power of two across all threads. */
+template <typename input_type_>
+inline float nk_each_inverse_rms_metal_(device uchar const *x, uint columns, uint chunk_values, float epsilon,
+                                        uint lane, uint threads, threadgroup float *partials, thread int &shift) {
+#pragma METAL fp math_mode(safe)
+    uint const chunks = nk::divide_round_up(columns, chunk_values);
+    uint const simd_lane = lane % 32, simd_group = lane / 32, simd_groups = threads / 32;
+    shift = 0;
+    for (;;) {
+        float sum = 0;
+        for (uint chunk = lane; chunk < chunks; chunk += threads) {
+            uint2 const span = nk_each_chunk_columns_metal_(columns, chunk, chunk_values);
+            for (uint column = span.x; column != span.y; ++column) {
+                float const x_value = input_type_::load(x, column);
+                float const value = shift ? nk_each_rms_product_metal_(x_value, shift, 1, 1) : x_value;
+                sum += value * value;
+            }
+        }
+        for (uint offset = 16; offset; offset >>= 1) sum += simd_shuffle_down(sum, offset);
+        if (!simd_lane) partials[simd_group] = sum;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (!simd_group) {
+            sum = simd_lane < simd_groups ? partials[simd_lane] : 0;
+            for (uint offset = 4; offset; offset >>= 1) sum += simd_shuffle_down(sum, offset);
+            if (!simd_lane) partials[0] = sum;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        sum = partials[0];
+        if (!shift && (sum >= 0x1p126f || (sum < 0x1p-96f && epsilon < 0x1p-96f))) {
+            shift = sum >= 0x1p126f ? -96 : 96;
+            epsilon = nk_each_rms_product_metal_(epsilon, 2 * shift, 1, 1);
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            continue;
+        }
+        return precise::divide(1.0f, precise::sqrt(precise::divide(sum, float(columns)) + epsilon));
+    }
 }
 
 /** The first value of vector @p vector, its group and its row, in the RMSNorm operand at GPU
@@ -299,21 +334,14 @@ inline float nk_each_add_metal_(float a, float b) {
                                                                         columns, sizeof(nk::output_type##_t::raw_t)); \
         device float const *gamma = (device float const *)arguments.gamma;                                            \
         threadgroup float partials[8];                                                                                \
-        float sum = 0;                                                                                                \
+        int shift;                                                                                                    \
+        float const inverse_rms = nk_each_inverse_rms_metal_<nk::input_type##_t>(                                     \
+            x, columns, chunk_values, arguments.epsilon, lane, threads.x, partials, shift);                           \
         for (uint chunk = lane; chunk < chunks; chunk += threads.x) {                                                 \
             uint2 const span = nk_each_chunk_columns_metal_(columns, chunk, chunk_values);                            \
             for (uint column = span.x; column != span.y; ++column) {                                                  \
                 float const value = nk::input_type##_t::load(x, column);                                              \
-                sum += value * value;                                                                                 \
-            }                                                                                                         \
-        }                                                                                                             \
-        float const inverse_rms = nk_each_inverse_rms_metal_(sum, columns, arguments.epsilon, lane, threads.x,        \
-                                                             partials);                                               \
-        for (uint chunk = lane; chunk < chunks; chunk += threads.x) {                                                 \
-            uint2 const span = nk_each_chunk_columns_metal_(columns, chunk, chunk_values);                            \
-            for (uint column = span.x; column != span.y; ++column) {                                                  \
-                float const value = nk::input_type##_t::load(x, column);                                              \
-                nk::output_type##_t::store(y, column, value * inverse_rms * (gain));                                  \
+                nk::output_type##_t::store(y, column, nk_each_rms_product_metal_(value, shift, inverse_rms, gain));   \
             }                                                                                                         \
         }                                                                                                             \
     }
@@ -340,14 +368,14 @@ inline float nk_each_add_metal_(float a, float b) {
         uint const tensor_scale = arguments.y_tensor_scale ? *(device uint const *)arguments.y_tensor_scale          \
                                                            : nk_f32_one_metal_k;                                     \
         threadgroup float partials[8];                                                                               \
-        float sum = 0;                                                                                               \
-        for (uint column = lane; column < columns; column += threads.x) sum += x[column] * x[column];                \
-        float const inverse_rms = nk_each_inverse_rms_metal_(sum, columns, arguments.epsilon, lane, threads.x,       \
-                                                             partials);                                              \
+        int shift;                                                                                                   \
+        float const inverse_rms = nk_each_inverse_rms_metal_<nk::f32_t>(                                             \
+            (device uchar const *)x, columns, 1, arguments.epsilon, lane, threads.x, partials, shift);               \
         uint values[32];                                                                                             \
         for (uint start = lane * block; start < columns; start += threads.x * block) {                               \
             for (uint column = start; column != start + block; ++column)                                             \
-                values[column - start] = as_type<uint>(x[column] * inverse_rms * (gain));                            \
+                values[column - start] = as_type<uint>(                                                              \
+                    nk_each_rms_product_metal_(x[column], shift, inverse_rms, gain));                                \
             nk_cast_block_scaled_encode_metal_(values, block, format.element, format.scale, tensor_scale, codes,     \
                                                first + start, scales + (first + start) / block);                     \
         }                                                                                                            \

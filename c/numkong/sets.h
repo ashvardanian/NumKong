@@ -4,6 +4,9 @@
  *  @date January 22, 2026
  *  @brief SIMD-accelerated batched set distances.
  *
+ *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
+ *  no argument repeats a size that another argument carries.
+ *
  *  This module provides efficient batched computation of Hamming and Jaccard distances between
  *  large collections of sets. Unlike the single-vector <tt>set.h</tt> module, this module is optimized for
  *  matrix-style operations where you compute distances between:
@@ -19,6 +22,9 @@
  *
  *  - Arm: NEON, SME+BI32
  *  - x86: Haswell, Ice Lake
+ *  - WASM: V128
+ *  - Power: VSX
+ *  - LoongArch: LASX
  *
  *  @section sets_numerical_stability Numerical Stability
  *
@@ -75,6 +81,8 @@ extern "C" {
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_unexpected_dimensions_k The column count or depth differs from the pack on the CPU.
+ *  - @c nk_pack_mismatch_k A pack from another capability.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_hammings_packed_u1_best(nk_u1x8_t const *v, void const *query_packed, nk_u32_t *result,
@@ -124,6 +132,8 @@ NUMKONG_API nk_status_t nk_hammings_symmetric_u1_best(nk_u1x8_t const *vectors, 
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c nk_unexpected_dimensions_k The column count or depth differs from the pack on the CPU.
+ *  - @c nk_pack_mismatch_k A pack from another capability.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_jaccards_packed_u1_best(nk_u1x8_t const *v, void const *query_packed, nk_f32_t *result,
@@ -231,7 +241,7 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_serial(nk_u1x8_t const *vectors
                                                         nk_size_t workspace_bytes, nk_stream_t stream);
 
 /*  ARM SME with BI32 (binary integer outer products).
- *  Uses BMOPA/BMOPS for efficient popcount-based set distances. */
+ *  Uses BMOPA for efficient popcount-based set distances. */
 #if NUMKONG_TARGET_SMEBI32
 /** @copydoc nk_hammings_packed_workspace_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_smebi32(nk_size_t rows, nk_size_t columns, nk_size_t d,
@@ -269,8 +279,7 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_smebi32(nk_u1x8_t const *vector
                                                          nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SMEBI32
 
-/*  Haswell backends using AVX2 (Intel Core 4th gen).
- *  Supports F32/F64 via FMA, F16/BF16/FP8 via software emulation, I8/U8 via VPMADDUBSW+VPADDD. */
+/*  Haswell backends using AVX2 nibble lookups for popcount-based set distances. */
 #if NUMKONG_TARGET_HASWELL
 /** @copydoc nk_hammings_packed_workspace_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_haswell(nk_size_t rows, nk_size_t columns, nk_size_t d,
@@ -308,8 +317,7 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_haswell(nk_u1x8_t const *vector
                                                          nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_HASWELL
 
-/*  Ice Lake backends using AVX-512 with VNNI (Vector Neural Network Instructions).
- *  Adds VPDPBUSD for I8/U8, VPDPWSSD for I4/U4 with efficient dot products. */
+/*  Ice Lake backends using AVX-512 VPOPCNTQ for popcount-based set distances. */
 #if NUMKONG_TARGET_ICELAKE
 /** @copydoc nk_hammings_packed_workspace_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_icelake(nk_size_t rows, nk_size_t columns, nk_size_t d,
@@ -347,8 +355,7 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_icelake(nk_u1x8_t const *vector
                                                          nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_ICELAKE
 
-/*  ARM NEON backends (base NEON with F32/F64 support).
- *  Uses FMLA for F32 dots, FMLA (scalar) for F64. */
+/*  ARM NEON backends using CNT for popcount-based set distances. */
 #if NUMKONG_TARGET_NEON
 /** @copydoc nk_hammings_packed_workspace_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_neon(nk_size_t rows, nk_size_t columns, nk_size_t d,
@@ -386,7 +393,7 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_neon(nk_u1x8_t const *vectors, 
                                                       nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEON
 
-/*  WASM Relaxed SIMD backends using wasm_i8x16_popcnt for popcount-based set distances. */
+/*  WASM SIMD128 backends using wasm_i8x16_popcnt for popcount-based set distances. */
 #if NUMKONG_TARGET_V128
 /** @copydoc nk_hammings_packed_workspace_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_v128(nk_size_t rows, nk_size_t columns, nk_size_t d,

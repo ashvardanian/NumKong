@@ -27,7 +27,7 @@ use crate::{
 use crate::capabilities::WorkerStatus;
 #[cfg(feature = "parallel")]
 use crate::dots::compute_thread_rows;
-use crate::dots::{Dots, DotsPackedMatrix, validate_matrix_output, validate_packed_input, validate_symmetric_input};
+use crate::dots::{Dots, DotsPackedMatrix, validate_matrix_input, validate_matrix_output};
 
 #[link(name = "numkong")]
 unsafe extern "C" {
@@ -337,21 +337,7 @@ impl<Scalar: Hammings, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<S
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
     ) -> Result<Tensor<u32, Alloc, MAX_RANK>, Error> {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
-        let mut output = Tensor::full_in(&[rows, columns], u32::default(), self.alloc.clone())?;
-        unsafe {
-            Scalar::hammings_packed(
-                self.as_ptr(),
-                packed_right.as_ptr(),
-                output.as_mut_ptr(),
-                rows,
-                columns,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.stride_bytes(0) as usize,
-            )?;
-        }
-        Ok(output)
+        HammingsPackedOps::hammings_packed(self, packed_right)
     }
 }
 
@@ -380,28 +366,18 @@ pub trait HammingsPackedOps<Scalar: Hammings, const MAX_RANK: usize>: TensorRef<
     where
         Self::Alloc: Clone,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, _) = validate_matrix_input(self)?;
+        let columns = packed_right.shape()?.columns;
         let mut output = Tensor::full_in(&[rows, columns], u32::default(), self.allocator().clone())?;
-        unsafe {
-            Scalar::hammings_packed(
-                self.as_ptr(),
-                packed_right.as_ptr(),
-                output.as_mut_ptr(),
-                rows,
-                columns,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.stride_bytes(0) as usize,
-            )?;
-        }
+        self.hammings_packed_into(packed_right, &mut output)?;
         Ok(output)
     }
 
     /// Hamming distances into an existing output, avoiding allocation.
     ///
-    /// The output may be a `&mut Tensor<...>` or `&mut TensorSpan<...>`; any writable tensor
-    /// container that implements [`TensorMut`] works. The kernel overwrites `c` entirely, so it
-    /// need not arrive pre-initialized.
+    /// Any [`TensorMut`] with contiguous rows works, including a mutable tensor or a span.
+    /// Provide one row per query and one column per packed vector. The kernel overwrites
+    /// every output element without reading its previous value.
     fn hammings_packed_into<PackedAlloc, OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
@@ -411,12 +387,15 @@ pub trait HammingsPackedOps<Scalar: Hammings, const MAX_RANK: usize>: TensorRef<
         PackedAlloc: Allocator,
         OutputTensor: TensorMut<u32, OUTPUT_MAX_RANK>,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = output.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+        };
         validate_matrix_output::<u32, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
         unsafe {
             Scalar::hammings_packed(
                 self.as_ptr(),
-                packed_right.as_ptr(),
+                packed_right.packed()?,
                 output.as_mut_ptr(),
                 rows,
                 columns,
@@ -440,21 +419,7 @@ impl<Scalar: Jaccards, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<S
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
     ) -> Result<Tensor<Scalar::JaccardResult, Alloc, MAX_RANK>, Error> {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
-        let mut output = Tensor::full_in(&[rows, columns], Scalar::JaccardResult::default(), self.alloc.clone())?;
-        unsafe {
-            Scalar::jaccards_packed(
-                self.as_ptr(),
-                packed_right.as_ptr(),
-                output.as_mut_ptr(),
-                rows,
-                columns,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.stride_bytes(0) as usize,
-            )?;
-        }
-        Ok(output)
+        JaccardsPackedOps::jaccards_packed(self, packed_right)
     }
 }
 
@@ -483,28 +448,18 @@ pub trait JaccardsPackedOps<Scalar: Jaccards, const MAX_RANK: usize>: TensorRef<
     where
         Self::Alloc: Clone,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, _) = validate_matrix_input(self)?;
+        let columns = packed_right.shape()?.columns;
         let mut output = Tensor::full_in(&[rows, columns], Scalar::JaccardResult::default(), self.allocator().clone())?;
-        unsafe {
-            Scalar::jaccards_packed(
-                self.as_ptr(),
-                packed_right.as_ptr(),
-                output.as_mut_ptr(),
-                rows,
-                columns,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.stride_bytes(0) as usize,
-            )?;
-        }
+        self.jaccards_packed_into(packed_right, &mut output)?;
         Ok(output)
     }
 
     /// Jaccard distances into an existing output, avoiding allocation.
     ///
-    /// The output may be a `&mut Tensor<...>` or `&mut TensorSpan<...>`; any writable tensor
-    /// container that implements [`TensorMut`] works. The kernel overwrites `c` entirely, so it
-    /// need not arrive pre-initialized.
+    /// Any [`TensorMut`] with contiguous rows works, including a mutable tensor or a span.
+    /// Provide one row per query and one column per packed vector. The kernel overwrites
+    /// every output element without reading its previous value.
     fn jaccards_packed_into<PackedAlloc, OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
@@ -514,12 +469,15 @@ pub trait JaccardsPackedOps<Scalar: Jaccards, const MAX_RANK: usize>: TensorRef<
         PackedAlloc: Allocator,
         OutputTensor: TensorMut<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = output.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+        };
         validate_matrix_output::<Scalar::JaccardResult, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
         unsafe {
             Scalar::jaccards_packed(
                 self.as_ptr(),
-                packed_right.as_ptr(),
+                packed_right.packed()?,
                 output.as_mut_ptr(),
                 rows,
                 columns,
@@ -563,12 +521,15 @@ where
         PackedAlloc: Allocator,
         OutputTensor: TensorMut<u32, OUTPUT_MAX_RANK>,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = output.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+        };
         validate_matrix_output::<u32, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
 
         let queries_ptr = fu::SyncConstPtr::new(self.as_ptr());
         let output_ptr = fu::SyncMutPtr::new(output.as_mut_ptr());
-        let packed_ptr = fu::SyncConstPtr::new(packed_right.as_ptr());
+        let packed_ptr = fu::SyncConstPtr::new(packed_right.packed()?);
         let query_stride = self.stride_bytes(0) as usize;
         let output_stride = output.stride_bytes(0) as usize;
         let num_threads = pool.threads_count().max(1);
@@ -613,7 +574,8 @@ where
     where
         Self::Alloc: Clone,
     {
-        let (rows, columns, _) = validate_packed_input(self, packed_right)?;
+        let (rows, _) = validate_matrix_input(self)?;
+        let columns = packed_right.shape()?.columns;
         let mut output = Tensor::full_in(&[rows, columns], 0u32, self.allocator().clone())?;
         self.hammings_packed_parallel_into(packed_right, &mut output, pool)?;
         Ok(output)
@@ -640,7 +602,7 @@ impl<Scalar: Hammings + Clone + Send + Sync, Alloc: Allocator + Clone, const MAX
         &self,
         pool: &mut fu::ThreadPool,
     ) -> Result<Tensor<u32, Alloc, MAX_RANK>, Error> {
-        let (vector_count, _) = validate_symmetric_input(self)?;
+        let (vector_count, _) = validate_matrix_input(self)?;
         let mut result = Tensor::full_in(&[vector_count, vector_count], 0u32, self.allocator().clone())?;
         self.hammings_symmetric_parallel_into(&mut result, pool)?;
         Ok(result)
@@ -656,7 +618,7 @@ impl<Scalar: Hammings + Clone + Send + Sync, Alloc: Allocator + Clone, const MAX
     where
         OutputTensor: TensorMut<u32, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<u32, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
         let num_threads = pool.threads_count().max(1);
         let vectors_ptr = fu::SyncConstPtr::new(self.as_ptr());
@@ -712,12 +674,15 @@ where
         PackedAlloc: Allocator,
         OutputTensor: TensorMut<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = output.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+        };
         validate_matrix_output::<Scalar::JaccardResult, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
 
         let queries_ptr = fu::SyncConstPtr::new(self.as_ptr());
         let output_ptr = fu::SyncMutPtr::new(output.as_mut_ptr());
-        let packed_ptr = fu::SyncConstPtr::new(packed_right.as_ptr());
+        let packed_ptr = fu::SyncConstPtr::new(packed_right.packed()?);
         let query_stride = self.stride_bytes(0) as usize;
         let output_stride = output.stride_bytes(0) as usize;
         let num_threads = pool.threads_count().max(1);
@@ -763,7 +728,8 @@ where
     where
         Self::Alloc: Clone,
     {
-        let (rows, columns, _) = validate_packed_input(self, packed_right)?;
+        let (rows, _) = validate_matrix_input(self)?;
+        let columns = packed_right.shape()?.columns;
         let mut output = Tensor::full_in(&[rows, columns], Scalar::JaccardResult::default(), self.allocator().clone())?;
         self.jaccards_packed_parallel_into(packed_right, &mut output, pool)?;
         Ok(output)
@@ -793,7 +759,7 @@ where
         &self,
         pool: &mut fu::ThreadPool,
     ) -> Result<Tensor<Scalar::JaccardResult, Alloc, MAX_RANK>, Error> {
-        let (vector_count, _) = validate_symmetric_input(self)?;
+        let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
             Tensor::full_in(&[vector_count, vector_count], Scalar::JaccardResult::default(), self.allocator().clone())?;
         self.jaccards_symmetric_parallel_into(&mut result, pool)?;
@@ -810,7 +776,7 @@ where
     where
         OutputTensor: TensorMut<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::JaccardResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
         let num_threads = pool.threads_count().max(1);
         let vectors_ptr = fu::SyncConstPtr::new(self.as_ptr());
@@ -854,7 +820,7 @@ impl<'queries, Scalar: Hammings, const MAX_RANK: usize, Alloc: Allocator>
     where
         Alloc: Clone,
     {
-        let (vector_count, _) = validate_symmetric_input(self)?;
+        let (vector_count, _) = validate_matrix_input(self)?;
         let mut result = Tensor::full_in(&[vector_count, vector_count], u32::default(), self.allocator().clone())?;
         self.hammings_symmetric_into(&mut result)?;
         Ok(result)
@@ -869,7 +835,7 @@ impl<'queries, Scalar: Hammings, const MAX_RANK: usize, Alloc: Allocator>
     where
         OutputTensor: TensorMut<u32, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<u32, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
         unsafe {
             Scalar::hammings_symmetric(
@@ -895,7 +861,7 @@ impl<'queries, Scalar: Jaccards, const MAX_RANK: usize, Alloc: Allocator>
     where
         Alloc: Clone,
     {
-        let (vector_count, _) = validate_symmetric_input(self)?;
+        let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
             Tensor::full_in(&[vector_count, vector_count], Scalar::JaccardResult::default(), self.allocator().clone())?;
         self.jaccards_symmetric_into(&mut result)?;
@@ -911,7 +877,7 @@ impl<'queries, Scalar: Jaccards, const MAX_RANK: usize, Alloc: Allocator>
     where
         OutputTensor: TensorMut<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::JaccardResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
         unsafe {
             Scalar::jaccards_symmetric(

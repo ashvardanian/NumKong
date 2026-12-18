@@ -67,7 +67,7 @@ private func pairwise<T: SendableMetatype>(
 
 private func packed<T: NumKongDotsMatrixElement & SendableMetatype>(
     _ name: String, _ depth: Int, _ make: @escaping @Sendable (Int) -> [T],
-    _ op: @escaping @Sendable (Tensor<T>, PackedMatrix<T>) throws -> Any
+    _ op: @escaping @Sendable (Tensor<T>, DotsPackedMatrix<T>) throws -> Any
 ) -> Workload {
     Workload(testDescription: "\(name) packed") {
         let a = try Tensor<T>.fromArray(make(matrixHeight * depth), rows: matrixHeight, columns: depth)

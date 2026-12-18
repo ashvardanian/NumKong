@@ -30,12 +30,15 @@ NUMKONG_API nk_status_t nk_find_kernel_punned(nk_kernel_kind_t kind, nk_dtype_t 
     case nk_kernel_sqeuclideans3d_k:
     case nk_kernel_haversines_pack_size_k:
     case nk_kernel_haversines_pack_k:
+    case nk_kernel_haversines_packed_shape_k:
     case nk_kernel_haversines_packed_k:
     case nk_kernel_vincentys_pack_size_k:
     case nk_kernel_vincentys_pack_k:
+    case nk_kernel_vincentys_packed_shape_k:
     case nk_kernel_vincentys_packed_k:
     case nk_kernel_terrain_pack_size_k:
     case nk_kernel_terrain_pack_k:
+    case nk_kernel_terrain_packed_shape_k:
     case nk_kernel_terrain_heights_packed_k:
     case nk_kernel_clearances_packed_k: return nk_geospatial_find_kernel(kind, dtype, capabilities, kernel, capability);
     case nk_kernel_kld_k:

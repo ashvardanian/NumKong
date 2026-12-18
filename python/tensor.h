@@ -82,6 +82,45 @@ typedef struct Tensor {
 } Tensor;
 
 /**
+ *  @brief Storage for a packed right operand or a ragged key and value cache.
+ *
+ *  The owning Python type selects the operation family. The header inside the packed bytes
+ *  describes its dimensions and layout. A caller-provided tensor can have spare capacity, so
+ *  its allocation size need not equal the size of the pack.
+ */
+typedef struct PackedBuffer {
+    PyObject_VAR_HEAD
+
+    /** Input dtype selecting the packer and the matching shape reader. */
+    nk_dtype_t dtype;
+
+    /** Bytes occupied by the pack, including its header and any layout padding. */
+    nk_size_t bytes;
+
+    /** The caller's @c out tensor or a unified copy, strongly referenced, or NULL inline. */
+    Tensor *storage;
+
+    /** Inline bytes of a host pack, empty when @ref storage owns the allocation. */
+    nk_byte_t start[];
+} PackedBuffer;
+
+PackedBuffer *PackedBuffer_new(PyTypeObject *type, nk_dtype_t dtype, nk_size_t bytes, Tensor *storage);
+void PackedBuffer_dealloc(PyObject *self);
+
+/** Find the capabilities of the device holding @p packed, returning 0 with a Python error set. */
+int PackedBuffer_capabilities(PackedBuffer const *packed, nk_capability_t *capabilities);
+PyObject *PackedBuffer_get_dtype(PyObject *self, void *closure);
+PyObject *PackedBuffer_get_nbytes(PyObject *self, void *closure);
+
+static inline void *PackedBuffer_data(PackedBuffer const *packed) {
+    return packed->storage ? (void *)packed->storage->data : (void *)packed->start;
+}
+
+static inline DLDevice PackedBuffer_device(PackedBuffer const *packed) {
+    return packed->storage ? packed->storage->device : (DLDevice) {kDLCPU, 0};
+}
+
+/**
  *  @brief Iterator for Tensor.
  *
  *  Iterates over the first dimension of a Tensor, yielding views (for rank > 1) or scalars (for
@@ -154,6 +193,10 @@ extern PyType_Spec TensorIter_spec;
  *  @return New Tensor, or NULL on allocation failure.
  */
 Tensor *Tensor_new(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape);
+
+/** Allocate an uninitialized Tensor in the unified memory of @p capabilities on @p stream. */
+Tensor *Tensor_new_unified(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape, nk_capability_t capabilities,
+                           nk_stream_t stream);
 
 /**
  *  @brief Create a view into an existing Tensor.

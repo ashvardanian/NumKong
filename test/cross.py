@@ -297,6 +297,7 @@ def test_dots_packed_matches_the_precise_matmul(
     assert a_tensor.shape == (rows, depth)
     assert b_tensor.shape == (columns, depth)
     b_packed = nk.dots_pack(b_tensor, dtype=dtype, capabilities=capabilities)
+    assert b_packed.shape == (columns, depth)
     result_ns, result = timed_call(nk.dots_packed, a_tensor, b_packed, capabilities=capabilities)
     result = np.asarray(result)
 
@@ -310,7 +311,7 @@ def test_dots_packed_matches_the_precise_matmul(
     # out= must match the allocated result
     out_dtype = str(result.dtype)  # kernel output dtype depends on input
     out = nk.zeros((rows, columns), dtype=out_dtype)
-    workspace = nk.dots_packed_workspace(a_tensor, b_packed, capabilities=capabilities)
+    workspace = nk.dots_packed_workspace(a_tensor, b_packed, columns=out.shape[1], capabilities=capabilities)
     assert isinstance(workspace, nk.Workspace)
     assert (workspace.fastest_bytes, workspace.smallest_bytes, workspace.bytes_per_slot) == (0, 0, 0)
     nk.dots_packed(a_tensor, b_packed, out=out, workspace=bytearray(1), capabilities=capabilities)
@@ -347,7 +348,7 @@ def test_dots_packed_gradients_match_the_float64_reference(
     b_raw, b_base = make_random((columns, depth), dtype, np_rng)
     c_gradient = np_rng.standard_normal((rows, columns)).astype(np.float32)
     b_transposed = nk.dots_pack(make_nk(b_raw, dtype), transposed=True, capabilities=capabilities)
-    assert (b_transposed.columns, b_transposed.depth) == (depth, columns)
+    assert b_transposed.shape == (depth, columns)
 
     fused = np.full((max(rows, columns), 2 * depth + 3), np.nan, dtype=np.float32)
     workspace = nk.dots_packed_gradients_workspace(
@@ -392,14 +393,12 @@ def test_dots_packed_gradients_match_the_float64_reference(
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @requires_cuda_or_rocm
 def test_gpu_dots_score_alike_on_a_caller_workspace_and_their_own(np_rng: np.random.Generator):
-    """GPU float64 dots_packed, angulars_packed and dots_symmetric, whose CUDA Tensor Core kernels
-    need a workspace, score as the host does both in a device Tensor of the queried bytes and in the
-    one the binding allocates and frees per call without workspace=, and refuse a shorter one."""
+    """GPU float64 products score alike in a caller workspace and their own, and refuse a short one."""
     rows, columns, depth = 3, 4, 8192
     a = nk.Tensor(np_rng.standard_normal((rows, depth)))
     b = nk.Tensor(np_rng.standard_normal((columns, depth)))
     a_gpu = a.copy(capabilities=GPU)
-    storage = nk.zeros((nk.PackedMatrix.pack_size(columns, depth, "float64", capabilities=GPU),), dtype="uint8")
+    storage = nk.zeros((nk.DotsPackedMatrix.pack_size(columns, depth, "float64", capabilities=GPU),), dtype="uint8")
     packed = nk.dots_pack(b.copy(capabilities=GPU), out=storage.copy(capabilities=GPU), capabilities=GPU)
     calls = [
         (nk.dots_packed(a, nk.dots_pack(b)), nk.dots_packed_workspace, nk.dots_packed, (a_gpu, packed)),
@@ -426,8 +425,7 @@ def test_gpu_dots_score_alike_on_a_caller_workspace_and_their_own(np_rng: np.ran
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("dtype", ["bfloat16", "float16"])
 def test_dots_packed_gradients_take_dots_packed_of_the_narrowed_gradient(capabilities, dtype):
-    """The gradient of a is dots_packed of c_gradient narrowed into a's dtype, bit for bit, even where
-    the narrowing or the products leave the dtype's range."""
+    """The gradient of a is dots_packed of the narrowed c_gradient bit for bit, even out of range."""
     extreme = 3.4028235e38 if dtype == "bfloat16" else 65536.0
     cases = [
         ([[extreme, 1.0]], [[1.0, 0.0], [0.0, 1.0]]),
@@ -482,7 +480,8 @@ def test_dots_pack_infers_the_input_dtype(dtype, np_rng: np.random.Generator):
     a, _ = make_random((rows, depth), dtype, np_rng)
     b, _ = make_random((columns, depth), dtype, np_rng)
 
-    packed = nk.dots_pack(b)  # no dtype= argument
+    packed = nk.dots_pack(b)
+    assert nk.dots_pack(b, dtype=None).dtype == packed.dtype
     result = np.asarray(nk.dots_packed(a, packed))
 
     expected = a.astype(np.float64) @ b.astype(np.float64).T
@@ -491,7 +490,7 @@ def test_dots_pack_infers_the_input_dtype(dtype, np_rng: np.random.Generator):
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 def test_matmul_operator_multiplies_by_a_packed_matrix(np_rng: np.random.Generator):
-    """Test the @ operator with a PackedMatrix (Tensor @ PackedMatrix), which takes no mask, so packs with the default."""
+    """Tensor @ DotsPackedMatrix uses the default capabilities."""
     rows, columns, depth = 8, 16, 64
     a_matrix, _ = make_random((rows, depth), "float32", np_rng)
     b_matrix, _ = make_random((columns, depth), "float32", np_rng)
@@ -501,7 +500,10 @@ def test_matmul_operator_multiplies_by_a_packed_matrix(np_rng: np.random.Generat
     np.copyto(a_tensor_view, a_matrix)
 
     b_packed = nk.dots_pack(b_matrix, dtype="float32")
+    assert isinstance(b_packed, nk.DotsPackedMatrix)
     result = np.asarray(a_tensor @ b_packed)
+    with pytest.raises(ValueError, match="unexpected dimensions"):
+        nk.dots_packed(a_tensor, b_packed, out=nk.zeros((rows, columns - 1), dtype=result.dtype.name))
     expected = a_matrix @ b_matrix.T
 
     assert_allclose(result, expected, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
@@ -607,7 +609,8 @@ def test_packed_kernels_refuse_another_familys_pack(np_rng: np.random.Generator)
     dots_packed = nk.dots_pack(b_float, dtype="float32")
 
     bits = np_rng.integers(2, size=(5, 64)).astype(np.uint8)
-    hamming_packed = nk.hammings_pack(np.packbits(bits, axis=1, bitorder="little"), dtype="uint1")
+    hamming_packed = nk.hammings_pack(np.packbits(bits, axis=1, bitorder="little"), dtype=None)
+    assert hamming_packed.shape == bits.shape
 
     with pytest.raises(TypeError):
         nk.jaccards_packed(

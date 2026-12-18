@@ -47,7 +47,7 @@
 //! let a = &[1.0_f32, 2.0, 3.0];
 //! let b = &[4.0_f32, 5.0, 6.0];
 //!
-//! let dot_product = f32::dot(a, b);
+//! let dot = f32::dot(a, b);
 //! let angular_dist = f32::angular(a, b);
 //! let l2sq_dist = f32::sqeuclidean(a, b);
 //!
@@ -81,7 +81,7 @@
 //! The `SpatialSimilarity` trait, combining `Dot`, `Angular`, `Euclidean`, covers:
 //!
 //! - `dot(a, b)`: Computes dot product between two slices.
-//! - `angular(a, b)` / `cosine(a, b)`: Computes angular distance (1 − cosine similarity).
+//! - `angular(a, b)`: Computes angular distance (1 − cosine similarity).
 //! - `sqeuclidean(a, b)`: Computes squared Euclidean distance.
 //! - `euclidean(a, b)`: Computes Euclidean distance.
 //!
@@ -163,7 +163,7 @@ pub use types::{
 pub use scalar::Roots;
 
 // Re-export dot / spatial traits
-pub use dot::{Dot, VDot};
+pub use dot::{Dot, DotOps, VDot};
 pub use spatial::{Angular, Euclidean, SpatialSimilarity};
 
 // Re-export set traits
@@ -186,10 +186,10 @@ pub use curved::{Bilinear, Mahalanobis};
 
 // Re-export many-to-many shape distances
 pub use alignments::{Alignments, Superposition};
-pub use shapes::{Shapes, ShapesPackedMatrix, Workspace};
+pub use shapes::{Shapes, ShapesPackedMatrix, ShapesPackedShape, Workspace};
 
 // Re-export geospatial
-pub use geospatial::{HaversinesPackedMatrix, SqEuclideans3D, VincentysPackedMatrix};
+pub use geospatial::{GeospatialPackedShape, HaversinesPackedMatrix, SqEuclideans3D, VincentysPackedMatrix};
 
 // Re-export sparse
 pub use sparse::{SparseDot, SparseIntersect};
@@ -208,16 +208,18 @@ pub use capabilities::{Capabilities, Capability, Scope, Status, Stream, UnifiedA
 // Re-export tensor types
 pub use tensor::{
     AllocError, Allocator, AxisIterator, AxisIteratorMut, CopyFrom, DEFAULT_ALIGNMENT, DEFAULT_MAX_RANK, Error, Fill,
-    Global, Matrix, MatrixSpan, MatrixView, MinMaxResult, RangeStep, ScaledTensor, ScaledTensorSpan, ScaledTensorView,
-    SliceArg, SliceRange, SliceSpec, Tensor, TensorDims, TensorIterator, TensorMut, TensorRef, TensorSpan,
-    TensorSpanDims, TensorSpanIterator, TensorView, TensorViewDims, TensorViewIterator,
+    Global, KeepDims, Matrix, MatrixSpan, MatrixView, MinMaxResult, RangeStep, ScaledTensor, ScaledTensorSpan,
+    ScaledTensorView, SliceArg, SliceRange, SliceSpec, Tensor, TensorDims, TensorIterator, TensorMut, TensorRef,
+    TensorSpan, TensorSpanDims, TensorSpanIterator, TensorView, TensorViewDims, TensorViewIterator,
 };
 
 // Re-export batched GEMM types
 #[cfg(feature = "parallel")]
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
 pub use dots::DotsPackedParallelOps;
-pub use dots::{Dots, DotsGradients, DotsPackedGradientsOps, DotsPackedMatrix, DotsPackedOps, SymmetricDotsOps};
+pub use dots::{
+    Dots, DotsGradients, DotsPackedGradientsOps, DotsPackedMatrix, DotsPackedOps, DotsPackedShape, SymmetricDotsOps,
+};
 
 // Re-export batched spatial-distance types
 pub use spatials::{
@@ -237,20 +239,21 @@ pub use sets::{HammingsPackedParallelOps, JaccardsPackedParallelOps};
 pub use vector::{Vector, VectorIndex, VectorIterator, VectorSpan, VectorSpanIterator, VectorView, VectorViewIterator};
 
 // Re-export maxsim and attention types
-pub use attention::{Attention, AttentionPackedMatrix, AttentionRope};
+pub use attention::{Attention, AttentionPackedMatrix, AttentionPackedOps, AttentionPackedShape, AttentionRope};
 
-pub use maxsim::{MaxSim, MaxSimPackedMatrix};
+pub use maxsim::{MaxSim, MaxSimPackedMatrix, MaxSimPackedShape};
 
 /// Prelude: `use numkong::prelude::*;` brings the core containers and every extension trait into
-/// scope, so the `.sum_all` / `.dots_packed` / `.sin` methods light up without importing each
-/// trait by name.
+/// scope, so the `.sum` / `.dots_packed` / `.sin` methods light up without importing each trait by
+/// name.
 pub mod prelude {
     pub use crate::{
-        AllCloseOps, AngularsPackedOps, AttentionRope, BitwiseReductionsOps, BlendOps, CastOps, DenseToScaledOps,
-        DotsPackedGradientsOps, DotsPackedMatrix, DotsPackedOps, EachRmsCast, EachRmsNorm, EachSwiGlu,
-        EuclideansPackedOps, FmaOps, HammingsPackedOps, JaccardsPackedOps, Matrix, MinMaxOps, MomentsOps, Reductions,
-        ScaleOps, ScaledTensor, SumOps, Tensor, TensorMut, TensorRef, TensorSpan, TensorView, TrigAtanOps, TrigCosOps,
-        TrigSinOps, Vector, VectorSpan, VectorView,
+        AllCloseOps, AngularsPackedOps, AttentionPackedOps, AttentionRope, BitwiseReductionsOps, BlendOps, CastOps,
+        DenseToScaledOps, DotOps, DotsPackedGradientsOps, DotsPackedMatrix, DotsPackedOps, EachRmsCast, EachRmsNorm,
+        EachSwiGlu, EuclideansPackedOps, FmaOps, HammingsPackedOps, JaccardsPackedOps, Matrix, MinMaxOps, MomentsOps,
+        Reductions, ScaleOps, ScaledTensor, SumOps, SymmetricAngularsOps, SymmetricDotsOps, SymmetricEuclideansOps,
+        SymmetricHammingsOps, SymmetricJaccardsOps, Tensor, TensorMut, TensorRef, TensorSpan, TensorView, TrigAtanOps,
+        TrigCosOps, TrigSinOps, Vector, VectorSpan, VectorView,
     };
 
     #[cfg(feature = "parallel")]
@@ -303,8 +306,8 @@ mod tests {
         let docs_view = documents.view();
         let queries_packed = MaxSimPackedMatrix::new(&queries_view).unwrap();
         let docs_packed = MaxSimPackedMatrix::new(&docs_view).unwrap();
-        assert_eq!(queries_packed.shape(), (4, 16));
-        assert_eq!(docs_packed.shape(), (8, 16));
+        assert_eq!(queries_packed.shape().unwrap(), MaxSimPackedShape { vectors: 4, depth: 16 });
+        assert_eq!(docs_packed.shape().unwrap(), MaxSimPackedShape { vectors: 8, depth: 16 });
         let score = queries_packed.score(&docs_packed).unwrap();
         assert!(score.is_finite(), "MaxSim score must be finite, got {score}");
     }
@@ -318,13 +321,12 @@ mod tests {
         let offsets = [0u32, 10, 24];
 
         let kv = AttentionPackedMatrix::new(&keys.view(), &values.view(), depth, &offsets, None).unwrap();
-        assert_eq!(kv.segments(), 2);
-        assert_eq!(kv.heads(), heads);
-        assert_eq!(kv.depth(), depth);
-        assert_eq!(kv.tokens(), tokens);
+        let shape = kv.shape().unwrap();
+        assert_eq!((shape.heads, shape.depth, shape.segments), (heads, depth, 2));
+        assert_eq!(kv.tokens().unwrap(), tokens);
 
         // With constant V, softmax weights sum to 1 → every output equals V's value.
-        let outputs = kv.attention(&keys.view(), &offsets, None, usize::MAX, usize::MAX).unwrap();
+        let outputs = keys.view().attention(&kv, heads, depth, &offsets, None, usize::MAX, usize::MAX).unwrap();
         assert_eq!(outputs.shape(), [tokens, heads * depth]);
         for &x in outputs.as_slice() {
             assert!((x - 0.5).abs() < 1e-2, "expected 0.5, got {x}");
@@ -347,22 +349,22 @@ mod tests {
         // Same geometry repacked in place → allocation reused, capacity unchanged.
         kv.pack_into(&small.view(), &small.view(), depth, &small_off, None).unwrap();
         assert_eq!(kv.capacity(), cap0, "same-size repack must reuse the buffer");
-        assert_eq!(kv.tokens(), 10);
+        assert_eq!(kv.tokens().unwrap(), 10);
 
         // Larger geometry → capacity grows, never shrinks.
         kv.pack_into(&big.view(), &big.view(), depth, &big_off, None).unwrap();
         assert!(kv.capacity() >= cap0, "grow must not shrink capacity");
-        assert_eq!(kv.tokens(), 24);
-        assert_eq!(kv.segments(), 2);
+        assert_eq!(kv.tokens().unwrap(), 24);
+        assert_eq!(kv.shape().unwrap().segments, 2);
 
         // clear() keeps the allocation for the next reuse.
         let cap_big = kv.capacity();
         kv.clear();
-        assert_eq!(kv.tokens(), 0);
+        assert!(kv.tokens().is_err());
         assert_eq!(kv.capacity(), cap_big, "clear keeps the allocation");
 
         kv.pack_into(&small.view(), &small.view(), depth, &small_off, None).unwrap();
-        let outputs = kv.attention(&small.view(), &small_off, None, usize::MAX, usize::MAX).unwrap();
+        let outputs = small.view().attention(&kv, heads, depth, &small_off, None, usize::MAX, usize::MAX).unwrap();
         assert_eq!(outputs.shape(), [10, heads * depth]);
     }
 
@@ -386,11 +388,22 @@ mod tests {
         let values = Tensor::<bf16>::from_slice(&rows, &[tokens, heads * depth]).unwrap();
         let kv = AttentionPackedMatrix::new(&keys.view(), &values.view(), depth, &offsets, None).unwrap();
 
-        let sequential = kv.attention(&keys.view(), &offsets, None, usize::MAX, usize::MAX).unwrap();
+        let sequential = keys.view().attention(&kv, heads, depth, &offsets, None, usize::MAX, usize::MAX).unwrap();
         let topology = fu::Topology::new().unwrap();
         let mut pool = fu::ThreadPool::spawn(&topology, 4).unwrap();
         let mut parallel = Tensor::<f32>::full(&[tokens, heads * depth], f32::NAN).unwrap();
-        kv.attention_parallel_into(&keys.view(), &offsets, None, usize::MAX, usize::MAX, &mut parallel, &mut pool)
+        keys.view()
+            .attention_parallel_into(
+                &kv,
+                heads,
+                depth,
+                &offsets,
+                None,
+                usize::MAX,
+                usize::MAX,
+                &mut parallel,
+                &mut pool,
+            )
             .unwrap();
 
         // Tasks are independent and write disjoint rows, each the mean token index of its segment
@@ -421,8 +434,8 @@ mod tests {
         let predicted = AttentionPackedMatrix::<bf16>::pack_size(heads, depth, &offsets, Capabilities::CPUS).unwrap();
 
         // Serial pack via the typed constructor.
-        let kv_serial = AttentionPackedMatrix::new(&keys.view(), &values.view(), depth, &offsets, None).unwrap();
-        assert_eq!(kv_serial.as_bytes().len(), predicted, "pack_size must predict the blob size");
+        let kv_sequential = AttentionPackedMatrix::new(&keys.view(), &values.view(), depth, &offsets, None).unwrap();
+        assert_eq!(kv_sequential.as_bytes().len(), predicted, "pack_size must predict the blob size");
 
         // Parallel pack must yield a byte-identical blob.
         let topology = fu::Topology::new().unwrap();
@@ -430,12 +443,15 @@ mod tests {
         let kv_parallel =
             AttentionPackedMatrix::new_parallel(&keys.view(), &values.view(), depth, &offsets, None, &mut pool)
                 .unwrap();
-        assert_eq!(kv_serial.as_bytes(), kv_parallel.as_bytes(), "parallel pack must match serial pack");
+        assert_eq!(kv_sequential.as_bytes(), kv_parallel.as_bytes(), "parallel pack must match serial pack");
 
         // Serial and parallel attention must agree within the output type's tolerance.
-        let serial = kv_serial.attention(&keys.view(), &offsets, None, usize::MAX, usize::MAX).unwrap();
-        let par_alloc =
-            kv_parallel.attention_parallel(&keys.view(), &offsets, None, usize::MAX, usize::MAX, &mut pool).unwrap();
+        let serial =
+            keys.view().attention(&kv_sequential, heads, depth, &offsets, None, usize::MAX, usize::MAX).unwrap();
+        let par_alloc = keys
+            .view()
+            .attention_parallel(&kv_parallel, heads, depth, &offsets, None, usize::MAX, usize::MAX, &mut pool)
+            .unwrap();
         assert_slices_close(par_alloc.as_slice(), serial.as_slice(), "attention_parallel");
     }
 

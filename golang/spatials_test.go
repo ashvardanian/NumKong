@@ -2,6 +2,7 @@
 //
 // File: golang/spatials_test.go
 // Author: Ash Vardanian
+// Date: September 25, 2026
 
 package numkong_test
 
@@ -17,16 +18,24 @@ func TestAngularsPackedF64(t *testing.T) {
 	a := []float64{1, 2, 3, 4, 5, 6}
 	b := []float64{7, 8, 9, 1, 0, 1}
 
-	bPacked := numkong.NewDotsPackedMatrixF64(b, columns, depth)
+	bPacked, err := numkong.NewDotsPackedMatrixF64(b, columns, depth)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	result := make([]float64, rows*columns)
-	numkong.AngularsPackedF64(a, bPacked, result, rows)
+	if err := numkong.AngularsPackedF64(a, bPacked, result, rows); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < rows; i++ {
 		for j := 0; j < columns; j++ {
 			aVec := a[i*depth : (i+1)*depth]
 			bVec := b[j*depth : (j+1)*depth]
-			expected := numkong.AngularF64(aVec, bVec)
+			expected, err := numkong.AngularF64(aVec, bVec)
+			if err != nil {
+				t.Fatal(err)
+			}
 			got := result[i*columns+j]
 			if math.Abs(got-expected) > 0.01 {
 				t.Errorf("AngularsPackedF64[%d][%d]: expected %v, got %v", i, j, expected, got)
@@ -40,16 +49,24 @@ func TestAngularsPackedF32(t *testing.T) {
 	a := []float32{1, 2, 3, 4, 5, 6}
 	b := []float32{7, 8, 9, 1, 0, 1}
 
-	bPacked := numkong.NewDotsPackedMatrixF32(b, columns, depth)
+	bPacked, err := numkong.NewDotsPackedMatrixF32(b, columns, depth)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	result := make([]float64, rows*columns)
-	numkong.AngularsPackedF32(a, bPacked, result, rows)
+	if err := numkong.AngularsPackedF32(a, bPacked, result, rows); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < rows; i++ {
 		for j := 0; j < columns; j++ {
 			aVec := a[i*depth : (i+1)*depth]
 			bVec := b[j*depth : (j+1)*depth]
-			expected := numkong.AngularF32(aVec, bVec)
+			expected, err := numkong.AngularF32(aVec, bVec)
+			if err != nil {
+				t.Fatal(err)
+			}
 			got := result[i*columns+j]
 			if math.Abs(got-expected) > 0.01 {
 				t.Errorf("AngularsPackedF32[%d][%d]: expected %v, got %v", i, j, expected, got)
@@ -63,16 +80,24 @@ func TestAngularsPackedI8(t *testing.T) {
 	a := []int8{1, 2, 3, 4, 5, 6}
 	b := []int8{7, 8, 9, 1, 0, 1}
 
-	bPacked := numkong.NewDotsPackedMatrixI8(b, columns, depth)
+	bPacked, err := numkong.NewDotsPackedMatrixI8(b, columns, depth)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	result := make([]float32, rows*columns)
-	numkong.AngularsPackedI8(a, bPacked, result, rows)
+	if err := numkong.AngularsPackedI8(a, bPacked, result, rows); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < rows; i++ {
 		for j := 0; j < columns; j++ {
 			aVec := a[i*depth : (i+1)*depth]
 			bVec := b[j*depth : (j+1)*depth]
-			expected := numkong.AngularI8(aVec, bVec)
+			expected, err := numkong.AngularI8(aVec, bVec)
+			if err != nil {
+				t.Fatal(err)
+			}
 			got := result[i*columns+j]
 			if math.Abs(float64(got-expected)) > 0.01 {
 				t.Errorf("AngularsPackedI8[%d][%d]: expected %v, got %v", i, j, expected, got)
@@ -86,16 +111,24 @@ func TestAngularsPackedU8(t *testing.T) {
 	a := []uint8{1, 2, 3, 4, 5, 6}
 	b := []uint8{7, 8, 9, 1, 0, 1}
 
-	bPacked := numkong.NewDotsPackedMatrixU8(b, columns, depth)
+	bPacked, err := numkong.NewDotsPackedMatrixU8(b, columns, depth)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	result := make([]float32, rows*columns)
-	numkong.AngularsPackedU8(a, bPacked, result, rows)
+	if err := numkong.AngularsPackedU8(a, bPacked, result, rows); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < rows; i++ {
 		for j := 0; j < columns; j++ {
 			aVec := a[i*depth : (i+1)*depth]
 			bVec := b[j*depth : (j+1)*depth]
-			expected := numkong.AngularU8(aVec, bVec)
+			expected, err := numkong.AngularU8(aVec, bVec)
+			if err != nil {
+				t.Fatal(err)
+			}
 			got := result[i*columns+j]
 			if math.Abs(float64(got-expected)) > 0.01 {
 				t.Errorf("AngularsPackedU8[%d][%d]: expected %v, got %v", i, j, expected, got)
@@ -109,16 +142,24 @@ func TestEuclideansPackedF64(t *testing.T) {
 	a := []float64{1, 2, 3, 4, 5, 6}
 	b := []float64{7, 8, 9, 1, 0, 1}
 
-	bPacked := numkong.NewDotsPackedMatrixF64(b, columns, depth)
+	bPacked, err := numkong.NewDotsPackedMatrixF64(b, columns, depth)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	result := make([]float64, rows*columns)
-	numkong.EuclideansPackedF64(a, bPacked, result, rows)
+	if err := numkong.EuclideansPackedF64(a, bPacked, result, rows); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < rows; i++ {
 		for j := 0; j < columns; j++ {
 			aVec := a[i*depth : (i+1)*depth]
 			bVec := b[j*depth : (j+1)*depth]
-			expected := numkong.EuclideanF64(aVec, bVec)
+			expected, err := numkong.EuclideanF64(aVec, bVec)
+			if err != nil {
+				t.Fatal(err)
+			}
 			got := result[i*columns+j]
 			if math.Abs(got-expected) > 0.01 {
 				t.Errorf("EuclideansPackedF64[%d][%d]: expected %v, got %v", i, j, expected, got)
@@ -132,16 +173,24 @@ func TestEuclideansPackedF32(t *testing.T) {
 	a := []float32{1, 2, 3, 4, 5, 6}
 	b := []float32{7, 8, 9, 1, 0, 1}
 
-	bPacked := numkong.NewDotsPackedMatrixF32(b, columns, depth)
+	bPacked, err := numkong.NewDotsPackedMatrixF32(b, columns, depth)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	result := make([]float64, rows*columns)
-	numkong.EuclideansPackedF32(a, bPacked, result, rows)
+	if err := numkong.EuclideansPackedF32(a, bPacked, result, rows); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < rows; i++ {
 		for j := 0; j < columns; j++ {
 			aVec := a[i*depth : (i+1)*depth]
 			bVec := b[j*depth : (j+1)*depth]
-			expected := numkong.EuclideanF32(aVec, bVec)
+			expected, err := numkong.EuclideanF32(aVec, bVec)
+			if err != nil {
+				t.Fatal(err)
+			}
 			got := result[i*columns+j]
 			if math.Abs(got-expected) > 0.01 {
 				t.Errorf("EuclideansPackedF32[%d][%d]: expected %v, got %v", i, j, expected, got)
@@ -155,16 +204,24 @@ func TestEuclideansPackedI8(t *testing.T) {
 	a := []int8{1, 2, 3, 4, 5, 6}
 	b := []int8{7, 8, 9, 1, 0, 1}
 
-	bPacked := numkong.NewDotsPackedMatrixI8(b, columns, depth)
+	bPacked, err := numkong.NewDotsPackedMatrixI8(b, columns, depth)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	result := make([]float32, rows*columns)
-	numkong.EuclideansPackedI8(a, bPacked, result, rows)
+	if err := numkong.EuclideansPackedI8(a, bPacked, result, rows); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < rows; i++ {
 		for j := 0; j < columns; j++ {
 			aVec := a[i*depth : (i+1)*depth]
 			bVec := b[j*depth : (j+1)*depth]
-			expected := numkong.EuclideanI8(aVec, bVec)
+			expected, err := numkong.EuclideanI8(aVec, bVec)
+			if err != nil {
+				t.Fatal(err)
+			}
 			got := result[i*columns+j]
 			if math.Abs(float64(got-expected)) > 0.01 {
 				t.Errorf("EuclideansPackedI8[%d][%d]: expected %v, got %v", i, j, expected, got)
@@ -178,16 +235,24 @@ func TestEuclideansPackedU8(t *testing.T) {
 	a := []uint8{1, 2, 3, 4, 5, 6}
 	b := []uint8{7, 8, 9, 1, 0, 1}
 
-	bPacked := numkong.NewDotsPackedMatrixU8(b, columns, depth)
+	bPacked, err := numkong.NewDotsPackedMatrixU8(b, columns, depth)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	result := make([]float32, rows*columns)
-	numkong.EuclideansPackedU8(a, bPacked, result, rows)
+	if err := numkong.EuclideansPackedU8(a, bPacked, result, rows); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < rows; i++ {
 		for j := 0; j < columns; j++ {
 			aVec := a[i*depth : (i+1)*depth]
 			bVec := b[j*depth : (j+1)*depth]
-			expected := numkong.EuclideanU8(aVec, bVec)
+			expected, err := numkong.EuclideanU8(aVec, bVec)
+			if err != nil {
+				t.Fatal(err)
+			}
 			got := result[i*columns+j]
 			if math.Abs(float64(got-expected)) > 0.01 {
 				t.Errorf("EuclideansPackedU8[%d][%d]: expected %v, got %v", i, j, expected, got)
@@ -200,7 +265,9 @@ func TestAngularsSymmetricF64(t *testing.T) {
 	n, depth := 3, 3
 	vectors := []float64{1, 0, 0, 0, 1, 0, 0, 0, 1}
 	result := make([]float64, n*n)
-	numkong.AngularsSymmetricF64(vectors, n, depth, result)
+	if err := numkong.AngularsSymmetricF64(vectors, n, depth, result); err != nil {
+		t.Fatal(err)
+	}
 
 	// Diagonal should be 0, the distance to self
 	for i := 0; i < n; i++ {
@@ -222,7 +289,9 @@ func TestAngularsSymmetricF32(t *testing.T) {
 	n, depth := 3, 3
 	vectors := []float32{1, 0, 0, 0, 1, 0, 0, 0, 1}
 	result := make([]float64, n*n)
-	numkong.AngularsSymmetricF32(vectors, n, depth, result)
+	if err := numkong.AngularsSymmetricF32(vectors, n, depth, result); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < n; i++ {
 		if math.Abs(result[i*n+i]) > 0.01 {
@@ -235,7 +304,9 @@ func TestAngularsSymmetricI8(t *testing.T) {
 	n, depth := 3, 3
 	vectors := []int8{1, 0, 0, 0, 1, 0, 0, 0, 1}
 	result := make([]float32, n*n)
-	numkong.AngularsSymmetricI8(vectors, n, depth, result)
+	if err := numkong.AngularsSymmetricI8(vectors, n, depth, result); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < n; i++ {
 		if math.Abs(float64(result[i*n+i])) > 0.01 {
@@ -248,7 +319,9 @@ func TestAngularsSymmetricU8(t *testing.T) {
 	n, depth := 3, 3
 	vectors := []uint8{1, 0, 0, 0, 1, 0, 0, 0, 1}
 	result := make([]float32, n*n)
-	numkong.AngularsSymmetricU8(vectors, n, depth, result)
+	if err := numkong.AngularsSymmetricU8(vectors, n, depth, result); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < n; i++ {
 		if math.Abs(float64(result[i*n+i])) > 0.01 {
@@ -261,7 +334,9 @@ func TestEuclideansSymmetricF64(t *testing.T) {
 	n, depth := 3, 3
 	vectors := []float64{1, 0, 0, 0, 1, 0, 0, 0, 1}
 	result := make([]float64, n*n)
-	numkong.EuclideansSymmetricF64(vectors, n, depth, result)
+	if err := numkong.EuclideansSymmetricF64(vectors, n, depth, result); err != nil {
+		t.Fatal(err)
+	}
 
 	// Diagonal should be 0
 	for i := 0; i < n; i++ {
@@ -284,7 +359,9 @@ func TestEuclideansSymmetricF32(t *testing.T) {
 	n, depth := 3, 3
 	vectors := []float32{1, 0, 0, 0, 1, 0, 0, 0, 1}
 	result := make([]float64, n*n)
-	numkong.EuclideansSymmetricF32(vectors, n, depth, result)
+	if err := numkong.EuclideansSymmetricF32(vectors, n, depth, result); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < n; i++ {
 		if math.Abs(result[i*n+i]) > 0.01 {
@@ -297,7 +374,9 @@ func TestEuclideansSymmetricI8(t *testing.T) {
 	n, depth := 3, 3
 	vectors := []int8{1, 0, 0, 0, 1, 0, 0, 0, 1}
 	result := make([]float32, n*n)
-	numkong.EuclideansSymmetricI8(vectors, n, depth, result)
+	if err := numkong.EuclideansSymmetricI8(vectors, n, depth, result); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < n; i++ {
 		if math.Abs(float64(result[i*n+i])) > 0.01 {
@@ -310,7 +389,9 @@ func TestEuclideansSymmetricU8(t *testing.T) {
 	n, depth := 3, 3
 	vectors := []uint8{1, 0, 0, 0, 1, 0, 0, 0, 1}
 	result := make([]float32, n*n)
-	numkong.EuclideansSymmetricU8(vectors, n, depth, result)
+	if err := numkong.EuclideansSymmetricU8(vectors, n, depth, result); err != nil {
+		t.Fatal(err)
+	}
 
 	for i := 0; i < n; i++ {
 		if math.Abs(float64(result[i*n+i])) > 0.01 {

@@ -258,7 +258,7 @@ longitudes = np.radians([-74.0445, -0.1246, 2.2945])
 
 ellipsoid = nk.vincentys_pack(latitudes, longitudes)  # any input dtype is cast to float64
 sphere = nk.haversines_pack(latitudes, longitudes)
-assert len(sphere) == sphere.points == 3 and sphere.shape == (3, 2)
+assert len(sphere) == sphere.shape.points == 3
 
 vincentys = np.asarray(nk.vincentys_packed(ellipsoid, ellipsoid))  # Liberty → Big Ben ≈ 5,589,857 m on WGS-84
 haversines = np.asarray(nk.haversines_packed(sphere, sphere))      # Liberty → Big Ben ≈ 5,574,848 m on the mean sphere
@@ -634,7 +634,8 @@ right_packed = nk.dots_pack(right, dtype="float32")  # pack once, reuse many tim
 scores = nk.dots_packed(left, right_packed)          # equivalent to left @ right.T
 
 assert scores.shape == (128, 10_000)
-assert right_packed.nbytes == nk.PackedMatrix.pack_size(10_000, 768, dtype="float32")
+assert right_packed.shape == right.shape
+assert right_packed.nbytes == nk.DotsPackedMatrix.pack_size(10_000, 768, dtype="float32")
 ```
 
 Important runtime rules from the current implementation:
@@ -644,6 +645,10 @@ Important runtime rules from the current implementation:
 - negative strides are rejected for these matrix kernels
 - `out`, when provided, must be C-contiguous with the expected dtype
 - `rows_begin` and `rows_end` split the left operand rows
+
+On a GPU, packed dots and geodesic distances take the result dimensions from `out` and check the required bytes without waiting for the stream.
+Padding can give different shapes the same byte count, so use the original dimensions when sizing `out`.
+Reading a GPU pack's shape waits for the stream.
 
 The arithmetic advantages are:
 
@@ -655,7 +660,7 @@ The arithmetic advantages are:
 Packing itself does not require aligned caller buffers.
 The packed object owns its internal payload and handles the layout under the hood.
 
-`Tensor @ PackedMatrix` is also supported and maps to the same packed dot-product path.
+`Tensor @ DotsPackedMatrix` is also supported and maps to the same packed dot-product path.
 
 ## Symmetric Kernels for SYRK-Like Workloads
 
@@ -794,6 +799,7 @@ d = nk.maxsim_pack(documents, dtype="float32")
 score = nk.maxsim_packed(q, d)
 
 assert np.isfinite(score)
+assert q.shape == queries.shape
 assert q.nbytes == nk.MaxSimPackedMatrix.pack_size(32, 128, dtype="float32")
 ```
 
@@ -816,15 +822,19 @@ v = nk.Tensor(np.random.randn(tokens, heads * depth).astype(np.float32)).astype(
 kv = nk.attention_pack(k, v, key_offsets=offsets, depth=depth)
 
 queries = nk.Tensor(np.random.randn(tokens, heads * depth).astype(np.float32)).astype("bfloat16")
-out = nk.attention_packed(queries, kv, query_offsets=offsets)
-windowed = nk.attention_packed(queries, kv, query_offsets=offsets, keys_before=3, keys_after=0)
+geometry = dict(key_value_head_count=heads, depth=depth)
+out = nk.attention_packed(queries, kv, query_offsets=offsets, **geometry)
+windowed = nk.attention_packed(queries, kv, query_offsets=offsets, keys_before=3, keys_after=0, **geometry)
 
-assert kv.shape == (kv.key_value_head_count, kv.depth, kv.segments)
+assert kv.shape == (heads, depth, len(lengths))
+assert kv.tokens == tokens
 ```
 
 Queries align to the end of each segment's keys: row `r` of `q` queries over `k` keys sits at position `r + k - q` and sees `keys_before` keys before it and `keys_after` after, `None` being unbounded.
 So `keys_after=0` is causal for prefill and decode alike, and adding `keys_before=w - 1` slides a window of `w` keys.
 Rows that see no key come back as zeros.
+Attention names the K/V head count the cache was packed with, and the depth of a 2-D `q`, so no call reads the cache before queuing: the CPU kernels check them against its header, while a GPU launch relies on the caller to match it.
+Gradients allocated by the call read the key slots from the cache, so they need a host-readable one; on a GPU, pass `key_gradient=` and `value_gradient=`.
 
 For training, the forward also fills a `(tokens, heads)` log-sum-exp, and `attention_packed_gradients` turns it, the output and its gradient into `float32` query, key and value gradients of a BF16 cache under the same band.
 CPUs compute them serially, so the cache is packed with `nk.Capability.SERIAL`:
@@ -833,10 +843,10 @@ CPUs compute them serially, so the cache is packed with `nk.Capability.SERIAL`:
 kv = nk.attention_pack(k, v, key_offsets=offsets, depth=depth, capabilities=nk.Capability.SERIAL)
 log_sum_exp = np.empty((tokens, heads), dtype=np.float32)
 serial = nk.Capability.SERIAL
-out = nk.attention_packed(queries, kv, query_offsets=offsets, keys_after=0, log_sum_exp=log_sum_exp, capabilities=serial)
+out = nk.attention_packed(queries, kv, query_offsets=offsets, **geometry, keys_after=0, log_sum_exp=log_sum_exp, capabilities=serial)
 output_gradient = np.random.randn(tokens, heads * depth).astype(np.float32)
 query_gradient, key_gradient, value_gradient = nk.attention_packed_gradients(
-    queries, kv, query_offsets=offsets, output=out, output_gradient=output_gradient,
+    queries, kv, query_offsets=offsets, **geometry, output=out, output_gradient=output_gradient,
     log_sum_exp=log_sum_exp, keys_after=0, capabilities=serial)
 ```
 
@@ -893,7 +903,8 @@ Every function that runs kernels takes the mask as `capabilities=` and a GPU str
 It defaults to every CPU capability, which the library clamps to the enabled ones, so the binding keeps no mask of its own.
 A GPU bit in it runs a function with GPU kernels on that GPU, which then needs `out=` there, while a function without them keeps the CPU bits.
 GPU tensors dispatch with their own device's mask, see [GPU Tensors through DLPack](#gpu-tensors-through-dlpack).
-Packed operands, like `PackedMatrix`, keep no mask: each capability lays its packs out differently and stamps them, so a call reading a pack takes the mask it was packed with and raises `ValueError` for another.
+Read the logical dimensions of any pack through `packed.shape`, a named tuple read on the pack's own device, even if a different CPU capability packed it.
+Compute with the mask used for packing so the kernel understands the payload layout.
 The mask model is the one in [Dispatch Points & Capability Masks](../README.md#dispatch-points--capability-masks).
 
 The current implementation releases the GIL around the native dense metric calls and around the packed and symmetric matrix kernels.
@@ -977,7 +988,7 @@ import numkong as nk
 left = torch.randn(4096, 768, device="cuda", dtype=torch.bfloat16)
 right = torch.randn(8192, 768, device="cuda", dtype=torch.bfloat16)
 capabilities = nk.capabilities_enabled_cuda(right.device.index)
-packed_storage = torch.empty(nk.PackedMatrix.pack_size(8192, 768, "bf16", capabilities=capabilities),
+packed_storage = torch.empty(nk.DotsPackedMatrix.pack_size(8192, 768, "bf16", capabilities=capabilities),
                              device="cuda", dtype=torch.uint8)
 result = torch.empty(4096, 8192, device="cuda", dtype=torch.float32)
 

@@ -53,10 +53,9 @@ struct rocm_backend_t : device_backend_t {
 
     template <typename kernel_type_, typename... arguments_types_>
     nk_status_t call(kernel_type_ kernel, arguments_types_... arguments) noexcept {
-        auto const status = kernel(arguments..., memory.stream);
-        if constexpr (std::is_same_v<decltype(status), hipError_t const>)
-            return status == hipSuccess ? nk_success_k : nk_device_code_mismatch_k;
-        else return status;
+        if constexpr (std::is_same_v<std::invoke_result_t<kernel_type_, arguments_types_..., nk_stream_t>, hipError_t>)
+            return kernel(arguments..., memory.stream) == hipSuccess ? nk_success_k : nk_device_code_mismatch_k;
+        else return kernel(arguments..., memory.stream);
     }
 
     template <typename launch_type_>

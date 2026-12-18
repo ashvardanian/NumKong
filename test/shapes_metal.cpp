@@ -25,52 +25,57 @@ error_stats_t test_transport_packed_metal() {
     split_mix_generator_t generator(case_stream_key());
     std::size_t const points = test_run.settings.shape_points, rows = 5, columns = 7, largest = points + 3;
     nk_workspace_t record;
-    stats.expect_status(procrustes_k ? nk_wassersteinprocrustes_packed_workspace_f16_best(largest, largest, &record,
-                                                                                          capabilities, backend.stream)
-                                     : nk_gromovwassersteins_packed_workspace_f16_best(largest, largest, &record,
-                                                                                       capabilities, backend.stream));
-    auto workspace = make_vector<std::byte>(backend, record.fastest_bytes);
+    if (!stats.expect_status(procrustes_k ? nk_wassersteinprocrustes_packed_workspace_f16_best(
+                                                largest, largest, &record, capabilities, backend.stream)
+                                          : nk_gromovwassersteins_packed_workspace_f16_best(
+                                                largest, largest, &record, capabilities, backend.stream)))
+        return stats;
+    auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
     auto results = make_vector<f32_t>(backend, 2 * rows * columns);
     auto rotations = make_vector<f32_t>(backend, 2 * rows * columns * 9);
     nk_f32_t *distances = results.raw_values_data(), *swapped_distances = distances + rows * columns;
     nk_f32_t *turns = rotations.raw_values_data(), *swapped_turns = turns + rows * columns * 9;
+    nk::matrix_view<nk_f32_t> const scores {distances, rows, columns},
+        reverse_scores {swapped_distances, columns, rows};
+    nk::tensor_view<nk_f32_t, 4> const rotations_ab {turns, {rows, columns, 3, 3}},
+        rotations_ba {swapped_turns, {columns, rows, 3, 3}};
     auto const launch = [&](auto const &row_packs, std::size_t row_count, auto const &column_packs,
-                            std::size_t column_count, nk_f32_t *scores, nk_f32_t *flips, std::byte *memory,
-                            nk_size_t memory_bytes) {
+                            std::size_t column_count, nk_f32_t *output, nk_f32_t *flips, std::span<nk::byte_t> memory) {
         auto const kernel = procrustes_k ? nk_wassersteinprocrustes_packed_f16_best
                                          : nk_gromovwassersteins_packed_f16_best;
-        return kernel(row_packs.data(), row_count, column_packs.data(), column_count, row_packs.max_points(),
-                      column_packs.max_points(), scores, column_count * sizeof(nk_f32_t), flips,
-                      static_cast<void *>(memory), memory_bytes, capabilities, backend.stream);
+        return kernel(row_packs.data(), row_count, column_packs.data(), column_count, largest, largest, output,
+                      column_count * sizeof(nk_f32_t), flips, memory.data(), memory.size(), capabilities,
+                      backend.stream);
     };
     nk::vector<f16_t> row_coordinates, column_coordinates;
     auto const row_packs = device_transport_packs<f16_t>(backend, generator, transport_layout_t::random_k, rows, points,
                                                          row_coordinates, stats);
     auto const column_packs = device_transport_packs<f16_t>(backend, generator, transport_layout_t::random_k, columns,
                                                             largest, column_coordinates, stats);
-    std::byte *memory = workspace.raw_values_data();
-    stats.expect_true(launch(row_packs, rows, column_packs, columns, distances, turns, memory,
-                             record.smallest_bytes - 1) == nk_unexpected_dimensions_k,
+    std::span<nk::byte_t> const memory = workspace;
+    stats.expect_true(launch(row_packs, rows, column_packs, columns, distances, turns,
+                             memory.first(record.smallest_bytes - 1)) == nk_unexpected_dimensions_k,
                       "a workspace a byte below the record's least passed");
     stats.expect_status(
-        launch(row_packs, rows, column_packs, columns, distances, turns, memory, record.smallest_bytes));
+        launch(row_packs, rows, column_packs, columns, distances, turns, memory.first(record.smallest_bytes)));
     for (nk_size_t const slots : {1, 5}) {
         nk_size_t const memory_bytes = nk::min_of(record.fastest_bytes,
                                                   record.smallest_bytes + slots * record.bytes_per_slot);
-        stats.expect_status(
-            launch(column_packs, columns, row_packs, rows, swapped_distances, swapped_turns, memory, memory_bytes));
+        stats.expect_status(launch(column_packs, columns, row_packs, rows, swapped_distances, swapped_turns,
+                                   memory.first(memory_bytes)));
         if (!stats.expect_status(backend.synchronize())) return stats;
         for (std::size_t row = 0; row != rows; ++row)
             for (std::size_t column = 0; column != columns; ++column) {
-                nk_f32_t const distance = distances[row * columns + column];
-                stats.accumulate_bounded(f32_t(swapped_distances[column * rows + row]), distance,
+                nk_f32_t const distance = scores[row, column];
+                stats.accumulate_bounded(f32_t(reverse_scores[column, row]), distance,
                                          shapes_distance_bound<f16_t, kind_>(
                                              points, largest, shapes_packed_radius<f16_t>(row_packs[row]),
                                              shapes_packed_radius<f16_t>(column_packs[column]), distance, 0));
-                for (std::size_t cell = 0; cell != 9; ++cell)
-                    stats.accumulate_bounded(f32_t(swapped_turns[(column * rows + row) * 9 + cell % 3 * 3 + cell / 3]),
-                                             turns[(row * columns + column) * 9 + cell],
-                                             2 * shapes_rotation_bound<f16_t, kind_>(0));
+                for (std::size_t i = 0; i != 3; ++i)
+                    for (std::size_t j = 0; j != 3; ++j)
+                        stats.accumulate_bounded(f32_t(rotations_ba[column, row, j, i]),
+                                                 rotations_ab[row, column, i, j],
+                                                 2 * shapes_rotation_bound<f16_t, kind_>(0));
             }
     }
     return stats;

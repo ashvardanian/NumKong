@@ -20,8 +20,11 @@ func main() {
 	a := []float32{1, 2, 3}
 	b := []float32{4, 5, 6}
 
-	fmt.Println(nk.DotF32(a, b))     // 32 (returned as float64)
-	fmt.Println(nk.AngularF32(a, b)) // cosine distance (returned as float64)
+	dot, err := nk.DotF32(a, b)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(dot) // 32, widened to float64
 }
 ```
 
@@ -42,7 +45,7 @@ Hamming and Jaccard on packed bit vectors and set-hash vectors.
 __Probability metrics.__
 Kullback-Leibler divergence and Jensen-Shannon distance.
 __Geospatial included.__
-`HaversinesF64` and `VincentysF64` are part of the same package.
+`HaversinesPackedMatrix` and `VincentysPackedMatrix` are part of the same package.
 __Capability bits exposed.__
 You can inspect the runtime SIMD surface from Go.
 
@@ -158,24 +161,24 @@ Hamming and Jaccard distances for binary and set-hash vectors.
 // Byte-level Hamming distance
 a := []uint8{1, 2, 3, 4}
 b := []uint8{1, 0, 3, 5}
-dist := nk.HammingU8(a, b) // 2
+fmt.Println(nk.HammingU8(a, b)) // 2 <nil>
 
 // Bit-level Hamming distance (packed binary vectors)
 x := []byte{0xFF}
 y := []byte{0x0F}
-bits := nk.HammingU1(x, y, 8) // 4
+fmt.Println(nk.HammingU1(x, y, 8)) // 4 <nil>
 
 // Bit-level Jaccard distance
-jd := nk.JaccardU1(x, y, 8) // 0.5
+fmt.Println(nk.JaccardU1(x, y, 8)) // 0.5 <nil>
 
 // Set-hash Jaccard (MinHash-style)
 h16a := []uint16{1, 2, 3, 4}
 h16b := []uint16{3, 4, 5, 6}
-nk.JaccardU16(h16a, h16b)
+fmt.Println(nk.JaccardU16(h16a, h16b))
 
 h32a := []uint32{10, 20, 30}
 h32b := []uint32{30, 40, 50}
-nk.JaccardU32(h32a, h32b)
+fmt.Println(nk.JaccardU32(h32a, h32b))
 ```
 
 ## Probability Metrics
@@ -205,9 +208,10 @@ func main() {
 
 ## Geospatial Metrics
 
-The Go package also exposes Haversine and Vincenty helpers, from every point of one set to every point of another.
+`HaversinesPackedMatrix` and `VincentysPackedMatrix` pack a set of points once, and `Shape()` reads their point count back.
+`HaversinesPackedF64` and `VincentysPackedF64` score every point of one pack against every point of another.
 Inputs are in radians.
-Outputs are written into caller-owned slices, one row of distances per point of the first set.
+Outputs are written into caller-owned slices, one row of distances per point of the first pack.
 
 ```go
 package main
@@ -226,10 +230,18 @@ func main() {
 	bigBenLongitudes := []float64{-0.0021746802}
 	distances := make([]float64, 1)
 
-	nk.VincentysF64(libertyLatitudes, libertyLongitudes, bigBenLatitudes, bigBenLongitudes, distances)  // ≈ 5,589,857 m on WGS-84
-	nk.HaversinesF64(libertyLatitudes, libertyLongitudes, bigBenLatitudes, bigBenLongitudes, distances) // ≈ 5,574,848 m on the mean sphere
-
-	fmt.Println(distances[0])
+	liberty, err := nk.NewVincentysPackedMatrixF64(libertyLatitudes, libertyLongitudes)
+	if err != nil {
+		panic(err)
+	}
+	bigBen, err := nk.NewVincentysPackedMatrixF64(bigBenLatitudes, bigBenLongitudes)
+	if err != nil {
+		panic(err)
+	}
+	if err := nk.VincentysPackedF64(liberty, bigBen, distances); err != nil {
+		panic(err)
+	}
+	fmt.Println(distances[0]) // ≈ 5,589,857 m on WGS-84
 }
 ```
 
@@ -239,7 +251,8 @@ That keeps allocation behavior explicit and predictable.
 ## Matrix Kernels
 
 Packed kernels are the main batch-throughput path.
-The `DotsPackedMatrix` struct wraps the packed buffer with its dimensions and dtype, providing type safety.
+The `DotsPackedMatrix` struct owns the packed bytes and records their dtype.
+`Shape()` reads the column count and depth from the pack.
 
 ```go
 package main
@@ -260,18 +273,27 @@ func main() {
 	for i := range b { b[i] = float32(i % 5) }
 
 	// Pack the right-hand side (once, reuse across batches)
-	bPacked := nk.NewDotsPackedMatrixF32(b, columns, depth)
+	bPacked, err := nk.NewDotsPackedMatrixF32(b, columns, depth)
+	if err != nil {
+		panic(err)
+	}
 
 	// Compute A × Bᵀ
 	c := make([]float64, rows*columns)
-	nk.DotsPackedF32(a, bPacked, c, rows)
+	if err := nk.DotsPackedF32(a, bPacked, c, rows); err != nil {
+		panic(err)
+	}
 
 	// Angular and Euclidean distances use the same DotsPackedMatrix
 	angDist := make([]float64, rows*columns)
-	nk.AngularsPackedF32(a, bPacked, angDist, rows)
+	if err := nk.AngularsPackedF32(a, bPacked, angDist, rows); err != nil {
+		panic(err)
+	}
 
 	eucDist := make([]float64, rows*columns)
-	nk.EuclideansPackedF32(a, bPacked, eucDist, rows)
+	if err := nk.EuclideansPackedF32(a, bPacked, eucDist, rows); err != nil {
+		panic(err)
+	}
 
 	fmt.Println(c[:columns]) // first row of the result matrix
 }
@@ -291,9 +313,14 @@ For training C = A × Bᵀ, `NewDotsPackedMatrixTransposedBF16` packs a weight f
 aBits := []nk.BFloat16{0x3F80, 0x4000, 0x4040, 0x4080} // A: 2×2, the values 1, 2, 3 and 4
 bBits := []nk.BFloat16{0x3F80, 0, 0x4000, 0x3F80, 0xBF80, 0x4040} // B: 3×2
 cGradient := []float32{1, -2, 0.5, 3, 1, -1} // 2×3
-bTransposed := nk.NewDotsPackedMatrixTransposedBF16(bBits, 2, 3)
+bTransposed, err := nk.NewDotsPackedMatrixTransposedBF16(bBits, 2, 3)
+if err != nil {
+	panic(err)
+}
 aGradient, bGradient := make([]float32, 2*2), make([]float32, 3*2)
-nk.DotsPackedGradientsBF16(aBits, bTransposed, cGradient, aGradient, bGradient, 2)
+if err := nk.DotsPackedGradientsBF16(aBits, bTransposed, cGradient, aGradient, bGradient, 2); err != nil {
+	panic(err)
+}
 ```
 
 ## Symmetric Kernels for SYRK-Like Workloads
@@ -317,15 +344,21 @@ func main() {
 
 	// Gram matrix: all-pairs dot products
 	gram := make([]float64, n*n)
-	nk.DotsSymmetricF32(vectors, n, depth, gram)
+	if err := nk.DotsSymmetricF32(vectors, n, depth, gram); err != nil {
+		panic(err)
+	}
 
 	// Angular distance matrix
 	angDist := make([]float64, n*n)
-	nk.AngularsSymmetricF32(vectors, n, depth, angDist)
+	if err := nk.AngularsSymmetricF32(vectors, n, depth, angDist); err != nil {
+		panic(err)
+	}
 
 	// Euclidean distance matrix
 	eucDist := make([]float64, n*n)
-	nk.EuclideansSymmetricF32(vectors, n, depth, eucDist)
+	if err := nk.EuclideansSymmetricF32(vectors, n, depth, eucDist); err != nil {
+		panic(err)
+	}
 
 	fmt.Println("gram[0]:", gram[0])
 	fmt.Println("angular[0,1]:", angDist[1])
@@ -359,23 +392,34 @@ func main() {
 	// Pack for batch queries
 	columns := 2
 	queryVectors := vectors[:columns*bytesPerVec]
-	queryPacked := nk.NewDotsPackedMatrixU1(queryVectors, columns, depth)
+	queryPacked, err := nk.NewDotsPackedMatrixU1(queryVectors, columns, depth)
+	if err != nil {
+		panic(err)
+	}
 
 	// Hamming distances: n database vectors × columns query vectors
 	hammingResult := make([]uint32, n*columns)
-	nk.HammingsPackedU1(vectors, queryPacked, hammingResult, n)
+	if err := nk.HammingsPackedU1(vectors, queryPacked, hammingResult, n); err != nil {
+		panic(err)
+	}
 
 	// Jaccard distances
 	jaccardResult := make([]float32, n*columns)
-	nk.JaccardsPackedU1(vectors, queryPacked, jaccardResult, n)
+	if err := nk.JaccardsPackedU1(vectors, queryPacked, jaccardResult, n); err != nil {
+		panic(err)
+	}
 
 	// Symmetric Hamming distance matrix
 	hammingSym := make([]uint32, n*n)
-	nk.HammingsSymmetricU1(vectors, n, depth, hammingSym)
+	if err := nk.HammingsSymmetricU1(vectors, n, depth, hammingSym); err != nil {
+		panic(err)
+	}
 
 	// Symmetric Jaccard distance matrix
 	jaccardSym := make([]float32, n*n)
-	nk.JaccardsSymmetricU1(vectors, n, depth, jaccardSym)
+	if err := nk.JaccardsSymmetricU1(vectors, n, depth, jaccardSym); err != nil {
+		panic(err)
+	}
 
 	fmt.Println("hamming packed:", hammingResult[:columns])
 	fmt.Println("jaccard symmetric[0,1]:", jaccardSym[1])
@@ -388,7 +432,7 @@ MaxSim is the late-interaction primitive used by systems such as [ColBERT](https
 It computes the sum of per-query-token maximum cosine similarities across document tokens.
 The result is an angular distance: `sum(1 - max_cosine)`.
 
-The `MaxSimPackedMatrix` struct wraps packed vectors with their metadata.
+The `MaxSimPackedMatrix` struct reads the vector count and depth from its packed buffer with `Shape()`.
 
 ```go
 package main
@@ -408,11 +452,20 @@ func main() {
 	for i := range docs { docs[i] = float32(i%3) + 1 }
 
 	// Pack both sides
-	qPacked := nk.NewMaxSimPackedMatrixF32(queries, queryTokens, depth)
-	dPacked := nk.NewMaxSimPackedMatrixF32(docs, docTokens, depth)
+	qPacked, err := nk.NewMaxSimPackedMatrixF32(queries, queryTokens, depth)
+	if err != nil {
+		panic(err)
+	}
+	dPacked, err := nk.NewMaxSimPackedMatrixF32(docs, docTokens, depth)
+	if err != nil {
+		panic(err)
+	}
 
 	// Compute MaxSim score
-	score := nk.MaxSimF32(qPacked, dPacked)
+	score, err := nk.MaxSimF32(qPacked, dPacked)
+	if err != nil {
+		panic(err)
+	}
 	fmt.Println("MaxSim score:", score)
 }
 ```
@@ -440,7 +493,10 @@ func main() {
 	for i := range db { db[i] = float32(i%7) * 0.1 }
 	for i := range queries { queries[i] = float32(i%11) * 0.1 }
 
-	dbPacked := nk.NewDotsPackedMatrixF32(db, columns, depth)
+	dbPacked, err := nk.NewDotsPackedMatrixF32(db, columns, depth)
+	if err != nil {
+		panic(err)
+	}
 
 	// Create a reusable pool (defaults to GOMAXPROCS workers)
 	pool := nk.NewWorkerPool(8)
@@ -448,11 +504,15 @@ func main() {
 
 	// Packed batch operations dispatch to the pool
 	results := make([]float64, totalQueries*columns)
-	dbPacked.DotsF32WithPool(queries, results, totalQueries, pool)
+	if err := dbPacked.DotsF32WithPool(queries, results, totalQueries, pool); err != nil {
+		panic(err)
+	}
 
 	// Angular and Euclidean distances use the same pool
 	angResults := make([]float64, totalQueries*columns)
-	dbPacked.AngularsF32WithPool(queries, angResults, totalQueries, pool)
+	if err := dbPacked.AngularsF32WithPool(queries, angResults, totalQueries, pool); err != nil {
+		panic(err)
+	}
 
 	fmt.Println("first result row:", results[:columns])
 }
@@ -468,7 +528,9 @@ gram := make([]float64, n*n)
 pool := nk.NewWorkerPool(0) // 0 = GOMAXPROCS
 defer pool.Close()
 
-nk.DotsSymmetricF32WithPool(vectors, n, depth, gram, pool)
+if err := nk.DotsSymmetricF32WithPool(vectors, n, depth, gram, pool); err != nil {
+	panic(err)
+}
 ```
 
 For one-off parallel work without a pool, you can still use `ConfigureThread` directly:
@@ -478,7 +540,9 @@ go func() {
 	enabled, _ := nk.CPU().CapabilitiesEnabled()
 	unlock, _ := nk.CPU().ConfigureThread(enabled) // lock thread + configure SIMD
 	defer unlock()                                 // release the OS thread on return
-	nk.DotsPackedF32(queries, dbPacked, results, rows)
+	if err := nk.DotsPackedF32(queries, dbPacked, results, rows); err != nil {
+		panic(err)
+	}
 }()
 ```
 
@@ -513,11 +577,10 @@ This package is a cGo wrapper over the C library.
 That means a few rules matter:
 
 - Input slices must have matching lengths where the API expects paired vectors.
-- Length mismatches and insufficient slice capacity panic uniformly across all functions.
-- A kernel that reports a failure status, like a packed matrix of another capability, panics too.
-- Empty slices return zero for scalar outputs rather than crashing.
+- Every kernel returns an error for mismatched or short slices, zero-sized packs and kernel failures, like a packed matrix of another capability.
+- Scalar functions return zero for empty slices.
 - The slice backing arrays remain owned by Go.
-- `DotsPackedMatrix` and `MaxSimPackedMatrix` structs own their packed buffers and carry dimensions and dtype metadata.
+- `DotsPackedMatrix`, `MaxSimPackedMatrix`, `HaversinesPackedMatrix` and `VincentysPackedMatrix` own their packed buffers.
 - Constructors validate that input slices are large enough for the given dimensions.
 - Batch functions validate both input and output slice sizes.
 - Symmetric output matrices must be n × n in size.

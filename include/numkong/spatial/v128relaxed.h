@@ -781,57 +781,61 @@ NUMKONG_INLINE void nk_dots_triple_u8_v128relaxed_(nk_u8_t const *a, nk_u8_t con
                                                    nk_i64_t *dot_aa, nk_i64_t *dot_bb) {
     nk_i64_t biased_ab = 0, biased_aa = 0, biased_bb = 0;
     nk_i64_t sum_a_total = 0, sum_b_total = 0;
-    nk_size_t i = 0;
+    v128_t dot_ab_i32x4 = wasm_i32x4_splat(0), dot_aa_i32x4 = wasm_i32x4_splat(0), dot_bb_i32x4 = wasm_i32x4_splat(0);
+    v128_t corr_ab_i16x8 = wasm_i16x8_splat(0), corr_aa_i16x8 = wasm_i16x8_splat(0),
+           corr_bb_i16x8 = wasm_i16x8_splat(0);
+    v128_t sum_a_u16x8 = wasm_u16x8_splat(0), sum_b_u16x8 = wasm_u16x8_splat(0);
+    v128_t a_u8x16, b_u8x16;
+    nk_size_t cycle = 0, count_padded = 0;
 
-    // Windowed accumulation loop
-    while (i + 16 <= n) {
-        v128_t dot_ab_i32x4 = wasm_i32x4_splat(0);
-        v128_t dot_aa_i32x4 = wasm_i32x4_splat(0);
-        v128_t dot_bb_i32x4 = wasm_i32x4_splat(0);
-        v128_t corr_ab_i16x8 = wasm_i16x8_splat(0);
-        v128_t corr_aa_i16x8 = wasm_i16x8_splat(0);
-        v128_t corr_bb_i16x8 = wasm_i16x8_splat(0);
-        v128_t sum_a_u16x8 = wasm_u16x8_splat(0);
-        v128_t sum_b_u16x8 = wasm_u16x8_splat(0);
+nk_dots_triple_u8_v128relaxed_cycle:
+    if (n < 16) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_v128_(a, &a_vec, n);
+        nk_partial_load_b8x16_v128_(b, &b_vec, n);
+        a_u8x16 = a_vec.v128;
+        b_u8x16 = b_vec.v128;
+        n = 0;
+    }
+    else {
+        a_u8x16 = wasm_v128_load(a);
+        b_u8x16 = wasm_v128_load(b);
+        a += 16, b += 16, n -= 16;
+    }
+    count_padded += 16;
 
-        // Inner loop: accumulate 127 iterations before widening corrections
-        // Overflow safety: max i16 lane = 127 × 254 = 32258 < 32767
-        nk_size_t cycle = 0;
-        for (; cycle < 127 && i + 16 <= n; ++cycle, i += 16) {
-            v128_t a_u8x16 = wasm_v128_load(a + i);
-            v128_t b_u8x16 = wasm_v128_load(b + i);
+    // Bias to signed: a' = a ^ 0x80, b' = b ^ 0x80
+    v128_t a_i8x16 = wasm_v128_xor(a_u8x16, wasm_i8x16_splat((char)0x80));
+    v128_t b_i8x16 = wasm_v128_xor(b_u8x16, wasm_i8x16_splat((char)0x80));
 
-            // Bias to signed: a' = a ^ 0x80, b' = b ^ 0x80
-            v128_t a_i8x16 = wasm_v128_xor(a_u8x16, wasm_i8x16_splat((char)0x80));
-            v128_t b_i8x16 = wasm_v128_xor(b_u8x16, wasm_i8x16_splat((char)0x80));
+    // Clear sign bit to get 7-bit unsigned magnitudes
+    v128_t a_7bit_u8x16 = wasm_v128_and(a_i8x16, wasm_i8x16_splat(0x7F));
+    v128_t b_7bit_u8x16 = wasm_v128_and(b_i8x16, wasm_i8x16_splat(0x7F));
 
-            // Clear sign bit to get 7-bit unsigned magnitudes
-            v128_t a_7bit_u8x16 = wasm_v128_and(a_i8x16, wasm_i8x16_splat(0x7F));
-            v128_t b_7bit_u8x16 = wasm_v128_and(b_i8x16, wasm_i8x16_splat(0x7F));
+    // Negative masks for correction
+    v128_t a_neg_mask_i8x16 = wasm_i8x16_lt(a_i8x16, wasm_i8x16_splat(0));
+    v128_t b_neg_mask_i8x16 = wasm_i8x16_lt(b_i8x16, wasm_i8x16_splat(0));
 
-            // Negative masks for correction
-            v128_t a_neg_mask_i8x16 = wasm_i8x16_lt(a_i8x16, wasm_i8x16_splat(0));
-            v128_t b_neg_mask_i8x16 = wasm_i8x16_lt(b_i8x16, wasm_i8x16_splat(0));
+    // Three relaxed_dot calls on biased values
+    dot_ab_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(a_i8x16, b_7bit_u8x16, dot_ab_i32x4);
+    dot_aa_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(a_i8x16, a_7bit_u8x16, dot_aa_i32x4);
+    dot_bb_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(b_i8x16, b_7bit_u8x16, dot_bb_i32x4);
 
-            // Three relaxed_dot calls on biased values
-            dot_ab_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(a_i8x16, b_7bit_u8x16, dot_ab_i32x4);
-            dot_aa_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(a_i8x16, a_7bit_u8x16, dot_aa_i32x4);
-            dot_bb_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(b_i8x16, b_7bit_u8x16, dot_bb_i32x4);
+    // Accumulate corrections in i16, one widening per block instead of two
+    v128_t a_where_b_neg_i8x16 = wasm_v128_and(a_i8x16, b_neg_mask_i8x16);
+    v128_t a_where_a_neg_i8x16 = wasm_v128_and(a_i8x16, a_neg_mask_i8x16);
+    v128_t b_where_b_neg_i8x16 = wasm_v128_and(b_i8x16, b_neg_mask_i8x16);
+    corr_ab_i16x8 = wasm_i16x8_add(corr_ab_i16x8, wasm_i16x8_extadd_pairwise_i8x16(a_where_b_neg_i8x16));
+    corr_aa_i16x8 = wasm_i16x8_add(corr_aa_i16x8, wasm_i16x8_extadd_pairwise_i8x16(a_where_a_neg_i8x16));
+    corr_bb_i16x8 = wasm_i16x8_add(corr_bb_i16x8, wasm_i16x8_extadd_pairwise_i8x16(b_where_b_neg_i8x16));
 
-            // Accumulate corrections in i16 (1 widening/iter instead of 2)
-            v128_t a_where_b_neg_i8x16 = wasm_v128_and(a_i8x16, b_neg_mask_i8x16);
-            v128_t a_where_a_neg_i8x16 = wasm_v128_and(a_i8x16, a_neg_mask_i8x16);
-            v128_t b_where_b_neg_i8x16 = wasm_v128_and(b_i8x16, b_neg_mask_i8x16);
-            corr_ab_i16x8 = wasm_i16x8_add(corr_ab_i16x8, wasm_i16x8_extadd_pairwise_i8x16(a_where_b_neg_i8x16));
-            corr_aa_i16x8 = wasm_i16x8_add(corr_aa_i16x8, wasm_i16x8_extadd_pairwise_i8x16(a_where_a_neg_i8x16));
-            corr_bb_i16x8 = wasm_i16x8_add(corr_bb_i16x8, wasm_i16x8_extadd_pairwise_i8x16(b_where_b_neg_i8x16));
+    // Unsigned sums for final unbias correction
+    sum_a_u16x8 = wasm_i16x8_add(sum_a_u16x8, wasm_u16x8_extadd_pairwise_u8x16(a_u8x16));
+    sum_b_u16x8 = wasm_i16x8_add(sum_b_u16x8, wasm_u16x8_extadd_pairwise_u8x16(b_u8x16));
 
-            // Unsigned sums for final unbias correction
-            sum_a_u16x8 = wasm_i16x8_add(sum_a_u16x8, wasm_u16x8_extadd_pairwise_u8x16(a_u8x16));
-            sum_b_u16x8 = wasm_i16x8_add(sum_b_u16x8, wasm_u16x8_extadd_pairwise_u8x16(b_u8x16));
-        }
-
-        // Deferred widening: i16/u16 → i32/u32 once per window
+    // Deferred widening: i16/u16 → i32/u32 once per window of 127 blocks, as the largest i16 lane
+    // reaches 127 × 254 = 32258 < 32767
+    if (++cycle == 127 || !n) {
         v128_t corr_ab_i32x4 = wasm_i32x4_extadd_pairwise_i16x8(corr_ab_i16x8);
         v128_t corr_aa_i32x4 = wasm_i32x4_extadd_pairwise_i16x8(corr_aa_i16x8);
         v128_t corr_bb_i32x4 = wasm_i32x4_extadd_pairwise_i16x8(corr_bb_i16x8);
@@ -842,24 +846,18 @@ NUMKONG_INLINE void nk_dots_triple_u8_v128relaxed_(nk_u8_t const *a, nk_u8_t con
         biased_bb += nk_reduce_add_i32x4_v128_(dot_bb_i32x4) - 128LL * nk_reduce_add_i32x4_v128_(corr_bb_i32x4);
         sum_a_total += nk_reduce_add_u32x4_v128_(sum_a_u32x4);
         sum_b_total += nk_reduce_add_u32x4_v128_(sum_b_u32x4);
+        dot_ab_i32x4 = dot_aa_i32x4 = dot_bb_i32x4 = wasm_i32x4_splat(0);
+        corr_ab_i16x8 = corr_aa_i16x8 = corr_bb_i16x8 = wasm_i16x8_splat(0);
+        sum_a_u16x8 = sum_b_u16x8 = wasm_u16x8_splat(0);
+        cycle = 0;
     }
+    if (n) goto nk_dots_triple_u8_v128relaxed_cycle;
 
-    // Scalar tail: compute biased products directly
-    for (; i < n; i++) {
-        nk_i32_t a_biased = (nk_i32_t)a[i] - 128;
-        nk_i32_t b_biased = (nk_i32_t)b[i] - 128;
-        biased_ab += (nk_i64_t)a_biased * b_biased;
-        biased_aa += (nk_i64_t)a_biased * a_biased;
-        biased_bb += (nk_i64_t)b_biased * b_biased;
-        sum_a_total += a[i];
-        sum_b_total += b[i];
-    }
-
-    // Recover true unsigned dots from biased:
-    //     a · b = (a-128) · (b-128) + 128 · Σa + 128 · Σb - n · 16384
-    //     a · a = (a-128) · (a-128) + 256 · Σa - n · 16384
-    //     b · b = (b-128) · (b-128) + 256 · Σb - n · 16384
-    nk_i64_t n_correction = (nk_i64_t)n * 16384LL;
+    // Recover true unsigned dots from biased, each padding zero biased to -128 like a real one:
+    //     a · b = (a-128) · (b-128) + 128 · Σa + 128 · Σb - count_padded · 16384
+    //     a · a = (a-128) · (a-128) + 256 · Σa - count_padded · 16384
+    //     b · b = (b-128) · (b-128) + 256 · Σb - count_padded · 16384
+    nk_i64_t n_correction = (nk_i64_t)count_padded * 16384LL;
     *dot_ab = biased_ab + 128LL * (sum_a_total + sum_b_total) - n_correction;
     *dot_aa = biased_aa + 256LL * sum_a_total - n_correction;
     *dot_bb = biased_bb + 256LL * sum_b_total - n_correction;
@@ -914,47 +912,51 @@ NUMKONG_INLINE void nk_dots_triple_i8_v128relaxed_(nk_i8_t const *a, nk_i8_t con
                                                    nk_i64_t *dot_aa, nk_i64_t *dot_bb) {
     nk_i64_t dot_ab_total = 0, dot_aa_total = 0, dot_bb_total = 0;
     nk_i64_t corr_ab_total = 0, corr_aa_total = 0, corr_bb_total = 0;
-    nk_size_t i = 0;
+    v128_t dot_ab_i32x4 = wasm_i32x4_splat(0), dot_aa_i32x4 = wasm_i32x4_splat(0), dot_bb_i32x4 = wasm_i32x4_splat(0);
+    v128_t corr_ab_i16x8 = wasm_i16x8_splat(0), corr_aa_i16x8 = wasm_i16x8_splat(0),
+           corr_bb_i16x8 = wasm_i16x8_splat(0);
+    v128_t a_i8x16, b_i8x16;
+    nk_size_t cycle = 0;
 
-    // Windowed accumulation loop
-    while (i + 16 <= n) {
-        v128_t dot_ab_i32x4 = wasm_i32x4_splat(0);
-        v128_t dot_aa_i32x4 = wasm_i32x4_splat(0);
-        v128_t dot_bb_i32x4 = wasm_i32x4_splat(0);
-        v128_t corr_ab_i16x8 = wasm_i16x8_splat(0); // accumulate corrections in i16
-        v128_t corr_aa_i16x8 = wasm_i16x8_splat(0);
-        v128_t corr_bb_i16x8 = wasm_i16x8_splat(0);
+nk_dots_triple_i8_v128relaxed_cycle:
+    if (n < 16) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_v128_(a, &a_vec, n);
+        nk_partial_load_b8x16_v128_(b, &b_vec, n);
+        a_i8x16 = a_vec.v128;
+        b_i8x16 = b_vec.v128;
+        n = 0;
+    }
+    else {
+        a_i8x16 = wasm_v128_load(a);
+        b_i8x16 = wasm_v128_load(b);
+        a += 16, b += 16, n -= 16;
+    }
 
-        // Inner loop: accumulate 127 iterations before widening corrections
-        // Overflow safety: max i16 lane magnitude = 127 × 254 = 32258 < 32767
-        nk_size_t cycle = 0;
-        for (; cycle < 127 && i + 16 <= n; ++cycle, i += 16) {
-            v128_t a_i8x16 = wasm_v128_load(a + i);
-            v128_t b_i8x16 = wasm_v128_load(b + i);
+    // Clear sign bit to get 7-bit unsigned magnitudes
+    v128_t a_7bit_u8x16 = wasm_v128_and(a_i8x16, wasm_i8x16_splat(0x7F));
+    v128_t b_7bit_u8x16 = wasm_v128_and(b_i8x16, wasm_i8x16_splat(0x7F));
 
-            // Clear sign bit to get 7-bit unsigned magnitudes
-            v128_t a_7bit_u8x16 = wasm_v128_and(a_i8x16, wasm_i8x16_splat(0x7F));
-            v128_t b_7bit_u8x16 = wasm_v128_and(b_i8x16, wasm_i8x16_splat(0x7F));
+    // Negative masks for correction
+    v128_t a_neg_mask_i8x16 = wasm_i8x16_lt(a_i8x16, wasm_i8x16_splat(0));
+    v128_t b_neg_mask_i8x16 = wasm_i8x16_lt(b_i8x16, wasm_i8x16_splat(0));
 
-            // Negative masks for correction
-            v128_t a_neg_mask_i8x16 = wasm_i8x16_lt(a_i8x16, wasm_i8x16_splat(0));
-            v128_t b_neg_mask_i8x16 = wasm_i8x16_lt(b_i8x16, wasm_i8x16_splat(0));
+    // Three relaxed_dot calls
+    dot_ab_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(a_i8x16, b_7bit_u8x16, dot_ab_i32x4);
+    dot_aa_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(a_i8x16, a_7bit_u8x16, dot_aa_i32x4);
+    dot_bb_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(b_i8x16, b_7bit_u8x16, dot_bb_i32x4);
 
-            // Three relaxed_dot calls
-            dot_ab_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(a_i8x16, b_7bit_u8x16, dot_ab_i32x4);
-            dot_aa_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(a_i8x16, a_7bit_u8x16, dot_aa_i32x4);
-            dot_bb_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(b_i8x16, b_7bit_u8x16, dot_bb_i32x4);
+    // Accumulate corrections in i16, one widening per block instead of two
+    v128_t a_where_b_neg_i8x16 = wasm_v128_and(a_i8x16, b_neg_mask_i8x16);
+    v128_t a_where_a_neg_i8x16 = wasm_v128_and(a_i8x16, a_neg_mask_i8x16);
+    v128_t b_where_b_neg_i8x16 = wasm_v128_and(b_i8x16, b_neg_mask_i8x16);
+    corr_ab_i16x8 = wasm_i16x8_add(corr_ab_i16x8, wasm_i16x8_extadd_pairwise_i8x16(a_where_b_neg_i8x16));
+    corr_aa_i16x8 = wasm_i16x8_add(corr_aa_i16x8, wasm_i16x8_extadd_pairwise_i8x16(a_where_a_neg_i8x16));
+    corr_bb_i16x8 = wasm_i16x8_add(corr_bb_i16x8, wasm_i16x8_extadd_pairwise_i8x16(b_where_b_neg_i8x16));
 
-            // Accumulate corrections in i16 (1 widening/iter instead of 2)
-            v128_t a_where_b_neg_i8x16 = wasm_v128_and(a_i8x16, b_neg_mask_i8x16);
-            v128_t a_where_a_neg_i8x16 = wasm_v128_and(a_i8x16, a_neg_mask_i8x16);
-            v128_t b_where_b_neg_i8x16 = wasm_v128_and(b_i8x16, b_neg_mask_i8x16);
-            corr_ab_i16x8 = wasm_i16x8_add(corr_ab_i16x8, wasm_i16x8_extadd_pairwise_i8x16(a_where_b_neg_i8x16));
-            corr_aa_i16x8 = wasm_i16x8_add(corr_aa_i16x8, wasm_i16x8_extadd_pairwise_i8x16(a_where_a_neg_i8x16));
-            corr_bb_i16x8 = wasm_i16x8_add(corr_bb_i16x8, wasm_i16x8_extadd_pairwise_i8x16(b_where_b_neg_i8x16));
-        }
-
-        // Deferred widening: i16 → i32 once per window
+    // Deferred widening: i16 → i32 once per window of 127 blocks, as the largest i16 lane magnitude
+    // reaches 127 × 254 = 32258 < 32767
+    if (++cycle == 127 || !n) {
         v128_t corr_ab_i32x4 = wasm_i32x4_extadd_pairwise_i16x8(corr_ab_i16x8);
         v128_t corr_aa_i32x4 = wasm_i32x4_extadd_pairwise_i16x8(corr_aa_i16x8);
         v128_t corr_bb_i32x4 = wasm_i32x4_extadd_pairwise_i16x8(corr_bb_i16x8);
@@ -964,17 +966,13 @@ NUMKONG_INLINE void nk_dots_triple_i8_v128relaxed_(nk_i8_t const *a, nk_i8_t con
         corr_ab_total += nk_reduce_add_i32x4_v128_(corr_ab_i32x4);
         corr_aa_total += nk_reduce_add_i32x4_v128_(corr_aa_i32x4);
         corr_bb_total += nk_reduce_add_i32x4_v128_(corr_bb_i32x4);
+        dot_ab_i32x4 = dot_aa_i32x4 = dot_bb_i32x4 = wasm_i32x4_splat(0);
+        corr_ab_i16x8 = corr_aa_i16x8 = corr_bb_i16x8 = wasm_i16x8_splat(0);
+        cycle = 0;
     }
-
-    // Scalar tail
-    for (; i < n; i++) {
-        dot_ab_total += (nk_i32_t)a[i] * (nk_i32_t)b[i];
-        dot_aa_total += (nk_i32_t)a[i] * (nk_i32_t)a[i];
-        dot_bb_total += (nk_i32_t)b[i] * (nk_i32_t)b[i];
-    }
+    if (n) goto nk_dots_triple_i8_v128relaxed_cycle;
 
     // Apply correction: true_dot = relaxed_dot - 128 × correction
-    // Scalar tail computes true products directly, so correction only applies to SIMD portion.
     *dot_ab = dot_ab_total - 128LL * corr_ab_total;
     *dot_aa = dot_aa_total - 128LL * corr_aa_total;
     *dot_bb = dot_bb_total - 128LL * corr_bb_total;

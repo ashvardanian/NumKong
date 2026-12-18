@@ -5,11 +5,11 @@
  *  @brief Packed-matrix cross operations for NumKong Python bindings.
  *
  *  This module owns:
- *  - @c PackedMatrix: the opaque pre-packed right-hand-side matrix.
+ *  - @c DotsPackedMatrix: the opaque pre-packed right-hand-side matrix.
  *  - @c dots_pack and @c hammings_pack: pack a matrix into it.
  *  - @c dots_packed and its hammings, jaccards, angulars and euclideans siblings: cross metrics.
  *  - @c dots_symmetric and its siblings for the same families: all-pairs metrics within one matrix.
- *  - @c Tensor times @c PackedMatrix through the `@` operator: equivalent to @c dots_packed.
+ *  - @c Tensor times @c DotsPackedMatrix through the matmul operator.
  *
  *  Shape naming convention used in docs and errors:
  *  - @c a: @b [rows,depth]
@@ -21,80 +21,49 @@
 #include "tensor.h"
 #include "numkong/dots.h"
 
-static void PackedMatrix_dealloc(PyObject *self) {
-    Py_XDECREF(((PackedMatrix *)self)->storage);
-    Py_DECREF(Py_TYPE(self));
-    PyObject_Free(self);
+static PyObject *DotsPackedMatrix_repr(PyObject *self) {
+    PackedBuffer *mm = (PackedBuffer *)self;
+    return PyUnicode_FromFormat("<DotsPackedMatrix dtype='%s' nbytes=%zu>", nk_dtype_python_name(mm->dtype),
+                                (size_t)mm->bytes);
 }
 
-/** @c nk_get_buffer that also describes a GPU Tensor, for the GPU kernels that alone read it. */
-static int matrix_get_buffer(PyObject *object, Py_buffer *buffer, nk_buffer_backing_t *backing) {
-    if (py_object_device(object).device_type == kDLCPU)
-        return nk_get_buffer(object, buffer, PyBUF_STRIDES | PyBUF_FORMAT, backing);
-    return tensor_export_buffer((Tensor *)object, buffer, PyBUF_STRIDES | PyBUF_FORMAT) == 0;
-}
-
-static PyObject *PackedMatrix_repr(PyObject *self) {
-    PackedMatrix *mm = (PackedMatrix *)self;
-    return PyUnicode_FromFormat("<PackedMatrix columns=%zu depth=%zu dtype='%s' nbytes=%zu>", (size_t)mm->columns,
-                                (size_t)mm->depth, nk_dtype_python_name(mm->dtype), (size_t)mm->bytes);
-}
-
-static PyObject *PackedMatrix_get_columns(PyObject *self, void *closure) {
-    nk_unused_(closure);
-    return PyLong_FromSize_t(((PackedMatrix *)self)->columns);
-}
-
-static PyObject *PackedMatrix_get_depth(PyObject *self, void *closure) {
-    nk_unused_(closure);
-    return PyLong_FromSize_t(((PackedMatrix *)self)->depth);
-}
-
-static PyObject *PackedMatrix_get_dtype(PyObject *self, void *closure) {
-    nk_unused_(closure);
-    return PyUnicode_FromString(nk_dtype_python_name(((PackedMatrix *)self)->dtype));
-}
-
-static PyObject *PackedMatrix_get_nbytes(PyObject *self, void *closure) {
-    nk_unused_(closure);
-    return PyLong_FromSize_t(((PackedMatrix *)self)->bytes);
-}
-
-static PyObject *PackedMatrix_get_shape(PyObject *self, void *closure) {
-    nk_unused_(closure);
-    PackedMatrix *mm = (PackedMatrix *)self;
-    // The verbs' default mask reads the header, which refuses a pack of another
-    nk_capability_t capabilities = nk_cap_cpus_k;
-    if (mm->device.device_type != kDLCPU && !device_capabilities(mm->device, &capabilities)) return NULL;
+static int dots_packed_shape(PackedBuffer const *mm, nk_capability_t capabilities, nk_stream_t stream,
+                             nk_size_t *columns, nk_size_t *depth) {
     nk_dots_packed_shape_punned_t shape_fn = NULL;
-    nk_capability_t cap = nk_cap_serial_k;
+    nk_capability_t cap = 0;
     nk_find_kernel_punned(nk_kernel_dots_packed_shape_k, mm->dtype, capabilities, (nk_kernel_punned_t *)&shape_fn,
                           &cap);
     if (!shape_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No packed_shape kernel for dtype '%s'",
-                     nk_dtype_to_pybuffer_typestr(mm->dtype));
-        return NULL;
+        PyErr_Format(PyExc_LookupError, "No dots_packed_shape kernel for dtype '%s'", nk_dtype_python_name(mm->dtype));
+        return 0;
     }
-    nk_size_t columns = 0, depth = 0;
-    if (!check_status(shape_fn(mm->data, &columns, &depth, NULL))) return NULL;
-    PyObject *columns_integer = PyLong_FromSsize_t((Py_ssize_t)columns);
-    PyObject *depth_integer = PyLong_FromSsize_t((Py_ssize_t)depth);
-    PyObject *shape = columns_integer && depth_integer ? PyTuple_Pack(2, columns_integer, depth_integer) : NULL;
-    Py_XDECREF(columns_integer);
-    Py_XDECREF(depth_integer);
-    return shape;
+    return check_status(shape_fn(PackedBuffer_data(mm), columns, depth, stream));
 }
 
-static PyGetSetDef PackedMatrix_getset[] = {
-    {"columns", PackedMatrix_get_columns, NULL, "Number of packed vectors, the columns of the result", NULL},
-    {"depth", PackedMatrix_get_depth, NULL, "Number of columns in the original matrix", NULL},
-    {"dtype", PackedMatrix_get_dtype, NULL, "Data type of the matrix elements", NULL},
-    {"nbytes", PackedMatrix_get_nbytes, NULL, "Size of the packed buffer in bytes", NULL},
-    {"shape", PackedMatrix_get_shape, NULL, "Dimensions (columns, depth) read from the packed buffer header", NULL},
-    {NULL, NULL, NULL, NULL, NULL},
-};
+static PyObject *DotsPackedMatrix_get_shape(PyObject *self, void *closure) {
+    nk_unused_(closure);
+    PackedBuffer *packed = (PackedBuffer *)self;
+    nk_capability_t capabilities;
+    nk_size_t shape[2];
+    if (!PackedBuffer_capabilities(packed, &capabilities) ||
+        !dots_packed_shape(packed, capabilities, NULL, &shape[0], &shape[1]))
+        return NULL;
+    return named_sizes(DotsPackedShapeType, shape);
+}
 
-static PyObject *PackedMatrix_pack_size(PyObject *cls, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
+static int dots_pack_size(nk_dtype_t dtype, nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
+                          nk_size_t *bytes) {
+    nk_dots_pack_size_punned_t size_fn = NULL;
+    nk_capability_t cap = nk_cap_serial_k;
+    nk_find_kernel_punned(nk_kernel_dots_pack_size_k, dtype, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
+    if (!size_fn || !cap) {
+        PyErr_Format(PyExc_LookupError, "No pack_size kernel for dtype '%s'", nk_dtype_to_pybuffer_typestr(dtype));
+        return 0;
+    }
+    return check_status(size_fn(columns, depth, bytes));
+}
+
+static PyObject *DotsPackedMatrix_pack_size(PyObject *cls, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(cls);
 
     PyObject *width_obj = NULL, *depth_obj = NULL, *dtype_obj = NULL;
@@ -145,57 +114,58 @@ static PyObject *PackedMatrix_pack_size(PyObject *cls, PyObject *const *args, Py
     Py_ssize_t const depth_shape[1] = {(Py_ssize_t)depth};
     if (!validate_packed_dimensions(dtype, 1, depth_shape)) return NULL;
 
-    nk_dots_pack_size_punned_t size_fn = NULL;
-    nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_dots_pack_size_k, dtype, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
-    if (!size_fn || !cap) {
-        PyErr_Format(PyExc_LookupError, "No pack_size kernel for dtype '%s'", nk_dtype_to_pybuffer_typestr(dtype));
-        return NULL;
-    }
-
     nk_size_t bytes = 0;
-    if (!check_status(size_fn(columns, depth, &bytes))) return NULL;
+    if (!dots_pack_size(dtype, columns, depth, capabilities, &bytes)) return NULL;
     return PyLong_FromSize_t(bytes);
 }
 
-static PyMethodDef PackedMatrix_methods[] = {
-    {"pack_size", (PyCFunction)PackedMatrix_pack_size, METH_CLASS | METH_FASTCALL | METH_KEYWORDS,
+static PyGetSetDef DotsPackedMatrix_getset[] = {
+    {"dtype", PackedBuffer_get_dtype, NULL, "Data type of the packed elements", NULL},
+    {"nbytes", PackedBuffer_get_nbytes, NULL, "Size of the packed buffer in bytes", NULL},
+    {"shape", DotsPackedMatrix_get_shape, NULL, "DotsPackedShape (columns, depth) read on the pack's own device.",
+     NULL},
+    {NULL, NULL, NULL, NULL, NULL},
+};
+
+static PyMethodDef DotsPackedMatrix_methods[] = {
+    {"pack_size", (PyCFunction)DotsPackedMatrix_pack_size, METH_CLASS | METH_FASTCALL | METH_KEYWORDS,
      "Return packed buffer size in bytes for a matrix shape and dtype, under the CPU's enabled capabilities\n" //
      "or the `capabilities=` mask, like `capabilities_enabled_cuda(0)` to size a GPU `dots_pack(b, out=...)`."},
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject *PackedMatrixType;
+PyTypeObject *DotsPackedMatrixType;
 
-static PyType_Slot PackedMatrix_slots[] = {
+static PyType_Slot DotsPackedMatrix_slots[] = {
     {Py_tp_doc, (void *)"Opaque pre-packed matrix for repeated cross operations"},
-    {Py_tp_dealloc, (void *)PackedMatrix_dealloc},
-    {Py_tp_getset, PackedMatrix_getset},
-    {Py_tp_methods, PackedMatrix_methods},
-    {Py_tp_repr, (void *)PackedMatrix_repr},
+    {Py_tp_dealloc, (void *)PackedBuffer_dealloc},
+    {Py_tp_getset, DotsPackedMatrix_getset},
+    {Py_tp_methods, DotsPackedMatrix_methods},
+    {Py_tp_repr, (void *)DotsPackedMatrix_repr},
     {0, NULL},
 };
 
-PyType_Spec PackedMatrix_spec = {
-    .name = "numkong.PackedMatrix",
-    .basicsize = sizeof(PackedMatrix),
+PyType_Spec DotsPackedMatrix_spec = {
+    .name = "numkong.DotsPackedMatrix",
+    .basicsize = sizeof(PackedBuffer),
     .itemsize = sizeof(char),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
-    .slots = PackedMatrix_slots,
+    .slots = DotsPackedMatrix_slots,
 };
 
-/** Matrix multiplication operator for Tensor @ PackedMatrix. */
+/** Matrix multiplication operator for Tensor @ DotsPackedMatrix. */
 PyObject *Tensor_matmul(PyObject *self, PyObject *other) {
     if (!PyObject_TypeCheck(self, TensorType)) { Py_RETURN_NOTIMPLEMENTED; }
     Tensor *a = (Tensor *)self;
 
-    if (!PyObject_TypeCheck(other, PackedMatrixType)) {
-        PyErr_SetString(PyExc_TypeError, "matmul requires PackedMatrix as right operand (use nk.dots_pack() first)");
+    if (!PyObject_TypeCheck(other, DotsPackedMatrixType)) {
+        PyErr_SetString(PyExc_TypeError,
+                        "matmul requires DotsPackedMatrix as right operand (use nk.dots_pack() first)");
         return NULL;
     }
 
-    PackedMatrix *packed = (PackedMatrix *)other;
-    if (a->device.device_type != kDLCPU || packed->device.device_type != kDLCPU) {
+    PackedBuffer *packed = (PackedBuffer *)other;
+    if (a->device.device_type != kDLCPU || PackedBuffer_device(packed).device_type != kDLCPU) {
         PyErr_SetString(PyExc_ValueError, "`@` cannot allocate a GPU result; call dots_packed(a, b, out=...)");
         return NULL;
     }
@@ -208,19 +178,14 @@ PyObject *Tensor_matmul(PyObject *self, PyObject *other) {
     nk_size_t rows = (nk_size_t)a->shape[0];
     nk_size_t depth_a = (nk_size_t)a->shape[1];
 
-    if (depth_a != packed->depth) {
-        PyErr_Format(PyExc_ValueError, "Dimension mismatch: array has depth=%zu but packed matrix has depth=%zu",
-                     depth_a, packed->depth);
-        return NULL;
-    }
-
     if (a->strides[0] < 0 || a->strides[1] < 0) {
         PyErr_SetString(PyExc_ValueError, "matmul does not support negative strides");
         return NULL;
     }
 
-    nk_size_t n = packed->columns;
-    nk_size_t k = packed->depth;
+    nk_size_t n, packed_depth;
+    if (!dots_packed_shape(packed, nk_cap_cpus_k, NULL, &n, &packed_depth)) return NULL;
+    nk_size_t k = depth_a;
     nk_size_t row_stride = (nk_size_t)a->strides[0];
     nk_size_t col_stride = (nk_size_t)a->strides[1];
 
@@ -266,7 +231,7 @@ PyObject *Tensor_matmul(PyObject *self, PyObject *other) {
     nk_size_t const threads = nk_parallel_worthwhile(rows * n * k, available_threads) ? available_threads : 1;
     nk_dots_packed_task_t const task = {.kernel = matmul_fn,
                                         .a = a->data,
-                                        .b_packed = packed->data,
+                                        .b_packed = PackedBuffer_data(packed),
                                         .c = result->data,
                                         .rows = rows,
                                         .columns = n,
@@ -354,8 +319,11 @@ static int resolve_output_tensor(                                               
         }
         *result = (Tensor *)out_obj;
 
-        if ((*result)->rank != 2 || (*result)->shape[0] != (Py_ssize_t)rows ||
-            (*result)->shape[1] != (Py_ssize_t)columns) {
+        if ((*result)->rank != 2) {
+            PyErr_SetString(PyExc_ValueError, "out must be a 2D matrix");
+            return 0;
+        }
+        if ((*result)->shape[0] != (Py_ssize_t)rows || (*result)->shape[1] != (Py_ssize_t)columns) {
             PyErr_Format(PyExc_ValueError, "out has wrong shape: expected (%zu, %zu), got (%zd, %zd)", rows, columns,
                          (*result)->shape[0], (*result)->shape[1]);
             return 0;
@@ -408,11 +376,12 @@ static PyObject *api_packed_common( //
 
     a_obj = args[0];
     b_obj = args[1];
-    if (!PyObject_TypeCheck(b_obj, PackedMatrixType)) {
-        PyErr_Format(PyExc_TypeError, "b must be a PackedMatrix (use %s() first)", spec->pack_name);
+    if (!PyObject_TypeCheck(b_obj, DotsPackedMatrixType)) {
+        PyErr_Format(PyExc_TypeError, "b must be a DotsPackedMatrix (use %s() first)", spec->pack_name);
         return NULL;
     }
-    PackedMatrix *packed = (PackedMatrix *)b_obj;
+    PackedBuffer *packed = (PackedBuffer *)b_obj;
+    DLDevice const device = PackedBuffer_device(packed);
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
 
@@ -438,12 +407,11 @@ static PyObject *api_packed_common( //
 
     if (out_obj == Py_None) out_obj = NULL;
     if (workspace_object == Py_None) workspace_object = NULL;
-    if (!same_device(py_object_device(a_obj), packed->device) ||
-        (out_obj && !same_device(py_object_device(out_obj), packed->device))) {
+    if (!same_device(py_object_device(a_obj), device) || (out_obj && !same_device(py_object_device(out_obj), device))) {
         PyErr_Format(PyExc_ValueError, "%s_packed needs a, b and out on one device", spec->name);
         return NULL;
     }
-    if (packed->device.device_type != kDLCPU && !device_capabilities(packed->device, &capabilities)) return NULL;
+    if (device.device_type != kDLCPU && !device_capabilities(device, &capabilities)) return NULL;
     nk_capability_t const gpu = capabilities & nk_cap_gpus_k;
     int const on_gpu = gpu != 0;
     if (on_gpu && !out_obj) {
@@ -454,7 +422,7 @@ static PyObject *api_packed_common( //
 
     Py_buffer a_buffer;
     nk_buffer_backing_t a_backing;
-    if (!matrix_get_buffer(a_obj, &a_buffer, &a_backing)) {
+    if (!nk_get_device_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, on_gpu)) {
         PyErr_SetString(PyExc_TypeError, "a must support buffer protocol or __array_interface__");
         return NULL;
     }
@@ -483,13 +451,6 @@ static PyObject *api_packed_common( //
     nk_size_t input_col_stride = (nk_size_t)a_buffer.strides[1];
     int is_subbyte = nk_dimensions_per_value(packed->dtype) > 1;
     if (is_subbyte) depth *= nk_dimensions_per_value(packed->dtype);
-
-    if (depth != packed->depth) {
-        PyBuffer_Release(&a_buffer);
-        PyErr_Format(PyExc_ValueError, "Depth mismatch: a has depth=%zu but packed matrix has depth=%zu", depth,
-                     packed->depth);
-        return NULL;
-    }
 
     if (src_dtype != packed->dtype && !(is_subbyte && src_dtype == nk_u8_k)) {
         PyBuffer_Release(&a_buffer);
@@ -520,8 +481,28 @@ static PyObject *api_packed_common( //
         return NULL;
     }
 
-    nk_size_t columns = packed->columns;
-    nk_size_t depth_packed = packed->depth;
+    nk_size_t columns, packed_depth;
+    if (!on_gpu && packed->storage && !tensor_on_host(packed->storage)) {
+        PyBuffer_Release(&a_buffer);
+        return NULL;
+    }
+    if (out_obj) {
+        if (!PyObject_TypeCheck(out_obj, TensorType)) {
+            PyBuffer_Release(&a_buffer);
+            PyErr_SetString(PyExc_TypeError, "out must be a Tensor");
+            return NULL;
+        }
+        if (((Tensor *)out_obj)->rank != 2) {
+            PyBuffer_Release(&a_buffer);
+            PyErr_SetString(PyExc_ValueError, "out must be a 2D Tensor");
+            return NULL;
+        }
+        columns = (nk_size_t)((Tensor *)out_obj)->shape[1];
+    }
+    else if (!dots_packed_shape(packed, capabilities, stream, &columns, &packed_depth)) {
+        PyBuffer_Release(&a_buffer);
+        return NULL;
+    }
 
     Tensor *result = NULL;
     int owns_result = 0;
@@ -554,7 +535,7 @@ static PyObject *api_packed_common( //
             nk_find_kernel_punned(spec->packed_workspace_kind, packed->dtype, capabilities,
                                   (nk_kernel_punned_t *)&query, &query_capability);
         nk_workspace_t record = {0, 0, 0};
-        if ((query && !check_status(query(slice_height, columns, depth_packed, &record, stream))) ||
+        if ((query && !check_status(query(slice_height, columns, depth, &record, stream))) ||
             !nk_py_workspace_open(&scratch, workspace_object, on_gpu))
             goto cleanup;
         nk_size_t const needed = nk_py_workspace_span(record.smallest_bytes, 1);
@@ -567,11 +548,11 @@ static PyObject *api_packed_common( //
         nk_status_t status = nk_py_workspace_begin(&scratch, record, 1, capabilities, stream);
         nk_dots_packed_task_t const task = {.kernel = kernel,
                                             .a = a_ptr,
-                                            .b_packed = packed->data,
+                                            .b_packed = PackedBuffer_data(packed),
                                             .c = out_ptr,
                                             .rows = slice_height,
                                             .columns = columns,
-                                            .depth = depth_packed,
+                                            .depth = depth,
                                             .a_stride = input_row_stride,
                                             .c_stride = output_row_stride,
                                             .stream = stream};
@@ -648,7 +629,7 @@ static PyObject *api_symmetric_common( //
 
     Py_buffer vec_buf;
     nk_buffer_backing_t vec_backing;
-    if (!matrix_get_buffer(vectors_obj, &vec_buf, &vec_backing)) {
+    if (!nk_get_device_buffer(vectors_obj, &vec_buf, PyBUF_STRIDES | PyBUF_FORMAT, &vec_backing, on_gpu)) {
         PyErr_SetString(PyExc_TypeError, "vectors must support buffer protocol or __array_interface__");
         return NULL;
     }
@@ -778,11 +759,13 @@ static PyObject *packed_workspace_common( //
                      spec->name);
         return NULL;
     }
-    if (!PyObject_TypeCheck(args[1], PackedMatrixType)) {
-        PyErr_Format(PyExc_TypeError, "b must be a PackedMatrix (use %s() first)", spec->pack_name);
+    if (!PyObject_TypeCheck(args[1], DotsPackedMatrixType)) {
+        PyErr_Format(PyExc_TypeError, "b must be a DotsPackedMatrix (use %s() first)", spec->pack_name);
         return NULL;
     }
-    PackedMatrix *packed = (PackedMatrix *)args[1];
+    PackedBuffer *packed = (PackedBuffer *)args[1];
+    DLDevice const device = PackedBuffer_device(packed);
+    PyObject *columns_object = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
     Py_ssize_t rows_begin = -1, rows_end = -1;
@@ -790,7 +773,8 @@ static PyObject *packed_workspace_common( //
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
         PyObject *name = PyTuple_GetItem(kwnames, i);
-        if (PyUnicode_CompareWithASCIIString(name, "rows_begin") == 0) {
+        if (PyUnicode_CompareWithASCIIString(name, "columns") == 0) columns_object = args[nargs + i];
+        else if (PyUnicode_CompareWithASCIIString(name, "rows_begin") == 0) {
             if (args[nargs + i] != Py_None) rows_begin = PyLong_AsSsize_t(args[nargs + i]);
             if (rows_begin == -1 && PyErr_Occurred()) return NULL;
         }
@@ -800,17 +784,18 @@ static PyObject *packed_workspace_common( //
         }
         else if (!parse_dispatch_keyword(name, args[nargs + i], &capabilities, &stream)) return NULL;
     }
-    if (packed->device.device_type != kDLCPU && !device_capabilities(packed->device, &capabilities)) return NULL;
+    if (device.device_type != kDLCPU && !device_capabilities(device, &capabilities)) return NULL;
     nk_capability_t const gpu = capabilities & nk_cap_gpus_k;
     capabilities = gpu ? gpu : capabilities & nk_cap_cpus_k;
 
     Py_buffer a_buffer;
     nk_buffer_backing_t a_backing;
-    if (!matrix_get_buffer(args[0], &a_buffer, &a_backing)) {
+    if (!nk_get_device_buffer(args[0], &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, gpu != 0)) {
         PyErr_SetString(PyExc_TypeError, "a must support buffer protocol or __array_interface__");
         return NULL;
     }
     Py_ssize_t const rows = a_buffer.ndim == 2 ? a_buffer.shape[0] : -1;
+    nk_size_t const depth = rows < 0 ? 0 : (nk_size_t)a_buffer.shape[1] * nk_dimensions_per_value(packed->dtype);
     PyBuffer_Release(&a_buffer);
     if (rows < 0) {
         PyErr_SetString(PyExc_ValueError, "a must be a 2D matrix");
@@ -833,8 +818,13 @@ static PyObject *packed_workspace_common( //
         return NULL;
     }
     nk_workspace_t workspace = {0, 0, 0};
-    if (!check_status(query((nk_size_t)(rows_end - rows_begin), packed->columns, packed->depth, &workspace, stream)))
-        return NULL;
+    nk_size_t columns, packed_depth;
+    if (columns_object && columns_object != Py_None) {
+        columns = PyLong_AsSize_t(columns_object);
+        if (PyErr_Occurred()) return NULL;
+    }
+    else if (!dots_packed_shape(packed, capabilities, stream, &columns, &packed_depth)) return NULL;
+    if (!check_status(query((nk_size_t)(rows_end - rows_begin), columns, depth, &workspace, stream))) return NULL;
     return workspace_from_record(&workspace, 1);
 }
 
@@ -876,7 +866,8 @@ static PyObject *symmetric_workspace_common( //
 
     Py_buffer vectors_buffer;
     nk_buffer_backing_t vectors_backing;
-    if (!matrix_get_buffer(args[0], &vectors_buffer, &vectors_backing)) {
+    if (!nk_get_device_buffer(args[0], &vectors_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &vectors_backing,
+                              (capabilities & nk_cap_gpus_k) != 0)) {
         PyErr_SetString(PyExc_TypeError, "vectors must support buffer protocol or __array_interface__");
         return NULL;
     }
@@ -919,7 +910,7 @@ static PyObject *symmetric_workspace_common( //
 
 char const doc_dots_pack[] =                                                                     //
     "dots_pack(b, /, dtype=None, *, out=None, transposed=False, threads=1, capabilities=None,\n" //
-    "stream=None) -> PackedMatrix\n\n"                                                           //
+    "stream=None) -> DotsPackedMatrix\n\n"                                                       //
     "Pack a 2D matrix for repeated dot-product style cross operations.\n\n"                      //
     "Args:\n"                                                                                    //
     "  b (array_like): Source matrix with shape [columns,depth] and contiguous rows,\n"          //
@@ -928,8 +919,8 @@ char const doc_dots_pack[] =                                                    
     "    Supported values: 'bf16', 'f16', 'f32', 'f64', 'i8', 'u8',\n"                           //
     "    'e4m3', 'e5m2', 'e3m2', 'e2m3', 'e2m1', 'i4', 'u4', 'u1'.\n"                            //
     "  out (Tensor, optional): Required for a GPU b: a C-contiguous Tensor on its GPU,\n"        //
-    "    of PackedMatrix.pack_size(..., capabilities=capabilities_enabled_cuda(0))\n"            //
-    "    bytes or more, holding the packed bytes for the PackedMatrix's lifetime.\n"             //
+    "    of DotsPackedMatrix.pack_size(..., capabilities=capabilities_enabled_cuda(0))\n"        //
+    "    bytes or more, holding the packed bytes for the DotsPackedMatrix's lifetime.\n"         //
     "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"            //
     "  capabilities (Capability, optional): A GPU mask, like\n"                                  //
     "    nk.capabilities_enabled_metal(0), packs on that GPU from memory it reaches,\n"          //
@@ -937,9 +928,9 @@ char const doc_dots_pack[] =                                                    
     "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0,\n"            //
     "    the legacy stream. The call returns before the packing finishes.\n\n"                   //
     "Returns:\n"                                                                                 //
-    "  PackedMatrix: Opaque packed matrix accepted by dots_packed(),\n"                          //
-    "    angulars_packed(), euclideans_packed(), and Tensor @ PackedMatrix.\n"                   //
-    "    A GPU one keeps its device and that device's capabilities.\n\n"                         //
+    "  DotsPackedMatrix: Opaque packed matrix accepted by dots_packed(),\n"                      //
+    "    angulars_packed(), euclideans_packed(), and Tensor @ DotsPackedMatrix.\n"               //
+    "    A GPU pack borrows the storage of out until the pack is released.\n\n"                  //
     "Example:\n"                                                                                 //
     "  >>> b_packed = nk.dots_pack(b, dtype=nk.bfloat16)\n"                                      //
     "  >>> distances = nk.dots_packed(a, b_packed)  # shape: [100,200]\n\n"                      //
@@ -947,7 +938,7 @@ char const doc_dots_pack[] =                                                    
     "without a copy, like a weight W of y = x @ W.T for dots_packed_gradients().\n\n"            //
     "Signature:\n"                                                                               //
     "  >>> def dots_pack(b, /, dtype=None, *, out=None, transposed=False, threads=1,\n"          //
-    "  ...               capabilities=None, stream=None) -> PackedMatrix: ...";
+    "  ...               capabilities=None, stream=None) -> DotsPackedMatrix: ...";
 
 static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames, nk_dtype_t default_dtype) {
 
@@ -994,6 +985,7 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
         else if (!parse_dispatch_keyword(name, args[nargs + i], &capabilities, &stream)) return NULL;
     }
     if (nargs >= 2) dtype_obj = args[1];
+    if (dtype_obj == Py_None) dtype_obj = NULL;
 
     nk_dtype_t target_dtype = dtype_obj ? py_object_to_nk_dtype(dtype_obj) : default_dtype;
     if (dtype_obj && target_dtype == nk_dtype_unknown_k) return NULL;
@@ -1013,13 +1005,13 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
     }
     if (on_gpu && !out_obj) {
         PyErr_SetString(PyExc_ValueError, "packing on a GPU needs out=, a Tensor its device reaches of " //
-                                          "PackedMatrix.pack_size(columns, depth, dtype, capabilities=...) bytes");
+                                          "DotsPackedMatrix.pack_size(columns, depth, dtype, capabilities=...) bytes");
         return NULL;
     }
 
     Py_buffer b_buffer;
     nk_buffer_backing_t b_backing;
-    if (!matrix_get_buffer(b_obj, &b_buffer, &b_backing)) {
+    if (!nk_get_device_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing, on_gpu)) {
         PyErr_SetString(PyExc_TypeError, "b must support buffer protocol or __array_interface__");
         return NULL;
     }
@@ -1066,17 +1058,8 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
         return NULL;
     }
 
-    // Get packed size via punned dispatch
-    nk_dots_pack_size_punned_t size_fn = NULL;
-    nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_dots_pack_size_k, target_dtype, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
-    if (!size_fn || !cap) {
-        PyBuffer_Release(&b_buffer);
-        PyErr_Format(PyExc_LookupError, "No packing kernel for dtype '%s'", nk_dtype_to_pybuffer_typestr(target_dtype));
-        return NULL;
-    }
     nk_size_t packed_size = 0;
-    if (!check_status(size_fn(columns, depth, &packed_size))) {
+    if (!dots_pack_size(target_dtype, columns, depth, capabilities, &packed_size)) {
         PyBuffer_Release(&b_buffer);
         return NULL;
     }
@@ -1094,24 +1077,14 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
         }
     }
 
-    PackedMatrix *packed = PyObject_NewVar(PackedMatrix, PackedMatrixType, out ? 0 : (Py_ssize_t)packed_size);
+    PackedBuffer *packed = PackedBuffer_new(DotsPackedMatrixType, target_dtype, packed_size, out);
     if (!packed) {
         PyBuffer_Release(&b_buffer);
-        PyErr_NoMemory();
         return NULL;
     }
 
-    packed->dtype = target_dtype;
-    packed->columns = columns;
-    packed->depth = depth;
-    packed->bytes = packed_size;
-    packed->device = device;
-    packed->storage = (PyObject *)out;
-    Py_XINCREF(packed->storage);
-    packed->data = out ? out->data : packed->start;
-
     nk_dots_pack_punned_t pack_fn = NULL;
-    cap = nk_cap_serial_k;
+    nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(transposed ? nk_kernel_dots_pack_transposed_k : nk_kernel_dots_pack_k, target_dtype,
                           capabilities, (nk_kernel_punned_t *)&pack_fn, &cap);
     if (!pack_fn || !cap) {
@@ -1126,7 +1099,7 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
                                       .columns = columns,
                                       .depth = depth,
                                       .b_stride = row_stride,
-                                      .b_packed = packed->data,
+                                      .b_packed = PackedBuffer_data(packed),
                                       .stream = stream};
     PyThreadState *save = PyEval_SaveThread();
     // A GPU packs every column itself, in one launch rather than the thread pool
@@ -1153,7 +1126,7 @@ char const doc_dots_packed[] =                                                  
     "Compute row-wise dot products between matrix a and pre-packed matrix b.\n\n"                 //
     "Args:\n"                                                                                     //
     "  a (array_like): Query matrix with shape [rows,depth], on the device of b.\n"               //
-    "  b (PackedMatrix): Matrix packed with dots_pack(); shape [columns,depth].\n"                //
+    "  b (DotsPackedMatrix): Matrix packed with dots_pack(); shape [columns,depth].\n"            //
     "  out (Tensor, optional): C-contiguous output tensor with shape\n"                           //
     "    [rows,columns] and matching output dtype. Required, on the same GPU,\n"                  //
     "    when b was packed on a GPU.\n"                                                           //
@@ -1347,39 +1320,39 @@ static int dots_gradients_plan_(dots_gradients_task_t *task, nk_size_t workers, 
     return 1;
 }
 
-char const doc_dots_packed_gradients[] =                                                               //
-    "dots_packed_gradients(a, b_transposed, c_gradient, /, *, a_gradient=None, b_gradient=None,\n"     //
-    "workspace=None, threads=1, capabilities=None) -> tuple\n\n"                                       //
-    "Gradients of c = a @ b.T for a and for b, in float32.\n\n"                                        //
-    "Args:\n"                                                                                          //
-    "  a (array_like): The forward's [rows,depth] bfloat16 or float16 input with contiguous rows.\n"   //
-    "  b_transposed (PackedMatrix): b packed by dots_pack(b, transposed=True) in the dtype of a.\n"    //
-    "  c_gradient (array_like): float32 [rows,columns] gradient of c with contiguous rows.\n"          //
-    "  a_gradient (Tensor, optional): float32 [rows,depth] output, such as a slice of a wider one.\n"  //
-    "  b_gradient (Tensor, optional): float32 [columns,depth] output, overwritten.\n"                  //
-    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"      //
-    "    least `smallest_bytes` of `dots_packed_gradients_workspace(a, b_transposed,\n"                //
-    "    threads=threads)`. With it the call allocates nothing and, on a GPU, enqueues and\n"          //
-    "    returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits on\n"       //
-    "    the device to free it.\n"                                                                     //
-    "  threads (int, optional): Worker threads, defaulting to 1, 0 for every allowed core.\n"          //
-    "  capabilities (Capability, optional): CPU tiers for the gradient of b and the cast, every\n"     //
-    "    enabled one by default. The gradient of a runs on the tier that packed b_transposed.\n\n"     //
-    "Notes:\n"                                                                                         //
-    "  The gradient of a narrows c_gradient into the dtype of a, as mixed-precision training does,\n"  //
-    "  a few rows at a time on each worker's stack, or one row per worker in one allocation when\n"    //
-    "  c_gradient rows outgrow it, and is dots_packed() of that narrowed gradient. The gradient of\n"  //
-    "  b sums the float32 c_gradient in row order in float32, within (rows + 2) * 2**-22 of the sum\n" //
-    "  of magnitudes of its terms, plus (rows + 1) * 2**-150 for products that round to subnormals,\n" //
-    "  and an output that leaves float32 sums again below its largest exponent. A finite true\n"       //
-    "  gradient past float32's range saturates at its largest value. Inputs and outputs are\n"         //
-    "  aligned to their dtype, and outputs are writable, with rows apart from the inputs and from\n"   //
-    "  each other.\n\n"                                                                                //
-    "Returns:\n"                                                                                       //
-    "  tuple[Tensor, Tensor]: The gradients of a and b, the given ones or new ones.\n\n"               //
-    "Signature:\n"                                                                                     //
-    "  >>> def dots_packed_gradients(a, b_transposed, c_gradient, /, *, a_gradient=None,\n"            //
-    "  ...                           b_gradient=None, workspace=None, threads=1,\n"                    //
+char const doc_dots_packed_gradients[] =                                                                //
+    "dots_packed_gradients(a, b_transposed, c_gradient, /, *, a_gradient=None, b_gradient=None,\n"      //
+    "workspace=None, threads=1, capabilities=None) -> tuple\n\n"                                        //
+    "Gradients of c = a @ b.T for a and for b, in float32.\n\n"                                         //
+    "Args:\n"                                                                                           //
+    "  a (array_like): The forward's [rows,depth] bfloat16 or float16 input with contiguous rows.\n"    //
+    "  b_transposed (DotsPackedMatrix): b packed by dots_pack(b, transposed=True) in the dtype of a.\n" //
+    "  c_gradient (array_like): float32 [rows,columns] gradient of c with contiguous rows.\n"           //
+    "  a_gradient (Tensor, optional): float32 [rows,depth] output, such as a slice of a wider one.\n"   //
+    "  b_gradient (Tensor, optional): float32 [columns,depth] output, overwritten.\n"                   //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"       //
+    "    least `smallest_bytes` of `dots_packed_gradients_workspace(a, b_transposed,\n"                 //
+    "    threads=threads)`. With it the call allocates nothing and, on a GPU, enqueues and\n"           //
+    "    returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits on\n"        //
+    "    the device to free it.\n"                                                                      //
+    "  threads (int, optional): Worker threads, defaulting to 1, 0 for every allowed core.\n"           //
+    "  capabilities (Capability, optional): CPU tiers for the gradient of b and the cast, every\n"      //
+    "    enabled one by default. The gradient of a runs on the tier that packed b_transposed.\n\n"      //
+    "Notes:\n"                                                                                          //
+    "  The gradient of a narrows c_gradient into the dtype of a, as mixed-precision training does,\n"   //
+    "  a few rows at a time on each worker's stack, or one row per worker in one allocation when\n"     //
+    "  c_gradient rows outgrow it, and is dots_packed() of that narrowed gradient. The gradient of\n"   //
+    "  b sums the float32 c_gradient in row order in float32, within (rows + 2) * 2**-22 of the sum\n"  //
+    "  of magnitudes of its terms, plus (rows + 1) * 2**-150 for products that round to subnormals,\n"  //
+    "  and an output that leaves float32 sums again below its largest exponent. A finite true\n"        //
+    "  gradient past float32's range saturates at its largest value. Inputs and outputs are\n"          //
+    "  aligned to their dtype, and outputs are writable, with rows apart from the inputs and from\n"    //
+    "  each other.\n\n"                                                                                 //
+    "Returns:\n"                                                                                        //
+    "  tuple[Tensor, Tensor]: The gradients of a and b, the given ones or new ones.\n\n"                //
+    "Signature:\n"                                                                                      //
+    "  >>> def dots_packed_gradients(a, b_transposed, c_gradient, /, *, a_gradient=None,\n"             //
+    "  ...                           b_gradient=None, workspace=None, threads=1,\n"                     //
     "  ...                           capabilities=None) -> tuple: ...";
 
 PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1392,11 +1365,11 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
         PyErr_SetString(PyExc_TypeError, "dots_packed_gradients() takes a, b_transposed and c_gradient positionally");
         return NULL;
     }
-    if (!PyObject_TypeCheck(args[1], PackedMatrixType)) {
-        PyErr_SetString(PyExc_TypeError, "b_transposed must be a PackedMatrix from dots_pack(b, transposed=True)");
+    if (!PyObject_TypeCheck(args[1], DotsPackedMatrixType)) {
+        PyErr_SetString(PyExc_TypeError, "b_transposed must be a DotsPackedMatrix from dots_pack(b, transposed=True)");
         return NULL;
     }
-    PackedMatrix const *packed = (PackedMatrix const *)args[1];
+    PackedBuffer const *packed = (PackedBuffer const *)args[1];
     nk_capability_t capabilities = nk_cap_cpus_k;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
@@ -1415,22 +1388,25 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
         else if (!parse_dispatch_keyword(name, value, &capabilities, &stream)) return NULL;
     }
 
-    if ((capabilities & nk_cap_gpus_k) || packed->device.device_type != kDLCPU || stream) {
+    if ((capabilities & nk_cap_gpus_k) || packed->storage || stream) {
         PyErr_SetString(PyExc_ValueError, "dots_packed_gradients() runs on CPUs, from a CPU pack and no stream");
         return NULL;
     }
     capabilities &= nk_cap_cpus_k;
-    dots_gradients_task_t task = {.b_transposed_packed = packed->data,
-                                  .dtype = packed->dtype,
-                                  .depth = packed->columns,
-                                  .columns = packed->depth};
+    dots_gradients_task_t task = {.b_transposed_packed = PackedBuffer_data(packed), .dtype = packed->dtype};
     Py_buffer a_buffer = {0}, c_gradient_buffer = {0}, a_gradient_buffer = {0}, b_gradient_buffer = {0};
     nk_buffer_backing_t a_backing, c_gradient_backing, a_gradient_backing, b_gradient_backing;
     nk_py_workspace_t scratch = {.data = NULL};
     if (!nk_get_buffer(args[0], &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing)) goto cleanup;
-    task.rows = a_buffer.ndim == 2 ? (nk_size_t)a_buffer.shape[0] : 0;
+    if (!nk_get_buffer(args[2], &c_gradient_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &c_gradient_backing)) goto cleanup;
+    if (a_buffer.ndim != 2 || c_gradient_buffer.ndim != 2) {
+        PyErr_SetString(PyExc_ValueError, "a and c_gradient must be matrices");
+        goto cleanup;
+    }
+    task.rows = (nk_size_t)a_buffer.shape[0];
+    task.depth = (nk_size_t)a_buffer.shape[1];
+    task.columns = (nk_size_t)c_gradient_buffer.shape[1];
     if (!dots_gradients_matrix_(&a_buffer, task.dtype, task.rows, task.depth, "a") ||
-        !nk_get_buffer(args[2], &c_gradient_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &c_gradient_backing) ||
         !dots_gradients_matrix_(&c_gradient_buffer, nk_f32_k, task.rows, task.columns, "c_gradient"))
         goto cleanup;
     task.a = (char const *)a_buffer.buf;
@@ -1532,11 +1508,11 @@ char const doc_dots_packed_gradients_workspace[] =                              
 PyObject *api_dots_packed_gradients_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
                                               PyObject *kwnames) {
     nk_unused_(self);
-    if (nargs != 2 || !PyObject_TypeCheck(args[1], PackedMatrixType)) {
+    if (nargs != 2 || !PyObject_TypeCheck(args[1], DotsPackedMatrixType)) {
         PyErr_SetString(PyExc_TypeError, "dots_packed_gradients_workspace() takes a and b_transposed positionally");
         return NULL;
     }
-    PackedMatrix const *packed = (PackedMatrix const *)args[1];
+    PackedBuffer const *packed = (PackedBuffer const *)args[1];
     nk_size_t threads = 1;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
@@ -1560,10 +1536,13 @@ PyObject *api_dots_packed_gradients_workspace(PyObject *self, PyObject *const *a
         PyErr_SetString(PyExc_ValueError, "a must be a 2D matrix");
         return NULL;
     }
-    dots_gradients_task_t task = {.dtype = packed->dtype,
-                                  .rows = (nk_size_t)rows,
-                                  .depth = packed->columns,
-                                  .columns = packed->depth};
+    if (packed->storage) {
+        PyErr_SetString(PyExc_ValueError, "dots_packed_gradients_workspace() takes a CPU pack");
+        return NULL;
+    }
+    dots_gradients_task_t task = {.dtype = packed->dtype, .rows = (nk_size_t)rows};
+    // A transposed pack holds depth vectors of columns values
+    if (!dots_packed_shape(packed, nk_cap_cpus_k, NULL, &task.depth, &task.columns)) return NULL;
     nk_capability_t b_capability = 0;
     nk_find_kernel_punned(nk_kernel_dots_packed_gradients_k, task.dtype, capabilities & nk_cap_cpus_k,
                           (nk_kernel_punned_t *)&task.b_kernel, &b_capability);
@@ -1580,19 +1559,23 @@ PyObject *api_dots_packed_gradients_workspace(PyObject *self, PyObject *const *a
     return workspace_from_record(&slice, slots);
 }
 
-char const doc_hammings_pack[] =                                           //
-    "hammings_pack(b, /, dtype='uint1', *, threads=1) -> PackedMatrix\n\n" //
-    "Pack a 2D matrix for repeated set-distance cross operations.\n\n"     //
-    "Args:\n"                                                              //
-    "  b (array_like): Source matrix with shape [columns,depth].\n"        //
-    "  dtype (str, optional): Packing dtype. Default: 'uint1'.\n"          //
-    "    For 'uint1', packed bits are represented as uint8 bytes.\n"       //
-    "  threads (int, optional): Worker threads, defaulting to 1.\n\n"      //
-    "Returns:\n"                                                           //
-    "  PackedMatrix: Opaque packed matrix accepted by hammings_packed()\n" //
-    "    and jaccards_packed().\n\n"                                       //
-    "Signature:\n"                                                         //
-    "  >>> def hammings_pack(b, /, dtype='uint1', *, threads=1) -> PackedMatrix: ...";
+char const doc_hammings_pack[] =                                                                        //
+    "hammings_pack(b, /, dtype=None, *, out=None, threads=1, capabilities=None, stream=None)\n"         //
+    "-> DotsPackedMatrix\n\n"                                                                           //
+    "Pack a matrix for repeated Hamming and Jaccard cross operations.\n\n"                              //
+    "Args:\n"                                                                                           //
+    "  b (array_like): Source matrix of shape [columns,depth], with eight bits per uint8 byte.\n"       //
+    "  dtype (str, optional): Packing dtype, 'uint1' when None.\n"                                      //
+    "  out (Tensor, optional): Required for GPU packing, on the same device as b and holding\n"         //
+    "    at least DotsPackedMatrix.pack_size() bytes. CPU packing allocates its own storage.\n"         //
+    "  threads (int, optional): Worker threads, defaulting to 1 and ignored on a GPU.\n"                //
+    "  capabilities (Capability, optional): Select the kernels used to pack b.\n"                       //
+    "  stream (int, optional): GPU stream on which to queue the pack.\n\n"                              //
+    "Returns:\n"                                                                                        //
+    "  DotsPackedMatrix: Opaque packed matrix accepted by hammings_packed() and jaccards_packed().\n\n" //
+    "Signature:\n"                                                                                      //
+    "  >>> def hammings_pack(b, /, dtype=None, *, out=None, threads=1, capabilities=None,\n"            //
+    "  ...                   stream=None) -> DotsPackedMatrix: ...";
 
 PyObject *api_hammings_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -1605,7 +1588,7 @@ char const doc_hammings_packed[] =                                              
     "Compute row-wise Hamming distances between matrix a and pre-packed b.\n\n"                   //
     "Args:\n"                                                                                     //
     "  a (array_like): Query matrix with shape [rows,depth].\n"                                   //
-    "  b (PackedMatrix): Matrix packed with hammings_pack();\n"                                   //
+    "  b (DotsPackedMatrix): Matrix packed with hammings_pack();\n"                               //
     "    shape [columns,depth].\n"                                                                //
     "  out (Tensor, optional): C-contiguous output tensor with shape\n"                           //
     "    [rows,columns] and dtype uint32.\n"                                                      //
@@ -1636,7 +1619,7 @@ char const doc_jaccards_packed[] =                                              
     "Compute row-wise Jaccard distances between matrix a and pre-packed b.\n\n"                   //
     "Args:\n"                                                                                     //
     "  a (array_like): Query matrix with shape [rows,depth].\n"                                   //
-    "  b (PackedMatrix): Matrix packed with hammings_pack();\n"                                   //
+    "  b (DotsPackedMatrix): Matrix packed with hammings_pack();\n"                               //
     "    shape [columns,depth].\n"                                                                //
     "  out (Tensor, optional): C-contiguous output tensor with\n"                                 //
     "    shape [rows,columns] and matching output dtype.\n"                                       //
@@ -1668,7 +1651,7 @@ char const doc_angulars_packed[] =                                              
     "Compute row-wise angular distances between matrix a and pre-packed b.\n\n"                   //
     "Args:\n"                                                                                     //
     "  a (array_like): Query matrix with shape [rows,depth], on the device of b.\n"               //
-    "  b (PackedMatrix): Matrix packed with dots_pack();\n"                                       //
+    "  b (DotsPackedMatrix): Matrix packed with dots_pack();\n"                                   //
     "    shape [columns,depth].\n"                                                                //
     "  out (Tensor, optional): C-contiguous output tensor with\n"                                 //
     "    shape [rows,columns] and matching output dtype. Required, on the\n"                      //
@@ -1705,7 +1688,7 @@ char const doc_euclideans_packed[] =                                            
     "Compute row-wise Euclidean distances between matrix a and pre-packed b.\n\n"                 //
     "Args:\n"                                                                                     //
     "  a (array_like): Query matrix with shape [rows,depth], on the device of b.\n"               //
-    "  b (PackedMatrix): Matrix packed with dots_pack();\n"                                       //
+    "  b (DotsPackedMatrix): Matrix packed with dots_pack();\n"                                   //
     "    shape [columns,depth].\n"                                                                //
     "  out (Tensor, optional): C-contiguous output tensor with\n"                                 //
     "    shape [rows,columns] and matching output dtype. Required, on the\n"                      //
@@ -1736,15 +1719,15 @@ PyObject *api_euclideans_packed(PyObject *self, PyObject *const *args, Py_ssize_
     return api_packed_common(args, nargs, kwnames, &spec_euclideans);
 }
 
-char const doc_dots_packed_workspace[] =                                                 //
-    "dots_packed_workspace(a, b, /, *, rows_begin=None, rows_end=None,\n"                //
-    "capabilities=None, stream=None) -> Workspace\n\n"                                   //
-    "The workspace= that dots_packed(a, b) takes for the same rows, as a Workspace of\n" //
-    "fastest_bytes, smallest_bytes and bytes_per_slot, reading only the shape of a.\n"   //
-    "capabilities= is the mask b was packed with, as dots_packed() takes it.\n"          //
-    "Every CPU kernel reports Workspace(0, 0, 0).\n\n"                                   //
-    "Signature:\n"                                                                       //
-    "  >>> def dots_packed_workspace(a, b, /, *, rows_begin=None, rows_end=None,\n"      //
+char const doc_dots_packed_workspace[] =                                                          //
+    "dots_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n"           //
+    "capabilities=None, stream=None) -> Workspace\n\n"                                            //
+    "The workspace= that dots_packed(a, b) takes for the same rows, as a Workspace of\n"          //
+    "fastest_bytes, smallest_bytes and bytes_per_slot. Pass columns= to skip reading b.\n"        //
+    "capabilities= is the mask b was packed with, as dots_packed() takes it.\n"                   //
+    "Every CPU kernel reports Workspace(0, 0, 0).\n\n"                                            //
+    "Signature:\n"                                                                                //
+    "  >>> def dots_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n" //
     "  ...                           capabilities=None, stream=None) -> Workspace: ...";
 
 PyObject *api_dots_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1752,12 +1735,12 @@ PyObject *api_dots_packed_workspace(PyObject *self, PyObject *const *args, Py_ss
     return packed_workspace_common(args, nargs, kwnames, &spec_dots);
 }
 
-char const doc_angulars_packed_workspace[] =                                              //
-    "angulars_packed_workspace(a, b, /, *, rows_begin=None, rows_end=None,\n"             //
-    "capabilities=None, stream=None) -> Workspace\n\n"                                    //
-    "The workspace= that angulars_packed(a, b) takes, as in dots_packed_workspace().\n\n" //
-    "Signature:\n"                                                                        //
-    "  >>> def angulars_packed_workspace(a, b, /, *, rows_begin=None, rows_end=None,\n"   //
+char const doc_angulars_packed_workspace[] =                                                          //
+    "angulars_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n"           //
+    "capabilities=None, stream=None) -> Workspace\n\n"                                                //
+    "The workspace= that angulars_packed(a, b) takes, as in dots_packed_workspace().\n\n"             //
+    "Signature:\n"                                                                                    //
+    "  >>> def angulars_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n" //
     "  ...                               capabilities=None, stream=None) -> Workspace: ...";
 
 PyObject *api_angulars_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1765,12 +1748,12 @@ PyObject *api_angulars_packed_workspace(PyObject *self, PyObject *const *args, P
     return packed_workspace_common(args, nargs, kwnames, &spec_angulars);
 }
 
-char const doc_euclideans_packed_workspace[] =                                              //
-    "euclideans_packed_workspace(a, b, /, *, rows_begin=None, rows_end=None,\n"             //
-    "capabilities=None, stream=None) -> Workspace\n\n"                                      //
-    "The workspace= that euclideans_packed(a, b) takes, as in dots_packed_workspace().\n\n" //
-    "Signature:\n"                                                                          //
-    "  >>> def euclideans_packed_workspace(a, b, /, *, rows_begin=None, rows_end=None,\n"   //
+char const doc_euclideans_packed_workspace[] =                                                          //
+    "euclideans_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n"           //
+    "capabilities=None, stream=None) -> Workspace\n\n"                                                  //
+    "The workspace= that euclideans_packed(a, b) takes, as in dots_packed_workspace().\n\n"             //
+    "Signature:\n"                                                                                      //
+    "  >>> def euclideans_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n" //
     "  ...                                 capabilities=None, stream=None) -> Workspace: ...";
 
 PyObject *api_euclideans_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1778,12 +1761,12 @@ PyObject *api_euclideans_packed_workspace(PyObject *self, PyObject *const *args,
     return packed_workspace_common(args, nargs, kwnames, &spec_euclideans);
 }
 
-char const doc_hammings_packed_workspace[] =                                              //
-    "hammings_packed_workspace(a, b, /, *, rows_begin=None, rows_end=None,\n"             //
-    "capabilities=None, stream=None) -> Workspace\n\n"                                    //
-    "The workspace= that hammings_packed(a, b) takes, as in dots_packed_workspace().\n\n" //
-    "Signature:\n"                                                                        //
-    "  >>> def hammings_packed_workspace(a, b, /, *, rows_begin=None, rows_end=None,\n"   //
+char const doc_hammings_packed_workspace[] =                                                          //
+    "hammings_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n"           //
+    "capabilities=None, stream=None) -> Workspace\n\n"                                                //
+    "The workspace= that hammings_packed(a, b) takes, as in dots_packed_workspace().\n\n"             //
+    "Signature:\n"                                                                                    //
+    "  >>> def hammings_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n" //
     "  ...                               capabilities=None, stream=None) -> Workspace: ...";
 
 PyObject *api_hammings_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1791,12 +1774,12 @@ PyObject *api_hammings_packed_workspace(PyObject *self, PyObject *const *args, P
     return packed_workspace_common(args, nargs, kwnames, &spec_hammings);
 }
 
-char const doc_jaccards_packed_workspace[] =                                              //
-    "jaccards_packed_workspace(a, b, /, *, rows_begin=None, rows_end=None,\n"             //
-    "capabilities=None, stream=None) -> Workspace\n\n"                                    //
-    "The workspace= that jaccards_packed(a, b) takes, as in dots_packed_workspace().\n\n" //
-    "Signature:\n"                                                                        //
-    "  >>> def jaccards_packed_workspace(a, b, /, *, rows_begin=None, rows_end=None,\n"   //
+char const doc_jaccards_packed_workspace[] =                                                          //
+    "jaccards_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n"           //
+    "capabilities=None, stream=None) -> Workspace\n\n"                                                //
+    "The workspace= that jaccards_packed(a, b) takes, as in dots_packed_workspace().\n\n"             //
+    "Signature:\n"                                                                                    //
+    "  >>> def jaccards_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n" //
     "  ...                               capabilities=None, stream=None) -> Workspace: ...";
 
 PyObject *api_jaccards_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {

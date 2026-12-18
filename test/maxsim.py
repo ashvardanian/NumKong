@@ -107,9 +107,8 @@ def test_maxsim_packed_stays_finite_and_near_the_baseline(
     dp = nk.maxsim_pack(documents, dtype=dtype, capabilities=capabilities)
 
     assert isinstance(qp, nk.MaxSimPackedMatrix)
-    assert qp.vectors == rows
-    assert qp.depth == depth
-    assert qp.nbytes > 0
+    assert qp.shape == (rows, depth)
+    assert qp.nbytes == nk.MaxSimPackedMatrix.pack_size(rows, depth, dtype, capabilities=capabilities)
     assert repr(qp)  # smoke-test repr doesn't crash
 
     result = nk.maxsim_packed(qp, dp, capabilities=capabilities)
@@ -171,8 +170,8 @@ def test_maxsim_refuses_wrong_types_and_depths(capabilities, rng: random.Random)
     # Mismatched depth
     documents_wrong = nk.hash((8, 16), seed=rng.getrandbits(32), dtype="float32")
     documents_wrong_packed = nk.maxsim_pack(documents_wrong, dtype="float32", capabilities=capabilities)
-    with pytest.raises(ValueError, match="depth mismatch"):
-        nk.maxsim_packed(query_packed, documents_wrong_packed)
+    with pytest.raises(ValueError, match="unexpected dimensions"):
+        nk.maxsim_packed(query_packed, documents_wrong_packed, capabilities=capabilities)
 
 
 def test_maxsim_pack_size_is_positive():

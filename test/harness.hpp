@@ -62,6 +62,7 @@
 #include <random>          // `std::random_device`
 #include <regex>           // `std::regex`, `std::regex_search`
 #include <source_location> // `std::source_location`
+#include <span>            // `std::span`
 #include <string>          // `std::string`
 #include <string_view>     // `std::string_view`
 #include <system_error>    // `std::errc`
@@ -108,7 +109,6 @@
 #include "numkong/numkong.h" // the C ABI and its dispatch points
 #include "numkong/types.hpp"
 #include "numkong/tensor.hpp"
-#include "numkong/matrix.hpp"
 #include "numkong/vector.hpp" // `nk::vector`
 #include "numkong/memory.hpp" // `nk::allocator`
 
@@ -400,72 +400,15 @@ accumulator_type_ saturating_fma_reference(in_type_ a, in_type_ b, accumulator_t
     return accumulator.saturating_sub(accumulator_type_(0 - static_cast<std::uint64_t>(product)));
 }
 
-/** FMA specialization for i4x2_t, signed 4-bit packed pairs. */
-template <typename accumulator_type_>
-constexpr accumulator_type_ fma_reference(i4x2_t a, i4x2_t b, accumulator_type_ accumulator) noexcept {
-    return accumulator +
-           accumulator_type_(nk_i32_t(a.first()) * nk_i32_t(b.first()) + nk_i32_t(a.second()) * nk_i32_t(b.second()));
-}
-
-/** FMA specialization for u4x2_t, unsigned 4-bit packed pairs. */
-template <typename accumulator_type_>
-constexpr accumulator_type_ fma_reference(u4x2_t a, u4x2_t b, accumulator_type_ accumulator) noexcept {
-    return accumulator +
-           accumulator_type_(nk_u32_t(a.first()) * nk_u32_t(b.first()) + nk_u32_t(a.second()) * nk_u32_t(b.second()));
-}
-
-/** FMA specialization for e2m1x2_t, FP4 packed pairs; both nibble products are exact in f32. */
-template <typename accumulator_type_>
-constexpr accumulator_type_ fma_reference(e2m1x2_t a, e2m1x2_t b, accumulator_type_ accumulator) noexcept {
-    return accumulator + accumulator_type_(a.first() * b.first() + a.second() * b.second());
-}
-
-/** FMA specialization for u1x8_t, 8 packed bits. Counts matching set bits, popcount of AND. */
-template <typename accumulator_type_>
-constexpr accumulator_type_ fma_reference(u1x8_t a, u1x8_t b, accumulator_type_ accumulator) noexcept {
-    return accumulator + accumulator_type_(std::popcount(static_cast<unsigned>(a.raw() & b.raw())));
-}
-
-/** Squared difference specialization for i4x2_t, signed 4-bit packed pairs. */
-template <typename accumulator_type_>
-constexpr accumulator_type_ fdsa_reference(i4x2_t a, i4x2_t b, accumulator_type_ accumulator) noexcept {
-    nk_i32_t first_difference = nk_i32_t(a.first()) - nk_i32_t(b.first());
-    nk_i32_t second_difference = nk_i32_t(a.second()) - nk_i32_t(b.second());
-    return accumulator + accumulator_type_(first_difference * first_difference + second_difference * second_difference);
-}
-
-/** Squared difference specialization for u4x2_t, unsigned 4-bit packed pairs. */
-template <typename accumulator_type_>
-constexpr accumulator_type_ fdsa_reference(u4x2_t a, u4x2_t b, accumulator_type_ accumulator) noexcept {
-    nk_i32_t first_difference = nk_i32_t(a.first()) - nk_i32_t(b.first());
-    nk_i32_t second_difference = nk_i32_t(a.second()) - nk_i32_t(b.second());
-    return accumulator + accumulator_type_(first_difference * first_difference + second_difference * second_difference);
-}
-
-/** Saturating addition specialization for i4x2_t, signed 4-bit packed pairs. */
-template <typename accumulator_type_>
-accumulator_type_ saturating_add_reference(accumulator_type_ a, i4x2_t b) noexcept {
-    return saturating_add_reference(saturating_add_reference(a, b.first()), b.second());
-}
-
-/** Saturating addition specialization for u4x2_t, unsigned 4-bit packed pairs. */
-template <typename accumulator_type_>
-accumulator_type_ saturating_add_reference(accumulator_type_ a, u4x2_t b) noexcept {
-    return saturating_add_reference(saturating_add_reference(a, b.first()), b.second());
-}
-
-/** Saturating FMA specialization for i4x2_t, signed 4-bit packed pairs. */
-template <typename accumulator_type_>
-    requires(!is_integral_dtype<accumulator_type_>())
-constexpr accumulator_type_ saturating_fma_reference(i4x2_t a, i4x2_t b, accumulator_type_ accumulator) noexcept {
-    return fma_reference(a, b, accumulator);
-}
-
-/** Saturating FMA specialization for u4x2_t, unsigned 4-bit packed pairs. */
-template <typename accumulator_type_>
-    requires(!is_integral_dtype<accumulator_type_>())
-constexpr accumulator_type_ saturating_fma_reference(u4x2_t a, u4x2_t b, accumulator_type_ accumulator) noexcept {
-    return fma_reference(a, b, accumulator);
+/** Add the products of corresponding logical dimensions in two packed storage values.
+ *  Each dtype's subscript unpacks its own lanes, including signed nibbles and the two FP4
+ *  values of @c e2m1x2_t. For @c u1x8_t the sum counts the set bits of the bitwise AND.
+ *  Block-scaled operands need their scale planes and are decoded by their matrix views. */
+template <nk::a_packed_dtype input_type_, typename accumulator_type_>
+    requires(!nk::a_block_scaled_dtype<input_type_>)
+inline accumulator_type_ fma_reference(input_type_ const a, input_type_ const b, accumulator_type_ sum) noexcept {
+    for (unsigned i = 0; i < nk::dimensions_per_value<input_type_>(); ++i) sum = fma_reference(a[i], b[i], sum);
+    return sum;
 }
 
 /** Count element-level differences. For scalar types, returns 1 if different, 0 if equal. */
@@ -790,10 +733,15 @@ inline std::size_t scaled_iterations(std::size_t baseline) noexcept {
     return scaled < 1 ? 1 : static_cast<std::size_t>(std::llround(scaled));
 }
 
-/** The step that visits a @p coverage fraction of a sweep, at least one. */
-inline std::size_t sweep_stride(double coverage) noexcept {
-    double const stride = 1.0 / coverage;
-    return stride < 1 ? 1 : static_cast<std::size_t>(std::llround(stride));
+/** The host kernel of @p kind for @p scalar_type_ among this machine's CPU capabilities, or null; a
+ *  device case narrows the capabilities under test to its own. */
+template <typename kernel_type_, typename scalar_type_>
+kernel_type_ host_kernel(nk_kernel_kind_t kind) noexcept {
+    nk_kernel_punned_t kernel = nullptr;
+    nk_capability_t capability = 0;
+    nk_status_t const status = nk_find_kernel_punned(kind, scalar_type_::dtype(), capabilities_detected_cpu(), &kernel,
+                                                     &capability);
+    return status == nk_success_k ? reinterpret_cast<kernel_type_>(kernel) : nullptr;
 }
 
 /** The @p index -th stream of the case in progress, so a filtered run draws what a full one did. */
@@ -1338,6 +1286,26 @@ template <typename input_type_, typename result_type_>
 using bounded_reference_for =
     std::conditional_t<nk::is_integral_dtype<result_type_>(), result_type_, tracked<reference_for<input_type_>>>;
 
+/** ⟨a,b⟩ tracked in the reference of @p scalar_type_, exact for integers, the oracle of the dot
+ *  kernels. */
+template <typename scalar_type_>
+bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> dot_reference(
+    nk::vector_view<scalar_type_> a, nk::vector_view<scalar_type_> b) noexcept {
+    bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> sum {};
+    for (std::size_t i = 0; i < a.size(); ++i) sum = fma_reference(a[i], b[i], sum);
+    return sum;
+}
+
+/** Conjugated ⟨a,b⟩, Σᵢ conj(aᵢ) · bᵢ, tracked in the reference of @p scalar_type_, the oracle of
+ *  the vdot kernels. */
+template <typename scalar_type_>
+bounded_reference_for<scalar_type_, typename scalar_type_::vdot_result_t> vdot_reference(
+    nk::vector_view<scalar_type_> a, nk::vector_view<scalar_type_> b) noexcept {
+    bounded_reference_for<scalar_type_, typename scalar_type_::vdot_result_t> sum {};
+    for (std::size_t i = 0; i < a.size(); ++i) sum = fcma_reference(a[i], b[i], sum);
+    return sum;
+}
+
 /** Half a unit in the last place of @p scalar_type_ at @p value, subnormals included: what rounding
  *  a result into that type adds. Integers step by one everywhere. */
 template <typename scalar_type_>
@@ -1394,6 +1362,12 @@ struct error_stats_t {
     std::size_t failed_expectations = 0;
     char const *first_failure = nullptr;
 
+    /** The case row and trial a rotating loop is checking, as @c format_as spells the row. */
+    std::string row;
+
+    /** The @c row of the first property or result to fail. */
+    std::string first_failing_row;
+
     explicit error_stats_t(comparison_family_t family = comparison_family_t::bounded_k) noexcept : family(family) {}
 
     /** Judges results against tracked references within @p error_bound, as the error bound helpers
@@ -1408,9 +1382,11 @@ struct error_stats_t {
                      std::source_location where = std::source_location::current()) noexcept {
         if (!is_met && !first_failure) {
             first_failure = property;
+            if (first_failing_row.empty()) first_failing_row = row;
             if (test_run.settings.on_failure == on_failure_t::exit_k) {
                 record_failed_check(where);
                 fmt::println(stderr, "    {}", property);
+                if (!row.empty()) fmt::println(stderr, "    at {}", row);
             }
         }
         failed_expectations += !is_met;
@@ -1435,9 +1411,16 @@ struct error_stats_t {
                             std::source_location where = std::source_location::current()) noexcept {
         nk_f64_t const ratio = bound_ratio(actual, expected, bound), reference = to_double(expected);
         if (!std::isfinite(reference)) expect_true(ratio == 0, "a non-finite reference gave another result", where);
+        if (!(ratio <= 1) && first_failing_row.empty()) first_failing_row = row;
         max_bound_ratio = std::isnan(ratio) ? std::numeric_limits<nk_f64_t>::infinity()
                                             : nk::max_of(max_bound_ratio, ratio);
-        accumulate_scalar(actual, reference);
+        // An integer may round from anywhere within the bound, as the tracked overload allows
+        if constexpr (nk::is_integral_dtype<actual_type_>() && !std::is_integral_v<actual_type_>) {
+            actual_type_ const low = narrow<actual_type_>(reference - bound),
+                               high = narrow<actual_type_>(reference + bound);
+            accumulate_scalar(actual, actual_type_::from_raw(nk::max_of(low.raw_, nk::min_of(actual.raw_, high.raw_))));
+        }
+        else accumulate_scalar(actual, reference);
     }
 
     /** Records a zero whose sign a contract defines, like RMSNorm's zero row or SiLU at −∞:
@@ -1508,6 +1491,9 @@ struct error_stats_t {
             if (ulps) max_bound_ratio = std::numeric_limits<nk_f64_t>::infinity();
         }
         else ulps = ulp_distance(actual, expected_as_actual);
+        if (ulps && (family == comparison_family_t::exact_k || nk::is_integral_dtype<actual_type_>()) &&
+            first_failing_row.empty())
+            first_failing_row = row;
 
         // A NaN reference makes the distance meaningless; a NaN result against a number fails
         if constexpr (!nk::is_integral_dtype<actual_type_>())
@@ -1561,6 +1547,7 @@ struct error_stats_t {
         count += other.count;
         exact_matches += other.exact_matches;
         failed_expectations += other.failed_expectations;
+        if (first_failing_row.empty()) first_failing_row = other.first_failing_row;
     }
 };
 
@@ -1583,6 +1570,8 @@ inline void print_stats_row(error_stats_t const &stats) noexcept {
     // The counters say how many properties failed; this says which one.
     if (stats.first_failure && (stats.mismatches() || stats.failed_expectations))
         fmt::println("    first failure: {}", stats.first_failure);
+    if (should_fail(stats) && !stats.first_failing_row.empty())
+        fmt::println("    first failing row: {}", stats.first_failing_row);
     if (test_run.settings.on_failure == on_failure_t::report_k && should_fail(stats))
         fmt::println("    fails its accuracy check, which NUMKONG_ASSERT=0 only reports");
     std::fflush(stdout);
@@ -1630,10 +1619,59 @@ template <typename type_>
     return std::move(result.value);
 }
 
+/** A table of clouds packed by the exact kernel under test, including device warp packers. */
+template <typename scalar_type_, typename allocator_type_ = nk::aligned_allocator<nk::byte_t>>
+struct tier_clouds {
+    using table_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<void const *>;
+    nk::vector<void const *, table_allocator_t> table;
+    std::vector<nk::vector<nk::byte_t, allocator_type_>> buffers;
+    std::size_t largest = 0;
+
+    template <typename pack_size_type_, typename pack_type_>
+    static nk::expected<tier_clouds> make(std::span<std::span<scalar_type_ const> const> clouds, allocator_type_ alloc,
+                                          pack_size_type_ pack_size, pack_type_ pack) {
+        auto [pointers, table_status] = nk::vector<void const *, table_allocator_t>::uninitialized(
+            clouds.size(), table_allocator_t(alloc));
+        if (nk::failed(table_status)) return {{}, table_status};
+        tier_clouds result {std::move(pointers), {}, 0};
+        result.buffers.reserve(clouds.size());
+        for (std::span<scalar_type_ const> cloud : clouds) {
+            nk_size_t const points = cloud.size() / 3;
+            nk_size_t bytes = 0;
+            if (nk_status_t status = pack_size(points, &bytes); status != nk_success_k)
+                return {{}, static_cast<nk::status_t>(status)};
+            auto [buffer, buffer_status] = nk::vector<nk::byte_t, allocator_type_>::uninitialized(bytes, alloc);
+            if (nk::failed(buffer_status)) return {{}, buffer_status};
+            typename scalar_type_::raw_t const *input = reinterpret_cast<typename scalar_type_::raw_t const *>(
+                cloud.data());
+            if (nk_status_t status = pack(input, points, buffer.data(), nullptr); status != nk_success_k)
+                return {{}, static_cast<nk::status_t>(status)};
+            result.table[result.buffers.size()] = buffer.data();
+            result.buffers.push_back(std::move(buffer));
+            result.largest = nk::max_of<std::size_t>(result.largest, points);
+        }
+        return {std::move(result), nk::status_t::success_k};
+    }
+
+    std::size_t size() const noexcept { return table.size(); }
+    std::size_t largest_cloud_points() const noexcept { return largest; }
+    void const *const *data() const noexcept { return table.data(); }
+    void const *operator[](std::size_t index) const noexcept { return table[index]; }
+};
+
 /** Shapes @p vector to @p count values, growing its storage only when a case needs more. */
 template <typename value_type_, typename allocator_type_>
 void resize_vector(nk::vector<value_type_, allocator_type_> &vector, std::size_t count) {
     if (nk::failed(vector.reserve(count)) || nk::failed(vector.resize(count))) std::abort();
+}
+
+/** A matrix with @p stride storage values per row, excluding padding from its logical columns. */
+template <typename value_type_>
+nk::matrix_span<value_type_> strided_matrix(value_type_ *data, std::size_t rows, std::size_t columns,
+                                            std::size_t stride) noexcept {
+    return {
+        data, std::array {rows, columns},
+        std::array<std::ptrdiff_t, 2> {static_cast<std::ptrdiff_t>(stride * sizeof(value_type_)), sizeof(value_type_)}};
 }
 
 /** Shapes @p matrix to @p rows × @p columns, growing its storage only when a case needs more. */
@@ -1963,6 +2001,11 @@ inline std::string_view format_as(special_placement_t placement) {
     return names[static_cast<std::size_t>(placement)];
 }
 
+/** The spelling a failed case prints a sweep case in, like "sweep -inf pair at a tail position". */
+inline std::string format_as(special_case_t const &sweep) {
+    return fmt::format("sweep {} {} at a {} position", sweep.value, sweep.placement, sweep.position);
+}
+
 /** Every lattice value alone at every position, then each in a pair and, for non-negative ones,
  *  beside its negation, at positions that rotate with the case. */
 inline std::vector<special_case_t> special_cases() {
@@ -2068,8 +2111,7 @@ bool special_value_holds(result_type_ result, double reference, double bound) no
  *  against @p expected. */
 inline void report_special_failure(char const *operation, special_case_t const &sweep, std::size_t index,
                                    double observed, double expected) noexcept {
-    expect_true(false, "sweep {}: {} {} at a {} position, element {}: observed {} expected {}", operation, sweep.value,
-                sweep.placement, sweep.position, index, observed, expected);
+    expect_true(false, "{}, {}, element {}: observed {} expected {}", operation, sweep, index, observed, expected);
 }
 
 /** Clears @c FE_INVALID before a kernel call, where WebAssembly keeps no exception flags. */
@@ -2094,17 +2136,22 @@ inline bool raised_invalid_flag() noexcept {
  *  holds, running @p check after each, and expects the sizes just below its bounds refused; false
  *  once an accepted size fails. */
 template <typename launch_type_, typename check_type_>
-bool expect_workspace_sizes(error_stats_t &stats, nk_workspace_t workspace, void *scratch, launch_type_ launch,
-                            check_type_ check) noexcept {
+bool expect_workspace_sizes(error_stats_t &stats, nk_workspace_t workspace, std::span<nk::byte_t> scratch,
+                            launch_type_ launch, check_type_ check) noexcept {
     if (!stats.expect_true(workspace.smallest_bytes <= workspace.fastest_bytes,
                            "smallest workspace exceeds fastest workspace"))
         return false;
+    if (workspace.fastest_bytes && !stats.expect_true(scratch.size() > workspace.fastest_bytes,
+                                                      "workspace lacks the extra byte for the upper bound test"))
+        return false;
+    auto const launch_with = [&](std::size_t bytes) {
+        return launch(bytes ? scratch.first(bytes) : std::span<nk::byte_t> {});
+    };
     auto const expect_refused = [&](std::size_t bytes) {
-        stats.expect_true(launch(bytes ? scratch : nullptr, bytes) == nk_unexpected_dimensions_k,
-                          "a short workspace was accepted");
+        stats.expect_true(launch_with(bytes) == nk_unexpected_dimensions_k, "a short workspace was accepted");
     };
     auto const expect_runs = [&](std::size_t bytes) {
-        if (!stats.expect_status(launch(bytes ? scratch : nullptr, bytes))) return false;
+        if (!stats.expect_status(launch_with(bytes))) return false;
         check();
         return true;
     };
@@ -2120,6 +2167,61 @@ bool expect_workspace_sizes(error_stats_t &stats, nk_workspace_t workspace, void
     }
     if (span != 0 && !expect_runs(workspace.fastest_bytes)) return false;
     return workspace.fastest_bytes == 0 || expect_runs(workspace.fastest_bytes + 1);
+}
+
+/** The band an alignment case restricts its rows to. */
+enum class alignments_band_t {
+
+    /** No band: every cell is reachable. */
+    full_k,
+
+    /** A run of columns around the diagonal of each row. */
+    banded_k,
+
+    /** The same band with the middle row emptied, so no path exists. */
+    disconnected_k,
+
+    /** The band of the middle row reaches a column past the matrix, which a CPU refuses and a
+     *  device answers with NaN. */
+    invalid_k,
+};
+
+/** The gap penalties of an alignment case, before any scaling. */
+enum class alignments_gaps_t {
+
+    /** Opening and extending both cost 0.375, so the affine recurrence is the linear one. */
+    linear_k,
+
+    /** Opening costs 0.6 and extending is free, as the chain metrics need. */
+    open_only_k,
+
+    /** Opening costs 0.6 and extending 0.125. */
+    wide_affine_k,
+
+    /** Opening costs 0.5 and extending 0.125. */
+    affine_k,
+};
+
+inline std::string_view format_as(alignments_band_t band) noexcept {
+    constexpr std::string_view names[] = {"full", "banded", "disconnected", "invalid"};
+    return names[static_cast<std::size_t>(band)];
+}
+
+inline std::string_view format_as(alignments_gaps_t gaps) noexcept {
+    constexpr std::string_view names[] = {"linear", "open-only", "wide affine", "affine"};
+    return names[static_cast<std::size_t>(gaps)];
+}
+
+/** The cost of opening a gap under @p gaps. */
+inline nk_f64_t alignments_gap_open(alignments_gaps_t gaps) noexcept {
+    constexpr nk_f64_t opens[] = {0.375, 0.6, 0.6, 0.5};
+    return opens[static_cast<std::size_t>(gaps)];
+}
+
+/** The cost of extending a gap by one more cell under @p gaps. */
+inline nk_f64_t alignments_gap_extend(alignments_gaps_t gaps) noexcept {
+    constexpr nk_f64_t extends[] = {0.375, 0, 0.125, 0.125};
+    return extends[static_cast<std::size_t>(gaps)];
 }
 
 #pragma region Backends
@@ -2138,17 +2240,8 @@ struct host_backend_t {
     /** Row stride for @p row_bytes: exactly one row, keeping the tightest stride covered. */
     static constexpr std::size_t row_stride(std::size_t row_bytes) noexcept { return row_bytes; }
 
-    /** Copies @p bytes between host buffers. */
-    nk_status_t copy(void *destination, void const *source, std::size_t bytes) noexcept {
-        std::memcpy(destination, source, bytes);
-        return nk_success_k;
-    }
-
-    /** Zeroes @p bytes of a host buffer. */
-    nk_status_t zero(void *destination, std::size_t bytes) noexcept {
-        std::memset(destination, 0, bytes);
-        return nk_success_k;
-    }
+    /** Use an odd output pitch to catch stores that assume alignment. */
+    static constexpr std::size_t output_padding(std::size_t) noexcept { return 1; }
 
     /** Calls @p kernel with @p arguments and the null stream of the CPU, unless a call failed. */
     template <typename kernel_type_, typename... arguments_types_>
@@ -2159,6 +2252,12 @@ struct host_backend_t {
     /** Returns and clears the first failure since the last call to it. */
     nk_status_t synchronize() noexcept { return std::exchange(failure, nk_success_k); }
 };
+
+/** Checks a guarantee made only by CPU kernels. */
+template <typename check_type_>
+void check_host_contract(host_backend_t &, check_type_ check) {
+    check();
+}
 
 template <typename backend_type_>
 backend_type_ make_backend() {

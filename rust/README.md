@@ -157,7 +157,7 @@ Each group reports a `Capabilities` set of `Capability` bits along two independe
 Reach for the `enabled_` ones unless you specifically mean one of the raw axes.
 `detected_cpu()` describes the machine and says nothing about whether a kernel was compiled in, so a build whose ISA probes failed still reports your CPU's full feature set while containing no SIMD kernels at all.
 The crate keeps no process state: every CPU kernel call passes `Capabilities::CPUS`, and the library clamps it to the CPU capabilities it settles as it loads.
-No verb allocates: a GPU verb takes any memory its device reaches, which the runtime checks per call.
+GPU kernels accept buffers the device can reach, which the runtime checks per call.
 `Stream::new(capabilities, ordinal)` makes a stream on a device, `Stream::default(capabilities)` names the vendor's default, and `stream.synchronize()` waits for it.
 `UnifiedAllocator::new(&stream)` allocates memory the host and that stream's device both address, the only unified memory the crate hands out.
 `stream.scope(|scope| ...)` runs the safe `_on` verbs, each queueing on that stream with its capabilities, and joins it before anything they borrow is released.
@@ -314,7 +314,7 @@ Outputs are meters.
 Their methods score every point of one set, the rows, against every point of another, the columns, into a caller's row-major slice of __rows × columns__ entries.
 
 ```rust
-use numkong::{HaversinesPackedMatrix, VincentysPackedMatrix};
+use numkong::{HaversinesPackedMatrix, TensorSpan, VincentysPackedMatrix};
 
 // Statue of Liberty (40.6892°N, 74.0445°W) → Big Ben (51.5007°N, 0.1246°W)
 let liberty_latitudes = [0.7101605100_f64];
@@ -325,11 +325,12 @@ let mut distance = [0.0_f64; 1];
 
 let liberty = VincentysPackedMatrix::new(&liberty_latitudes, &liberty_longitudes).unwrap();
 let big_ben = VincentysPackedMatrix::new(&big_ben_latitudes, &big_ben_longitudes).unwrap();
-liberty.vincentys(&big_ben, &mut distance).unwrap(); // ≈ 5,589,857 m (ellipsoidal, baseline)
+let mut distances = TensorSpan::<f64>::from_slice(&mut distance, &[1, 1]).unwrap();
+liberty.vincentys_into(&big_ben, &mut distances).unwrap(); // ≈ 5,589,857 m (ellipsoidal, baseline)
 
 let liberty = HaversinesPackedMatrix::new(&liberty_latitudes, &liberty_longitudes).unwrap();
 let big_ben = HaversinesPackedMatrix::new(&big_ben_latitudes, &big_ben_longitudes).unwrap();
-liberty.haversines(&big_ben, &mut distance).unwrap(); // ≈ 5,574,848 m (spherical, ~15 km less)
+liberty.haversines_into(&big_ben, &mut distances).unwrap(); // ≈ 5,574,848 m (spherical, ~15 km less)
 ```
 
 Haversine uses the IUGG mean radius of 6,371,008.8 m, and Vincenty the WGS-84 ellipsoid.
@@ -346,8 +347,10 @@ i32::sqeuclideans3d(&satellites, &stations, &mut squares).unwrap();
 assert_eq!(squares[2], 10_000); // a meter apart
 ```
 
-`haversines_on` and `vincentys_on` queue on a `Stream::scope`, as the shapes verbs do, on CUDA and ROCm.
+`haversines_into_on` and `vincentys_into_on` queue on a `Stream::scope`, as the shapes verbs do, on CUDA and ROCm.
 Every capability reads the packs `new_in` writes, so `new_in` with a `UnifiedAllocator` places them for a GPU.
+The results matrix names both point counts, so no verb reads a pack before launching, and `shape()?` or `shape_on(&stream)?` reads one on demand.
+`pack_into` repacks in place, and `reserve` pre-grows a pack for the points and capabilities that will pack.
 `new_on` packs on a stream's device instead, and `pack_size` takes the capabilities the pack is sized for.
 
 ## Curved Metrics
@@ -382,7 +385,10 @@ The container model is unusual enough that it needs direct documentation.
 - `TensorView` and `TensorSpan` are the borrowed forms.
 - `Matrix<T>` is a rank-2 alias over `Tensor<T, _, 2>`.
 
-The allocator story is explicit.
+Import `numkong::prelude::*` to use the same operations on owned tensors, views and spans.
+For two contiguous vectors of equal length, `a.dot(&b)` returns the widened scalar product.
+A stepped or reversed view gives `Error::NonContiguousRows` so callers can decide whether to materialize a contiguous copy.
+
 `Tensor` and `DotsPackedMatrix` are generic over `core::alloc::Allocator` and default to `numkong::Global`, which forwards to the system heap.
 Views and spans borrow their owner's allocator, and every allocating operation, like `view.sin()` or `view.dots_packed(&packed)`, allocates its result through a clone of its first operand's allocator.
 An arena that is not `Clone` works by reference, as `&Arena`, and views over foreign memory report `Global`.
@@ -496,7 +502,7 @@ t.sub_scalar_inplace(0.5).unwrap();
 t.mul_scalar_inplace(2.0).unwrap();
 ```
 
-Every slice verb has an `_on` twin, like `f32::each_scale_on`, `bf16::rmsnorm_on` and `f32::reduce_moments_on`, queued on a `Stream::scope`.
+Pass the scope last to queue a slice operation such as `f32::each_scale_on` or `f32::reduce_moments_on`, or a tensor operation such as `bf16::rmsnorm_into_on`.
 A GPU kernel reads the coefficients on the device too, so `alpha` and `beta` come by reference, and the reductions write into the caller's outputs rather than returning them.
 Metal has no scale, blend, FMA or reduction kernels, so those verbs fail on it with `Status::MissingKernel`, as C reports.
 
@@ -509,7 +515,7 @@ let (mut x, mut y, mut coefficients) = (Vec::new_in(unified), Vec::new_in(unifie
 x.resize(4096, 1.0_f32);
 y.resize(4096, 0.0_f32);
 coefficients.extend([2.0_f32, 0.5]);
-stream.scope(|scope| f32::each_scale_on(scope, &x, &coefficients[0], &coefficients[1], &mut y))?;
+stream.scope(|scope| f32::each_scale_on(&x, &coefficients[0], &coefficients[1], &mut y, scope))?;
 ```
 
 ## Trigonometry
@@ -534,17 +540,18 @@ Moments reductions return both sum and sum-of-squares.
 That is the right building block for norms and variance-like workflows.
 
 ```rust
-use numkong::{ReduceMoments, Tensor};
+use numkong::{MomentsOps, Tensor};
 
 let narrow = Tensor::<u8>::full(&[1024], 255).unwrap();
-let (sum, sumsq) = narrow.moments_all().unwrap();
+let (sum, sumsq) = narrow.moments().unwrap();
 
 assert!(sum > 255);      // a naive u8 accumulation would overflow immediately
 assert!(sumsq > 255u64); // same for sum-of-squares
 ```
 
-The important documentation point is not just "wider outputs exist".
-It is that the API makes the widened outputs part of the type story.
+The input type determines the widened return types of `sum()` and `moments()`.
+Use `sum_axis_into(axis, keep_dims, &mut sums)` or `norm_axis_into(axis, keep_dims, &mut norms)` to reuse strided outputs.
+Each lane writes its result directly into the destination without allocating a temporary tensor.
 
 ## Min/Max Reductions
 
@@ -560,7 +567,7 @@ let t = Tensor::<f32>::from_slice(&[
 ], &[3, 3]).unwrap();
 
 let second_column = t.slice((.., 1_usize)).unwrap();  // t[:, 1]
-let idx = second_column.argmin_all().unwrap();
+let idx = second_column.argmin().unwrap();
 
 assert_eq!(idx, 2);
 ```
@@ -596,6 +603,7 @@ let a = Tensor::<f32>::full(&[1024, 512], 1.0).unwrap();
 let b = Tensor::<f32>::full(&[256, 512], 1.0).unwrap();
 
 let b_packed = DotsPackedMatrix::new(&b).unwrap();
+assert_eq!(b_packed.shape().unwrap().columns, 256);
 let c = a.dots_packed(&b_packed).unwrap();
 
 assert_eq!(c.shape(), &[1024, 256]);
@@ -629,17 +637,22 @@ assert_eq!(a_gradient.shape(), &[64, 512]);
 assert_eq!(b_gradient.shape(), &[256, 512]);
 ```
 
-`DotsPackedMatrix::new_on` packs in the layout of a stream's device and waits for it, and `dots_on`, `angulars_on` and `euclideans_on` queue on a `Stream::scope`, as the shapes verbs do.
+`DotsPackedMatrix::new_on` packs in the layout of a stream's device and waits for it, and `dots_packed_into_on`, `angulars_packed_into_on` and `euclideans_packed_into_on` queue on a `Stream::scope`, as the shapes verbs do.
 `pack_into_on` repacks in place the same way, so a loop over operands of one shape allocates only on its first pack.
-A GPU kernel trusts its pack without reading the header back, so a pack from other capabilities than the stream's fails with `Status::PackMismatch` before any kernel runs.
-`AttentionPackedMatrix::new_on`, `pack_into_on`, `attention_on` and `append_on` follow the same rules, with the offsets and counts in memory the device reaches too.
-`append` and `append_on` write new rows into the spare rows of each segment's slot, so a decoding cache grows without a repack.
-Rows past a full slot are dropped, `tokens()` counts only the rows stored, and `append_on` waits for the stream to read those counts back.
+Read the CPU header with `shape()?` or inspect the pack on its stream with `shape_on(&stream)?`.
+Products, distances and attention never read the packed header before launch: the query and output views name every dimension, and the CPU kernels check them against the header.
+`AttentionPackedMatrix::new_on` and `pack_into_on` follow the same rules for a ragged key/value cache.
+Import `AttentionPackedOps` to call `queries.attention(&cache, kv_heads, depth, &offsets, None, usize::MAX, 0)` for causal attention, naming the K/V heads and depth the cache was packed with.
+Use `queries.attention_into(&cache, kv_heads, depth, &offsets, None, usize::MAX, 0, &mut output)` to reuse an `f32` tensor of the query shape.
+For a device pack, call `attention_into_on` with the same arguments followed by the scope and keep offsets and append counts accessible to both the host and device.
+`append` and `append_on` take the depth too and write new rows into the spare rows of each segment's slot, so a decoding cache grows without a repack.
+A full slot drops excess rows and reports `Status::UnexpectedDimensions` on the next shape inspection.
+Use `tokens()?` or `tokens_on(&stream)?` to count stored rows after a clipped append.
 `pack_size` and `reserve` of both packs take the capabilities that will pack, and the attention ones the slot boundaries too, as every pack spans its slots' spare rows.
-`from_packed_bytes_in` and `peek_shape` take the capabilities that packed the bytes, and `attention_rope_on` rotates on a `Stream::scope`.
+`from_packed_bytes_in` and `peek_shape` take the capabilities that packed the bytes, and `attention_rope_into_on` rotates on a `Stream::scope`.
 
 ```rust
-use numkong::{Capabilities, DotsPackedMatrix, Stream, Tensor, UnifiedAllocator};
+use numkong::{Capabilities, DotsPackedMatrix, DotsPackedOps, Stream, Tensor, UnifiedAllocator};
 
 let stream = Stream::new(Capabilities::enabled_cuda(0)?, 0)?;
 let unified = UnifiedAllocator::new(&stream);
@@ -648,10 +661,10 @@ let b = Tensor::<f32, _>::full_in(&[256, 512], 1.0, unified)?;
 
 let b_packed = DotsPackedMatrix::new_on(&b, &stream, unified)?;
 let mut c = Tensor::<f64, _>::full_in(&[1024, 256], 0.0, unified)?;
-stream.scope(|scope| b_packed.dots_on(scope, &a, &mut c))?;
+stream.scope(|scope| a.dots_packed_into_on(&b_packed, &mut c, scope))?;
 ```
 
-## Symmetric Kernels for SYRK-Like Workloads
+## Symmetric Kernels
 
 Symmetric kernels are for self-similarity and self-distance.
 They are `SYRK`-like in shape.
@@ -666,7 +679,7 @@ let gram = vectors.view().dots_symmetric().unwrap();
 assert_eq!(gram.shape(), &[100, 100]);
 ```
 
-`dots_symmetric_on`, `angulars_symmetric_on` and `euclideans_symmetric_on` queue the same work on a `Stream::scope`, with no pack to match.
+`dots_symmetric_into_on`, `angulars_symmetric_into_on` and `euclideans_symmetric_into_on` queue the same work on a `Stream::scope`, with no pack to match.
 
 This family is also where row-window partitioning becomes the natural parallel model.
 That is structurally different from packed `GEMM`-style work against a shared packed RHS.
@@ -677,13 +690,14 @@ MaxSim is the late-interaction primitive used by systems such as [ColBERT](https
 It is not "just another matrix multiply".
 
 ```rust
-use numkong::{MaxSimPackedMatrix, Tensor};
+use numkong::{MaxSimPackedMatrix, MaxSimPackedShape, Tensor};
 
 let queries = Tensor::<f32>::full(&[4, 16], 1.0).unwrap();
 let docs = Tensor::<f32>::full(&[8, 16], 1.0).unwrap();
 
 let queries_packed = MaxSimPackedMatrix::new(&queries).unwrap();
 let docs_packed = MaxSimPackedMatrix::new(&docs).unwrap();
+assert_eq!(queries_packed.shape().unwrap(), MaxSimPackedShape { vectors: 4, depth: 16 });
 let score = queries_packed.score(&docs_packed).unwrap();
 
 assert!(score.is_finite());
@@ -692,6 +706,10 @@ assert!(score.is_finite());
 ## Many-to-Many Shape Distances
 
 `ShapesPackedMatrix` packs point clouds of any sizes once each, centered and rotated onto their principal axes.
+The clouds arrive end to end as `[T; 3]` points, cut by `offsets`, which holds one more entry than there are clouds, rising from 0 to the number of points.
+`pack_into` and `pack_normalized_into` repack into the buffer a matrix already owns, reallocating only when it must grow.
+The pointer table and aligned packs occupy one allocation.
+`clouds()` counts table entries, excluding alignment padding, and `shape(i)?` reads the header of cloud `i`.
 Its methods score every cloud of one set against every cloud of another into caller-provided slices.
 Distances are `f32` for `f16` clouds and `f64` for the others, and the optional rotations are row-major `[f32; 9]` matrices taking each column cloud onto each row cloud.
 On equal sizes, Wasserstein-Procrustes is at most the Kabsch RMSD of a known correspondence, and equals it when that correspondence is an optimal plan.
@@ -702,53 +720,53 @@ use numkong::ShapesPackedMatrix;
 let tetrahedron = [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]];
 let triangle = [[1.0_f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-let rows = ShapesPackedMatrix::new(&[&tetrahedron[..]]).unwrap();
-let columns = ShapesPackedMatrix::new(&[&tetrahedron[..], &triangle[..]]).unwrap();
+let rows = ShapesPackedMatrix::new(&tetrahedron, &[0, 4]).unwrap();
+let both = [&tetrahedron[..], &triangle[..]].concat(); // clouds end to end, cut by offsets
+let columns = ShapesPackedMatrix::new(&both, &[0, 4, 7]).unwrap();
 
 let mut distances = [0.0_f64; 2];
 let mut rotations = [[0.0_f32; 9]; 2];
-rows.wassersteinprocrustes(&columns, &mut distances, Some(&mut rotations)).unwrap();
+rows.wassersteinprocrustes_into(&columns, &mut distances, Some(&mut rotations)).unwrap();
 assert!(distances[0] < 1e-6);
 
-rows.chamfers(&columns, &mut distances, None, f64::INFINITY).unwrap();
-assert_eq!(columns.shape(), (2, 7)); // clouds and their total points
-assert_eq!(columns.cloud_points(1).unwrap(), 3);
+rows.chamfers_into(&columns, &mut distances, None, f64::INFINITY).unwrap();
+assert_eq!((columns.clouds(), columns.shape(1).unwrap().points), (2, 3));
 
 let mut unpacked = [[0.0_f32; 3]; 3];
 columns.unpack(1, &mut unpacked).unwrap(); // the inverse of packing, within one rounding
 assert!(unpacked.iter().flatten().zip(triangle.iter().flatten()).all(|(a, b)| (a - b).abs() < 1e-6));
 
 let grown = tetrahedron.map(|point| point.map(|value| value * 3.7 + 1.0));
-let similar = ShapesPackedMatrix::new_normalized(&[&grown[..]]).unwrap();
-let normalized = ShapesPackedMatrix::new_normalized(&[&tetrahedron[..]]).unwrap();
-normalized.wassersteinprocrustes(&similar, &mut distances[..1], None).unwrap();
-assert!(distances[0] < 1e-6 && similar.scale(0).unwrap() > 3.0 * normalized.scale(0).unwrap());
+let similar = ShapesPackedMatrix::new_normalized(&grown, &[0, 4]).unwrap();
+let normalized = ShapesPackedMatrix::new_normalized(&tetrahedron, &[0, 4]).unwrap();
+normalized.wassersteinprocrustes_into(&similar, &mut distances[..1], None).unwrap();
+assert!(distances[0] < 1e-6 && similar.shape(0).unwrap().scale > 3.0 * normalized.shape(0).unwrap().scale);
 ```
 
-`ShapesPackedMatrix::new_normalized` also divides every cloud by its RMS distance from the centroid, kept as `scale(i)`, so every kind ignores size as well as pose.
-The pack layout is private, and the `cloud_points(i)`, `centroid(i)`, `frame(i)`, `spreads(i)` and `max_radius(i)` accessors report the rest of each cloud's pose and bounds.
+`ShapesPackedMatrix::new_normalized` also divides every cloud by its RMS distance from the centroid, kept as the `scale` of `shape(i)?`, so every kind ignores size as well as pose.
+The pack layout is private, and the `points`, `centroid`, `frame`, `spreads` and `max_radius` of `shape(i)?` report the rest of each cloud's pose and bounds, read on a stream's device with `shape_on(i, &stream)?`.
 `unpack(i, &mut points)` writes cloud `i` back interleaved, in its original pose and scale, within one rounding to the cloud type.
 Between normalized packs, the rotation also scales by `scale_a / scale_b`, and each kind compares the packed coordinates, so mixing absolute and normalized packs in one call is the caller's choice.
 
-`ShapesPackedMatrix::warpingprocrustes` scores every packed chain against every other, finding each pair's warping path and proper rigid fit itself.
-The transport kinds, `wassersteinprocrustes` and `gromovwassersteins`, and `warpingprocrustes` allocate their workspace through the row set's allocator for the call.
+`ShapesPackedMatrix::warpingprocrustes_into` scores every packed chain against every other, finding each pair's warping path and proper rigid fit itself.
+The transport kinds, `wassersteinprocrustes_into` and `gromovwassersteins_into`, and `warpingprocrustes_into` allocate their workspace through the row set's allocator for the call.
 
-Every kind has a safe `_on` verb, which runs the capabilities of a `Stream::scope` and keeps every borrow until the stream joins.
+Every kind has a safe `_into_on` verb, which runs the capabilities of a `Stream::scope` and keeps every borrow until the stream joins.
 `new_in` with a `UnifiedAllocator` writes the table and the packs into one block, which a GPU reads as it stands, as the host packs and every capability reads every pack.
-No verb allocates, so `results` and `workspace` come from the caller, and memory the device cannot reach fails with `Status::DeviceMemoryMismatch`, whichever allocator made it.
+The scoped methods use caller-provided `results` and `workspace` buffers and return `Status::DeviceMemoryMismatch` if the device cannot reach them.
 
 ```rust
 use numkong::{f16, Capabilities, Shapes, ShapesPackedMatrix, Stream, UnifiedAllocator};
 
 let stream = Stream::new(Capabilities::enabled_cuda(0)?, 0)?;
 let unified = UnifiedAllocator::new(&stream);
-let packs = ShapesPackedMatrix::<f16, _>::new_in(&clouds, unified)?;
+let packs = ShapesPackedMatrix::<f16, _>::new_in(&points, &offsets, unified)?;
 
 let (mut results, mut workspace) = (Vec::new_in(unified), Vec::new_in(unified));
-results.resize(clouds.len() * clouds.len(), 0.0_f32);
-let largest = packs.largest_cloud_points(); // what every packed verb's workspace is sized for
+results.resize(packs.clouds() * packs.clouds(), 0.0_f32);
+let largest = packs.largest_cloud_points()?; // what every packed verb's workspace is sized for
 workspace.resize(f16::chamfers_packed_workspace(largest, largest, &stream)?.fastest_bytes, 0_u8);
-stream.scope(|scope| packs.chamfers_on(scope, &packs, &mut results, None, limit, &mut workspace))?;
+stream.scope(|scope| packs.chamfers_into_on(&packs, &mut results, None, limit, &mut workspace, scope))?;
 ```
 
 ## Chain Alignments
@@ -833,7 +851,7 @@ let mut dst = Tensor::<f16>::zeros(&[4, 4]).unwrap();
 src.view().cast_into(&mut dst.span()).unwrap();
 ```
 
-`numkong::cast_on(scope, &source, &mut dest)` queues the slice conversion on a `Stream::scope`, with both slices in memory the device reaches.
+`numkong::cast_on(&source, &mut dest, scope)` queues the slice conversion on a `Stream::scope`, with both slices in memory the device reaches.
 
 ## Parallelism
 
@@ -860,7 +878,7 @@ assert_eq!(gram.shape(), &[4096, 4096]);
 ```
 
 Packing splits the same way: `DotsPackedMatrix::new_parallel` by columns, `AttentionPackedMatrix::new_parallel` by segments and heads, and `ShapesPackedMatrix::new_parallel` by clouds.
-`ShapesPackedMatrix::chamfers_parallel` and its siblings split the row clouds, each thread solving in its own workspace, and `SqEuclideans3D::sqeuclideans3d_parallel` splits the row points.
+`ShapesPackedMatrix::chamfers_parallel_into` and its siblings split the row clouds, each thread solving in its own workspace, and `SqEuclideans3D::sqeuclideans3d_parallel` splits the row points.
 
 Rayon or a manual thread pool can still work if the rest of your application already depends on them.
 

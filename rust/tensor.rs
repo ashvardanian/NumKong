@@ -80,7 +80,6 @@ use core::{marker::PhantomData, ptr::NonNull};
 use crate::{
     capabilities::Status,
     cast::{CastDType, cast},
-    dot::Dot,
     each::{EachBlend, EachFma, EachScale, EachSum},
     reduce::{ReduceMinMax, ReduceMoments, SumSqToF64, minmax_strided, moments_strided},
     scalar::Roots,
@@ -320,6 +319,13 @@ impl<Alloc: Allocator> PackedBuffer<Alloc> {
         self.data.as_ptr()
     }
 
+    pub(crate) fn packed(&self) -> Result<*const u8, Error> {
+        if self.size == 0 {
+            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "empty pack" });
+        }
+        Ok(self.as_ptr())
+    }
+
     /// The live packed bytes.
     pub(crate) fn as_bytes(&self) -> &[u8] {
         unsafe { core::slice::from_raw_parts(self.data.as_ptr(), self.size) }
@@ -542,8 +548,8 @@ pub(crate) fn check_len(expected: usize, got: usize) -> Result<(), Error> {
 /// Named result from min/max reduction operations.
 ///
 /// `AnyIndex` defaults to `usize` and `Value` is the scalar output type for scalar reductions such
-/// as `minmax_all`, while for axis reductions such as `minmax_axis`, `Value` and `AnyIndex` are
-/// both tensors.
+/// as `minmax`, while for axis reductions such as `minmax_axis`, `Value` and `AnyIndex` are both
+/// tensors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MinMaxResult<Value, AnyIndex = usize> {
     /// Smallest value.
@@ -650,10 +656,10 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Sca
         }
 
         let total: usize = shape_product(shape)?;
-        if total == 0 && !shape.is_empty() {
-            if let Some(i) = shape.iter().position(|&d| d == 0) {
-                return Err(Error::InvalidShape { axis: i, size: 0, reason: "zero-sized dimension" });
-            }
+        if total == 0
+            && let Some(axis) = shape.iter().position(|&d| d == 0)
+        {
+            return Err(Error::InvalidShape { axis, size: 0, reason: "zero-sized dimension" });
         }
 
         let dims_per_value = Scalar::dimensions_per_value();
@@ -715,10 +721,10 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Sca
         }
 
         let total: usize = shape_product(shape)?;
-        if total == 0 && !shape.is_empty() {
-            if let Some(i) = shape.iter().position(|&d| d == 0) {
-                return Err(Error::InvalidShape { axis: i, size: 0, reason: "zero-sized dimension" });
-            }
+        if total == 0
+            && let Some(axis) = shape.iter().position(|&d| d == 0)
+        {
+            return Err(Error::InvalidShape { axis, size: 0, reason: "zero-sized dimension" });
         }
 
         let dims_per_value = Scalar::dimensions_per_value();
@@ -4600,13 +4606,22 @@ fn slice_leading_layout_<AnyIndex: VectorIndex, const MAX_RANK: usize>(
     Ok((new_shape, new_strides, new_ndim, offset, new_len))
 }
 
+/// Whether an axis reduction drops the reduced axis or keeps it with extent 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepDims {
+    /// Drops the reduced axis.
+    Collapse,
+    /// Keeps the reduced axis with extent 1.
+    Keep,
+}
+
 /// Write the axis-reduced shape into `out`, a stack buffer whose rank is bounded by `MAX_RANK`, and
 /// return its length. Heap-free, so it needs no `alloc`.
-fn reduced_shape_into(shape: &[usize], axis: usize, keep_dims: bool, out: &mut [usize]) -> usize {
+fn reduced_shape_into(shape: &[usize], axis: usize, keep_dims: KeepDims, out: &mut [usize]) -> usize {
     let mut ndim = 0;
     for (dim_index, &dim_size) in shape.iter().enumerate() {
         if dim_index == axis {
-            if keep_dims {
+            if keep_dims == KeepDims::Keep {
                 out[ndim] = 1;
                 ndim += 1;
             }
@@ -4994,6 +5009,13 @@ fn for_each_axis_lane<Scalar, const MAX_RANK: usize, Alloc, Kernel>(
 
     let total_lanes: usize = other_dims[..other_ndim].iter().map(|&dim_index| view.shape[dim_index]).product();
 
+    if lane_len == 0 {
+        for index in 0..total_lanes {
+            callback(view.data, lane_len, lane_stride, index);
+        }
+        return;
+    }
+
     // Fast path: when non-axis dims form a uniform-stride progression, iterate with a constant
     // byte increment instead of recomputing offsets from multi-dimensional coordinates.
     let mut other_strides = [0isize; MAX_RANK];
@@ -5010,7 +5032,7 @@ fn for_each_axis_lane<Scalar, const MAX_RANK: usize, Alloc, Kernel>(
         for lane_index in 0..total_lanes {
             let lane_ptr = ptr as *const Scalar;
             callback(lane_ptr, lane_len, lane_stride, lane_index);
-            ptr = unsafe { ptr.offset(byte_increment) };
+            ptr = ptr.wrapping_offset(byte_increment);
         }
         return;
     }
@@ -6034,25 +6056,20 @@ impl<'a, Scalar: Clone + TrigAtan, const MAX_RANK: usize, Alloc: Allocator> Tens
 
 // region: Tensor Reductions
 
-impl<Scalar: Clone + Dot, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
-    /// Compute the dot product of this array with another.
-    ///
-    /// Both arrays must be 1D with the same length.
-    pub fn dot_product<OtherAlloc: Allocator, const OTHER_MAX_RANK: usize>(
-        &self,
-        other: &Tensor<Scalar, OtherAlloc, OTHER_MAX_RANK>,
-    ) -> Result<Scalar::Output, Error> {
-        if self.ndim != 1 || other.ndim != 1 {
-            return Err(Error::DimensionMismatch {
-                expected: 1,
-                got: if self.ndim != 1 { self.ndim } else { other.ndim },
-            });
-        }
-        if self.numel() != other.numel() {
-            return Err(Error::ShapeMismatch { axis: 0, expected: self.numel(), got: other.numel() });
-        }
-        Scalar::dot(self.as_slice(), other.as_slice())
+fn reduction_writer<Scalar: StorageElement, Out: TensorMut<Scalar, MAX_RANK> + ?Sized, const MAX_RANK: usize>(
+    shape: &[usize],
+    out: &mut Out,
+) -> Result<impl FnMut(usize, Scalar), Error> {
+    validate_same_shape(shape, out.shape())?;
+    let mut strides = [0isize; MAX_RANK];
+    for (dim, stride) in strides.iter_mut().enumerate().take(shape.len()) {
+        *stride = out.stride_bytes(dim);
     }
+    let base = out.as_mut_ptr().cast::<u8>();
+    Ok(move |index, value| {
+        let offset = logical_index_byte_offset(index, shape, &strides[..shape.len()]);
+        unsafe { *base.offset(offset).cast::<Scalar>() = value };
+    })
 }
 
 pub(crate) type MomentsAxisResult<Scalar, const MAX_RANK: usize, Alloc> = Result<
@@ -6069,7 +6086,7 @@ where
     Scalar::SumSqOutput: Clone + Default + core::ops::AddAssign + SumSqToF64,
 {
     /// Sum and sum of squares over all elements.
-    pub fn moments_all(&self) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput), Error> {
+    pub fn moments(&self) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput), Error> {
         unsafe { reduce_moments_recursive::<Scalar>(self.data, self.shape(), &self.strides[..self.ndim]) }
     }
 
@@ -6077,7 +6094,7 @@ where
     pub fn moments_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> MomentsAxisResult<Scalar, MAX_RANK, Alloc>
     where
         Alloc: Clone,
@@ -6096,7 +6113,7 @@ where
     pub fn moments_axis_into<AnyIndex, SumTensor, SumSqTensor>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
         sum_out: &mut SumTensor,
         sumsq_out: &mut SumSqTensor,
     ) -> Result<(), Error>
@@ -6109,64 +6126,61 @@ where
         let mut shape_buf = [0usize; MAX_RANK];
         let reduced_ndim = reduced_shape_into(self.shape(), axis, keep_dims, &mut shape_buf);
         let expected_shape = &shape_buf[..reduced_ndim];
-        validate_same_shape(expected_shape, sum_out.shape())?;
-        validate_same_shape(expected_shape, sumsq_out.shape())?;
+        let mut write_sum = reduction_writer(expected_shape, sum_out)?;
+        let mut write_sumsq = reduction_writer(expected_shape, sumsq_out)?;
+        self.for_each_moment(axis, |index, sum, sumsq| {
+            write_sum(index, sum);
+            write_sumsq(index, sumsq);
+        })
+    }
 
-        let out_ndim = sum_out.ndim();
-        let mut sum_strides = [0isize; MAX_RANK];
-        let mut sumsq_strides = [0isize; MAX_RANK];
-        for dim in 0..out_ndim {
-            sum_strides[dim] = sum_out.stride_bytes(dim);
-            sumsq_strides[dim] = sumsq_out.stride_bytes(dim);
-        }
-        let sum_base = sum_out.as_mut_ptr() as *mut u8;
-        let sumsq_base = sumsq_out.as_mut_ptr() as *mut u8;
-
+    fn for_each_moment(
+        &self,
+        axis: usize,
+        mut visit: impl FnMut(usize, Scalar::SumOutput, Scalar::SumSqOutput),
+    ) -> Result<(), Error> {
         let mut outcome = Ok(());
-        for_each_axis_lane(self, axis, |lane_ptr, lane_len, lane_stride, output_index| {
-            let (lane_ptr, lane_len, lane_stride, _) =
-                unsafe { normalize_reduction_lane(lane_ptr, lane_len, lane_stride) };
-            let moments = unsafe { moments_strided(lane_ptr, lane_len, lane_stride) };
-            let (sum, sumsq) = match moments {
-                Ok(moments) => moments,
-                Err(error) => {
-                    outcome = Err(error);
-                    return;
-                }
-            };
-            let sum_offset = logical_index_byte_offset(output_index, expected_shape, &sum_strides[..out_ndim]);
-            let sumsq_offset = logical_index_byte_offset(output_index, expected_shape, &sumsq_strides[..out_ndim]);
-            unsafe {
-                *(sum_base.offset(sum_offset) as *mut Scalar::SumOutput) = sum;
-                *(sumsq_base.offset(sumsq_offset) as *mut Scalar::SumSqOutput) = sumsq;
+        for_each_axis_lane(self, axis, |ptr, len, stride, index| {
+            if outcome.is_err() {
+                return;
+            }
+            let (ptr, len, stride, _) = unsafe { normalize_reduction_lane(ptr, len, stride) };
+            match unsafe { moments_strided(ptr, len, stride) } {
+                Ok((sum, sumsq)) => visit(index, sum, sumsq),
+                Err(error) => outcome = Err(error),
             }
         });
         outcome
     }
 
     /// Sum over all elements.
-    pub fn sum_all(&self) -> Result<Scalar::SumOutput, Error> {
-        Ok(self.moments_all()?.0)
+    pub fn sum(&self) -> Result<Scalar::SumOutput, Error> {
+        Ok(self.moments()?.0)
     }
 
     /// Sum along one axis, into a new tensor.
     pub fn sum_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> Result<Tensor<Scalar::SumOutput, Alloc, MAX_RANK>, Error>
     where
         Alloc: Clone,
     {
-        let (sums, _) = self.moments_axis(axis, keep_dims)?;
-        Ok(sums)
+        let axis = normalize_axis(axis, self.ndim)?;
+        let mut shape_buf = [0usize; MAX_RANK];
+        let reduced_ndim = reduced_shape_into(self.shape(), axis, keep_dims, &mut shape_buf);
+        let mut output =
+            Tensor::full_in(&shape_buf[..reduced_ndim], Scalar::SumOutput::default(), self.allocator.clone())?;
+        self.sum_axis_into(axis, keep_dims, &mut output)?;
+        Ok(output)
     }
 
     /// Sum along one axis, into the output tensor.
     pub fn sum_axis_into<AnyIndex, SumTensor>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
         out: &mut SumTensor,
     ) -> Result<(), Error>
     where
@@ -6177,15 +6191,13 @@ where
         let mut shape_buf = [0usize; MAX_RANK];
         let reduced_ndim = reduced_shape_into(self.shape(), axis, keep_dims, &mut shape_buf);
         let expected_shape = &shape_buf[..reduced_ndim];
-        validate_same_shape(expected_shape, out.shape())?;
-        let mut scratch: Tensor<_, &Alloc, MAX_RANK> =
-            Tensor::full_in(expected_shape, Scalar::SumSqOutput::default(), self.allocator)?;
-        self.moments_axis_into(axis, keep_dims, out, &mut scratch)
+        let mut write = reduction_writer(expected_shape, out)?;
+        self.for_each_moment(axis, |index, sum, _| write(index, sum))
     }
 
     /// Euclidean norm over all elements.
-    pub fn norm_all(&self) -> Result<f64, Error> {
-        let (_, sumsq) = self.moments_all()?;
+    pub fn norm(&self) -> Result<f64, Error> {
+        let (_, sumsq) = self.moments()?;
         Ok(Roots::sqrt(sumsq.to_f64()))
     }
 
@@ -6193,24 +6205,24 @@ where
     pub fn norm_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> Result<Tensor<f64, Alloc, MAX_RANK>, Error>
     where
         Alloc: Clone,
     {
-        let (_, sumsqs) = self.moments_axis(axis, keep_dims)?;
-        let mut norms = Tensor::full_in(sumsqs.shape(), 0.0, self.allocator.clone())?;
-        for (target, value) in norms.as_mut_slice().iter_mut().zip(sumsqs.as_slice().iter()) {
-            *target = Roots::sqrt(SumSqToF64::to_f64(*value));
-        }
-        Ok(norms)
+        let axis = normalize_axis(axis, self.ndim)?;
+        let mut shape_buf = [0usize; MAX_RANK];
+        let reduced_ndim = reduced_shape_into(self.shape(), axis, keep_dims, &mut shape_buf);
+        let mut output = Tensor::full_in(&shape_buf[..reduced_ndim], 0.0, self.allocator.clone())?;
+        self.norm_axis_into(axis, keep_dims, &mut output)?;
+        Ok(output)
     }
 
     /// Euclidean norm along one axis, into the output tensor.
     pub fn norm_axis_into<AnyIndex, NormTensor>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
         out: &mut NormTensor,
     ) -> Result<(), Error>
     where
@@ -6221,26 +6233,8 @@ where
         let mut shape_buf = [0usize; MAX_RANK];
         let reduced_ndim = reduced_shape_into(self.shape(), axis, keep_dims, &mut shape_buf);
         let expected_shape = &shape_buf[..reduced_ndim];
-        validate_same_shape(expected_shape, out.shape())?;
-        let mut scratch_sum: Tensor<_, &Alloc, MAX_RANK> =
-            Tensor::full_in(expected_shape, Scalar::SumOutput::default(), self.allocator)?;
-        let mut scratch_sumsq: Tensor<_, &Alloc, MAX_RANK> =
-            Tensor::full_in(expected_shape, Scalar::SumSqOutput::default(), self.allocator)?;
-        self.moments_axis_into(axis, keep_dims, &mut scratch_sum, &mut scratch_sumsq)?;
-
-        let out_ndim = out.ndim();
-        let mut out_strides = [0isize; MAX_RANK];
-        for (dim, out_stride) in out_strides.iter_mut().enumerate().take(out_ndim) {
-            *out_stride = out.stride_bytes(dim);
-        }
-        let out_base = out.as_mut_ptr() as *mut u8;
-        for (flat_index, value) in scratch_sumsq.as_slice().iter().enumerate() {
-            let offset = logical_index_byte_offset(flat_index, expected_shape, &out_strides[..out_ndim]);
-            unsafe {
-                *(out_base.offset(offset) as *mut f64) = Roots::sqrt(SumSqToF64::to_f64(*value));
-            }
-        }
-        Ok(())
+        let mut write = reduction_writer(expected_shape, out)?;
+        self.for_each_moment(axis, |index, _, sumsq| write(index, Roots::sqrt(sumsq.to_f64())))
     }
 }
 
@@ -6254,7 +6248,7 @@ where
     Scalar::Output: Clone + Default + PartialOrd,
 {
     /// Minimum and maximum with their indices over all elements.
-    pub fn minmax_all(&self) -> Result<MinMaxResult<Scalar::Output>, Error> {
+    pub fn minmax(&self) -> Result<MinMaxResult<Scalar::Output>, Error> {
         unsafe { reduce_minmax_recursive::<Scalar>(self.data, self.shape(), &self.strides[..self.ndim], 0) }?.ok_or(
             Error::InvalidShape {
                 axis: 0,
@@ -6268,7 +6262,7 @@ where
     pub fn minmax_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> MinMaxAxisResult<Scalar, MAX_RANK, Alloc>
     where
         Alloc: Clone,
@@ -6294,7 +6288,7 @@ where
     pub fn minmax_axis_into<AnyIndex, ValueTensor, IndexTensor>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
         min_out: &mut ValueTensor,
         argmin_out: &mut IndexTensor,
         max_out: &mut ValueTensor,
@@ -6309,26 +6303,10 @@ where
         let mut shape_buf = [0usize; MAX_RANK];
         let reduced_ndim = reduced_shape_into(self.shape(), axis, keep_dims, &mut shape_buf);
         let expected_shape = &shape_buf[..reduced_ndim];
-        validate_same_shape(expected_shape, min_out.shape())?;
-        validate_same_shape(expected_shape, argmin_out.shape())?;
-        validate_same_shape(expected_shape, max_out.shape())?;
-        validate_same_shape(expected_shape, argmax_out.shape())?;
-
-        let out_ndim = min_out.ndim();
-        let mut min_strides = [0isize; MAX_RANK];
-        let mut argmin_strides = [0isize; MAX_RANK];
-        let mut max_strides = [0isize; MAX_RANK];
-        let mut argmax_strides = [0isize; MAX_RANK];
-        for dim in 0..out_ndim {
-            min_strides[dim] = min_out.stride_bytes(dim);
-            argmin_strides[dim] = argmin_out.stride_bytes(dim);
-            max_strides[dim] = max_out.stride_bytes(dim);
-            argmax_strides[dim] = argmax_out.stride_bytes(dim);
-        }
-        let min_base = min_out.as_mut_ptr() as *mut u8;
-        let argmin_base = argmin_out.as_mut_ptr() as *mut u8;
-        let max_base = max_out.as_mut_ptr() as *mut u8;
-        let argmax_base = argmax_out.as_mut_ptr() as *mut u8;
+        let mut write_min = reduction_writer(expected_shape, min_out)?;
+        let mut write_argmin = reduction_writer(expected_shape, argmin_out)?;
+        let mut write_max = reduction_writer(expected_shape, max_out)?;
+        let mut write_argmax = reduction_writer(expected_shape, argmax_out)?;
 
         let mut outcome = Ok(());
         for_each_axis_lane(self, axis, |lane_ptr, lane_len, lane_stride, output_index| {
@@ -6353,47 +6331,39 @@ where
                     return;
                 }
             };
-            let min_offset = logical_index_byte_offset(output_index, expected_shape, &min_strides[..out_ndim]);
-            let argmin_offset = logical_index_byte_offset(output_index, expected_shape, &argmin_strides[..out_ndim]);
-            let max_offset = logical_index_byte_offset(output_index, expected_shape, &max_strides[..out_ndim]);
-            let argmax_offset = logical_index_byte_offset(output_index, expected_shape, &argmax_strides[..out_ndim]);
-            unsafe {
-                *(min_base.offset(min_offset) as *mut Scalar::Output) = min_value;
-                *(argmin_base.offset(argmin_offset) as *mut usize) =
-                    if reversed { lane_len - 1 - min_index } else { min_index };
-                *(max_base.offset(max_offset) as *mut Scalar::Output) = max_value;
-                *(argmax_base.offset(argmax_offset) as *mut usize) =
-                    if reversed { lane_len - 1 - max_index } else { max_index };
-            }
+            write_min(output_index, min_value);
+            write_argmin(output_index, if reversed { lane_len - 1 - min_index } else { min_index });
+            write_max(output_index, max_value);
+            write_argmax(output_index, if reversed { lane_len - 1 - max_index } else { max_index });
         });
         outcome
     }
 
     /// Minimum over all elements.
-    pub fn min_all(&self) -> Result<Scalar::Output, Error> {
-        Ok(self.minmax_all()?.min_value)
+    pub fn min(&self) -> Result<Scalar::Output, Error> {
+        Ok(self.minmax()?.min_value)
     }
 
     /// Index of the minimum over all elements.
-    pub fn argmin_all(&self) -> Result<usize, Error> {
-        Ok(self.minmax_all()?.min_index)
+    pub fn argmin(&self) -> Result<usize, Error> {
+        Ok(self.minmax()?.min_index)
     }
 
     /// Maximum over all elements.
-    pub fn max_all(&self) -> Result<Scalar::Output, Error> {
-        Ok(self.minmax_all()?.max_value)
+    pub fn max(&self) -> Result<Scalar::Output, Error> {
+        Ok(self.minmax()?.max_value)
     }
 
     /// Index of the maximum over all elements.
-    pub fn argmax_all(&self) -> Result<usize, Error> {
-        Ok(self.minmax_all()?.max_index)
+    pub fn argmax(&self) -> Result<usize, Error> {
+        Ok(self.minmax()?.max_index)
     }
 
     /// Minimum along one axis, into a new tensor.
     pub fn min_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> Result<Tensor<Scalar::Output, Alloc, MAX_RANK>, Error>
     where
         Alloc: Clone,
@@ -6405,7 +6375,7 @@ where
     pub fn argmin_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> Result<Tensor<usize, Alloc, MAX_RANK>, Error>
     where
         Alloc: Clone,
@@ -6417,7 +6387,7 @@ where
     pub fn max_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> Result<Tensor<Scalar::Output, Alloc, MAX_RANK>, Error>
     where
         Alloc: Clone,
@@ -6429,7 +6399,7 @@ where
     pub fn argmax_axis<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-        keep_dims: bool,
+        keep_dims: KeepDims,
     ) -> Result<Tensor<usize, Alloc, MAX_RANK>, Error>
     where
         Alloc: Clone,
@@ -6712,6 +6682,7 @@ mod tests {
     use super::*;
     use crate::{
         cast::{CastOps, DenseToScaledOps},
+        dot::DotOps,
         each::{AllCloseOps, ScaleOps, SumOps},
         reduce::MomentsOps,
         testing::{TestableType, assert_close, assert_slices_close},
@@ -6918,13 +6889,18 @@ mod tests {
         let before = arena.allocations.load(Ordering::Relaxed);
         let sines = row.sin().unwrap();
         let widened = row.cast::<f64>().unwrap();
-        let sums = owner.view().sum_axis(1_usize, false).unwrap();
+        let mut sums = owner.view().sum_axis(0_usize, KeepDims::Collapse).unwrap();
+        let mut norms = owner.view().norm_axis(1_usize, KeepDims::Collapse).unwrap();
         let gram = owner.view().dots_symmetric().unwrap();
         assert!(core::ptr::eq(*sines.allocator(), &arena));
         assert!(core::ptr::eq(*widened.allocator(), &arena));
         assert!(core::ptr::eq(*sums.allocator(), &arena));
         assert!(core::ptr::eq(*gram.allocator(), &arena));
-        // `sum_axis` also allocates the sums of squares it computes alongside the sums.
+        let mut reversed = sums.slice_mut(&[SliceRange::range_step(2, 0, -1)]).unwrap();
+        owner.view().sum_axis_into(1_usize, KeepDims::Collapse, &mut reversed).unwrap();
+        owner.view().norm_axis_into(1_usize, KeepDims::Collapse, &mut norms).unwrap();
+        assert_eq!(sums.as_slice(), &[3.0, 12.0, 3.0]);
+        assert!((norms.as_slice()[1] - 50.0_f64.sqrt()).abs() < 1e-9);
         assert_eq!(arena.allocations.load(Ordering::Relaxed), before + 5);
 
         // A view over static data borrows no tensor, so its results come from `Global`.
@@ -7189,7 +7165,7 @@ mod tests {
     }
 
     #[test]
-    fn reshape_and_sum_all_hold_and_empty_shapes_are_refused() {
+    fn reshape_and_sum_hold_and_empty_shapes_are_refused() {
         // Reshape
         let arr = Tensor::<f32>::full(&[3, 4], 1.0f32).unwrap();
         let reshaped = arr.reshape(&[2, 6]).unwrap();
@@ -7198,19 +7174,19 @@ mod tests {
 
         // Sum f32
         let arr = Tensor::<f32>::full(&[100], 1.0f32).unwrap();
-        let sum = arr.sum_all().unwrap();
+        let sum = arr.sum().unwrap();
         assert!((sum - 100.0).abs() < 0.001);
 
         // Sum f64
         let arr = Tensor::<f64>::full(&[100], 1.0f64).unwrap();
-        let sum = arr.sum_all().unwrap();
+        let sum = arr.sum().unwrap();
         assert!((sum - 100.0).abs() < 1e-9);
 
         // Rank-0 (scalar) sum returns the single element; the reduce path must feed the kernel a
         // real element stride, never zero — a zero stride hangs the SIMD strided moments kernel.
         let scalar = Tensor::<f32>::full(&[], 3.5f32).unwrap();
         assert_eq!(scalar.numel(), 1);
-        assert!((scalar.sum_all().unwrap() - 3.5).abs() < 1e-6);
+        assert!((scalar.sum().unwrap() - 3.5).abs() < 1e-6);
 
         // A zero-sized dimension is rejected at construction: NumKong's Rust tensors are non-empty
         // by contract, unlike the Python/C++ bindings, which allow zero-element shapes.
@@ -7226,12 +7202,12 @@ mod tests {
         // 4-D: shape [2, 3, 4, 30] = 720 elements
         let t4d = Tensor::<f32>::from_slice(&data, &[2, 3, 4, 30]).unwrap();
         let t1d = Tensor::<f32>::from_slice(&data, &[720]).unwrap();
-        let (sum_4d, sumsq_4d) = t4d.view().moments_all().unwrap();
-        let (sum_1d, sumsq_1d) = t1d.view().moments_all().unwrap();
+        let (sum_4d, sumsq_4d) = t4d.view().moments().unwrap();
+        let (sum_1d, sumsq_1d) = t1d.view().moments().unwrap();
         assert!((sum_4d - sum_1d).abs() < 1e-3, "4D vs 1D sum: {sum_4d} != {sum_1d}");
         assert!((sumsq_4d - sumsq_1d).abs() < 1e-1, "4D vs 1D sumsq: {sumsq_4d} != {sumsq_1d}");
-        let mm_4d = t4d.view().minmax_all().unwrap();
-        let mm_1d = t1d.view().minmax_all().unwrap();
+        let mm_4d = t4d.view().minmax().unwrap();
+        let mm_1d = t1d.view().minmax().unwrap();
         assert_eq!(mm_4d.min_value, mm_1d.min_value);
         assert_eq!(mm_4d.max_value, mm_1d.max_value);
         assert_eq!(mm_4d.min_index, mm_1d.min_index);
@@ -7239,7 +7215,7 @@ mod tests {
 
         // 5-D: shape [2, 3, 4, 5, 6] = 720 elements
         let t5d = Tensor::<f32>::from_slice(&data, &[2, 3, 4, 5, 6]).unwrap();
-        let (sum_5d, sumsq_5d) = t5d.view().moments_all().unwrap();
+        let (sum_5d, sumsq_5d) = t5d.view().moments().unwrap();
         assert!((sum_5d - sum_1d).abs() < 1e-3, "5D vs 1D sum");
         assert!((sumsq_5d - sumsq_1d).abs() < 1e-1, "5D vs 1D sumsq");
     }
@@ -7253,14 +7229,14 @@ mod tests {
         // Channel subview: [:, :, 1] → shape [4, 4], stride = 3 * sizeof(f32)
         let channel = t.slice(&[SliceRange::full(), SliceRange::full(), SliceRange::index(1)]).unwrap();
         assert_eq!(channel.shape(), &[4, 4]);
-        let (ch_sum, _) = channel.moments_all().unwrap();
+        let (ch_sum, _) = channel.moments().unwrap();
         let expected: f64 = (0..16).map(|i| (i * 3 + 1) as f64).sum();
         assert!((ch_sum - expected).abs() < 1e-3, "channel subview sum: {ch_sum} != {expected}");
 
         // Row skip: [::2, :, :] → shape [2, 4, 3], outer stride doubled
         let skipped = t.slice(&[SliceRange::range_step(0, 4, 2), SliceRange::full(), SliceRange::full()]).unwrap();
         assert_eq!(skipped.shape(), &[2, 4, 3]);
-        let (skip_sum, _) = skipped.moments_all().unwrap();
+        let (skip_sum, _) = skipped.moments().unwrap();
         let expected_skip: f64 =
             data.iter().enumerate().filter(|(i, _)| *i < 12 || (*i >= 24 && *i < 36)).map(|(_, v)| *v as f64).sum();
         assert!((skip_sum - expected_skip).abs() < 1e-3, "row skip sum: {skip_sum} != {expected_skip}");
@@ -7273,20 +7249,20 @@ mod tests {
         let t = Tensor::<f32>::from_slice(&data, &[2, 3, 4]).unwrap();
 
         // axis=0: sum over batch → shape [3, 4]
-        let (sums_a0, _) = t.view().moments_axis(0, false).unwrap();
+        let (sums_a0, _) = t.view().moments_axis(0, KeepDims::Collapse).unwrap();
         assert_eq!(sums_a0.shape(), &[3, 4]);
         // [0..4] + [12..16] = [12, 14, 16, 18]
         assert!((sums_a0.as_slice()[0] - 12.0).abs() < 1e-6);
         assert!((sums_a0.as_slice()[1] - 14.0).abs() < 1e-6);
 
         // axis=-1: sum over innermost → shape [2, 3]
-        let (sums_last, _) = t.view().moments_axis(-1_i32, false).unwrap();
+        let (sums_last, _) = t.view().moments_axis(-1_i32, KeepDims::Collapse).unwrap();
         assert_eq!(sums_last.shape(), &[2, 3]);
         // First row: 0+1+2+3 = 6
         assert!((sums_last.as_slice()[0] - 6.0).abs() < 1e-6);
 
         // axis=1: sum over middle → shape [2, 4]
-        let (sums_mid, _) = t.view().moments_axis(1, false).unwrap();
+        let (sums_mid, _) = t.view().moments_axis(1, KeepDims::Collapse).unwrap();
         assert_eq!(sums_mid.shape(), &[2, 4]);
         // Column 0: 0+4+8 = 12
         assert!((sums_mid.as_slice()[0] - 12.0).abs() < 1e-6);
@@ -7296,7 +7272,7 @@ mod tests {
         let t48 = Tensor::<f32>::from_slice(&data48, &[4, 3, 4]).unwrap();
         let skipped = t48.slice(&[SliceRange::range_step(0, 4, 2), SliceRange::full(), SliceRange::full()]).unwrap();
         assert_eq!(skipped.shape(), &[2, 3, 4]);
-        let (sums_skip_last, _) = skipped.moments_axis(-1_i32, false).unwrap();
+        let (sums_skip_last, _) = skipped.moments_axis(-1_i32, KeepDims::Collapse).unwrap();
         assert_eq!(sums_skip_last.shape(), &[2, 3]);
         // First lane: 0+1+2+3 = 6
         assert!((sums_skip_last.as_slice()[0] - 6.0).abs() < 1e-6);
@@ -7308,13 +7284,13 @@ mod tests {
         let data: Vec<f32> = (0..64).map(|i| i as f32).collect();
         let t = Tensor::<f32>::from_slice(&data, &[1, 64, 1]).unwrap();
         let t_flat = Tensor::<f32>::from_slice(&data, &[64]).unwrap();
-        let (sum_nd, sumsq_nd) = t.view().moments_all().unwrap();
-        let (sum_flat, sumsq_flat) = t_flat.view().moments_all().unwrap();
+        let (sum_nd, sumsq_nd) = t.view().moments().unwrap();
+        let (sum_flat, sumsq_flat) = t_flat.view().moments().unwrap();
         assert_close(sum_nd, sum_flat, f64::atol(), f64::rtol(), "sum");
         assert_close(sumsq_nd, sumsq_flat, f64::atol(), f64::rtol(), "sum of squares");
 
-        let mm_nd = t.view().minmax_all().unwrap();
-        let mm_flat = t_flat.view().minmax_all().unwrap();
+        let mm_nd = t.view().minmax().unwrap();
+        let mm_flat = t_flat.view().minmax().unwrap();
         assert_eq!(mm_nd.min_index, mm_flat.min_index);
         assert_eq!(mm_nd.max_index, mm_flat.max_index);
     }
@@ -7413,9 +7389,14 @@ mod tests {
         let r4 = TrigSinOps::sin(&small).unwrap();
         assert!((r4.as_slice()[0] - 0.0).abs() < 0.01);
 
+        let row = t.slice((0_usize, ..)).unwrap();
+        assert_eq!(row.dot(&row).unwrap(), 16.0);
+        let column = t.slice((.., 0_usize)).unwrap();
+        assert_eq!(column.dot(&column).unwrap_err(), Error::NonContiguousRows);
+
         // MomentsOps works on both
-        let sum_t = MomentsOps::sum_all(&t).unwrap();
-        let sum_v = MomentsOps::sum_all(&v).unwrap();
+        let sum_t = MomentsOps::sum(&t).unwrap();
+        let sum_v = MomentsOps::sum(&v).unwrap();
         assert!((sum_t as f32 - 24.0).abs() < 0.01);
         assert!((sum_v as f32 - 24.0).abs() < 0.01);
     }

@@ -456,7 +456,7 @@ NUMKONG_DEVICE int nk_attention_backward_next_cuda_(nk_attention_backward_argume
     unsigned const lane = threadIdx.x & 31;
     nk_size_t const heads = arguments->key_value_head_count, group = arguments->head_count / heads;
     nk_size_t const segments = ((nk_attention_packed_header_t const *)arguments->packed)->segments;
-    nk_u32_t const *lengths = nk_attention_packed_key_lengths_serial_(arguments->packed, segments);
+    nk_u32_t const *lengths = nk_attention_packed_key_lengths_(arguments->packed, segments);
     nk_size_t const tasks_end = nk_attention_backward_task_end_simt_(arguments);
     nk_size_t const segment_end = nk_size_divide_round_up_(tasks_end, heads);
     while (*segment_first < segment_end) {
@@ -789,16 +789,16 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_cuda_(void const *kernel, nk
 
 /** Generates a shape accessor that copies a device pack's header back, checks its capability and
  *  reports its flags, and locates the slots and key counts in device memory. */
-#define nk_define_attention_packed_shape_cuda_(input_type_name, isa_suffix)                                        \
-    NUMKONG_API nk_status_t nk_attention_packed_shape_##input_type_name##_##isa_suffix(                            \
-        void const *key_value_packed, nk_size_t *key_value_head_count, nk_size_t *depth, nk_size_t *segments,      \
-        nk_u32_t const **key_offsets, nk_u32_t const **key_lengths, nk_stream_t stream) {                          \
-        nk_attention_packed_header_t header;                                                                       \
-        nk_status_t const status = nk_read_cuda_(&header, key_value_packed, sizeof(header), stream);               \
-        if (status != nk_success_k) return status;                                                                 \
-        if (header.capability != nk_cap_##isa_suffix##_k) return nk_pack_mismatch_k;                               \
-        return nk_attention_packed_shape_serial_(&header, key_value_packed, key_value_head_count, depth, segments, \
-                                                 key_offsets, key_lengths);                                        \
+#define nk_define_attention_packed_shape_cuda_(input_type_name, isa_suffix)                                   \
+    NUMKONG_API nk_status_t nk_attention_packed_shape_##input_type_name##_##isa_suffix(                       \
+        void const *key_value_packed, nk_size_t *key_value_head_count, nk_size_t *depth, nk_size_t *segments, \
+        nk_u32_t const **key_offsets, nk_u32_t const **key_lengths, nk_stream_t stream) {                     \
+        nk_attention_packed_header_t header;                                                                  \
+        nk_status_t const status = nk_read_cuda_(&header, key_value_packed, sizeof(header), stream);          \
+        if (status != nk_success_k) return status;                                                            \
+        if (header.capability != nk_cap_##isa_suffix##_k) return nk_pack_mismatch_k;                          \
+        return nk_attention_packed_shape_(&header, key_value_packed, key_value_head_count, depth, segments,   \
+                                          key_offsets, key_lengths);                                          \
     }
 
 /**
@@ -867,8 +867,7 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_cuda_(void const *kernel, nk
  *      public attention entry point over the fallback kernel, which the vendor baselines run for
  *      every dtype and the other capabilities for NVFP4.
  *
- *  The entry point refuses a pack of another capability where the host reads its header in place,
- *  and trusts a pack only the device reaches, as reading that header would wait on the stream.
+ *  The entry point trusts the pack, as reading its header would wait on the stream.
  */
 #define nk_define_attention_baseline_cuda_(input_type_name, isa_suffix, input_value_type)                             \
     nk_define_attention_pack_size_simt_(input_type_name, isa_suffix)                                                  \

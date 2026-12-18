@@ -40,6 +40,20 @@ NUMKONG_INLINE int nk_f32_is_finite_serial_(nk_f32_t x) NUMKONG_STREAMABLE_ {
     return (bits.u & 0x7F800000u) != 0x7F800000u;
 }
 
+/** @copydoc nk_f32_is_finite_serial_ */
+NUMKONG_INLINE int nk_f64_is_finite_serial_(nk_f64_t x) NUMKONG_STREAMABLE_ {
+    nk_fui64_t bits;
+    bits.f = x;
+    return (bits.u & 0x7FF0000000000000ull) != 0x7FF0000000000000ull;
+}
+
+/** Adds @p addend to a compensated sum by TwoSum, with no product for an emulated FMA to split. */
+NUMKONG_INLINE void nk_f64_two_sum_serial_(nk_f64_t *sum, nk_f64_t *compensation, nk_f64_t addend) {
+    nk_f64_t const running_sum = *sum + addend, recovered_addend = running_sum - *sum;
+    *compensation += (*sum - (running_sum - recovered_addend)) + (addend - recovered_addend);
+    *sum = running_sum;
+}
+
 /** A zero times @p a and @p b from their bits: the zero takes the product's sign, and an infinite
  *  or NaN factor gives a NaN, as IEEE multiplication does and fast-math folding might not. */
 NUMKONG_INLINE nk_f32_t nk_f32_zero_product_serial_(nk_f32_t a, nk_f32_t b) NUMKONG_STREAMABLE_ {
@@ -1058,6 +1072,21 @@ NUMKONG_INLINE nk_f32_t nk_split_f32_serial_(nk_f32_t value, nk_i32_t *exponent)
     if (biased == 0) bits.f = value * 16777216.0f, shift = 24;
     *exponent = (nk_i32_t)((bits.u >> 23) & 0xFF) - 127 - shift;
     bits.u = (bits.u & 0x807FFFFFu) | 0x3F800000u;
+    return bits.f;
+}
+
+/** The exponent of the largest power of two at or below the magnitude of @p value : −127 for zeros
+ *  and subnormals, and 128 for infinities and NaNs. */
+NUMKONG_INLINE nk_i32_t nk_f32_exponent_serial_(nk_f32_t value) NUMKONG_STREAMABLE_ {
+    nk_fui32_t bits;
+    bits.f = value;
+    return (nk_i32_t)((bits.u >> 23) & 0xFF) - 127;
+}
+
+/** 2^exponent for exponents of normal F32 values, −126 to 127. */
+NUMKONG_INLINE nk_f32_t nk_f32_power_of_two_serial_(nk_i32_t exponent) NUMKONG_STREAMABLE_ {
+    nk_fui32_t bits;
+    bits.u = (nk_u32_t)(exponent + 127) << 23;
     return bits.f;
 }
 

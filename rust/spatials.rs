@@ -27,7 +27,7 @@ use crate::{
 use crate::capabilities::WorkerStatus;
 #[cfg(feature = "parallel")]
 use crate::dots::compute_thread_rows;
-use crate::dots::{Dots, DotsPackedMatrix, validate_matrix_output, validate_packed_input, validate_symmetric_input};
+use crate::dots::{Dots, DotsPackedMatrix, validate_matrix_input, validate_matrix_output};
 
 #[link(name = "numkong")]
 unsafe extern "C" {
@@ -2612,23 +2612,7 @@ impl<Scalar: Angulars, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<S
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
     ) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>, Error> {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
-        let mut output = Tensor::full_in(&[rows, columns], Scalar::SpatialResult::default(), self.alloc.clone())?;
-        unsafe {
-            Scalar::angulars_packed(
-                self.as_ptr(),
-                packed_right.as_ptr(),
-                output.as_mut_ptr(),
-                rows,
-                columns,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.stride_bytes(0) as usize,
-                Capabilities::CPUS,
-                null_mut(),
-            )?;
-        }
-        Ok(output)
+        AngularsPackedOps::angulars_packed(self, packed_right)
     }
 }
 
@@ -2638,89 +2622,7 @@ impl<Scalar: Euclideans, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
     ) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>, Error> {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
-        let mut output = Tensor::full_in(&[rows, columns], Scalar::SpatialResult::default(), self.alloc.clone())?;
-        unsafe {
-            Scalar::euclideans_packed(
-                self.as_ptr(),
-                packed_right.as_ptr(),
-                output.as_mut_ptr(),
-                rows,
-                columns,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.stride_bytes(0) as usize,
-                Capabilities::CPUS,
-                null_mut(),
-            )?;
-        }
-        Ok(output)
-    }
-}
-
-impl<Scalar: Angulars, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
-    /// [`angulars_packed_into`](AngularsPackedOps::angulars_packed_into) of `rows` against this
-    /// pack, queued on the stream of `scope`, as in [`dots_on`](Self::dots_on).
-    pub fn angulars_on<'scope, Rows, Results, const MAX_RANK: usize, const RESULTS_MAX_RANK: usize>(
-        &'scope self,
-        scope: &'scope Scope<'scope, '_>,
-        rows: &'scope Rows,
-        results: &'scope mut Results,
-    ) -> Result<(), Error>
-    where
-        Rows: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        Results: TensorMut<Scalar::SpatialResult, RESULTS_MAX_RANK>,
-    {
-        let (row_count, columns, depth) = validate_packed_input(rows, self)?;
-        validate_matrix_output::<Scalar::SpatialResult, _, RESULTS_MAX_RANK>(results, row_count, columns)?;
-        let stream = scope.stream();
-        unsafe {
-            Scalar::angulars_packed(
-                rows.as_ptr(),
-                self.as_ptr(),
-                results.as_mut_ptr(),
-                row_count,
-                columns,
-                depth,
-                rows.stride_bytes(0) as usize,
-                results.stride_bytes(0) as usize,
-                stream.capabilities(),
-                stream.as_raw(),
-            )
-        }
-    }
-}
-
-impl<Scalar: Euclideans, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
-    /// [`euclideans_packed_into`](EuclideansPackedOps::euclideans_packed_into) of `rows`
-    /// against this pack, queued on the stream of `scope`, as in [`dots_on`](Self::dots_on).
-    pub fn euclideans_on<'scope, Rows, Results, const MAX_RANK: usize, const RESULTS_MAX_RANK: usize>(
-        &'scope self,
-        scope: &'scope Scope<'scope, '_>,
-        rows: &'scope Rows,
-        results: &'scope mut Results,
-    ) -> Result<(), Error>
-    where
-        Rows: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        Results: TensorMut<Scalar::SpatialResult, RESULTS_MAX_RANK>,
-    {
-        let (row_count, columns, depth) = validate_packed_input(rows, self)?;
-        validate_matrix_output::<Scalar::SpatialResult, _, RESULTS_MAX_RANK>(results, row_count, columns)?;
-        let stream = scope.stream();
-        unsafe {
-            Scalar::euclideans_packed(
-                rows.as_ptr(),
-                self.as_ptr(),
-                results.as_mut_ptr(),
-                row_count,
-                columns,
-                depth,
-                rows.stride_bytes(0) as usize,
-                results.stride_bytes(0) as usize,
-                stream.capabilities(),
-                stream.as_raw(),
-            )
-        }
+        EuclideansPackedOps::euclideans_packed(self, packed_right)
     }
 }
 
@@ -2737,7 +2639,7 @@ where
         &self,
         pool: &mut fu::ThreadPool,
     ) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>, Error> {
-        let (vector_count, _) = validate_symmetric_input(self)?;
+        let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
             Tensor::full_in(&[vector_count, vector_count], Scalar::SpatialResult::default(), self.allocator().clone())?;
         self.angulars_symmetric_parallel_into(&mut result, pool)?;
@@ -2754,7 +2656,7 @@ where
     where
         OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
         let num_threads = pool.threads_count().max(1);
         let vectors_ptr = fu::SyncConstPtr::new(self.as_ptr());
@@ -2801,7 +2703,7 @@ where
         &self,
         pool: &mut fu::ThreadPool,
     ) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>, Error> {
-        let (vector_count, _) = validate_symmetric_input(self)?;
+        let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
             Tensor::full_in(&[vector_count, vector_count], Scalar::SpatialResult::default(), self.allocator().clone())?;
         self.euclideans_symmetric_parallel_into(&mut result, pool)?;
@@ -2818,7 +2720,7 @@ where
     where
         OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
         let num_threads = pool.threads_count().max(1);
         let vectors_ptr = fu::SyncConstPtr::new(self.as_ptr());
@@ -2882,30 +2784,18 @@ pub trait AngularsPackedOps<Scalar: Angulars, const MAX_RANK: usize>: TensorRef<
     where
         Self::Alloc: Clone,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, _) = validate_matrix_input(self)?;
+        let columns = packed_right.shape()?.columns;
         let mut output = Tensor::full_in(&[rows, columns], Scalar::SpatialResult::default(), self.allocator().clone())?;
-        unsafe {
-            Scalar::angulars_packed(
-                self.as_ptr(),
-                packed_right.as_ptr(),
-                output.as_mut_ptr(),
-                rows,
-                columns,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.stride_bytes(0) as usize,
-                Capabilities::CPUS,
-                null_mut(),
-            )?;
-        }
+        self.angulars_packed_into(packed_right, &mut output)?;
         Ok(output)
     }
 
     /// Angular distances into an existing output, avoiding allocation.
     ///
-    /// The output may be a `&mut Tensor<...>` or `&mut TensorSpan<...>`; any writable tensor
-    /// container that implements [`TensorMut`] works. The kernel overwrites `c` entirely, so it
-    /// need not arrive pre-initialized.
+    /// Any [`TensorMut`] with contiguous rows works, including a mutable tensor or a span.
+    /// Provide one row per query and one column per packed vector. The kernel overwrites
+    /// every output element without reading its previous value.
     fn angulars_packed_into<PackedAlloc, OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
@@ -2915,12 +2805,15 @@ pub trait AngularsPackedOps<Scalar: Angulars, const MAX_RANK: usize>: TensorRef<
         PackedAlloc: Allocator,
         OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = output.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+        };
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
         unsafe {
             Scalar::angulars_packed(
                 self.as_ptr(),
-                packed_right.as_ptr(),
+                packed_right.packed()?,
                 output.as_mut_ptr(),
                 rows,
                 columns,
@@ -2932,6 +2825,49 @@ pub trait AngularsPackedOps<Scalar: Angulars, const MAX_RANK: usize>: TensorRef<
             )?;
         }
         Ok(())
+    }
+
+    /// Queue [`angulars_packed_into`](Self::angulars_packed_into) on the scoped stream.
+    ///
+    /// The query rows must have the pack's depth, and `results` must have one row per query and one
+    /// column per packed vector. The runtime returns [`Status::PackMismatch`](crate::Status) if the
+    /// pack's layout is incompatible with the stream's capabilities.
+    /// The CPU kernels refuse a pack of another shape, but a GPU launch never checks the sizes
+    /// against the pack and relies on the caller to match it.
+    ///
+    /// On a GPU the queries, `packed_right` and `results` must all lie in memory the device
+    /// reaches, such as blocks from a [`UnifiedAllocator`](crate::UnifiedAllocator). Otherwise
+    /// the runtime reports [`Status::DeviceMemoryMismatch`](crate::Status). The scope holds
+    /// all three borrows until queued work completes.
+    fn angulars_packed_into_on<'scope, PackedAlloc: Allocator, Results, const RESULTS_MAX_RANK: usize>(
+        &'scope self,
+        packed_right: &'scope DotsPackedMatrix<Scalar, PackedAlloc>,
+        results: &'scope mut Results,
+        scope: &'scope Scope<'scope, '_>,
+    ) -> Result<(), Error>
+    where
+        Results: TensorMut<Scalar::SpatialResult, RESULTS_MAX_RANK>,
+    {
+        let (row_count, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = results.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: results.ndim() });
+        };
+        validate_matrix_output::<Scalar::SpatialResult, _, RESULTS_MAX_RANK>(results, row_count, columns)?;
+        let stream = scope.stream();
+        unsafe {
+            Scalar::angulars_packed(
+                self.as_ptr(),
+                packed_right.packed()?,
+                results.as_mut_ptr(),
+                row_count,
+                columns,
+                depth,
+                self.stride_bytes(0) as usize,
+                results.stride_bytes(0) as usize,
+                stream.capabilities(),
+                stream.as_raw(),
+            )
+        }
     }
 }
 
@@ -2987,12 +2923,15 @@ where
         PackedAlloc: Allocator,
         OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = output.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+        };
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
 
         let queries_ptr = fu::SyncConstPtr::new(self.as_ptr());
         let output_ptr = fu::SyncMutPtr::new(output.as_mut_ptr());
-        let packed_ptr = fu::SyncConstPtr::new(packed_right.as_ptr());
+        let packed_ptr = fu::SyncConstPtr::new(packed_right.packed()?);
         let query_stride = self.stride_bytes(0) as usize;
         let output_stride = output.stride_bytes(0) as usize;
         let num_threads = pool.threads_count().max(1);
@@ -3040,7 +2979,8 @@ where
     where
         Self::Alloc: Clone,
     {
-        let (rows, columns, _) = validate_packed_input(self, packed_right)?;
+        let (rows, _) = validate_matrix_input(self)?;
+        let columns = packed_right.shape()?.columns;
         let mut output = Tensor::full_in(&[rows, columns], Scalar::SpatialResult::default(), self.allocator().clone())?;
         self.angulars_packed_parallel_into(packed_right, &mut output, pool)?;
         Ok(output)
@@ -3086,30 +3026,18 @@ pub trait EuclideansPackedOps<Scalar: Euclideans, const MAX_RANK: usize>: Tensor
     where
         Self::Alloc: Clone,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, _) = validate_matrix_input(self)?;
+        let columns = packed_right.shape()?.columns;
         let mut output = Tensor::full_in(&[rows, columns], Scalar::SpatialResult::default(), self.allocator().clone())?;
-        unsafe {
-            Scalar::euclideans_packed(
-                self.as_ptr(),
-                packed_right.as_ptr(),
-                output.as_mut_ptr(),
-                rows,
-                columns,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.stride_bytes(0) as usize,
-                Capabilities::CPUS,
-                null_mut(),
-            )?;
-        }
+        self.euclideans_packed_into(packed_right, &mut output)?;
         Ok(output)
     }
 
     /// Euclidean distances into an existing output, avoiding allocation.
     ///
-    /// The output may be a `&mut Tensor<...>` or `&mut TensorSpan<...>`; any writable tensor
-    /// container that implements [`TensorMut`] works. The kernel overwrites `c` entirely, so it
-    /// need not arrive pre-initialized.
+    /// Any [`TensorMut`] with contiguous rows works, including a mutable tensor or a span.
+    /// Provide one row per query and one column per packed vector. The kernel overwrites
+    /// every output element without reading its previous value.
     fn euclideans_packed_into<PackedAlloc, OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
@@ -3119,12 +3047,15 @@ pub trait EuclideansPackedOps<Scalar: Euclideans, const MAX_RANK: usize>: Tensor
         PackedAlloc: Allocator,
         OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = output.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+        };
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
         unsafe {
             Scalar::euclideans_packed(
                 self.as_ptr(),
-                packed_right.as_ptr(),
+                packed_right.packed()?,
                 output.as_mut_ptr(),
                 rows,
                 columns,
@@ -3136,6 +3067,49 @@ pub trait EuclideansPackedOps<Scalar: Euclideans, const MAX_RANK: usize>: Tensor
             )?;
         }
         Ok(())
+    }
+
+    /// Queue [`euclideans_packed_into`](Self::euclideans_packed_into) on the scoped stream.
+    ///
+    /// The query rows must have the pack's depth, and `results` must have one row per query and one
+    /// column per packed vector. The runtime returns [`Status::PackMismatch`](crate::Status) if the
+    /// pack's layout is incompatible with the stream's capabilities.
+    /// The CPU kernels refuse a pack of another shape, but a GPU launch never checks the sizes
+    /// against the pack and relies on the caller to match it.
+    ///
+    /// On a GPU the queries, `packed_right` and `results` must all lie in memory the device
+    /// reaches, such as blocks from a [`UnifiedAllocator`](crate::UnifiedAllocator). Otherwise
+    /// the runtime reports [`Status::DeviceMemoryMismatch`](crate::Status). The scope holds
+    /// all three borrows until queued work completes.
+    fn euclideans_packed_into_on<'scope, PackedAlloc: Allocator, Results, const RESULTS_MAX_RANK: usize>(
+        &'scope self,
+        packed_right: &'scope DotsPackedMatrix<Scalar, PackedAlloc>,
+        results: &'scope mut Results,
+        scope: &'scope Scope<'scope, '_>,
+    ) -> Result<(), Error>
+    where
+        Results: TensorMut<Scalar::SpatialResult, RESULTS_MAX_RANK>,
+    {
+        let (row_count, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = results.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: results.ndim() });
+        };
+        validate_matrix_output::<Scalar::SpatialResult, _, RESULTS_MAX_RANK>(results, row_count, columns)?;
+        let stream = scope.stream();
+        unsafe {
+            Scalar::euclideans_packed(
+                self.as_ptr(),
+                packed_right.packed()?,
+                results.as_mut_ptr(),
+                row_count,
+                columns,
+                depth,
+                self.stride_bytes(0) as usize,
+                results.stride_bytes(0) as usize,
+                stream.capabilities(),
+                stream.as_raw(),
+            )
+        }
     }
 }
 
@@ -3191,12 +3165,15 @@ where
         PackedAlloc: Allocator,
         OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (rows, columns, depth) = validate_packed_input(self, packed_right)?;
+        let (rows, depth) = validate_matrix_input(self)?;
+        let &[_, columns] = output.shape() else {
+            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+        };
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
 
         let queries_ptr = fu::SyncConstPtr::new(self.as_ptr());
         let output_ptr = fu::SyncMutPtr::new(output.as_mut_ptr());
-        let packed_ptr = fu::SyncConstPtr::new(packed_right.as_ptr());
+        let packed_ptr = fu::SyncConstPtr::new(packed_right.packed()?);
         let query_stride = self.stride_bytes(0) as usize;
         let output_stride = output.stride_bytes(0) as usize;
         let num_threads = pool.threads_count().max(1);
@@ -3244,7 +3221,8 @@ where
     where
         Self::Alloc: Clone,
     {
-        let (rows, columns, _) = validate_packed_input(self, packed_right)?;
+        let (rows, _) = validate_matrix_input(self)?;
+        let columns = packed_right.shape()?.columns;
         let mut output = Tensor::full_in(&[rows, columns], Scalar::SpatialResult::default(), self.allocator().clone())?;
         self.euclideans_packed_parallel_into(packed_right, &mut output, pool)?;
         Ok(output)
@@ -3272,7 +3250,7 @@ impl<'queries, Scalar: Angulars, const MAX_RANK: usize, Alloc: Allocator>
     where
         Alloc: Clone,
     {
-        let (vector_count, _) = validate_symmetric_input(self)?;
+        let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
             Tensor::full_in(&[vector_count, vector_count], Scalar::SpatialResult::default(), self.allocator().clone())?;
         self.angulars_symmetric_into(&mut result)?;
@@ -3288,7 +3266,7 @@ impl<'queries, Scalar: Angulars, const MAX_RANK: usize, Alloc: Allocator>
     where
         OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
         unsafe {
             Scalar::angulars_symmetric(
@@ -3316,7 +3294,7 @@ impl<'queries, Scalar: Euclideans, const MAX_RANK: usize, Alloc: Allocator>
     where
         Alloc: Clone,
     {
-        let (vector_count, _) = validate_symmetric_input(self)?;
+        let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
             Tensor::full_in(&[vector_count, vector_count], Scalar::SpatialResult::default(), self.allocator().clone())?;
         self.euclideans_symmetric_into(&mut result)?;
@@ -3332,7 +3310,7 @@ impl<'queries, Scalar: Euclideans, const MAX_RANK: usize, Alloc: Allocator>
     where
         OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
         unsafe {
             Scalar::euclideans_symmetric(
@@ -3374,17 +3352,18 @@ pub trait SymmetricAngularsOps<Scalar: Angulars, const MAX_RANK: usize>: TensorR
     {
         self.view().angulars_symmetric_into(output)
     }
-    /// [`angulars_symmetric_into`](Self::angulars_symmetric_into) queued on the stream of
-    /// `scope`, its operands in memory the device reaches, as [`DotsPackedMatrix::dots_on`] asks.
-    fn angulars_symmetric_on<'scope, Out, const OUTPUT_MAX_RANK: usize>(
+    /// [`angulars_symmetric_into`](Self::angulars_symmetric_into) queued on the stream of `scope`,
+    /// its operands in memory the device reaches, as [`crate::DotsPackedOps::dots_packed_into_on`]
+    /// asks.
+    fn angulars_symmetric_into_on<'scope, Out, const OUTPUT_MAX_RANK: usize>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_>,
         output: &'scope mut Out,
+        scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error>
     where
         Out: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
         let stream = scope.stream();
         unsafe {
@@ -3414,7 +3393,7 @@ impl<Scalar: Angulars, const R: usize, OutputTensor: TensorRef<Scalar, R>> Symme
 /// Blanket-implemented for every `TensorRef<Scalar, R>`, which means
 /// `vectors.euclideans_symmetric()` compiles whether `vectors` is an owned [`Tensor`] or a
 /// borrowed view. The kernel only writes the upper triangle, including the diagonal — the lower
-/// triangle is queries alone and callers should mirror it themselves if required.
+/// triangle is left alone and callers should mirror it themselves if required.
 ///
 /// Prefer this trait when working through a generic `TensorRef`; reach for the inherent
 /// [`TensorView::euclideans_symmetric`] method when you already hold a view.
@@ -3437,16 +3416,17 @@ pub trait SymmetricEuclideansOps<Scalar: Euclideans, const MAX_RANK: usize>: Ten
         self.view().euclideans_symmetric_into(output)
     }
     /// [`euclideans_symmetric_into`](Self::euclideans_symmetric_into) queued on the stream of
-    /// `scope`, its operands in memory the device reaches, as [`DotsPackedMatrix::dots_on`] asks.
-    fn euclideans_symmetric_on<'scope, Out, const OUTPUT_MAX_RANK: usize>(
+    /// `scope`, its operands in memory the device reaches, as
+    /// [`crate::DotsPackedOps::dots_packed_into_on`] asks.
+    fn euclideans_symmetric_into_on<'scope, Out, const OUTPUT_MAX_RANK: usize>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_>,
         output: &'scope mut Out,
+        scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error>
     where
         Out: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_symmetric_input(self)?;
+        let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
         let stream = scope.stream();
         unsafe {
@@ -3880,14 +3860,29 @@ mod tests {
             }
         };
         let mut found = Tensor::<f64, _>::full_in(&[rows, columns], f64::NAN, unified).unwrap();
-        stream.scope(|scope| packed.angulars_on(scope, &queries, &mut found)).unwrap();
-        check(found.as_slice(), queries.angulars_packed(&plain).unwrap().as_slice(), columns, "angulars_on");
-        stream.scope(|scope| packed.euclideans_on(scope, &queries, &mut found)).unwrap();
-        check(found.as_slice(), queries.euclideans_packed(&plain).unwrap().as_slice(), columns, "euclideans_on");
+        stream.scope(|scope| queries.angulars_packed_into_on(&packed, &mut found, scope)).unwrap();
+        check(
+            found.as_slice(),
+            queries.angulars_packed(&plain).unwrap().as_slice(),
+            columns,
+            "angulars_packed_into_on",
+        );
+        stream.scope(|scope| queries.euclideans_packed_into_on(&packed, &mut found, scope)).unwrap();
+        check(
+            found.as_slice(),
+            queries.euclideans_packed(&plain).unwrap().as_slice(),
+            columns,
+            "euclideans_packed_into_on",
+        );
         let mut found = Tensor::<f64, _>::full_in(&[rows, rows], f64::NAN, unified).unwrap();
-        stream.scope(|scope| queries.angulars_symmetric_on(scope, &mut found)).unwrap();
-        check(found.as_slice(), queries.angulars_symmetric().unwrap().as_slice(), rows, "angulars_symmetric_on");
-        stream.scope(|scope| queries.euclideans_symmetric_on(scope, &mut found)).unwrap();
-        check(found.as_slice(), queries.euclideans_symmetric().unwrap().as_slice(), rows, "euclideans_symmetric_on");
+        stream.scope(|scope| queries.angulars_symmetric_into_on(&mut found, scope)).unwrap();
+        check(found.as_slice(), queries.angulars_symmetric().unwrap().as_slice(), rows, "angulars_symmetric_into_on");
+        stream.scope(|scope| queries.euclideans_symmetric_into_on(&mut found, scope)).unwrap();
+        check(
+            found.as_slice(),
+            queries.euclideans_symmetric().unwrap().as_slice(),
+            rows,
+            "euclideans_symmetric_into_on",
+        );
     }
 }
