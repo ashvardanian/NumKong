@@ -3657,18 +3657,18 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_f64_ampere_(nk_cross_metric_t metric,
     if (rows_end <= rows_begin || column_count == 0) return nk_success_k;
     int const symmetric = band.subdiagonals == 0;
     nk_cross_residue_arguments_f64_ampere_t arguments;
-    nk_cross_tile_arguments_t *tiles = &arguments.tiles;
-    tiles->a = a, tiles->b = b, tiles->c = c;
-    tiles->rows_begin = rows_begin, tiles->rows_end = rows_end, tiles->column_count = column_count;
-    tiles->depth = depth, tiles->depth_bytes = depth * sizeof(nk_f64_t);
-    tiles->a_stride = a_stride, tiles->b_stride = b_stride, tiles->c_stride = c_stride;
-    tiles->a_scales = NUMKONG_NULL, tiles->b_scales = NUMKONG_NULL;
-    tiles->a_scales_stride = 0, tiles->b_scales_stride = 0;
-    tiles->a_tensor_scale = NUMKONG_NULL, tiles->b_tensor_scale = NUMKONG_NULL;
-    tiles->depth_slabs = nk_size_divide_round_up_(tiles->depth_bytes, 64);
-    tiles->column_tiles = nk_size_divide_round_up_(column_count, nk_cross_tile_simt_k);
-    tiles->tiles = nk_size_divide_round_up_(rows_end - rows_begin, nk_cross_tile_simt_k) * tiles->column_tiles;
-    tiles->b_norms = b_norms;
+    nk_cross_tile_arguments_t *tile = &arguments.tiles;
+    tile->a = a, tile->b = b, tile->c = c;
+    tile->rows_begin = rows_begin, tile->rows_end = rows_end, tile->column_count = column_count;
+    tile->depth = depth, tile->depth_bytes = depth * sizeof(nk_f64_t);
+    tile->a_stride = a_stride, tile->b_stride = b_stride, tile->c_stride = c_stride;
+    tile->a_scales = NUMKONG_NULL, tile->b_scales = NUMKONG_NULL;
+    tile->a_scales_stride = 0, tile->b_scales_stride = 0;
+    tile->a_tensor_scale = NUMKONG_NULL, tile->b_tensor_scale = NUMKONG_NULL;
+    tile->depth_slabs = nk_size_divide_round_up_(tile->depth_bytes, 64);
+    tile->column_tiles = nk_size_divide_round_up_(column_count, nk_cross_tile_simt_k);
+    tile->tiles = nk_size_divide_round_up_(rows_end - rows_begin, nk_cross_tile_simt_k) * tile->column_tiles;
+    tile->b_norms = b_norms;
     arguments.residues = NUMKONG_NULL, arguments.grid_rows = NUMKONG_NULL, arguments.scratch = NUMKONG_NULL;
     arguments.flags = NUMKONG_NULL, arguments.metric = metric, arguments.band = band;
     void const *fallback_kernel = (void const *)nk_cross_fallback_f64_ampere_kernel_;
@@ -3676,8 +3676,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_f64_ampere_(nk_cross_metric_t metric,
     nk_size_t const needed = nk_cross_workspace_f64_ampere_(symmetric, rows_begin, rows_end, column_count, depth,
                                                             &residues_bytes, &rows_bytes, &scratch_bytes);
     if (needed == 0)
-        return nk_launch_resident_cuda_(fallback_kernel, nk_cross_threads_simt_k, 0, 0, tiles->tiles, &arguments,
-                                        stream);
+        return nk_launch_resident_cuda_(fallback_kernel, nk_cross_threads_simt_k, 0, tile->tiles, &arguments, stream);
     if (workspace_bytes < needed) return nk_unexpected_dimensions_k;
 
     nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, nk_cross_slab_bytes_ampere_k);
@@ -3708,7 +3707,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_f64_ampere_(nk_cross_metric_t metric,
     arguments.grid_rows = (nk_cross_grid_row_f64_ampere_t *)(arguments.residues + residues_bytes);
     arguments.scratch = arguments.residues + residues_bytes + rows_bytes;
     arguments.flags = arguments.scratch + scratch_bytes;
-    status = cudaMemsetAsync(arguments.flags, 0, tiles->tiles, (cudaStream_t)stream) == cudaSuccess
+    status = cudaMemsetAsync(arguments.flags, 0, tile->tiles, (cudaStream_t)stream) == cudaSuccess
                  ? nk_success_k
                  : nk_device_code_mismatch_k;
     nk_device_leave_cuda_(caller);
@@ -3736,8 +3735,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_f64_ampere_(nk_cross_metric_t metric,
         status = nk_launch_cuda_(residues_kernel, residue_blocks, nk_cross_threads_ampere_k, residue_arguments, 0,
                                  stream);
     if (status == nk_success_k)
-        status = nk_launch_resident_cuda_(fallback_kernel, nk_cross_threads_simt_k, 0, 0, tiles->tiles, &arguments,
-                                          stream);
+        status = nk_launch_resident_cuda_(fallback_kernel, nk_cross_threads_simt_k, 0, tile->tiles, &arguments, stream);
     return status;
 }
 

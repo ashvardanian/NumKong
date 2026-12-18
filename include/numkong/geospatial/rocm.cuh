@@ -353,8 +353,7 @@ NUMKONG_INLINE nk_status_t nk_geodesics_pack_launch_rocm_(void const *kernel, nk
     arguments.latitudes = latitudes, arguments.longitudes = longitudes;
     arguments.count = count, arguments.packed = packed;
     nk_size_t const blocks = nk_size_divide_round_up_(count, nk_geospatial_threads_simt_k);
-    return nk_launch_resident_rocm_(kernel, nk_geospatial_threads_simt_k, 0, 0, blocks ? blocks : 1, &arguments,
-                                    stream);
+    return nk_launch_resident_rocm_(kernel, nk_geospatial_threads_simt_k, 0, blocks ? blocks : 1, &arguments, stream);
 }
 
 /** Validates a geodesic matrix and launches the resident grid of @p kernel, which reads both shapes
@@ -366,7 +365,7 @@ NUMKONG_INLINE nk_status_t nk_geodesics_launch_rocm_(void const *kernel, void co
     nk_geodesics_arguments_simt_t arguments;
     arguments.a_packed = a_packed, arguments.b_packed = b_packed;
     arguments.results = results, arguments.results_stride = results_stride;
-    return nk_launch_resident_rocm_(kernel, nk_geospatial_threads_simt_k, 0, 0, NUMKONG_SIZE_MAX, &arguments, stream);
+    return nk_launch_resident_rocm_(kernel, nk_geospatial_threads_simt_k, 0, NUMKONG_SIZE_MAX, &arguments, stream);
 }
 
 #pragma endregion Geodesics
@@ -489,7 +488,7 @@ NUMKONG_API nk_status_t nk_terrain_pack_f32_rocm(nk_f32_t const *heights, nk_siz
     nk_size_t blocks = nk_size_divide_round_up_(arguments.block_rows * arguments.block_columns,
                                                 nk_geospatial_threads_simt_k);
     nk_status_t status = nk_launch_resident_rocm_((void const *)&nk_terrain_pack_heights_f32_rocm_kernel_,
-                                                  nk_geospatial_threads_simt_k, 0, 0, blocks ? blocks : 1, &arguments,
+                                                  nk_geospatial_threads_simt_k, 0, blocks ? blocks : 1, &arguments,
                                                   stream);
     for (nk_size_t level = 2; level <= levels && status == nk_success_k; ++level) {
         arguments.finer = arguments.maxima;
@@ -499,7 +498,7 @@ NUMKONG_API nk_status_t nk_terrain_pack_f32_rocm(nk_f32_t const *heights, nk_siz
         arguments.block_columns = nk_terrain_level_blocks_f32_serial_(columns, level);
         blocks = nk_size_divide_round_up_(arguments.block_rows * arguments.block_columns, nk_geospatial_threads_simt_k);
         status = nk_launch_resident_rocm_((void const *)&nk_terrain_pack_maxima_f32_rocm_kernel_,
-                                          nk_geospatial_threads_simt_k, 0, 0, blocks, &arguments, stream);
+                                          nk_geospatial_threads_simt_k, 0, blocks, &arguments, stream);
     }
     return status;
 }
@@ -514,7 +513,7 @@ NUMKONG_API nk_status_t nk_terrain_heights_packed_f32_rocm(nk_f32_t const *heigh
     arguments.heights = heights, arguments.packed = packed, arguments.points = points;
     arguments.count = count, arguments.results = results;
     return nk_launch_resident_rocm_((void const *)&nk_terrain_heights_packed_f32_rocm_kernel_,
-                                    nk_geospatial_threads_simt_k, 0, 0,
+                                    nk_geospatial_threads_simt_k, 0,
                                     nk_size_divide_round_up_(count, nk_geospatial_threads_simt_k), &arguments, stream);
 }
 

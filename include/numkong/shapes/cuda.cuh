@@ -466,13 +466,13 @@ NUMKONG_INLINE nk_status_t nk_shapes_largest_supported_cuda_(unsigned team, nk_s
  *  with @p shared_bytes of dynamic shared memory. */
 NUMKONG_INLINE nk_status_t nk_shapes_resident_warps_cuda_(void const *kernel, unsigned threads, nk_size_t shared_bytes,
                                                           nk_size_t *warps, nk_stream_t stream) {
+    nk_status_t const raised = shared_bytes ? nk_kernel_shared_ceiling_cuda_(kernel, stream) : nk_success_k;
+    if (raised != nk_success_k) return raised;
     int caller = 0;
     nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
     if (entered != nk_success_k) return entered;
     int device = 0, multiprocessors = 0, per_multiprocessor = 0;
     cudaError_t status = cudaGetDevice(&device);
-    if (status == cudaSuccess && shared_bytes)
-        status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)shared_bytes);
     if (status == cudaSuccess)
         status = cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device);
     if (status == cudaSuccess)
@@ -513,12 +513,13 @@ NUMKONG_INLINE nk_status_t nk_shapes_zero_counters_cuda_(unsigned char *slots, n
  *  @p arguments by value. */
 NUMKONG_INLINE nk_status_t nk_shapes_launch_teams_cuda_(void const *kernel, unsigned threads, nk_size_t shared_bytes,
                                                         void *arguments, nk_stream_t stream) {
+    nk_status_t const raised = nk_kernel_shared_ceiling_cuda_(kernel, stream);
+    if (raised != nk_success_k) return raised;
     int caller = 0;
     nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
     if (entered != nk_success_k) return entered;
     int device = 0, multiprocessors = 0, per_multiprocessor = 0;
     if (cudaGetDevice(&device) != cudaSuccess ||
-        cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)shared_bytes) != cudaSuccess ||
         cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device) != cudaSuccess ||
         cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_multiprocessor, kernel, (int)threads, shared_bytes) !=
             cudaSuccess) {
@@ -704,7 +705,6 @@ NUMKONG_INLINE nk_status_t nk_shapes_transport_launch_cuda_(void const *kernel, 
         schedule.warp_stride = shared ? 0 : warp_stride;
         nk_size_t const warp_slots = shared ? schedule.items : region_bytes / warp_stride;
         status = nk_launch_resident_cuda_(kernel, nk_shapes_lanes_simt_k, shared ? state_bytes : 0,
-                                          shared ? state_bytes : 0,
                                           schedule.items < warp_slots ? schedule.items : warp_slots, &schedule, stream);
     }
     return status;
@@ -949,7 +949,7 @@ NUMKONG_INLINE nk_status_t nk_gromov_launch_cuda_(void const *flips_kernel, void
         unsigned const warps = schedule.pairs * 8 <= resident && scratches >= 8 ? 8 : 1;
         nk_size_t const blocks = scratches / warps;
         return nk_launch_resident_cuda_(warps == 1 ? warp_pairs_kernel : pairs_kernel, warps * nk_shapes_lanes_simt_k,
-                                        0, 0, blocks < schedule.pairs ? blocks : schedule.pairs, &schedule, stream);
+                                        0, blocks < schedule.pairs ? blocks : schedule.pairs, &schedule, stream);
     }
     // Pair slots fill the workspace beside the teams' states and the queue word, up to the query's
     nk_size_t const fixed_bytes = nk_gromov_workspace_bytes_simt_(0, largest, point_bytes);
@@ -1003,11 +1003,10 @@ NUMKONG_INLINE nk_status_t nk_gromov_launch_cuda_(void const *flips_kernel, void
         schedule.warp_stride = shared ? 0 : warp_stride;
         nk_size_t const warp_slots = shared ? schedule.items : region_slots;
         status = nk_launch_resident_cuda_(flips_kernel, nk_shapes_lanes_simt_k, shared ? state_bytes : 0,
-                                          shared ? state_bytes : 0,
                                           schedule.items < warp_slots ? schedule.items : warp_slots, &schedule, stream);
         if (status == nk_success_k)
-            status = nk_launch_resident_cuda_(starts_kernel, starts_team, starts_shared_bytes, starts_shared_bytes,
-                                              schedule.pairs * 3, &schedule, stream);
+            status = nk_launch_resident_cuda_(starts_kernel, starts_team, starts_shared_bytes, schedule.pairs * 3,
+                                              &schedule, stream);
     }
     return status;
 }
@@ -1192,7 +1191,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f32_cuda(void const *const *a_packed,
     nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
                                                                   results_stride, rotations,
                                                                   nk_shapes_limit_f64_to_f32_simt_(*limit));
-    return nk_launch_resident_cuda_((void const *)nk_chamfers_packed_f32_cuda_kernel_, nk_shapes_lanes_simt_k, 0, 0,
+    return nk_launch_resident_cuda_((void const *)nk_chamfers_packed_f32_cuda_kernel_, nk_shapes_lanes_simt_k, 0,
                                     rows * columns, &schedule, stream);
 }
 
@@ -1210,7 +1209,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_cuda(void const *const *a_packe
     nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
                                                                   results_stride, rotations,
                                                                   nk_shapes_limit_f64_to_f32_simt_(*limit));
-    return nk_launch_resident_cuda_((void const *)nk_hausdorffs_packed_f32_cuda_kernel_, nk_shapes_lanes_simt_k, 0, 0,
+    return nk_launch_resident_cuda_((void const *)nk_hausdorffs_packed_f32_cuda_kernel_, nk_shapes_lanes_simt_k, 0,
                                     rows * columns, &schedule, stream);
 }
 #endif
@@ -1231,7 +1230,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_cuda(void const *const *a_packed,
     if (reached != nk_success_k) return reached;
     nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
                                                                   results_stride, rotations, *limit);
-    return nk_launch_resident_cuda_((void const *)nk_chamfers_packed_f16_cuda_kernel_, nk_shapes_lanes_simt_k, 0, 0,
+    return nk_launch_resident_cuda_((void const *)nk_chamfers_packed_f16_cuda_kernel_, nk_shapes_lanes_simt_k, 0,
                                     rows * columns, &schedule, stream);
 }
 
@@ -1248,7 +1247,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_cuda(void const *const *a_packe
     if (reached != nk_success_k) return reached;
     nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
                                                                   results_stride, rotations, *limit);
-    return nk_launch_resident_cuda_((void const *)nk_hausdorffs_packed_f16_cuda_kernel_, nk_shapes_lanes_simt_k, 0, 0,
+    return nk_launch_resident_cuda_((void const *)nk_hausdorffs_packed_f16_cuda_kernel_, nk_shapes_lanes_simt_k, 0,
                                     rows * columns, &schedule, stream);
 }
 #endif
@@ -1310,7 +1309,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f64_cuda(void const *const *a_packed, nk
     if (reached != nk_success_k) return reached;
     nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
                                                                   results_stride, NUMKONG_NULL, 0);
-    return nk_launch_resident_cuda_((void const *)nk_rmsds_packed_f64_cuda_kernel_, nk_rmsds_threads_simt_k, 0, 0,
+    return nk_launch_resident_cuda_((void const *)nk_rmsds_packed_f64_cuda_kernel_, nk_rmsds_threads_simt_k, 0,
                                     nk_size_divide_round_up_(rows * columns, nk_rmsds_threads_simt_k), &schedule,
                                     stream);
 }
@@ -1328,7 +1327,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f32_cuda(void const *const *a_packed, nk
     if (reached != nk_success_k) return reached;
     nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
                                                                   results_stride, NUMKONG_NULL, 0);
-    return nk_launch_resident_cuda_((void const *)nk_rmsds_packed_f32_cuda_kernel_, nk_rmsds_threads_simt_k, 0, 0,
+    return nk_launch_resident_cuda_((void const *)nk_rmsds_packed_f32_cuda_kernel_, nk_rmsds_threads_simt_k, 0,
                                     nk_size_divide_round_up_(rows * columns, nk_rmsds_threads_simt_k), &schedule,
                                     stream);
 }
@@ -1346,7 +1345,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_cuda(void const *const *a_packed, nk
     if (reached != nk_success_k) return reached;
     nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
                                                                   results_stride, NUMKONG_NULL, 0);
-    return nk_launch_resident_cuda_((void const *)nk_rmsds_packed_f16_cuda_kernel_, nk_rmsds_threads_simt_k, 0, 0,
+    return nk_launch_resident_cuda_((void const *)nk_rmsds_packed_f16_cuda_kernel_, nk_rmsds_threads_simt_k, 0,
                                     nk_size_divide_round_up_(rows * columns, nk_rmsds_threads_simt_k), &schedule,
                                     stream);
 }

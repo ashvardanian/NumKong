@@ -34,7 +34,7 @@ NUMKONG_INLINE nk_status_t nk_reduce_moments_launch_cuda_(void const *kernel, vo
     if (status == nk_success_k) status = nk_reduce_memset_cuda_(arguments.second, 0, sumsq_bytes, stream);
     if (status != nk_success_k || !arguments.count) return status;
     status = nk_launch_resident_cuda_(
-        kernel, nk_reduce_threads_simt_k, 0, 0,
+        kernel, nk_reduce_threads_simt_k, 0,
         nk_size_divide_round_up_(arguments.count, nk_reduce_threads_simt_k * nk_reduce_batch_simt_k), &arguments,
         stream);
     if (status != nk_success_k || !finish_kernel) return status;
@@ -52,7 +52,7 @@ NUMKONG_INLINE nk_status_t nk_reduce_minmax_launch_cuda_(void const *kernel, voi
         status = nk_reduce_memset_cuda_(arguments.second_index, 0xFF, sizeof(nk_size_t), stream);
     if (status == nk_success_k && arguments.count)
         status = nk_launch_resident_cuda_(
-            kernel, nk_reduce_threads_simt_k, 0, 0,
+            kernel, nk_reduce_threads_simt_k, 0,
             nk_size_divide_round_up_(arguments.count, nk_reduce_threads_simt_k * nk_reduce_batch_simt_k), &arguments,
             stream);
     void *launch_arguments[1];

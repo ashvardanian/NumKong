@@ -3896,6 +3896,8 @@ NUMKONG_INLINE int nk_cross_map_blackwell_(CUtensorMap *map, void const *base, n
 NUMKONG_INLINE nk_status_t nk_cross_launch_pairs_blackwell_(void const *kernel, unsigned threads,
                                                             nk_size_t shared_bytes, nk_size_t pairs_wanted,
                                                             void *arguments, nk_stream_t stream) {
+    nk_status_t const raised = nk_kernel_shared_ceiling_cuda_(kernel, stream);
+    if (raised != nk_success_k) return raised;
     int caller = 0;
     nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
     if (entered != nk_success_k) return entered;
@@ -3909,8 +3911,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_pairs_blackwell_(void const *kernel, 
     configuration.stream = (cudaStream_t)stream;
     configuration.attrs = &attribute, configuration.numAttrs = 1;
     int clusters = 0;
-    if (cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)shared_bytes) != cudaSuccess ||
-        cudaOccupancyMaxActiveClusters(&clusters, kernel, &configuration) != cudaSuccess || clusters == 0) {
+    if (cudaOccupancyMaxActiveClusters(&clusters, kernel, &configuration) != cudaSuccess || clusters == 0) {
         nk_device_leave_cuda_(caller);
         return nk_device_code_mismatch_k;
     }
@@ -4194,11 +4195,12 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_blackwell_(
     nk_size_t group_rows = 1;
     while (group_rows * group_rows < resident_tiles && group_rows < 16) ++group_rows;
     arguments.group_rows = group_rows;
-    nk_status_t const launched =
-        paired ? nk_cross_launch_pairs_blackwell_(kernel, nk_cross_threads_blackwell_k,
-                                                  nk_cross_shared_bytes_blackwell_k, tile->tiles, &arguments, stream)
-               : nk_launch_resident_cuda_(kernel, nk_cross_threads_blackwell_k, nk_cross_shared_bytes_blackwell_k,
-                                          nk_cross_shared_bytes_blackwell_k, tile->tiles, &arguments, stream);
+    nk_status_t const launched = paired ? nk_cross_launch_pairs_blackwell_(kernel, nk_cross_threads_blackwell_k,
+                                                                           nk_cross_shared_bytes_blackwell_k,
+                                                                           tile->tiles, &arguments, stream)
+                                        : nk_launch_resident_cuda_(kernel, nk_cross_threads_blackwell_k,
+                                                                   nk_cross_shared_bytes_blackwell_k, tile->tiles,
+                                                                   &arguments, stream);
     if (launched != nk_success_k || slices == 1) return launched;
     return nk_cross_fold_slices_cuda_((void const *)nk_cross_fold_slices_blackwell_kernel_, tile,
                                       b_norms ? nk_diagonal_band_packed_simt_() : nk_diagonal_band_symmetric_simt_(),

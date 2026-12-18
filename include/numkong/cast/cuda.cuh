@@ -54,14 +54,14 @@ NUMKONG_INLINE nk_status_t nk_cast_block_scaled_launch_cuda_(void const *kernel,
     if (!count && !arguments.to_tensor_scale) return status;
     if (arguments.to_tensor_scale && count) {
         arguments.phase = nk_cast_block_scaled_amax_k;
-        status = nk_launch_resident_cuda_(kernel, nk_cast_threads_simt_k, 0, 0,
+        status = nk_launch_resident_cuda_(kernel, nk_cast_threads_simt_k, 0,
                                           nk_size_divide_round_up_(count, nk_cast_threads_simt_k), &arguments, stream);
     }
     if (status != nk_success_k) return status;
     arguments.phase = nk_cast_block_scaled_chunks_k;
     // One block at least, so an empty cast still writes the tensor scale it derives
     nk_size_t const blocks = nk_size_divide_round_up_(arguments.chunks, nk_cast_threads_simt_k);
-    return nk_launch_resident_cuda_(kernel, nk_cast_threads_simt_k, 0, 0, blocks ? blocks : 1, &arguments, stream);
+    return nk_launch_resident_cuda_(kernel, nk_cast_threads_simt_k, 0, blocks ? blocks : 1, &arguments, stream);
 }
 
 /** Validates and launches a cast with the kernels of one capability: @p block_scaled_kernel when a
@@ -86,7 +86,7 @@ NUMKONG_INLINE nk_status_t nk_cast_launch_cuda_(void const *kernel, void const *
     if (!nk_cast_plan_serial_(from_dtype, to_dtype, count, (nk_size_t)from | (nk_size_t)to, &arguments.plan))
         return nk_success_k;
     if (nk_cast_plan_vectors_simt_(&arguments)) kernel = vectors_kernel;
-    return nk_launch_resident_cuda_(kernel, nk_cast_threads_simt_k, 0, 0,
+    return nk_launch_resident_cuda_(kernel, nk_cast_threads_simt_k, 0,
                                     nk_size_divide_round_up_(arguments.plan.units, nk_cast_threads_simt_k), &arguments,
                                     stream);
 }

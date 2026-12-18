@@ -605,7 +605,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_blackwell(void const *const *a_packe
     schedule.tiles = nk_size_divide_round_up_(rows, nk_rmsds_frames_blackwell_k) * schedule.column_tiles;
     nk_size_t const shared_bytes = sizeof(nk_rmsds_shared_blackwell_t) + 1024;
     return nk_launch_resident_cuda_((void const *)nk_rmsds_packed_f16_blackwell_kernel_, nk_shapes_threads_blackwell_k,
-                                    shared_bytes, shared_bytes, schedule.tiles, &schedule, stream);
+                                    shared_bytes, schedule.tiles, &schedule, stream);
 }
 #endif
 
@@ -660,7 +660,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_blackwell(void const *const *a_pa
     schedule.rotations = rotations, schedule.rows = rows, schedule.columns = columns;
     schedule.results_stride = results_stride, schedule.limit = *limit;
     return nk_launch_resident_cuda_((void const *)nk_chamfers_packed_f16_blackwell_kernel_, nk_shapes_lanes_blackwell_k,
-                                    0, 0, rows * columns, &schedule, stream);
+                                    0, rows * columns, &schedule, stream);
 }
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_blackwell(void const *const *a_packed, nk_size_t rows,
@@ -679,7 +679,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_blackwell(void const *const *a_
     schedule.rotations = rotations, schedule.rows = rows, schedule.columns = columns;
     schedule.results_stride = results_stride, schedule.limit = *limit;
     return nk_launch_resident_cuda_((void const *)nk_hausdorffs_packed_f16_blackwell_kernel_,
-                                    nk_shapes_lanes_blackwell_k, 0, 0, rows * columns, &schedule, stream);
+                                    nk_shapes_lanes_blackwell_k, 0, rows * columns, &schedule, stream);
 }
 #endif
 

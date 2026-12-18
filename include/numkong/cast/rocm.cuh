@@ -50,14 +50,14 @@ NUMKONG_INLINE nk_status_t nk_cast_block_scaled_launch_rocm_(void const *kernel,
     if (!count && !arguments.to_tensor_scale) return status;
     if (arguments.to_tensor_scale && count) {
         arguments.phase = nk_cast_block_scaled_amax_k;
-        status = nk_launch_resident_rocm_(kernel, nk_cast_threads_simt_k, 0, 0,
+        status = nk_launch_resident_rocm_(kernel, nk_cast_threads_simt_k, 0,
                                           nk_size_divide_round_up_(count, nk_cast_threads_simt_k), &arguments, stream);
     }
     if (status != nk_success_k) return status;
     arguments.phase = nk_cast_block_scaled_chunks_k;
     // One block at least, so an empty cast still writes the tensor scale it derives
     nk_size_t const blocks = nk_size_divide_round_up_(arguments.chunks, nk_cast_threads_simt_k);
-    return nk_launch_resident_rocm_(kernel, nk_cast_threads_simt_k, 0, 0, blocks ? blocks : 1, &arguments, stream);
+    return nk_launch_resident_rocm_(kernel, nk_cast_threads_simt_k, 0, blocks ? blocks : 1, &arguments, stream);
 }
 
 #if NUMKONG_TARGET_ROCM
@@ -98,7 +98,7 @@ NUMKONG_API nk_status_t nk_cast_rocm(void const *from, nk_dtype_t from_dtype, vo
         return nk_success_k;
     void const *const kernel = nk_cast_plan_vectors_simt_(&arguments) ? (void const *)&nk_cast_vectors_rocm_kernel_
                                                                       : (void const *)&nk_cast_rocm_kernel_;
-    return nk_launch_resident_rocm_(kernel, nk_cast_threads_simt_k, 0, 0,
+    return nk_launch_resident_rocm_(kernel, nk_cast_threads_simt_k, 0,
                                     nk_size_divide_round_up_(arguments.plan.units, nk_cast_threads_simt_k), &arguments,
                                     stream);
 }

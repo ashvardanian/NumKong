@@ -8,7 +8,10 @@
 #ifndef NUMKONG_TEST_CROSS_DEVICE_HPP
 #define NUMKONG_TEST_CROSS_DEVICE_HPP
 
-#include <span> // `std::span`
+#include <functional> // `std::ref`
+#include <latch>      // `std::latch`
+#include <span>       // `std::span`
+#include <thread>     // `std::thread`
 
 #include "backend_device.hpp" // `device_backend`
 #include "cross.hpp"          // `test_dots_packed`, `attention_weights_t`
@@ -621,6 +624,60 @@ error_stats_t test_transport_packed(workspace_query_type_ workspace_query, kerne
                                              to_double(column_references[column].max_radius),
                                              to_double(expected[row * 2 + column]), displacement));
             }
+    }
+    return stats;
+}
+
+/** Two host threads score transport clouds at once under bounds of two size classes, each on a
+ *  stream of its own, as each scores alone: no launch lowers the shared memory another takes. */
+template <typename scalar_type_, typename backend_type_, typename workspace_query_type_, typename kernel_type_>
+error_stats_t test_transport_concurrent(workspace_query_type_ workspace_query, kernel_type_ kernel) {
+    using distance_t = typename scalar_type_::shapes_distance_t;
+    using raw_distance_t = typename distance_t::raw_t;
+    std::size_t const rows = 2, columns = 3, rounds = 512, points = test_run.settings.shape_points;
+    // State sized for the larger bound outgrows the 48 KiB CUDA grants without opting in
+    std::size_t const bounds[2] = {points, 12 * points};
+    error_stats_t stats(comparison_family_t::bounded_k), lane_stats[2];
+    std::vector<distance_t> alone[2], together[2];
+    nk_status_t statuses[2] = {nk_success_k, nk_success_k};
+    std::latch start(2);
+    auto const score = [&](std::size_t lane, std::latch *start, std::vector<distance_t> &scores) {
+        auto backend = make_backend<backend_type_>();
+        split_mix_generator_t generator(case_stream_key(lane));
+        nk::vector<scalar_type_> coordinates;
+        auto const row_packs = device_transport_packs<scalar_type_>(backend, generator, transport_layout_t::random_k,
+                                                                    rows, points, coordinates, lane_stats[lane]);
+        auto const column_packs = device_transport_packs<scalar_type_>(backend, generator, transport_layout_t::random_k,
+                                                                       columns, points, coordinates, lane_stats[lane]);
+        nk_workspace_t record {};
+        backend.call(workspace_query, nk_size_t(bounds[lane]), nk_size_t(bounds[lane]), &record);
+        nk_status_t status = backend.synchronize();
+        auto workspace = make_vector<std::byte>(backend, record.fastest_bytes);
+        auto results = make_vector<distance_t>(backend, rows * columns);
+        auto rotations = make_vector<f32_t>(backend, rows * columns * 9);
+        if (start) start->arrive_and_wait();
+        for (std::size_t round = 0; round != (start ? rounds : 1); ++round)
+            backend.call(kernel, row_packs.data(), rows, column_packs.data(), columns, bounds[lane], bounds[lane],
+                         results.raw_values_data(), columns * sizeof(raw_distance_t), rotations.raw_values_data(),
+                         static_cast<void *>(workspace.raw_values_data()), record.fastest_bytes);
+        if (status == nk_success_k) status = backend.synchronize();
+        for (std::size_t pair = 0; pair != rows * columns; ++pair) scores.push_back(results[pair]);
+        statuses[lane] = status;
+    };
+    for (std::size_t lane = 0; lane != 2; ++lane) {
+        score(lane, nullptr, alone[lane]);
+        if (!stats.expect_status(statuses[lane])) return stats;
+    }
+    {
+        std::thread other(score, 1, &start, std::ref(together[1]));
+        score(0, &start, together[0]);
+        other.join();
+    }
+    for (std::size_t lane = 0; lane != 2; ++lane) {
+        stats.expect_true(!lane_stats[lane].first_failure, "a lane's clouds failed to pack");
+        if (stats.expect_status(statuses[lane]))
+            for (std::size_t pair = 0; pair != rows * columns; ++pair)
+                stats.accumulate_bounded(together[lane][pair], alone[lane][pair], 0);
     }
     return stats;
 }

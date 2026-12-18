@@ -2515,39 +2515,17 @@ NUMKONG_INLINE int nk_attention_sums_map_blackwell_(CUtensorMap *map, void *sums
                   CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE) == CUDA_SUCCESS;
 }
 
-/** Resident clusters of each width up to 16, plus one, of up to 32 kernels on up to 64 devices,
- *  zero until a launch measures them. Threads racing on a first launch store the same counts. */
-typedef struct {
-    void const *kernels[32];
-    nk_u8_t resident[32][64][nk_attention_cluster_limit_blackwell_k + 1];
-} nk_attention_clusters_blackwell_t;
-
-/** The resident clusters by width of @p kernel on @p device in @p table, claiming a slot for a
- *  kernel it hasn't seen, or null when the table is full or the device past it. */
-NUMKONG_INLINE nk_u8_t *nk_attention_resident_clusters_blackwell_(nk_attention_clusters_blackwell_t *table,
-                                                                  void const *kernel, int device) {
-    if (device < 0 || device >= 64) return NUMKONG_NULL;
-    for (unsigned slot = 0; slot < 32; ++slot) {
-        void *const held = nk_compare_exchange_pointer_cuda_((void **)&table->kernels[slot], NUMKONG_NULL,
-                                                             (void *)kernel);
-        if (!held || held == kernel) return table->resident[slot][device];
-    }
-    return NUMKONG_NULL;
-}
-
 /** Launches @p kernel with a cluster of its own for each of up to @p items items, of the most
  *  blocks up to 16 that keep that many clusters resident at once on @p multiprocessors, passing
- *  the one argument struct at @p arguments by value. Measures the resident clusters of a kernel
- *  once per device. */
+ *  the one argument struct at @p arguments by value. */
 NUMKONG_INLINE nk_status_t nk_attention_launch_clusters_blackwell_(void const *kernel, unsigned shared_bytes,
                                                                    nk_size_t items, unsigned multiprocessors,
                                                                    void *arguments, nk_stream_t stream) {
-    static nk_attention_clusters_blackwell_t table;
-    int caller = 0, device = -1;
+    nk_status_t const raised = nk_kernel_shared_ceiling_cuda_(kernel, stream);
+    if (raised != nk_success_k) return raised;
+    int caller = 0;
     nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
     if (entered != nk_success_k) return entered;
-    if (cudaGetDevice(&device) != cudaSuccess) cudaGetLastError(), device = -1;
-    nk_u8_t *const resident = nk_attention_resident_clusters_blackwell_(&table, kernel, device);
     cudaLaunchAttribute attribute;
     attribute.id = cudaLaunchAttributeClusterDimension;
     attribute.val.clusterDim.x = 1, attribute.val.clusterDim.y = 1, attribute.val.clusterDim.z = 1;
@@ -2558,8 +2536,7 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_clusters_blackwell_(void const *k
     configuration.dynamicSmemBytes = shared_bytes;
     configuration.stream = (cudaStream_t)stream;
     configuration.attrs = &attribute, configuration.numAttrs = 1;
-    if (cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)shared_bytes) != cudaSuccess ||
-        cudaFuncSetAttribute(kernel, cudaFuncAttributeNonPortableClusterSizeAllowed, 1) != cudaSuccess) {
+    if (cudaFuncSetAttribute(kernel, cudaFuncAttributeNonPortableClusterSizeAllowed, 1) != cudaSuccess) {
         nk_device_leave_cuda_(caller);
         return nk_device_code_mismatch_k;
     }
@@ -2570,11 +2547,10 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_clusters_blackwell_(void const *k
                                        : (unsigned)nk_attention_cluster_limit_blackwell_k;
     while (lowest < highest) {
         unsigned const blocks = nk_u32_divide_round_up_(lowest + highest, 2);
-        int clusters = resident && resident[blocks] ? resident[blocks] - 1 : -1;
+        int clusters = 0;
         attribute.val.clusterDim.x = blocks, configuration.gridDim.x = blocks;
-        if (clusters < 0 && cudaOccupancyMaxActiveClusters(&clusters, kernel, &configuration) != cudaSuccess)
+        if (cudaOccupancyMaxActiveClusters(&clusters, kernel, &configuration) != cudaSuccess)
             cudaGetLastError(), clusters = 0;
-        if (resident && !resident[blocks]) resident[blocks] = (nk_u8_t)(1 + (clusters < 254 ? clusters : 254));
         if ((nk_size_t)clusters >= items) lowest = blocks;
         else highest = blocks - 1;
     }
@@ -2610,7 +2586,7 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_tma_blackwell_(
         queries, packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets, query_token_count,
         query_stride, output_stride, scale, 1, 1, keys_before, keys_after, tasks_begin, tasks_end);
     if (depth > nk_attention_wide_depth_blackwell_k)
-        return nk_launch_resident_cuda_(fallback_kernel, nk_attention_threads_k, 0, 0, NUMKONG_SIZE_MAX,
+        return nk_launch_resident_cuda_(fallback_kernel, nk_attention_threads_k, 0, NUMKONG_SIZE_MAX,
                                         &arguments.attention, stream);
     nk_attention_width_t const width = depth <= nk_attention_narrow_depth_blackwell_k ? nk_attention_width_128_k
                                                                                       : nk_attention_width_256_k;
@@ -2642,8 +2618,8 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_tma_blackwell_(
     if (items_most != 0 && 2 * items_most <= (nk_size_t)multiprocessors)
         return nk_attention_launch_clusters_blackwell_(kernel, shared_bytes, items_most, (unsigned)multiprocessors,
                                                        &arguments, stream);
-    return nk_launch_resident_cuda_(kernel, nk_attention_threads_blackwell_k, shared_bytes, shared_bytes,
-                                    NUMKONG_SIZE_MAX, &arguments, stream);
+    return nk_launch_resident_cuda_(kernel, nk_attention_threads_blackwell_k, shared_bytes, NUMKONG_SIZE_MAX,
+                                    &arguments, stream);
 }
 
 /** The launch for BF16. */
@@ -3554,28 +3530,24 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_kernels_blackwell_(
     if (workspace_bytes != 0 && maps.single && !single) return nk_unexpected_dimensions_k;
     if (single) {
         nk_size_t const single_bytes = nk_attention_backward_single_shared_bytes_blackwell_(depth);
-        status = nk_launch_resident_cuda_(prepare_single_kernel, nk_attention_threads_k, 0, 0, NUMKONG_SIZE_MAX, &maps,
+        status = nk_launch_resident_cuda_(prepare_single_kernel, nk_attention_threads_k, 0, NUMKONG_SIZE_MAX, &maps,
                                           stream);
         if (status == nk_success_k)
             status = nk_launch_resident_cuda_(keys_kernel, nk_attention_backward_single_threads_blackwell_k,
-                                              single_bytes, single_bytes, NUMKONG_SIZE_MAX, &maps, stream);
+                                              single_bytes, NUMKONG_SIZE_MAX, &maps, stream);
         return status;
     }
     maps.single = 0;
-    status = arguments.prepared ? nk_launch_resident_cuda_(prepare_kernel, nk_attention_threads_k, 0, 0,
-                                                           NUMKONG_SIZE_MAX, &maps.arguments, stream)
+    status = arguments.prepared ? nk_launch_resident_cuda_(prepare_kernel, nk_attention_threads_k, 0, NUMKONG_SIZE_MAX,
+                                                           &maps.arguments, stream)
                                 : nk_success_k;
     unsigned const threads = tensor_cores ? nk_attention_backward_threads_blackwell_k : nk_attention_threads_k;
     nk_size_t const shared_bytes = tensor_cores ? nk_attention_backward_shared_bytes_blackwell_(depth) : 0;
-    nk_size_t const shared_ceiling =
-        tensor_cores ? nk_attention_backward_shared_bytes_blackwell_(nk_attention_backward_depth_blackwell_k) : 0;
     nk_size_t const blocks_wanted = tensor_cores ? NUMKONG_SIZE_MAX : arguments.tasks_end - arguments.tasks_begin;
     if (status == nk_success_k)
-        status = nk_launch_resident_cuda_(keys_kernel, threads, shared_bytes, shared_ceiling, blocks_wanted, &maps,
-                                          stream);
+        status = nk_launch_resident_cuda_(keys_kernel, threads, shared_bytes, blocks_wanted, &maps, stream);
     if (status == nk_success_k)
-        status = nk_launch_resident_cuda_(queries_kernel, threads, shared_bytes, shared_ceiling, blocks_wanted, &maps,
-                                          stream);
+        status = nk_launch_resident_cuda_(queries_kernel, threads, shared_bytes, blocks_wanted, &maps, stream);
     return status;
 }
 

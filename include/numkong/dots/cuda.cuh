@@ -1349,8 +1349,8 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_cuda_(
     arguments.a_scales = a->scales, arguments.b_scales = b->scales;
     arguments.a_scales_stride = a->scales_stride, arguments.b_scales_stride = b->scales_stride;
     arguments.a_tensor_scale = a->tensor_scale, arguments.b_tensor_scale = b->tensor_scale;
-    nk_status_t const launched = nk_launch_resident_cuda_(kernel, threads, shared_bytes, shared_bytes, arguments.tiles,
-                                                          &arguments, stream);
+    nk_status_t const launched = nk_launch_resident_cuda_(kernel, threads, shared_bytes, arguments.tiles, &arguments,
+                                                          stream);
     if (launched != nk_success_k || slices == 1) return launched;
     return nk_cross_fold_slices_cuda_(fold, &arguments, band, tile, c, c_stride, stream);
 }

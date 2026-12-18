@@ -54,6 +54,23 @@ NUMKONG_INLINE void nk_device_leave_cuda_(int caller) {
     if (caller >= 0) nk_unused_(cudaSetDevice(caller));
 }
 
+/** Raises the dynamic shared memory of @p kernel to the device's opt-in limit beside its own. */
+NUMKONG_INLINE nk_status_t nk_kernel_shared_ceiling_cuda_(void const *kernel, nk_stream_t stream) {
+    int caller = 0, device = 0, limit = 0;
+    nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
+    if (entered != nk_success_k) return entered;
+    struct cudaFuncAttributes attributes;
+    cudaError_t status = cudaGetDevice(&device);
+    if (status == cudaSuccess) status = cudaDeviceGetAttribute(&limit, cudaDevAttrMaxSharedMemoryPerBlockOptin, device);
+    if (status == cudaSuccess) status = cudaFuncGetAttributes(&attributes, kernel);
+    // Every call sets the same value, so no concurrent launch lowers the limit another one needs
+    if (status == cudaSuccess)
+        status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                      limit - (int)attributes.sharedSizeBytes);
+    nk_device_leave_cuda_(caller);
+    return status == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
+}
+
 /** Launches @p blocks blocks of @p threads running @p kernel on @p stream, its arguments passed by
  *  address. The runtime's own error stays readable through @c cudaGetLastError. */
 NUMKONG_INLINE nk_status_t nk_launch_cuda_(void const *kernel, nk_size_t blocks, unsigned threads, void **arguments,
@@ -73,19 +90,16 @@ NUMKONG_INLINE nk_status_t nk_launch_cuda_(void const *kernel, nk_size_t blocks,
  *  @brief Launches as many blocks of @p kernel as stay resident across the current device, at most
  *      @p blocks_wanted, passing the one argument struct at @p arguments by value.
  *  @param[in] shared_bytes Dynamic shared memory of this launch.
- *  @param[in] shared_ceiling Dynamic shared memory the kernel may take at any depth, or zero for
- *      the runtime's default ceiling.
  */
 NUMKONG_INLINE nk_status_t nk_launch_resident_cuda_(void const *kernel, unsigned threads, nk_size_t shared_bytes,
-                                                    nk_size_t shared_ceiling, nk_size_t blocks_wanted, void *arguments,
-                                                    nk_stream_t stream) {
+                                                    nk_size_t blocks_wanted, void *arguments, nk_stream_t stream) {
+    nk_status_t const raised = shared_bytes ? nk_kernel_shared_ceiling_cuda_(kernel, stream) : nk_success_k;
+    if (raised != nk_success_k) return raised;
     int caller = 0;
     nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
     if (entered != nk_success_k) return entered;
     int device = 0, multiprocessors = 0, per_multiprocessor = 0;
     if (cudaGetDevice(&device) != cudaSuccess ||
-        (shared_ceiling && cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                                (int)shared_ceiling) != cudaSuccess) ||
         cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device) != cudaSuccess ||
         cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_multiprocessor, kernel, (int)threads, shared_bytes) !=
             cudaSuccess) {
@@ -170,17 +184,6 @@ NUMKONG_INLINE nk_status_t nk_read_cuda_(void *host, void const *device, nk_size
     if (status == cudaSuccess) status = cudaStreamSynchronize((cudaStream_t)stream);
     nk_device_leave_cuda_(caller);
     return status == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
-}
-
-/** Swaps @p desired into @p slot if it holds @p expected, returning what it held, for every thread
- *  at once. */
-NUMKONG_INLINE void *nk_compare_exchange_pointer_cuda_(void **slot, void *expected, void *desired) {
-#if defined(_MSC_VER)
-    return _InterlockedCompareExchangePointer((void *volatile *)slot, desired, expected);
-#else
-    __atomic_compare_exchange_n(slot, &expected, desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
-    return expected;
-#endif
 }
 
 /** Reads the 64-bit @p slot other host threads may write, ordering nothing else. */

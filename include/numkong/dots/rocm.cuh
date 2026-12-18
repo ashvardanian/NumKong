@@ -1334,7 +1334,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_rocm_(
     arguments.a_scales = a->scales, arguments.b_scales = b->scales;
     arguments.a_scales_stride = a->scales_stride, arguments.b_scales_stride = b->scales_stride;
     arguments.a_tensor_scale = a->tensor_scale, arguments.b_tensor_scale = b->tensor_scale;
-    nk_status_t const launched = nk_launch_resident_rocm_(kernel, threads, 0, 0, arguments.tiles, &arguments, stream);
+    nk_status_t const launched = nk_launch_resident_rocm_(kernel, threads, 0, arguments.tiles, &arguments, stream);
     if (launched != nk_success_k || slices == 1) return launched;
     return nk_cross_fold_slices_rocm_(fold, &arguments, band, tile, c, c_stride, stream);
 }

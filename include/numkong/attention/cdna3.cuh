@@ -182,13 +182,11 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_cdna3_(
     if (status != nk_success_k) return status;
     if (depth > nk_attention_wide_depth_cdna3_k ||
         nk_attention_shared_bytes_cdna3_(element_bytes, width_depth) > (nk_size_t)shared_limit)
-        return nk_launch_resident_rocm_(fallback_kernel, nk_attention_threads_k, 0, 0, NUMKONG_SIZE_MAX, &arguments,
+        return nk_launch_resident_rocm_(fallback_kernel, nk_attention_threads_k, 0, NUMKONG_SIZE_MAX, &arguments,
                                         stream);
-    // The attribute takes the width's largest size, so no depth's size races a concurrent launch.
     return nk_launch_resident_rocm_(width == nk_attention_width_128_k ? narrow_kernel : wide_kernel,
                                     nk_attention_threads_k, nk_attention_shared_bytes_cdna3_(element_bytes, depth),
-                                    nk_attention_shared_bytes_cdna3_(element_bytes, width_depth), NUMKONG_SIZE_MAX,
-                                    &arguments, stream);
+                                    NUMKONG_SIZE_MAX, &arguments, stream);
 }
 
 #pragma endregion Launch

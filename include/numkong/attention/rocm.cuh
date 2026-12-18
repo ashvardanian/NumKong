@@ -637,7 +637,7 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_rocm_(
         query_token_count, query_stride, output_stride, scale, 1, 1, keys_before, keys_after, tasks_begin, tasks_end);
     arguments.query_scales = queries->scales, arguments.query_scales_stride = queries->scales_stride;
     arguments.query_tensor_scale = queries->tensor_scale;
-    return nk_launch_resident_rocm_(kernel, nk_attention_threads_k, 0, 0, NUMKONG_SIZE_MAX, &arguments, stream);
+    return nk_launch_resident_rocm_(kernel, nk_attention_threads_k, 0, NUMKONG_SIZE_MAX, &arguments, stream);
 }
 
 /** Validates the contract and launches the key-value gradients' @p keys_kernel, then the query
@@ -655,10 +655,10 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_rocm_(void const *keys_k
         return nk_unexpected_dimensions_k;
     if (arguments.tasks_begin >= arguments.tasks_end || arguments.depth == 0) return nk_success_k;
     nk_size_t const task_count = arguments.tasks_end - arguments.tasks_begin;
-    nk_status_t const status = nk_launch_resident_rocm_(keys_kernel, nk_attention_threads_k, 0, 0, task_count,
-                                                        &arguments, stream);
+    nk_status_t const status = nk_launch_resident_rocm_(keys_kernel, nk_attention_threads_k, 0, task_count, &arguments,
+                                                        stream);
     if (status != nk_success_k) return status;
-    return nk_launch_resident_rocm_(queries_kernel, nk_attention_threads_k, 0, 0, task_count, &arguments, stream);
+    return nk_launch_resident_rocm_(queries_kernel, nk_attention_threads_k, 0, task_count, &arguments, stream);
 }
 
 /** Validates the contract and launches @p kernel with a wavefront per head of every row, at most

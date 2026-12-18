@@ -689,7 +689,7 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_cuda_(
         query_token_count, query_stride, output_stride, scale, 1, 1, keys_before, keys_after, tasks_begin, tasks_end);
     arguments.query_scales = queries->scales, arguments.query_scales_stride = queries->scales_stride;
     arguments.query_tensor_scale = queries->tensor_scale;
-    return nk_launch_resident_cuda_(kernel, nk_attention_threads_k, 0, 0, NUMKONG_SIZE_MAX, &arguments, stream);
+    return nk_launch_resident_cuda_(kernel, nk_attention_threads_k, 0, NUMKONG_SIZE_MAX, &arguments, stream);
 }
 
 /** The contract of every backward launch: 16-byte packs, 4-byte outputs and strides, and K/V
@@ -713,24 +713,21 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_validate_cuda_(nk_attention_bac
  *  @p queries_kernel for the query ones, each launched with as many blocks as stay resident, though
  *  never more than @p blocks_wanted.
  *
- *  @sa nk_launch_resident_cuda_ for @p shared_bytes and @p shared_ceiling.
+ *  @sa nk_launch_resident_cuda_ for @p shared_bytes.
  */
 NUMKONG_INLINE nk_status_t nk_attention_backward_launch_kernels_cuda_(
     void const *prepare_kernel, void const *keys_kernel, void const *queries_kernel, unsigned threads,
-    nk_size_t shared_bytes, nk_size_t shared_ceiling, nk_size_t blocks_wanted,
-    nk_attention_backward_arguments_t arguments, nk_stream_t stream) {
+    nk_size_t shared_bytes, nk_size_t blocks_wanted, nk_attention_backward_arguments_t arguments, nk_stream_t stream) {
     nk_status_t status = nk_attention_backward_validate_cuda_(&arguments);
     if (status != nk_success_k) return status;
     if (arguments.tasks_begin >= arguments.tasks_end || arguments.depth == 0) return nk_success_k;
     if (prepare_kernel)
-        status = nk_launch_resident_cuda_(prepare_kernel, nk_attention_threads_k, 0, 0, NUMKONG_SIZE_MAX, &arguments,
+        status = nk_launch_resident_cuda_(prepare_kernel, nk_attention_threads_k, 0, NUMKONG_SIZE_MAX, &arguments,
                                           stream);
     if (status == nk_success_k)
-        status = nk_launch_resident_cuda_(keys_kernel, threads, shared_bytes, shared_ceiling, blocks_wanted, &arguments,
-                                          stream);
+        status = nk_launch_resident_cuda_(keys_kernel, threads, shared_bytes, blocks_wanted, &arguments, stream);
     if (status == nk_success_k)
-        status = nk_launch_resident_cuda_(queries_kernel, threads, shared_bytes, shared_ceiling, blocks_wanted,
-                                          &arguments, stream);
+        status = nk_launch_resident_cuda_(queries_kernel, threads, shared_bytes, blocks_wanted, &arguments, stream);
     return status;
 }
 
@@ -749,7 +746,7 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_cuda_(void const *keys_k
                                                               nk_stream_t stream) {
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     return nk_attention_backward_launch_kernels_cuda_(NUMKONG_NULL, keys_kernel, queries_kernel, nk_attention_threads_k,
-                                                      0, 0, arguments.tasks_end - arguments.tasks_begin, arguments,
+                                                      0, arguments.tasks_end - arguments.tasks_begin, arguments,
                                                       stream);
 }
 

@@ -2575,19 +2575,6 @@ NUMKONG_INLINE nk_size_t nk_attention_shared_layout_ampere_(nk_size_t element_by
     return pipeline > combine ? pipeline : combine;
 }
 
-/** Dynamic shared memory of a block at the deepest head @p width takes, which each of its kernels
- *  sets as its limit. */
-NUMKONG_INLINE nk_size_t nk_attention_shared_ceiling_ampere_(nk_size_t element_bytes, int native,
-                                                             nk_attention_width_t width) {
-    nk_attention_arguments_t deepest;
-    nk_size_t const depth = width == nk_attention_width_128_k ? nk_attention_narrow_depth_ampere_k
-                                                              : nk_attention_wide_depth_ampere_k;
-    // Rows of a whole element per value bound the rows of every dtype the tile takes.
-    return nk_attention_shared_layout_ampere_(
-        element_bytes, nk_size_round_up_to_multiple_(depth * element_bytes, nk_attention_step_bytes_k), native, width,
-        depth, &deepest);
-}
-
 /**
  *  @brief Validates the contract and launches the kernel for the depth's width with as many blocks
  *      as stay resident.
@@ -2612,15 +2599,14 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_ampere_(
         queries, packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets, query_token_count,
         query_stride, output_stride, scale, score_scale, output_scale, keys_before, keys_after, tasks_begin, tasks_end);
     if (depth > nk_attention_wide_depth_ampere_k)
-        return nk_launch_resident_cuda_(fallback_kernel, nk_attention_threads_k, 0, 0, NUMKONG_SIZE_MAX, &arguments,
+        return nk_launch_resident_cuda_(fallback_kernel, nk_attention_threads_k, 0, NUMKONG_SIZE_MAX, &arguments,
                                         stream);
     nk_attention_width_t const width = depth <= nk_attention_narrow_depth_ampere_k ? nk_attention_width_128_k
                                                                                    : nk_attention_width_256_k;
     nk_size_t const shared_bytes = nk_attention_shared_layout_ampere_(element_bytes, row_bytes, native, width, depth,
                                                                       &arguments);
-    return nk_launch_resident_cuda_(
-        width == nk_attention_width_128_k ? narrow_kernel : wide_kernel, nk_attention_threads_k, shared_bytes,
-        nk_attention_shared_ceiling_ampere_(element_bytes, native, width), NUMKONG_SIZE_MAX, &arguments, stream);
+    return nk_launch_resident_cuda_(width == nk_attention_width_128_k ? narrow_kernel : wide_kernel,
+                                    nk_attention_threads_k, shared_bytes, NUMKONG_SIZE_MAX, &arguments, stream);
 }
 
 /** The launch for BF16: native BF16 MMAs. */
@@ -2722,19 +2708,13 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_nvfp4_ampere_(
     arguments.query_scales = queries->scales, arguments.query_scales_stride = queries->scales_stride;
     arguments.query_tensor_scale = queries->tensor_scale;
     if (depth > nk_attention_wide_depth_ampere_k)
-        return nk_launch_resident_cuda_(fallback_kernel, nk_attention_threads_k, 0, 0, NUMKONG_SIZE_MAX, &arguments,
+        return nk_launch_resident_cuda_(fallback_kernel, nk_attention_threads_k, 0, NUMKONG_SIZE_MAX, &arguments,
                                         stream);
     nk_attention_width_t const width = depth <= nk_attention_narrow_depth_ampere_k ? nk_attention_width_128_k
                                                                                    : nk_attention_width_256_k;
-    nk_attention_arguments_t deepest;
     nk_size_t const shared_bytes = nk_attention_shared_layout_nvfp4_ampere_(width, depth, &arguments);
-    nk_size_t const shared_ceiling = nk_attention_shared_layout_nvfp4_ampere_(
-        width,
-        width == nk_attention_width_128_k ? nk_attention_narrow_depth_ampere_k : nk_attention_wide_depth_ampere_k,
-        &deepest);
     return nk_launch_resident_cuda_(width == nk_attention_width_128_k ? narrow_kernel : wide_kernel,
-                                    nk_attention_threads_k, shared_bytes, shared_ceiling, NUMKONG_SIZE_MAX, &arguments,
-                                    stream);
+                                    nk_attention_threads_k, shared_bytes, NUMKONG_SIZE_MAX, &arguments, stream);
 }
 
 /** Launches the BF16 backward kernels of Ampere and later with as many blocks as stay resident,
@@ -2759,7 +2739,7 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_kernels_ampere_(
                           15) == 0;
     return nk_attention_backward_launch_kernels_cuda_(arguments.prepared ? prepare_kernel : NUMKONG_NULL, keys_kernel,
                                                       queries_kernel, nk_attention_threads_k, shared_bytes,
-                                                      shared_bytes, NUMKONG_SIZE_MAX, arguments, stream);
+                                                      NUMKONG_SIZE_MAX, arguments, stream);
 }
 
 #pragma endregion Launch
