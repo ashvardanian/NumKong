@@ -263,6 +263,10 @@ inline std::vector<shapes_packed_case_t> shapes_packed_cases() {
     return cases;
 }
 
+/** Sides of the tied cube @c expect_shape_pack_extremes packs from F32 and from F64 points, both
+ *  past 2^(1024 / 18), where the 18th powers settling ties reaches overflow F64 unprescaled. */
+inline constexpr nk_f64_t shapes_tied_cube_side_f32_k = 0x1p66, shapes_tied_cube_side_f64_k = 0x1p121;
+
 template <typename scalar_type_, nk_kernel_kind_t kind_>
 void expect_shape_pack_extremes(typename scalar_type_::shapes_pack_size_kernel_t pack_size,
                                 typename scalar_type_::shapes_pack_kernel_t pack, split_mix_generator_t &generator,
@@ -275,8 +279,9 @@ void expect_shape_pack_extremes(typename scalar_type_::shapes_pack_size_kernel_t
 
     // A cube's tied spreads settle through powers up to the 18th, which stay finite past 2⁶⁵ in f32
     // and 2¹²⁰ in f64, where they would overflow unprescaled
-    if constexpr (kind_ == pack_k && scalar_t::max_exponent() > 66) {
-        nk_f64_t const side = scalar_t::max_exponent() <= 2 * 66 ? 0x1p66 : 0x1p121;
+    nk_f64_t const side = scalar_t::max_exponent() < f64_t::max_exponent() ? shapes_tied_cube_side_f32_k
+                                                                           : shapes_tied_cube_side_f64_k;
+    if (kind_ == pack_k && side < to_double(scalar_t::finite_max())) {
         nk::vector<scalar_t> cube[1] = {make_vector<scalar_t>(24)};
         for (std::size_t i = 0; i != 24; ++i) cube[0][i] = narrow<scalar_t>(((i / 3) >> (i % 3) & 1) ? side : -side);
         tier_clouds<scalar_t> const packed = pack_clouds(cube, pack_size, pack, stats);
@@ -328,7 +333,7 @@ void expect_shape_pack_extremes(typename scalar_type_::shapes_pack_size_kernel_t
     // the pack keeps an infinite scale: their equal norms normalize to 1 only through a
     // compensated sum, which a plain one misses by a thousand roundings, and unpacking restores
     // them through a quarter of that radius
-    if constexpr (kind_ == pack_normalized_k && scalar_t::max_exponent() > 1023) {
+    if constexpr (kind_ == pack_normalized_k && scalar_t::max_exponent() >= f64_t::max_exponent()) {
         std::size_t const points = 4096;
         nk_f64_t const side = 0x1.fffffffffffffp1023 * 0.7;
         nk::vector<scalar_t> corners[1] = {make_vector<scalar_t>(points * 3)};
@@ -353,7 +358,7 @@ void expect_shape_pack_extremes(typename scalar_type_::shapes_pack_size_kernel_t
     // A cloud near f64's top whose frame turns off every axis by 2⁻³⁰ restores each coordinate to
     // within roundings of itself or of that share of the side, as packing divides the centered
     // points by the scale, where dividing the frame would sink its small entries into subnormals
-    if constexpr (scalar_t::max_exponent() > 1023) {
+    if constexpr (scalar_t::max_exponent() >= f64_t::max_exponent()) {
         nk_f64_t const side = 0x1.8p1022, tilt = 0x1p-30;
         nk_f64_t const corners[12] = {
             side,        side * tilt, side * tilt / 2, -side,        -side * tilt, -side * tilt / 2,
@@ -374,7 +379,7 @@ void expect_shape_pack_extremes(typename scalar_type_::shapes_pack_size_kernel_t
 
     // Off-centre clouds near f64's top, whose farthest point lies past the range from their
     // centroid, unpack every point finite and within roundings of the side
-    if constexpr (scalar_t::max_exponent() > 1023) {
+    if constexpr (scalar_t::max_exponent() >= f64_t::max_exponent()) {
         nk_f64_t const side = 0x1.8p1023, edge = 0x1.fffffffffffffp1023 * 0.9;
         nk_f64_t const clouds[2][12] = {{side, 0, 0, side, 0, 0, side, 0, 0, -side, 0, 0},
                                         {edge, 0, 0, edge, 0, 0, -edge, 0, 0}};
@@ -998,7 +1003,8 @@ error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_
 
     // The public lower bounds hold across f64's rescale at 2¹⁰⁰: lines of radii 2¹⁰⁰ and 2¹⁰⁰ + 2⁸⁰
     // pack at scales 1 and 2, and lie 2⁸⁰ apart
-    if constexpr (scalar_t::mantissa_bits() >= 40 && (kind_ == hausdorffs_k || kind_ == wassersteinprocrustes_k)) {
+    if constexpr (scalar_t::mantissa_bits() >= f64_t::mantissa_bits() &&
+                  (kind_ == hausdorffs_k || kind_ == wassersteinprocrustes_k)) {
         nk::vector<scalar_t> row_lines[1], column_lines[1];
         for (nk::vector<scalar_t> *line : {&row_lines[0], &column_lines[0]}) {
             nk_f64_t const radius = line == &row_lines[0] ? 0x1p100 : 0x1p100 + 0x1p80;
@@ -1030,7 +1036,7 @@ error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_
 
     // Two far points beside small tied ones leave reduced costs below the potentials' ulp, so the
     // certifying sweep refreshes compensated potentials after every pivot, for points or a gradient
-    if constexpr (scalar_t::mantissa_bits() >= 40 &&
+    if constexpr (scalar_t::mantissa_bits() >= f64_t::mantissa_bits() &&
                   (kind_ == wassersteinprocrustes_k || kind_ == gromovwassersteins_k)) {
         static constexpr nk_f64_t points[34][3] = {{0x1.d78p+21, 0x1.a7p+21, 0x1.6cp+21},
                                                    {-0x1.08p+18, -0x1.b687p+18, 0x1.5d55p+21},
@@ -1670,7 +1676,7 @@ error_stats_t test_rmsds_packed(pack_size_type_ pack_size, pack_type_ pack, kern
 
     // Lines in f64's top binade, symmetric and lopsided, score zero against themselves, with the
     // largest coordinate standing in for the spread their squares overflow
-    if constexpr (scalar_t::max_exponent() > 1023) {
+    if constexpr (scalar_t::max_exponent() >= f64_t::max_exponent()) {
         nk_f64_t const lines[2][3] = {{-0x1p1023, 0x1p1023, 0}, {-0x1.cp1023, 0x1.cp1023, 0x1.cp1023}};
         for (std::size_t index = 0; index != 2; ++index) {
             std::size_t const points = index ? 3 : 2;
@@ -1740,7 +1746,7 @@ std::vector<shapes_ties_case_t> shapes_ties_cases() {
                                            {shapes_tie_t::methane_k},
                                            {shapes_tie_t::cube_k},
                                            {shapes_tie_t::benzene_k}};
-    if constexpr (scalar_type_::mantissa_bits() >= 16)
+    if constexpr (scalar_type_::mantissa_bits() >= f32_t::mantissa_bits())
         cases.push_back({shapes_tie_t::sphere_k}), cases.push_back({shapes_tie_t::plane_k});
     return cases;
 }

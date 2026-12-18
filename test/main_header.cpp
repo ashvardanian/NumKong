@@ -25,7 +25,8 @@ using namespace ashvardanian::numkong::test;
  *  below −150, and nonzero for every representable subnormal. */
 template <typename kernel_type_>
 error_stats_t test_exp2(kernel_type_ kernel) {
-    error_stats_t stats(nk_error_bound_t {nk_accumulation_error_bound(nk_f32_k), 0, 0x1p-149});
+    error_stats_t stats(
+        nk_error_bound_t {nk_accumulation_error_bound(nk_f32_k), 0, std::numeric_limits<nk_f32_t>::denorm_min()});
     std::vector<nk_f32_t> inputs;
     for (nk_f32_t const center : {-150.0f, -126.0f, 127.0f, 128.0f}) {
         nk_f32_t below = center, above = center;

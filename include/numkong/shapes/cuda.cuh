@@ -52,6 +52,8 @@ nk_define_shapes_pack_basis_simt_(f64, cuda, nk_u64_t, cuda)
 nk_define_shapes_pack_basis_simt_(f32, simt, nk_u32_t, cuda)
 nk_define_shapes_pack_frame_simt_(f64, cuda, 0x1p-53, cuda)
 nk_define_shapes_pack_frame_simt_(f32, simt, 0x1p-24f, cuda)
+
+/** Eigenvalues within 2⁻¹⁶ of the largest tie; F16's coarser rounding widens that to 2⁻⁷. */
 nk_define_shapes_settle_(f32, f64, nk_assign_from_to_, nk_sqrt_f64_cuda_, nk_rsqrt_f64_cuda_, 0x1p-16, NUMKONG_DEVICE,
                          cuda)
 nk_define_shapes_pack_simt_(f32, f64, cuda, nk_assign_from_to_, nk_assign_from_to_, nk_sqrt_f64_cuda_,

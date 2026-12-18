@@ -1045,7 +1045,7 @@ std::vector<dots_packed_case_t> dots_packed_cases() {
         {67, 101, 4099, padded, random},
         {2, 9, 9, padded, random},
     };
-    if constexpr (std::numeric_limits<scalar_type_>::max_exponent > 1023) {
+    if constexpr (std::numeric_limits<scalar_type_>::max_exponent >= f64_t::max_exponent()) {
         cases.push_back({32, 48, 1536, tight, dots_values_t::ill_conditioned_k});
         cases.push_back({32, 48, 1536, padded, dots_values_t::non_finite_k});
     }
@@ -1691,7 +1691,7 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
     auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
 
     fill_random(generator, a), fill_random(generator, b);
-    if constexpr (std::numeric_limits<scalar_t>::max_exponent > 1023) {
+    if constexpr (std::numeric_limits<scalar_t>::max_exponent >= f64_t::max_exponent()) {
         auto const first = strided_matrix(a.data(), rows, depth, a_stride_values);
         auto const second = strided_matrix(b.data(), columns, depth, b_stride_values);
         if (test_case.values == dots_values_t::ill_conditioned_k) fill_ill_conditioned_f64(generator, first, second);
@@ -2443,7 +2443,7 @@ error_stats_t test_jaccards_symmetric(kernels_types_... kernels) {
 
 /** Launches @p launch, a @p kind_ kernel shaped as for @c expect_angular_edges, over rows x, y and
  *  x again of an integer @p scalar_type_: x repeats the type's widest value and y moves one element
- *  a step toward zero, at the first depth from 1024 up where ‖x‖² passes 2²³, so norms and dots no
+ *  a step toward zero, at the first depth from 1024 up where ‖x‖² passes 2²⁴, so norms and dots no
  *  longer survive a cast to F32. Equal rows must be exactly 0 apart, and x and y within four F32
  *  ulps of their exact angular distance, or one ulp of their exact euclidean one, both relative. */
 template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, typename launch_type_>
@@ -2456,7 +2456,7 @@ void expect_near_parallel_integers(error_stats_t &stats, backend_type_ &backend,
     constexpr double widest = dtype == nk_i8_k ? -128 : dtype == nk_u8_k ? 255 : dtype == nk_i4_k ? -8 : 15;
     constexpr std::size_t rows = 3;
     std::size_t depth = 1024;
-    while (widest * widest * to_double(depth) <= 0x1p23) depth *= 2;
+    while (widest * widest * to_double(depth) <= std::ldexp(1.0, std::numeric_limits<float>::digits)) depth *= 2;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_type_>();
     std::size_t const stride = backend.row_stride(depth / dimensions_per_value * sizeof(scalar_type_));
     std::size_t const stride_values = stride / sizeof(scalar_type_);
@@ -2491,7 +2491,8 @@ void expect_near_parallel_integers(error_stats_t &stats, backend_type_ &backend,
             if constexpr (angular_)
                 expected = to_double(angular_from_dot(f118_t(dot), f118_t(a_sumsq), f118_t(b_sumsq)));
             else expected = std::sqrt(to_double(a_sumsq + b_sumsq - 2 * dot));
-            stats.expect_true(std::fabs(distance - expected) <= std::ldexp(expected, angular_ ? -21 : -23),
+            stats.expect_true(std::fabs(distance - expected) <=
+                                  std::ldexp(expected, (angular_ ? 3 : 1) - std::numeric_limits<float>::digits),
                               "integer vectors one step apart miss their exact distance");
         }
 }

@@ -2527,7 +2527,8 @@ def _harness_scenarios(c):
         if any([c.is_added(i) for i in range(number, last + 1)]) and re.search(_concrete_choice, statement):
             choices.append(number)
     if choices:
-        return [c.deny(choices, "%s selects a concrete backend or dtype in a shared scenario. Use a capability, a result trait or a separate fixture." % c.path())]
+        return [c.deny(choices, "%s selects a concrete backend or dtype in a shared scenario. Use a capability, a result trait such as\n" % c.path() +
+                       "            scalar_t::max_exponent() >= f64_t::max_exponent(), or a separate fixture; never a bare exponent:")]
     return []
 
 _harness_type = r"(host_backend_t|cuda_backend_t|rocm_backend_t|metal_backend_t|(nk::|nk_)?(bf16c?|f(16|32|64)c?|[iu][0-9]+(x[0-9]+)?|u?e[0-9]m[0-9](x2)?|nvfp4|mxint8|mxfp[0-9](e[0-9]m[0-9])?)_t)"

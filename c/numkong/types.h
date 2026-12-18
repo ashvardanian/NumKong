@@ -3190,9 +3190,11 @@ NUMKONG_INLINE nk_f32_t nk_f32_staged_scale_(nk_u8_t const *scales, nk_size_t bl
  *  roundings, so the three sums and their combination err by at most (4γ + 4u) × norms, which
  *  must stay within half of the contract's γ(n + 1) × squares, taken from below. */
 NUMKONG_INLINE int nk_nvfp4_three_dot_certified_(nk_f32_t squares, nk_f32_t norms, nk_size_t dimensions) {
-    nk_f32_t const unit = 0x1p-24f, roundings = (nk_f32_t)(dimensions / 16 + 8);
+    nk_size_t const block_size = nk_block_scaled_format_of_dtype(nk_nvfp4_k).block_size;
+    nk_f32_t const unit = (nk_f32_t)nk_rounding_error_bound(nk_f32_k);
+    nk_f32_t const roundings = (nk_f32_t)(dimensions / block_size + 8);
     nk_f32_t const gamma = roundings * unit / (1 - roundings * unit);
-    nk_f32_t const tolerance = (nk_f32_t)(dimensions + 1) * 0x1p-22f;
+    nk_f32_t const tolerance = (nk_f32_t)(dimensions + 1) * (nk_f32_t)nk_accumulation_error_bound(nk_f32_k);
     return (4 * gamma + 4 * unit) * norms * 2 <= tolerance * squares;
 }
 

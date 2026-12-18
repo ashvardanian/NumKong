@@ -410,12 +410,14 @@ NUMKONG_INLINE void nk_jacobi_eigenanalysis_f32_serial_(nk_f32_t *matrix, nk_f32
             nk_f32_t const norm = nk_jacobi_half_angle_f32_serial_(matrix);
             nk_jacobi_conjugate_f32_serial_(axis, nk_rsqrt_f32_serial_(norm), matrix, quaternion);
         }
+        // Stop once the off-diagonal mass falls to the unit roundoff, 2⁻²⁴ in F32 and 2⁻⁵³ in F64
         if (nk_jacobi_converged_f32_serial_(matrix, 0x1p-24f)) break;
     }
     nk_f32_t const length_squared = nk_jacobi_length_squared_f32_serial_(quaternion);
     nk_jacobi_rescale_f32_serial_(nk_rsqrt_f32_serial_(length_squared), quaternion);
 }
 
+/** Entries up to 2^((max_exponent − 12) / 4) keep every Jacobi term of Aᵀ × A finite. */
 nk_define_svd3x3_(f32, nk_sqrt_f32_serial_, 0x1p29f)
 nk_define_det3x3_(f32)
 

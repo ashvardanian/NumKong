@@ -1300,6 +1300,7 @@ NUMKONG_INLINE void nk_shapes_pack_f16_v128relaxed_(nk_f16_t const *points, nk_s
     nk_f32_t quaternion[4], basis[9], axes[9];
     int upper_tied, lower_tied;
     nk_jacobi_eigenanalysis_f32_v128relaxed_(spreads, quaternion);
+    // Eigenvalues within 2⁻¹⁶ of the largest tie; F16's coarser rounding widens that to 2⁻⁷
     nk_shapes_sorted_basis_f32_serial_(spreads, quaternion, 0x1p-7f, basis, &upper_tied, &lower_tied);
     if (upper_tied && lower_tied) nk_shapes_pick_axis_f16_serial_(points, count, centroid, basis);
     else if (upper_tied || lower_tied) nk_shapes_turn_plane_f16_serial_(points, count, centroid, basis);

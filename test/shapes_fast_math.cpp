@@ -46,13 +46,13 @@ void const *pack_cloud(nk_f64_t const *coordinates, std::size_t points, nk::vect
     return pack_points<scalar_type_>(cloud.raw_values_data(), points, storage, pack_size, pack);
 }
 
-/** Packing rescales clouds in the top binade of @p scalar_type_ , whose binade starts at @p top ,
- *  where their rotated points or their centering overflow: each scores half its largest centered
- *  norm against its half-size copy, and its largest normalized norm against a point at the origin.
+/** Packing rescales clouds in the top binade of @p scalar_type_ , where their rotated points or
+ *  their centering overflow: each scores half its largest centered norm against its half-size copy,
+ *  and its largest normalized norm against a point at the origin.
  *  Every special value keeps the pack contract in either pack.
  *  Every kernel here is compiled inline in this unit. */
 template <typename scalar_type_>
-error_stats_t test_shapes_fast_math(nk_f64_t top, typename scalar_type_::shapes_pack_size_kernel_t pack_size,
+error_stats_t test_shapes_fast_math(typename scalar_type_::shapes_pack_size_kernel_t pack_size,
                                     typename scalar_type_::shapes_pack_kernel_t pack,
                                     typename scalar_type_::shapes_pack_kernel_t pack_normalized,
                                     typename scalar_type_::hausdorffs_packed_kernel_t hausdorffs) {
@@ -65,7 +65,7 @@ error_stats_t test_shapes_fast_math(nk_f64_t top, typename scalar_type_::shapes_
     nk_f32_t rotation[9];
     nk_f64_t const relative_bound = nk_hausdorffs_error_bound(scalar_type_::dtype()).relative +
                                     4 * half_ulp<scalar_type_>(1.0);
-    nk_f64_t const origin[3] = {0, 0, 0};
+    nk_f64_t const origin[3] = {0, 0, 0}, top = std::ldexp(1.0, scalar_type_::max_exponent() - 1);
 
     // In units of their edge: one centred with its principal axis on (1, 1, 1), whose rotated
     // points reach √3 edges, and one tilted off-centre, whose last point lies 1.375 edges below
@@ -193,13 +193,13 @@ void run_shapes_fast_math_cases() {
     auto const serial = nk_cap_serial_k;
     run_kernel_case("test_compensated_sum_fast_math", test_compensated_sum_fast_math, serial);
     run_kernel_case("test_shapes_fast_math<f64_t>(nk_hausdorffs_packed_f64_serial)", test_shapes_fast_math<f64_t>,
-                    serial, 0x1p1023, nk_shapes_pack_size_f64_serial, nk_shapes_pack_f64_serial,
+                    serial, nk_shapes_pack_size_f64_serial, nk_shapes_pack_f64_serial,
                     nk_shapes_pack_normalized_f64_serial, nk_hausdorffs_packed_f64_serial);
     run_kernel_case("test_shapes_fast_math<f32_t>(nk_hausdorffs_packed_f32_serial)", test_shapes_fast_math<f32_t>,
-                    serial, 0x1p127, nk_shapes_pack_size_f32_serial, nk_shapes_pack_f32_serial,
+                    serial, nk_shapes_pack_size_f32_serial, nk_shapes_pack_f32_serial,
                     nk_shapes_pack_normalized_f32_serial, nk_hausdorffs_packed_f32_serial);
     run_kernel_case("test_shapes_fast_math<f16_t>(nk_hausdorffs_packed_f16_serial)", test_shapes_fast_math<f16_t>,
-                    serial, 0x1p15, nk_shapes_pack_size_f16_serial, nk_shapes_pack_f16_serial,
+                    serial, nk_shapes_pack_size_f16_serial, nk_shapes_pack_f16_serial,
                     nk_shapes_pack_normalized_f16_serial, nk_hausdorffs_packed_f16_serial);
     run_kernel_case("test_coincident_fast_math(nk_wassersteinprocrustes_packed_f16_serial)", test_coincident_fast_math,
                     serial, nk_shapes_pack_size_f16_serial, nk_shapes_pack_f16_serial,

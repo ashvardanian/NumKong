@@ -822,11 +822,12 @@ void scaled_cloud(nk::vector<scalar_type_> const &cloud, nk_f64_t factor, nk::ve
         scaled[i] = narrow<scalar_type_>(to_double(cloud[i]) * factor);
 }
 
-/** The power of two that moves @p clouds near their type's range, @c f64 ones near 10²⁰⁰, where
+/** The power of two that moves @p clouds near their type's range, @c f64 ones two thirds up, where
  *  packed points or their squares overflow unless packing divides them by a power of two. */
 template <typename scalar_type_>
 nk_f64_t range_power(std::initializer_list<nk::vector<scalar_type_> const *> clouds) noexcept {
-    if constexpr (scalar_type_::max_exponent() > 1023) return 0x1p664;
+    if constexpr (scalar_type_::max_exponent() >= f64_t::max_exponent())
+        return std::ldexp(1.0, 2 * f64_t::max_exponent() / 3);
     nk_f64_t largest = 0;
     for (nk::vector<scalar_type_> const *cloud : clouds)
         for (std::size_t i = 0; i != cloud->size_values(); ++i)
@@ -854,7 +855,7 @@ nk_f64_t shapes_reference_scale(int degree, std::size_t points,
  *  whatever their length, and one per term otherwise. */
 template <typename scalar_type_>
 nk_f64_t shapes_sum_terms(std::size_t points) noexcept {
-    return scalar_type_::max_exponent() > 1023 ? 8 : to_double(points);
+    return scalar_type_::max_exponent() >= f64_t::max_exponent() ? 8 : to_double(points);
 }
 
 /**

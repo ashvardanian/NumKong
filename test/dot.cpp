@@ -35,7 +35,8 @@ error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
     }
     // At 2²² roundings F32's n × u reaches 1, where γ(n) stops; the bound must keep growing
     if constexpr (is_narrow_float<scalar_t>() && scalar_t::bits_per_dimension() == 16) {
-        std::size_t const depth = 4'194'303;
+        std::size_t const depth =
+            static_cast<std::size_t>(1 / nk_accumulation_error_bound(nk_dot_output_dtype(scalar_t::dtype()))) - 1;
         nk_f64_t const shallower = nk_dot_error_bound(scalar_t::dtype(), depth - 1).magnitude,
                        deeper = nk_dot_error_bound(scalar_t::dtype(), depth).magnitude;
         stats.expect_true(shallower <= deeper && std::isfinite(deeper),

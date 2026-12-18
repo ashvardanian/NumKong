@@ -173,6 +173,10 @@ inline void check_warping_path(error_stats_t &stats, nk::matrix_view<long double
     stats.accumulate(f64_t((nk_f64_t)path_sum.total()), tracked(result, static_cast<double>(magnitude)));
 }
 
+/** The large scale of alignment and superposition cases: past F32's range, and past 2⁵¹², where
+ *  squares overflow F64. */
+inline constexpr nk_f64_t alignments_large_scale_k = 0x1p600;
+
 /** The magnitude of the cells and gap penalties of one alignment case. */
 enum class alignments_scale_t {
 
@@ -219,7 +223,7 @@ std::vector<alignments_case_t> alignments_cases() {
         for (alignments_gaps_t const gaps : {alignments_gaps_t::linear_k, alignments_gaps_t::open_only_k,
                                              alignments_gaps_t::wide_affine_k, alignments_gaps_t::affine_k}) {
             cases.push_back({band, gaps, alignments_scale_t::unit_k});
-            if (scalar_type_::max_exponent() <= 600) continue;
+            if (to_double(scalar_type_::finite_max()) < alignments_large_scale_k) continue;
             cases.push_back({band, gaps, alignments_scale_t::large_k});
             cases.push_back({band, gaps, alignments_scale_t::huge_k});
         }
@@ -247,7 +251,7 @@ void check_alignments_case(error_stats_t &stats, alignments_workspace_kernel_t w
     std::size_t const rows = disconnected ? 3 + generator() % (largest - 2) : 1 + generator() % largest;
     std::size_t const columns = 1 + generator() % largest;
     nk::matrix_span<long double> wide {wide_storage.data(), rows, columns};
-    nk_f64_t const scales[3] = {1, 0x1p600, 1e165};
+    nk_f64_t const scales[3] = {1, alignments_large_scale_k, 1e165};
     nk_f64_t const scale = scales[static_cast<std::size_t>(test_case.scale)];
     nk_f64_t const gap_open = alignments_gap_open(test_case.gaps) * scale;
     nk_f64_t const gap_extend = alignments_gap_extend(test_case.gaps) * scale;
@@ -410,7 +414,7 @@ template <typename scalar_type_>
 std::vector<superposition_case_t> superposition_cases() {
     std::vector<superposition_case_t> cases {{superposition_scale_t::unit_k, superposition_pairs_t::all_k},
                                              {superposition_scale_t::unit_k, superposition_pairs_t::three_k}};
-    if (scalar_type_::max_exponent() > 600) {
+    if (to_double(scalar_type_::finite_max()) >= alignments_large_scale_k) {
         cases.push_back({superposition_scale_t::large_k, superposition_pairs_t::all_k});
         cases.push_back({superposition_scale_t::large_k, superposition_pairs_t::three_k});
     }
@@ -437,7 +441,7 @@ void check_superposition_case(error_stats_t &stats, superposition_kernel_t<typen
                                  2 * (x * y + w * z),     1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
                                  2 * (x * z - w * y),     2 * (y * z + w * x),     1 - 2 * (x * x + y * y)};
     nk::matrix_view<nk_f64_t> const expected {entries, 3, 3};
-    nk_f64_t const scale = test_case.scale == superposition_scale_t::large_k ? 0x1p600 : 1;
+    nk_f64_t const scale = test_case.scale == superposition_scale_t::large_k ? alignments_large_scale_k : 1;
     nk_f64_t shift[3];
     for (nk_f64_t &value : shift) value = normal(generator) * 4 * scale;
     std::size_t const pairs = test_case.pairs == superposition_pairs_t::three_k ? 3 : points;

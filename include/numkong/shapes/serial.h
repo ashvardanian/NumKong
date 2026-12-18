@@ -622,6 +622,7 @@ NUMKONG_INLINE nk_f64_t nk_shapes_safe_scale_f32_serial_(nk_f32_t const *points,
 NUMKONG_INLINE nk_f64_t nk_shapes_safe_scale_f64_serial_(nk_f64_t const *points, nk_size_t count,
                                                          nk_f64_t const *centroid, void const *packed) {
     nk_f64_t const max_radius = ((nk_shapes_packed_header_f64_t const *)packed)->max_radius;
+    // Radii up to 2¹⁰⁰ keep their squares and cubes well inside F64, so need no prescale
     if (nk_shapes_finite_f64_serial_(max_radius) && max_radius <= 0x1p100) return 1;
     if (!nk_shapes_finite_f64_serial_(centroid[0]) || !nk_shapes_finite_f64_serial_(centroid[1]) ||
         !nk_shapes_finite_f64_serial_(centroid[2]))
@@ -961,6 +962,7 @@ NUMKONG_INLINE nk_f64_t nk_shapes_safe_scale_f64_serial_(nk_f64_t const *points,
         }                                                                                                             \
     }
 
+/** Eigenvalues within 2⁻¹⁶ of the largest tie; F16's coarser rounding widens that to 2⁻⁷. */
 nk_define_shapes_pack_(f16, f32, u32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_, nk_sqrt_f32_serial_,
                        nk_rsqrt_f32_serial_, 0x1p-7f)
 nk_define_shapes_pack_(f32, f64, u64, nk_assign_from_to_, nk_assign_from_to_, nk_sqrt_f64_serial_, nk_rsqrt_f64_serial_,

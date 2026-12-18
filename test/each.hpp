@@ -562,13 +562,14 @@ void check_rmsnorm_range(error_stats_t &stats, auto &backend, auto rmsnorm_fn, s
             return std::array {1e-160, 1e-170, 1e200};
         else return std::array {1e-25, 1e-40, 0x1p70};
     }();
+    std::uniform_real_distribution<double> unit_distribution(0.5, 1.5);
+    if ((unit_distribution.max)() * magnitudes.back() > to_double(nk::finite_max<input_t>())) return;
     std::size_t const columns = 77, rows = magnitudes.size();
     nk_f64_t const bound = nk_each_rmsnorm_error_bound(input_t::dtype(), scalar_t::dtype(), columns).relative;
     auto x_storage = make_vector<input_t>(backend, rows * columns);
     nk::matrix_span<input_t> const x {x_storage.data(), rows, columns};
     auto y_storage = make_vector<scalar_t>(backend, rows * columns);
     nk::matrix_span<scalar_t> const y {y_storage.data(), rows, columns};
-    std::uniform_real_distribution<double> unit_distribution(0.5, 1.5);
     for (std::size_t row = 0; row < rows; row++)
         for (std::size_t col = 0; col < columns; col++)
             x.operator[](row,
@@ -593,7 +594,7 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ kernel) {
     constexpr bool plain = !nk_dtype_is_block_scaled(scalar_t::dtype());
     if constexpr (plain && !std::is_same_v<input_t, scalar_t>)
         check_rmscast_rounding<input_t, scalar_t>(stats, backend, kernel);
-    if constexpr (plain && nk::numeric_limits_of<input_t>::max_exponent > 70)
+    if constexpr (plain && !nk::numeric_limits_of<input_t>::is_integer)
         check_rmsnorm_range<input_t, scalar_t>(stats, backend, kernel, generator);
     deadline_t const deadline = test_run.settings.deadline();
     std::vector<rmsnorm_case_t> const cases = rmsnorm_cases<scalar_t>();
@@ -808,8 +809,9 @@ inline constexpr auto swiglu_f32_extremes = [](auto &backend, auto swiglu_fn, er
                 held = held && to_double(y[index]) == 0 && std::signbit(to_double(y[index])) == std::signbit(expected);
             else
                 held = held && to_double(y[index]) != 0 &&
-                       bound_ratio(y[index], expected, stats.error_bound.relative * std::fabs(expected) + 0x1p-149) <=
-                           1;
+                       bound_ratio(y[index], expected,
+                                   stats.error_bound.relative * std::fabs(expected) +
+                                       std::numeric_limits<nk_f32_t>::denorm_min()) <= 1;
         stats.expect_true(held, "SwiGLU misses its tail or its F32 boundary");
     };
     std::vector<double> tail {-89, -90, -104, -108, -87.33654, -103.97208, -149.999};
@@ -913,9 +915,11 @@ void check_swiglu_gradients_limits(error_stats_t &stats, backend_type_ &backend,
         double const expected_up = to_double(
             reference_t(reference_t(scaled_gradient) * silu_reference(reference_t(z))));
         // Results below F32's normal range only have to round there
-        stats.accumulate_bounded(gate_gradient[col], expected_gate,
-                                 bound * std::fabs(gate_factor) * silu_slope_magnitude(z) + 0x1p-126);
-        stats.accumulate_bounded(up_gradient[col], expected_up, bound * std::fabs(expected_up) + 0x1p-126);
+        stats.accumulate_bounded(
+            gate_gradient[col], expected_gate,
+            bound * std::fabs(gate_factor) * silu_slope_magnitude(z) + (std::numeric_limits<nk_f32_t>::min)());
+        stats.accumulate_bounded(up_gradient[col], expected_up,
+                                 bound * std::fabs(expected_up) + (std::numeric_limits<nk_f32_t>::min)());
     }
     stats.expect_true(std::isnan(to_double(gate_gradient[poisoned])) && std::isnan(to_double(up_gradient[poisoned])) &&
                           std::isnan(to_double(gate_gradient[poisoned + 1])) &&
