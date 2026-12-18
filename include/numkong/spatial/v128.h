@@ -415,44 +415,45 @@ NUMKONG_API nk_status_t nk_angular_u8_v128(nk_u8_t const *a, nk_u8_t const *b, n
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_u64_t dot_ab_total = 0, dot_aa_total = 0, dot_bb_total = 0;
-    nk_size_t i = 0;
+    v128_t dot_ab_u32x4 = wasm_i32x4_splat(0), dot_aa_u32x4 = wasm_i32x4_splat(0), dot_bb_u32x4 = wasm_i32x4_splat(0);
+    v128_t a_u8x16, b_u8x16;
+    nk_size_t cycle = 0;
 
-    // Windowed accumulation loop
-    while (i + 16 <= n) {
-        v128_t dot_ab_u32x4 = wasm_i32x4_splat(0);
-        v128_t dot_aa_u32x4 = wasm_i32x4_splat(0);
-        v128_t dot_bb_u32x4 = wasm_i32x4_splat(0);
+nk_angular_u8_v128_cycle:
+    if (n < 16) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_v128_(a, &a_vec, n);
+        nk_partial_load_b8x16_v128_(b, &b_vec, n);
+        a_u8x16 = a_vec.v128;
+        b_u8x16 = b_vec.v128;
+        n = 0;
+    }
+    else {
+        a_u8x16 = wasm_v128_load(a);
+        b_u8x16 = wasm_v128_load(b);
+        a += 16, b += 16, n -= 16;
+    }
+    v128_t a_low_u16x8 = wasm_u16x8_extend_low_u8x16(a_u8x16);
+    v128_t a_high_u16x8 = wasm_u16x8_extend_high_u8x16(a_u8x16);
+    v128_t b_low_u16x8 = wasm_u16x8_extend_low_u8x16(b_u8x16);
+    v128_t b_high_u16x8 = wasm_u16x8_extend_high_u8x16(b_u8x16);
+    dot_ab_u32x4 = wasm_i32x4_add(dot_ab_u32x4, wasm_i32x4_dot_i16x8(a_low_u16x8, b_low_u16x8));
+    dot_ab_u32x4 = wasm_i32x4_add(dot_ab_u32x4, wasm_i32x4_dot_i16x8(a_high_u16x8, b_high_u16x8));
+    dot_aa_u32x4 = wasm_i32x4_add(dot_aa_u32x4, wasm_i32x4_dot_i16x8(a_low_u16x8, a_low_u16x8));
+    dot_aa_u32x4 = wasm_i32x4_add(dot_aa_u32x4, wasm_i32x4_dot_i16x8(a_high_u16x8, a_high_u16x8));
+    dot_bb_u32x4 = wasm_i32x4_add(dot_bb_u32x4, wasm_i32x4_dot_i16x8(b_low_u16x8, b_low_u16x8));
+    dot_bb_u32x4 = wasm_i32x4_add(dot_bb_u32x4, wasm_i32x4_dot_i16x8(b_high_u16x8, b_high_u16x8));
 
-        nk_size_t cycle = 0;
-        // u8 widened to u16 fits the signed pairwise dot, which adds at most 4 × 255² per lane, so 8191
-        // iterations stay below 2³¹
-        for (; cycle < 8191 && i + 16 <= n; ++cycle, i += 16) {
-            v128_t a_u8x16 = wasm_v128_load(a + i);
-            v128_t b_u8x16 = wasm_v128_load(b + i);
-            v128_t a_low_u16x8 = wasm_u16x8_extend_low_u8x16(a_u8x16);
-            v128_t a_high_u16x8 = wasm_u16x8_extend_high_u8x16(a_u8x16);
-            v128_t b_low_u16x8 = wasm_u16x8_extend_low_u8x16(b_u8x16);
-            v128_t b_high_u16x8 = wasm_u16x8_extend_high_u8x16(b_u8x16);
-            dot_ab_u32x4 = wasm_i32x4_add(dot_ab_u32x4, wasm_i32x4_dot_i16x8(a_low_u16x8, b_low_u16x8));
-            dot_ab_u32x4 = wasm_i32x4_add(dot_ab_u32x4, wasm_i32x4_dot_i16x8(a_high_u16x8, b_high_u16x8));
-            dot_aa_u32x4 = wasm_i32x4_add(dot_aa_u32x4, wasm_i32x4_dot_i16x8(a_low_u16x8, a_low_u16x8));
-            dot_aa_u32x4 = wasm_i32x4_add(dot_aa_u32x4, wasm_i32x4_dot_i16x8(a_high_u16x8, a_high_u16x8));
-            dot_bb_u32x4 = wasm_i32x4_add(dot_bb_u32x4, wasm_i32x4_dot_i16x8(b_low_u16x8, b_low_u16x8));
-            dot_bb_u32x4 = wasm_i32x4_add(dot_bb_u32x4, wasm_i32x4_dot_i16x8(b_high_u16x8, b_high_u16x8));
-        }
-
-        // Reduce window to scalars
+    // u8 widened to u16 fits the signed pairwise dot, which adds at most 4 × 255² per lane, so a
+    // window of 8191 blocks stays below 2³¹ before it reduces to scalars
+    if (++cycle == 8191 || !n) {
         dot_ab_total += nk_reduce_add_u32x4_to_u64_v128_(dot_ab_u32x4);
         dot_aa_total += nk_reduce_add_u32x4_to_u64_v128_(dot_aa_u32x4);
         dot_bb_total += nk_reduce_add_u32x4_to_u64_v128_(dot_bb_u32x4);
+        dot_ab_u32x4 = dot_aa_u32x4 = dot_bb_u32x4 = wasm_i32x4_splat(0);
+        cycle = 0;
     }
-
-    // Scalar tail
-    for (; i < n; i++) {
-        dot_ab_total += (nk_u32_t)a[i] * (nk_u32_t)b[i];
-        dot_aa_total += (nk_u32_t)a[i] * (nk_u32_t)a[i];
-        dot_bb_total += (nk_u32_t)b[i] * (nk_u32_t)b[i];
-    }
+    if (n) goto nk_angular_u8_v128_cycle;
 
     *result = nk_angular_normalize_f32_v128_((nk_f32_t)dot_ab_total, (nk_f32_t)dot_aa_total, (nk_f32_t)dot_bb_total);
     return nk_success_k;
@@ -481,43 +482,45 @@ NUMKONG_API nk_status_t nk_angular_i8_v128(nk_i8_t const *a, nk_i8_t const *b, n
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_i64_t dot_ab_total = 0, dot_aa_total = 0, dot_bb_total = 0;
-    nk_size_t i = 0;
+    v128_t dot_ab_i32x4 = wasm_i32x4_splat(0), dot_aa_i32x4 = wasm_i32x4_splat(0), dot_bb_i32x4 = wasm_i32x4_splat(0);
+    v128_t a_i8x16, b_i8x16;
+    nk_size_t cycle = 0;
 
-    // Windowed accumulation loop
-    while (i + 16 <= n) {
-        v128_t dot_ab_i32x4 = wasm_i32x4_splat(0);
-        v128_t dot_aa_i32x4 = wasm_i32x4_splat(0);
-        v128_t dot_bb_i32x4 = wasm_i32x4_splat(0);
+nk_angular_i8_v128_cycle:
+    if (n < 16) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_v128_(a, &a_vec, n);
+        nk_partial_load_b8x16_v128_(b, &b_vec, n);
+        a_i8x16 = a_vec.v128;
+        b_i8x16 = b_vec.v128;
+        n = 0;
+    }
+    else {
+        a_i8x16 = wasm_v128_load(a);
+        b_i8x16 = wasm_v128_load(b);
+        a += 16, b += 16, n -= 16;
+    }
+    v128_t a_low_i16x8 = wasm_i16x8_extend_low_i8x16(a_i8x16);
+    v128_t a_high_i16x8 = wasm_i16x8_extend_high_i8x16(a_i8x16);
+    v128_t b_low_i16x8 = wasm_i16x8_extend_low_i8x16(b_i8x16);
+    v128_t b_high_i16x8 = wasm_i16x8_extend_high_i8x16(b_i8x16);
+    dot_ab_i32x4 = wasm_i32x4_add(dot_ab_i32x4, wasm_i32x4_dot_i16x8(a_low_i16x8, b_low_i16x8));
+    dot_ab_i32x4 = wasm_i32x4_add(dot_ab_i32x4, wasm_i32x4_dot_i16x8(a_high_i16x8, b_high_i16x8));
+    dot_aa_i32x4 = wasm_i32x4_add(dot_aa_i32x4, wasm_i32x4_dot_i16x8(a_low_i16x8, a_low_i16x8));
+    dot_aa_i32x4 = wasm_i32x4_add(dot_aa_i32x4, wasm_i32x4_dot_i16x8(a_high_i16x8, a_high_i16x8));
+    dot_bb_i32x4 = wasm_i32x4_add(dot_bb_i32x4, wasm_i32x4_dot_i16x8(b_low_i16x8, b_low_i16x8));
+    dot_bb_i32x4 = wasm_i32x4_add(dot_bb_i32x4, wasm_i32x4_dot_i16x8(b_high_i16x8, b_high_i16x8));
 
-        nk_size_t cycle = 0;
-        // Two pairwise dots add at most 65536 per lane, so 32767 iterations fit i32
-        for (; cycle < 32767 && i + 16 <= n; ++cycle, i += 16) {
-            v128_t a_i8x16 = wasm_v128_load(a + i);
-            v128_t b_i8x16 = wasm_v128_load(b + i);
-            v128_t a_low_i16x8 = wasm_i16x8_extend_low_i8x16(a_i8x16);
-            v128_t a_high_i16x8 = wasm_i16x8_extend_high_i8x16(a_i8x16);
-            v128_t b_low_i16x8 = wasm_i16x8_extend_low_i8x16(b_i8x16);
-            v128_t b_high_i16x8 = wasm_i16x8_extend_high_i8x16(b_i8x16);
-            dot_ab_i32x4 = wasm_i32x4_add(dot_ab_i32x4, wasm_i32x4_dot_i16x8(a_low_i16x8, b_low_i16x8));
-            dot_ab_i32x4 = wasm_i32x4_add(dot_ab_i32x4, wasm_i32x4_dot_i16x8(a_high_i16x8, b_high_i16x8));
-            dot_aa_i32x4 = wasm_i32x4_add(dot_aa_i32x4, wasm_i32x4_dot_i16x8(a_low_i16x8, a_low_i16x8));
-            dot_aa_i32x4 = wasm_i32x4_add(dot_aa_i32x4, wasm_i32x4_dot_i16x8(a_high_i16x8, a_high_i16x8));
-            dot_bb_i32x4 = wasm_i32x4_add(dot_bb_i32x4, wasm_i32x4_dot_i16x8(b_low_i16x8, b_low_i16x8));
-            dot_bb_i32x4 = wasm_i32x4_add(dot_bb_i32x4, wasm_i32x4_dot_i16x8(b_high_i16x8, b_high_i16x8));
-        }
-
-        // Reduce window to scalars
+    // Two pairwise dots add at most 65536 per lane, so a window of 32767 blocks fits i32 before it
+    // reduces to scalars
+    if (++cycle == 32767 || !n) {
         dot_ab_total += nk_reduce_add_i32x4_to_i64_v128_(dot_ab_i32x4);
         dot_aa_total += nk_reduce_add_i32x4_to_i64_v128_(dot_aa_i32x4);
         dot_bb_total += nk_reduce_add_i32x4_to_i64_v128_(dot_bb_i32x4);
+        dot_ab_i32x4 = dot_aa_i32x4 = dot_bb_i32x4 = wasm_i32x4_splat(0);
+        cycle = 0;
     }
-
-    // Scalar tail
-    for (; i < n; i++) {
-        dot_ab_total += (nk_i32_t)a[i] * (nk_i32_t)b[i];
-        dot_aa_total += (nk_i32_t)a[i] * (nk_i32_t)a[i];
-        dot_bb_total += (nk_i32_t)b[i] * (nk_i32_t)b[i];
-    }
+    if (n) goto nk_angular_i8_v128_cycle;
 
     *result = nk_angular_normalize_f32_v128_((nk_f32_t)dot_ab_total, (nk_f32_t)dot_aa_total, (nk_f32_t)dot_bb_total);
     return nk_success_k;

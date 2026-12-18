@@ -606,16 +606,27 @@ nk_angular_f32_loongsonasx_cycle:
 NUMKONG_INLINE void nk_squared_distance_f64_loongsonasx_(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n,
                                                          nk_f64_t *result) {
     __m256d sum_f64x4 = (__m256d)__lasx_xvreplgr2vr_d(0), compensation_f64x4 = (__m256d)__lasx_xvreplgr2vr_d(0);
-    nk_size_t i = 0;
-    for (; i + 4 <= n; i += 4) {
-        __m256d a_f64x4 = (__m256d)__lasx_xvld(a + i, 0);
-        __m256d b_f64x4 = (__m256d)__lasx_xvld(b + i, 0);
-        __m256d diff_f64x4 = __lasx_xvfsub_d(a_f64x4, b_f64x4);
-        nk_dot2_f64x4_loongsonasx_(&sum_f64x4, &compensation_f64x4, diff_f64x4, diff_f64x4);
+    __m256d a_f64x4, b_f64x4;
+
+nk_sqeuclidean_f64_loongsonasx_cycle:
+    if (n < 4) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_loongsonasx_(a, &a_vec, n * sizeof(nk_f64_t));
+        nk_partial_load_b8x32_loongsonasx_(b, &b_vec, n * sizeof(nk_f64_t));
+        a_f64x4 = (__m256d)a_vec.ymm;
+        b_f64x4 = (__m256d)b_vec.ymm;
+        n = 0;
     }
-    nk_f64_t sum = nk_dot_stable_sum_f64x4_loongsonasx_(sum_f64x4, compensation_f64x4), compensation = 0;
-    for (; i < n; ++i) nk_dot2_f64_serial_(&sum, &compensation, a[i] - b[i], a[i] - b[i]);
-    *result = nk_f64_compensated_sum_(sum, compensation);
+    else {
+        a_f64x4 = (__m256d)__lasx_xvld(a, 0);
+        b_f64x4 = (__m256d)__lasx_xvld(b, 0);
+        a += 4, b += 4, n -= 4;
+    }
+    __m256d diff_f64x4 = __lasx_xvfsub_d(a_f64x4, b_f64x4);
+    nk_dot2_f64x4_loongsonasx_(&sum_f64x4, &compensation_f64x4, diff_f64x4, diff_f64x4);
+    if (n) goto nk_sqeuclidean_f64_loongsonasx_cycle;
+
+    *result = nk_dot_stable_sum_f64x4_loongsonasx_(sum_f64x4, compensation_f64x4);
 }
 
 #if NUMKONG_FAMILY_SPATIAL
@@ -644,25 +655,31 @@ NUMKONG_API nk_status_t nk_angular_f64_loongsonasx(nk_f64_t const *a, nk_f64_t c
     __m256d dot_sum_f64x4 = (__m256d)__lasx_xvreplgr2vr_d(0), dot_compensation_f64x4 = dot_sum_f64x4;
     __m256d a_norm_sq_f64x4 = dot_sum_f64x4, a_compensation_f64x4 = dot_sum_f64x4;
     __m256d b_norm_sq_f64x4 = dot_sum_f64x4, b_compensation_f64x4 = dot_sum_f64x4;
-    nk_size_t i = 0;
-    for (; i + 4 <= n; i += 4) {
-        __m256d a_f64x4 = (__m256d)__lasx_xvld(a + i, 0);
-        __m256d b_f64x4 = (__m256d)__lasx_xvld(b + i, 0);
-        nk_dot2_f64x4_loongsonasx_(&dot_sum_f64x4, &dot_compensation_f64x4, a_f64x4, b_f64x4);
-        nk_dot2_f64x4_loongsonasx_(&a_norm_sq_f64x4, &a_compensation_f64x4, a_f64x4, a_f64x4);
-        nk_dot2_f64x4_loongsonasx_(&b_norm_sq_f64x4, &b_compensation_f64x4, b_f64x4, b_f64x4);
-    }
+    __m256d a_f64x4, b_f64x4;
 
-    nk_f64_t dot = nk_dot_stable_sum_f64x4_loongsonasx_(dot_sum_f64x4, dot_compensation_f64x4), dot_compensation = 0;
-    nk_f64_t a_sq = nk_dot_stable_sum_f64x4_loongsonasx_(a_norm_sq_f64x4, a_compensation_f64x4), a_compensation = 0;
-    nk_f64_t b_sq = nk_dot_stable_sum_f64x4_loongsonasx_(b_norm_sq_f64x4, b_compensation_f64x4), b_compensation = 0;
-    for (; i < n; ++i) {
-        nk_dot2_f64_serial_(&dot, &dot_compensation, a[i], b[i]);
-        nk_dot2_f64_serial_(&a_sq, &a_compensation, a[i], a[i]);
-        nk_dot2_f64_serial_(&b_sq, &b_compensation, b[i], b[i]);
+nk_angular_f64_loongsonasx_cycle:
+    if (n < 4) {
+        nk_b256_vec_t a_vec, b_vec;
+        nk_partial_load_b8x32_loongsonasx_(a, &a_vec, n * sizeof(nk_f64_t));
+        nk_partial_load_b8x32_loongsonasx_(b, &b_vec, n * sizeof(nk_f64_t));
+        a_f64x4 = (__m256d)a_vec.ymm;
+        b_f64x4 = (__m256d)b_vec.ymm;
+        n = 0;
     }
-    *result = nk_angular_normalize_f64_loongsonasx_(dot + dot_compensation, a_sq + a_compensation,
-                                                    b_sq + b_compensation);
+    else {
+        a_f64x4 = (__m256d)__lasx_xvld(a, 0);
+        b_f64x4 = (__m256d)__lasx_xvld(b, 0);
+        a += 4, b += 4, n -= 4;
+    }
+    nk_dot2_f64x4_loongsonasx_(&dot_sum_f64x4, &dot_compensation_f64x4, a_f64x4, b_f64x4);
+    nk_dot2_f64x4_loongsonasx_(&a_norm_sq_f64x4, &a_compensation_f64x4, a_f64x4, a_f64x4);
+    nk_dot2_f64x4_loongsonasx_(&b_norm_sq_f64x4, &b_compensation_f64x4, b_f64x4, b_f64x4);
+    if (n) goto nk_angular_f64_loongsonasx_cycle;
+
+    nk_f64_t dot = nk_dot_stable_sum_f64x4_loongsonasx_(dot_sum_f64x4, dot_compensation_f64x4);
+    nk_f64_t a_sq = nk_dot_stable_sum_f64x4_loongsonasx_(a_norm_sq_f64x4, a_compensation_f64x4);
+    nk_f64_t b_sq = nk_dot_stable_sum_f64x4_loongsonasx_(b_norm_sq_f64x4, b_compensation_f64x4);
+    *result = nk_angular_normalize_f64_loongsonasx_(dot, a_sq, b_sq);
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_SPATIAL
@@ -795,24 +812,29 @@ nk_angular_bf16_loongsonasx_cycle:
 NUMKONG_INLINE void nk_squared_distance_f16_loongsonasx_(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n,
                                                          nk_f32_t *result) {
     __m256 sum_f32x8 = (__m256)__lasx_xvreplgr2vr_w(0);
-    nk_size_t i = 0;
-    for (; i + 8 <= n; i += 8) {
-        __m128i a_f16x8 = __lsx_vld(a + i, 0);
-        __m128i b_f16x8 = __lsx_vld(b + i, 0);
-        __m256 a_f32x8 = (__m256)nk_f16x8_to_f32x8_loongsonasx_(a_f16x8);
-        __m256 b_f32x8 = (__m256)nk_f16x8_to_f32x8_loongsonasx_(b_f16x8);
-        __m256 diff_f32x8 = __lasx_xvfsub_s(a_f32x8, b_f32x8);
-        sum_f32x8 = __lasx_xvfmadd_s(diff_f32x8, diff_f32x8, sum_f32x8);
+    __m128i a_f16x8, b_f16x8;
+
+nk_sqeuclidean_f16_loongsonasx_cycle:
+    if (n < 8) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_loongsonasx_(a, &a_vec, n * sizeof(nk_f16_t));
+        nk_partial_load_b8x16_loongsonasx_(b, &b_vec, n * sizeof(nk_f16_t));
+        a_f16x8 = a_vec.xmm;
+        b_f16x8 = b_vec.xmm;
+        n = 0;
     }
-    nk_f32_t sum = nk_reduce_add_f32x8_loongsonasx_(sum_f32x8);
-    for (; i < n; ++i) {
-        nk_f32_t a_val, b_val;
-        nk_f16_to_f32_serial_(&a[i], &a_val);
-        nk_f16_to_f32_serial_(&b[i], &b_val);
-        nk_f32_t diff = a_val - b_val;
-        sum += diff * diff;
+    else {
+        a_f16x8 = __lsx_vld(a, 0);
+        b_f16x8 = __lsx_vld(b, 0);
+        a += 8, b += 8, n -= 8;
     }
-    *result = sum;
+    __m256 a_f32x8 = (__m256)nk_f16x8_to_f32x8_loongsonasx_(a_f16x8);
+    __m256 b_f32x8 = (__m256)nk_f16x8_to_f32x8_loongsonasx_(b_f16x8);
+    __m256 diff_f32x8 = __lasx_xvfsub_s(a_f32x8, b_f32x8);
+    sum_f32x8 = __lasx_xvfmadd_s(diff_f32x8, diff_f32x8, sum_f32x8);
+    if (n) goto nk_sqeuclidean_f16_loongsonasx_cycle;
+
+    *result = nk_reduce_add_f32x8_loongsonasx_(sum_f32x8);
 }
 
 #if NUMKONG_FAMILY_SPATIAL
@@ -840,27 +862,32 @@ NUMKONG_API nk_status_t nk_angular_f16_loongsonasx(nk_f16_t const *a, nk_f16_t c
     __m256 dot_f32x8 = (__m256)__lasx_xvreplgr2vr_w(0);
     __m256 a_sq_f32x8 = (__m256)__lasx_xvreplgr2vr_w(0);
     __m256 b_sq_f32x8 = (__m256)__lasx_xvreplgr2vr_w(0);
-    nk_size_t i = 0;
-    for (; i + 8 <= n; i += 8) {
-        __m128i a_f16x8 = __lsx_vld(a + i, 0);
-        __m128i b_f16x8 = __lsx_vld(b + i, 0);
-        __m256 a_f32x8 = (__m256)nk_f16x8_to_f32x8_loongsonasx_(a_f16x8);
-        __m256 b_f32x8 = (__m256)nk_f16x8_to_f32x8_loongsonasx_(b_f16x8);
-        dot_f32x8 = __lasx_xvfmadd_s(a_f32x8, b_f32x8, dot_f32x8);
-        a_sq_f32x8 = __lasx_xvfmadd_s(a_f32x8, a_f32x8, a_sq_f32x8);
-        b_sq_f32x8 = __lasx_xvfmadd_s(b_f32x8, b_f32x8, b_sq_f32x8);
+    __m128i a_f16x8, b_f16x8;
+
+nk_angular_f16_loongsonasx_cycle:
+    if (n < 8) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_loongsonasx_(a, &a_vec, n * sizeof(nk_f16_t));
+        nk_partial_load_b8x16_loongsonasx_(b, &b_vec, n * sizeof(nk_f16_t));
+        a_f16x8 = a_vec.xmm;
+        b_f16x8 = b_vec.xmm;
+        n = 0;
     }
+    else {
+        a_f16x8 = __lsx_vld(a, 0);
+        b_f16x8 = __lsx_vld(b, 0);
+        a += 8, b += 8, n -= 8;
+    }
+    __m256 a_f32x8 = (__m256)nk_f16x8_to_f32x8_loongsonasx_(a_f16x8);
+    __m256 b_f32x8 = (__m256)nk_f16x8_to_f32x8_loongsonasx_(b_f16x8);
+    dot_f32x8 = __lasx_xvfmadd_s(a_f32x8, b_f32x8, dot_f32x8);
+    a_sq_f32x8 = __lasx_xvfmadd_s(a_f32x8, a_f32x8, a_sq_f32x8);
+    b_sq_f32x8 = __lasx_xvfmadd_s(b_f32x8, b_f32x8, b_sq_f32x8);
+    if (n) goto nk_angular_f16_loongsonasx_cycle;
+
     nk_f32_t dot = nk_reduce_add_f32x8_loongsonasx_(dot_f32x8);
     nk_f32_t a_sq = nk_reduce_add_f32x8_loongsonasx_(a_sq_f32x8);
     nk_f32_t b_sq = nk_reduce_add_f32x8_loongsonasx_(b_sq_f32x8);
-    for (; i < n; ++i) {
-        nk_f32_t a_val, b_val;
-        nk_f16_to_f32_serial_(&a[i], &a_val);
-        nk_f16_to_f32_serial_(&b[i], &b_val);
-        dot += a_val * b_val;
-        a_sq += a_val * a_val;
-        b_sq += b_val * b_val;
-    }
     *result = nk_angular_normalize_f32_loongsonasx_(dot, a_sq, b_sq);
     return nk_success_k;
 }
