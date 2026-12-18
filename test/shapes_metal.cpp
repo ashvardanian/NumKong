@@ -81,23 +81,16 @@ error_stats_t test_transport_packed_metal() {
     return stats;
 }
 
-/** The Metal baseline and its Apple10 kits, so a transport's workspace query and kernel pick the
- *  same kit. */
-static constexpr nk_capability_t shapes_metal_capability_k = nk_cap_metal_k | nk_cap_apple10_k;
-
 void run_shapes_metal_cases() {
     auto const metal = nk_cap_metal_k;
-    run_kernel_case("test_rmsds_packed<f16_t, metal_backend_t>(capability_best<nk_rmsds_packed_f16_best>)",
-                    test_rmsds_packed<f16_t, metal_backend_t>, metal,
-                    capability_best<shapes_metal_capability_k, nk_rmsds_packed_f16_best>);
+    run_kernel_case("test_rmsds_packed<f16_t, metal_backend_t>(nk_rmsds_packed_f16_metal)",
+                    test_rmsds_packed<f16_t, metal_backend_t>, metal, nk_rmsds_packed_f16_metal);
     run_kernel_case("test_transport_packed<f16_t, nk_kernel_wassersteinprocrustes_packed_k, metal_backend_t>",
                     test_transport_packed<f16_t, nk_kernel_wassersteinprocrustes_packed_k, metal_backend_t>, metal,
-                    capability_best<shapes_metal_capability_k, nk_wassersteinprocrustes_packed_workspace_f16_best>,
-                    capability_best<shapes_metal_capability_k, nk_wassersteinprocrustes_packed_f16_best>);
+                    nk_wassersteinprocrustes_packed_workspace_f16_metal, nk_wassersteinprocrustes_packed_f16_metal);
     run_kernel_case("test_transport_packed<f16_t, nk_kernel_gromovwassersteins_packed_k, metal_backend_t>",
                     test_transport_packed<f16_t, nk_kernel_gromovwassersteins_packed_k, metal_backend_t>, metal,
-                    capability_best<shapes_metal_capability_k, nk_gromovwassersteins_packed_workspace_f16_best>,
-                    capability_best<shapes_metal_capability_k, nk_gromovwassersteins_packed_f16_best>);
+                    nk_gromovwassersteins_packed_workspace_f16_metal, nk_gromovwassersteins_packed_f16_metal);
     run_kernel_case("test_transport_packed_metal<nk_kernel_wassersteinprocrustes_packed_k>",
                     test_transport_packed_metal<nk_kernel_wassersteinprocrustes_packed_k>, metal);
     run_kernel_case("test_transport_packed_metal<nk_kernel_gromovwassersteins_packed_k>",

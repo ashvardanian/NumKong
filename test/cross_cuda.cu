@@ -906,6 +906,38 @@ void run_cross_cuda_cases() {
         "nk_gromovwassersteins_packed_f16_cuda",
         test_transport_packed<f16_t, nk_kernel_gromovwassersteins_packed_k, cuda_backend_t, warp_pack_f16_cuda>, cuda,
         nk_gromovwassersteins_packed_workspace_f16_cuda, nk_gromovwassersteins_packed_f16_cuda);
+    run_kernel_case("nk_rmsds_packed_f16_cuda", test_rmsds_packed<f16_t, cuda_backend_t, warp_pack_f16_cuda>, cuda,
+                    nk_rmsds_packed_f16_cuda);
+    run_kernel_case("nk_hausdorffs_packed_f16_cuda",
+                    test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t, warp_pack_f16_cuda>, cuda,
+                    nk_hausdorffs_packed_f16_cuda);
+    run_kernel_case("nk_chamfers_packed_f16_cuda",
+                    test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, cuda_backend_t, warp_pack_f16_cuda>, cuda,
+                    nk_chamfers_packed_f16_cuda);
+    run_kernel_case("nk_rmsds_packed_f32_cuda", test_rmsds_packed<f32_t, cuda_backend_t, warp_pack_f32_cuda>, cuda,
+                    nk_rmsds_packed_f32_cuda);
+    run_kernel_case("nk_hausdorffs_packed_f32_cuda",
+                    test_shapes_flips<f32_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t, warp_pack_f32_cuda>, cuda,
+                    nk_hausdorffs_packed_f32_cuda);
+    run_kernel_case("nk_chamfers_packed_f32_cuda",
+                    test_shapes_flips<f32_t, nk_kernel_chamfers_packed_k, cuda_backend_t, warp_pack_f32_cuda>, cuda,
+                    nk_chamfers_packed_f32_cuda);
+    run_kernel_case("nk_rmsds_packed_f64_cuda", test_rmsds_packed<f64_t, cuda_backend_t>, cuda,
+                    nk_rmsds_packed_f64_cuda);
+    run_kernel_case("nk_alignment_f64_cuda", test_alignments_device<f64_t, cuda_backend_t>, cuda,
+                    nk_alignment_workspace_f64_cuda, nk_alignment_f64_cuda, nk_warping_f64_cuda);
+    run_kernel_case("nk_alignment_f32_cuda", test_alignments_device<f32_t, cuda_backend_t>, cuda,
+                    nk_alignment_workspace_f32_cuda, nk_alignment_f32_cuda, nk_warping_f32_cuda);
+    run_kernel_case("nk_superposition_f64_cuda", test_superposition_device<f64_t, cuda_backend_t>, cuda,
+                    nk_superposition_f64_cuda);
+    run_kernel_case("nk_superposition_f32_cuda", test_superposition_device<f32_t, cuda_backend_t>, cuda,
+                    nk_superposition_f32_cuda);
+    run_kernel_case("nk_warpingprocrustes_packed_f32_cuda", test_warpingprocrustes_device<f32_t, cuda_backend_t>, cuda,
+                    warpingprocrustes_batched<nk_warpingprocrustes_packed_workspace_f32_cuda,
+                                              nk_warpingprocrustes_packed_f32_cuda>);
+    run_kernel_case("nk_warpingprocrustes_packed_f16_cuda", test_warpingprocrustes_device<f16_t, cuda_backend_t>, cuda,
+                    warpingprocrustes_batched<nk_warpingprocrustes_packed_workspace_f16_cuda,
+                                              nk_warpingprocrustes_packed_f16_cuda>);
     run_kernel_case("nk_haversines_packed_f64_cuda",
                     test_geodesics_packed<f64_t, nk_kernel_haversines_packed_k, cuda_backend_t>, cuda,
                     nk_haversines_pack_size_f64_cuda, nk_haversines_pack_f64_cuda, nk_haversines_packed_f64_cuda);

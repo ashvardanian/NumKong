@@ -2,8 +2,8 @@
  *  @file test/shapes_cuda.cu
  *  @author Ash Vardanian
  *  @date October 15, 2026
- *  @brief Chamfer, Hausdorff and RMSD exports over each vendor's baseline capability, on CUDA and,
- *      through an include CMake generates, on ROCm.
+ *  @brief The warp packs and the Chamfer, Hausdorff and transport warp walkers, device building
+ *      blocks no export offers, on CUDA and, through an include CMake generates, on ROCm.
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
@@ -13,7 +13,7 @@
 #define NUMKONG_TARGET_CUDA 0
 #undef NUMKONG_TARGET_ROCM
 #define NUMKONG_TARGET_ROCM 0
-#include "cross_device.hpp" // `test_rmsds_packed`, `test_shapes_flips`
+#include "cross_device.hpp" // `device_packs`, `warp_pack_f16_cuda`
 
 #if NUMKONG_ARCH_CUDA_
 #include "numkong/shapes/cuda.cuh" // `nk_chamfer_warp_packed_f16_cuda_`, `nk_hausdorff_warp_packed_f16_cuda_`
@@ -187,27 +187,6 @@ nk_status_t walkers_f32_rocm(rocm_backend_t &backend, void const *const *a, void
 
 void run_shapes_rocm_cases() {
     nk_capability_t const rocm = shapes_capability_k;
-    run_kernel_case("test_rmsds_packed<f16_t, rocm_backend_t>(capability_best<nk_rmsds_packed_f16_best>)",
-                    test_rmsds_packed<f16_t, rocm_backend_t, warp_pack_f16_rocm>, rocm,
-                    capability_best<shapes_capability_k, nk_rmsds_packed_f16_best>);
-    run_kernel_case("test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, rocm_backend_t>",
-                    test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, rocm_backend_t, warp_pack_f16_rocm>, rocm,
-                    capability_best<shapes_capability_k, nk_hausdorffs_packed_f16_best>);
-    run_kernel_case("test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, rocm_backend_t>",
-                    test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, rocm_backend_t, warp_pack_f16_rocm>, rocm,
-                    capability_best<shapes_capability_k, nk_chamfers_packed_f16_best>);
-    run_kernel_case("test_rmsds_packed<f32_t, rocm_backend_t>(capability_best<nk_rmsds_packed_f32_best>)",
-                    test_rmsds_packed<f32_t, rocm_backend_t, warp_pack_f32_rocm>, rocm,
-                    capability_best<shapes_capability_k, nk_rmsds_packed_f32_best>);
-    run_kernel_case("test_rmsds_packed<f64_t, rocm_backend_t>(capability_best<nk_rmsds_packed_f64_best>)",
-                    test_rmsds_packed<f64_t, rocm_backend_t>, rocm,
-                    capability_best<shapes_capability_k, nk_rmsds_packed_f64_best>);
-    run_kernel_case("test_shapes_flips<f32_t, nk_kernel_hausdorffs_packed_k, rocm_backend_t>",
-                    test_shapes_flips<f32_t, nk_kernel_hausdorffs_packed_k, rocm_backend_t, warp_pack_f32_rocm>, rocm,
-                    capability_best<shapes_capability_k, nk_hausdorffs_packed_f32_best>);
-    run_kernel_case("test_shapes_flips<f32_t, nk_kernel_chamfers_packed_k, rocm_backend_t>",
-                    test_shapes_flips<f32_t, nk_kernel_chamfers_packed_k, rocm_backend_t, warp_pack_f32_rocm>, rocm,
-                    capability_best<shapes_capability_k, nk_chamfers_packed_f32_best>);
     run_kernel_case("test_shapes_walkers<f16_t, rocm_backend_t>",
                     test_shapes_walkers<f16_t, rocm_backend_t, warp_pack_f16_rocm, walkers_f16_rocm>, rocm);
     run_kernel_case("test_shapes_walkers<f32_t, rocm_backend_t>",
@@ -247,27 +226,6 @@ nk_status_t walkers_f32_cuda(cuda_backend_t &backend, void const *const *a, void
 
 void run_shapes_cuda_cases() {
     nk_capability_t const cuda = shapes_capability_k;
-    run_kernel_case("test_rmsds_packed<f16_t, cuda_backend_t>(capability_best<nk_rmsds_packed_f16_best>)",
-                    test_rmsds_packed<f16_t, cuda_backend_t, warp_pack_f16_cuda>, cuda,
-                    capability_best<shapes_capability_k, nk_rmsds_packed_f16_best>);
-    run_kernel_case("test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t>",
-                    test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t, warp_pack_f16_cuda>, cuda,
-                    capability_best<shapes_capability_k, nk_hausdorffs_packed_f16_best>);
-    run_kernel_case("test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, cuda_backend_t>",
-                    test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, cuda_backend_t, warp_pack_f16_cuda>, cuda,
-                    capability_best<shapes_capability_k, nk_chamfers_packed_f16_best>);
-    run_kernel_case("test_rmsds_packed<f32_t, cuda_backend_t>(capability_best<nk_rmsds_packed_f32_best>)",
-                    test_rmsds_packed<f32_t, cuda_backend_t, warp_pack_f32_cuda>, cuda,
-                    capability_best<shapes_capability_k, nk_rmsds_packed_f32_best>);
-    run_kernel_case("test_rmsds_packed<f64_t, cuda_backend_t>(capability_best<nk_rmsds_packed_f64_best>)",
-                    test_rmsds_packed<f64_t, cuda_backend_t>, cuda,
-                    capability_best<shapes_capability_k, nk_rmsds_packed_f64_best>);
-    run_kernel_case("test_shapes_flips<f32_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t>",
-                    test_shapes_flips<f32_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t, warp_pack_f32_cuda>, cuda,
-                    capability_best<shapes_capability_k, nk_hausdorffs_packed_f32_best>);
-    run_kernel_case("test_shapes_flips<f32_t, nk_kernel_chamfers_packed_k, cuda_backend_t>",
-                    test_shapes_flips<f32_t, nk_kernel_chamfers_packed_k, cuda_backend_t, warp_pack_f32_cuda>, cuda,
-                    capability_best<shapes_capability_k, nk_chamfers_packed_f32_best>);
     run_kernel_case("test_shapes_walkers<f16_t, cuda_backend_t>",
                     test_shapes_walkers<f16_t, cuda_backend_t, warp_pack_f16_cuda, walkers_f16_cuda>, cuda);
     run_kernel_case("test_shapes_walkers<f32_t, cuda_backend_t>",

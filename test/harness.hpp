@@ -1109,12 +1109,6 @@ template <auto best_>
 inline constexpr auto cpu_best =
     [](auto... arguments) noexcept { return call_best<best_>(enabled_capabilities(), arguments...); };
 
-/** The dispatch point @p best_ over capability @p capability_ alone, in the shape of its
- *  capability kernels, so a registration tests one tier through the dispatched exports. */
-template <nk_capability_t capability_, auto best_>
-inline constexpr auto capability_best =
-    [](auto... arguments) noexcept { return call_best<best_>(capability_, arguments...); };
-
 /**
  *  @brief Compute the ULP, Units in Last Place, distance between two floating-point values.
  *
