@@ -1376,46 +1376,20 @@ where
     Ok((keys_tokens, keys_heads, keys_stride, values_stride))
 }
 
-/// Validates that `offsets` is cumulative and covers at most `tokens` rows.
+/// Validates that `offsets` bounds at least one segment and spans at most `tokens` rows; the
+/// kernels check the boundaries in between.
 fn validate_offsets(offsets: &[u32], tokens: usize) -> Result<usize, Error> {
-    let [_, .., last] = offsets else {
+    let [first, .., last] = offsets else {
         return Err(Error::DimensionMismatch { expected: 2, got: offsets.len() });
     };
-    for pair in offsets.windows(2) {
-        if pair[1] < pair[0] {
-            return Err(Error::InvalidShape {
-                axis: 0,
-                size: pair[1] as usize,
-                reason: "offsets must be non-decreasing",
-            });
-        }
+    // Not the kernels' ordering check: `last - first` sizes the pack and task grid before they run
+    if first > last {
+        return Err(Error::InvalidShape { axis: 0, size: *last as usize, reason: "offsets must not decrease" });
     }
-    let last = *last as usize;
-    if last > tokens {
-        return Err(Error::DimensionMismatch { expected: tokens, got: last });
+    if *last as usize > tokens {
+        return Err(Error::DimensionMismatch { expected: tokens, got: *last as usize });
     }
     Ok(offsets.len() - 1)
-}
-
-/// Validates that `key_lengths`, when given, holds one count per segment of `key_offsets`, none
-/// past its slot, including slots with spare rows.
-fn validate_lengths(key_offsets: &[u32], key_lengths: Option<&[u32]>) -> Result<(), Error> {
-    let Some(lengths) = key_lengths else {
-        return Ok(());
-    };
-    if lengths.len() + 1 != key_offsets.len() {
-        return Err(Error::DimensionMismatch { expected: key_offsets.len() - 1, got: lengths.len() });
-    }
-    for (pair, &length) in key_offsets.windows(2).zip(lengths) {
-        if length > pair[1] - pair[0] {
-            return Err(Error::InvalidShape {
-                axis: 0,
-                size: length as usize,
-                reason: "key lengths must fit between adjacent key offsets",
-            });
-        }
-    }
-    Ok(())
 }
 
 /// Everything a pack window needs once the geometry is validated and the buffer is sized.
@@ -1812,7 +1786,23 @@ impl<Scalar: Attention, Alloc: Allocator> AttentionPackedMatrix<Scalar, Alloc> {
         let key_value_packed = self.buffer.packed()?;
         let QueryPlan { query_head_count, query_stride, segment_count, scale } =
             Self::prepare_query(key_value_head_count, depth, queries, output, query_offsets, scale)?;
-        let query_token_count = query_offsets[segment_count] as usize;
+        let query_token_count = output.shape()[0];
+        // A GPU kernel derives its rows from each offset as given, so the host checks them first
+        if stream.capabilities().bits() & Capabilities::GPUS.bits() != 0 {
+            if let Some(pair) = query_offsets.windows(2).find(|pair| pair[1] < pair[0]) {
+                return Err(Error::InvalidShape {
+                    axis: 0,
+                    size: pair[1] as usize,
+                    reason: "offsets must be non-decreasing",
+                });
+            }
+            if query_offsets[segment_count] as usize > query_token_count {
+                return Err(Error::DimensionMismatch {
+                    expected: query_token_count,
+                    got: query_offsets[segment_count] as usize,
+                });
+            }
+        }
         unsafe {
             Scalar::attention_packed(
                 query_head_count,
@@ -1857,7 +1847,32 @@ impl<Scalar: Attention, Alloc: Allocator> AttentionPackedMatrix<Scalar, Alloc> {
     {
         let (tokens, heads, keys_stride, values_stride) = validate_attention_views(keys, values, depth)?;
         let segment_count = validate_offsets(key_offsets, tokens)?;
-        validate_lengths(key_offsets, key_lengths)?;
+        if let Some(lengths) = key_lengths
+            && lengths.len() != segment_count
+        {
+            return Err(Error::DimensionMismatch { expected: segment_count, got: lengths.len() });
+        }
+        // A GPU pack kernel consumes each offset and length as given, so the host checks every slot
+        if capabilities.bits() & Capabilities::GPUS.bits() != 0 {
+            for (segment, pair) in key_offsets.windows(2).enumerate() {
+                if pair[1] < pair[0] {
+                    return Err(Error::InvalidShape {
+                        axis: 0,
+                        size: pair[1] as usize,
+                        reason: "offsets must be non-decreasing",
+                    });
+                }
+                if let Some(lengths) = key_lengths
+                    && lengths[segment] > pair[1] - pair[0]
+                {
+                    return Err(Error::InvalidShape {
+                        axis: 0,
+                        size: lengths[segment] as usize,
+                        reason: "key lengths must fit between adjacent key offsets",
+                    });
+                }
+            }
+        }
         // Every plane spans its segment's whole slot, spare rows included, for appends to fill.
         let slot_rows = (key_offsets[segment_count] - key_offsets[0]) as usize;
         let size = Scalar::attention_pack_size(heads, depth, slot_rows, segment_count, capabilities)?;
@@ -1888,7 +1903,7 @@ impl<Scalar: Attention, Alloc: Allocator> AttentionPackedMatrix<Scalar, Alloc> {
         if key_value_head_count == 0 || query_head_count % key_value_head_count != 0 {
             return Err(Error::DimensionMismatch { expected: key_value_head_count, got: query_head_count });
         }
-        let segment_count = validate_offsets(query_offsets, query_tokens)?;
+        let segment_count = validate_offsets(query_offsets, usize::MAX)?;
         let row_values = query_head_count * depth;
         if output.shape() != [query_tokens, row_values] {
             return Err(Error::DimensionMismatch {
@@ -1909,71 +1924,6 @@ impl<Scalar: Attention, Alloc: Allocator> AttentionPackedMatrix<Scalar, Alloc> {
             scale: scale.unwrap_or_else(|| (depth as f32).rsqrt()),
         })
     }
-}
-
-/// Most windows one parallel attention call cuts its `(query token, head)` grid into.
-#[cfg(feature = "parallel")]
-const ATTENTION_WINDOWS_LIMIT: usize = 1024;
-
-/// The cost of one head of query `row` of a segment of `queries` queries over `keys` keys: the keys
-/// the band shows it, plus one for writing the row.
-#[cfg(feature = "parallel")]
-fn attention_row_cost(row: usize, queries: usize, keys: usize, keys_before: usize, keys_after: usize) -> u64 {
-    let position = keys as i64 - queries as i64 + row as i64;
-    let (begin, end) = if position < 0 {
-        let lag = position.unsigned_abs() as usize;
-        let end = keys_after.checked_sub(lag).map_or(0, |reach| reach.saturating_add(1).min(keys));
-        (0, end)
-    } else {
-        let lead = position as usize;
-        let end = lead.saturating_add(keys_after).saturating_add(1).min(keys);
-        (lead.saturating_sub(keys_before).min(keys), end)
-    };
-    (end.saturating_sub(begin) + 1) as u64
-}
-
-/// Cuts the `(query token, head)` grid into `bounds.len() - 1` windows of about equal cost, window
-/// `w` spanning tasks `bounds[w]..bounds[w + 1]`, cutting inside a token where a share ends, so a
-/// single decode token still spreads over its heads.
-#[cfg(feature = "parallel")]
-fn attention_windows(
-    query_offsets: &[u32],
-    key_lengths: &[u32],
-    head_count: usize,
-    keys_before: usize,
-    keys_after: usize,
-    bounds: &mut [usize],
-) {
-    let window_count = bounds.len() - 1;
-    let heads = head_count as u64;
-    let segments = || query_offsets.windows(2).zip(key_lengths);
-    let mut total = 0u64;
-    for (pair, &keys) in segments() {
-        let queries = (pair[1] - pair[0]) as usize;
-        for row in 0..queries {
-            total += attention_row_cost(row, queries, keys as usize, keys_before, keys_after) * heads;
-        }
-    }
-    let (mut done, mut window) = (0u64, 1usize);
-    bounds[0] = query_offsets[0] as usize * head_count;
-    for (pair, &keys) in segments() {
-        let queries = (pair[1] - pair[0]) as usize;
-        for row in 0..queries {
-            let cost = attention_row_cost(row, queries, keys as usize, keys_before, keys_after);
-            while window < window_count {
-                let target = total * window as u64 / window_count as u64;
-                if target > done + cost * heads {
-                    break;
-                }
-                let heads_before = if target > done { (target - done).div_ceil(cost) } else { 0 };
-                bounds[window] = (pair[0] as usize + row) * head_count + heads_before as usize;
-                window += 1;
-            }
-            done += cost * heads;
-        }
-    }
-    let grid_end = query_offsets[query_offsets.len() - 1] as usize * head_count;
-    bounds[window..].fill(grid_end);
 }
 
 #[cfg(feature = "parallel")]
@@ -2100,7 +2050,7 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
     /// Both matrices have contiguous rows of shape [tokens, query_heads × depth]. The query head
     /// count must be a multiple of `key_value_head_count`, and that count and `depth` must be the
     /// ones `packed` was packed with. Supply one more offset than there are segments in `packed`,
-    /// in nondecreasing order within the query rows. A scale of `None` selects 1 / √depth.
+    /// in nondecreasing order, the last equal to the query rows. A `None` scale is 1 / √depth.
     ///
     /// Each segment's queries align to the end of its keys, and query row `r` of a segment with
     /// `q` queries and `k` keys sees key `j` when `r + k - q - keys_before <= j <= r + k - q +
@@ -2216,8 +2166,8 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
     #[cfg(feature = "parallel")]
     #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
     /// Ragged attention parallelized over the `(query token, head)` task grid with a ForkUnion
-    /// thread pool, cut into a few windows of equal cost per thread, a row costing the keys it
-    /// sees, which it reads from the cache's directory. The band of visible keys is the one that
+    /// thread pool, cut into 16 windows of equal task counts per thread, which the pool hands out
+    /// dynamically to balance uneven rows. The band of visible keys is the one that
     /// [`attention_into`](Self::attention_into) takes.
     #[allow(clippy::too_many_arguments)]
     fn attention_parallel_into<PackedAlloc: Allocator, OutTensor, const OUT_MAX_RANK: usize>(
@@ -2255,20 +2205,14 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
         let out_ptr = fu::SyncMutPtr::new(output.as_mut_ptr());
         let offsets_ptr = fu::SyncConstPtr::new(query_offsets.as_ptr());
 
-        let query_token_count = query_offsets[segment_count] as usize;
+        let query_token_count = output.shape()[0];
+        let tasks_begin = query_offsets[0] as usize * query_head_count;
         let task_count = (query_offsets[segment_count] - query_offsets[0]) as usize * query_head_count;
         let threads = pool.threads_count();
-        let window_count = if threads > 1 { 4 * threads } else { 1 }.min(ATTENTION_WINDOWS_LIMIT).min(task_count);
-        let mut window_bounds = [0usize; ATTENTION_WINDOWS_LIMIT + 1];
-        attention_windows(
-            query_offsets,
-            shape.key_lengths,
-            query_head_count,
-            keys_before,
-            keys_after,
-            &mut window_bounds[..=window_count],
-        );
-        let window_bounds = &window_bounds;
+        // An empty grid still runs one window, so the kernel validates the offsets
+        let window_count = if threads > 1 { 16 * threads } else { 1 }.min(task_count.max(1));
+        let tasks_per_window = task_count / window_count;
+        let longer_windows = task_count % window_count;
         let failure = WorkerStatus::default();
         let failure = &failure;
         failure.record_dispatch(fu::for_n_dynamic(pool, window_count, move |window, _thread| {
@@ -2293,8 +2237,8 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
                     out_ptr.as_ptr(),
                     output_stride,
                     null_mut(),
-                    window_bounds[window],
-                    window_bounds[window + 1],
+                    tasks_begin + tasks_per_window * window + window.min(longer_windows),
+                    tasks_begin + tasks_per_window * (window + 1) + (window + 1).min(longer_windows),
                     Capabilities::CPUS,
                     null_mut(),
                 ));
@@ -2656,6 +2600,16 @@ mod tests {
                 keys.attention_into_on(&host_layout, heads, depth, &offsets, None, usize::MAX, 0, &mut found, scope)
             });
             assert_eq!(refused, Err(Error::KernelFailed { status: crate::Status::PackMismatch }));
+            let past_slot = unified_u32(&[25, 10]);
+            assert!(
+                AttentionPackedMatrix::new_on(&keys, &keys, depth, &offsets, Some(&past_slot), &stream, unified)
+                    .is_err()
+            );
+            let past_rows = unified_u32(&[0, 24, 41]);
+            let refused = stream.scope(|scope| {
+                keys.attention_into_on(&cache, heads, depth, &past_rows, None, usize::MAX, 0, &mut found, scope)
+            });
+            assert_eq!(refused, Err(Error::DimensionMismatch { expected: slots, got: 41 }));
         }
     }
 

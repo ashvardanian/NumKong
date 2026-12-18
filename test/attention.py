@@ -552,18 +552,54 @@ def test_attention_refuses_malformed_offsets_and_operands():
         nk.attention_packed(
             matrix, kv, query_offsets=np.array([4, 3], dtype=np.uint32), key_value_head_count=1, depth=128
         )
-    with pytest.raises(ValueError, match="exceed the number of provided query tokens"):
+    with pytest.raises(ValueError, match="unexpected dimensions"):  # offsets past the query rows
         nk.attention_packed(
             matrix, kv, query_offsets=np.array([0, 9], dtype=np.uint32), key_value_head_count=1, depth=128, keys_after=0
         )
+    for empty_grid in ([0, 0], [4, 2, 4]):  # no tasks between equal endpoints, still refused
+        with pytest.raises(ValueError, match="unexpected dimensions"):
+            nk.attention_packed(
+                matrix, kv, query_offsets=np.array(empty_grid, dtype=np.uint32), key_value_head_count=1, depth=128
+            )
     with pytest.raises(TypeError):  # the old diagonal and window keywords are gone
         nk.attention_packed(matrix, kv, query_offsets=offsets, key_value_head_count=1, depth=128, window=4)
     with pytest.raises(ValueError, match="key_offsets must not decrease"):
+        nk.attention_pack(matrix, matrix, key_offsets=np.array([4, 0], dtype=np.uint32), depth=128)
+    with pytest.raises(ValueError, match="unexpected dimensions"):  # a decrease the kernel finds
         nk.attention_pack(matrix, matrix, key_offsets=np.array([0, 4, 2], dtype=np.uint32), depth=128)
-    with pytest.raises(ValueError, match="must fit between adjacent key_offsets"):  # a length past its slot
+    with pytest.raises(ValueError, match="unexpected dimensions"):  # a length past its slot
         nk.attention_pack(matrix, matrix, key_offsets=offsets, key_lengths=np.array([5], dtype=np.uint32), depth=128)
     with pytest.raises(TypeError):  # missing depth for a 2-D input
         nk.attention_pack(matrix, matrix, key_offsets=offsets)
+    if not GPU:
+        return
+    device_matrix, device_offsets = matrix.copy(capabilities=GPU), nk.Tensor(offsets).copy(capabilities=GPU)
+    storage = nk.zeros(
+        (nk.AttentionPackedMatrix.pack_size(1, 128, 4, 1, dtype="bfloat16", capabilities=GPU),), dtype="uint8"
+    ).copy(capabilities=GPU)
+    with pytest.raises(ValueError, match="must fit between adjacent key_offsets"):  # a GPU length past its slot
+        nk.attention_pack(
+            device_matrix,
+            device_matrix,
+            key_offsets=device_offsets,
+            key_lengths=nk.Tensor(np.array([5], dtype=np.uint32)).copy(capabilities=GPU),
+            depth=128,
+            out=storage,
+            capabilities=GPU,
+        )
+    device_kv = nk.attention_pack(
+        device_matrix, device_matrix, key_offsets=device_offsets, depth=128, out=storage, capabilities=GPU
+    )
+    with pytest.raises(ValueError, match="exceed the number of provided query tokens"):  # GPU offsets past the rows
+        nk.attention_packed(
+            device_matrix,
+            device_kv,
+            query_offsets=nk.Tensor(np.array([0, 9], dtype=np.uint32)).copy(capabilities=GPU),
+            key_value_head_count=1,
+            depth=128,
+            out=nk.zeros((4, 128), dtype="float32").copy(capabilities=GPU),
+            capabilities=GPU,
+        )
 
 
 def baseline_rope(x, cos, sin, head_count, depth):

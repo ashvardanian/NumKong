@@ -79,8 +79,12 @@ typedef struct attention_task_t {
 static nk_status_t attention_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
     attention_task_t const *task = (attention_task_t const *)context;
     attention_arguments_t const *arguments = &task->arguments;
-    nk_size_t const tasks_begin = task->tasks_begin + task->task_count * tile_index / task->window_count;
-    nk_size_t const tasks_end = task->tasks_begin + task->task_count * (tile_index + 1) / task->window_count;
+    nk_size_t const tasks_per_window = task->task_count / task->window_count;
+    nk_size_t const longer_windows = task->task_count % task->window_count;
+    nk_size_t const tasks_begin = task->tasks_begin + tasks_per_window * tile_index +
+                                  nk_min_of_two(tile_index, longer_windows);
+    nk_size_t const tasks_end = task->tasks_begin + tasks_per_window * (tile_index + 1) +
+                                nk_min_of_two(tile_index + 1, longer_windows);
     return task->kernel(arguments->head_count, arguments->key_value_head_count, arguments->depth,
                         arguments->query_offsets, arguments->query_token_count, arguments->scale,
                         arguments->keys_before, arguments->keys_after, arguments->queries, arguments->query_stride,
@@ -457,17 +461,22 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
             goto cleanup;
         }
     }
-    for (nk_size_t segment = 0; segment < segment_count; ++segment) {
+    // A GPU pack kernel consumes each offset and length as given, so the host checks every slot
+    for (nk_size_t segment = 0; on_gpu && segment < segment_count; ++segment) {
         nk_size_t const first = key_offsets[segment], slot_end = key_offsets[segment + 1];
         if (first > slot_end) {
             PyErr_SetString(PyExc_ValueError, "key_offsets must not decrease");
             goto cleanup;
         }
-        nk_size_t const count = key_lengths ? key_lengths[segment] : slot_end - first;
-        if (count > slot_end - first) {
+        if (key_lengths && key_lengths[segment] > slot_end - first) {
             PyErr_SetString(PyExc_ValueError, "key_lengths must fit between adjacent key_offsets");
             goto cleanup;
         }
+    }
+    // Not the kernel's ordering check: the span sizes the pack before any kernel runs
+    if (key_offsets[0] > key_offsets[segment_count]) {
+        PyErr_SetString(PyExc_ValueError, "key_offsets must not decrease");
+        goto cleanup;
     }
     if ((nk_size_t)key_offsets[segment_count] > k_tokens) {
         PyErr_SetString(PyExc_ValueError, "key_offsets exceed the number of provided tokens");
@@ -552,9 +561,9 @@ char const doc_attention_packed[] =                                             
     "  q (array_like): Query tokens, 2-D (tokens, heads*depth) or 3-D\n"                               //
     "    (tokens, heads, depth), same dtype and device as the packed KV-cache.\n"                      //
     "  kv (AttentionPackedMatrix): Packed KV-cache from attention_pack().\n"                           //
-    "  query_offsets (u32 array): Cumulative query offsets, length segments+1;\n"                      //
-    "    arange(segments+1) turns the call into a batched single-query pool. A GPU reads\n"            //
-    "    it too, so there it sits in pinned or unified memory.\n"                                      //
+    "  query_offsets (u32 array): Cumulative query offsets, length segments+1, the last equal to\n"    //
+    "    the query tokens; arange(segments+1) turns the call into a batched single-query pool.\n"      //
+    "    A GPU reads it too, so there it sits in pinned or unified memory.\n"                          //
     "  key_value_head_count (int): The K/V heads kv was packed with, dividing the query heads.\n"      //
     "  depth (int, optional): Values per head, required for a 2-D q to split its rows.\n"              //
     "  out (Tensor, optional): Pre-allocated f32 output of the same shape as q; required, on\n"        //
@@ -692,13 +701,19 @@ static int attention_arguments_parse_(char const *name, PyObject *queries_object
         goto release_query_offsets;
     }
     nk_size_t const segment_count = query_offsets_count - 1;
-    for (nk_size_t i = 0; i < segment_count; ++i) {
-        if (query_offsets[i] > query_offsets[i + 1]) {
+    // Not the kernel's ordering check: the span sizes the task grid before any kernel runs
+    if (query_offsets[0] > query_offsets[segment_count]) {
+        PyErr_SetString(PyExc_ValueError, "query_offsets must not decrease");
+        goto release_query_offsets;
+    }
+    // A GPU kernel derives its rows from each offset as given, so the host checks them first
+    for (nk_size_t segment = 0; gpu && segment < segment_count; ++segment) {
+        if (query_offsets[segment] > query_offsets[segment + 1]) {
             PyErr_SetString(PyExc_ValueError, "query_offsets must not decrease");
             goto release_query_offsets;
         }
     }
-    if ((nk_size_t)query_offsets[segment_count] > query_tokens) {
+    if (gpu && (nk_size_t)query_offsets[segment_count] > query_tokens) {
         PyErr_SetString(PyExc_ValueError, "query_offsets exceed the number of provided query tokens");
         goto release_query_offsets;
     }
@@ -741,7 +756,7 @@ static int attention_arguments_parse_(char const *name, PyObject *queries_object
     arguments->depth = depth;
     arguments->query_offsets = query_offsets;
     arguments->segment_count = segment_count;
-    arguments->query_token_count = query_offsets[segment_count];
+    arguments->query_token_count = query_tokens;
     arguments->query_stride = query_stride;
     arguments->output_stride = row_values * sizeof(nk_f32_t);
     arguments->scale = scale;
@@ -871,10 +886,11 @@ PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t
         return attention_buffers_release_(&buffers);
     nk_u32_t const *query_offsets = task.arguments.query_offsets;
     task.tasks_begin = query_offsets[0] * task.arguments.head_count;
-    task.task_count = task.arguments.query_token_count * task.arguments.head_count - task.tasks_begin;
+    task.task_count = query_offsets[task.arguments.segment_count] * task.arguments.head_count - task.tasks_begin;
     // A GPU covers every row itself, in one launch, and its packed header is not host memory
-    task.window_count = !on_gpu && threads > 1 ? 64 * threads : 1;
-    if (!on_gpu && task.window_count > task.task_count) task.window_count = task.task_count;
+    task.window_count = !on_gpu && threads > 1 ? 16 * threads : 1;
+    // An empty grid still runs one window, so the kernel validates the offsets
+    if (!on_gpu && task.window_count > task.task_count) task.window_count = task.task_count ? task.task_count : 1;
     PyThreadState *save = PyEval_SaveThread();
     nk_status_t status = nk_py_workspace_begin(&scratch, record, on_gpu ? 1 : threads, capabilities, stream);
     task.arguments.workspace = scratch.data, task.arguments.workspace_bytes = scratch.slot_bytes;
@@ -1172,7 +1188,7 @@ static PyObject *attention_workspace_common_(char const *name, nk_kernel_kind_t 
     if (!parsed || !attention_parse_u32_vector(query_offsets_object, "query_offsets", &query_offsets,
                                                &query_offsets_backing, &offsets, &offsets_count))
         return NULL;
-    arguments.query_token_count = offsets_count ? offsets[offsets_count - 1] : 0;
+    arguments.query_token_count = tokens;
     PyBuffer_Release(&query_offsets);
     nk_workspace_t record;
     if (!attention_workspace_record_(kind, packed->dtype, capabilities, &arguments, &record)) return NULL;

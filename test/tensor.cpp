@@ -1175,6 +1175,11 @@ error_stats_t test_tensor_attention() {
                                          nk::vector_view<nk_u32_t>(overfull_lengths, 2u),
                                          packed) == nk::status_t::unexpected_dimensions_k,
                       "keys must fit their slot");
+    nk_u32_t const past_rows[] = {0, tokens + 1};
+    stats.expect_true(
+        nk::attention_pack(keys.value.view(), values.value.view(), nk::vector_view<nk_u32_t>(past_rows, 2u), {},
+                           packed) == nk::status_t::unexpected_dimensions_k,
+        "slots must not run past the key rows");
     return stats;
 }
 

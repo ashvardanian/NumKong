@@ -851,7 +851,7 @@ query_gradient, key_gradient, value_gradient = nk.attention_packed_gradients(
 ```
 
 `query_gradient=` takes a pre-allocated `(tokens, heads * depth)` f32 tensor, whose rows may sit in a wider buffer.
-With `threads=`, attention cuts its grid of query tokens × heads into a few windows of equal cost per thread, so a single decode token still spreads over its heads.
+With `threads=`, attention cuts its grid of query tokens × heads into 16 windows of equal task counts per thread, which the pool hands out dynamically, so a single decode token still spreads over its heads.
 
 ## Training Gradients
 

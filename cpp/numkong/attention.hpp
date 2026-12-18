@@ -211,11 +211,12 @@ expected<attention_packed_shape_t> attention_packed_shape(
  *
  *  Segment @c s holds <tt>key_lengths[s]</tt> keys starting at <tt>key_offsets[s]</tt>.
  *  The caller supplies contiguous host-readable directories. A GPU pack also needs access to them
- *  from the device. Keep the directories, keys and values alive until it finishes. Slots may
- *  reserve future rows beyond the live tokens supplied by the caller.
+ *  from the device. Keep the directories, keys and values alive until it finishes. The keys and
+ *  values span every slot's rows, spare ones included, as the last offset counts them.
  *
  *  @par Statuses:
- *  - @c unexpected_dimensions_k The views or directories disagree or live rows exceed input.
+ *  - @c unexpected_dimensions_k The views or directories disagree, or the offsets decrease overall
+ *    or run past the rows of @p keys.
  *  - A failed allocation returns its status and preserves the previous cache.
  *  - A pack kernel failure empties the owner while retaining its storage.
  */
@@ -233,6 +234,9 @@ status_t attention_pack(keys_type_ const &keys, values_type_ const &values, vect
         return status_t::unexpected_dimensions_k;
     for (std::size_t axis = 0; axis != 3; ++axis)
         if (keys.extent(axis) != values.extent(axis)) return status_t::unexpected_dimensions_k;
+    // Not the kernels' ordering check: the span sizes the reservation before any kernel runs
+    if (key_offsets[0] > key_offsets[segments] || key_offsets[segments] > keys.extent(0))
+        return status_t::unexpected_dimensions_k;
     std::size_t const heads = keys.extent(1), depth = keys.extent(2);
     std::size_t const tokens = key_offsets[segments] - key_offsets[0];
     auto const [bytes, size_status] = attention_pack_size<value_type_>(heads, depth, tokens, segments, capabilities);

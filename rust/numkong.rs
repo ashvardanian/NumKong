@@ -408,6 +408,21 @@ mod tests {
 
         // Tasks are independent and write disjoint rows, each the mean token index of its segment
         assert_slices_close(parallel.as_slice(), sequential.as_slice(), "attention_parallel_into");
+        // An empty task grid still reaches the kernel, which refuses offsets short of the rows
+        for malformed in [[0u32; 6], [0u32, 7, 0, 0, 0, 0]] {
+            let refused = keys.view().attention_parallel_into(
+                &kv,
+                heads,
+                depth,
+                &malformed,
+                None,
+                usize::MAX,
+                usize::MAX,
+                &mut parallel,
+                &mut pool,
+            );
+            assert!(refused.is_err(), "{malformed:?}");
+        }
     }
 
     /// Exercises the Wave 2 attention surface: the `pack_size` query, the `new` / `attention` /
