@@ -453,7 +453,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_symmetric_f32_smef64_streaming_( /
 
     svbool_t const predicate_all_b64x = svptrue_b64();
 
-    nk_align_(64) nk_f64_t a_buffer[8][8];
+    nk_align_(64) nk_f64_t a_buffer[nk_sme_max_tile_k / 2][nk_sme_max_tile_k / 2];
 
     rows_end = nk_min_of_two(rows_end, vector_count);
     nk_size_t const column_tile_count = nk_size_divide_round_up_(vector_count, tile_dimension);
@@ -1000,7 +1000,7 @@ NUMKONG_INLINE void nk_dots_non_finite_symmetric_f64_smef64_( //
         predicate_all_b64x, svmax_s64_x(predicate_all_b64x, row_exponents_i64x, column_exponents_i64x),
         nk_exponent_non_finite_f64_k);
     if (!svptest_any(predicate_all_b64x, non_finite_b64x)) return;
-    nk_align_(64) nk_i64_t row_exponents[8], column_exponents[8];
+    nk_align_(64) nk_i64_t row_exponents[nk_sme_max_tile_k / 2], column_exponents[nk_sme_max_tile_k / 2];
     svst1_s64(predicate_all_b64x, row_exponents, row_exponents_i64x);
     svst1_s64(predicate_all_b64x, column_exponents, column_exponents_i64x);
     for (nk_size_t row = 0; row < rows; row++) {
@@ -1030,7 +1030,9 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_symmetric_f64_smef64_streaming_( /
     svbool_t const predicate_all_b64x = svptrue_b64();
     svfloat64_t const zeros_f64x = svdup_f64(0.0);
     nk_size_t const ring_steps = 2 * tile_dimension; // two batches, one staged ahead
-    nk_align_(64) nk_f64_t sums[8][8], row_steps[2 * 8 * 8], column_steps[2 * 8 * 8];
+    nk_align_(64) nk_f64_t sums[nk_sme_max_tile_k / 2][nk_sme_max_tile_k / 2];
+    nk_align_(64) nk_f64_t row_steps[nk_sme_max_tile_k * nk_sme_max_tile_k / 2];
+    nk_align_(64) nk_f64_t column_steps[nk_sme_max_tile_k * nk_sme_max_tile_k / 2];
 
     for (nk_size_t row_tile_start = rows_begin; row_tile_start < rows_end && row_tile_start < vector_count;
          row_tile_start += tile_dimension) {
@@ -1247,7 +1249,7 @@ NUMKONG_INLINE void nk_dots_non_finite_packed_f64_smef64_( //
         predicate_all_b64x, svmax_s64_x(predicate_all_b64x, row_exponents_i64x, column_exponents_i64x),
         nk_exponent_non_finite_f64_k);
     if (!svptest_any(predicate_all_b64x, non_finite_b64x)) return;
-    nk_align_(64) nk_i64_t row_exponents[8], column_exponents[8];
+    nk_align_(64) nk_i64_t row_exponents[nk_sme_max_tile_k / 2], column_exponents[nk_sme_max_tile_k / 2];
     svst1_s64(predicate_all_b64x, row_exponents, row_exponents_i64x);
     svst1_s64(predicate_all_b64x, column_exponents, column_exponents_i64x);
     for (nk_size_t row = 0; row < rows; row++) {
@@ -1277,7 +1279,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_f64_smef64_streaming_( //
     nk_f64_t const *tiles = (nk_f64_t const *)((char const *)b_packed + nk_dots_tiles_offset_f64_smef64_(columns));
     svbool_t const predicate_all_b64x = svptrue_b64();
     svfloat64_t const zeros_f64x = svdup_f64(0.0);
-    nk_align_(64) nk_f64_t sums[8][8];
+    nk_align_(64) nk_f64_t sums[nk_sme_max_tile_k / 2][nk_sme_max_tile_k / 2];
 
     for (nk_size_t row_start = 0; row_start < rows; row_start += tile_dimension) {
         nk_size_t const rows_remaining = (row_start + tile_dimension <= rows) ? tile_dimension : (rows - row_start);
