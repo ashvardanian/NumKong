@@ -258,23 +258,30 @@ NUMKONG_INLINE nk_status_t nk_abort_metal_(nk_metal_call_t *call, nk_status_t st
  */
 NUMKONG_INLINE void *nk_pipeline_metal_(nk_metal_context_t *context, char const *source, char const *name,
                                         nk_size_t language_version) {
-    void *library = NULL;
+    void *library = NULL, *pipeline = NULL;
     os_unfair_lock_lock(&context->lock);
     for (nk_size_t index = 0; index != context->pipelines_count; ++index) {
         nk_metal_pipeline_t const *const entry = context->pipelines + index;
-        if (entry->language_version != language_version || (entry->source != source && strcmp(entry->source, source)))
-            continue;
+        if (entry->source != source || entry->language_version != language_version) continue;
         library = entry->library;
         if (strcmp(entry->name, name)) continue;
-        void *const pipeline = entry->pipeline;
+        pipeline = entry->pipeline;
         os_unfair_lock_unlock(&context->lock);
         return pipeline;
     }
+    // Equal sources embedded by different tier objects share one compiled library.
+    for (nk_size_t index = 0; !library && index != context->pipelines_count; ++index)
+        if (context->pipelines[index].language_version == language_version &&
+            !strcmp(context->pipelines[index].source, source))
+            library = context->pipelines[index].library;
+    for (nk_size_t index = 0; library && !pipeline && index != context->pipelines_count; ++index)
+        if (context->pipelines[index].library == library && !strcmp(context->pipelines[index].name, name))
+            pipeline = context->pipelines[index].pipeline;
     nk_metal_pipeline_t *const pipelines = (nk_metal_pipeline_t *)nk_reserve_metal_(
         context->pipelines, context->pipelines_count, &context->pipelines_capacity, sizeof(nk_metal_pipeline_t));
     if (!pipelines) {
         os_unfair_lock_unlock(&context->lock);
-        return NULL;
+        return pipeline;
     }
     context->pipelines = pipelines;
     int const new_library = !library;
@@ -293,8 +300,7 @@ NUMKONG_INLINE void *nk_pipeline_metal_(nk_metal_context_t *context, char const 
             &error);
         nk_do_metal_(options, "release");
     }
-    void *pipeline = NULL;
-    if (library) {
+    if (library && !pipeline) {
         void *const function = ((void *(*)(void *, SEL, void *))objc_msgSend)(
             library, sel_registerName("newFunctionWithName:"), nk_string_metal_(name));
         if (function) {
