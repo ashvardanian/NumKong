@@ -27,6 +27,26 @@
 #include "numkong/types.h"        // `nk_size_t`, `NUMKONG_ARCH_METAL_`
 #include "numkong/capabilities.h" // `nk_cap_metal_k`, `nk_capability_t`
 
+/** The threads a GPU core of an Apple family keeps live, as CUDA's maxThreadsPerMultiProcessor. */
+typedef struct {
+    nk_size_t family, threads;
+} nk_core_limits_metal_t;
+
+/** Per-core limits by family, newest first, the last serving every older family. */
+static nk_core_limits_metal_t const nk_core_limits_metal_[] = {
+    {1010, 2048}, // `MTLGPUFamilyApple10`: counted on an M5 Pro as live threadgroups times their threads
+    {1009, 2048}, // `MTLGPUFamilyApple9`: carried from Apple10
+};
+
+/** The threads a GPU core of Apple @p family keeps live, an older family reading the oldest row,
+ *  for a caller that probes its device's family itself. */
+NUMKONG_INLINE nk_size_t nk_core_threads_metal_(nk_size_t family) {
+    nk_core_limits_metal_t const *limits = nk_core_limits_metal_;
+    nk_core_limits_metal_t const *const oldest = limits + sizeof(nk_core_limits_metal_) / sizeof(*limits) - 1;
+    while (limits != oldest && family < limits->family) ++limits;
+    return limits->threads;
+}
+
 #if NUMKONG_ARCH_METAL_
 #include <TargetConditionals.h> // `TARGET_OS_OSX`
 #include <os/lock.h>            // `os_unfair_lock`
@@ -409,10 +429,18 @@ NUMKONG_INLINE nk_size_t nk_cores_metal_(void *device) {
 #endif
 }
 
-/** The groups of @p threads running @p pipeline resident at once, as CUDA's SMs × blocks per SM. */
+/** The groups of @p threads running @p pipeline resident at once, as CUDA's SMs × blocks per SM:
+ *  the GPU cores times the threadgroups of @p threads a core of the device's family keeps live. */
 NUMKONG_INLINE nk_size_t nk_resident_groups_metal_(nk_metal_context_t const *context, void *pipeline,
                                                    nk_size_t threads) {
-    nk_size_t const per_core = nk_count_metal_(pipeline, "maxTotalThreadsPerThreadgroup") / threads;
+    nk_unused_(pipeline);
+    SEL const supports = sel_registerName("supportsFamily:");
+    nk_core_limits_metal_t const *limits = nk_core_limits_metal_;
+    nk_core_limits_metal_t const *const oldest = limits + sizeof(nk_core_limits_metal_) / sizeof(*limits) - 1;
+    while (limits != oldest &&
+           !((signed char (*)(void *, SEL, nk_size_t))objc_msgSend)(context->device, supports, limits->family))
+        ++limits;
+    nk_size_t const per_core = limits->threads / threads;
     return context->cores * (per_core ? per_core : 1);
 }
 

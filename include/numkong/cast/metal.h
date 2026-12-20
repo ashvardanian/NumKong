@@ -41,8 +41,8 @@ static char const nk_cast_source_metal_[] = {
 #pragma clang diagnostic pop
 #endif
 
-/** Threads of every cast threadgroup, and the most threadgroups one launch loops over. */
-enum { nk_cast_threads_metal_k = 256, nk_cast_groups_metal_k = 65535 };
+/** Threads of every cast threadgroup. */
+enum { nk_cast_threads_metal_k = 256 };
 
 /** The launch record of a bulk cast, laid out as the kernels' record of the same name: the GPU
  *  addresses of both ends, then their plan. */
@@ -80,8 +80,8 @@ NUMKONG_CONSTEXPR int nk_dtype_bytes_metal_(nk_dtype_t dtype, nk_size_t count, n
 }
 
 /**
- *  @brief Encodes @p kernel over @p threads threads, at most as many threadgroups as a launch
- *      spreads its loop over, then commits it.
+ *  @brief Encodes @p kernel over @p threads threads, at most as many threadgroups as stay
+ *      resident, then commits it.
  *  @param[in] pointers Host addresses of the operands whose GPU addresses open @p arguments, in
  *      order, null for one the kernel leaves unread, which gets the address 0.
  *  @param[in] bytes The bytes each operand spans.
@@ -109,8 +109,9 @@ NUMKONG_INLINE nk_status_t nk_cast_call_metal_(char const *kernel, void const *c
     // Every launch record opens with its operands' addresses, which the static assertions above pin
     memcpy(arguments, addresses, addresses_count * sizeof(nk_u64_t));
     nk_bind_bytes_metal_(call.encoder, arguments, arguments_bytes, 0);
+    nk_size_t const resident = nk_resident_groups_metal_(call.context, pipeline, nk_cast_threads_metal_k);
     nk_size_t groups = nk_size_divide_round_up_(threads, nk_cast_threads_metal_k);
-    if (groups > nk_cast_groups_metal_k) groups = nk_cast_groups_metal_k;
+    if (groups > resident) groups = resident;
     nk_metal_size_t const grid = {groups, 1, 1}, group = {nk_cast_threads_metal_k, 1, 1};
     return nk_dispatch_metal_(&call, grid, group);
 }
