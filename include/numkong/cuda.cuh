@@ -129,7 +129,7 @@ NUMKONG_INLINE int nk_mapped_read_write_cuda_(void const *address, int device) {
     void *entry = 0;
     enum cudaDriverEntryPointQueryResult found;
     if (cudaGetDriverEntryPointByVersion("cuMemGetAccess", &entry, 12000, cudaEnableDefault, &found) != cudaSuccess ||
-        found != cudaDriverEntryPointSuccess)
+        found != cudaDriverEntryPointSuccess || !entry)
         return 0;
     nk_memory_access_cuda_t const access = (nk_memory_access_cuda_t)entry;
     unsigned long long flags = 0;
