@@ -14,11 +14,11 @@
  *  __lasx_xvst(v, address, 0)     XVST              256-bit aligned/unaligned store
  *  @endverbatim
  *
- *  LASX is a 256-bit extension; all vector registers are 256-bit @c __m256i. For 128-bit
- *  @c nk_b128_vec_t operations, @c __lasx_xvld safely loads into the low 128 bits — the high 128
- *  bits are zeroed or undefined depending on context. For 128-bit stores we use @c memcpy to avoid
- *  writing beyond the intended 16 bytes. LASX lacks masked load/store instructions, so partial
- *  loads shift overlapping reads into place and partial stores use LSX element stores.
+ *  LASX is a 256-bit extension; all vector registers are 256-bit @c __m256i. @c __lasx_xvld always
+ *  reads 32 bytes, so 128-bit @c nk_b128_vec_t loads and loads of 16 one-byte codes read their 16
+ *  bytes with @c __lsx_vld, and 128-bit stores write exactly 16 bytes with @c __lsx_vst. LASX lacks
+ *  masked load/store instructions, so partial loads shift overlapping reads into place and partial
+ *  stores use LSX element stores.
  */
 #ifndef NUMKONG_CAST_LOONGSONASX_H
 #define NUMKONG_CAST_LOONGSONASX_H
@@ -283,7 +283,8 @@ NUMKONG_INLINE void nk_partial_load_e2m3x32_to_i8x32_loongsonasx_(void const *sr
 }
 
 NUMKONG_INLINE void nk_load_e3m2x16_to_i16x16_loongsonasx_(void const *src, nk_b256_vec_t *dst) {
-    dst->ymm = nk_e3m2x16_to_i16x16_loongsonasx_(__lasx_vext2xv_hu_bu(__lasx_xvld(src, 0)));
+    __m256i const codes_u8x32 = nk_lasx_castsi128_si256_loongsonasx_(__lsx_vld(src, 0));
+    dst->ymm = nk_e3m2x16_to_i16x16_loongsonasx_(__lasx_vext2xv_hu_bu(codes_u8x32));
 }
 
 NUMKONG_INLINE void nk_partial_load_e3m2x16_to_i16x16_loongsonasx_(void const *src, nk_b256_vec_t *dst, nk_size_t n) {
@@ -308,7 +309,7 @@ NUMKONG_INLINE __m256i nk_e5m2x16_to_bf16x16_loongsonasx_(nk_b256_vec_t const *c
 
 NUMKONG_INLINE void nk_load_e4m3x16_to_bf16x16_loongsonasx_(void const *src, nk_b256_vec_t *dst) {
     nk_b256_vec_t codes_vec;
-    codes_vec.ymm = __lasx_xvld(src, 0);
+    codes_vec.ymm = nk_lasx_castsi128_si256_loongsonasx_(__lsx_vld(src, 0));
     dst->ymm = nk_e4m3x16_to_bf16x16_loongsonasx_(&codes_vec);
 }
 
@@ -320,7 +321,7 @@ NUMKONG_INLINE void nk_partial_load_e4m3x16_to_bf16x16_loongsonasx_(void const *
 
 NUMKONG_INLINE void nk_load_e5m2x16_to_bf16x16_loongsonasx_(void const *src, nk_b256_vec_t *dst) {
     nk_b256_vec_t codes_vec;
-    codes_vec.ymm = __lasx_xvld(src, 0);
+    codes_vec.ymm = nk_lasx_castsi128_si256_loongsonasx_(__lsx_vld(src, 0));
     dst->ymm = nk_e5m2x16_to_bf16x16_loongsonasx_(&codes_vec);
 }
 
