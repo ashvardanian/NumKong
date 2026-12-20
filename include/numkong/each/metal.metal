@@ -280,10 +280,10 @@ inline float nk_each_add_metal_(float a, float b) {
     int a_exponent, b_exponent;
     float const a_mantissa = nk_cross_float_mantissa_metal_(a, a_exponent);
     float const b_mantissa = nk_cross_float_mantissa_metal_(b, b_exponent);
-    nk_cross_scaled_sum_metal_t state = {float2(0), 0};
-    nk_cross_scaled_add_metal_(state, a_mantissa, a_exponent);
-    nk_cross_scaled_add_metal_(state, b_mantissa, b_exponent);
-    return as_type<float>(nk_cross_scaled_bits_metal_(state.sum, state.exponent));
+    nk_cross_wide_sum_t state = {float2(0), 0};
+    nk_cross_wide_add_metal_(&state, a_mantissa, a_exponent);
+    nk_cross_wide_add_metal_(&state, b_mantissa, b_exponent);
+    return as_type<float>(nk_cross_wide_bits_metal_(state.sum, state.exponent));
 }
 
 /** Stamps the sum of @p input_type on the Metal capability @p isa_suffix, as

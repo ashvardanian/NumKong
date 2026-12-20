@@ -18,7 +18,8 @@
  *
  *  Written in C, as every GPU header in this library is. Metal's API is Objective-C, reached here
  *  through @c objc_msgSend cast to each call's exact prototype, so no Objective-C translation unit
- *  is needed and a C or C++ caller links against Metal and Foundation alone.
+ *  is needed and a C or C++ caller links against Metal and Foundation, plus IOKit and
+ *  CoreFoundation on macOS for the GPU core count.
  */
 #ifndef NUMKONG_METAL_H
 #define NUMKONG_METAL_H
@@ -33,6 +34,10 @@
 #include <objc/runtime.h>       // `sel_registerName`, `objc_getClass`
 #include <stdlib.h>             // `malloc`, `realloc`, `free`
 #include <string.h>             // `strcmp`, `memmove`
+#if TARGET_OS_OSX
+#include <CoreFoundation/CoreFoundation.h> // `CFNumberGetValue`
+#include <IOKit/IOKitLib.h>                // `IORegistryEntrySearchCFProperty`
+#endif
 
 #if defined(__cplusplus)
 extern "C" {
@@ -142,9 +147,11 @@ typedef struct {
     nk_size_t commands_count, commands_capacity, waiters;
 } nk_metal_pending_t;
 
-/** Per-device allocations, pending work, and compiled kernels, guarded by one lock. */
+/** Per-device allocations, pending work, and compiled kernels, guarded by one lock, beside the
+ *  device's GPU core count. */
 typedef struct {
     void *device, *queue;
+    nk_size_t cores;
     os_unfair_lock lock;
     nk_metal_block_t *blocks;
     nk_size_t blocks_count, blocks_capacity;
@@ -161,6 +168,9 @@ typedef struct {
 } nk_metal_call_t;
 
 enum { nk_metal_contexts_max_k = 8 };
+
+/** The fewest GPU cores of any Apple device that runs Metal 3, the A13. */
+enum { nk_cores_min_metal_k = 4 };
 
 /** The device contexts and the lock guarding their initialization. */
 NUMKONG_API nk_metal_context_t *nk_contexts_metal_(os_unfair_lock_t *contexts_lock);
@@ -378,6 +388,34 @@ NUMKONG_INLINE nk_status_t nk_dispatch_metal_(nk_metal_call_t *call, nk_metal_si
     return nk_abort_metal_(call, commands ? nk_success_k : nk_bad_alloc_k);
 }
 
+/** The GPU cores of @p device from the IORegistry, or @c nk_cores_min_metal_k without a count. */
+NUMKONG_INLINE nk_size_t nk_cores_metal_(void *device) {
+#if TARGET_OS_OSX
+    io_service_t const service = IOServiceGetMatchingService(
+        0, IORegistryEntryIDMatching((uint64_t)nk_count_metal_(device, "registryID")));
+    if (!service) return nk_cores_min_metal_k;
+    CFTypeRef const count = IORegistryEntrySearchCFProperty(service, kIOServicePlane, CFSTR("gpu-core-count"),
+                                                            kCFAllocatorDefault,
+                                                            kIORegistryIterateRecursively | kIORegistryIterateParents);
+    IOObjectRelease(service);
+    long long cores = 0;
+    if (count && CFGetTypeID(count) == CFNumberGetTypeID())
+        CFNumberGetValue((CFNumberRef)count, kCFNumberLongLongType, &cores);
+    if (count) CFRelease(count);
+    return cores > 0 ? (nk_size_t)cores : nk_cores_min_metal_k;
+#else
+    nk_unused_(device);
+    return nk_cores_min_metal_k;
+#endif
+}
+
+/** The groups of @p threads running @p pipeline resident at once, as CUDA's SMs × blocks per SM. */
+NUMKONG_INLINE nk_size_t nk_resident_groups_metal_(nk_metal_context_t const *context, void *pipeline,
+                                                   nk_size_t threads) {
+    nk_size_t const per_core = nk_count_metal_(pipeline, "maxTotalThreadsPerThreadgroup") / threads;
+    return context->cores * (per_core ? per_core : 1);
+}
+
 NUMKONG_INLINE nk_metal_context_t *nk_context_metal_(nk_stream_t stream) {
     os_unfair_lock_t contexts_lock;
     nk_metal_context_t *const contexts = nk_contexts_metal_(&contexts_lock);
@@ -394,6 +432,7 @@ NUMKONG_INLINE nk_metal_context_t *nk_context_metal_(nk_stream_t stream) {
             context = &contexts[index];
             context->device = nk_get_metal_(device, "retain");
             context->queue = queue;
+            context->cores = nk_cores_metal_(context->device);
         }
     }
     os_unfair_lock_unlock(contexts_lock);

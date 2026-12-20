@@ -151,9 +151,9 @@ nk_define_cross_rocm_(euclidean, u4, cdna4, cdna3, u4x2, u4x2, f32, /*depth_simd
 #pragma region NVFP4
 
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_rocm_(angular, nvfp4, cdna4, b32_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+nk_define_cross_rocm_(angular, nvfp4, cdna4, nvfp4_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
-nk_define_cross_rocm_(euclidean, nvfp4, cdna4, b32_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+nk_define_cross_rocm_(euclidean, nvfp4, cdna4, nvfp4_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
 #endif
 

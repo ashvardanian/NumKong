@@ -946,7 +946,7 @@ inline float nk_attention_scaled_output_metal_(thread nk_attention_scaled_query_
     float const value_mantissa = nk_cross_float_mantissa_metal_(value, value_exponent);
     float const factor_mantissa = nk_cross_float_mantissa_metal_(query.factor, factor_exponent);
     float const product = value_mantissa * factor_mantissa;
-    return as_type<float>(nk_cross_scaled_bits_metal_(
+    return as_type<float>(nk_cross_wide_bits_metal_(
         float2(product, isfinite(product) ? fma(value_mantissa, factor_mantissa, -product) : 0),
         value_exponent + factor_exponent + exponent));
 }
@@ -1142,7 +1142,7 @@ inline void nk_attention_plane_blocks_metal_(nk_attention_scaled_rows_metal_t ro
         constant nk_attention_arguments_metal_t &a, uint lane) {                                                       \
         bool const raw = query.key_exponent == nk_attention_raw_plane_metal_k;                                         \
         ulong const block_bytes = block_dimensions / dimensions_per_value + 1;                                         \
-        nk_cross_scaled_sum_metal_t state = {float2(0), 0};                                                            \
+        nk_cross_wide_sum_t state = {float2(0), 0};                                                                    \
         for (uint block = 0; block < a.depth / block_dimensions; ++block) {                                            \
             uint const channel = block * block_dimensions + lane;                                                      \
             device uchar const *key_block = key + block * block_bytes;                                                 \
@@ -1150,12 +1150,12 @@ inline void nk_attention_plane_blocks_metal_(nk_attention_scaled_rows_metal_t ro
             if (lane < block_dimensions)                                                                               \
                 product = nk_##code_type##_load_f32_metal_(query.codes, channel) *                                     \
                           (raw ? nk_##code_type##_load_f32_metal_(key_block, lane) : plane_load(key, channel));        \
-            nk_cross_scaled_block_add_##scale_type##_metal_(                                                           \
-                state, simd_sum(product), query.scales[block],                                                         \
+            nk_cross_wide_block_##scale_type##_metal_(                                                                 \
+                &state, simd_sum(product), query.scales[block],                                                        \
                 raw ? key_block[block_bytes - 1] : nk_attention_unit_##scale_type##_metal_k);                          \
         }                                                                                                              \
         if (!raw) state.exponent += query.key_exponent - nk_attention_headroom_metal_k;                                \
-        return nk_cross_scaled_dot_metal_(state, as_type<uint>(a.scale2));                                             \
+        return nk_cross_wide_dot_metal_(state, as_type<uint>(a.scale2));                                               \
     }                                                                                                                  \
     inline void nk_attention_exact_row_##input_type##_metal_(                                                          \
         thread nk_attention_scaled_query_metal_t const &query, thread nk_attention_work_metal_t const &work,           \

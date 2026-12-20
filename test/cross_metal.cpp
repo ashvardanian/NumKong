@@ -224,6 +224,15 @@ static void run_cross_metal_baseline_cases() {
                     nk_dots_pack_bf16_metal, nk_dots_packed_bf16_metal, nk_dots_symmetric_bf16_metal);
     run_kernel_case("nk_dots_symmetric_bf16_metal", test_dots_symmetric<bf16_t, metal_backend_t>, metal, backend,
                     with_workspace(nk_dots_symmetric_bf16_metal, nk_dots_symmetric_workspace_bf16_metal));
+    run_kernel_case(
+        "test_symmetric_row_tiles<bf16_t>(nk_dots_symmetric_bf16_metal)",
+        [] {
+            return test_symmetric_row_tiles<bf16_t, metal_backend_t>(
+                with_workspace(nk_dots_symmetric_bf16_metal, nk_dots_symmetric_workspace_bf16_metal),
+                with_workspace(nk_angulars_symmetric_bf16_metal, nk_angulars_symmetric_workspace_bf16_metal),
+                with_workspace(nk_euclideans_symmetric_bf16_metal, nk_euclideans_symmetric_workspace_bf16_metal));
+        },
+        metal);
     run_kernel_case("nk_dots_packed_e4m3_metal", test_dots_packed<e4m3_t, metal_backend_t>, metal, backend,
                     nk_dots_pack_size_e4m3_metal, nk_dots_packed_shape_e4m3_metal, nk_dots_pack_e4m3_metal,
                     with_workspace(nk_dots_packed_e4m3_metal, nk_dots_packed_workspace_e4m3_metal));
@@ -586,6 +595,15 @@ static void run_cross_apple9_cases() {
                     nk_dots_pack_bf16_apple9, nk_dots_packed_bf16_apple9, nk_dots_symmetric_bf16_apple9);
     run_kernel_case("nk_dots_symmetric_bf16_apple9", test_dots_symmetric<bf16_t, metal_backend_t>, apple9, backend,
                     with_workspace(nk_dots_symmetric_bf16_apple9, nk_dots_symmetric_workspace_bf16_apple9));
+    run_kernel_case(
+        "test_symmetric_row_tiles<bf16_t>(nk_dots_symmetric_bf16_apple9)",
+        [] {
+            return test_symmetric_row_tiles<bf16_t, metal_backend_t>(
+                with_workspace(nk_dots_symmetric_bf16_apple9, nk_dots_symmetric_workspace_bf16_apple9),
+                with_workspace(nk_angulars_symmetric_bf16_apple9, nk_angulars_symmetric_workspace_bf16_apple9),
+                with_workspace(nk_euclideans_symmetric_bf16_apple9, nk_euclideans_symmetric_workspace_bf16_apple9));
+        },
+        apple9);
     run_kernel_case("nk_dots_packed_e4m3_apple9", test_dots_packed<e4m3_t, metal_backend_t>, apple9, backend,
                     nk_dots_pack_size_e4m3_apple9, nk_dots_packed_shape_e4m3_apple9, nk_dots_pack_e4m3_apple9,
                     with_workspace(nk_dots_packed_e4m3_apple9, nk_dots_packed_workspace_e4m3_apple9));
@@ -961,6 +979,15 @@ static void run_cross_apple10_cases() {
                     nk_dots_symmetric_bf16_apple10);
     run_kernel_case("nk_dots_symmetric_bf16_apple10", test_dots_symmetric<bf16_t, metal_backend_t>, apple10, backend,
                     with_workspace(nk_dots_symmetric_bf16_apple10, nk_dots_symmetric_workspace_bf16_apple10));
+    run_kernel_case(
+        "test_symmetric_row_tiles<bf16_t>(nk_dots_symmetric_bf16_apple10)",
+        [] {
+            return test_symmetric_row_tiles<bf16_t, metal_backend_t>(
+                with_workspace(nk_dots_symmetric_bf16_apple10, nk_dots_symmetric_workspace_bf16_apple10),
+                with_workspace(nk_angulars_symmetric_bf16_apple10, nk_angulars_symmetric_workspace_bf16_apple10),
+                with_workspace(nk_euclideans_symmetric_bf16_apple10, nk_euclideans_symmetric_workspace_bf16_apple10));
+        },
+        apple10);
     run_kernel_case("nk_dots_packed_e4m3_apple10", test_dots_packed<e4m3_t, metal_backend_t>, apple10, backend,
                     nk_dots_pack_size_e4m3_apple10, nk_dots_packed_shape_e4m3_apple10, nk_dots_pack_e4m3_apple10,
                     with_workspace(nk_dots_packed_e4m3_apple10, nk_dots_packed_workspace_e4m3_apple10));

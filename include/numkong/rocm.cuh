@@ -179,16 +179,6 @@ NUMKONG_INLINE int nk_memory_accessible_rocm_(void const *pointer, nk_size_t byt
                       nk_address_accessible_rocm_((unsigned char const *)pointer + bytes - 1));
 }
 
-/** Reads the 64-bit @p slot other host threads may write, ordering nothing else. */
-NUMKONG_INLINE nk_u64_t nk_load_relaxed_u64_rocm_(nk_u64_t const *slot) {
-    return __atomic_load_n(slot, __ATOMIC_RELAXED);
-}
-
-/** Writes @p value to the 64-bit @p slot other host threads may read, ordering nothing else. */
-NUMKONG_INLINE void nk_store_relaxed_u64_rocm_(nk_u64_t *slot, nk_u64_t value) {
-    __atomic_store_n(slot, value, __ATOMIC_RELAXED);
-}
-
 /** Reads @p attribute of the stream's device into @p value. */
 NUMKONG_INLINE nk_status_t nk_device_attribute_rocm_(hipDeviceAttribute_t attribute, int *value, nk_stream_t stream) {
     int device = 0;

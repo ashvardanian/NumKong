@@ -84,6 +84,11 @@
  *  16-byte-aligned; C and its stride must be multiples of the result's size, or the call returns
  *  @c nk_misaligned_k.
  *
+ *  With the workspace its record reports, a GPU multiply may cut the tiles of its last wave
+ *  that are worth cutting, and a second launch on the same stream folds their partial sums from
+ *  it. Calls queued on one stream may share a workspace; calls on different streams need one
+ *  each, or an order between them.
+ *
  *  @section dots_pack_capabilities Packs Record Their Capability
  *
  *  Every pack writes its capability into its header, and every CPU pack opens with its columns and

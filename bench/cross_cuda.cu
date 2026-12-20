@@ -169,13 +169,17 @@ void bench_cross_cuda([[maybe_unused]] bench_settings_t const &env, [[maybe_unus
     run_dots_packed<nk_f32_k>(env, "dots_packed_f32_cuda", nk_dots_pack_size_f32_cuda, nk_dots_pack_f32_cuda,
                               nk_dots_packed_f32_cuda, backend);
     run_dots_packed<nk_nvfp4_k>(env, "dots_packed_nvfp4_cuda", nk_dots_pack_size_nvfp4_cuda, nk_dots_pack_nvfp4_cuda,
-                                nk_dots_packed_nvfp4_cuda, backend);
+                                with_workspace(nk_dots_packed_nvfp4_cuda, nk_dots_packed_workspace_nvfp4_cuda),
+                                backend);
     run_dots_packed<nk_mxfp4_k>(env, "dots_packed_mxfp4_cuda", nk_dots_pack_size_mxfp4_cuda, nk_dots_pack_mxfp4_cuda,
-                                nk_dots_packed_mxfp4_cuda, backend);
-    run_dots_packed<nk_mxfp8e4m3_k>(env, "dots_packed_mxfp8e4m3_cuda", nk_dots_pack_size_mxfp8e4m3_cuda,
-                                    nk_dots_pack_mxfp8e4m3_cuda, nk_dots_packed_mxfp8e4m3_cuda, backend);
-    run_dots_packed<nk_mxfp8e5m2_k>(env, "dots_packed_mxfp8e5m2_cuda", nk_dots_pack_size_mxfp8e5m2_cuda,
-                                    nk_dots_pack_mxfp8e5m2_cuda, nk_dots_packed_mxfp8e5m2_cuda, backend);
+                                with_workspace(nk_dots_packed_mxfp4_cuda, nk_dots_packed_workspace_mxfp4_cuda),
+                                backend);
+    run_dots_packed<nk_mxfp8e4m3_k>(
+        env, "dots_packed_mxfp8e4m3_cuda", nk_dots_pack_size_mxfp8e4m3_cuda, nk_dots_pack_mxfp8e4m3_cuda,
+        with_workspace(nk_dots_packed_mxfp8e4m3_cuda, nk_dots_packed_workspace_mxfp8e4m3_cuda), backend);
+    run_dots_packed<nk_mxfp8e5m2_k>(
+        env, "dots_packed_mxfp8e5m2_cuda", nk_dots_pack_size_mxfp8e5m2_cuda, nk_dots_pack_mxfp8e5m2_cuda,
+        with_workspace(nk_dots_packed_mxfp8e5m2_cuda, nk_dots_packed_workspace_mxfp8e5m2_cuda), backend);
     run_dots_symmetric<nk_f64_k>(env, "dots_symmetric_f64_cuda", nk_dots_symmetric_f64_cuda, backend);
     run_dots_symmetric<nk_f32_k>(env, "dots_symmetric_f32_cuda", nk_dots_symmetric_f32_cuda, backend);
     run_angulars_packed<nk_f64_k>(env, "angulars_packed_f64_cuda", nk_dots_pack_size_f64_cuda, nk_dots_pack_f64_cuda,

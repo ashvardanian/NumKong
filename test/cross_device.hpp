@@ -1055,6 +1055,454 @@ error_stats_t test_transport_concurrent(workspace_query_type_ workspace_query, k
     return stats;
 }
 
+/** The dispatch point @p best_ over @c capabilities , callable like its capability kernels. */
+template <auto best_>
+struct device_best {
+    nk_capability_t capabilities;
+
+    template <typename... arguments_types_>
+    nk_status_t operator()(arguments_types_... arguments) const noexcept {
+        return call_best<best_>(capabilities, arguments...);
+    }
+};
+
+/** Runs @p launch with no workspace and twice with the one @p record reports, over the @p rows by
+ *  @p columns of @p results cleared to NaN before each run, expecting finite whole results from
+ *  row @p rows_begin on inside @p band , the cut ones within twice the family bound @p bound_of
+ *  gives for a cell and its whole result, since both sides may err by it, the repeat bitwise
+ *  equal, and every cell outside left NaN. */
+template <typename backend_type_, typename launch_type_, typename results_type_, typename bound_type_>
+void expect_cuts_match_whole(error_stats_t &stats, backend_type_ &backend, nk_workspace_t const &record,
+                             launch_type_ &&launch, results_type_ &results, std::size_t rows, std::size_t columns,
+                             bound_type_ &&bound_of, std::size_t rows_begin = 0,
+                             nk_diagonal_band_t band = {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX}) {
+    if (!stats.expect_true(record.fastest_bytes != 0, "a shape deep enough to cut asked for no workspace")) return;
+    std::size_t const cells = rows * columns;
+    auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+    std::vector<f32_t> runs[3];
+    for (std::size_t run = 0; run != 3; ++run) {
+        std::fill_n(results.data(), cells, f32_t::quiet_nan());
+        launch(run ? static_cast<void *>(workspace.raw_values_data()) : nullptr, run ? record.fastest_bytes : 0);
+        if (!stats.expect_status(backend.synchronize())) return;
+        runs[run].assign(results.data(), results.data() + cells);
+    }
+    for (std::size_t row = 0; row != rows; ++row) {
+        nk_size_t column_begin, column_end;
+        nk_diagonal_band_row_range_(band, static_cast<nk_i64_t>(row), columns, &column_begin, &column_end);
+        for (std::size_t column = 0; column != columns; ++column) {
+            std::size_t const cell = row * columns + column;
+            if (row < rows_begin || column < column_begin || column >= column_end)
+                stats.expect_true(std::isnan(to_double(runs[0][cell])) && std::isnan(to_double(runs[1][cell])),
+                                  "a launch wrote outside its output band");
+            else if (stats.expect_true(std::isfinite(to_double(runs[0][cell])), "a finite whole result is missing"))
+                stats.accumulate_bounded(runs[1][cell], runs[0][cell], 2 * bound_of(cell, to_double(runs[0][cell])));
+            stats.expect_true(std::memcmp(&runs[1][cell], &runs[2][cell], sizeof(f32_t)) == 0,
+                              "two cut runs of one shape differ");
+        }
+    }
+}
+
+/** Shapes whose depth a GPU cuts into pieces it folds from the workspace, through the dispatch
+ *  over @p capabilities : packed dots with leftover tiles, packed euclidean distances, a Gram
+ *  matrix's angular distances over rows past a tile boundary, MXFP4 rows whose end blocks cancel
+ *  past F32's range, MXFP6 pieces past F32's range that cancel, overflow or carry a NaN, and two
+ *  host threads cutting at once on streams of their own, each matching itself alone bit for bit.
+ *  Each shape is a few tiles, so that a device of only 8 resident blocks still cuts them. */
+template <typename backend_type_>
+error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
+    error_stats_t stats(comparison_family_t::bounded_k);
+    split_mix_generator_t generator(case_stream_key());
+    auto backend = make_backend<backend_type_>();
+    std::size_t const rows = 70, columns = 70, depth = 3000, deep = 20000, vectors = 200, first_row = 130;
+    std::size_t const elements = nk::max_of(columns * deep, vectors * std::size_t(8192));
+    auto a = make_vector<bf16_t>(backend, elements), b = make_vector<bf16_t>(backend, elements);
+    fill_random(generator, a), fill_random(generator, b);
+    auto results = make_vector<f32_t>(backend, vectors * vectors);
+    nk_f64_t largest_a = 0, largest_b = 0;
+    for (std::size_t index = 0; index != elements; ++index)
+        largest_a = nk::max_of(largest_a, std::fabs(to_double(a[index]))),
+        largest_b = nk::max_of(largest_b, std::fabs(to_double(b[index])));
+    // A dot's family bound under its unit, over terms whose magnitudes sum to at most `terms`
+    auto const dot_bound = [](nk_error_bound_t unit, nk_f64_t terms) {
+        return [=](std::size_t, nk_f64_t whole) {
+            return unit.relative * std::fabs(whole) + unit.magnitude * terms + unit.absolute;
+        };
+    };
+    auto const packed = [&](error_stats_t &checks, auto workspace_query, auto multiply, auto &own, auto &output,
+                            std::size_t n, std::size_t k, nk_workspace_t &record) {
+        nk_size_t const packed_bytes = pack_size_bytes(checks, device_best<nk_dots_pack_size_bf16_best> {capabilities},
+                                                       n, k);
+        auto pack = make_vector<nk::byte_t>(own, packed_bytes);
+        own.call(device_best<nk_dots_pack_bf16_best> {capabilities}, b.raw_values_data(), n, k, k * sizeof(nk_bf16_t),
+                 pack.raw_values_data(), nk_size_t(0), n);
+        own.call(workspace_query, nk_size_t(rows), n, k, &record);
+        return [&, n, k, multiply, pack = std::move(pack)](void *workspace, nk_size_t bytes) {
+            own.call(multiply, a.raw_values_data(), static_cast<void const *>(pack.raw_values_data()),
+                     output.raw_values_data(), nk_size_t(rows), n, k, k * sizeof(nk_bf16_t), n * sizeof(nk_f32_t),
+                     workspace, bytes);
+        };
+    };
+    {
+        stats.row = "BF16 packed dots";
+        nk_workspace_t record {};
+        auto const launch = packed(stats, device_best<nk_dots_packed_workspace_bf16_best> {capabilities},
+                                   device_best<nk_dots_packed_bf16_best> {capabilities}, backend, results, columns,
+                                   depth, record);
+        if (stats.expect_status(backend.synchronize()))
+            expect_cuts_match_whole(stats, backend, record, launch, results, rows, columns,
+                                    [&](std::size_t cell, nk_f64_t whole) {
+                                        // A cell's own terms bound it under one lost piece
+                                        nk_f64_t terms = 0;
+                                        for (std::size_t index = 0; index != depth; ++index)
+                                            terms += std::fabs(to_double(a[cell / columns * depth + index]) *
+                                                               to_double(b[cell % columns * depth + index]));
+                                        return dot_bound(nk_dot_error_bound(nk_bf16_k, depth), terms)(cell, whole);
+                                    });
+    }
+    {
+        stats.row = "BF16 packed euclideans";
+        nk_workspace_t record {};
+        auto const launch = packed(stats, device_best<nk_euclideans_packed_workspace_bf16_best> {capabilities},
+                                   device_best<nk_euclideans_packed_bf16_best> {capabilities}, backend, results,
+                                   columns / 2, deep, record);
+        if (stats.expect_status(backend.synchronize()))
+            expect_cuts_match_whole(
+                stats, backend, record, launch, results, rows, columns / 2, [&](std::size_t, nk_f64_t whole) {
+                    nk_error_bound_t const sums = nk_spatial_sum_error_bound(nk_bf16_k, deep);
+                    nk_f64_t const unit = nk_accumulation_error_bound(nk_euclidean_output_dtype(nk_bf16_k));
+                    nk_f64_t const squares = deep * (largest_a * largest_a + largest_b * largest_b);
+                    nk_f64_t const sum = nk::max_of(2 * whole, (std::numeric_limits<double>::min)());
+                    return unit * whole + (2 * (sums.relative + sums.magnitude) + 3 * unit) * squares / sum;
+                });
+    }
+    {
+        stats.row = "BF16 angular Gram past a tile row";
+        nk_workspace_t record {};
+        backend.call(device_best<nk_angulars_symmetric_workspace_bf16_best> {capabilities}, nk_size_t(vectors),
+                     nk_size_t(8192), nk_size_t(first_row), nk_size_t(vectors), &record);
+        auto const launch = [&](void *workspace, nk_size_t bytes) {
+            backend.call(device_best<nk_angulars_symmetric_bf16_best> {capabilities}, a.raw_values_data(),
+                         nk_size_t(vectors), nk_size_t(8192), 8192 * sizeof(nk_bf16_t), results.raw_values_data(),
+                         vectors * sizeof(nk_f32_t), nk_size_t(first_row), nk_size_t(vectors), workspace, bytes);
+        };
+        if (stats.expect_status(backend.synchronize()))
+            expect_cuts_match_whole(stats, backend, record, launch, results, vectors, vectors,
+                                    [](std::size_t, nk_f64_t whole) {
+                                        nk_error_bound_t const unit = nk_angular_error_bound(nk_bf16_k, 8192);
+                                        return unit.relative * std::fabs(whole) + unit.magnitude;
+                                    },
+                                    first_row, {0, NUMKONG_SIZE_MAX});
+    }
+    {
+        stats.row = "MXFP4 cancelling and spread scales";
+        // Rows of sixes whose last blocks cancel under scales of 2¹⁰⁰, so their dot is zero; then
+        // random rows whose scales spread wide only in row 0's last quarter, so a tile's pieces
+        // disagree on which cells they sum exactly.
+        std::size_t const blocks = 16384, codes_depth = blocks * 32, row_bytes = codes_depth / 2;
+        auto codes = make_vector<nk::byte_t>(backend, 2 * row_bytes);
+        auto scales = make_vector<nk::byte_t>(backend, 2 * blocks);
+        std::fill_n(codes.data(), 2 * row_bytes, nk::byte_t(0)),
+            std::fill_n(scales.data(), 2 * blocks, nk::byte_t(227));
+        for (std::size_t row = 0; row != 2; ++row) {
+            std::fill_n(codes.data() + row * row_bytes, 16, nk::byte_t(0x77));
+            std::fill_n(codes.data() + (row + 1) * row_bytes - 16, 16, nk::byte_t(row ? 0x77 : 0xFF));
+        }
+        nk_mxfp4_cref_t const operand {reinterpret_cast<nk_e2m1x2_t const *>(codes.raw_values_data()),
+                                       reinterpret_cast<nk_ue8m0_t const *>(scales.raw_values_data())};
+        nk_size_t packed_bytes = 0;
+        nk_workspace_t record {};
+        stats.expect_status(device_best<nk_dots_pack_size_mxfp4_best> {capabilities}(
+            nk_size_t(2), nk_size_t(codes_depth), &packed_bytes));
+        auto pack = make_vector<nk::byte_t>(backend, packed_bytes);
+        backend.call(device_best<nk_dots_pack_mxfp4_best> {capabilities}, &operand, nk_size_t(2),
+                     nk_size_t(codes_depth), nk_size_t(row_bytes), pack.raw_values_data(), nk_size_t(0), nk_size_t(2));
+        backend.call(device_best<nk_dots_packed_workspace_mxfp4_best> {capabilities}, nk_size_t(2), nk_size_t(2),
+                     nk_size_t(codes_depth), &record);
+        if (!stats.expect_status(backend.synchronize()) ||
+            !stats.expect_true(record.fastest_bytes != 0, "the MXFP4 cancellation case must cut"))
+            return stats;
+        auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        std::fill_n(results.data(), 4, f32_t::quiet_nan());
+        backend.call(device_best<nk_dots_packed_mxfp4_best> {capabilities}, &operand,
+                     static_cast<void const *>(pack.raw_values_data()), results.raw_values_data(), nk_size_t(2),
+                     nk_size_t(2), nk_size_t(codes_depth), nk_size_t(row_bytes), 2 * sizeof(nk_f32_t),
+                     static_cast<void *>(workspace.raw_values_data()), record.fastest_bytes);
+        if (stats.expect_status(backend.synchronize())) {
+            nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity();
+            stats.accumulate_bounded(results[0], infinity, 0);
+            stats.accumulate_bounded(results[1], 0.0, 0);
+            stats.accumulate_bounded(results[2], 0.0, 0);
+            stats.accumulate_bounded(results[3], infinity, 0);
+        }
+        fill_random(generator, codes);
+        for (std::size_t block = 0; block != 2 * blocks; ++block)
+            scales[block] = nk::byte_t(block >= blocks / 4 * 3 && block < blocks ? (block % 2 ? 127 : 47)
+                                                                                 : 120 + block % 8);
+        backend.call(device_best<nk_dots_pack_mxfp4_best> {capabilities}, &operand, nk_size_t(2),
+                     nk_size_t(codes_depth), nk_size_t(row_bytes), pack.raw_values_data(), nk_size_t(0), nk_size_t(2));
+        auto const launch = [&](void *buffer, nk_size_t bytes) {
+            backend.call(device_best<nk_dots_packed_mxfp4_best> {capabilities}, &operand,
+                         static_cast<void const *>(pack.raw_values_data()), results.raw_values_data(), nk_size_t(2),
+                         nk_size_t(2), nk_size_t(codes_depth), nk_size_t(row_bytes), 2 * sizeof(nk_f32_t), buffer,
+                         bytes);
+        };
+        if (stats.expect_status(backend.synchronize()))
+            // E2M1 codes reach 6 and no scale here passes 1, so no term passes 36
+            expect_cuts_match_whole(stats, backend, record, launch, results, 2, 2,
+                                    dot_bound(nk_dot_error_bound(nk_mxfp4_k, codes_depth), codes_depth * 36.0));
+    }
+    {
+        stats.row = "MXFP6 past F32 range";
+        // Rows of E3M2 28s under scales of 2⁵⁷, whose first and last blocks each sum past F32's
+        // range: rows 0 and 1 cancel to zero, square past it to infinity, and row 2's middle block
+        // carries a NaN scale into every dot it takes part in.
+        std::size_t const blocks = 16384, codes_depth = blocks * 32, count = 3;
+        auto codes = make_vector<nk::byte_t>(backend, count * codes_depth);
+        auto scales = make_vector<nk::byte_t>(backend, count * blocks);
+        std::fill_n(codes.data(), count * codes_depth, nk::byte_t(0)),
+            std::fill_n(scales.data(), count * blocks, nk::byte_t(127 + 57));
+        for (std::size_t row = 0; row != count; ++row) {
+            std::fill_n(codes.data() + row * codes_depth, 32, nk::byte_t(0x1F));
+            std::fill_n(codes.data() + (row + 1) * codes_depth - 32, 32, nk::byte_t(row ? 0x1F : 0x3F));
+        }
+        std::fill_n(codes.data() + 2 * codes_depth + codes_depth / 2, 32, nk::byte_t(0x04));
+        scales[2 * blocks + blocks / 2] = nk::byte_t(0xFF);
+        nk_mxfp6e3m2_cref_t const operand {reinterpret_cast<nk_e3m2_t const *>(codes.raw_values_data()),
+                                           reinterpret_cast<nk_ue8m0_t const *>(scales.raw_values_data())};
+        auto pack = make_vector<nk::byte_t>(
+            backend, pack_size_bytes(stats, device_best<nk_dots_pack_size_mxfp6e3m2_best> {capabilities},
+                                     nk_size_t(count), nk_size_t(codes_depth)));
+        nk_workspace_t record {};
+        backend.call(device_best<nk_dots_pack_mxfp6e3m2_best> {capabilities}, &operand, nk_size_t(count),
+                     nk_size_t(codes_depth), nk_size_t(codes_depth), pack.raw_values_data(), nk_size_t(0),
+                     nk_size_t(count));
+        backend.call(device_best<nk_dots_packed_workspace_mxfp6e3m2_best> {capabilities}, nk_size_t(count),
+                     nk_size_t(count), nk_size_t(codes_depth), &record);
+        if (!stats.expect_status(backend.synchronize()) ||
+            !stats.expect_true(record.fastest_bytes != 0, "the MXFP6 restoration case must cut"))
+            return stats;
+        auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity();
+        nk_f64_t const nan = std::numeric_limits<nk_f64_t>::quiet_NaN();
+        nk_f64_t const expected[count][count] = {{infinity, 0, nan}, {0, infinity, nan}, {nan, nan, nan}};
+        for (int const cut : {1, 0}) {
+            std::fill_n(results.data(), count * count, narrow<f32_t>(1.0));
+            backend.call(device_best<nk_dots_packed_mxfp6e3m2_best> {capabilities}, &operand,
+                         static_cast<void const *>(pack.raw_values_data()), results.raw_values_data(), nk_size_t(count),
+                         nk_size_t(count), nk_size_t(codes_depth), nk_size_t(codes_depth), count * sizeof(nk_f32_t),
+                         cut ? static_cast<void *>(workspace.raw_values_data()) : nullptr,
+                         cut ? record.fastest_bytes : 0);
+            if (!stats.expect_status(backend.synchronize())) return stats;
+            for (std::size_t row = 0; row != count; ++row)
+                for (std::size_t column = 0; column != count; ++column)
+                    stats.accumulate_bounded(results[row * count + column], expected[row][column], 0);
+        }
+    }
+    {
+        stats.row = "BF16 pieces with special values";
+        // A NaN, +∞ against −∞, ∞ against a zero of A, two infinities of each sign, and finite
+        // 2¹²⁷ terms whose sum passes F32's range end the same whether a tile is cut or whole.
+        nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity();
+        nk_f64_t const nan = std::numeric_limits<nk_f64_t>::quiet_NaN();
+        std::size_t const early = depth / 6, zero = depth / 3, middle = depth / 2, last = depth - 1;
+        nk_f64_t const expected[7] = {nan, nan, nan, infinity, -infinity, infinity, -infinity};
+        std::fill_n(a.data(), rows * depth, narrow<bf16_t>(1.0)), std::fill_n(b.data(), columns * depth, bf16_t {});
+        for (std::size_t row = 0; row != rows; ++row) a[row * depth + zero] = bf16_t {};
+        for (std::size_t column = 0; column != columns; ++column) {
+            std::size_t const at = column * depth, kind = column % 7;
+            nk_f64_t const sign = kind == 4 || kind == 6 ? -1 : 1;
+            if (kind == 0) b[at + middle] = bf16_t::quiet_nan();
+            if (kind == 1) b[at + early] = narrow<bf16_t>(infinity), b[at + last] = narrow<bf16_t>(-infinity);
+            if (kind == 2) b[at + zero] = narrow<bf16_t>(infinity);
+            if (kind == 3 || kind == 4)
+                b[at + early] = narrow<bf16_t>(sign * infinity), b[at + middle] = narrow<bf16_t>(1.0),
+                       b[at + last] = narrow<bf16_t>(sign * infinity);
+            if (kind >= 5)
+                b[at + early] = narrow<bf16_t>(sign * 0x1p127), b[at + last] = narrow<bf16_t>(sign * 0x1p127);
+        }
+        nk_workspace_t record {};
+        auto const launch = packed(stats, device_best<nk_dots_packed_workspace_bf16_best> {capabilities},
+                                   device_best<nk_dots_packed_bf16_best> {capabilities}, backend, results, columns,
+                                   depth, record);
+        if (!stats.expect_status(backend.synchronize()) ||
+            !stats.expect_true(record.fastest_bytes != 0, "the BF16 special-values case must cut"))
+            return stats;
+        auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        for (int const cut : {1, 0}) {
+            std::fill_n(results.data(), rows * columns, narrow<f32_t>(1.0));
+            launch(cut ? static_cast<void *>(workspace.raw_values_data()) : nullptr, cut ? record.fastest_bytes : 0);
+            if (!stats.expect_status(backend.synchronize())) return stats;
+            for (std::size_t row = 0; row != rows; ++row)
+                for (std::size_t column = 0; column != columns; ++column)
+                    stats.accumulate_bounded(results[row * columns + column], expected[column % 7], 0);
+        }
+    }
+    {
+        stats.row = "BF16 packed angular, subnormal norm";
+        // A packed BF16 angular cut whose columns of 2⁻⁷⁰ have the subnormal squared norm 2⁻¹²⁷:
+        // rows of ones lie along them, and a zero row lies at 1 from them.
+        std::size_t const long_depth = 8192;
+        std::fill_n(a.data(), rows * long_depth, narrow<bf16_t>(1.0)), std::fill_n(a.data(), long_depth, bf16_t {});
+        std::fill_n(b.data(), 2 * long_depth, narrow<bf16_t>(0x1p-70));
+        nk_workspace_t record {};
+        auto const launch = packed(stats, device_best<nk_angulars_packed_workspace_bf16_best> {capabilities},
+                                   device_best<nk_angulars_packed_bf16_best> {capabilities}, backend, results, 2,
+                                   long_depth, record);
+        if (!stats.expect_status(backend.synchronize()) ||
+            !stats.expect_true(record.fastest_bytes != 0, "the subnormal norm case must cut"))
+            return stats;
+        auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        std::fill_n(results.data(), rows * 2, f32_t::quiet_nan());
+        launch(static_cast<void *>(workspace.raw_values_data()), record.fastest_bytes);
+        if (!stats.expect_status(backend.synchronize())) return stats;
+        for (std::size_t cell = 0; cell != rows * 2; ++cell)
+            stats.accumulate_bounded(results[cell], cell < 2 ? 1.0 : 0.0, 1e-3);
+    }
+    {
+        stats.row = "NVFP4 infinite tensor factor";
+        // NVFP4 rows of one 1 under tensor scales of 2¹⁰⁰ each, whose product leaves F32's range,
+        // so every piece but the first sums to zero and the dots are +∞ and −∞.
+        std::size_t const blocks = 32768, codes_depth = blocks * 16, row_bytes = codes_depth / 2;
+        auto codes = make_vector<nk::byte_t>(backend, 3 * row_bytes);
+        auto scales = make_vector<nk::byte_t>(backend, 3 * blocks);
+        auto tensor_scales = make_vector<f32_t>(backend, 2);
+        std::fill_n(codes.data(), 3 * row_bytes, nk::byte_t(0)),
+            std::fill_n(scales.data(), 3 * blocks, nk::byte_t(0x38));
+        tensor_scales[0] = narrow<f32_t>(0x1p100), tensor_scales[1] = narrow<f32_t>(0x1p100);
+        codes[0] = nk::byte_t(0x02), codes[row_bytes] = nk::byte_t(0x02), codes[2 * row_bytes] = nk::byte_t(0x0A);
+        auto const *elements = reinterpret_cast<nk_e2m1x2_t const *>(codes.raw_values_data());
+        auto const *block_scales = reinterpret_cast<nk_ue4m3_t const *>(scales.raw_values_data());
+        auto const *tensors = reinterpret_cast<nk_f32_t const *>(tensor_scales.raw_values_data());
+        nk_nvfp4_cref_t const queries {elements, block_scales, tensors};
+        nk_nvfp4_cref_t const database {elements + row_bytes, block_scales + blocks, tensors + 1};
+        auto pack = make_vector<nk::byte_t>(
+            backend, pack_size_bytes(stats, device_best<nk_dots_pack_size_nvfp4_best> {capabilities}, nk_size_t(2),
+                                     nk_size_t(codes_depth)));
+        nk_workspace_t record {};
+        backend.call(device_best<nk_dots_pack_nvfp4_best> {capabilities}, &database, nk_size_t(2),
+                     nk_size_t(codes_depth), nk_size_t(row_bytes), pack.raw_values_data(), nk_size_t(0), nk_size_t(2));
+        backend.call(device_best<nk_dots_packed_workspace_nvfp4_best> {capabilities}, nk_size_t(1), nk_size_t(2),
+                     nk_size_t(codes_depth), &record);
+        if (!stats.expect_status(backend.synchronize()) ||
+            !stats.expect_true(record.fastest_bytes != 0, "the NVFP4 infinite factor case must cut"))
+            return stats;
+        auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity();
+        for (nk_f64_t const a_scale : {0x1p100, infinity}) {
+            tensor_scales[0] = narrow<f32_t>(a_scale);
+            for (int const cut : {1, 0}) {
+                std::fill_n(results.data(), 2, f32_t::quiet_nan());
+                backend.call(device_best<nk_dots_packed_nvfp4_best> {capabilities}, &queries,
+                             static_cast<void const *>(pack.raw_values_data()), results.raw_values_data(), nk_size_t(1),
+                             nk_size_t(2), nk_size_t(codes_depth), nk_size_t(row_bytes), 2 * sizeof(nk_f32_t),
+                             cut ? static_cast<void *>(workspace.raw_values_data()) : nullptr,
+                             cut ? record.fastest_bytes : 0);
+                if (!stats.expect_status(backend.synchronize())) return stats;
+                stats.accumulate_bounded(results[0], infinity, 0), stats.accumulate_bounded(results[1], -infinity, 0);
+            }
+        }
+    }
+    {
+        stats.row = "two lanes on two streams";
+        // Each lane cuts its own shape on its own stream, first alone and then beside the other.
+        fill_random(generator, a), fill_random(generator, b);
+        constexpr std::size_t rounds = 64;
+        std::vector<f32_t> alone[2], together[2];
+        nk_status_t statuses[2] = {nk_success_k, nk_success_k};
+        error_stats_t lane_stats[2];
+        std::latch start(2);
+        auto const lane = [&](std::size_t index, std::latch *latch, std::vector<f32_t> &output) {
+            auto own = make_backend<backend_type_>();
+            std::size_t const n = index ? columns : columns / 2, k = index ? depth : 2 * depth;
+            auto lane_results = make_vector<f32_t>(own, rows * n);
+            nk_workspace_t record {};
+            auto const launch = packed(
+                lane_stats[index], device_best<nk_dots_packed_workspace_bf16_best> {capabilities},
+                device_best<nk_dots_packed_bf16_best> {capabilities}, own, lane_results, n, k, record);
+            nk_status_t status = own.synchronize();
+            lane_stats[index].expect_true(record.fastest_bytes != 0, "a concurrent lane must cut");
+            auto workspace = make_vector<nk::byte_t>(own, record.fastest_bytes);
+            if (latch) latch->arrive_and_wait();
+            for (std::size_t round = 0; round != (latch ? rounds : 1); ++round)
+                launch(static_cast<void *>(workspace.raw_values_data()), record.fastest_bytes);
+            if (status == nk_success_k) status = own.synchronize();
+            output.assign(lane_results.data(), lane_results.data() + rows * n);
+            statuses[index] = status;
+        };
+        for (std::size_t index = 0; index != 2; ++index) {
+            lane(index, nullptr, alone[index]);
+            if (!stats.expect_status(statuses[index])) return stats;
+        }
+        std::thread other(lane, 1, &start, std::ref(together[1]));
+        lane(0, &start, together[0]);
+        other.join();
+        for (error_stats_t const &checks : lane_stats) stats.merge(checks);
+        for (std::size_t index = 0; index != 2; ++index)
+            if (stats.expect_status(statuses[index]))
+                stats.expect_true(
+                    std::memcmp(alone[index].data(), together[index].data(), alone[index].size() * sizeof(f32_t)) == 0,
+                    "a lane cutting beside another differs from itself alone");
+    }
+    return stats;
+}
+
+/** Gram matrices of 300 and 700 vectors, whole and from row 100 on, through one tier's symmetric
+ *  @p dots , @p angulars and @p euclideans with the workspace each asks for: several rows of
+ *  tiles, so a launch walking the rectangle of tiles where it counted only the band ones misses
+ *  the last, whose cells stay NaN. */
+template <typename scalar_type_, typename backend_type_, typename dots_type_, typename angulars_type_,
+          typename euclideans_type_>
+error_stats_t test_symmetric_row_tiles(dots_type_ dots, angulars_type_ angulars, euclideans_type_ euclideans) {
+    error_stats_t stats(comparison_family_t::bounded_k);
+    split_mix_generator_t generator(case_stream_key());
+    auto backend = make_backend<backend_type_>();
+    std::size_t const depth = 256, stride = depth * sizeof(typename scalar_type_::raw_t);
+    for (std::size_t const count : {std::size_t(300), std::size_t(700)})
+        for (std::size_t const rows_begin : {std::size_t(0), std::size_t(100)}) {
+            auto vectors = make_vector<scalar_type_>(backend, count * depth);
+            auto results = make_vector<typename scalar_type_::dot_result_t>(backend, count * count);
+            fill_random(generator, vectors);
+            std::vector<nk_f64_t> values(count * depth), squares(count, 0);
+            for (std::size_t index = 0; index != count * depth; ++index) values[index] = to_double(vectors[index]);
+            for (std::size_t row = 0; row != count; ++row)
+                for (std::size_t step = 0; step != depth; ++step)
+                    squares[row] += values[row * depth + step] * values[row * depth + step];
+            auto const check = [&](auto verb, int metric) {
+                nk_workspace_t const record = workspace_of(stats, backend, verb, count, depth, rows_begin, count);
+                auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes + 1);
+                std::fill_n(results.data(), count * count, scalar_type_::dot_result_t::quiet_nan());
+                backend.call(kernel_of(verb), vectors.raw_values_data(), count, depth, stride,
+                             results.raw_values_data(), count * sizeof(typename scalar_type_::dot_result_t), rows_begin,
+                             count, static_cast<void *>(workspace.raw_values_data()), record.fastest_bytes);
+                if (!stats.expect_status(backend.synchronize())) return;
+                for (std::size_t row = rows_begin; row != count; ++row)
+                    for (std::size_t column = row; column != count; ++column) {
+                        nk_f64_t dot = 0, magnitudes = 0;
+                        for (std::size_t step = 0; step != depth; ++step) {
+                            nk_f64_t const product = values[row * depth + step] * values[column * depth + step];
+                            dot += product, magnitudes += std::fabs(product);
+                        }
+                        nk_f64_t const norms = std::sqrt(squares[row] * squares[column]);
+                        nk_f64_t const expected = metric == 0     ? dot
+                                                  : row == column ? 0
+                                                  : metric == 1   ? nk::max_of(0.0, 1 - dot / norms)
+                                                                  : std::sqrt(nk::max_of(
+                                                                        0.0, squares[row] + squares[column] - 2 * dot));
+                        nk_f64_t const scale = metric == 0   ? magnitudes
+                                               : metric == 1 ? 1
+                                                             : std::sqrt(squares[row] + squares[column]);
+                        stats.accumulate_bounded(results[row * count + column], expected, 1e-3 * scale + 1e-6);
+                    }
+                for (std::size_t row = 0; row != count; ++row)
+                    for (std::size_t column = 0; column != (row < rows_begin ? count : row); ++column)
+                        stats.expect_true(std::isnan(to_double(results[row * count + column])),
+                                          "symmetric kernel wrote outside its upper band");
+            };
+            check(dots, 0), check(angulars, 1), check(euclideans, 2);
+        }
+    return stats;
+}
+
 /** The dispatching entry points, over the capabilities of the device @p backend_type_ runs on. */
 template <typename backend_type_>
 void run_cross_dispatch_cases() {
@@ -1073,6 +1521,95 @@ void run_cross_dispatch_cases() {
         [capabilities = test_run.settings.capabilities](auto... arguments) noexcept {
             return call_best<nk_dots_packed_i8_best>(capabilities, arguments...);
         });
+    run_kernel_case("test_dots_cut_pieces<backend_type_>(capabilities)", test_dots_cut_pieces<backend_type_>,
+                    nk_cap_cuda_k | nk_cap_rocm_k | nk_cap_metal_k, test_run.settings.capabilities);
+#if NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
+#if NUMKONG_TARGET_CUDA
+    run_kernel_case("test_symmetric_row_tiles<f64_t>(nk_dots_symmetric_f64_cuda)",
+                    test_symmetric_row_tiles<f64_t, backend_type_>, nk_cap_cuda_k,
+                    with_workspace(nk_dots_symmetric_f64_cuda, nk_dots_symmetric_workspace_f64_cuda),
+                    with_workspace(nk_angulars_symmetric_f64_cuda, nk_angulars_symmetric_workspace_f64_cuda),
+                    with_workspace(nk_euclideans_symmetric_f64_cuda, nk_euclideans_symmetric_workspace_f64_cuda));
+    run_kernel_case("test_symmetric_row_tiles<f32_t>(nk_dots_symmetric_f32_cuda)",
+                    test_symmetric_row_tiles<f32_t, backend_type_>, nk_cap_cuda_k,
+                    with_workspace(nk_dots_symmetric_f32_cuda, nk_dots_symmetric_workspace_f32_cuda),
+                    with_workspace(nk_angulars_symmetric_f32_cuda, nk_angulars_symmetric_workspace_f32_cuda),
+                    with_workspace(nk_euclideans_symmetric_f32_cuda, nk_euclideans_symmetric_workspace_f32_cuda));
+    run_kernel_case("test_symmetric_row_tiles<bf16_t>(nk_dots_symmetric_bf16_cuda)",
+                    test_symmetric_row_tiles<bf16_t, backend_type_>, nk_cap_cuda_k,
+                    with_workspace(nk_dots_symmetric_bf16_cuda, nk_dots_symmetric_workspace_bf16_cuda),
+                    with_workspace(nk_angulars_symmetric_bf16_cuda, nk_angulars_symmetric_workspace_bf16_cuda),
+                    with_workspace(nk_euclideans_symmetric_bf16_cuda, nk_euclideans_symmetric_workspace_bf16_cuda));
+#endif
+#if NUMKONG_TARGET_AMPERE
+    run_kernel_case("test_symmetric_row_tiles<f64_t>(nk_dots_symmetric_f64_ampere)",
+                    test_symmetric_row_tiles<f64_t, backend_type_>, nk_cap_ampere_k,
+                    with_workspace(nk_dots_symmetric_f64_ampere, nk_dots_symmetric_workspace_f64_ampere),
+                    with_workspace(nk_angulars_symmetric_f64_ampere, nk_angulars_symmetric_workspace_f64_ampere),
+                    with_workspace(nk_euclideans_symmetric_f64_ampere, nk_euclideans_symmetric_workspace_f64_ampere));
+    run_kernel_case("test_symmetric_row_tiles<f32_t>(nk_dots_symmetric_f32_ampere)",
+                    test_symmetric_row_tiles<f32_t, backend_type_>, nk_cap_ampere_k,
+                    with_workspace(nk_dots_symmetric_f32_ampere, nk_dots_symmetric_workspace_f32_ampere),
+                    with_workspace(nk_angulars_symmetric_f32_ampere, nk_angulars_symmetric_workspace_f32_ampere),
+                    with_workspace(nk_euclideans_symmetric_f32_ampere, nk_euclideans_symmetric_workspace_f32_ampere));
+    run_kernel_case("test_symmetric_row_tiles<bf16_t>(nk_dots_symmetric_bf16_ampere)",
+                    test_symmetric_row_tiles<bf16_t, backend_type_>, nk_cap_ampere_k,
+                    with_workspace(nk_dots_symmetric_bf16_ampere, nk_dots_symmetric_workspace_bf16_ampere),
+                    with_workspace(nk_angulars_symmetric_bf16_ampere, nk_angulars_symmetric_workspace_bf16_ampere),
+                    with_workspace(nk_euclideans_symmetric_bf16_ampere, nk_euclideans_symmetric_workspace_bf16_ampere));
+#endif
+#if NUMKONG_TARGET_BLACKWELLRTX
+    run_kernel_case(
+        "test_symmetric_row_tiles<e4m3_t>(nk_dots_symmetric_e4m3_blackwellrtx)",
+        test_symmetric_row_tiles<e4m3_t, backend_type_>, nk_cap_blackwellrtx_k,
+        with_workspace(nk_dots_symmetric_e4m3_blackwellrtx, nk_dots_symmetric_workspace_e4m3_blackwellrtx),
+        with_workspace(nk_angulars_symmetric_e4m3_blackwellrtx, nk_angulars_symmetric_workspace_e4m3_blackwellrtx),
+        with_workspace(nk_euclideans_symmetric_e4m3_blackwellrtx, nk_euclideans_symmetric_workspace_e4m3_blackwellrtx));
+#endif
+#if NUMKONG_TARGET_ROCM
+    run_kernel_case("test_symmetric_row_tiles<f64_t>(nk_dots_symmetric_f64_rocm)",
+                    test_symmetric_row_tiles<f64_t, backend_type_>, nk_cap_rocm_k,
+                    with_workspace(nk_dots_symmetric_f64_rocm, nk_dots_symmetric_workspace_f64_rocm),
+                    with_workspace(nk_angulars_symmetric_f64_rocm, nk_angulars_symmetric_workspace_f64_rocm),
+                    with_workspace(nk_euclideans_symmetric_f64_rocm, nk_euclideans_symmetric_workspace_f64_rocm));
+    run_kernel_case("test_symmetric_row_tiles<f32_t>(nk_dots_symmetric_f32_rocm)",
+                    test_symmetric_row_tiles<f32_t, backend_type_>, nk_cap_rocm_k,
+                    with_workspace(nk_dots_symmetric_f32_rocm, nk_dots_symmetric_workspace_f32_rocm),
+                    with_workspace(nk_angulars_symmetric_f32_rocm, nk_angulars_symmetric_workspace_f32_rocm),
+                    with_workspace(nk_euclideans_symmetric_f32_rocm, nk_euclideans_symmetric_workspace_f32_rocm));
+    run_kernel_case("test_symmetric_row_tiles<bf16_t>(nk_dots_symmetric_bf16_rocm)",
+                    test_symmetric_row_tiles<bf16_t, backend_type_>, nk_cap_rocm_k,
+                    with_workspace(nk_dots_symmetric_bf16_rocm, nk_dots_symmetric_workspace_bf16_rocm),
+                    with_workspace(nk_angulars_symmetric_bf16_rocm, nk_angulars_symmetric_workspace_bf16_rocm),
+                    with_workspace(nk_euclideans_symmetric_bf16_rocm, nk_euclideans_symmetric_workspace_bf16_rocm));
+#endif
+#if NUMKONG_TARGET_CDNA3
+    run_kernel_case("test_symmetric_row_tiles<bf16_t>(nk_dots_symmetric_bf16_cdna3)",
+                    test_symmetric_row_tiles<bf16_t, backend_type_>, nk_cap_cdna3_k,
+                    with_workspace(nk_dots_symmetric_bf16_cdna3, nk_dots_symmetric_workspace_bf16_cdna3),
+                    with_workspace(nk_angulars_symmetric_bf16_cdna3, nk_angulars_symmetric_workspace_bf16_cdna3),
+                    with_workspace(nk_euclideans_symmetric_bf16_cdna3, nk_euclideans_symmetric_workspace_bf16_cdna3));
+    run_kernel_case("test_symmetric_row_tiles<e4m3_t>(nk_dots_symmetric_e4m3_cdna3)",
+                    test_symmetric_row_tiles<e4m3_t, backend_type_>, nk_cap_cdna3_k,
+                    with_workspace(nk_dots_symmetric_e4m3_cdna3, nk_dots_symmetric_workspace_e4m3_cdna3),
+                    with_workspace(nk_angulars_symmetric_e4m3_cdna3, nk_angulars_symmetric_workspace_e4m3_cdna3),
+                    with_workspace(nk_euclideans_symmetric_e4m3_cdna3, nk_euclideans_symmetric_workspace_e4m3_cdna3));
+#endif
+#if NUMKONG_TARGET_CDNA4
+    run_kernel_case("test_symmetric_row_tiles<bf16_t>(nk_dots_symmetric_bf16_cdna4)",
+                    test_symmetric_row_tiles<bf16_t, backend_type_>, nk_cap_cdna4_k,
+                    with_workspace(nk_dots_symmetric_bf16_cdna4, nk_dots_symmetric_workspace_bf16_cdna4),
+                    with_workspace(nk_angulars_symmetric_bf16_cdna4, nk_angulars_symmetric_workspace_bf16_cdna4),
+                    with_workspace(nk_euclideans_symmetric_bf16_cdna4, nk_euclideans_symmetric_workspace_bf16_cdna4));
+#endif
+#if NUMKONG_TARGET_CDNA5
+    run_kernel_case("test_symmetric_row_tiles<bf16_t>(nk_dots_symmetric_bf16_cdna5)",
+                    test_symmetric_row_tiles<bf16_t, backend_type_>, nk_cap_cdna5_k,
+                    with_workspace(nk_dots_symmetric_bf16_cdna5, nk_dots_symmetric_workspace_bf16_cdna5),
+                    with_workspace(nk_angulars_symmetric_bf16_cdna5, nk_angulars_symmetric_workspace_bf16_cdna5),
+                    with_workspace(nk_euclideans_symmetric_bf16_cdna5, nk_euclideans_symmetric_workspace_bf16_cdna5));
+#endif
+#endif
 }
 
 } // namespace ashvardanian::numkong::test

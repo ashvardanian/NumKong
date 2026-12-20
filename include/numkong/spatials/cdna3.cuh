@@ -53,24 +53,24 @@ nk_define_cross_rocm_(euclidean, f16, cdna3, cdna3, f16, f16, f32, /*depth_simd_
 #pragma region Float8, Float6 and Float4
 
 #if NUMKONG_DTYPE_E5M2
-nk_define_cross_rocm_(angular, e5m2, cdna3, b32_cdna3, e5m2, e5m2, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, e5m2, cdna3, b32_cdna3, e5m2, e5m2, f32, 16, 1)
+nk_define_cross_rocm_(angular, e5m2, cdna3, e5m2_cdna3, e5m2, e5m2, f32, 16, 1)
+nk_define_cross_rocm_(euclidean, e5m2, cdna3, e5m2_cdna3, e5m2, e5m2, f32, 16, 1)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_cross_rocm_(angular, e4m3, cdna3, b32_cdna3, e4m3, e4m3, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, e4m3, cdna3, b32_cdna3, e4m3, e4m3, f32, 16, 1)
+nk_define_cross_rocm_(angular, e4m3, cdna3, e4m3_cdna3, e4m3, e4m3, f32, 16, 1)
+nk_define_cross_rocm_(euclidean, e4m3, cdna3, e4m3_cdna3, e4m3, e4m3, f32, 16, 1)
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_cross_rocm_(angular, e3m2, cdna3, b32_cdna3, e3m2, e3m2, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, e3m2, cdna3, b32_cdna3, e3m2, e3m2, f32, 16, 1)
+nk_define_cross_rocm_(angular, e3m2, cdna3, e3m2_cdna3, e3m2, e3m2, f32, 16, 1)
+nk_define_cross_rocm_(euclidean, e3m2, cdna3, e3m2_cdna3, e3m2, e3m2, f32, 16, 1)
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_cross_rocm_(angular, e2m3, cdna3, b32_cdna3, e2m3, e2m3, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, e2m3, cdna3, b32_cdna3, e2m3, e2m3, f32, 16, 1)
+nk_define_cross_rocm_(angular, e2m3, cdna3, e2m3_cdna3, e2m3, e2m3, f32, 16, 1)
+nk_define_cross_rocm_(euclidean, e2m3, cdna3, e2m3_cdna3, e2m3, e2m3, f32, 16, 1)
 #endif
 #if NUMKONG_DTYPE_E2M1
-nk_define_cross_rocm_(angular, e2m1, cdna3, b32_cdna3, e2m1x2, e2m1x2, f32, 32, 2)
-nk_define_cross_rocm_(euclidean, e2m1, cdna3, b32_cdna3, e2m1x2, e2m1x2, f32, 32, 2)
+nk_define_cross_rocm_(angular, e2m1, cdna3, e2m1_cdna3, e2m1x2, e2m1x2, f32, 32, 2)
+nk_define_cross_rocm_(euclidean, e2m1, cdna3, e2m1_cdna3, e2m1x2, e2m1x2, f32, 32, 2)
 #endif
 
 #pragma endregion Float8, Float6 and Float4
@@ -120,9 +120,9 @@ nk_define_cross_rocm_(euclidean, u4, cdna3, cdna3, u4x2, u4x2, f32, /*depth_simd
 #pragma region NVFP4
 
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_rocm_(angular, nvfp4, cdna3, b32_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+nk_define_cross_rocm_(angular, nvfp4, cdna3, nvfp4_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
-nk_define_cross_rocm_(euclidean, nvfp4, cdna3, b32_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+nk_define_cross_rocm_(euclidean, nvfp4, cdna3, nvfp4_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
 #endif
 
@@ -131,33 +131,33 @@ nk_define_cross_rocm_(euclidean, nvfp4, cdna3, b32_cdna3, e2m1x2, e2m1x2, f32, /
 #pragma region MX
 
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_rocm_(angular, mxfp4, cdna3, b32_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+nk_define_cross_rocm_(angular, mxfp4, cdna3, mxfp4_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
-nk_define_cross_rocm_(euclidean, mxfp4, cdna3, b32_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+nk_define_cross_rocm_(euclidean, mxfp4, cdna3, mxfp4_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
 #endif
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_rocm_(angular, mxfp6e2m3, cdna3, b32_cdna3, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
+nk_define_cross_rocm_(angular, mxfp6e2m3, cdna3, mxfp6e2m3_cdna3, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
-nk_define_cross_rocm_(euclidean, mxfp6e2m3, cdna3, b32_cdna3, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
+nk_define_cross_rocm_(euclidean, mxfp6e2m3, cdna3, mxfp6e2m3_cdna3, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 #endif
 #if NUMKONG_DTYPE_MXFP6E3M2
-nk_define_cross_rocm_(angular, mxfp6e3m2, cdna3, b32_cdna3, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
+nk_define_cross_rocm_(angular, mxfp6e3m2, cdna3, mxfp6e3m2_cdna3, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
-nk_define_cross_rocm_(euclidean, mxfp6e3m2, cdna3, b32_cdna3, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
+nk_define_cross_rocm_(euclidean, mxfp6e3m2, cdna3, mxfp6e3m2_cdna3, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 #endif
 #if NUMKONG_DTYPE_MXFP8E4M3
-nk_define_cross_rocm_(angular, mxfp8e4m3, cdna3, b32_cdna3, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
+nk_define_cross_rocm_(angular, mxfp8e4m3, cdna3, mxfp8e4m3_cdna3, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
-nk_define_cross_rocm_(euclidean, mxfp8e4m3, cdna3, b32_cdna3, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
+nk_define_cross_rocm_(euclidean, mxfp8e4m3, cdna3, mxfp8e4m3_cdna3, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 #endif
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_cross_rocm_(angular, mxfp8e5m2, cdna3, b32_cdna3, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
+nk_define_cross_rocm_(angular, mxfp8e5m2, cdna3, mxfp8e5m2_cdna3, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
-nk_define_cross_rocm_(euclidean, mxfp8e5m2, cdna3, b32_cdna3, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
+nk_define_cross_rocm_(euclidean, mxfp8e5m2, cdna3, mxfp8e5m2_cdna3, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 #endif
 

@@ -96,8 +96,7 @@ if (CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND EXISTS "${CMAKE_CURRE
     # `git clang-format` skips `.hip` and `.metal` unless told, while `pre-commit` judges them.
     execute_process(
         COMMAND git config clangFormat.extensions c,h,cc,cpp,hpp,cu,cuh,hip,metal
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        OUTPUT_QUIET ERROR_QUIET
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_QUIET ERROR_QUIET
     )
     if (numkong_hooks_status_ EQUAL 0)
         message(STATUS "numkong: Git hooks enabled (core.hooksPath -> .githooks)")
@@ -1030,8 +1029,9 @@ if (NUMKONG_METAL_ARCH)
     foreach (library_ ${numkong_libraries_})
         target_sources(${library_} PRIVATE $<TARGET_OBJECTS:numkong_metal_>)
         target_link_libraries(
-            ${library_} PRIVATE $<BUILD_INTERFACE:numkong_metal_capabilities_compiled_> PUBLIC "-framework Metal"
-                                                                                               "-framework Foundation"
+            ${library_} PRIVATE $<BUILD_INTERFACE:numkong_metal_capabilities_compiled_>
+            PUBLIC "-framework Metal" "-framework Foundation" "$<$<PLATFORM_ID:Darwin>:-framework IOKit>"
+                   "$<$<PLATFORM_ID:Darwin>:-framework CoreFoundation>"
         )
         target_compile_options(${library_} INTERFACE ${numkong_embed_options_})
     endforeach ()

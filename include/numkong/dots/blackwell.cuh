@@ -32,7 +32,7 @@
 
 #include <cuda.h> // `CUtensorMap`, `cuTensorMapEncodeTiled`
 
-#include "numkong/dots/ada.cuh" // `nk_e2m3x4_to_e4m3x4_ada_`, `nk_e3m2x4_to_e5m2x4_ada_`
+#include "numkong/dots/ada.cuh"    // `nk_e2m3x4_to_e4m3x4_ada_`, `nk_e3m2x4_to_e5m2x4_ada_`
 #include "numkong/dots/ampere.cuh" // `nk_shared_address_ampere_`
 
 #if defined(__cplusplus)
@@ -43,6 +43,7 @@ extern "C" {
 
 enum {
     nk_cross_threads_blackwell_k = 320,
+    nk_cross_blocks_blackwell_k = 1,
     nk_cross_rows_blackwell_k = 128,
     nk_cross_columns_blackwell_k = 128,
     nk_cross_slab_bytes_blackwell_k = 128,
@@ -104,9 +105,8 @@ enum {
 /** Everything one launch shares: tensor maps of A and B rows, 128-byte boxes of 128 rows, the
  *  output's map in boxes of 32 rows of 32 outputs, unless it is misaligned for one, maps of both
  *  operands' scale rows in 16-byte boxes of 128 rows, which pairs of block-scaled tiles load unless
- *  a scale row is misaligned for one, the shapes and output every tile takes, how many row tiles
- *  sweep the columns together, and how many depth slices each output tile splits into. Passed as a
- *  grid constant, so the maps keep an address. */
+ *  a scale row is misaligned for one, and the shapes, pieces and output every tile takes. Passed as
+ *  a grid constant, so the maps keep an address. */
 typedef struct {
     CUtensorMap a_map;
     CUtensorMap b_map;
@@ -116,8 +116,6 @@ typedef struct {
     int c_mapped;
     int scales_mapped;
     nk_cross_tile_arguments_t tile;
-    nk_size_t group_rows;
-    nk_size_t slices;
 } nk_cross_tile_arguments_blackwell_t;
 
 /** How the stage warps prepare a stage before the products read it, fixed by each dtype's tile. */
@@ -176,8 +174,8 @@ typedef struct {
     unsigned scale_bytes;
     nk_size_t blocks;
 
-    /** Slabs per tile, slabs per chunk whose F32 sums stay exact, and chunks per tile. */
-    nk_size_t slabs, chunk_slabs, chunks;
+    /** Slabs per tile, and slabs per chunk whose F32 sums stay exact. */
+    nk_size_t slabs, chunk_slabs;
 
     /** Whether a pair of blocks shares each tile, which the dot products of dtypes the tensor cores
      *  read as loaded do, and this block's rank in it, which picks its 128 rows and its @c b_rows
@@ -186,10 +184,10 @@ typedef struct {
     nk_u32_t pair_rank;
     unsigned b_rows;
 
-    /** The shape of one output tile, whose columns each accumulator spans, and the tiles this block
-     *  walks: from @c first_tile, @c tile_stride apart. */
+    /** The shape of one output tile, whose columns each accumulator spans, and the index of this
+     *  block, or pair, among the @c grid_blocks that @c nk_cross_piece_simt_ walks. */
     unsigned tile_rows, tile_columns;
-    nk_size_t first_tile, tile_stride;
+    nk_size_t grid_block, grid_blocks;
 } nk_cross_schedule_blackwell_t;
 
 /** Squares one stage thread gathers over its A row and its B row, and its A row's byte sum. */
@@ -198,6 +196,31 @@ typedef struct {
     nk_f32_t row_real_norm, column_real_norm;
     nk_u32_t row_byte_sum;
 } nk_cross_statistics_blackwell_t;
+
+/** Where a thread stands in the ring of stages, the two accumulators, the statistics slots and the
+ *  output staging boxes, and the slabs of its current piece the products have walked. */
+typedef struct {
+    nk_u32_t stage, phase, iteration, tiles, stores;
+    nk_size_t walked;
+} nk_cross_cursor_blackwell_t;
+
+/** A per-thread copy of pointers into the block's shared state, with the launch's schedule: the
+ *  control block, the ring of stages and the tensor memory every warp of the block reads. */
+typedef struct {
+    nk_cross_schedule_blackwell_t schedule;
+    nk_cross_control_blackwell_t *control;
+    nk_byte_t *stages;
+    nk_u32_t tensor_memory;
+} nk_cross_shared_blackwell_t;
+
+/** What a thread carries from one run of a piece to the next: its place in the ring, the statistics
+ *  its stage warp gathers over the piece, and the tensor-memory column of the piece's finished
+ *  sums, the accumulator or for integers the running sums, which the epilogue warps drain. */
+typedef struct {
+    nk_cross_cursor_blackwell_t cursor;
+    nk_cross_statistics_blackwell_t statistics;
+    nk_u32_t base;
+} nk_cross_accumulators_blackwell_t;
 
 #pragma endregion Configuration
 
@@ -751,29 +774,6 @@ NUMKONG_DEVICE void nk_dots_mxfp8e5m2_mma_blackwell_(nk_u32_t accumulator, nk_u6
 
 #pragma region Tile
 
-/** The origin of output tile @p tile, shaped as @p schedule says, or false for a tile the band of
- *  the output does not reach. Tiles run down a group of @c group_rows row tiles before moving
- *  right, so the group's A rows stay in L2 while every B tile streams from memory once per group
- *  rather than once per row tile. Depth slices walk all output tiles, one after another. */
-NUMKONG_DEVICE int nk_cross_tile_origin_blackwell_(nk_cross_tile_arguments_blackwell_t const *arguments,
-                                                   nk_cross_schedule_blackwell_t const *schedule, nk_size_t tile,
-                                                   nk_size_t *first_row, nk_size_t *first_column) {
-    nk_cross_tile_arguments_t const *const shape = &arguments->tile;
-    nk_size_t const output_tiles = shape->tiles / arguments->slices;
-    tile %= output_tiles;
-    nk_size_t const row_tiles = output_tiles / shape->column_tiles;
-    nk_size_t const group_tiles = arguments->group_rows * shape->column_tiles;
-    nk_size_t const group_first = tile / group_tiles * arguments->group_rows, within = tile % group_tiles;
-    nk_size_t const group_rows = row_tiles - group_first < arguments->group_rows ? row_tiles - group_first
-                                                                                 : arguments->group_rows;
-    *first_row = shape->rows_begin + (group_first + within % group_rows) * schedule->tile_rows;
-    *first_column = within / group_rows * schedule->tile_columns;
-    // Only symmetric bands skip tiles; classifying each tile against the full band costs I8 7%.
-    return !nk_cross_symmetric_simt_(schedule->band) ||
-           nk_diagonal_band_tile_coverage_simt_(schedule->band, (nk_i64_t)*first_row, schedule->tile_rows,
-                                                *first_column, schedule->tile_columns) != nk_diagonal_band_outside_k;
-}
-
 /*  Each norm words function adds the squares of one 16-byte chunk of a staged row, in any order,
  *  since a sum of squares has none. Float8 and Float6 square their F16 widenings, and E2M3 and E2M1
  *  their scaled integer ones, so the tile scales them back. */
@@ -876,7 +876,7 @@ NUMKONG_DEVICE void nk_cross_norm_words_u4_blackwell_(nk_u32_t const words[4], n
 /*  Each stage row function adds the squares of staged 128-byte row @p tile_row of @p operand, when
  *  @p squares, and for Float6 widens it in place. The 16-byte chunks go in swizzle order, so a
  *  quarter-warp's reads of 8 rows land on distinct banks of shared memory. */
-NUMKONG_DEVICE void nk_cross_stage_row_bf16_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
+NUMKONG_DEVICE void nk_cross_stage_row_bf16_blackwell_(nk_byte_t *operand, unsigned tile_row, int squares,
                                                        nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
@@ -889,7 +889,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_bf16_blackwell_(unsigned char *operand, u
     if (slab_sum != 0) *real_sum += slab_sum;
 }
 
-NUMKONG_DEVICE void nk_cross_stage_row_f16_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
+NUMKONG_DEVICE void nk_cross_stage_row_f16_blackwell_(nk_byte_t *operand, unsigned tile_row, int squares,
                                                       nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
@@ -902,7 +902,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_f16_blackwell_(unsigned char *operand, un
     if (slab_sum != 0) *real_sum += slab_sum;
 }
 
-NUMKONG_DEVICE void nk_cross_stage_row_e5m2_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
+NUMKONG_DEVICE void nk_cross_stage_row_e5m2_blackwell_(nk_byte_t *operand, unsigned tile_row, int squares,
                                                        nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
@@ -915,7 +915,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_e5m2_blackwell_(unsigned char *operand, u
     if (slab_sum != 0) *real_sum += slab_sum;
 }
 
-NUMKONG_DEVICE void nk_cross_stage_row_e4m3_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
+NUMKONG_DEVICE void nk_cross_stage_row_e4m3_blackwell_(nk_byte_t *operand, unsigned tile_row, int squares,
                                                        nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
@@ -928,7 +928,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_e4m3_blackwell_(unsigned char *operand, u
     if (slab_sum != 0) *real_sum += slab_sum;
 }
 
-NUMKONG_DEVICE void nk_cross_stage_row_e2m1_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
+NUMKONG_DEVICE void nk_cross_stage_row_e2m1_blackwell_(nk_byte_t *operand, unsigned tile_row, int squares,
                                                        nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
@@ -941,7 +941,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_e2m1_blackwell_(unsigned char *operand, u
     if (slab_sum != 0) *real_sum += slab_sum;
 }
 
-NUMKONG_DEVICE void nk_cross_stage_row_e3m2_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
+NUMKONG_DEVICE void nk_cross_stage_row_e3m2_blackwell_(nk_byte_t *operand, unsigned tile_row, int squares,
                                                        nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
@@ -957,7 +957,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_e3m2_blackwell_(unsigned char *operand, u
     if (slab_sum != 0) *real_sum += slab_sum;
 }
 
-NUMKONG_DEVICE void nk_cross_stage_row_e2m3_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
+NUMKONG_DEVICE void nk_cross_stage_row_e2m3_blackwell_(nk_byte_t *operand, unsigned tile_row, int squares,
                                                        nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
@@ -985,7 +985,7 @@ NUMKONG_DEVICE void nk_u8x4_to_f16x4_blackwell_(nk_u32_t codes, nk_u32_t subtrah
  *  squares when @p squares. Codes widen to their values, but for U8's B rows, which widen to their
  *  values minus 128, so a · (b − 128) stays within 2¹⁵, and U8's A rows count their bytes to
  *  restore the offset. */
-NUMKONG_DEVICE void nk_cross_widen_row_i8_blackwell_(unsigned char const *raw, unsigned tile_row, int squares,
+NUMKONG_DEVICE void nk_cross_widen_row_i8_blackwell_(nk_byte_t const *raw, unsigned tile_row, int squares,
                                                      nk_u32_t *integer_sum, nk_u32_t halves[32]) {
     nk_u32_t const subtrahend = (0x6400u | 128) * 0x00010001u;
 #pragma unroll 4
@@ -1000,7 +1000,7 @@ NUMKONG_DEVICE void nk_cross_widen_row_i8_blackwell_(unsigned char const *raw, u
     }
 }
 
-NUMKONG_DEVICE void nk_cross_widen_row_u8_blackwell_(unsigned char const *raw, unsigned tile_row, int squares,
+NUMKONG_DEVICE void nk_cross_widen_row_u8_blackwell_(nk_byte_t const *raw, unsigned tile_row, int squares,
                                                      nk_u32_t *integer_sum, nk_u32_t *byte_sum, nk_u32_t halves[32]) {
 #pragma unroll 4
     for (unsigned chunk = 0; chunk != 4; ++chunk) {
@@ -1016,7 +1016,7 @@ NUMKONG_DEVICE void nk_cross_widen_row_u8_blackwell_(unsigned char const *raw, u
     }
 }
 
-NUMKONG_DEVICE void nk_cross_widen_offset_row_u8_blackwell_(unsigned char const *raw, unsigned tile_row, int squares,
+NUMKONG_DEVICE void nk_cross_widen_offset_row_u8_blackwell_(nk_byte_t const *raw, unsigned tile_row, int squares,
                                                             nk_u32_t *integer_sum, nk_u32_t halves[32]) {
     nk_u32_t const subtrahend = (0x6400u | 128) * 0x00010001u;
 #pragma unroll 4
@@ -1031,7 +1031,7 @@ NUMKONG_DEVICE void nk_cross_widen_offset_row_u8_blackwell_(unsigned char const 
     }
 }
 
-NUMKONG_DEVICE void nk_cross_widen_row_i4_blackwell_(unsigned char const *raw, unsigned tile_row, int squares,
+NUMKONG_DEVICE void nk_cross_widen_row_i4_blackwell_(nk_byte_t const *raw, unsigned tile_row, int squares,
                                                      nk_u32_t *integer_sum, nk_u32_t halves[32]) {
     nk_u32_t const subtrahend = (0x6400u | 8) * 0x00010001u;
 #pragma unroll 2
@@ -1052,7 +1052,7 @@ NUMKONG_DEVICE void nk_cross_widen_row_i4_blackwell_(unsigned char const *raw, u
     }
 }
 
-NUMKONG_DEVICE void nk_cross_widen_row_u4_blackwell_(unsigned char const *raw, unsigned tile_row, int squares,
+NUMKONG_DEVICE void nk_cross_widen_row_u4_blackwell_(nk_byte_t const *raw, unsigned tile_row, int squares,
                                                      nk_u32_t *integer_sum, nk_u32_t halves[32]) {
     nk_u32_t const subtrahend = 0x64006400u;
 #pragma unroll 2
@@ -1074,7 +1074,7 @@ NUMKONG_DEVICE void nk_cross_widen_row_u4_blackwell_(unsigned char const *raw, u
 
 /** Stores a B row of 32 widened F16 pairs as row @p tile_row of the 128-byte swizzled rows at
  *  @p wide, which the products read from shared memory. */
-NUMKONG_DEVICE void nk_cross_store_widened_row_blackwell_(unsigned char *wide, unsigned tile_row,
+NUMKONG_DEVICE void nk_cross_store_widened_row_blackwell_(nk_byte_t *wide, unsigned tile_row,
                                                           nk_u32_t const halves[32]) {
 #pragma unroll 8
     for (unsigned part = 0; part != 8; ++part)
@@ -1084,7 +1084,7 @@ NUMKONG_DEVICE void nk_cross_store_widened_row_blackwell_(unsigned char *wide, u
 
 /** The 16 scale bytes at @p scales, those at or past @p count as zeros, in one load when whole and
  *  aligned, since dense scale rows sit at any byte. */
-NUMKONG_DEVICE uint4 nk_cross_scale_group_blackwell_(unsigned char const *scales, nk_size_t count) {
+NUMKONG_DEVICE uint4 nk_cross_scale_group_blackwell_(nk_byte_t const *scales, nk_size_t count) {
     if (count >= 16 && ((nk_size_t)scales & 15) == 0) return __ldg((uint4 const *)scales);
     nk_u32_t words[4] = {0, 0, 0, 0};
 #pragma unroll 16
@@ -1108,10 +1108,10 @@ NUMKONG_DEVICE void nk_cross_load_scale_groups_blackwell_(nk_cross_tile_argument
 /** Reads this thread's 16-byte scale groups from the boxes a pair stage's scales landed in: of A
  *  row @p tile_row, of B rows @p tile_row and 128 below, and of B row @p own_row, then waits for
  *  every stage thread, so the atoms may overwrite the boxes. */
-NUMKONG_DEVICE void nk_cross_read_scale_boxes_blackwell_(unsigned char const *stage, unsigned tile_row,
-                                                         unsigned own_row, uint4 *a_group, uint4 *b_group,
-                                                         uint4 *b_high_group, uint4 *b_own_group) {
-    unsigned char const *const boxes = stage + nk_cross_stage_bytes_blackwell_k;
+NUMKONG_DEVICE void nk_cross_read_scale_boxes_blackwell_(nk_byte_t const *stage, unsigned tile_row, unsigned own_row,
+                                                         uint4 *a_group, uint4 *b_group, uint4 *b_high_group,
+                                                         uint4 *b_own_group) {
+    nk_byte_t const *const boxes = stage + nk_cross_stage_bytes_blackwell_k;
     *a_group = *(uint4 const *)(boxes + 16 * tile_row);
     *b_group = *(uint4 const *)(boxes + 16 * (128 + tile_row));
     *b_high_group = *(uint4 const *)(boxes + 16 * (256 + tile_row));
@@ -1127,9 +1127,9 @@ NUMKONG_DEVICE nk_u32_t nk_cross_scale_word_blackwell_(uint4 group, unsigned wor
 /** Writes this thread's 4 A and 4 B scales of atom @p atom into the stage's atoms at @p atoms,
  *  where byte 16l + 4c of an atom holds the scales of row l + 32c, as @c tcgen05.cp multicasts
  *  them into every lane quarter; B's @p atom_count atoms follow A's. */
-NUMKONG_DEVICE void nk_cross_stage_scale_atom_blackwell_(unsigned char *atoms, unsigned tile_row, unsigned atom,
+NUMKONG_DEVICE void nk_cross_stage_scale_atom_blackwell_(nk_byte_t *atoms, unsigned tile_row, unsigned atom,
                                                          unsigned atom_count, nk_u32_t a_word, nk_u32_t b_word) {
-    unsigned char *const a_lane = atoms + atom * 512 + tile_row % 32 * 16 + tile_row / 32 * 4;
+    nk_byte_t *const a_lane = atoms + atom * 512 + tile_row % 32 * 16 + tile_row / 32 * 4;
     *(nk_u32_t *)a_lane = a_word;
     *(nk_u32_t *)(a_lane + atom_count * 512) = b_word;
 }
@@ -1147,7 +1147,7 @@ NUMKONG_DEVICE void nk_cross_copy_scales_blackwell_(nk_u32_t scales, nk_u32_t at
 /** Writes this thread's 4 A scales and the 4 of its two B rows, @p tile_row and 128 below, of atom
  *  @p atom into a pair stage's atoms at @p atoms, where B's 2 · @p atom_count atoms follow A's, the
  *  two halves of each atom group side by side, as the pair's 256 B rows read them. */
-NUMKONG_DEVICE void nk_cross_stage_scale_pair_atom_blackwell_(unsigned char *atoms, unsigned tile_row, unsigned atom,
+NUMKONG_DEVICE void nk_cross_stage_scale_pair_atom_blackwell_(nk_byte_t *atoms, unsigned tile_row, unsigned atom,
                                                               unsigned atom_count, nk_u32_t a_word, nk_u32_t b_low_word,
                                                               nk_u32_t b_high_word) {
     unsigned const lane = tile_row % 32 * 16 + tile_row / 32 * 4;
@@ -1177,8 +1177,8 @@ NUMKONG_DEVICE nk_f32_t nk_f16x2_squares_add_blackwell_(nk_f32_t sum, nk_u32_t h
 /** Adds the squares of the first @p blocks blocks of staged 128-byte nvfp4 row @p tile_row of
  *  @p operand, each block's times its scale squared, from the slab's @p scales, reading the 16-byte
  *  chunks through the swizzle. */
-NUMKONG_DEVICE void nk_cross_stage_scaled_row_nvfp4_blackwell_(unsigned char const *operand, unsigned tile_row,
-                                                               unsigned char const *scales, nk_size_t blocks,
+NUMKONG_DEVICE void nk_cross_stage_scaled_row_nvfp4_blackwell_(nk_byte_t const *operand, unsigned tile_row,
+                                                               nk_byte_t const *scales, nk_size_t blocks,
                                                                nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
     for (unsigned block = 0; block < blocks; ++block) {
@@ -1205,8 +1205,8 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_nvfp4_blackwell_(unsigned char con
 /** Adds the squares of the first @p blocks blocks of staged 128-byte mxfp4 row @p tile_row of
  *  @p operand, each block's times its scale squared, from the slab's @p scales, reading the 16-byte
  *  chunks through the swizzle. */
-NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp4_blackwell_(unsigned char const *operand, unsigned tile_row,
-                                                               unsigned char const *scales, nk_size_t blocks,
+NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp4_blackwell_(nk_byte_t const *operand, unsigned tile_row,
+                                                               nk_byte_t const *scales, nk_size_t blocks,
                                                                nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
     for (unsigned block = 0; block < blocks; ++block) {
@@ -1231,8 +1231,8 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp4_blackwell_(unsigned char con
 /** Adds the squares of the first @p blocks blocks of staged 128-byte mxfp8e4m3 row @p tile_row of
  *  @p operand, each block's times its scale squared, from the slab's @p scales, reading the 16-byte
  *  chunks through the swizzle. */
-NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp8e4m3_blackwell_(unsigned char const *operand, unsigned tile_row,
-                                                                   unsigned char const *scales, nk_size_t blocks,
+NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp8e4m3_blackwell_(nk_byte_t const *operand, unsigned tile_row,
+                                                                   nk_byte_t const *scales, nk_size_t blocks,
                                                                    nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
     for (unsigned block = 0; block < blocks; ++block) {
@@ -1258,8 +1258,8 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp8e4m3_blackwell_(unsigned char
 /** Adds the squares of the first @p blocks blocks of staged 128-byte mxfp8e5m2 row @p tile_row of
  *  @p operand, each block's times its scale squared, from the slab's @p scales, reading the 16-byte
  *  chunks through the swizzle. */
-NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp8e5m2_blackwell_(unsigned char const *operand, unsigned tile_row,
-                                                                   unsigned char const *scales, nk_size_t blocks,
+NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp8e5m2_blackwell_(nk_byte_t const *operand, unsigned tile_row,
+                                                                   nk_byte_t const *scales, nk_size_t blocks,
                                                                    nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
     for (unsigned block = 0; block < blocks; ++block) {
@@ -1341,7 +1341,7 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp6e3m2_blackwell_(nk_byte_t con
 /** Zeros the codes of every block of staged 128-byte row @p tile_row of @p operand, each
  *  @p block_chunks 16-byte chunks from block @p first_block on, whose UE8M0 scale in @p word is
  *  0x00, which the tensor cores read as 2⁻¹²⁷ and the serial backends as zero. */
-NUMKONG_DEVICE void nk_cross_zero_unscaled_blocks_blackwell_(unsigned char *operand, unsigned tile_row, nk_u32_t word,
+NUMKONG_DEVICE void nk_cross_zero_unscaled_blocks_blackwell_(nk_byte_t *operand, unsigned tile_row, nk_u32_t word,
                                                              unsigned first_block, unsigned block_chunks) {
     for (nk_u32_t zeros = __vcmpeq4(word, 0) & 0x01010101u; zeros; zeros &= zeros - 1) {
         unsigned const block = first_block + (__ffs(zeros) - 1) / 8;
@@ -1429,13 +1429,12 @@ NUMKONG_DEVICE nk_cross_schedule_blackwell_t nk_cross_schedule_blackwell_(
     schedule.slabs = shape->depth_slabs;
     schedule.chunk_slabs = exact_slabs && schedule.slabs > exact_slabs ? exact_slabs
                                                                        : (schedule.slabs ? schedule.slabs : 1);
-    schedule.chunks = nk_size_divide_round_up_(schedule.slabs ? schedule.slabs : 1, schedule.chunk_slabs);
     schedule.pair_rank = schedule.paired ? nk_cluster_rank_blackwell_() : 0;
     schedule.tile_rows = nk_cross_rows_blackwell_k << schedule.paired;
     schedule.tile_columns = schedule.paired ? pair_columns : nk_cross_columns_blackwell_k;
     schedule.b_rows = schedule.tile_columns >> schedule.paired;
-    schedule.first_tile = blockIdx.x >> schedule.paired;
-    schedule.tile_stride = gridDim.x >> schedule.paired;
+    schedule.grid_block = blockIdx.x >> schedule.paired;
+    schedule.grid_blocks = gridDim.x >> schedule.paired;
     return schedule;
 }
 
@@ -1533,11 +1532,26 @@ NUMKONG_DEVICE void nk_cross_sync_blackwell_(nk_cross_schedule_blackwell_t const
     else __syncthreads();
 }
 
-/** Initializes the barriers, allocates every tensor-memory column, of both blocks for a pair, and
- *  fills the unit scales where the accumulators leave room, returning the columns' address. Every
- *  thread of the block calls it. */
-NUMKONG_DEVICE nk_u32_t nk_cross_initialize_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                       nk_cross_control_blackwell_t *control) {
+/** The 1024-byte aligned stages in dynamic shared memory, which promises no such alignment, then
+ *  the output staging boxes, then the control block. */
+NUMKONG_DEVICE nk_byte_t *nk_cross_stages_blackwell_(void) {
+    extern __shared__ nk_byte_t nk_cross_dynamic_shared_blackwell_[];
+    return nk_shared_aligned_ampere_(nk_cross_dynamic_shared_blackwell_, 1024);
+}
+
+NUMKONG_DEVICE nk_cross_control_blackwell_t *nk_cross_control_blackwell_(nk_byte_t *stages) {
+    return (nk_cross_control_blackwell_t *)(stages + nk_cross_ring_bytes_blackwell_k +
+                                            nk_cross_output_staging_bytes_blackwell_k);
+}
+
+/** Finds the ring of stages and the control block of @p shared , initializes the barriers,
+ *  allocates every tensor-memory column, of both blocks for a pair, and fills the unit scales where
+ *  the accumulators leave room. Every thread of the block calls it. */
+NUMKONG_DEVICE void nk_cross_initialize_blackwell_(nk_cross_shared_blackwell_t *shared) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
+    shared->stages = nk_cross_stages_blackwell_();
+    shared->control = nk_cross_control_blackwell_(shared->stages);
+    nk_cross_control_blackwell_t *const control = shared->control;
     unsigned const warp = threadIdx.x >> 5;
     if (threadIdx.x == 0) {
         unsigned const consumers = schedule->staging != nk_cross_staging_none_k ? 1 : 1 + 4 * schedule->visits_stages;
@@ -1571,11 +1585,15 @@ NUMKONG_DEVICE nk_u32_t nk_cross_initialize_blackwell_(nk_cross_schedule_blackwe
     nk_tmem_fence_before_blackwell_();
     nk_cross_sync_blackwell_(schedule);
     nk_tmem_fence_after_blackwell_();
-    return tensor_memory;
+    shared->tensor_memory = tensor_memory;
 }
 
-/** Frees the tensor memory once every thread, of both blocks for a pair, is done with it. */
-NUMKONG_DEVICE void nk_cross_release_blackwell_(nk_cross_schedule_blackwell_t const *schedule, nk_u32_t tensor_memory) {
+/** Waits for the epilogue warps' last output copies, then frees the tensor memory once every
+ *  thread, of both blocks for a pair, is done with it. */
+NUMKONG_DEVICE void nk_cross_release_blackwell_(nk_cross_shared_blackwell_t const *shared) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
+    nk_u32_t const tensor_memory = shared->tensor_memory;
+    if (threadIdx.x >> 5 >= 6 && (threadIdx.x & 31) == 0) nk_bulk_wait_blackwell_();
     nk_tmem_fence_before_blackwell_();
     nk_cross_sync_blackwell_(schedule);
     if (threadIdx.x >> 5 != 1) return;
@@ -1585,12 +1603,13 @@ NUMKONG_DEVICE void nk_cross_release_blackwell_(nk_cross_schedule_blackwell_t co
     else nk_tmem_dealloc_blackwell_(tensor_memory, nk_cross_tensor_columns_blackwell_k);
 }
 
-/** Streams every tile's slabs of A and B rows into the ring, from one thread. Each block of a pair
- *  loads its own 128 rows of both, completing them on the leader's barrier, which alone expects
- *  the bytes of both blocks. */
+/** Streams the slabs of A and B rows of a run of @p piece into the ring, from one thread. Each
+ *  block of a pair loads its own 128 rows of both, completing them on the leader's barrier, which
+ *  alone expects the bytes of both blocks. */
 NUMKONG_DEVICE void nk_cross_load_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                             nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                             nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                             nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                             nk_cross_tile_arguments_blackwell_t const *arguments,
+                                             nk_cross_piece_t const *piece, nk_cross_cursor_blackwell_t *cursor) {
     nk_u32_t const stages_address = nk_shared_address_ampere_(stages);
     nk_u32_t const copy_bytes = nk_cross_rows_blackwell_k * schedule->box_bytes +
                                 schedule->b_rows * schedule->b_box_bytes;
@@ -1598,13 +1617,10 @@ NUMKONG_DEVICE void nk_cross_load_blackwell_(nk_cross_schedule_blackwell_t const
     nk_size_t const b_half = schedule->pair_rank * schedule->b_rows;
     nk_prefetch_map_blackwell_(&arguments->a_map);
     nk_prefetch_map_blackwell_(&arguments->b_map);
-    nk_u32_t stage = 0, phase = 0;
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        // A slice past the depth's end loads boxes the maps fill with zeros.
-        nk_size_t const first_slab = tile / (arguments->tile.tiles / arguments->slices) * schedule->slabs;
-        for (nk_size_t slab = first_slab; slab < first_slab + schedule->slabs; ++slab) {
+    nk_size_t const first_row = piece->first_row, first_column = piece->first_column;
+    nk_u32_t stage = cursor->stage, phase = cursor->phase;
+    {
+        for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
             nk_u32_t const loaded = nk_shared_address_ampere_(&control->loaded[stage]);
             nk_u32_t const a_box = stages_address + stage * schedule->stage_bytes;
             nk_u32_t const b_box = a_box + schedule->b_box_offset;
@@ -1621,9 +1637,10 @@ NUMKONG_DEVICE void nk_cross_load_blackwell_(nk_cross_schedule_blackwell_t const
                                             (nk_i32_t)(first_column + b_half));
             }
             else {
-                // A 16-byte scale box spans one scale group's slabs and lands with the first.
+                // A 16-byte scale box spans a group's slabs and lands with the first one read.
                 unsigned const group_slabs = schedule->scale_bytes ? 16 / schedule->scale_bytes : 1;
-                int const boxes = schedule->paired && arguments->scales_mapped && slab % group_slabs == 0;
+                int const boxes = schedule->paired && arguments->scales_mapped &&
+                                  (slab % group_slabs == 0 || slab == piece->walk_first);
                 nk_mbarrier_expect_bytes_blackwell_(loaded, copy_bytes + (boxes ? 3 * 16 * 128 : 0));
                 nk_load_box_blackwell_(a_box, &arguments->a_map, loaded, column, (nk_i32_t)(first_row + a_half));
                 nk_load_box_blackwell_(b_box, &arguments->b_map, loaded, b_column, (nk_i32_t)(first_column + b_half));
@@ -1641,25 +1658,19 @@ NUMKONG_DEVICE void nk_cross_load_blackwell_(nk_cross_schedule_blackwell_t const
             nk_cross_advance_blackwell_(schedule, &stage, &phase);
         }
     }
+    cursor->stage = stage, cursor->phase = phase;
 }
 
-/** Where the multiply and stage warps stand in the ring of stages and the two accumulators. */
-typedef struct {
-    nk_u32_t stage, phase, iteration, tiles;
-} nk_cross_cursor_blackwell_t;
-
-/** Waits until the accumulator of the next chunk is drained, and returns its tensor-memory address,
- *  with the slabs @p first_slab to @p end_slab of the chunk. */
+/** Returns the tensor-memory address of the current chunk's accumulator, waiting until it is
+ *  drained when the chunk starts at this slab. */
 NUMKONG_DEVICE nk_u32_t nk_cross_chunk_begin_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
                                                         nk_cross_control_blackwell_t *control, nk_u32_t tensor_memory,
-                                                        nk_cross_cursor_blackwell_t const *cursor, nk_size_t chunk,
-                                                        nk_size_t *first_slab, nk_size_t *end_slab) {
+                                                        nk_cross_cursor_blackwell_t const *cursor) {
     nk_u32_t const buffer = cursor->iteration & 1, buffer_phase = (cursor->iteration >> 1) & 1;
-    *first_slab = chunk * schedule->chunk_slabs;
-    *end_slab = *first_slab + schedule->chunk_slabs < schedule->slabs ? *first_slab + schedule->chunk_slabs
-                                                                      : schedule->slabs;
-    nk_mbarrier_wait_blackwell_(nk_shared_address_ampere_(&control->drained[buffer]), buffer_phase ^ 1);
-    nk_tmem_fence_after_blackwell_();
+    if (cursor->walked % schedule->chunk_slabs == 0) {
+        nk_mbarrier_wait_blackwell_(nk_shared_address_ampere_(&control->drained[buffer]), buffer_phase ^ 1);
+        nk_tmem_fence_after_blackwell_();
+    }
     return tensor_memory + buffer * schedule->tile_columns;
 }
 
@@ -1671,9 +1682,9 @@ typedef struct {
     nk_u32_t scales, widened, scale_atoms;
 } nk_cross_operands_blackwell_t;
 
-NUMKONG_DEVICE nk_cross_operands_blackwell_t nk_cross_slab_begin_blackwell_(
-    nk_cross_schedule_blackwell_t const *schedule, nk_cross_control_blackwell_t *control, unsigned char *stages,
-    nk_u32_t tensor_memory, nk_cross_cursor_blackwell_t const *cursor) {
+NUMKONG_DEVICE nk_cross_operands_blackwell_t
+nk_cross_slab_begin_blackwell_(nk_cross_schedule_blackwell_t const *schedule, nk_cross_control_blackwell_t *control,
+                               nk_byte_t *stages, nk_u32_t tensor_memory, nk_cross_cursor_blackwell_t const *cursor) {
     int const staged = schedule->staging != nk_cross_staging_none_k;
     int const scaled = schedule->staging == nk_cross_staging_block_scales_k;
     nk_u64_t *const arrival = staged ? &control->ready[cursor->stage] : &control->loaded[cursor->stage];
@@ -1703,553 +1714,428 @@ NUMKONG_DEVICE void nk_cross_slab_end_blackwell_(nk_cross_schedule_blackwell_t c
     nk_cross_advance_blackwell_(schedule, &cursor->stage, &cursor->phase);
 }
 
-/** Hands the finished chunk's accumulator to the epilogue warps, and moves on to the next one. */
+/** Counts slab @p slab of a run of @p piece walked and, when it ends a chunk or the piece, hands
+ *  the chunk's accumulator to the epilogue warps and moves on to the next one. */
 NUMKONG_DEVICE void nk_cross_chunk_end_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                  nk_cross_control_blackwell_t *control,
-                                                  nk_cross_cursor_blackwell_t *cursor) {
+                                                  nk_cross_control_blackwell_t *control, nk_cross_piece_t const *piece,
+                                                  nk_size_t slab, nk_cross_cursor_blackwell_t *cursor) {
+    if (++cursor->walked % schedule->chunk_slabs && (slab + 1 != piece->walk_end || !piece->closes)) return;
     nk_cross_commit_blackwell_(schedule, nk_shared_address_ampere_(&control->accumulated[cursor->iteration & 1]));
     ++cursor->iteration;
 }
 
-/** Issues every tile's products of BF16 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of BF16 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_bf16_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                      nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                      nk_u32_t tensor_memory,
-                                                      nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                      nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                      nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                      nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_bf16_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                          accumulate);
-                    else
-                        nk_dots_bf16_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                    accumulate, operands.scales, step);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_bf16_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
+                                                  accumulate);
+            else
+                nk_dots_bf16_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate,
+                                            operands.scales, step);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of F16 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of F16 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_f16_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                     nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                     nk_u32_t tensor_memory,
-                                                     nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                     nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                     nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                     nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_f16_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                         accumulate);
-                    else
-                        nk_dots_f16_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                   accumulate, operands.scales, step);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_f16_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate);
+            else
+                nk_dots_f16_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate,
+                                           operands.scales, step);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of E5M2 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of E5M2 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_e5m2_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                      nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                      nk_u32_t tensor_memory,
-                                                      nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                      nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                      nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                      nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_e5m2_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                          accumulate);
-                    else
-                        nk_dots_e5m2_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                    accumulate, operands.scales, step);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_e5m2_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
+                                                  accumulate);
+            else
+                nk_dots_e5m2_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate,
+                                            operands.scales, step);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of E4M3 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of E4M3 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_e4m3_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                      nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                      nk_u32_t tensor_memory,
-                                                      nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                      nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                      nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                      nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_e4m3_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                          accumulate);
-                    else
-                        nk_dots_e4m3_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                    accumulate, operands.scales, step);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_e4m3_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
+                                                  accumulate);
+            else
+                nk_dots_e4m3_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate,
+                                            operands.scales, step);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of E3M2 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of E3M2 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_e3m2_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                      nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                      nk_u32_t tensor_memory,
-                                                      nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                      nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                      nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                      nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_e5m2_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                          accumulate);
-                    else
-                        nk_dots_e5m2_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                    accumulate, operands.scales, step);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_e5m2_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
+                                                  accumulate);
+            else
+                nk_dots_e5m2_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate,
+                                            operands.scales, step);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of E2M3 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of E2M3 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_e2m3_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                      nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                      nk_u32_t tensor_memory,
-                                                      nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                      nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                      nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                      nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_e4m3_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                          accumulate);
-                    else
-                        nk_dots_e4m3_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                    accumulate, operands.scales, step);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_e4m3_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
+                                                  accumulate);
+            else
+                nk_dots_e4m3_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate,
+                                            operands.scales, step);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of E2M1 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of E2M1 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_e2m1_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                      nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                      nk_u32_t tensor_memory,
-                                                      nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                      nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                      nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                      nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_e2m1_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                          accumulate, operands.scales);
-                    else
-                        nk_dots_e2m1_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                    accumulate, operands.scales, step);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_e2m1_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate,
+                                                  operands.scales);
+            else
+                nk_dots_e2m1_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate,
+                                            operands.scales, step);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of I8 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of I8 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_i8_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                    nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                    nk_u32_t tensor_memory,
-                                                    nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                    nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                    nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                    nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
-                                                        accumulate);
-                    else
-                        nk_cross_mma_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
-                                                   accumulate);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
+                                                accumulate);
+            else
+                nk_cross_mma_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step, accumulate);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of U8 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of U8 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_u8_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                    nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                    nk_u32_t tensor_memory,
-                                                    nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                    nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                    nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                    nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
-                                                        accumulate);
-                    else
-                        nk_cross_mma_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
-                                                   accumulate);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
+                                                accumulate);
+            else
+                nk_cross_mma_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step, accumulate);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of I4 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of I4 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_i4_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                    nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                    nk_u32_t tensor_memory,
-                                                    nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                    nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                    nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                    nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
-                                                        accumulate);
-                    else
-                        nk_cross_mma_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
-                                                   accumulate);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
+                                                accumulate);
+            else
+                nk_cross_mma_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step, accumulate);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of U4 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of U4 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_u4_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                    nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                    nk_u32_t tensor_memory,
-                                                    nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                    nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                    nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                    nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
-                                                        accumulate);
-                    else
-                        nk_cross_mma_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
-                                                   accumulate);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
+                                                accumulate);
+            else
+                nk_cross_mma_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step, accumulate);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of NVFP4 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of NVFP4 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_nvfp4_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                       nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                       nk_u32_t tensor_memory,
-                                                       nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                       nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                       nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                       nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
-                if (schedule->paired) nk_cross_copy_scales_pair_blackwell_(operands.scales, operands.scale_atoms, 4);
-                else nk_cross_copy_scales_blackwell_(operands.scales, operands.scale_atoms, 4);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
+        if (schedule->paired) nk_cross_copy_scales_pair_blackwell_(operands.scales, operands.scale_atoms, 4);
+        else nk_cross_copy_scales_blackwell_(operands.scales, operands.scale_atoms, 4);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_nvfp4_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                           accumulate, operands.scales, step);
-                    else
-                        nk_dots_nvfp4_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                     accumulate, operands.scales, step);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_nvfp4_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
+                                                   accumulate, operands.scales, step);
+            else
+                nk_dots_nvfp4_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate,
+                                             operands.scales, step);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of MXFP4 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of MXFP4 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_mxfp4_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                       nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                       nk_u32_t tensor_memory,
-                                                       nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                       nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                       nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                       nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
-                if (schedule->paired) nk_cross_copy_scales_pair_blackwell_(operands.scales, operands.scale_atoms, 2);
-                else nk_cross_copy_scales_blackwell_(operands.scales, operands.scale_atoms, 2);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
+        if (schedule->paired) nk_cross_copy_scales_pair_blackwell_(operands.scales, operands.scale_atoms, 2);
+        else nk_cross_copy_scales_blackwell_(operands.scales, operands.scale_atoms, 2);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_mxfp4_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                           accumulate, operands.scales, step);
-                    else
-                        nk_dots_mxfp4_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                     accumulate, operands.scales, step);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_mxfp4_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
+                                                   accumulate, operands.scales, step);
+            else
+                nk_dots_mxfp4_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate,
+                                             operands.scales, step);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of MXFP8E4M3 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of MXFP8E4M3 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_mxfp8e4m3_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                           nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                           nk_u32_t tensor_memory,
-                                                           nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                           nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                           nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                           nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
-                if (schedule->paired) nk_cross_copy_scales_pair_blackwell_(operands.scales, operands.scale_atoms, 1);
-                else nk_cross_copy_scales_blackwell_(operands.scales, operands.scale_atoms, 1);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
+        if (schedule->paired) nk_cross_copy_scales_pair_blackwell_(operands.scales, operands.scale_atoms, 1);
+        else nk_cross_copy_scales_blackwell_(operands.scales, operands.scale_atoms, 1);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_mxfp8e4m3_blackwell_(accumulator, operands.a + 2 * step,
-                                                               operands.b + 2 * step, accumulate, operands.scales,
-                                                               step);
-                    else
-                        nk_dots_mxfp8e4m3_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                         accumulate, operands.scales, step);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_mxfp8e4m3_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
+                                                       accumulate, operands.scales, step);
+            else
+                nk_dots_mxfp8e4m3_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate,
+                                                 operands.scales, step);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
-/** Issues every tile's products of MXFP8E5M2 from one thread, a chunk of slabs per accumulator,
- *  alternating the two so the epilogue drains one while the other fills. */
+/** Issues the products of MXFP8E5M2 over a run of @p piece from one thread, a chunk of slabs per
+ *  accumulator, alternating the two so the epilogue drains one while the other fills. */
 NUMKONG_DEVICE void nk_cross_multiply_mxfp8e5m2_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                           nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                                           nk_u32_t tensor_memory,
-                                                           nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                           nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                           nk_u32_t tensor_memory, nk_cross_piece_t const *piece,
+                                                           nk_cross_cursor_blackwell_t *cursor) {
     if (schedule->pair_rank != 0) return;
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
-    for (nk_size_t tile = schedule->first_tile; tile < arguments->tile.tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk) {
-            nk_size_t first_slab, end_slab;
-            nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, &cursor,
-                                                                         chunk, &first_slab, &end_slab);
-            for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-                nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
-                                                                                              tensor_memory, &cursor);
-                if (schedule->paired) nk_cross_copy_scales_pair_blackwell_(operands.scales, operands.scale_atoms, 1);
-                else nk_cross_copy_scales_blackwell_(operands.scales, operands.scale_atoms, 1);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_u32_t const chunked = (nk_u32_t)(cursor->walked % schedule->chunk_slabs);
+        nk_u32_t const accumulator = nk_cross_chunk_begin_blackwell_(schedule, control, tensor_memory, cursor);
+        nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
+                                                                                      tensor_memory, cursor);
+        if (schedule->paired) nk_cross_copy_scales_pair_blackwell_(operands.scales, operands.scale_atoms, 1);
+        else nk_cross_copy_scales_blackwell_(operands.scales, operands.scale_atoms, 1);
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 32
-                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
-                    nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
-                    if (schedule->paired)
-                        nk_cross_mma_pair_mxfp8e5m2_blackwell_(accumulator, operands.a + 2 * step,
-                                                               operands.b + 2 * step, accumulate, operands.scales,
-                                                               step);
-                    else
-                        nk_dots_mxfp8e5m2_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
-                                                         accumulate, operands.scales, step);
-                }
-                nk_cross_slab_end_blackwell_(schedule, control, &cursor);
-            }
-            nk_cross_chunk_end_blackwell_(schedule, control, &cursor);
+        for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+            nk_u32_t const accumulate = (chunked | step) != 0;
+            if (schedule->paired)
+                nk_cross_mma_pair_mxfp8e5m2_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
+                                                       accumulate, operands.scales, step);
+            else
+                nk_dots_mxfp8e5m2_mma_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step, accumulate,
+                                                 operands.scales, step);
         }
+        nk_cross_slab_end_blackwell_(schedule, control, cursor);
+        nk_cross_chunk_end_blackwell_(schedule, control, piece, slab, cursor);
     }
 }
 
 /** Writes this thread's rows' scales of the slab, from their 16-byte groups, into the stage's
  *  atoms, and adds their scaled squares for a metric. */
 NUMKONG_DEVICE void nk_cross_prepare_nvfp4_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                      nk_cross_tile_arguments_t const *shape, unsigned char *stage,
+                                                      nk_cross_tile_arguments_t const *shape, nk_byte_t *stage,
                                                       nk_size_t slab, nk_size_t first_row, nk_size_t first_column,
                                                       uint4 a_group, uint4 b_group,
                                                       nk_cross_statistics_blackwell_t *statistics) {
@@ -2280,7 +2166,7 @@ NUMKONG_DEVICE void nk_cross_prepare_nvfp4_blackwell_(nk_cross_schedule_blackwel
 /** Writes this thread's rows' scales of the slab from their 16-byte groups into the stage's atoms,
  *  zeros its rows' blocks of zero UE8M0 scales, and adds their scaled squares for a metric. */
 NUMKONG_DEVICE void nk_cross_prepare_mxfp4_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                      nk_cross_tile_arguments_t const *shape, unsigned char *stage,
+                                                      nk_cross_tile_arguments_t const *shape, nk_byte_t *stage,
                                                       nk_size_t slab, nk_size_t first_row, nk_size_t first_column,
                                                       uint4 a_group, uint4 b_group,
                                                       nk_cross_statistics_blackwell_t *statistics) {
@@ -2315,7 +2201,7 @@ NUMKONG_DEVICE void nk_cross_prepare_mxfp4_blackwell_(nk_cross_schedule_blackwel
 /** Writes this thread's rows' scales of the slab from their 16-byte groups into the stage's atoms,
  *  zeros its rows' blocks of zero UE8M0 scales, and adds their scaled squares for a metric. */
 NUMKONG_DEVICE void nk_cross_prepare_mxfp8e4m3_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                          nk_cross_tile_arguments_t const *shape, unsigned char *stage,
+                                                          nk_cross_tile_arguments_t const *shape, nk_byte_t *stage,
                                                           nk_size_t slab, nk_size_t first_row, nk_size_t first_column,
                                                           uint4 a_group, uint4 b_group,
                                                           nk_cross_statistics_blackwell_t *statistics) {
@@ -2388,7 +2274,7 @@ NUMKONG_DEVICE void nk_cross_prepare_mxfp6e2m3_blackwell_(nk_cross_schedule_blac
 /** Writes this thread's rows' scales of the slab from their 16-byte groups into the stage's atoms,
  *  zeros its rows' blocks of zero UE8M0 scales, and adds their scaled squares for a metric. */
 NUMKONG_DEVICE void nk_cross_prepare_mxfp8e5m2_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                          nk_cross_tile_arguments_t const *shape, unsigned char *stage,
+                                                          nk_cross_tile_arguments_t const *shape, nk_byte_t *stage,
                                                           nk_size_t slab, nk_size_t first_row, nk_size_t first_column,
                                                           uint4 a_group, uint4 b_group,
                                                           nk_cross_statistics_blackwell_t *statistics) {
@@ -2460,7 +2346,7 @@ NUMKONG_DEVICE void nk_cross_prepare_mxfp6e3m2_blackwell_(nk_cross_schedule_blac
 
 /** Writes this pair thread's scales of the slab, from the 16-byte groups of its A row and its two B
  *  rows, into the stage's atoms. */
-NUMKONG_DEVICE void nk_cross_prepare_pair_nvfp4_blackwell_(unsigned char *stage, uint4 a_group, uint4 b_low_group,
+NUMKONG_DEVICE void nk_cross_prepare_pair_nvfp4_blackwell_(nk_byte_t *stage, uint4 a_group, uint4 b_low_group,
                                                            uint4 b_high_group) {
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
 #pragma unroll 4
@@ -2472,7 +2358,7 @@ NUMKONG_DEVICE void nk_cross_prepare_pair_nvfp4_blackwell_(unsigned char *stage,
 
 /** Writes this pair thread's scales of the slab into the stage's atoms, and zeros the blocks of
  *  zero UE8M0 scales in its A row and in its row of this block's B rows, from @p b_own_group. */
-NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp4_blackwell_(unsigned char *stage, nk_size_t slab, uint4 a_group,
+NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp4_blackwell_(nk_byte_t *stage, nk_size_t slab, uint4 a_group,
                                                            uint4 b_low_group, uint4 b_high_group, uint4 b_own_group) {
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     unsigned const first_word = slab % 2 * 2;
@@ -2492,7 +2378,7 @@ NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp4_blackwell_(unsigned char *stage,
 
 /** Writes this pair thread's scales of the slab into the stage's atom, and zeros the blocks of zero
  *  UE8M0 scales in its A row and in its row of this block's B rows, from @p b_own_group. */
-NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp8e4m3_blackwell_(unsigned char *stage, nk_size_t slab, uint4 a_group,
+NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp8e4m3_blackwell_(nk_byte_t *stage, nk_size_t slab, uint4 a_group,
                                                                uint4 b_low_group, uint4 b_high_group,
                                                                uint4 b_own_group) {
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
@@ -2524,7 +2410,7 @@ NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp6e2m3_blackwell_(nk_byte_t *stage,
     nk_cross_stage_row_e2m3_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, 0, NUMKONG_NULL, NUMKONG_NULL);
 }
 
-NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp8e5m2_blackwell_(unsigned char *stage, nk_size_t slab, uint4 a_group,
+NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp8e5m2_blackwell_(nk_byte_t *stage, nk_size_t slab, uint4 a_group,
                                                                uint4 b_low_group, uint4 b_high_group,
                                                                uint4 b_own_group) {
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
@@ -2557,8 +2443,8 @@ NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp6e3m2_blackwell_(nk_byte_t *stage,
 }
 
 /** Converts 32 exact F32 chunk sums to I32 and adds the running sums at @p running, unless this is
- *  the first chunk, keeping the total there unless this is the last. */
-NUMKONG_DEVICE void nk_cross_fold_integer_sums_blackwell_(nk_u32_t bits[32], nk_u32_t running, int first, int last) {
+ *  the first chunk, keeping the total there. */
+NUMKONG_DEVICE void nk_cross_fold_integer_sums_blackwell_(nk_u32_t bits[32], nk_u32_t running, int first) {
 #pragma unroll 32
     for (unsigned offset = 0; offset != 32; ++offset)
         bits[offset] = (nk_u32_t)__float2int_rn(__uint_as_float(bits[offset]));
@@ -2568,12 +2454,17 @@ NUMKONG_DEVICE void nk_cross_fold_integer_sums_blackwell_(nk_u32_t bits[32], nk_
 #pragma unroll 32
         for (unsigned offset = 0; offset != 32; ++offset) bits[offset] += partials[offset];
     }
-    if (last) return;
 #pragma unroll 8
     for (unsigned quartet = 0; quartet != 8; ++quartet)
         nk_tmem_store_x4_blackwell_(running + quartet * 4, bits[quartet * 4], bits[quartet * 4 + 1],
                                     bits[quartet * 4 + 2], bits[quartet * 4 + 3]);
     nk_tmem_wait_store_blackwell_();
+}
+
+/** The F32 output a drained dot of @p bits becomes, times @p dot_scale : every finished F32 cell,
+ *  of C or of an F32 slot, passes here before it is stored. */
+NUMKONG_DEVICE nk_f32_t nk_cross_finished_dot_blackwell_(nk_u32_t bits, nk_f32_t dot_scale) {
+    return __uint_as_float(bits) * dot_scale;
 }
 
 /** Turns 32 drained sums of @p row from @p first_column into output bits: F32 dots times
@@ -2593,7 +2484,7 @@ NUMKONG_DEVICE void nk_cross_finish_sums_blackwell_(nk_cross_schedule_blackwell_
 #pragma unroll 32
     for (unsigned offset = 0; offset != 32; ++offset) {
         if (schedule->offsets) bits[offset] += 128u * row_byte_sum;
-        nk_f32_t const dot = __uint_as_float(bits[offset]) * dot_scale;
+        nk_f32_t const dot = nk_cross_finished_dot_blackwell_(bits[offset], dot_scale);
         nk_u32_t const column_norm = control->column_norms[tile_column + offset];
         if (schedule->metric == nk_cross_metric_dot_k) {
             if (!integer) bits[offset] = __float_as_uint(dot);
@@ -2624,7 +2515,7 @@ NUMKONG_DEVICE void nk_cross_finish_sums_blackwell_(nk_cross_schedule_blackwell_
 NUMKONG_DEVICE void nk_cross_store_sums_blackwell_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *shape,
                                                    nk_u32_t const bits[32], nk_size_t row, nk_size_t first_column,
                                                    unsigned tile_columns_left) {
-    nk_u32_t *const output = (nk_u32_t *)((unsigned char *)shape->c + row * shape->c_stride) + first_column;
+    nk_u32_t *const output = (nk_u32_t *)((nk_byte_t *)shape->c + row * shape->c_stride) + first_column;
     nk_size_t column_begin, column_end;
     nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, shape->column_count, &column_begin, &column_end);
     nk_size_t const begin = column_begin > first_column ? column_begin - first_column : 0;
@@ -2646,8 +2537,8 @@ NUMKONG_DEVICE void nk_cross_store_sums_blackwell_(nk_diagonal_band_t band, nk_c
 /** Stores this warp's 32 rows of 32 outputs from @p first_column with one copy from @p box, its
  *  staging box in the 128-byte swizzle, which the map clips at the output's edges. Lane 0 issues
  *  the copy, once the copy issued two boxes ago has read the box. */
-NUMKONG_DEVICE void nk_cross_store_box_blackwell_(nk_cross_tile_arguments_blackwell_t const *arguments,
-                                                  unsigned char *box, nk_u32_t const bits[32], nk_size_t first_row,
+NUMKONG_DEVICE void nk_cross_store_box_blackwell_(nk_cross_tile_arguments_blackwell_t const *arguments, nk_byte_t *box,
+                                                  nk_u32_t const bits[32], nk_size_t first_row,
                                                   nk_size_t first_column) {
     unsigned const lane = threadIdx.x % 32;
     if (lane == 0) nk_bulk_wait_reads_but_one_blackwell_();
@@ -2664,60 +2555,107 @@ NUMKONG_DEVICE void nk_cross_store_box_blackwell_(nk_cross_tile_arguments_blackw
     nk_bulk_commit_blackwell_();
 }
 
-/** Drains the accumulator at column @p accumulator of this warp's @p lanes into this thread's
- *  output row, 32 columns at a time and none past the output's last: integer chunk sums fold into
- *  the running sums first, and only the last chunk goes out, through this warp's two staging boxes
- *  at @p boxes, alternating with @p stores, or, where the output takes no map or a @c symmetric box
- *  would cross the diagonal, row by row. */
-NUMKONG_DEVICE void nk_cross_drain_accumulator_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                          nk_cross_control_blackwell_t const *control,
-                                                          nk_cross_tile_arguments_blackwell_t const *arguments,
-                                                          unsigned char *boxes, nk_u32_t *stores, nk_u32_t lanes,
-                                                          nk_u32_t accumulator, nk_size_t chunk, nk_size_t first_row,
-                                                          nk_size_t first_column, nk_size_t output_rows_offset,
-                                                          nk_u32_t row_norm, nk_u32_t row_byte_sum) {
-    nk_cross_tile_arguments_t const *const shape = &arguments->tile;
-    unsigned const tile_row = nk_cross_drain_row_blackwell_();
-    nk_size_t const row = first_row + tile_row, warp_first_row = first_row + tile_row / 32 * 32;
-    unsigned const columns = shape->column_count - first_column < schedule->tile_columns
-                                 ? (unsigned)(shape->column_count - first_column)
-                                 : schedule->tile_columns;
-    int const integer = schedule->staging == nk_cross_staging_expand_k, last = chunk + 1 == schedule->chunks;
-    nk_f32_t const dot_scale = schedule->output_scale * (shape->a_tensor_scale ? *shape->a_tensor_scale : 1) *
-                               (shape->b_tensor_scale ? *shape->b_tensor_scale : 1);
-#pragma unroll 1
-    for (unsigned tile_column = 0; tile_column < columns; tile_column += 32) {
-        nk_u32_t bits[32];
-        nk_tmem_load_x32_blackwell_(lanes + accumulator + tile_column, bits);
-        // A depth of zero issues no products, leaving the accumulator unwritten.
-        if (!schedule->slabs)
-#pragma unroll 32
-            for (unsigned offset = 0; offset != 32; ++offset) bits[offset] = 0;
-        if (integer)
-            nk_cross_fold_integer_sums_blackwell_(bits, lanes + 2 * schedule->tile_columns + tile_column, chunk == 0,
-                                                  last);
-        if (!last) continue;
-        nk_size_t const chunk_column = first_column + tile_column;
-        nk_cross_finish_sums_blackwell_(schedule, control, shape, bits, row, chunk_column, tile_column, dot_scale,
-                                        row_norm, row_byte_sum);
-        // Bulk stores clip a row's end only to 16 bytes, so a chunk crossing it goes out by rows.
-        if (arguments->c_mapped && chunk_column + 32 <= shape->column_count && tile_column + 32 <= columns &&
-            (!nk_cross_symmetric_simt_(schedule->band) || chunk_column >= warp_first_row + 31)) {
-            nk_cross_store_box_blackwell_(arguments, boxes + (*stores & 1) * nk_cross_output_box_bytes_blackwell_k,
-                                          bits, output_rows_offset + warp_first_row, chunk_column);
-            ++*stores;
+/** Writes 32 drained sums of row @p tile_row of a cut piece's tile from @p tile_column on into its
+ *  @p slot , in rows of the tile: integer sums with B's U8 offset restored from @p row_byte_sum ,
+ *  F32 dots times @p output_scale and both tensor scales, and block-scaled dots as wide sums
+ *  carrying the power of two @p output_scale and the tensor scales' factor in their exponent, so
+ *  their pieces may cancel past F32's range. */
+NUMKONG_DEVICE void nk_cross_tile_store_slot_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
+                                                        nk_cross_tile_arguments_t const *shape, nk_byte_t *slot,
+                                                        nk_u32_t const bits[32], unsigned tile_row,
+                                                        unsigned tile_column, nk_f32_t output_scale,
+                                                        nk_u32_t row_byte_sum) {
+    nk_size_t const cell = (nk_size_t)tile_row * schedule->tile_columns + tile_column;
+    if (schedule->staging == nk_cross_staging_block_scales_k) {
+        nk_i32_t const scale_exponent = nk_f32_exponent_simt_(output_scale);
+        uint4 *const partials = (uint4 *)(slot + cell * sizeof(nk_cross_wide_sum_t));
+#pragma unroll 16
+        for (unsigned pair = 0; pair != 16; ++pair) {
+            nk_cross_wide_sum_t first, second;
+            first.sum = nk_f32_split_simt_(__uint_as_float(bits[2 * pair]), &first.exponent);
+            second.sum = nk_f32_split_simt_(__uint_as_float(bits[2 * pair + 1]), &second.exponent);
+            first.exponent += scale_exponent, second.exponent += scale_exponent;
+            partials[pair] = make_uint4(__float_as_uint(first.sum), (nk_u32_t)first.exponent,
+                                        __float_as_uint(second.sum), (nk_u32_t)second.exponent);
         }
-        else if (row < shape->rows_end)
-            nk_cross_store_sums_blackwell_(schedule->band, shape, bits, output_rows_offset + row, chunk_column,
-                                           columns - tile_column);
+        return;
+    }
+    nk_f32_t const a_tensor_scale = shape->a_tensor_scale ? *shape->a_tensor_scale : 1;
+    nk_f32_t const b_tensor_scale = shape->b_tensor_scale ? *shape->b_tensor_scale : 1;
+    int const integer = schedule->staging == nk_cross_staging_expand_k;
+    nk_f32_t const dot_scale = output_scale * a_tensor_scale * b_tensor_scale;
+    nk_u32_t const offset_sum = schedule->offsets ? 128u * row_byte_sum : 0;
+    uint4 *const partials = (uint4 *)(slot + cell * sizeof(nk_u32_t));
+    nk_u32_t words[32];
+#pragma unroll 32
+    for (unsigned offset = 0; offset != 32; ++offset)
+        words[offset] = integer ? bits[offset] + offset_sum
+                                : __float_as_uint(nk_cross_finished_dot_blackwell_(bits[offset], dot_scale));
+#pragma unroll 8
+    for (unsigned quartet = 0; quartet != 8; ++quartet)
+        partials[quartet] = make_uint4(words[4 * quartet], words[4 * quartet + 1], words[4 * quartet + 2],
+                                       words[4 * quartet + 3]);
+}
+
+/** Hands the drained accumulator back to the products, once this warp is done with it, and moves on
+ *  to the next one. A pair's products reuse it once both blocks' epilogue warps are done. */
+NUMKONG_DEVICE void nk_cross_drain_release_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
+                                                      nk_cross_control_blackwell_t *control,
+                                                      nk_cross_cursor_blackwell_t *cursor) {
+    nk_u32_t const buffer = cursor->iteration++ & 1;
+    nk_tmem_fence_before_blackwell_();
+    __syncwarp();
+    if ((threadIdx.x & 31) != 0) return;
+    nk_u32_t const drained = nk_shared_address_ampere_(&control->drained[buffer]);
+    if (schedule->paired) nk_mbarrier_arrive_cluster_blackwell_(nk_cluster_address_blackwell_(drained, 0));
+    else nk_mbarrier_arrive_blackwell_(drained);
+}
+
+/** Waits, from the epilogue warps, for the chunks the products finish over a run of @p piece :
+ *  folds each integer chunk into the running sums, hands back every chunk but the piece's last, and
+ *  leaves in @p accumulators the column of the piece's finished sums once its last chunk lands, the
+ *  accumulator, or the running sums for integers. */
+NUMKONG_DEVICE void nk_cross_drain_chunks_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
+                                                     nk_cross_control_blackwell_t *control, nk_u32_t tensor_memory,
+                                                     nk_cross_tile_arguments_t const *shape,
+                                                     nk_cross_piece_t const *piece,
+                                                     nk_cross_accumulators_blackwell_t *accumulators) {
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    unsigned const tile_row = nk_cross_drain_row_blackwell_();
+    nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
+    int const integer = schedule->staging == nk_cross_staging_expand_k;
+    unsigned const columns = shape->column_count - piece->first_column < schedule->tile_columns
+                                 ? (unsigned)(shape->column_count - piece->first_column)
+                                 : schedule->tile_columns;
+    nk_size_t const chunk_slabs = schedule->chunk_slabs, walked = cursor->walked;
+    nk_size_t const walked_after = walked + (piece->walk_end - piece->walk_first);
+    cursor->walked = walked_after;
+    for (nk_size_t chunk_first = walked - walked % chunk_slabs;; chunk_first += chunk_slabs) {
+        int const last = piece->closes && chunk_first + chunk_slabs >= walked_after;
+        if (!last && chunk_first + chunk_slabs > walked_after) return;
+        nk_u32_t const buffer = cursor->iteration & 1, buffer_phase = (cursor->iteration >> 1) & 1;
+        nk_mbarrier_wait_blackwell_(nk_shared_address_ampere_(&control->accumulated[buffer]), buffer_phase);
+        nk_tmem_fence_after_blackwell_();
+        accumulators->base = integer ? 2 * schedule->tile_columns : buffer * schedule->tile_columns;
+        if (integer) {
+// Rolled, so only one pass of 32 sums is live in registers at a time.
+#pragma unroll 1
+            for (unsigned tile_column = 0; tile_column < columns; tile_column += 32) {
+                nk_u32_t bits[32];
+                nk_tmem_load_x32_blackwell_(lanes + buffer * schedule->tile_columns + tile_column, bits);
+                nk_cross_fold_integer_sums_blackwell_(bits, lanes + accumulators->base + tile_column, chunk_first == 0);
+            }
+        }
+        if (last) return;
+        nk_cross_drain_release_blackwell_(schedule, control, cursor);
+        if (chunk_first + chunk_slabs == walked_after) return;
     }
 }
 
 /** Waits until the next stage of the ring lands, and returns it. */
-NUMKONG_DEVICE unsigned char *nk_cross_stage_wait_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                             nk_cross_control_blackwell_t *control,
-                                                             unsigned char *stages,
-                                                             nk_cross_cursor_blackwell_t const *cursor) {
+NUMKONG_DEVICE nk_byte_t *nk_cross_stage_wait_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
+                                                         nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                         nk_cross_cursor_blackwell_t const *cursor) {
     nk_mbarrier_wait_blackwell_(nk_shared_address_ampere_(&control->loaded[cursor->stage]), cursor->phase);
     return stages + cursor->stage * schedule->stage_bytes;
 }
@@ -2805,514 +2743,514 @@ NUMKONG_DEVICE void nk_cross_stage_publish_blackwell_(nk_cross_schedule_blackwel
     if ((threadIdx.x & 31) == 0) nk_mbarrier_arrive_blackwell_(nk_shared_address_ampere_(&control->measured[slot]));
 }
 
-/** Prepares every stage of BF16 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of BF16 the products need prepared from the four stage
+ *  warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_bf16_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                   nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                   nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                    nk_u32_t tensor_memory,
-                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                   nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                   nk_cross_piece_t const *piece,
+                                                   nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            nk_cross_stage_row_bf16_blackwell_(stage, tile_row, squares, &statistics.row_integer_norm,
-                                               &statistics.row_real_norm);
-            if (symmetric)
-                nk_cross_stage_row_bf16_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
-                                                   &statistics.column_integer_norm, &statistics.column_real_norm);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
-        }
-        if (squares) {
-            statistics.row_real_norm = nk_cross_line_norm_bf16_simt_(shape->a, shape->a_stride, first_row + tile_row,
-                                                                     shape->rows_end, shape->depth,
-                                                                     statistics.row_real_norm);
-            if (symmetric)
-                statistics.column_real_norm = nk_cross_line_norm_bf16_simt_(
-                    shape->b, shape->b_stride, first_column + tile_row, shape->column_count, shape->depth,
-                    statistics.column_real_norm);
-        }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    nk_size_t const first_row = piece->first_row + schedule->pair_rank * nk_cross_rows_blackwell_k;
+    nk_size_t const first_column = piece->first_column;
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        nk_cross_stage_row_bf16_blackwell_(stage, tile_row, squares, &statistics->row_integer_norm,
+                                           &statistics->row_real_norm);
+        if (symmetric)
+            nk_cross_stage_row_bf16_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
+                                               &statistics->column_integer_norm, &statistics->column_real_norm);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    // A cut piece's norms are partial, so the fold recounts them.
+    if (squares && !piece->first_slab && piece->end_slab == shape->depth_slabs) {
+        statistics->row_real_norm = nk_cross_line_norm_bf16_simt_(
+            shape->a, shape->a_stride, first_row + tile_row, shape->rows_end, shape->depth, statistics->row_real_norm);
+        if (symmetric)
+            statistics->column_real_norm = nk_cross_line_norm_bf16_simt_(shape->b, shape->b_stride,
+                                                                         first_column + tile_row, shape->column_count,
+                                                                         shape->depth, statistics->column_real_norm);
+    }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Prepares every stage of F16 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of F16 the products need prepared from the four stage
+ *  warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_f16_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                  nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                  nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                   nk_u32_t tensor_memory,
-                                                  nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                  nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                  nk_cross_piece_t const *piece,
+                                                  nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            nk_cross_stage_row_f16_blackwell_(stage, tile_row, squares, &statistics.row_integer_norm,
-                                              &statistics.row_real_norm);
-            if (symmetric)
-                nk_cross_stage_row_f16_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
-                                                  &statistics.column_integer_norm, &statistics.column_real_norm);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
-        }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    nk_size_t const first_column = piece->first_column;
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        nk_cross_stage_row_f16_blackwell_(stage, tile_row, squares, &statistics->row_integer_norm,
+                                          &statistics->row_real_norm);
+        if (symmetric)
+            nk_cross_stage_row_f16_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
+                                              &statistics->column_integer_norm, &statistics->column_real_norm);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Prepares every stage of E5M2 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of E5M2 the products need prepared from the four stage
+ *  warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_e5m2_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                   nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                   nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                    nk_u32_t tensor_memory,
-                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                   nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                   nk_cross_piece_t const *piece,
+                                                   nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            nk_cross_stage_row_e5m2_blackwell_(stage, tile_row, squares, &statistics.row_integer_norm,
-                                               &statistics.row_real_norm);
-            if (symmetric)
-                nk_cross_stage_row_e5m2_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
-                                                   &statistics.column_integer_norm, &statistics.column_real_norm);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
-        }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    nk_size_t const first_column = piece->first_column;
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        nk_cross_stage_row_e5m2_blackwell_(stage, tile_row, squares, &statistics->row_integer_norm,
+                                           &statistics->row_real_norm);
+        if (symmetric)
+            nk_cross_stage_row_e5m2_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
+                                               &statistics->column_integer_norm, &statistics->column_real_norm);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Prepares every stage of E4M3 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of E4M3 the products need prepared from the four stage
+ *  warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_e4m3_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                   nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                   nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                    nk_u32_t tensor_memory,
-                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                   nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                   nk_cross_piece_t const *piece,
+                                                   nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            nk_cross_stage_row_e4m3_blackwell_(stage, tile_row, squares, &statistics.row_integer_norm,
-                                               &statistics.row_real_norm);
-            if (symmetric)
-                nk_cross_stage_row_e4m3_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
-                                                   &statistics.column_integer_norm, &statistics.column_real_norm);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
-        }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    nk_size_t const first_column = piece->first_column;
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        nk_cross_stage_row_e4m3_blackwell_(stage, tile_row, squares, &statistics->row_integer_norm,
+                                           &statistics->row_real_norm);
+        if (symmetric)
+            nk_cross_stage_row_e4m3_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
+                                               &statistics->column_integer_norm, &statistics->column_real_norm);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Prepares every stage of E3M2 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of E3M2 the products need prepared from the four stage
+ *  warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_e3m2_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                   nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                   nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                    nk_u32_t tensor_memory,
-                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                   nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                   nk_cross_piece_t const *piece,
+                                                   nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            nk_cross_stage_row_e3m2_blackwell_(stage, tile_row, squares, &statistics.row_integer_norm,
-                                               &statistics.row_real_norm);
-            if (symmetric)
-                nk_cross_stage_row_e3m2_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
-                                                   &statistics.column_integer_norm, &statistics.column_real_norm);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
-        }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    nk_size_t const first_column = piece->first_column;
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        nk_cross_stage_row_e3m2_blackwell_(stage, tile_row, squares, &statistics->row_integer_norm,
+                                           &statistics->row_real_norm);
+        if (symmetric)
+            nk_cross_stage_row_e3m2_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
+                                               &statistics->column_integer_norm, &statistics->column_real_norm);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Prepares every stage of E2M3 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of E2M3 the products need prepared from the four stage
+ *  warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_e2m3_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                   nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                   nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                    nk_u32_t tensor_memory,
-                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                   nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                   nk_cross_piece_t const *piece,
+                                                   nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            nk_cross_stage_row_e2m3_blackwell_(stage, tile_row, squares, &statistics.row_integer_norm,
-                                               &statistics.row_real_norm);
-            if (symmetric)
-                nk_cross_stage_row_e2m3_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
-                                                   &statistics.column_integer_norm, &statistics.column_real_norm);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
-        }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    nk_size_t const first_column = piece->first_column;
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        nk_cross_stage_row_e2m3_blackwell_(stage, tile_row, squares, &statistics->row_integer_norm,
+                                           &statistics->row_real_norm);
+        if (symmetric)
+            nk_cross_stage_row_e2m3_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
+                                               &statistics->column_integer_norm, &statistics->column_real_norm);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Prepares every stage of E2M1 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of E2M1 the products need prepared from the four stage
+ *  warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_e2m1_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                   nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                   nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                    nk_u32_t tensor_memory,
-                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                   nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                   nk_cross_piece_t const *piece,
+                                                   nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            nk_cross_stage_row_e2m1_blackwell_(stage, tile_row, squares, &statistics.row_integer_norm,
-                                               &statistics.row_real_norm);
-            if (symmetric)
-                nk_cross_stage_row_e2m1_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
-                                                   &statistics.column_integer_norm, &statistics.column_real_norm);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
-        }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    nk_size_t const first_column = piece->first_column;
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        nk_cross_stage_row_e2m1_blackwell_(stage, tile_row, squares, &statistics->row_integer_norm,
+                                           &statistics->row_real_norm);
+        if (symmetric)
+            nk_cross_stage_row_e2m1_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
+                                               &statistics->column_integer_norm, &statistics->column_real_norm);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Widens every stage of I8 from the four stage warps, each thread its A row into tensor memory
- *  and, for the Gram matrix, its B row into shared memory, and publishes each tile's statistics. */
+/** Widens every stage of a run of @p piece of I8 from the four stage warps, each thread its A row
+ *  into tensor memory and, for a Gram matrix, its B row into shared memory too, publishing the
+ *  statistics of each piece. */
 NUMKONG_DEVICE void nk_cross_stage_i8_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                 nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                 nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                  nk_u32_t tensor_memory,
-                                                 nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                 nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                 nk_cross_piece_t const *piece,
+                                                 nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            nk_u32_t halves[32];
-            if (symmetric) {
-                nk_cross_widen_row_i8_blackwell_(stage + schedule->b_box_offset, tile_row, squares,
-                                                 &statistics.column_integer_norm, halves);
-                nk_cross_store_widened_row_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, halves);
-            }
-            nk_cross_widen_row_i8_blackwell_(stage, tile_row, squares, &statistics.row_integer_norm, halves);
-            nk_cross_stage_widened_blackwell_(schedule, control, lanes, &cursor, halves);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
+    nk_size_t const first_column = piece->first_column;
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        nk_u32_t halves[32];
+        if (symmetric) {
+            nk_cross_widen_row_i8_blackwell_(stage + schedule->b_box_offset, tile_row, squares,
+                                             &statistics->column_integer_norm, halves);
+            nk_cross_store_widened_row_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, halves);
         }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+        nk_cross_widen_row_i8_blackwell_(stage, tile_row, squares, &statistics->row_integer_norm, halves);
+        nk_cross_stage_widened_blackwell_(schedule, control, lanes, cursor, halves);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Widens every stage of U8 from the four stage warps, each thread its A row into tensor memory
- *  and, for the Gram matrix, its B row into shared memory, and publishes each tile's statistics. */
+/** Widens every stage of a run of @p piece of U8 from the four stage warps, each thread its A row
+ *  into tensor memory and, for a Gram matrix, its B row into shared memory too, publishing the
+ *  statistics of each piece. */
 NUMKONG_DEVICE void nk_cross_stage_u8_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                 nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                 nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                  nk_u32_t tensor_memory,
-                                                 nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                 nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                 nk_cross_piece_t const *piece,
+                                                 nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            nk_u32_t halves[32];
-            if (symmetric) {
-                nk_cross_widen_offset_row_u8_blackwell_(stage + schedule->b_box_offset, tile_row, squares,
-                                                        &statistics.column_integer_norm, halves);
-                nk_cross_store_widened_row_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, halves);
-            }
-            nk_cross_widen_row_u8_blackwell_(stage, tile_row, squares, &statistics.row_integer_norm,
-                                             &statistics.row_byte_sum, halves);
-            nk_cross_stage_widened_blackwell_(schedule, control, lanes, &cursor, halves);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
+    nk_size_t const first_column = piece->first_column;
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        nk_u32_t halves[32];
+        if (symmetric) {
+            nk_cross_widen_offset_row_u8_blackwell_(stage + schedule->b_box_offset, tile_row, squares,
+                                                    &statistics->column_integer_norm, halves);
+            nk_cross_store_widened_row_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, halves);
         }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+        nk_cross_widen_row_u8_blackwell_(stage, tile_row, squares, &statistics->row_integer_norm,
+                                         &statistics->row_byte_sum, halves);
+        nk_cross_stage_widened_blackwell_(schedule, control, lanes, cursor, halves);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Widens every stage of I4 from the four stage warps, each thread its row of A into tensor memory
- *  and its row of B into shared memory, and publishes every tile's statistics. */
+/** Widens every stage of a run of @p piece of I4 from the four stage warps, each thread its row of
+ *  A into tensor memory and its row of B into shared memory, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_i4_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                 nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                 nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                  nk_u32_t tensor_memory,
-                                                 nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                 nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                 nk_cross_piece_t const *piece,
+                                                 nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            nk_u32_t halves[32];
-            nk_cross_widen_row_i4_blackwell_(stage + schedule->b_box_offset, tile_row, squares && symmetric,
-                                             &statistics.column_integer_norm, halves);
-            nk_cross_store_widened_row_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, halves);
-            nk_cross_widen_row_i4_blackwell_(stage, tile_row, squares, &statistics.row_integer_norm, halves);
-            nk_cross_stage_widened_blackwell_(schedule, control, lanes, &cursor, halves);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
-        }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    nk_size_t const first_column = piece->first_column;
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        nk_u32_t halves[32];
+        nk_cross_widen_row_i4_blackwell_(stage + schedule->b_box_offset, tile_row, squares && symmetric,
+                                         &statistics->column_integer_norm, halves);
+        nk_cross_store_widened_row_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, halves);
+        nk_cross_widen_row_i4_blackwell_(stage, tile_row, squares, &statistics->row_integer_norm, halves);
+        nk_cross_stage_widened_blackwell_(schedule, control, lanes, cursor, halves);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Widens every stage of U4 from the four stage warps, each thread its row of A into tensor memory
- *  and its row of B into shared memory, and publishes every tile's statistics. */
+/** Widens every stage of a run of @p piece of U4 from the four stage warps, each thread its row of
+ *  A into tensor memory and its row of B into shared memory, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_u4_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                 nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                 nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                  nk_u32_t tensor_memory,
-                                                 nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                 nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                 nk_cross_piece_t const *piece,
+                                                 nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            nk_u32_t halves[32];
-            nk_cross_widen_row_u4_blackwell_(stage + schedule->b_box_offset, tile_row, squares && symmetric,
-                                             &statistics.column_integer_norm, halves);
-            nk_cross_store_widened_row_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, halves);
-            nk_cross_widen_row_u4_blackwell_(stage, tile_row, squares, &statistics.row_integer_norm, halves);
-            nk_cross_stage_widened_blackwell_(schedule, control, lanes, &cursor, halves);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
-        }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    nk_size_t const first_column = piece->first_column;
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        nk_u32_t halves[32];
+        nk_cross_widen_row_u4_blackwell_(stage + schedule->b_box_offset, tile_row, squares && symmetric,
+                                         &statistics->column_integer_norm, halves);
+        nk_cross_store_widened_row_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, halves);
+        nk_cross_widen_row_u4_blackwell_(stage, tile_row, squares, &statistics->row_integer_norm, halves);
+        nk_cross_stage_widened_blackwell_(schedule, control, lanes, cursor, halves);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Prepares every stage of NVFP4 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of NVFP4 the products need prepared from the four
+ *  stage warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_nvfp4_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                    nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                    nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                     nk_u32_t tensor_memory,
-                                                    nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                    nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                    nk_cross_piece_t const *piece,
+                                                    nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
-        int const boxed = schedule->paired && arguments->scales_mapped;
-        uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, unused;
-        if (!boxed) nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, 0, &a_next, &b_next);
-        if (!boxed && schedule->paired)
-            nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, 0, &unused, &b_high_next);
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            if (!boxed) {
-                a_group = a_next, b_group = b_next, b_high_group = b_high_next;
-                nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, slab + 1, &a_next, &b_next);
-                if (schedule->paired)
-                    nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, slab + 1, &unused,
-                                                          &b_high_next);
-            }
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            if (boxed)
-                nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row, &a_group, &b_group, &b_high_group,
-                                                     &unused);
-            if (schedule->paired) nk_cross_prepare_pair_nvfp4_blackwell_(stage, a_group, b_group, b_high_group);
-            else
-                nk_cross_prepare_nvfp4_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
-                                                  b_group, &statistics);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
+    nk_size_t const first_row = piece->first_row + schedule->pair_rank * nk_cross_rows_blackwell_k;
+    nk_size_t const first_column = piece->first_column;
+    nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
+    int const boxed = schedule->paired && arguments->scales_mapped;
+    uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, unused;
+    if (!boxed)
+        nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, piece->walk_first, &a_next,
+                                              &b_next);
+    if (!boxed && schedule->paired)
+        nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, piece->walk_first, &unused,
+                                              &b_high_next);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        if (!boxed) {
+            a_group = a_next, b_group = b_next, b_high_group = b_high_next;
+            nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, slab + 1, &a_next, &b_next);
+            if (schedule->paired)
+                nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, slab + 1, &unused,
+                                                      &b_high_next);
         }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        if (boxed)
+            nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row, &a_group, &b_group, &b_high_group, &unused);
+        if (schedule->paired) nk_cross_prepare_pair_nvfp4_blackwell_(stage, a_group, b_group, b_high_group);
+        else
+            nk_cross_prepare_nvfp4_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group, b_group,
+                                              statistics);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Prepares every stage of MXFP4 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of MXFP4 the products need prepared from the four
+ *  stage warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_mxfp4_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                    nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                    nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                     nk_u32_t tensor_memory,
-                                                    nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                    nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                    nk_cross_piece_t const *piece,
+                                                    nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
-        nk_size_t const own_column = column + schedule->pair_rank * schedule->b_rows;
-        int const boxed = schedule->paired && arguments->scales_mapped;
-        uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, b_own_group, b_own_next, unused;
-        if (!boxed) nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, 0, &a_next, &b_next);
-        if (!boxed && schedule->paired) {
-            nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, 0, &unused, &b_high_next);
-            nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, 0, &unused, &b_own_next);
-        }
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            if (slab % 2 == 0 && !boxed) {
-                a_group = a_next, b_group = b_next, b_high_group = b_high_next, b_own_group = b_own_next;
-                nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, slab / 2 + 1, &a_next,
-                                                      &b_next);
-                if (schedule->paired) {
-                    nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, slab / 2 + 1,
-                                                          &unused, &b_high_next);
-                    nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, slab / 2 + 1,
-                                                          &unused, &b_own_next);
-                }
-            }
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            if (slab % 2 == 0 && boxed)
-                nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row + schedule->pair_rank * schedule->b_rows,
-                                                     &a_group, &b_group, &b_high_group, &b_own_group);
-            if (schedule->paired)
-                nk_cross_prepare_pair_mxfp4_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
-            else
-                nk_cross_prepare_mxfp4_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
-                                                  b_group, &statistics);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
-        }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    nk_size_t const first_row = piece->first_row + schedule->pair_rank * nk_cross_rows_blackwell_k;
+    nk_size_t const first_column = piece->first_column;
+    nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
+    nk_size_t const own_column = column + schedule->pair_rank * schedule->b_rows;
+    int const boxed = schedule->paired && arguments->scales_mapped;
+    uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, b_own_group, b_own_next, unused;
+    if (!boxed)
+        nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, piece->walk_first / 2, &a_next,
+                                              &b_next);
+    if (!boxed && schedule->paired) {
+        nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, piece->walk_first / 2,
+                                              &unused, &b_high_next);
+        nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, piece->walk_first / 2, &unused,
+                                              &b_own_next);
     }
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        if ((slab % 2 == 0 || slab == piece->walk_first) && !boxed) {
+            a_group = a_next, b_group = b_next, b_high_group = b_high_next, b_own_group = b_own_next;
+            nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, slab / 2 + 1, &a_next, &b_next);
+            if (schedule->paired) {
+                nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, slab / 2 + 1, &unused,
+                                                      &b_high_next);
+                nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, slab / 2 + 1, &unused,
+                                                      &b_own_next);
+            }
+        }
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        if ((slab % 2 == 0 || slab == piece->walk_first) && boxed)
+            nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row + schedule->pair_rank * schedule->b_rows,
+                                                 &a_group, &b_group, &b_high_group, &b_own_group);
+        if (schedule->paired)
+            nk_cross_prepare_pair_mxfp4_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
+        else
+            nk_cross_prepare_mxfp4_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group, b_group,
+                                              statistics);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
+    }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Prepares every stage of MXFP8E4M3 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of MXFP8E4M3 the products need prepared from the four
+ *  stage warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_mxfp8e4m3_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                        nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                        nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                         nk_u32_t tensor_memory,
-                                                        nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                        nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                        nk_cross_piece_t const *piece,
+                                                        nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
-        nk_size_t const own_column = column + schedule->pair_rank * schedule->b_rows;
-        int const boxed = schedule->paired && arguments->scales_mapped;
-        uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, b_own_group, b_own_next, unused;
-        if (!boxed) nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, 0, &a_next, &b_next);
-        if (!boxed && schedule->paired) {
-            nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, 0, &unused, &b_high_next);
-            nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, 0, &unused, &b_own_next);
-        }
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            if (slab % 4 == 0 && !boxed) {
-                a_group = a_next, b_group = b_next, b_high_group = b_high_next, b_own_group = b_own_next;
-                nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, slab / 4 + 1, &a_next,
-                                                      &b_next);
-                if (schedule->paired) {
-                    nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, slab / 4 + 1,
-                                                          &unused, &b_high_next);
-                    nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, slab / 4 + 1,
-                                                          &unused, &b_own_next);
-                }
-            }
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            if (slab % 4 == 0 && boxed)
-                nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row + schedule->pair_rank * schedule->b_rows,
-                                                     &a_group, &b_group, &b_high_group, &b_own_group);
-            if (schedule->paired)
-                nk_cross_prepare_pair_mxfp8e4m3_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
-            else
-                nk_cross_prepare_mxfp8e4m3_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
-                                                      b_group, &statistics);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
-        }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    nk_size_t const first_row = piece->first_row + schedule->pair_rank * nk_cross_rows_blackwell_k;
+    nk_size_t const first_column = piece->first_column;
+    nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
+    nk_size_t const own_column = column + schedule->pair_rank * schedule->b_rows;
+    int const boxed = schedule->paired && arguments->scales_mapped;
+    uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, b_own_group, b_own_next, unused;
+    if (!boxed)
+        nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, piece->walk_first / 4, &a_next,
+                                              &b_next);
+    if (!boxed && schedule->paired) {
+        nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, piece->walk_first / 4,
+                                              &unused, &b_high_next);
+        nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, piece->walk_first / 4, &unused,
+                                              &b_own_next);
     }
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        if ((slab % 4 == 0 || slab == piece->walk_first) && !boxed) {
+            a_group = a_next, b_group = b_next, b_high_group = b_high_next, b_own_group = b_own_next;
+            nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, slab / 4 + 1, &a_next, &b_next);
+            if (schedule->paired) {
+                nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, slab / 4 + 1, &unused,
+                                                      &b_high_next);
+                nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, slab / 4 + 1, &unused,
+                                                      &b_own_next);
+            }
+        }
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        if ((slab % 4 == 0 || slab == piece->walk_first) && boxed)
+            nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row + schedule->pair_rank * schedule->b_rows,
+                                                 &a_group, &b_group, &b_high_group, &b_own_group);
+        if (schedule->paired)
+            nk_cross_prepare_pair_mxfp8e4m3_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
+        else
+            nk_cross_prepare_mxfp8e4m3_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
+                                                  b_group, statistics);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
+    }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
 /** Loads scale group @p group of this thread's A row and B row and, for paired blocks, of its upper
@@ -3329,220 +3267,276 @@ NUMKONG_DEVICE void nk_cross_load_paired_scale_groups_blackwell_(nk_cross_schedu
     nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, group, &unused, b_own_next);
 }
 
-/** Prepares every stage of MXFP6E2M3 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of MXFP6E2M3 the products need prepared from the four
+ *  stage warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_mxfp6e2m3_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
                                                         nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                         nk_u32_t tensor_memory,
-                                                        nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                        nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                        nk_cross_piece_t const *piece,
+                                                        nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
-        nk_size_t const own_column = column + schedule->pair_rank * schedule->b_rows;
-        int const boxed = schedule->paired && arguments->scales_mapped;
-        uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, b_own_group, b_own_next;
-        if (!boxed)
-            nk_cross_load_paired_scale_groups_blackwell_(schedule, shape, row, column, own_column, 0, &a_next, &b_next,
-                                                         &b_high_next, &b_own_next);
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            if (slab % 4 == 0 && !boxed) {
-                a_group = a_next, b_group = b_next, b_high_group = b_high_next, b_own_group = b_own_next;
-                nk_cross_load_paired_scale_groups_blackwell_(schedule, shape, row, column, own_column, slab / 4 + 1,
-                                                             &a_next, &b_next, &b_high_next, &b_own_next);
-            }
-            nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            if (slab % 4 == 0 && boxed)
-                nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row + schedule->pair_rank * schedule->b_rows,
-                                                     &a_group, &b_group, &b_high_group, &b_own_group);
-            if (schedule->paired)
-                nk_cross_prepare_pair_mxfp6e2m3_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
-            else
-                nk_cross_prepare_mxfp6e2m3_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
-                                                      b_group, &statistics);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
+    nk_size_t const first_row = piece->first_row + schedule->pair_rank * nk_cross_rows_blackwell_k;
+    nk_size_t const first_column = piece->first_column;
+    nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
+    nk_size_t const own_column = column + schedule->pair_rank * schedule->b_rows;
+    int const boxed = schedule->paired && arguments->scales_mapped;
+    uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, b_own_group, b_own_next;
+    if (!boxed)
+        nk_cross_load_paired_scale_groups_blackwell_(schedule, shape, row, column, own_column, piece->walk_first / 4,
+                                                     &a_next, &b_next, &b_high_next, &b_own_next);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        if ((slab % 4 == 0 || slab == piece->walk_first) && !boxed) {
+            a_group = a_next, b_group = b_next, b_high_group = b_high_next, b_own_group = b_own_next;
+            nk_cross_load_paired_scale_groups_blackwell_(schedule, shape, row, column, own_column, slab / 4 + 1,
+                                                         &a_next, &b_next, &b_high_next, &b_own_next);
         }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        if ((slab % 4 == 0 || slab == piece->walk_first) && boxed)
+            nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row + schedule->pair_rank * schedule->b_rows,
+                                                 &a_group, &b_group, &b_high_group, &b_own_group);
+        if (schedule->paired)
+            nk_cross_prepare_pair_mxfp6e2m3_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
+        else
+            nk_cross_prepare_mxfp6e2m3_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
+                                                  b_group, statistics);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Prepares every stage of MXFP8E5M2 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of MXFP8E5M2 the products need prepared from the four
+ *  stage warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_mxfp8e5m2_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                        nk_cross_control_blackwell_t *control, unsigned char *stages,
+                                                        nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                         nk_u32_t tensor_memory,
-                                                        nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                        nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                        nk_cross_piece_t const *piece,
+                                                        nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
-        nk_size_t const own_column = column + schedule->pair_rank * schedule->b_rows;
-        int const boxed = schedule->paired && arguments->scales_mapped;
-        uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, b_own_group, b_own_next, unused;
-        if (!boxed) nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, 0, &a_next, &b_next);
-        if (!boxed && schedule->paired) {
-            nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, 0, &unused, &b_high_next);
-            nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, 0, &unused, &b_own_next);
-        }
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            if (slab % 4 == 0 && !boxed) {
-                a_group = a_next, b_group = b_next, b_high_group = b_high_next, b_own_group = b_own_next;
-                nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, slab / 4 + 1, &a_next,
-                                                      &b_next);
-                if (schedule->paired) {
-                    nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, slab / 4 + 1,
-                                                          &unused, &b_high_next);
-                    nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, slab / 4 + 1,
-                                                          &unused, &b_own_next);
-                }
-            }
-            unsigned char *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            if (slab % 4 == 0 && boxed)
-                nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row + schedule->pair_rank * schedule->b_rows,
-                                                     &a_group, &b_group, &b_high_group, &b_own_group);
-            if (schedule->paired)
-                nk_cross_prepare_pair_mxfp8e5m2_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
-            else
-                nk_cross_prepare_mxfp8e5m2_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
-                                                      b_group, &statistics);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
-        }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    nk_size_t const first_row = piece->first_row + schedule->pair_rank * nk_cross_rows_blackwell_k;
+    nk_size_t const first_column = piece->first_column;
+    nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
+    nk_size_t const own_column = column + schedule->pair_rank * schedule->b_rows;
+    int const boxed = schedule->paired && arguments->scales_mapped;
+    uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, b_own_group, b_own_next, unused;
+    if (!boxed)
+        nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, piece->walk_first / 4, &a_next,
+                                              &b_next);
+    if (!boxed && schedule->paired) {
+        nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, piece->walk_first / 4,
+                                              &unused, &b_high_next);
+        nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, piece->walk_first / 4, &unused,
+                                              &b_own_next);
     }
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        if ((slab % 4 == 0 || slab == piece->walk_first) && !boxed) {
+            a_group = a_next, b_group = b_next, b_high_group = b_high_next, b_own_group = b_own_next;
+            nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, slab / 4 + 1, &a_next, &b_next);
+            if (schedule->paired) {
+                nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, slab / 4 + 1, &unused,
+                                                      &b_high_next);
+                nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, slab / 4 + 1, &unused,
+                                                      &b_own_next);
+            }
+        }
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        if ((slab % 4 == 0 || slab == piece->walk_first) && boxed)
+            nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row + schedule->pair_rank * schedule->b_rows,
+                                                 &a_group, &b_group, &b_high_group, &b_own_group);
+        if (schedule->paired)
+            nk_cross_prepare_pair_mxfp8e5m2_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
+        else
+            nk_cross_prepare_mxfp8e5m2_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
+                                                  b_group, statistics);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
+    }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Prepares every stage of MXFP6E3M2 the products need prepared from the four stage warps, each
- *  thread its row of A and of B, and publishes every tile's statistics. */
+/** Prepares every stage of a run of @p piece of MXFP6E3M2 the products need prepared from the four
+ *  stage warps, each thread its row of A and of B, publishing each piece's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_mxfp6e3m2_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
                                                         nk_cross_control_blackwell_t *control, nk_byte_t *stages,
                                                         nk_u32_t tensor_memory,
-                                                        nk_cross_tile_arguments_blackwell_t const *arguments) {
+                                                        nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                        nk_cross_piece_t const *piece,
+                                                        nk_cross_accumulators_blackwell_t *accumulators) {
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
     int const symmetric = nk_cross_symmetric_simt_(schedule->band);
-    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
+    nk_cross_statistics_blackwell_t *const statistics = &accumulators->statistics;
     if (!schedule->visits_stages) return;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
-        nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
-        nk_size_t const own_column = column + schedule->pair_rank * schedule->b_rows;
-        int const boxed = schedule->paired && arguments->scales_mapped;
-        uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, b_own_group, b_own_next;
-        if (!boxed)
-            nk_cross_load_paired_scale_groups_blackwell_(schedule, shape, row, column, own_column, 0, &a_next, &b_next,
-                                                         &b_high_next, &b_own_next);
-        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
-            if (slab % 4 == 0 && !boxed) {
-                a_group = a_next, b_group = b_next, b_high_group = b_high_next, b_own_group = b_own_next;
-                nk_cross_load_paired_scale_groups_blackwell_(schedule, shape, row, column, own_column, slab / 4 + 1,
-                                                             &a_next, &b_next, &b_high_next, &b_own_next);
-            }
-            nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
-            if (slab % 4 == 0 && boxed)
-                nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row + schedule->pair_rank * schedule->b_rows,
-                                                     &a_group, &b_group, &b_high_group, &b_own_group);
-            if (schedule->paired)
-                nk_cross_prepare_pair_mxfp6e3m2_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
-            else
-                nk_cross_prepare_mxfp6e3m2_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
-                                                      b_group, &statistics);
-            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
+    nk_size_t const first_row = piece->first_row + schedule->pair_rank * nk_cross_rows_blackwell_k;
+    nk_size_t const first_column = piece->first_column;
+    nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
+    nk_size_t const own_column = column + schedule->pair_rank * schedule->b_rows;
+    int const boxed = schedule->paired && arguments->scales_mapped;
+    uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, b_own_group, b_own_next;
+    if (!boxed)
+        nk_cross_load_paired_scale_groups_blackwell_(schedule, shape, row, column, own_column, piece->walk_first / 4,
+                                                     &a_next, &b_next, &b_high_next, &b_own_next);
+    for (nk_size_t slab = piece->walk_first; slab < piece->walk_end; ++slab) {
+        if ((slab % 4 == 0 || slab == piece->walk_first) && !boxed) {
+            a_group = a_next, b_group = b_next, b_high_group = b_high_next, b_own_group = b_own_next;
+            nk_cross_load_paired_scale_groups_blackwell_(schedule, shape, row, column, own_column, slab / 4 + 1,
+                                                         &a_next, &b_next, &b_high_next, &b_own_next);
         }
-        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+        nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, cursor);
+        if ((slab % 4 == 0 || slab == piece->walk_first) && boxed)
+            nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row + schedule->pair_rank * schedule->b_rows,
+                                                 &a_group, &b_group, &b_high_group, &b_own_group);
+        if (schedule->paired)
+            nk_cross_prepare_pair_mxfp6e3m2_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
+        else
+            nk_cross_prepare_mxfp6e3m2_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
+                                                  b_group, statistics);
+        nk_cross_stage_done_blackwell_(schedule, control, cursor);
     }
+    if (piece->closes)
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, statistics, cursor);
 }
 
-/** Drains every accumulator the products fill from the four epilogue warps: each owns the 32
- *  accumulator lanes its index modulo 4 may read, so one output row per thread, the row the stage
- *  warp of the same lanes prepares, whose statistics it takes before a tile's last chunk, sharing
- *  the column's norm and byte sum with the other epilogue warps. */
-NUMKONG_DEVICE void nk_cross_drain_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                              nk_cross_control_blackwell_t *control, unsigned char *stages,
-                                              nk_u32_t tensor_memory,
-                                              nk_cross_tile_arguments_blackwell_t const *arguments) {
+/** Drains the finished sums of @p piece , at the column @p accumulators names, from the four
+ *  epilogue warps: each owns the 32 accumulator lanes its index modulo 4 may read, so one output
+ *  row per thread, the row the stage warp of the same lanes prepares, whose statistics it takes
+ *  first, sharing the column's norm and byte sum with the other epilogue warps. A whole tile goes
+ *  into C 32 columns at a time, none past the output's last, through this warp's two staging boxes,
+ *  alternating, or, where the output takes no map or a @c symmetric box would cross the diagonal,
+ *  row by row, and a cut piece into its slot. The accumulator then goes back to the products. */
+NUMKONG_DEVICE void nk_cross_drain_blackwell_(nk_cross_shared_blackwell_t const *shared,
+                                              nk_cross_tile_arguments_blackwell_t const *arguments,
+                                              nk_cross_piece_t const *piece,
+                                              nk_cross_accumulators_blackwell_t *accumulators,
+                                              nk_cross_tile_position_t const *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
+    nk_cross_control_blackwell_t *const control = shared->control;
+    nk_cross_cursor_blackwell_t *const cursor = &accumulators->cursor;
     nk_cross_tile_arguments_t const *const shape = &arguments->tile;
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
-    nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
-    unsigned char *const boxes = stages + nk_cross_ring_bytes_blackwell_k +
-                                 tile_row / 32 * 2 * nk_cross_output_box_bytes_blackwell_k;
-    nk_u32_t iteration = 0, tiles = 0, stores = 0;
-    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
-        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
-        // Each slice's partials fill whole row tiles, so boxes past the last row stay in its block.
-        nk_size_t const output_rows_offset = nk_cross_output_row_simt_(shape, tile / (shape->tiles / arguments->slices),
-                                                                       0, schedule->tile_rows);
-        for (nk_size_t chunk = 0; chunk < schedule->chunks; ++chunk, ++iteration) {
-            nk_u32_t statistics[4] = {0, 0, 0, 0};
-            if (chunk + 1 == schedule->chunks && schedule->publishes) {
-                nk_u32_t const slot = tiles & 1, slot_phase = (tiles >> 1) & 1;
-                nk_mbarrier_wait_blackwell_(nk_shared_address_ampere_(&control->measured[slot]), slot_phase);
-                nk_tmem_fence_after_blackwell_();
-                nk_tmem_load_x4_blackwell_(lanes + nk_cross_statistics_column_blackwell_k + 4 * slot, statistics);
-                nk_tmem_fence_before_blackwell_();
-                __syncwarp();
-                if ((threadIdx.x & 31) == 0)
-                    nk_mbarrier_arrive_blackwell_(nk_shared_address_ampere_(&control->collected[slot]));
-                // The first barrier retires the previous tile's reads, the second publishes these.
-                nk_barrier_sync_blackwell_(1, 128);
-                control->column_norms[tile_row] = statistics[2];
-                nk_barrier_sync_blackwell_(1, 128);
-            }
-            nk_u32_t const buffer = iteration & 1, buffer_phase = (iteration >> 1) & 1;
-            nk_mbarrier_wait_blackwell_(nk_shared_address_ampere_(&control->accumulated[buffer]), buffer_phase);
-            nk_tmem_fence_after_blackwell_();
-            nk_cross_drain_accumulator_blackwell_(schedule, control, arguments, boxes, &stores, lanes,
-                                                  buffer * schedule->tile_columns, chunk, first_row, first_column,
-                                                  output_rows_offset, statistics[0], statistics[1]);
-            nk_tmem_fence_before_blackwell_();
-            __syncwarp();
-            if ((threadIdx.x & 31) != 0) continue;
-            // A pair's products reuse an accumulator once both blocks' epilogue warps are done.
-            nk_u32_t const drained = nk_shared_address_ampere_(&control->drained[buffer]);
-            if (schedule->paired) nk_mbarrier_arrive_cluster_blackwell_(nk_cluster_address_blackwell_(drained, 0));
-            else nk_mbarrier_arrive_blackwell_(drained);
-        }
-        ++tiles;
+    unsigned const pair_row = schedule->pair_rank * nk_cross_rows_blackwell_k + tile_row;
+    nk_u32_t const lanes = nk_tmem_offset_blackwell_(shared->tensor_memory, tile_row / 32 * 32, 0);
+    nk_byte_t *const boxes = shared->stages + nk_cross_ring_bytes_blackwell_k +
+                             tile_row / 32 * 2 * nk_cross_output_box_bytes_blackwell_k;
+    nk_size_t const first_row = position->first_row + schedule->pair_rank * nk_cross_rows_blackwell_k;
+    nk_size_t const first_column = position->first_column;
+    nk_size_t const row = first_row + tile_row, warp_first_row = first_row + tile_row / 32 * 32;
+    unsigned const columns = shape->column_count - first_column < schedule->tile_columns
+                                 ? (unsigned)(shape->column_count - first_column)
+                                 : schedule->tile_columns;
+    nk_u32_t statistics[4] = {0, 0, 0, 0};
+    if (schedule->publishes) {
+        nk_u32_t const slot = cursor->tiles & 1, slot_phase = (cursor->tiles >> 1) & 1;
+        ++cursor->tiles;
+        nk_mbarrier_wait_blackwell_(nk_shared_address_ampere_(&control->measured[slot]), slot_phase);
+        nk_tmem_fence_after_blackwell_();
+        nk_tmem_load_x4_blackwell_(lanes + nk_cross_statistics_column_blackwell_k + 4 * slot, statistics);
+        nk_tmem_fence_before_blackwell_();
+        __syncwarp();
+        if ((threadIdx.x & 31) == 0)
+            nk_mbarrier_arrive_blackwell_(nk_shared_address_ampere_(&control->collected[slot]));
+        // The first barrier retires the previous tile's reads, the second publishes these.
+        nk_barrier_sync_blackwell_(1, 128);
+        control->column_norms[tile_row] = statistics[2];
+        nk_barrier_sync_blackwell_(1, 128);
     }
-    if ((threadIdx.x & 31) == 0) nk_bulk_wait_blackwell_();
+    nk_size_t const partial_bytes = schedule->staging == nk_cross_staging_block_scales_k ? sizeof(nk_cross_wide_sum_t)
+                                                                                         : sizeof(nk_u32_t);
+    nk_byte_t *const slot = nk_cross_piece_slot_simt_(
+        shape, piece, schedule->grid_block,
+        nk_cross_slot_bytes_simt_(schedule->tile_rows, schedule->tile_columns, partial_bytes));
+    nk_f32_t const dot_scale = position->output_scale * (shape->a_tensor_scale ? *shape->a_tensor_scale : 1) *
+                               (shape->b_tensor_scale ? *shape->b_tensor_scale : 1);
+// Rolled, so only one pass of 32 sums is live in registers at a time.
+#pragma unroll 1
+    for (unsigned tile_column = 0; tile_column < columns; tile_column += 32) {
+        nk_u32_t bits[32];
+        nk_tmem_load_x32_blackwell_(lanes + accumulators->base + tile_column, bits);
+        if (slot) {
+            nk_cross_tile_store_slot_blackwell_(schedule, shape, slot, bits, pair_row, tile_column,
+                                                position->output_scale, statistics[1]);
+            continue;
+        }
+        nk_size_t const chunk_column = first_column + tile_column;
+        nk_cross_finish_sums_blackwell_(schedule, control, shape, bits, row, chunk_column, tile_column, dot_scale,
+                                        statistics[0], statistics[1]);
+        // Bulk stores clip a row's end only to 16 bytes, so a chunk crossing it goes out by rows.
+        if (arguments->c_mapped && chunk_column + 32 <= shape->column_count && tile_column + 32 <= columns &&
+            (!nk_cross_symmetric_simt_(schedule->band) || chunk_column >= warp_first_row + 31)) {
+            nk_cross_store_box_blackwell_(arguments,
+                                          boxes + (cursor->stores & 1) * nk_cross_output_box_bytes_blackwell_k, bits,
+                                          warp_first_row, chunk_column);
+            ++cursor->stores;
+        }
+        else if (row < shape->rows_end)
+            nk_cross_store_sums_blackwell_(schedule->band, shape, bits, row, chunk_column, columns - tile_column);
+    }
+    if (slot && schedule->metric != nk_cross_metric_dot_k) {
+        nk_fui32_t *const norms = (nk_fui32_t *)(slot + schedule->tile_rows * schedule->tile_columns * partial_bytes);
+        norms[pair_row].u = statistics[0], norms[schedule->tile_rows + tile_row].u = statistics[2];
+    }
+    nk_cross_drain_release_blackwell_(schedule, control, cursor);
 }
 
-/** The 1024-byte aligned stages in dynamic shared memory, which promises no such alignment, then
- *  the output staging boxes, then the control block. */
-NUMKONG_DEVICE unsigned char *nk_cross_stages_blackwell_(void) {
-    extern __shared__ unsigned char nk_cross_dynamic_shared_blackwell_[];
-    return nk_shared_aligned_ampere_(nk_cross_dynamic_shared_blackwell_, 1024);
+/** Fills @p position for @p piece and, when the piece opens its tile, clears what this thread
+ *  gathers over it. */
+NUMKONG_DEVICE void nk_cross_piece_begin_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
+                                                    nk_cross_piece_t const *piece,
+                                                    nk_cross_accumulators_blackwell_t *accumulators,
+                                                    nk_cross_tile_position_t *position) {
+    position->first_row = piece->first_row, position->first_column = piece->first_column;
+    position->output_scale = schedule->output_scale, position->norm_scale = schedule->norm_scale;
+    if (!piece->opens) return;
+    nk_cross_statistics_blackwell_t const cleared = {0, 0, 0, 0, 0};
+    accumulators->statistics = cleared, accumulators->cursor.walked = 0;
 }
 
-NUMKONG_DEVICE nk_cross_control_blackwell_t *nk_cross_control_blackwell_(unsigned char *stages) {
-    return (nk_cross_control_blackwell_t *)(stages + nk_cross_ring_bytes_blackwell_k +
-                                            nk_cross_output_staging_bytes_blackwell_k);
+/** Walks a run of @p piece of a BF16 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_bf16_blackwell_(nk_cross_shared_blackwell_t *shared, nk_cross_metric_t metric,
+                                                          nk_diagonal_band_t band,
+                                                          nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                          nk_cross_piece_t piece,
+                                                          nk_cross_accumulators_blackwell_t *accumulators,
+                                                          nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
+    unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_bf16_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                          &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_bf16_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                       &piece, accumulators);
+    return 1;
 }
 
 /**
- *  @brief Every tile of one launch of one dtype: warp 0 loads, warp 1 multiplies, warps 2 to 5
- *      prepare stages, and warps 6 to 9 drain accumulators.
+ *  @brief Every piece of one launch of one dtype that this block, or pair, walks: warp 0 loads,
+ *      warp 1 multiplies, warps 2 to 5 prepare stages, and warps 6 to 9 drain accumulators.
  *  @param[in] metric The dot product itself, or a distance from it and the two squared norms.
  *  @param[in] band Which outputs are computed; @c symmetric products take the upper triangle.
  *
@@ -3555,299 +3549,817 @@ NUMKONG_DEVICE nk_cross_control_blackwell_t *nk_cross_control_blackwell_(unsigne
  */
 NUMKONG_DEVICE void nk_cross_tile_bf16_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_none_k, 0, 0, 0, 0, 0, 256, 1.0f, nk_cross_norm_f32_k, 1.0f);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_none_k, 0, 0, 0, 0,
+                                                   0, 256, 1.0f, nk_cross_norm_f32_k, 1.0f);
     // BF16 squares share F32's range, so the epilogue recounts the cells whose norms leave it
-    schedule.input_dtype = nk_bf16_k;
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    shared.schedule.input_dtype = nk_bf16_k;
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_bf16_blackwell_(&shared, metric, band, arguments, piece, &accumulators,
+                                                    &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an F16 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_f16_blackwell_(nk_cross_shared_blackwell_t *shared, nk_cross_metric_t metric,
+                                                         nk_diagonal_band_t band,
+                                                         nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                         nk_cross_piece_t piece,
+                                                         nk_cross_accumulators_blackwell_t *accumulators,
+                                                         nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_bf16_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_bf16_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_f16_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                         &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_f16_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                      &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_f16_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                  nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_none_k, 0, 0, 0, 0, 0, 256, 1.0f, nk_cross_norm_f32_k, 1.0f);
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_none_k, 0, 0, 0, 0,
+                                                   0, 256, 1.0f, nk_cross_norm_f32_k, 1.0f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_f16_blackwell_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an E5M2 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_e5m2_blackwell_(nk_cross_shared_blackwell_t *shared, nk_cross_metric_t metric,
+                                                          nk_diagonal_band_t band,
+                                                          nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                          nk_cross_piece_t piece,
+                                                          nk_cross_accumulators_blackwell_t *accumulators,
+                                                          nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_f16_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_f16_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_e5m2_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                          &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_e5m2_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                       &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_e5m2_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_none_k, 0, 0, 0, 0, 0, 256, 1.0f, nk_cross_norm_f32_k, 1.0f);
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_none_k, 0, 0, 0, 0,
+                                                   0, 256, 1.0f, nk_cross_norm_f32_k, 1.0f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_e5m2_blackwell_(&shared, metric, band, arguments, piece, &accumulators,
+                                                    &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an E4M3 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_e4m3_blackwell_(nk_cross_shared_blackwell_t *shared, nk_cross_metric_t metric,
+                                                          nk_diagonal_band_t band,
+                                                          nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                          nk_cross_piece_t piece,
+                                                          nk_cross_accumulators_blackwell_t *accumulators,
+                                                          nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_e5m2_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_e5m2_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_e4m3_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                          &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_e4m3_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                       &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_e4m3_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_none_k, 0, 0, 0, 0, 0, 256, 1.0f, nk_cross_norm_f32_k,
-        65536.0f);
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_none_k, 0, 0, 0, 0,
+                                                   0, 256, 1.0f, nk_cross_norm_f32_k, 65536.0f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_e4m3_blackwell_(&shared, metric, band, arguments, piece, &accumulators,
+                                                    &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an E3M2 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_e3m2_blackwell_(nk_cross_shared_blackwell_t *shared, nk_cross_metric_t metric,
+                                                          nk_diagonal_band_t band,
+                                                          nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                          nk_cross_piece_t piece,
+                                                          nk_cross_accumulators_blackwell_t *accumulators,
+                                                          nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_e4m3_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_e4m3_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_e3m2_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                          &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_e3m2_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                       &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_e3m2_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_widen_k, 0, 0, 0, 0, 0, 256, 16777216.0f, nk_cross_norm_f32_k,
-        16777216.0f);
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_widen_k, 0, 0, 0, 0,
+                                                   0, 256, 16777216.0f, nk_cross_norm_f32_k, 16777216.0f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_e3m2_blackwell_(&shared, metric, band, arguments, piece, &accumulators,
+                                                    &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an E2M3 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_e2m3_blackwell_(nk_cross_shared_blackwell_t *shared, nk_cross_metric_t metric,
+                                                          nk_diagonal_band_t band,
+                                                          nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                          nk_cross_piece_t piece,
+                                                          nk_cross_accumulators_blackwell_t *accumulators,
+                                                          nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_e3m2_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_e3m2_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_e2m3_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                          &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_e2m3_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                       &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_e2m3_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_widen_k, 0, 0, 0, 0, 0, 256, 4096.0f, nk_cross_norm_f32_k,
-        0.015625f);
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_widen_k, 0, 0, 0, 0,
+                                                   0, 256, 4096.0f, nk_cross_norm_f32_k, 0.015625f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_e2m3_blackwell_(&shared, metric, band, arguments, piece, &accumulators,
+                                                    &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an E2M1 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_e2m1_blackwell_(nk_cross_shared_blackwell_t *shared, nk_cross_metric_t metric,
+                                                          nk_diagonal_band_t band,
+                                                          nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                          nk_cross_piece_t piece,
+                                                          nk_cross_accumulators_blackwell_t *accumulators,
+                                                          nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_e2m3_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_e2m3_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_e2m1_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                          &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_e2m1_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                       &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_e2m1_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_none_k, 0, 0, 0, 0, 0, 224, 1.0f, nk_cross_norm_f32_k, 0.25f);
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_none_k, 0, 0, 0, 0,
+                                                   0, 224, 1.0f, nk_cross_norm_f32_k, 0.25f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_e2m1_blackwell_(&shared, metric, band, arguments, piece, &accumulators,
+                                                    &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an I8 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_i8_blackwell_(nk_cross_shared_blackwell_t *shared, nk_cross_metric_t metric,
+                                                        nk_diagonal_band_t band,
+                                                        nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                        nk_cross_piece_t piece,
+                                                        nk_cross_accumulators_blackwell_t *accumulators,
+                                                        nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_e2m1_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_e2m1_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_i8_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                        &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_i8_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                     &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_i8_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                 nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band,
-                                                                          nk_cross_staging_expand_k, 64, 16, 0, 0, 0,
-                                                                          128, 1.0f, nk_cross_norm_i32_k, 1.0f);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_expand_k, 64, 16, 0,
+                                                   0, 0, 128, 1.0f, nk_cross_norm_i32_k, 1.0f);
     // Packs hold B as F16 already, so only A widens; the Gram matrix widens its own B rows.
     if (!nk_cross_symmetric_simt_(band))
-        schedule.b_box_bytes = nk_cross_slab_bytes_blackwell_k, schedule.b_box_offset = nk_cross_a_bytes_blackwell_k;
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+        shared.schedule.b_box_bytes = nk_cross_slab_bytes_blackwell_k,
+        shared.schedule.b_box_offset = nk_cross_a_bytes_blackwell_k;
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_i8_blackwell_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of a U8 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_u8_blackwell_(nk_cross_shared_blackwell_t *shared, nk_cross_metric_t metric,
+                                                        nk_diagonal_band_t band,
+                                                        nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                        nk_cross_piece_t piece,
+                                                        nk_cross_accumulators_blackwell_t *accumulators,
+                                                        nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_i8_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_i8_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_u8_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                        &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_u8_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                     &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_u8_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                 nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band,
-                                                                          nk_cross_staging_expand_k, 64, 8, 0, 0, 1,
-                                                                          128, 1.0f, nk_cross_norm_u32_k, 1.0f);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_expand_k, 64, 8, 0,
+                                                   0, 1, 128, 1.0f, nk_cross_norm_u32_k, 1.0f);
     // Packs hold B as F16 already, so only A widens; the Gram matrix widens its own B rows.
     if (!nk_cross_symmetric_simt_(band))
-        schedule.b_box_bytes = nk_cross_slab_bytes_blackwell_k, schedule.b_box_offset = nk_cross_a_bytes_blackwell_k;
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+        shared.schedule.b_box_bytes = nk_cross_slab_bytes_blackwell_k,
+        shared.schedule.b_box_offset = nk_cross_a_bytes_blackwell_k;
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_u8_blackwell_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an I4 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_i4_blackwell_(nk_cross_shared_blackwell_t *shared, nk_cross_metric_t metric,
+                                                        nk_diagonal_band_t band,
+                                                        nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                        nk_cross_piece_t piece,
+                                                        nk_cross_accumulators_blackwell_t *accumulators,
+                                                        nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_u8_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_u8_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_i4_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                        &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_i4_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                     &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_i4_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                 nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_expand_k, 32, 4096, 0, 0, 0, 128, 1.0f, nk_cross_norm_i32_k,
-        1.0f);
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_expand_k, 32, 4096,
+                                                   0, 0, 0, 128, 1.0f, nk_cross_norm_i32_k, 1.0f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_i4_blackwell_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of a U4 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_u4_blackwell_(nk_cross_shared_blackwell_t *shared, nk_cross_metric_t metric,
+                                                        nk_diagonal_band_t band,
+                                                        nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                        nk_cross_piece_t piece,
+                                                        nk_cross_accumulators_blackwell_t *accumulators,
+                                                        nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_i4_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_i4_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_u4_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                        &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_u4_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                     &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_u4_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                 nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_expand_k, 32, 1165, 0, 0, 0, 128, 1.0f, nk_cross_norm_u32_k,
-        1.0f);
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_expand_k, 32, 1165,
+                                                   0, 0, 0, 128, 1.0f, nk_cross_norm_u32_k, 1.0f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_u4_blackwell_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an NVFP4 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_nvfp4_blackwell_(nk_cross_shared_blackwell_t *shared,
+                                                           nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                           nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                           nk_cross_piece_t piece,
+                                                           nk_cross_accumulators_blackwell_t *accumulators,
+                                                           nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_u4_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_u4_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_nvfp4_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                           &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_nvfp4_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                        &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_nvfp4_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                    nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0, 0, 16, 16, 0, 224, 1.0f,
-        nk_cross_norm_f32_k, 1.0f);
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0,
+                                                   0, 16, 16, 0, 224, 1.0f, nk_cross_norm_f32_k, 1.0f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_nvfp4_blackwell_(&shared, metric, band, arguments, piece, &accumulators,
+                                                     &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an MXFP4 tile with every warp of the block, its products into tensor
+ *  memory and, once the piece closes, the column of its sums into @p accumulators , with the first
+ *  row and column and the scales into @p position . @return Whether the piece lies inside @p band ,
+ *  as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp4_blackwell_(nk_cross_shared_blackwell_t *shared,
+                                                           nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                           nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                           nk_cross_piece_t piece,
+                                                           nk_cross_accumulators_blackwell_t *accumulators,
+                                                           nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_nvfp4_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_nvfp4_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_mxfp4_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                           &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_mxfp4_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                        &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_mxfp4_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                    nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0, 0, 32, 8, 0, 224, 1.0f, nk_cross_norm_f32_k,
-        1.0f);
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0,
+                                                   0, 32, 8, 0, 224, 1.0f, nk_cross_norm_f32_k, 1.0f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_mxfp4_blackwell_(&shared, metric, band, arguments, piece, &accumulators,
+                                                     &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an MXFP8E4M3 tile with every warp of the block, its products into
+ *  tensor memory and, once the piece closes, the column of its sums into @p accumulators , with the
+ *  first row and column and the scales into @p position . @return Whether the piece lies inside @p
+ *  band , as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp8e4m3_blackwell_(nk_cross_shared_blackwell_t *shared,
+                                                               nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                               nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                               nk_cross_piece_t piece,
+                                                               nk_cross_accumulators_blackwell_t *accumulators,
+                                                               nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_mxfp4_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_mxfp4_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_mxfp8e4m3_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                               &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_mxfp8e4m3_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                            &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                        nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0, 0, 32, 4, 0, 224, 1.0f, nk_cross_norm_f32_k,
-        1.0f);
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0,
+                                                   0, 32, 4, 0, 224, 1.0f, nk_cross_norm_f32_k, 1.0f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_mxfp8e4m3_blackwell_(&shared, metric, band, arguments, piece, &accumulators,
+                                                         &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an MXFP6E2M3 tile with every warp of the block, its products into
+ *  tensor memory and, once the piece closes, the column of its sums into @p accumulators , with the
+ *  first row and column and the scales into @p position . @return Whether the piece lies inside @p
+ *  band , as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp6e2m3_blackwell_(nk_cross_shared_blackwell_t *shared,
+                                                               nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                               nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                               nk_cross_piece_t piece,
+                                                               nk_cross_accumulators_blackwell_t *accumulators,
+                                                               nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_mxfp8e4m3_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_mxfp8e4m3_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_mxfp8e4m3_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                               &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_mxfp6e2m3_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                            &piece, accumulators);
+    return 1;
 }
 
 /*  The MXFP6E2M3 tile multiplies the codes its stage warps recode to Float8 as MXFP8E4M3 does,
  *  which reads each value a power of two below its own, restored by the output scale. */
 NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                        nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0, 0, 32, 4, 0, 224, 4096.0f,
-        nk_cross_norm_f32_k, 1.0f);
-    nk_byte_t *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0,
+                                                   0, 32, 4, 0, 224, 4096.0f, nk_cross_norm_f32_k, 1.0f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_mxfp6e2m3_blackwell_(&shared, metric, band, arguments, piece, &accumulators,
+                                                         &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an MXFP8E5M2 tile with every warp of the block, its products into
+ *  tensor memory and, once the piece closes, the column of its sums into @p accumulators , with the
+ *  first row and column and the scales into @p position . @return Whether the piece lies inside @p
+ *  band , as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp8e5m2_blackwell_(nk_cross_shared_blackwell_t *shared,
+                                                               nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                               nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                               nk_cross_piece_t piece,
+                                                               nk_cross_accumulators_blackwell_t *accumulators,
+                                                               nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_mxfp8e4m3_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_mxfp6e2m3_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_mxfp8e5m2_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                               &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_mxfp8e5m2_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                            &piece, accumulators);
+    return 1;
 }
 
 NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                        nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0, 0, 32, 4, 0, 224, 1.0f, nk_cross_norm_f32_k,
-        1.0f);
-    unsigned char *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0,
+                                                   0, 32, 4, 0, 224, 1.0f, nk_cross_norm_f32_k, 1.0f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_mxfp8e5m2_blackwell_(&shared, metric, band, arguments, piece, &accumulators,
+                                                         &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
+}
+
+/** Walks a run of @p piece of an MXFP6E3M2 tile with every warp of the block, its products into
+ *  tensor memory and, once the piece closes, the column of its sums into @p accumulators , with the
+ *  first row and column and the scales into @p position . @return Whether the piece lies inside @p
+ *  band , as every piece the walker yields does. */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp6e3m2_blackwell_(nk_cross_shared_blackwell_t *shared,
+                                                               nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                               nk_cross_tile_arguments_blackwell_t const *arguments,
+                                                               nk_cross_piece_t piece,
+                                                               nk_cross_accumulators_blackwell_t *accumulators,
+                                                               nk_cross_tile_position_t *position) {
+    nk_cross_schedule_blackwell_t const *const schedule = &shared->schedule;
     unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_mxfp8e5m2_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_mxfp8e5m2_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_piece_begin_blackwell_(schedule, &piece, accumulators, position);
+    if (warp == 0 && lane == 0)
+        nk_cross_load_blackwell_(schedule, shared->control, shared->stages, arguments, &piece, &accumulators->cursor);
+    else if (warp == 1 && (schedule->paired || lane == 0))
+        nk_cross_multiply_mxfp8e5m2_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, &piece,
+                                               &accumulators->cursor);
+    else if (warp >= 6)
+        nk_cross_drain_chunks_blackwell_(schedule, shared->control, shared->tensor_memory, &arguments->tile, &piece,
+                                         accumulators);
+    else if (warp >= 2)
+        nk_cross_stage_mxfp6e3m2_blackwell_(schedule, shared->control, shared->stages, shared->tensor_memory, arguments,
+                                            &piece, accumulators);
+    return 1;
 }
 
 /*  The MXFP6E3M2 tile multiplies the codes its stage warps recode to Float8 as MXFP8E5M2 does,
  *  which reads each value a power of two below its own, restored by the output scale. */
 NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                        nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
-        &arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0, 0, 32, 4, 0, 224, 16777216.0f,
-        nk_cross_norm_f32_k, 1.0f);
-    nk_byte_t *const stages = nk_cross_stages_blackwell_();
-    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
-    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
-    unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
-    else if (warp == 1 && (schedule.paired || lane == 0))
-        nk_cross_multiply_mxfp8e5m2_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    else if (warp >= 2) nk_cross_stage_mxfp6e3m2_blackwell_(&schedule, control, stages, tensor_memory, arguments);
-    nk_cross_release_blackwell_(&schedule, tensor_memory);
+    nk_cross_shared_blackwell_t shared;
+    shared.schedule = nk_cross_schedule_blackwell_(&arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0,
+                                                   0, 32, 4, 0, 224, 16777216.0f, nk_cross_norm_f32_k, 1.0f);
+    nk_cross_initialize_blackwell_(&shared);
+    nk_cross_accumulators_blackwell_t accumulators = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, 0};
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, &arguments->tile, shared.schedule.grid_block,
+                                                  shared.schedule.grid_blocks, step, &piece);
+         ++step) {
+        if (!nk_cross_tile_mainloop_mxfp6e3m2_blackwell_(&shared, metric, band, arguments, piece, &accumulators,
+                                                         &position) ||
+            !piece.closes || threadIdx.x >> 5 < 6)
+            continue;
+        nk_cross_drain_blackwell_(&shared, arguments, &piece, &accumulators, &position);
+    }
+    nk_cross_release_blackwell_(&shared);
 }
 
 /** Describes @p rows rows of @p row_bytes bytes, @p stride bytes apart from @p base, to the Tensor
@@ -3890,38 +4402,109 @@ NUMKONG_INLINE int nk_cross_map_blackwell_(CUtensorMap *map, void const *base, n
                   CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE) == CUDA_SUCCESS;
 }
 
-/** Launches as many clusters of two blocks of @p kernel, @p threads threads and @p shared_bytes of
- *  dynamic shared memory each, as stay resident, at most @p pairs_wanted, passing the one argument
- *  struct at @p arguments by value. */
+/** Describes a launch of clusters of two blocks of @p kernel , @p threads threads and
+ *  @p shared_bytes of dynamic shared memory each, on @p stream , through @p attribute . */
+NUMKONG_INLINE void nk_cross_pair_configuration_blackwell_(cudaLaunchConfig_t *configuration,
+                                                           cudaLaunchAttribute *attribute, unsigned threads,
+                                                           nk_size_t shared_bytes, nk_stream_t stream) {
+    attribute->id = cudaLaunchAttributeClusterDimension;
+    attribute->val.clusterDim.x = 2, attribute->val.clusterDim.y = 1, attribute->val.clusterDim.z = 1;
+    configuration->gridDim.x = 2, configuration->gridDim.y = 1, configuration->gridDim.z = 1;
+    configuration->blockDim.x = threads, configuration->blockDim.y = 1, configuration->blockDim.z = 1;
+    configuration->dynamicSmemBytes = shared_bytes;
+    configuration->stream = (cudaStream_t)stream;
+    configuration->attrs = attribute, configuration->numAttrs = 1;
+}
+
+/** Launches @p pairs clusters of two blocks of @p kernel , @p threads threads and @p shared_bytes
+ *  of dynamic shared memory each, passing the one argument struct at @p arguments by value. */
 NUMKONG_INLINE nk_status_t nk_cross_launch_pairs_blackwell_(void const *kernel, unsigned threads,
-                                                            nk_size_t shared_bytes, nk_size_t pairs_wanted,
-                                                            void *arguments, nk_stream_t stream) {
-    nk_status_t const raised = nk_kernel_shared_ceiling_cuda_(kernel, stream);
-    if (raised != nk_success_k) return raised;
+                                                            nk_size_t shared_bytes, nk_size_t pairs, void *arguments,
+                                                            nk_stream_t stream) {
     int caller = 0;
     nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
     if (entered != nk_success_k) return entered;
     cudaLaunchAttribute attribute;
-    attribute.id = cudaLaunchAttributeClusterDimension;
-    attribute.val.clusterDim.x = 2, attribute.val.clusterDim.y = 1, attribute.val.clusterDim.z = 1;
     cudaLaunchConfig_t configuration;
-    configuration.gridDim.x = 2, configuration.gridDim.y = 1, configuration.gridDim.z = 1;
-    configuration.blockDim.x = threads, configuration.blockDim.y = 1, configuration.blockDim.z = 1;
-    configuration.dynamicSmemBytes = shared_bytes;
-    configuration.stream = (cudaStream_t)stream;
-    configuration.attrs = &attribute, configuration.numAttrs = 1;
-    int clusters = 0;
-    if (cudaOccupancyMaxActiveClusters(&clusters, kernel, &configuration) != cudaSuccess || clusters == 0) {
-        nk_device_leave_cuda_(caller);
-        return nk_device_code_mismatch_k;
-    }
-    nk_size_t const pairs = (nk_size_t)clusters < pairs_wanted ? (nk_size_t)clusters : pairs_wanted;
+    nk_cross_pair_configuration_blackwell_(&configuration, &attribute, threads, shared_bytes, stream);
     configuration.gridDim.x = (unsigned)(2 * pairs);
     void *launch_arguments[1];
     launch_arguments[0] = arguments;
     cudaError_t const status = cudaLaunchKernelExC(&configuration, kernel, launch_arguments);
     nk_device_leave_cuda_(caller);
     return status == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
+}
+
+/** The grid of @p kernel , in blocks or for @p paired in pairs of them, over the @p tiles of
+ *  @p tile_rows by @p tile_columns a launch over rows @p rows_begin to @p rows_end of
+ *  @p column_count columns visits, of a Gram matrix's upper triangle when @p symmetric , with the
+ *  @p whole_tiles and @p spread_blocks that @c nk_cross_spread_simt_ picks among those that stay
+ *  resident, @p depth_slabs deep in slabs of @p slab_bytes , zero where the depth never splits,
+ *  with partial sums of @p partial_bytes ; and the @p group_rows of row tiles that sweep the
+ *  columns together, as many as the side of a near-square block of the tiles the device holds at
+ *  once, so each slab of A and B is shared through L2. */
+NUMKONG_INLINE nk_status_t nk_cross_grid_blackwell_(void const *kernel, int paired, nk_size_t tile_rows,
+                                                    nk_size_t tile_columns, nk_size_t slab_bytes,
+                                                    nk_size_t partial_bytes, nk_size_t rows_begin, nk_size_t rows_end,
+                                                    nk_size_t column_count, int symmetric, nk_size_t depth_slabs,
+                                                    nk_stream_t stream, nk_size_t *tiles, nk_size_t *blocks,
+                                                    nk_size_t *whole_tiles, nk_size_t *spread_blocks,
+                                                    nk_size_t *group_rows) {
+    *tiles = 0, *blocks = 0, *whole_tiles = 0, *spread_blocks = 0, *group_rows = 1;
+    nk_status_t status = nk_cross_output_tiles_simt_(rows_begin, rows_end, column_count, tile_rows, tile_columns,
+                                                     symmetric, tiles);
+    if (status != nk_success_k || !*tiles) return status;
+    status = nk_kernel_shared_ceiling_cuda_(kernel, stream);
+    if (status != nk_success_k) return status;
+    int caller = 0;
+    status = nk_device_enter_cuda_(stream, &caller);
+    if (status != nk_success_k) return status;
+    cudaLaunchAttribute attribute;
+    cudaLaunchConfig_t configuration;
+    nk_cross_pair_configuration_blackwell_(&configuration, &attribute, nk_cross_threads_blackwell_k,
+                                           nk_cross_shared_bytes_blackwell_k, stream);
+    int device = 0, multiprocessors = 0, resident = 0;
+    cudaError_t queried = cudaGetDevice(&device);
+    if (queried == cudaSuccess)
+        queried = cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device);
+    if (queried == cudaSuccess)
+        queried = paired ? cudaOccupancyMaxActiveClusters(&resident, kernel, &configuration)
+                         : cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+                               &resident, kernel, nk_cross_threads_blackwell_k, nk_cross_shared_bytes_blackwell_k);
+    nk_device_leave_cuda_(caller);
+    if (queried != cudaSuccess || !resident) return nk_device_code_mismatch_k;
+    nk_size_t const resident_blocks = paired ? (nk_size_t)resident : (nk_size_t)multiprocessors * (nk_size_t)resident;
+    *blocks = nk_cross_spread_simt_(*tiles, depth_slabs, resident_blocks, tile_rows, tile_columns, slab_bytes,
+                                    partial_bytes, whole_tiles, spread_blocks);
+    nk_size_t const resident_tiles = (nk_size_t)multiprocessors >> paired;
+    while (*group_rows * *group_rows < resident_tiles && *group_rows < 16) ++*group_rows;
+    return nk_success_k;
+}
+
+/** The workspace a launch of @p kernel , scheduled as @c nk_cross_grid_blackwell_ describes, takes:
+ *  none for whole tiles, else two slots for every block, or pair, it spreads over. Slabs of
+ *  @p box_bytes split only where @c nk_cross_splits_simt_ lets the @p metric , @p block_size and
+ *  @p result_bytes ; dot products multiply in pairs over tiles of @p pair_columns , if any. */
+NUMKONG_INLINE nk_status_t nk_cross_workspace_blackwell_(void const *kernel, unsigned box_bytes, unsigned pair_columns,
+                                                         nk_cross_metric_t metric, nk_size_t block_size,
+                                                         nk_size_t result_bytes, nk_size_t rows_begin,
+                                                         nk_size_t rows_end, nk_size_t column_count, int symmetric,
+                                                         nk_size_t depth_bytes, nk_stream_t stream,
+                                                         nk_workspace_t *workspace) {
+    int const paired = pair_columns && metric == nk_cross_metric_dot_k;
+    nk_size_t const tile_rows = (nk_size_t)nk_cross_rows_blackwell_k << paired;
+    nk_size_t const tile_columns = paired ? pair_columns : nk_cross_columns_blackwell_k;
+    nk_size_t const partial_bytes = nk_cross_partial_bytes_simt_(block_size);
+    nk_size_t const slab_bytes = nk_cross_splits_simt_(metric, block_size, box_bytes, result_bytes) ? box_bytes : 0;
+    nk_size_t tiles = 0, blocks = 0, whole_tiles = 0, spread_blocks = 0, group_rows = 1;
+    nk_status_t const status = nk_cross_grid_blackwell_(kernel, paired, tile_rows, tile_columns, slab_bytes,
+                                                        partial_bytes, rows_begin, rows_end, column_count, symmetric,
+                                                        nk_size_divide_round_up_(depth_bytes, box_bytes), stream,
+                                                        &tiles, &blocks, &whole_tiles, &spread_blocks, &group_rows);
+    workspace->bytes_per_slot = spread_blocks ? 2 * nk_cross_slot_bytes_simt_(tile_rows, tile_columns, partial_bytes)
+                                              : 0;
+    workspace->fastest_bytes = spread_blocks * workspace->bytes_per_slot, workspace->smallest_bytes = 0;
+    return status;
 }
 
 #pragma endregion Tile
@@ -3939,53 +4522,55 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_pairs_blackwell_(void const *kernel, 
  *  @sa nk_define_cross_packed_ and nk_define_cross_symmetric_ for the host originals.
  *
  *  The Gram matrix covers the upper triangle, with the diagonal for dots and zeros on it for
- *  distances, skipping tiles wholly below it. Each shape is one block per resident slot walking
- *  @b [128,128] tiles.
+ *  distances, walking only the tiles that reach it. Each shape is one block, or pair, per resident
+ *  slot walking @b [128,128] tiles, or a pair's wider ones, whole or cut into pieces whose
+ *  partials a fold kernel of the entry then sums.
  */
 #define nk_define_cross_tma_blackwell_(metric, input_type_name, isa_suffix, input_value_type, packed_value_type,       \
                                        result_value_type, depth_simd_dimensions, dimensions_per_value, box_bytes,      \
                                        pair_columns)                                                                   \
-    static __global__ void __launch_bounds__(nk_cross_threads_blackwell_k, 1)                                          \
+    static __global__ void __launch_bounds__(nk_cross_threads_blackwell_k, nk_cross_blocks_blackwell_k)                \
         nk_##metric##s_packed_##input_type_name##_##isa_suffix##_kernel_(                                              \
             __grid_constant__ nk_cross_tile_arguments_blackwell_t const arguments) {                                   \
         nk_diagonal_band_t const band = {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX};                                          \
         nk_cross_tile_##input_type_name##_blackwell_(nk_cross_metric_##metric##_k, band, &arguments);                  \
     }                                                                                                                  \
-    NUMKONG_INLINE nk_status_t nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                       \
-        nk_cross_metric_t metric, nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t workspace_bytes,  \
-        nk_stream_t stream, nk_size_t *slices, nk_size_t *slice_bytes) {                                               \
-        *slices = 1, *slice_bytes = 0;                                                                                 \
-        if (metric != nk_cross_metric_dot_k ||                                                                         \
-            nk_dtype_family(nk_##result_value_type##_k) != nk_dtype_family_float_k ||                                  \
-            nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size)                                      \
-            return nk_success_k;                                                                                       \
-        nk_size_t depth_bytes = 0;                                                                                     \
-        if (!nk_size_mul_checked_(depth / dimensions_per_value, sizeof(nk_##input_value_type##_t), &depth_bytes))      \
-            return nk_unexpected_dimensions_k;                                                                         \
-        nk_size_t const tile_rows = (nk_size_t)nk_cross_rows_blackwell_k << (pair_columns != 0);                       \
-        *slice_bytes = nk_cross_slice_bytes_simt_(metric, 0, rows, column_count, tile_rows, sizeof(nk_f32_t));         \
-        return nk_cross_depth_slices_cuda_(0, rows, column_count, 0, depth_bytes, tile_rows,                           \
-                                           pair_columns ? pair_columns : nk_cross_columns_blackwell_k, box_bytes,      \
-                                           sizeof(nk_f32_t), 1u << (pair_columns != 0),                                \
-                                           *slice_bytes ? workspace_bytes / *slice_bytes : 0, stream, slices);         \
+    static __global__ void __launch_bounds__(nk_cross_threads_simt_k, 1)                                               \
+        nk_##metric##s_fold_##input_type_name##_##isa_suffix##_kernel_(nk_cross_tile_arguments_t arguments,            \
+                                                                       nk_diagonal_band_t band, nk_size_t tile_rows,   \
+                                                                       void *c, nk_size_t c_stride) {                  \
+        nk_dtype_family_t const family = nk_dtype_family(nk_##input_type_name##_k);                                    \
+        if (nk_cross_metric_##metric##_k != nk_cross_metric_dot_k)                                                     \
+            nk_cross_fold_slices_metric_cuda_(nk_cross_metric_##metric##_k,                                            \
+                                              family == nk_dtype_family_int_k    ? nk_cross_norm_i32_k                 \
+                                              : family == nk_dtype_family_uint_k ? nk_cross_norm_u32_k                 \
+                                                                                 : nk_cross_norm_f32_k,                \
+                                              nk_##input_type_name##_k == nk_bf16_k, band, &arguments, tile_rows,      \
+                                              (nk_f32_t *)c, c_stride);                                                \
+        else if (nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size)                                 \
+            nk_cross_fold_slices_wide_cuda_(band, &arguments, tile_rows, (nk_f32_t *)c, c_stride);                     \
+        else if (nk_##result_value_type##_k == nk_f32_k)                                                               \
+            nk_cross_fold_slices_f32_simt_(band, &arguments, tile_rows, (nk_f32_t *)c, c_stride);                      \
+        else if (sizeof(nk_##result_value_type##_t) == sizeof(nk_u32_t))                                               \
+            nk_cross_fold_slices_u32_simt_(band, &arguments, tile_rows, (nk_u32_t *)c, c_stride);                      \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_packed_workspace_##input_type_name##_##isa_suffix(                          \
         nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {      \
-        nk_size_t slices = 1, slice_bytes = 0;                                                                         \
-        nk_status_t const status = nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                   \
-            nk_cross_metric_##metric##_k, rows, column_count, depth, NUMKONG_SIZE_MAX, stream, &slices, &slice_bytes); \
-        workspace->bytes_per_slot = slices > 1 ? slice_bytes : 0;                                                      \
-        workspace->fastest_bytes = slices * workspace->bytes_per_slot, workspace->smallest_bytes = 0;                  \
-        return status;                                                                                                 \
+        nk_size_t depth_bytes = 0;                                                                                     \
+        if (!nk_size_mul_checked_(depth / dimensions_per_value, sizeof(nk_##input_value_type##_t), &depth_bytes))      \
+            return nk_unexpected_dimensions_k;                                                                         \
+        return nk_cross_workspace_blackwell_(                                                                          \
+            (void const *)nk_##metric##s_packed_##input_type_name##_##isa_suffix##_kernel_, box_bytes, pair_columns,   \
+            nk_cross_metric_##metric##_k, nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size,        \
+            sizeof(nk_##result_value_type##_t), 0, rows, column_count, 0, depth_bytes, stream, workspace);             \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_packed_##input_type_name##_##isa_suffix(                                    \
         nk_cross_##input_type_name##_operand_t const *a_operand, void const *b_packed_buffer,                          \
         nk_##result_value_type##_t *c_matrix, nk_size_t rows, nk_size_t column_count, nk_size_t depth,                 \
         nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {      \
-        nk_size_t slices = 1, slice_bytes = 0;                                                                         \
-        nk_status_t const sliced = nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                   \
-            nk_cross_metric_##metric##_k, rows, column_count, depth, workspace_bytes, stream, &slices, &slice_bytes);  \
-        if (sliced != nk_success_k) return sliced;                                                                     \
+        nk_size_t depth_bytes = 0;                                                                                     \
+        if (!nk_size_mul_checked_(depth / dimensions_per_value, sizeof(nk_##input_value_type##_t), &depth_bytes))      \
+            return nk_unexpected_dimensions_k;                                                                         \
         nk_size_t const row_bytes = nk_cross_padded_values_simt_(depth, depth_simd_dimensions, dimensions_per_value,   \
                                                                  sizeof(nk_##packed_value_type##_t)) *                 \
                                     sizeof(nk_##packed_value_type##_t);                                                \
@@ -3999,70 +4584,50 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_pairs_blackwell_(void const *kernel, 
         nk_status_t status = nk_dots_pack_size_##input_type_name##_##isa_suffix(column_count, depth, &packed_bytes);   \
         if (status == nk_success_k)                                                                                    \
             status = nk_cross_accessible_cuda_(                                                                        \
-                &a, rows, a_stride, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),                  \
-                nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth), b_packed_buffer, packed_bytes,         \
-                c_matrix, rows, c_stride, column_count * sizeof(nk_##result_value_type##_t), workspace,                \
-                workspace_bytes, stream);                                                                              \
+                &a, rows, a_stride, depth_bytes, nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth),       \
+                b_packed_buffer, packed_bytes, c_matrix, rows, c_stride,                                               \
+                column_count * sizeof(nk_##result_value_type##_t), workspace, workspace_bytes, stream);                \
         if (status != nk_success_k) return status;                                                                     \
         return nk_cross_launch_blackwell_(                                                                             \
             (void const *)nk_##metric##s_packed_##input_type_name##_##isa_suffix##_kernel_, &a, rows, &b,              \
             b_rows + column_count * (row_bytes + scales_stride), c_matrix, sizeof(nk_##result_value_type##_t), 0,      \
             rows, column_count, depth, nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size,           \
-            box_bytes, pair_columns, nk_cross_metric_##metric##_k,                                                     \
-            depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),                                          \
+            box_bytes, pair_columns, nk_cross_metric_##metric##_k, depth_bytes,                                        \
             sizeof(nk_##packed_value_type##_t) / sizeof(nk_##input_value_type##_t), a_stride, row_bytes, c_stride,     \
-            slices, workspace, workspace_bytes, stream);                                                               \
+            nk_diagonal_band_packed_simt_(),                                                                           \
+            (void const *)nk_##metric##s_fold_##input_type_name##_##isa_suffix##_kernel_, workspace, workspace_bytes,  \
+            stream);                                                                                                   \
     }                                                                                                                  \
-    static __global__ void __launch_bounds__(nk_cross_threads_blackwell_k, 1)                                          \
+    static __global__ void __launch_bounds__(nk_cross_threads_blackwell_k, nk_cross_blocks_blackwell_k)                \
         nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_(                                           \
             __grid_constant__ nk_cross_tile_arguments_blackwell_t const arguments) {                                   \
         nk_diagonal_band_t const band = {0, NUMKONG_SIZE_MAX};                                                         \
         nk_cross_tile_##input_type_name##_blackwell_(nk_cross_metric_##metric##_k, band, &arguments);                  \
     }                                                                                                                  \
-    NUMKONG_INLINE nk_status_t nk_##metric##s_symmetric_slices_##input_type_name##_##isa_suffix##_(                    \
-        nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_size_t workspace_bytes,  \
-        nk_stream_t stream, nk_size_t *slices, nk_size_t *slice_bytes) {                                               \
-        *slices = 1, *slice_bytes = 0;                                                                                 \
-        if (nk_cross_metric_##metric##_k != nk_cross_metric_dot_k ||                                                   \
-            nk_dtype_family(nk_##result_value_type##_k) != nk_dtype_family_float_k ||                                  \
-            nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size)                                      \
-            return nk_success_k;                                                                                       \
-        nk_size_t depth_bytes = 0;                                                                                     \
-        if (!nk_size_mul_checked_(depth / dimensions_per_value, sizeof(nk_##input_value_type##_t), &depth_bytes))      \
-            return nk_unexpected_dimensions_k;                                                                         \
-        rows_end = nk_min_of_two(rows_end, vector_count);                                                              \
-        nk_size_t const tile_rows = (nk_size_t)nk_cross_rows_blackwell_k << (pair_columns != 0);                       \
-        *slice_bytes = nk_cross_slice_bytes_simt_(nk_cross_metric_##metric##_k, 1,                                     \
-                                                  rows_end > rows_begin ? rows_end - rows_begin : 0, vector_count,     \
-                                                  tile_rows, sizeof(nk_f32_t));                                        \
-        return nk_cross_depth_slices_cuda_(rows_begin, rows_end, vector_count, 1, depth_bytes, tile_rows,              \
-                                           pair_columns ? pair_columns : nk_cross_columns_blackwell_k, box_bytes,      \
-                                           sizeof(nk_f32_t), 1u << (pair_columns != 0),                                \
-                                           *slice_bytes ? workspace_bytes / *slice_bytes : 0, stream, slices);         \
-    }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_symmetric_workspace_##input_type_name##_##isa_suffix(                       \
         nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
         nk_stream_t stream) {                                                                                          \
-        nk_size_t slices = 1, slice_bytes = 0;                                                                         \
-        nk_status_t const status = nk_##metric##s_symmetric_slices_##input_type_name##_##isa_suffix##_(                \
-            vector_count, depth, rows_begin, rows_end, NUMKONG_SIZE_MAX, stream, &slices, &slice_bytes);               \
-        workspace->bytes_per_slot = slices > 1 ? slice_bytes : 0;                                                      \
-        workspace->fastest_bytes = slices * workspace->bytes_per_slot, workspace->smallest_bytes = 0;                  \
-        return status;                                                                                                 \
+        nk_size_t depth_bytes = 0;                                                                                     \
+        if (!nk_size_mul_checked_(depth / dimensions_per_value, sizeof(nk_##input_value_type##_t), &depth_bytes))      \
+            return nk_unexpected_dimensions_k;                                                                         \
+        return nk_cross_workspace_blackwell_(                                                                          \
+            (void const *)nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_, box_bytes,              \
+            pair_columns, nk_cross_metric_##metric##_k,                                                                \
+            nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size, sizeof(nk_##result_value_type##_t),  \
+            rows_begin, nk_min_of_two(rows_end, vector_count), vector_count, 1, depth_bytes, stream, workspace);       \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_symmetric_##input_type_name##_##isa_suffix(                                 \
         nk_cross_##input_type_name##_operand_t const *vectors_operand, nk_size_t vector_count, nk_size_t depth,        \
         nk_size_t stride, nk_##result_value_type##_t *result, nk_size_t result_stride, nk_size_t rows_begin,           \
         nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                          \
-        nk_size_t slices = 1, slice_bytes = 0;                                                                         \
-        nk_status_t const sliced = nk_##metric##s_symmetric_slices_##input_type_name##_##isa_suffix##_(                \
-            vector_count, depth, rows_begin, rows_end, workspace_bytes, stream, &slices, &slice_bytes);                \
-        if (sliced != nk_success_k) return sliced;                                                                     \
+        nk_size_t depth_bytes = 0;                                                                                     \
+        if (!nk_size_mul_checked_(depth / dimensions_per_value, sizeof(nk_##input_value_type##_t), &depth_bytes))      \
+            return nk_unexpected_dimensions_k;                                                                         \
         rows_end = nk_min_of_two(rows_end, vector_count);                                                              \
         nk_cross_operand_t const vectors = nk_cross_operand_serial_(nk_##input_type_name##_k, vectors_operand,         \
                                                                     stride);                                           \
         nk_status_t const reached = nk_cross_accessible_cuda_(                                                         \
-            &vectors, vector_count, stride, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),          \
+            &vectors, vector_count, stride, depth_bytes,                                                               \
             nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth), NUMKONG_NULL, 0, result,                   \
             rows_end > rows_begin ? rows_end : 0, result_stride, vector_count * sizeof(nk_##result_value_type##_t),    \
             workspace, workspace_bytes, stream);                                                                       \
@@ -4071,8 +4636,10 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_pairs_blackwell_(void const *kernel, 
             (void const *)nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_, &vectors, vector_count, \
             &vectors, 0, result, sizeof(nk_##result_value_type##_t), rows_begin, rows_end, vector_count, depth,        \
             nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size, box_bytes, pair_columns,             \
-            nk_cross_metric_##metric##_k, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t), 1, stride, \
-            stride, result_stride, slices, workspace, workspace_bytes, stream);                                        \
+            nk_cross_metric_##metric##_k, depth_bytes, 1, stride, stride, result_stride,                               \
+            nk_diagonal_band_symmetric_simt_(),                                                                        \
+            (void const *)nk_##metric##s_fold_##input_type_name##_##isa_suffix##_kernel_, workspace, workspace_bytes,  \
+            stream);                                                                                                   \
     }
 
 #pragma endregion Cross Macros
@@ -4082,13 +4649,6 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_pairs_blackwell_(void const *kernel, 
 #if NUMKONG_FAMILY_DOTS
 
 #pragma region Tile
-
-/** Sums the depth slices of a split launch, whose outputs all take F32. */
-static __global__ void __launch_bounds__(nk_cross_threads_simt_k, 1)
-    nk_cross_fold_slices_blackwell_kernel_(nk_cross_tile_arguments_t arguments, nk_diagonal_band_t band,
-                                           nk_size_t tile_rows, void *c, nk_size_t c_stride) {
-    nk_cross_fold_slices_f32_simt_(band, &arguments, tile_rows, (nk_f32_t *)c, c_stride);
-}
 
 /** Writes every output of an empty depth, which the tensor maps cannot describe: dots of nothing
  *  times both tensor scales, so an infinite one gives NaN, and zero distances between zero
@@ -4104,13 +4664,15 @@ static __global__ void __launch_bounds__(nk_cross_threads_simt_k, 1)
         nk_size_t const row = arguments.rows_begin + index / arguments.column_count;
         nk_size_t const column = index % arguments.column_count;
         if (upper && column < row) continue;
-        ((nk_f32_t *)((unsigned char *)arguments.c + row * arguments.c_stride))[column] = value;
+        ((nk_f32_t *)((nk_byte_t *)arguments.c + row * arguments.c_stride))[column] = value;
     }
 }
 
 /** Validates the contract, describes A's @p a_rows rows and B's @p column_count rows, and launches
- *  as many blocks of @p kernel as stay resident, each walking output tiles with a stride of the
- *  grid, dot products in pairs of blocks over tiles of @p pair_columns columns unless it is zero.
+ *  @p kernel as @c nk_cross_workspace_blackwell_ sizes it, dot products in pairs of blocks over
+ *  tiles of @p pair_columns columns unless it is zero, cutting the tiles past the whole ones into
+ *  pieces whose partials land in the @p workspace , which the @p fold kernel then sums inside
+ *  @p band into @p c . A @p workspace short of two slots per spreading block runs every tile whole.
  *  @p box_bytes is the depth one copy lands per row, @p block_size the block of a block-scaled
  *  dtype, or zero. @p b_norms is the packed column norms a @c packed metric reads, or null for
  *  @c symmetric. A block-scaled @p dtype needs its block to divide @p depth and, past an empty
@@ -4120,8 +4682,8 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_blackwell_(
     void const *kernel, nk_cross_operand_t const *a, nk_size_t a_rows, nk_cross_operand_t const *b, void const *b_norms,
     void *c, nk_size_t result_bytes, nk_size_t rows_begin, nk_size_t rows_end, nk_size_t column_count, nk_size_t depth,
     nk_size_t block_size, unsigned box_bytes, unsigned pair_columns, nk_cross_metric_t metric, nk_size_t depth_bytes,
-    unsigned b_widening, nk_size_t a_stride, nk_size_t b_stride, nk_size_t c_stride, nk_size_t slices, void *workspace,
-    nk_size_t workspace_bytes, nk_stream_t stream) {
+    unsigned b_widening, nk_size_t a_stride, nk_size_t b_stride, nk_size_t c_stride, nk_diagonal_band_t band,
+    void const *fold, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
     if (block_size && (depth % block_size || (depth && (!a->scales || !b->scales)))) return nk_unexpected_dimensions_k;
     if ((((nk_size_t)a->elements) | a_stride | ((nk_size_t)b->elements) | b_stride) & 15 ||
         (((nk_size_t)c) | c_stride) & (result_bytes - 1))
@@ -4142,16 +4704,18 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_blackwell_(
     int const paired = pair_columns && metric == nk_cross_metric_dot_k;
     nk_size_t const tile_rows = nk_cross_rows_blackwell_k << paired,
                     tile_columns = paired ? pair_columns : nk_cross_columns_blackwell_k;
-    // A split depth stores each slice's partials into the workspace, and an empty one runs whole.
-    nk_size_t const partials_bytes = nk_cross_slices_bytes_simt_(slices, rows_end - rows_begin, column_count, tile_rows,
-                                                                 sizeof(nk_f32_t));
-    if (!workspace_bytes) slices = 1;
-    else if (workspace_bytes < partials_bytes) return nk_unexpected_dimensions_k;
-    else if (slices > 1 && ((nk_size_t)workspace & 15)) return nk_misaligned_k;
-    nk_size_t const slice_rows = nk_size_round_up_to_multiple_(rows_end - rows_begin, tile_rows);
-    nk_size_t const partials_stride = nk_size_round_up_to_multiple_(column_count * result_bytes, 16);
-    void *const output = slices > 1 ? workspace : c;
-    nk_size_t const output_stride = slices > 1 ? partials_stride : c_stride;
+    nk_size_t const partial_bytes = nk_cross_partial_bytes_simt_(block_size);
+    nk_size_t const depth_slabs = nk_size_divide_round_up_(depth_bytes, box_bytes);
+    nk_size_t const slab_bytes = nk_cross_splits_simt_(metric, block_size, box_bytes, result_bytes) ? box_bytes : 0;
+    nk_size_t tiles = 0, blocks = 0, whole_tiles = 0, spread_blocks = 0, group_rows = 1;
+    nk_status_t status = nk_cross_grid_blackwell_(
+        kernel, paired, tile_rows, tile_columns, slab_bytes, partial_bytes, rows_begin, rows_end, column_count,
+        b_norms == NUMKONG_NULL, depth_slabs, stream, &tiles, &blocks, &whole_tiles, &spread_blocks, &group_rows);
+    if (status != nk_success_k || !tiles) return status;
+    nk_size_t const slot_bytes = nk_cross_slot_bytes_simt_(tile_rows, tile_columns, partial_bytes);
+    if (spread_blocks && workspace_bytes < spread_blocks * 2 * slot_bytes)
+        whole_tiles = tiles, spread_blocks = 0, blocks = blocks < tiles ? blocks : tiles;
+    else if (spread_blocks && ((nk_size_t)workspace & 15)) return nk_misaligned_k;
     if (!nk_cross_map_blackwell_(&arguments.a_map, a->elements, a_rows, depth_bytes, a_stride, box_bytes,
                                  nk_cross_rows_blackwell_k) ||
         // Widened packs pad rows to whole boxes with the codes the products expect past the depth.
@@ -4160,51 +4724,46 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_blackwell_(
             b_widening > 1 ? nk_size_round_up_to_multiple_(depth_bytes, box_bytes) * b_widening : depth_bytes, b_stride,
             box_bytes * b_widening, (unsigned)(tile_columns >> paired)))
         return nk_device_memory_mismatch_k;
-    arguments.c_mapped = !((((nk_size_t)output) | output_stride) & 15) &&
-                         nk_cross_map_blackwell_(&arguments.c_map, output, slices > 1 ? slices * slice_rows : rows_end,
-                                                 column_count * result_bytes, output_stride, 128, 32);
+    arguments.c_mapped = !((((nk_size_t)c) | c_stride) & 15) &&
+                         nk_cross_map_blackwell_(&arguments.c_map, c, rows_end, column_count * result_bytes, c_stride,
+                                                 128, 32);
     // Scale rows TMA can reach land as boxes; misaligned dense ones go through the stage warps.
-    nk_size_t const blocks = block_size ? depth / block_size : 0;
+    nk_size_t const scale_blocks = block_size ? depth / block_size : 0;
     arguments.scales_mapped =
-        paired && blocks &&
+        paired && scale_blocks &&
         !((((nk_size_t)a->scales) | a->scales_stride | ((nk_size_t)b->scales) | b->scales_stride) & 15) &&
-        nk_cross_map_blackwell_(&arguments.a_scales_map, a->scales, a_rows, blocks, a->scales_stride, 16,
+        nk_cross_map_blackwell_(&arguments.a_scales_map, a->scales, a_rows, scale_blocks, a->scales_stride, 16,
                                 nk_cross_rows_blackwell_k) &&
-        nk_cross_map_blackwell_(&arguments.b_scales_map, b->scales, column_count, blocks, b->scales_stride, 16,
+        nk_cross_map_blackwell_(&arguments.b_scales_map, b->scales, column_count, scale_blocks, b->scales_stride, 16,
                                 nk_cross_rows_blackwell_k);
     nk_cross_tile_arguments_t *const tile = &arguments.tile;
-    nk_size_t const column_tiles = nk_size_divide_round_up_(column_count, tile_columns);
-    nk_size_t const tiles = nk_size_divide_round_up_(rows_end - rows_begin, tile_rows) * column_tiles;
-    tile->a = (unsigned char const *)a->elements, tile->b = (unsigned char const *)b->elements, tile->c = output;
+    tile->a = (nk_byte_t const *)a->elements, tile->b = (nk_byte_t const *)b->elements, tile->c = c;
     tile->rows_begin = rows_begin, tile->rows_end = rows_end, tile->column_count = column_count;
     tile->depth = depth, tile->depth_bytes = depth_bytes, tile->a_stride = a_stride, tile->b_stride = b_stride;
-    tile->c_stride = output_stride, tile->column_tiles = column_tiles, tile->tiles = tiles * slices;
-    tile->slice_tiles = tiles, tile->norms = NUMKONG_NULL;
-    tile->depth_slabs = nk_size_divide_round_up_(nk_size_divide_round_up_(depth_bytes, box_bytes), slices);
-    arguments.slices = slices;
+    tile->c_stride = c_stride, tile->column_tiles = nk_size_divide_round_up_(column_count, tile_columns);
+    tile->tile_rows = tile_rows, tile->tile_columns = tile_columns, tile->group_rows = group_rows;
+    tile->tiles = tiles, tile->depth_slabs = depth_slabs, tile->whole_tiles = whole_tiles;
+    tile->spread_blocks = spread_blocks;
+    tile->slots = spread_blocks ? (nk_byte_t *)workspace : NUMKONG_NULL;
     tile->b_norms = b_norms;
     tile->a_scales = a->scales, tile->b_scales = b->scales;
     tile->a_scales_stride = a->scales_stride, tile->b_scales_stride = b->scales_stride;
     tile->a_tensor_scale = a->tensor_scale, tile->b_tensor_scale = b->tensor_scale;
-    // Resident tiles step through the depth together, so a near-square block of them shares each
-    // slab of A and B through L2: as many row tiles sweep the columns together as the block's side.
-    int multiprocessors = 0;
-    nk_status_t const status = nk_device_attribute_cuda_(cudaDevAttrMultiProcessorCount, &multiprocessors, stream);
-    if (status != nk_success_k) return status;
-    nk_size_t const resident_tiles = (nk_size_t)multiprocessors >> paired;
-    nk_size_t group_rows = 1;
-    while (group_rows * group_rows < resident_tiles && group_rows < 16) ++group_rows;
-    arguments.group_rows = group_rows;
-    nk_status_t const launched = paired ? nk_cross_launch_pairs_blackwell_(kernel, nk_cross_threads_blackwell_k,
-                                                                           nk_cross_shared_bytes_blackwell_k,
-                                                                           tile->tiles, &arguments, stream)
-                                        : nk_launch_resident_cuda_(kernel, nk_cross_threads_blackwell_k,
-                                                                   nk_cross_shared_bytes_blackwell_k, tile->tiles,
-                                                                   &arguments, stream);
-    if (launched != nk_success_k || slices == 1) return launched;
-    return nk_cross_fold_slices_cuda_((void const *)nk_cross_fold_slices_blackwell_kernel_, tile,
-                                      b_norms ? nk_diagonal_band_packed_simt_() : nk_diagonal_band_symmetric_simt_(),
-                                      tile_rows, c, c_stride, stream);
+    if (paired)
+        status = nk_cross_launch_pairs_blackwell_(kernel, nk_cross_threads_blackwell_k,
+                                                  nk_cross_shared_bytes_blackwell_k, blocks, &arguments, stream);
+    else {
+        void *launch_arguments[1] = {&arguments};
+        status = nk_launch_cuda_(kernel, blocks, nk_cross_threads_blackwell_k, launch_arguments,
+                                 nk_cross_shared_bytes_blackwell_k, stream);
+    }
+    if (status != nk_success_k || !spread_blocks) return status;
+    nk_size_t const fold_blocks = nk_size_divide_round_up_(
+        (tiles - whole_tiles) * tile_rows * tile_columns / (16 / partial_bytes), nk_cross_threads_simt_k);
+    nk_size_t fold_tile_rows = tile_rows;
+    void *fold_arguments[5] = {tile, &band, &fold_tile_rows, &c, &c_stride};
+    return nk_launch_cuda_(fold, fold_blocks < 1024 ? fold_blocks : 1024, nk_cross_threads_simt_k, fold_arguments, 0,
+                           stream);
 }
 
 #pragma endregion Tile
@@ -4307,12 +4866,11 @@ nk_define_cross_packed_shape_cuda_(i8, blackwell)
 /** Packs B rows of I8 as F16 rows of the same values, exact, which the products read as copied,
  *  so only A widens per stage; norms stay the integer ones of the codes. */
 static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
-    nk_dots_pack_i8_blackwell_kernel_(unsigned char const *b, nk_size_t column_count, nk_size_t depth,
-                                      nk_size_t depth_bytes, nk_size_t b_stride, unsigned char *b_packed,
+    nk_dots_pack_i8_blackwell_kernel_(nk_byte_t const *b, nk_size_t column_count, nk_size_t depth,
+                                      nk_size_t depth_bytes, nk_size_t b_stride, nk_byte_t *b_packed,
                                       nk_size_t columns_begin, nk_size_t columns_end, nk_size_t depth_values_padded,
-                                      nk_capability_t capability, nk_byte_t const *b_scales,
-                                      nk_size_t b_scales_stride, nk_f32_t const *b_tensor_scale,
-                                      nk_size_t scales_stride) {
+                                      nk_capability_t capability, nk_byte_t const *b_scales, nk_size_t b_scales_stride,
+                                      nk_f32_t const *b_tensor_scale, nk_size_t scales_stride) {
     nk_size_t const row_bytes = depth_values_padded * sizeof(nk_f16_t);
     if (columns_begin == 0 && blockIdx.x == 0 && threadIdx.x == 0) {
         nk_cross_packed_buffer_header_t *header = (nk_cross_packed_buffer_header_t *)b_packed;
@@ -4325,7 +4883,7 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
         header->capability = capability;
         for (unsigned reserved_index = 0; reserved_index < 8; ++reserved_index) header->reserved[reserved_index] = 0;
     }
-    unsigned char *rows = b_packed + sizeof(nk_cross_packed_buffer_header_t);
+    nk_byte_t *rows = b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_u32_t *norms = (nk_u32_t *)(rows + column_count * row_bytes);
     unsigned const lane = threadIdx.x & 31;
     nk_size_t const groups = (nk_size_t)gridDim.x * (blockDim.x >> 5);
@@ -4382,12 +4940,11 @@ nk_define_cross_packed_shape_cuda_(u8, blackwell)
 /** Packs B rows of U8 as F16 rows of the codes minus 128, exact, which A's row byte sums restore,
  *  so only A widens per stage; padding meets A's zero-filled tails, and norms stay the codes'. */
 static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
-    nk_dots_pack_u8_blackwell_kernel_(unsigned char const *b, nk_size_t column_count, nk_size_t depth,
-                                      nk_size_t depth_bytes, nk_size_t b_stride, unsigned char *b_packed,
+    nk_dots_pack_u8_blackwell_kernel_(nk_byte_t const *b, nk_size_t column_count, nk_size_t depth,
+                                      nk_size_t depth_bytes, nk_size_t b_stride, nk_byte_t *b_packed,
                                       nk_size_t columns_begin, nk_size_t columns_end, nk_size_t depth_values_padded,
-                                      nk_capability_t capability, nk_byte_t const *b_scales,
-                                      nk_size_t b_scales_stride, nk_f32_t const *b_tensor_scale,
-                                      nk_size_t scales_stride) {
+                                      nk_capability_t capability, nk_byte_t const *b_scales, nk_size_t b_scales_stride,
+                                      nk_f32_t const *b_tensor_scale, nk_size_t scales_stride) {
     nk_size_t const row_bytes = depth_values_padded * sizeof(nk_f16_t);
     if (columns_begin == 0 && blockIdx.x == 0 && threadIdx.x == 0) {
         nk_cross_packed_buffer_header_t *header = (nk_cross_packed_buffer_header_t *)b_packed;
@@ -4400,13 +4957,13 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
         header->capability = capability;
         for (unsigned reserved_index = 0; reserved_index < 8; ++reserved_index) header->reserved[reserved_index] = 0;
     }
-    unsigned char *rows = b_packed + sizeof(nk_cross_packed_buffer_header_t);
+    nk_byte_t *rows = b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_u32_t *norms = (nk_u32_t *)(rows + column_count * row_bytes);
     unsigned const lane = threadIdx.x & 31;
     nk_size_t const groups = (nk_size_t)gridDim.x * (blockDim.x >> 5);
     for (nk_size_t column = columns_begin + (nk_size_t)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
          column < columns_end; column += groups) {
-        unsigned char const *source = b + column * b_stride;
+        nk_byte_t const *source = b + column * b_stride;
         nk_u16_t *destination = (nk_u16_t *)(rows + column * row_bytes);
         for (nk_size_t value = lane; value < depth_values_padded; value += 32)
             destination[value] = __half_as_ushort(__int2half_rn((value < depth ? source[value] : 0) - 128));

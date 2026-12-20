@@ -18,7 +18,7 @@
 
 #if NUMKONG_ARCH_METAL_
 #if NUMKONG_ARCH_METAL_APPLE10_
-#include "numkong/dots/metal.h" // `nk_cross_encode_metal_`, `nk_define_cross_metal_`
+#include "numkong/dots/metal.h" // `nk_cross_launch_pieces_metal_`, `nk_define_cross_metal_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -46,18 +46,18 @@ static char const nk_dots_source_apple10_[] = {
 /** Threads one threadgroup runs: the four simdgroups each kernel's @c matmul2d spans. */
 enum { nk_cross_threads_apple10_k = 4 * 32 };
 
-/** @ref nk_cross_encode_metal_ over the @c apple10 kernels. */
-NUMKONG_INLINE nk_status_t nk_cross_launch_apple10_(char const *kernel, nk_cross_operand_t a, nk_cross_operand_t b,
-                                                    nk_size_t b_extra_offset, void *c, nk_size_t result_bytes,
-                                                    nk_size_t rows_begin, nk_size_t rows_end, nk_size_t column_count,
-                                                    nk_size_t depth, nk_size_t input_row_bytes, nk_size_t b_tail_bytes,
-                                                    nk_size_t a_stride, nk_size_t b_stride, nk_size_t c_stride,
-                                                    nk_u32_t upper_triangle, nk_size_t tile_side,
-                                                    nk_size_t scale_blocks, nk_stream_t stream) {
-    return nk_cross_encode_metal_(nk_dots_source_apple10_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cross_threads_apple10_k,
-                                  tile_side, kernel, a, b, b_extra_offset, c, result_bytes, rows_begin, rows_end,
-                                  column_count, depth, input_row_bytes, b_tail_bytes, a_stride, b_stride, c_stride,
-                                  upper_triangle, scale_blocks, stream);
+/** @ref nk_cross_launch_pieces_metal_ over the @c apple10 kernels. */
+NUMKONG_INLINE nk_status_t nk_cross_launch_apple10_(
+    char const *kernel, char const *fold, nk_u32_t norm, nk_size_t slab_dimensions, nk_size_t slab_bytes,
+    nk_cross_operand_t a, nk_cross_operand_t b, nk_size_t b_extra_offset, void *c, nk_size_t result_bytes,
+    nk_size_t rows_begin, nk_size_t rows_end, nk_size_t column_count, nk_size_t depth, nk_size_t input_row_bytes,
+    nk_size_t b_tail_bytes, nk_size_t a_stride, nk_size_t b_stride, nk_size_t c_stride, nk_u32_t upper_triangle,
+    nk_size_t tile_side, nk_size_t scale_blocks, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
+    return nk_cross_launch_pieces_metal_(nk_dots_source_apple10_, NUMKONG_METAL_LANGUAGE_4_0_,
+                                         nk_cross_threads_apple10_k, tile_side, kernel, fold, norm, slab_dimensions,
+                                         slab_bytes, a, b, b_extra_offset, c, result_bytes, rows_begin, rows_end,
+                                         column_count, depth, input_row_bytes, b_tail_bytes, a_stride, b_stride,
+                                         c_stride, upper_triangle, scale_blocks, workspace, workspace_bytes, stream);
 }
 
 #pragma endregion Launchers
@@ -65,55 +65,55 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_apple10_(char const *kernel, nk_cross
 #if NUMKONG_TARGET_APPLE10
 #if NUMKONG_FAMILY_DOTS
 #if NUMKONG_DTYPE_I8
-nk_define_cross_metal_(i8, apple10, i8, i32, u32, 64, 1)
+nk_define_cross_metal_(i8, apple10, i8, i32, u32, 64, 64, 1)
 #endif
 #if NUMKONG_DTYPE_I4
-nk_define_cross_metal_(i4, apple10, i4x2, i32, u32, 64, 2)
+nk_define_cross_metal_(i4, apple10, i4x2, i32, u32, 64, 64, 2)
 #endif
 #if NUMKONG_DTYPE_U4
-nk_define_cross_metal_(u4, apple10, u4x2, u32, u32, 64, 2)
+nk_define_cross_metal_(u4, apple10, u4x2, u32, u32, 64, 64, 2)
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_cross_metal_(u8, apple10, u8, u32, u32, 64, 1)
+nk_define_cross_metal_(u8, apple10, u8, u32, u32, 64, 64, 1)
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_cross_metal_(f16, apple10, f16, f32, f32, 32, 1)
+nk_define_cross_metal_(f16, apple10, f16, f32, f32, 32, 32, 1)
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_cross_metal_(bf16, apple10, bf16, f32, f32, 32, 1)
+nk_define_cross_metal_(bf16, apple10, bf16, f32, f32, 32, 32, 1)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_cross_metal_(e4m3, apple10, e4m3, f32, f32, 64, 1)
+nk_define_cross_metal_(e4m3, apple10, e4m3, f32, f32, 64, 32, 1)
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_cross_metal_(e5m2, apple10, e5m2, f32, f32, 64, 1)
+nk_define_cross_metal_(e5m2, apple10, e5m2, f32, f32, 64, 32, 1)
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_cross_metal_(e3m2, apple10, e3m2, f32, f32, 64, 1)
+nk_define_cross_metal_(e3m2, apple10, e3m2, f32, f32, 64, 32, 1)
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_cross_metal_(e2m3, apple10, e2m3, f32, f32, 64, 1)
+nk_define_cross_metal_(e2m3, apple10, e2m3, f32, f32, 64, 32, 1)
 #endif
 #if NUMKONG_DTYPE_E2M1
-nk_define_cross_metal_(e2m1, apple10, e2m1x2, f32, f32, 128, 2)
+nk_define_cross_metal_(e2m1, apple10, e2m1x2, f32, f32, 128, 32, 2)
 #endif
 #if NUMKONG_DTYPE_MXFP8E4M3
-nk_define_cross_metal_(mxfp8e4m3, apple10, e4m3, f32, f32, 64, 1)
+nk_define_cross_metal_(mxfp8e4m3, apple10, e4m3, f32, f32, 64, 32, 1)
 #endif
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_cross_metal_(mxfp8e5m2, apple10, e5m2, f32, f32, 64, 1)
+nk_define_cross_metal_(mxfp8e5m2, apple10, e5m2, f32, f32, 64, 32, 1)
 #endif
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_metal_(mxfp6e2m3, apple10, e2m3, f32, f32, 64, 1)
+nk_define_cross_metal_(mxfp6e2m3, apple10, e2m3, f32, f32, 64, 32, 1)
 #endif
 #if NUMKONG_DTYPE_MXFP6E3M2
-nk_define_cross_metal_(mxfp6e3m2, apple10, e3m2, f32, f32, 64, 1)
+nk_define_cross_metal_(mxfp6e3m2, apple10, e3m2, f32, f32, 64, 32, 1)
 #endif
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_metal_(mxfp4, apple10, e2m1x2, f32, f32, 64, 2)
+nk_define_cross_metal_(mxfp4, apple10, e2m1x2, f32, f32, 64, 32, 2)
 #endif
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_metal_(nvfp4, apple10, e2m1x2, f32, f32, 64, 2)
+nk_define_cross_metal_(nvfp4, apple10, e2m1x2, f32, f32, 64, 32, 2)
 #endif
 #endif // NUMKONG_FAMILY_DOTS
 
