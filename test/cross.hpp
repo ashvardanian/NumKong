@@ -471,7 +471,8 @@ inline nk_u32_t attention_main_queries(nk_u32_t main_length) noexcept {
 /** Bidirectional cases at depths on both sides of every panel edge and GQA 1:1, 4:1 and 8:1; then
  *  panel edges and a 1000-key prefill in the main length under causal, sliding-window, diagonal,
  *  upper-triangle and two-sided bands, at odd depths and GQA; then one query decoding 1000 keys.
- *  The V tensor scale rotates through near-one, smallest, near-one and largest. */
+ *  The V tensor scale rotates through near-one, smallest, near-one and largest, and a last query
+ *  decodes 2 keys at the smallest. */
 inline std::vector<attention_case_t> attention_cases() {
     std::size_t const all = attention_all_keys_k;
     std::vector<attention_case_t> cases;
@@ -493,6 +494,7 @@ inline std::vector<attention_case_t> attention_cases() {
         cases[index].value_scale = index % 2   ? attention_value_scale_t::near_one_k
                                    : index % 4 ? attention_value_scale_t::smallest_k
                                                : attention_value_scale_t::largest_k;
+    cases.push_back({2, 1, 16, all, all, attention_batch_t::decode_k, attention_value_scale_t::smallest_k});
     return cases;
 }
 
@@ -3196,6 +3198,19 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
                                          layout.key_value_width() / format.block_size - 1) = scale_t::quiet_nan();
             value_scales.blocks.operator[](segments.key_offsets[4], 0) = scale_t::quiet_nan();
         }
+    // Smallest-scale decodes weigh their keys alike over V elements of 2
+    if constexpr (format.scale_dtype == nk_ue4m3_k) {
+        using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
+        if (test_case.batch == attention_batch_t::decode_k &&
+            test_case.value_scale == attention_value_scale_t::smallest_k) {
+            std::memset(queries.raw_values_data(), 0, queries.size_bytes());
+            // E2M1 code 4 is 2.0, so two keys average to 2⁻¹⁴⁸ under the 2⁻¹⁴⁹ tensor scale
+            std::memset(values.raw_values_data(), 0x44, values.size_bytes());
+            for (std::size_t row = 0; row != key_tokens; ++row)
+                for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
+                    value_scales.blocks.operator[](row, block) = narrow<scale_t>(1.0f);
+        }
+    }
     auto key_value_packed = make_vector<nk::byte_t>(
         backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
                                  segments.count()));

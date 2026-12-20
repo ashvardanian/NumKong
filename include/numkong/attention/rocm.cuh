@@ -860,7 +860,7 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_rocm_(void const *kernel, nk
 /**
  *  @brief Generates every attention entry of one dtype on @p isa_suffix, with its own pack, and the
  *      public attention entry point over the fallback kernel, which the vendor baselines run for
- *      every dtype and the other capabilities for NVFP4.
+ *      each of their dtypes.
  *
  *  The entry point trusts the pack, as reading its header would wait on the stream.
  */

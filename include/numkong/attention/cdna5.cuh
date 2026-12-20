@@ -12,8 +12,9 @@
  *  them own 16 rows each of a work item, and each lane holds 8 positions of one query row per 16 ×
  *  16 WMMA of Sᵀ. BF16 multiplies BF16, E4M3 scores take the native Float8 WMMA and its P · V runs
  *  on F16 with V converted exactly, and I8 scores run exact integer WMMA with U8 probabilities
- *  against I8 values, which the integer WMMA takes without an offset. Depths above 256 fall back to
- *  the @c rocm kernel. The pack layout and the work scheduler are the @c rocm capability's.
+ *  against I8 values, which the integer WMMA takes without an offset. NVFP4 widens to F16 as on
+ *  CDNA3 and runs on the F16 WMMA. Depths above 256 fall back to the @c rocm kernel. The pack
+ *  layout and the work scheduler are the @c rocm capability's.
  */
 #ifndef NUMKONG_ATTENTION_CDNA5_CUH
 #define NUMKONG_ATTENTION_CDNA5_CUH
@@ -21,7 +22,7 @@
 #if NUMKONG_ARCH_ROCM_
 #if NUMKONG_ARCH_ROCM_CDNA5_
 
-#include "numkong/attention/cdna4.cuh" // `nk_attention_launch_cdna3_`, `nk_f32_to_f16_cdna4_`
+#include "numkong/attention/cdna4.cuh" // `nk_attention_launch_cdna3_`, `nk_e4m3x4_to_f16x4_cdna4_`
 #include "numkong/dots/cdna5.cuh"      // `nk_wmma_bf16_cdna5_`, `nk_wmma_u8i8_cdna5_`
 
 #if defined(__cplusplus)
@@ -47,6 +48,11 @@ NUMKONG_DEVICE void nk_attention_scores_bf16_cdna5_(nk_fui32_t scores[8], nk_u32
     nk_wmma_bf16_cdna5_(scores, keys, queries);
 }
 
+NUMKONG_DEVICE void nk_attention_scores_f16_cdna5_(nk_fui32_t scores[8], nk_u32_t const keys[16],
+                                                   nk_u32_t const queries[16]) {
+    nk_wmma_f16_cdna5_(scores, keys, queries);
+}
+
 NUMKONG_DEVICE void nk_attention_scores_e4m3_cdna5_(nk_fui32_t scores[8], nk_u32_t const keys[16],
                                                     nk_u32_t const queries[16]) {
     nk_wmma_e4m3_cdna5_(scores, keys, queries);
@@ -60,6 +66,11 @@ NUMKONG_DEVICE void nk_attention_scores_i8_cdna5_(nk_fui32_t scores[8], nk_u32_t
 NUMKONG_DEVICE void nk_attention_values_bf16_cdna5_(nk_fui32_t output[8], nk_u32_t const probabilities[8],
                                                     nk_u32_t const values[8]) {
     nk_wmma_bf16_cdna5_(output, probabilities, values);
+}
+
+NUMKONG_DEVICE void nk_attention_values_f16_cdna5_(nk_fui32_t output[8], nk_u32_t const probabilities[8],
+                                                   nk_u32_t const values[8]) {
+    nk_wmma_f16_cdna5_(output, probabilities, values);
 }
 
 /** Adds P · V of both value steps of a depth tile into its @p output, reading this lane's slots
@@ -112,8 +123,8 @@ NUMKONG_DEVICE void nk_attention_weights_f16_cdna5_(nk_f32_t const probabilities
                                                     nk_f32_t *sum) {
 #pragma unroll 8
     for (unsigned word = 0; word != 8; ++word) {
-        nk_u32_t const low = nk_f32_to_f16_cdna4_(probabilities[word * 2]);
-        nk_u32_t const high = nk_f32_to_f16_cdna4_(probabilities[word * 2 + 1]);
+        nk_u32_t const low = nk_f32_to_f16_cdna3_(probabilities[word * 2]);
+        nk_u32_t const high = nk_f32_to_f16_cdna3_(probabilities[word * 2 + 1]);
         packed[word] = low | (high << 16);
         *sum += __half2float(__ushort_as_half((unsigned short)low)) +
                 __half2float(__ushort_as_half((unsigned short)high));
@@ -191,13 +202,18 @@ typedef struct {
  *      @p width and the head's depth take, its shared buffers, and the panels its rows see.
  *  @param[in] mask Whether panels crossing the band's edges mask their scores, see
  *      @c nk_attention_mask_t; panels past the segment's keys always do.
- *  @param[in] element_bytes Bytes of one input element: 2 for BF16, 1 for 8-bit codes.
+ *  @param[in] element_bytes Bytes of one element as staged in shared memory: 2 for BF16 and for
+ *      NVFP4 widened to F16, 1 for 8-bit codes.
+ *  @param[in] plane_row_bytes Bytes of one row of the pack's K and V planes, before any widening.
  *  @param[in] step_bytes Bytes of depth one step of Sᵀ reads, half per lane group: 64, or 128 for
  *      the E4M3 WMMA.
  */
-NUMKONG_DEVICE nk_attention_frame_cdna5_t nk_attention_frame_cdna5_(
-    nk_attention_width_t width, nk_attention_mask_t mask, unsigned element_bytes, unsigned step_bytes,
-    nk_attention_arguments_t const *arguments, nk_attention_work_t const *work, unsigned char *shared) {
+NUMKONG_DEVICE nk_attention_frame_cdna5_t nk_attention_frame_cdna5_(nk_attention_width_t width,
+                                                                    nk_attention_mask_t mask, unsigned element_bytes,
+                                                                    nk_size_t plane_row_bytes, unsigned step_bytes,
+                                                                    nk_attention_arguments_t const *arguments,
+                                                                    nk_attention_work_t const *work,
+                                                                    nk_byte_t *shared) {
     nk_attention_frame_cdna5_t frame;
     unsigned const lane = threadIdx.x & 31, wave = threadIdx.x >> 5, column = lane & 15;
     frame.step_bytes = step_bytes, frame.step_words = step_bytes / 8;
@@ -228,9 +244,9 @@ NUMKONG_DEVICE nk_attention_frame_cdna5_t nk_attention_frame_cdna5_(
     frame.queries_shared = frame.values_shared;
 
     nk_size_t plane_bytes;
-    frame.keys_plane = nk_attention_keys_plane_simt_(arguments, work, frame.row_bytes, &frame.length, &plane_bytes);
+    frame.keys_plane = nk_attention_keys_plane_simt_(arguments, work, plane_row_bytes, &frame.length, &plane_bytes);
     frame.values_plane = frame.keys_plane + arguments->key_value_head_count * plane_bytes;
-    frame.positions_padded = plane_bytes / frame.row_bytes;
+    frame.positions_padded = plane_bytes / plane_row_bytes;
 
     // Lane `column` holds row `column` of its wavefront's 16, which classify panels together.
     frame.band = nk_attention_kernel_band_simt_(mask, arguments);
@@ -274,6 +290,22 @@ NUMKONG_DEVICE void nk_attention_scale_cdna5_(nk_cross_epilogue_t epilogue, nk_f
         }
 }
 
+/** Sets the scores of a panel the band cuts to −∞ where this lane's row does not see the position,
+ *  @p visible holding the row's bits, the slots placed for 16-bit P · V weights. */
+NUMKONG_DEVICE void nk_attention_mask_cdna5_(nk_fui32_t tile_scores[4][8], nk_u32_t const visible[2]) {
+    nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
+    unsigned const group = (threadIdx.x & 31) >> 4;
+#pragma unroll 4
+    for (unsigned position_tile = 0; position_tile != 4; ++position_tile)
+#pragma unroll 8
+        for (unsigned element = 0; element != 8; ++element) {
+            unsigned const offset = (unsigned)nk_attention_slot_position_simt_(
+                nk_attention_tile_slot_b16_cdna5_(position_tile, group * 8 + element));
+            nk_u32_t const word = offset < 32 ? visible[0] : visible[1];
+            if (!((word >> (offset & 31)) & 1)) tile_scores[position_tile][element].f = negative_infinity;
+        }
+}
+
 /** Folds a panel's maxima into the row's @p row_max and rescales @p row_sum, returning what the
  *  exponentials subtract and the factor the output needs in @p correction. */
 NUMKONG_DEVICE nk_f32_t nk_attention_statistics_cdna5_(nk_fui32_t const tile_scores[4][8], nk_f32_t *row_max,
@@ -296,11 +328,11 @@ NUMKONG_DEVICE nk_f32_t nk_attention_statistics_cdna5_(nk_fui32_t const tile_sco
     return subtrahend;
 }
 
-/** Writes the rows' outputs and log-sum-exps, @p unit being what the dtype's weights add for a
- *  probability of one. */
+/** Writes the rows' outputs, times @p output_scale, and log-sum-exps, @p unit being what the
+ *  dtype's weights add for a probability of one. */
 NUMKONG_DEVICE void nk_attention_finish_cdna5_(nk_attention_frame_cdna5_t const *frame,
                                                nk_fui32_t output[nk_attention_tiles_cdna3_k][8], nk_f32_t row_max,
-                                               nk_f32_t row_sum, nk_f32_t unit,
+                                               nk_f32_t row_sum, nk_f32_t unit, nk_f32_t output_scale,
                                                nk_attention_arguments_t const *arguments,
                                                nk_attention_work_t const *work) {
     unsigned const lane = threadIdx.x & 31, wave = threadIdx.x >> 5, group = lane >> 4, column = lane & 15;
@@ -314,7 +346,8 @@ NUMKONG_DEVICE void nk_attention_finish_cdna5_(nk_attention_frame_cdna5_t const 
 #pragma unroll 8
     for (unsigned element = 0; element != 8; ++element) {
         nk_f32_t const sum = __shfl(total, group * 8 + element, 32);
-        inverses[element] = sum > 0 ? arguments->output_scale / sum : 0.0f;
+        // The partition divides first, so a tensor scale near F32's smallest keeps its outputs
+        inverses[element] = sum > 0 ? 1.0f / sum : 0.0f;
     }
 #pragma unroll 8
     for (unsigned element = 0; element != 8; ++element) {
@@ -324,7 +357,8 @@ NUMKONG_DEVICE void nk_attention_finish_cdna5_(nk_attention_frame_cdna5_t const 
 #pragma unroll nk_attention_tiles_cdna3_k
         for (unsigned depth_tile = 0; depth_tile != nk_attention_tiles_cdna3_k; ++depth_tile)
             if ((frame->store_mask >> depth_tile) & 1)
-                destination[depth_tile * 16 + column] = output[depth_tile][element].f * inverses[element];
+                destination[depth_tile * 16 + column] = output[depth_tile][element].f * inverses[element] *
+                                                        output_scale;
     }
 }
 
@@ -364,7 +398,8 @@ NUMKONG_DEVICE void nk_attention_block_bf16_cdna5_(nk_attention_width_t width, n
     nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
     unsigned const lane = threadIdx.x & 31, group = lane >> 4, column = lane & 15;
     // Sᵀ reads 64 bytes of depth a step, half per lane group.
-    nk_attention_frame_cdna5_t const frame = nk_attention_frame_cdna5_(width, mask, 2, 64, arguments, work, shared);
+    nk_attention_frame_cdna5_t const frame = nk_attention_frame_cdna5_(
+        width, mask, 2, nk_attention_row_bytes_simt_(nk_bf16_k, arguments->depth), 64, arguments, work, shared);
     nk_attention_stage_queries_b16_simt_(arguments, work, frame.queries_shared, nk_attention_block_rows_k,
                                          frame.row_stride, frame.depth_padded, 32);
     // Also retires the previous item's reads of every buffer this item refills.
@@ -460,8 +495,8 @@ NUMKONG_DEVICE void nk_attention_block_bf16_cdna5_(nk_attention_width_t width, n
         __syncthreads();
     }
 
-    nk_attention_finish_cdna5_(&frame, output, row_max, row_sum, nk_attention_weight_unit_bf16_cdna5_(), arguments,
-                               work);
+    nk_attention_finish_cdna5_(&frame, output, row_max, row_sum, nk_attention_weight_unit_bf16_cdna5_(),
+                               arguments->output_scale, arguments, work);
 }
 
 /**
@@ -482,7 +517,8 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_cdna5_(nk_attention_width_t width, n
     nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
     unsigned const lane = threadIdx.x & 31, group = lane >> 4, column = lane & 15;
     // Sᵀ reads 128 bytes of depth a step, half per lane group.
-    nk_attention_frame_cdna5_t const frame = nk_attention_frame_cdna5_(width, mask, 1, 128, arguments, work, shared);
+    nk_attention_frame_cdna5_t const frame = nk_attention_frame_cdna5_(
+        width, mask, 1, nk_attention_row_bytes_simt_(nk_e4m3_k, arguments->depth), 128, arguments, work, shared);
     nk_attention_stage_queries_b8_simt_(arguments, work, frame.queries_shared, nk_attention_block_rows_k,
                                         frame.row_stride, frame.depth_padded, 32);
     // Also retires the previous item's reads of every buffer this item refills.
@@ -586,8 +622,8 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_cdna5_(nk_attention_width_t width, n
         __syncthreads();
     }
 
-    nk_attention_finish_cdna5_(&frame, output, row_max, row_sum, nk_attention_weight_unit_f16_cdna5_(), arguments,
-                               work);
+    nk_attention_finish_cdna5_(&frame, output, row_max, row_sum, nk_attention_weight_unit_f16_cdna5_(),
+                               arguments->output_scale, arguments, work);
 }
 
 /**
@@ -608,7 +644,8 @@ NUMKONG_DEVICE void nk_attention_block_i8_cdna5_(nk_attention_width_t width, nk_
     nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
     unsigned const lane = threadIdx.x & 31, group = lane >> 4, column = lane & 15;
     // Sᵀ reads 64 bytes of depth a step, half per lane group.
-    nk_attention_frame_cdna5_t const frame = nk_attention_frame_cdna5_(width, mask, 1, 64, arguments, work, shared);
+    nk_attention_frame_cdna5_t const frame = nk_attention_frame_cdna5_(
+        width, mask, 1, nk_attention_row_bytes_simt_(nk_i8_k, arguments->depth), 64, arguments, work, shared);
     nk_attention_stage_queries_b8_simt_(arguments, work, frame.queries_shared, nk_attention_block_rows_k,
                                         frame.row_stride, frame.depth_padded, 32);
     // Also retires the previous item's reads of every buffer this item refills.
@@ -708,7 +745,8 @@ NUMKONG_DEVICE void nk_attention_block_i8_cdna5_(nk_attention_width_t width, nk_
         __syncthreads();
     }
 
-    nk_attention_finish_cdna5_(&frame, output, row_max, row_sum, nk_attention_weight_unit_u8_cdna5_(), arguments, work);
+    nk_attention_finish_cdna5_(&frame, output, row_max, row_sum, nk_attention_weight_unit_u8_cdna5_(),
+                               arguments->output_scale, arguments, work);
 }
 
 /**
@@ -757,6 +795,185 @@ NUMKONG_DEVICE void nk_attention_tile_i8_cdna5_(nk_attention_width_t width, nk_a
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_rocm_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)
         nk_attention_block_i8_cdna5_(width, mask, arguments, &work, nk_attention_dynamic_shared_cdna5_());
+}
+
+/** Adds one 64-byte step of the widened depth of Sᵀ to @p tile_scores over the panel's position
+ *  tiles. */
+NUMKONG_DEVICE void nk_attention_step_scores_nvfp4_cdna5_(nk_attention_frame_cdna5_t const *frame, unsigned step,
+                                                          nk_u32_t const queries[nk_attention_steps_cdna3_k][16],
+                                                          nk_fui32_t tile_scores[4][8]) {
+    unsigned const lane = threadIdx.x & 31, group = lane >> 4, column = lane & 15;
+#pragma unroll 4
+    for (unsigned position_tile = 0; position_tile != 4; ++position_tile) {
+        unsigned const position = (unsigned)nk_attention_slot_position_simt_(
+            nk_attention_tile_slot_b16_cdna5_(position_tile, column));
+        nk_u32_t keys[16];
+        nk_attention_load_key_fragment_cdna3_(frame->keys_shared, position,
+                                              step * frame->step_bytes + group * frame->step_words * 4,
+                                              frame->row_bytes, frame->step_words, keys);
+        nk_attention_scores_f16_cdna5_(tile_scores[position_tile], keys, queries[step]);
+    }
+}
+
+/** Scores the wave's rows against the staged panel into @p tile_scores when the band lets them see
+ *  it, scaled by the tensor and softmax scales as a mantissa product and 3 powers of two. */
+NUMKONG_DEVICE void nk_attention_chunk_scores_nvfp4_cdna5_(nk_attention_frame_cdna5_t const *frame, int active,
+                                                           nk_u32_t const queries[nk_attention_steps_cdna3_k][16],
+                                                           nk_f32_t score_multiplier, nk_f32_t const score_powers[3],
+                                                           nk_fui32_t tile_scores[4][8]) {
+#pragma unroll 4
+    for (unsigned position_tile = 0; position_tile != 4; ++position_tile)
+#pragma unroll 8
+        for (unsigned element = 0; element != 8; ++element) tile_scores[position_tile][element].u = 0;
+#pragma unroll nk_attention_steps_cdna3_k
+    for (unsigned step = 0; step != nk_attention_steps_cdna3_k; ++step)
+        if (active && ((frame->step_mask >> step) & 1))
+            nk_attention_step_scores_nvfp4_cdna5_(frame, step, queries, tile_scores);
+    nk_attention_scale_cdna5_(nk_cross_epilogue_f32_k, tile_scores, score_multiplier);
+#pragma unroll 4
+    for (unsigned position_tile = 0; position_tile != 4; ++position_tile)
+#pragma unroll 8
+        for (unsigned element = 0; element != 8; ++element)
+            tile_scores[position_tile][element].f = nk_f32_scale_powers_simt_(tile_scores[position_tile][element].f,
+                                                                              score_powers);
+}
+
+/** Turns the wave's scaled Sᵀ into the F16 weights of both P · V steps, masked where @p masked by
+ *  the @p visible bits of this lane's row, folding the panel into the row statistics and returning
+ *  the factor the output needs in @p correction. */
+NUMKONG_DEVICE void nk_attention_softmax_nvfp4_cdna5_(nk_fui32_t tile_scores[4][8], int masked,
+                                                      nk_u32_t const visible[2], nk_f32_t *row_max, nk_f32_t *row_sum,
+                                                      nk_f32_t *correction, nk_u32_t probabilities[2][8]) {
+    if (masked) nk_attention_mask_cdna5_(tile_scores, visible);
+    nk_f32_t const subtrahend = nk_attention_statistics_cdna5_(tile_scores, row_max, row_sum, correction);
+#pragma unroll 2
+    for (unsigned value_step = 0; value_step != 2; ++value_step) {
+        nk_f32_t step_probabilities[32];
+#pragma unroll 32
+        for (unsigned index = 0; index != 32; ++index)
+            step_probabilities[index] = nk_f32_exp2_rocm_(tile_scores[value_step * 2 + (index / 8 & 1)][index % 8].f -
+                                                          subtrahend);
+        nk_attention_weights_f16_cdna5_(step_probabilities, probabilities[value_step], row_sum);
+    }
+}
+
+/** Rescales @p output by @p correction and adds P · V over the widened V panel at
+ *  @p panel_position, when the band lets the wave's rows see it. */
+NUMKONG_DEVICE void nk_attention_panel_values_nvfp4_cdna5_(nk_attention_frame_cdna5_t const *frame, int active,
+                                                           nk_attention_work_t const *work, nk_size_t panel_position,
+                                                           nk_f32_t correction, nk_u32_t const probabilities[2][8],
+                                                           nk_fui32_t output[nk_attention_tiles_cdna3_k][8]) {
+    unsigned const lane = threadIdx.x & 31, wave = threadIdx.x >> 5, group = lane >> 4, column = lane & 15;
+    // This lane's 8 rows of P · V output take the corrections the lanes of those rows hold.
+    nk_f32_t row_corrections[8];
+#pragma unroll 8
+    for (unsigned element = 0; element != 8; ++element)
+        row_corrections[element] = __shfl(correction, group * 8 + element, 32);
+    if (!active) return;
+#pragma unroll nk_attention_tiles_cdna3_k
+    for (unsigned depth_tile = 0; depth_tile != nk_attention_tiles_cdna3_k; ++depth_tile) {
+        if (!((frame->tile_mask >> depth_tile) & 1)) continue;
+#pragma unroll 8
+        for (unsigned element = 0; element != 8; ++element) output[depth_tile][element].f *= row_corrections[element];
+        nk_byte_t const *values_row = frame->values_shared + (depth_tile * 16 + column) * frame->value_stride;
+#pragma unroll 2
+        for (unsigned value_step = 0; value_step != 2; ++value_step) {
+            unsigned const slot = value_step * 32 + group * 16;
+            nk_u32_t values[8];
+#pragma unroll 2
+            for (unsigned chunk = 0; chunk != 2; ++chunk) {
+                uint4 const halves = *(uint4 const *)(values_row + slot * 2 + chunk * 16);
+                values[chunk * 4 + 0] = halves.x, values[chunk * 4 + 1] = halves.y;
+                values[chunk * 4 + 2] = halves.z, values[chunk * 4 + 3] = halves.w;
+            }
+            nk_attention_values_f16_cdna5_(output[depth_tile], probabilities[value_step], values);
+        }
+        nk_attention_value_nans_nvfp4_cdna3_(frame->values_shared, depth_tile, frame->value_stride, frame->band,
+                                             frame->length, panel_position, work, wave * 16 + group * 8, 8,
+                                             output[depth_tile]);
+    }
+}
+
+/**
+ *  @brief One NVFP4 work item on one block, on F16 WMMAs over Q, K and V widened exactly into the
+ *      BF16 kernel's shared rows, with the tensor scales as a mantissa product and 3 powers of two.
+ *  @sa nk_attention_block_bf16_cdna5_ for the parameters.
+ */
+NUMKONG_DEVICE void nk_attention_block_nvfp4_cdna5_(nk_attention_width_t width, nk_attention_mask_t mask,
+                                                    nk_attention_arguments_t const *arguments,
+                                                    nk_attention_work_t const *work, nk_byte_t *shared) {
+
+    nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
+    // Sᵀ reads 64 bytes of the widened depth a step, half per lane group, and the planes sit at the
+    // pack's own row bytes.
+    unsigned const depth = (unsigned)arguments->depth;
+    unsigned const codes_bytes = (unsigned)nk_attention_row_bytes_simt_(nk_nvfp4_k, depth);
+    nk_attention_frame_cdna5_t const frame = nk_attention_frame_cdna5_(width, mask, 2, codes_bytes, 64, arguments, work,
+                                                                       shared);
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)arguments->packed;
+    nk_i32_t query_exponent, key_exponent;
+    nk_f32_t const query_mantissa = nk_f32_split_simt_(
+        arguments->query_tensor_scale ? *arguments->query_tensor_scale : 1.0f, &query_exponent);
+    nk_f32_t const score_multiplier = arguments->scale2 * query_mantissa *
+                                      nk_f32_split_simt_(header->key_tensor_scale, &key_exponent);
+    nk_f32_t score_powers[3];
+    nk_f32_split_powers_simt_(query_exponent + key_exponent, score_powers);
+    nk_attention_stage_queries_nvfp4_cdna3_(arguments, work, frame.queries_shared, nk_attention_block_rows_k,
+                                            frame.row_stride, frame.depth_padded);
+    // Also retires the previous item's reads of every buffer this item refills.
+    __syncthreads();
+
+    nk_u32_t queries[nk_attention_steps_cdna3_k][16];
+    nk_attention_load_queries_cdna5_(&frame, queries);
+    // Every Q read retires before the first V lands on it.
+    __syncthreads();
+
+    nk_f32_t row_max = negative_infinity, row_sum = 0;
+    nk_fui32_t output[nk_attention_tiles_cdna3_k][8];
+#pragma unroll nk_attention_tiles_cdna3_k
+    for (unsigned depth_tile = 0; depth_tile != nk_attention_tiles_cdna3_k; ++depth_tile)
+#pragma unroll 8
+        for (unsigned element = 0; element != 8; ++element) output[depth_tile][element].u = 0;
+
+    for (unsigned panel_index = frame.panel_first; panel_index < frame.panel_end; ++panel_index) {
+        nk_size_t const panel_position = (nk_size_t)panel_index * nk_attention_panel_k;
+        nk_attention_decode_keys_nvfp4_cdna3_(frame.keys_shared, frame.keys_plane, panel_position, nk_attention_panel_k,
+                                              codes_bytes, frame.row_bytes, depth);
+        nk_attention_decode_values_nvfp4_cdna3_(frame.values_shared, frame.values_plane, frame.positions_padded,
+                                                panel_position, depth, frame.depth_padded, frame.value_stride);
+        __syncthreads();
+
+        int active, masked;
+        nk_u32_t visible[2] = {0, 0};
+        nk_attention_coverage_cdna5_(&frame, work, panel_position, &active, &masked, visible);
+        nk_fui32_t tile_scores[4][8];
+        nk_attention_chunk_scores_nvfp4_cdna5_(&frame, active, queries, score_multiplier, score_powers, tile_scores);
+        nk_f32_t correction;
+        nk_u32_t probabilities[2][8];
+        nk_attention_softmax_nvfp4_cdna5_(tile_scores, masked, visible, &row_max, &row_sum, &correction, probabilities);
+        nk_attention_panel_values_nvfp4_cdna5_(&frame, active, work, panel_position, correction, probabilities, output);
+        // Every read of the panel retires before the next one is staged over it.
+        __syncthreads();
+    }
+
+    nk_attention_finish_cdna5_(&frame, output, row_max, row_sum, nk_attention_weight_unit_f16_cdna5_(),
+                               header->value_tensor_scale, arguments, work);
+}
+
+/**
+ *  @brief Every @c nvfp4 work item of a launch, walked with a stride of the grid.
+ *  @sa nk_attention_block_nvfp4_cdna5_ for the parameters.
+ */
+NUMKONG_DEVICE void nk_attention_tile_nvfp4_cdna5_(nk_attention_width_t width, nk_attention_mask_t mask,
+                                                   nk_attention_arguments_t const *arguments) {
+    __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
+    __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
+    nk_attention_schedule_t schedule;
+    if (!nk_attention_schedule_start_rocm_(arguments, &schedule, prefix, warp_totals)) return;
+    nk_attention_work_t work;
+    for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_rocm_(&schedule, prefix, warp_totals, item, &work);
+         item += gridDim.x)
+        nk_attention_block_nvfp4_cdna5_(width, mask, arguments, &work, nk_attention_dynamic_shared_cdna5_());
 }
 
 /** The launch for BF16. */
@@ -832,7 +1049,11 @@ nk_define_attention_append_rocm_(e4m3, cdna5, e4m3)
 nk_define_attention_packed_simt_(e4m3, cdna5, rocm)
 #endif
 #if NUMKONG_DTYPE_NVFP4
-nk_define_attention_baseline_rocm_(nvfp4, cdna5, nvfp4)
+nk_define_attention_pack_size_simt_(nvfp4, cdna5)
+nk_define_attention_packed_shape_rocm_(nvfp4, cdna5)
+nk_define_attention_pack_rocm_(nvfp4, cdna5, nvfp4)
+nk_define_attention_append_rocm_(nvfp4, cdna5, nvfp4)
+nk_define_attention_packed_scaled_simt_(nvfp4, cdna5, rocm, nk_attention_launch_nvfp4_cdna3_)
 #endif
 
 #if NUMKONG_DTYPE_I8
