@@ -131,8 +131,9 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
     }
     else {
         Py_ssize_t const shape[1] = {(Py_ssize_t)capacity};
-        rows_path = Tensor_new(nk_u32_k, 1, shape), columns_path = Tensor_new(nk_u32_k, 1, shape);
-        if (!rows_path || !columns_path) goto cleanup;
+        rows_path = Tensor_new(nk_u32_k, 1, shape);
+        columns_path = rows_path ? Tensor_new(nk_u32_k, 1, shape) : NULL;
+        if (!columns_path) goto cleanup;
         path_rows = (nk_u32_t *)rows_path->data, path_columns = (nk_u32_t *)columns_path->data;
     }
     PyThreadState *save = PyEval_SaveThread();
