@@ -63,7 +63,7 @@ Block-scaled formats take their codes, block scales and NVFP4 tensor scale by re
 
 ## Training
 
-Every forward kernel optionally writes `log_sum_exp`, the natural log of each row's softmax normalizer, dense over query tokens and heads, and −∞ for rows that see no key.
+Every forward kernel optionally writes `log_sum_exp`, the natural log of each row's softmax normalizer, dense over query tokens and heads, −∞ for rows that see no key, and NaN for rows a NaN reaches.
 The `packed_gradients` verb takes it back with the forward's output, the output gradient and the forward's band, recomputes the attention weights from it, and overwrites F32 gradients of the queries, keys and values:
 
 $$
@@ -76,7 +76,8 @@ Query gradient rows take their own `query_gradient_stride`, and key and value gr
 Block-scaled gradients are taken with respect to the decoded values.
 
 The one exception is the Blackwell single pass for BF16, which adds $dQ$ partials in completion order.
-It runs over a caller's workspace of `query_token_count` × `head_count` × (2 × `depth` + 4) bytes, which `nk_attention_packed_gradients_workspace_bf16_best` reports, so the library allocates nothing and a captured graph holds no allocation; a call without one takes the two-pass path.
+It runs over a caller's workspace of `query_token_count` × `head_count` × (2 × `depth` + 4) bytes, which `nk_attention_packed_gradients_workspace_bf16_best` reports, so the library allocates nothing and a captured graph holds no allocation; a GPU call without one takes the two-pass path.
+SIMD CPU tiers stage one panel of keys and one block of query rows in the workspace, sized by the depth and the vector length, and refuse a smaller one with `nk_unexpected_dimensions_k`; serial needs none.
 
 ## Optimizations
 
@@ -97,7 +98,7 @@ NVFP4 planes keep each row's E2M1 codes and UE4M3 scales at NumKong's NVFP4 byte
 An element times its block scale is an exact F16, so each tier widens keys and values to F16 as it reads them, NEON once per tile for a group of query rows, and runs its F16 path.
 CUDA and ROCm capabilities transpose V's codes into depth rows, as they do 1-byte V, keep each position's block scales after them, and decode every element to F32.
 MX scales span 254 binades, so each MX plane rebases its elements by its largest finite block exponent less 31, exact in BF16, runs each tier's BF16 path, and records that exponent in a small table past the planes.
-A plane whose block exponents span more than 89 binades keeps its raw codes and scale codes, and it and any query row past the window take serial's exact path outside the fast loop.
+A plane whose block exponents span more than 89 binades, or that holds a NaN scale, keeps its raw codes and scale codes, and it and any query row past the window take serial's exact path outside the fast loop.
 Block-scaled kernels meet `nk_accumulation_error_bound` over Σ|aᵢ · bᵢ|, the element products after their scales, a score's being Σ|qᵢ · kᵢ| as `nk_attention_score_error_bound` states.
 Serial's exact path, which planes and query rows past the 89 binades of `nk_attention_plane_window_k` take, sums each block on its own and adds the blocks into a wide sum.
 Outputs apply their plane's power of two once per element.

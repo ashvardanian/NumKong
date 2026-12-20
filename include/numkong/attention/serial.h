@@ -47,11 +47,11 @@
  *
  *  NVFP4 planes hold each element times its UE4M3 block scale, which F32 keeps exactly, and the
  *  header keeps both tensor scales. MX planes hold each element times its UE8M0 block scale rebased
- *  by the plane's largest finite block exponent less 31, kept in an <tt>i8 plane_exponents[S][2][H]</tt>
- *  table, 64-byte padded, past the bound of the planes. A plane whose block exponents span more
- *  than 89 binades keeps −128 there instead, and each of its rows starts with the row's raw codes,
- *  then its scale codes. Scores sum each query block in F32 and add the blocks into a wide sum, so
- *  query scales of any spread round once.
+ *  by the plane's largest finite block exponent less 31, kept in a 64-byte padded
+ *  <tt>i8 plane_exponents[S][2][H]</tt> table past the bound of the planes. A plane whose block exponents
+ *  span more than 89 binades, or that holds a NaN scale, keeps −128 there instead, and each of its
+ *  rows starts with the row's raw codes, then its scale codes. Scores sum each query block in F32
+ *  and add the blocks into a wide sum, so query scales of any spread round once.
  *
  *  Like all serial kernels, it avoids libm: the base-2 exponent uses the same degree-4 polynomial
  *  and the same denormal-avoiding clamp as the AVX-512 helper, so serial and vector paths agree to
@@ -67,6 +67,8 @@
  */
 #ifndef NUMKONG_ATTENTION_SERIAL_H
 #define NUMKONG_ATTENTION_SERIAL_H
+
+#include <float.h> // `FLT_MAX_EXP`
 
 #include "numkong/types.h"              // `nk_e4m3_t`
 #include "numkong/capabilities.h"       // `nk_capability_t`
@@ -390,9 +392,9 @@ NUMKONG_CONSTEXPR nk_size_t nk_attention_segment_of_serial_(nk_u32_t const *quer
 }
 
 /** The natural log-sum-exp of a row whose base-2 scores peak at @p max2, given @p sum of their
- *  2^(score₂ − @p max2) weights: −∞ for a row that saw no key. */
+ *  2^(score₂ − @p max2) weights: −∞ for a row that saw no key, NaN for a row a NaN reached. */
 NUMKONG_INLINE nk_f32_t nk_attention_log_sum_exp_serial_(nk_f32_t max2, nk_f32_t sum) NUMKONG_STREAMABLE_ {
-    return sum > 0 ? max2 * NUMKONG_F32_LN2_ + nk_f32_log_serial_(sum) : -NUMKONG_F32_INF;
+    return sum > 0 ? max2 * NUMKONG_F32_LN2_ + nk_f32_log_serial_(sum) : sum == 0 ? -NUMKONG_F32_INF : sum;
 }
 
 /** Rounds @p weight to BF16, as BF16 and MX attention read their softmax weights. */
@@ -458,15 +460,16 @@ NUMKONG_INLINE nk_size_t nk_attention_plane_exponents_offset_serial_(nk_size_t k
 }
 
 /** The plane-exponent entry of @p rows rows of @p blocks UE8M0 scale codes, @p stride bytes apart:
- *  their largest finite exponent, 0 when none is, or @c nk_attention_raw_plane_k when they span
- *  more than @c nk_attention_plane_window_k binades. */
-NUMKONG_INLINE nk_i8_t nk_attention_plane_exponent_ue8m0_serial_(nk_u8_t const *scales, nk_size_t stride,
-                                                                 nk_size_t rows, nk_size_t blocks) NUMKONG_STREAMABLE_ {
+ *  their largest finite exponent, 0 when none is, or @c nk_attention_raw_plane_k when any is NaN or
+ *  they span more than @c nk_attention_plane_window_k binades. */
+NUMKONG_INLINE nk_i8_t nk_attention_plane_exponent_ue8m0_(nk_u8_t const *scales, nk_size_t stride, nk_size_t rows,
+                                                          nk_size_t blocks) NUMKONG_STREAMABLE_ {
     nk_i32_t low = 255, high = 0;
     for (nk_size_t row = 0; row < rows; row++)
         for (nk_size_t block = 0; block < blocks; block++) {
             nk_i32_t const code = scales[row * stride + block];
-            if (code == 0 || code == 255) continue;
+            if (code == 255) return nk_attention_raw_plane_k;
+            if (code == 0) continue;
             low = code < low ? code : low, high = code > high ? code : high;
         }
     if (low > high) return 0;
@@ -514,7 +517,7 @@ NUMKONG_INLINE nk_i8_t nk_attention_plane_sources_copy_serial_(nk_u8_t const *co
         for (nk_size_t block = 0; block < blocks; block++)
             source_scales[(begin + row) * blocks + block] = scales[row * scales_stride + block];
     }
-    return nk_attention_plane_exponent_ue8m0_serial_(source_scales, blocks, begin + rows, blocks);
+    return nk_attention_plane_exponent_ue8m0_(source_scales, blocks, begin + rows, blocks);
 }
 
 /** Fills a @p row_bytes long row of a raw plane with @p codes_bytes of @p codes, then @p blocks
@@ -1126,8 +1129,8 @@ NUMKONG_INLINE void nk_attention_pack_mxfp4_serial_(nk_mxfp4_cref_t const *keys,
                                                 key_value_head_idx * blocks,
                                             stride, position_count, codes_bytes, blocks, plane);
             nk_attention_pack_zero_rows_serial_(plane, position_count, slot_positions, unit_bytes);
-            plane_exponents[2 * segment_idx * key_value_head_count + plane_index] =
-                nk_attention_plane_exponent_ue8m0_serial_(plane + codes_bytes, unit_bytes, position_count, blocks);
+            plane_exponents[2 * segment_idx * key_value_head_count + plane_index] = nk_attention_plane_exponent_ue8m0_(
+                plane + codes_bytes, unit_bytes, position_count, blocks);
         }
     }
 }
@@ -1180,8 +1183,8 @@ NUMKONG_INLINE void nk_attention_pack_mxfp6e2m3_serial_(
                                                 key_value_head_idx * blocks,
                                             stride, position_count, codes_bytes, blocks, plane);
             nk_attention_pack_zero_rows_serial_(plane, position_count, slot_positions, unit_bytes);
-            plane_exponents[2 * segment_idx * key_value_head_count + plane_index] =
-                nk_attention_plane_exponent_ue8m0_serial_(plane + codes_bytes, unit_bytes, position_count, blocks);
+            plane_exponents[2 * segment_idx * key_value_head_count + plane_index] = nk_attention_plane_exponent_ue8m0_(
+                plane + codes_bytes, unit_bytes, position_count, blocks);
         }
     }
 }
@@ -1234,8 +1237,8 @@ NUMKONG_INLINE void nk_attention_pack_mxfp6e3m2_serial_(
                                                 key_value_head_idx * blocks,
                                             stride, position_count, codes_bytes, blocks, plane);
             nk_attention_pack_zero_rows_serial_(plane, position_count, slot_positions, unit_bytes);
-            plane_exponents[2 * segment_idx * key_value_head_count + plane_index] =
-                nk_attention_plane_exponent_ue8m0_serial_(plane + codes_bytes, unit_bytes, position_count, blocks);
+            plane_exponents[2 * segment_idx * key_value_head_count + plane_index] = nk_attention_plane_exponent_ue8m0_(
+                plane + codes_bytes, unit_bytes, position_count, blocks);
         }
     }
 }
@@ -1288,8 +1291,8 @@ NUMKONG_INLINE void nk_attention_pack_mxfp8e4m3_serial_(
                                                 key_value_head_idx * blocks,
                                             stride, position_count, codes_bytes, blocks, plane);
             nk_attention_pack_zero_rows_serial_(plane, position_count, slot_positions, unit_bytes);
-            plane_exponents[2 * segment_idx * key_value_head_count + plane_index] =
-                nk_attention_plane_exponent_ue8m0_serial_(plane + codes_bytes, unit_bytes, position_count, blocks);
+            plane_exponents[2 * segment_idx * key_value_head_count + plane_index] = nk_attention_plane_exponent_ue8m0_(
+                plane + codes_bytes, unit_bytes, position_count, blocks);
         }
     }
 }
@@ -1342,8 +1345,8 @@ NUMKONG_INLINE void nk_attention_pack_mxfp8e5m2_serial_(
                                                 key_value_head_idx * blocks,
                                             stride, position_count, codes_bytes, blocks, plane);
             nk_attention_pack_zero_rows_serial_(plane, position_count, slot_positions, unit_bytes);
-            plane_exponents[2 * segment_idx * key_value_head_count + plane_index] =
-                nk_attention_plane_exponent_ue8m0_serial_(plane + codes_bytes, unit_bytes, position_count, blocks);
+            plane_exponents[2 * segment_idx * key_value_head_count + plane_index] = nk_attention_plane_exponent_ue8m0_(
+                plane + codes_bytes, unit_bytes, position_count, blocks);
         }
     }
 }
@@ -1488,9 +1491,8 @@ NUMKONG_INLINE void nk_attention_append_mxfp4_serial_(nk_mxfp4_cref_t const *key
                 (nk_u8_t const *)operand->scales + task.first_row * (stride * blocks / codes_bytes) +
                     task.key_value_head * blocks,
                 stride, task.rows, codes_bytes, blocks, plane + task.length * unit_bytes);
-            plane_exponents[2 * task.segment * key_value_head_count + plane_index] =
-                nk_attention_plane_exponent_ue8m0_serial_(plane + codes_bytes, unit_bytes, task.length + task.rows,
-                                                          blocks);
+            plane_exponents[2 * task.segment * key_value_head_count + plane_index] = nk_attention_plane_exponent_ue8m0_(
+                plane + codes_bytes, unit_bytes, task.length + task.rows, blocks);
         }
         nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
     }
@@ -1526,9 +1528,8 @@ NUMKONG_INLINE void nk_attention_append_mxfp6e2m3_serial_(nk_mxfp6e2m3_cref_t co
                 (nk_u8_t const *)operand->scales + task.first_row * (stride * blocks / codes_bytes) +
                     task.key_value_head * blocks,
                 stride, task.rows, codes_bytes, blocks, plane + task.length * unit_bytes);
-            plane_exponents[2 * task.segment * key_value_head_count + plane_index] =
-                nk_attention_plane_exponent_ue8m0_serial_(plane + codes_bytes, unit_bytes, task.length + task.rows,
-                                                          blocks);
+            plane_exponents[2 * task.segment * key_value_head_count + plane_index] = nk_attention_plane_exponent_ue8m0_(
+                plane + codes_bytes, unit_bytes, task.length + task.rows, blocks);
         }
         nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
     }
@@ -1564,9 +1565,8 @@ NUMKONG_INLINE void nk_attention_append_mxfp6e3m2_serial_(nk_mxfp6e3m2_cref_t co
                 (nk_u8_t const *)operand->scales + task.first_row * (stride * blocks / codes_bytes) +
                     task.key_value_head * blocks,
                 stride, task.rows, codes_bytes, blocks, plane + task.length * unit_bytes);
-            plane_exponents[2 * task.segment * key_value_head_count + plane_index] =
-                nk_attention_plane_exponent_ue8m0_serial_(plane + codes_bytes, unit_bytes, task.length + task.rows,
-                                                          blocks);
+            plane_exponents[2 * task.segment * key_value_head_count + plane_index] = nk_attention_plane_exponent_ue8m0_(
+                plane + codes_bytes, unit_bytes, task.length + task.rows, blocks);
         }
         nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
     }
@@ -1602,9 +1602,8 @@ NUMKONG_INLINE void nk_attention_append_mxfp8e4m3_serial_(nk_mxfp8e4m3_cref_t co
                 (nk_u8_t const *)operand->scales + task.first_row * (stride * blocks / codes_bytes) +
                     task.key_value_head * blocks,
                 stride, task.rows, codes_bytes, blocks, plane + task.length * unit_bytes);
-            plane_exponents[2 * task.segment * key_value_head_count + plane_index] =
-                nk_attention_plane_exponent_ue8m0_serial_(plane + codes_bytes, unit_bytes, task.length + task.rows,
-                                                          blocks);
+            plane_exponents[2 * task.segment * key_value_head_count + plane_index] = nk_attention_plane_exponent_ue8m0_(
+                plane + codes_bytes, unit_bytes, task.length + task.rows, blocks);
         }
         nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
     }
@@ -1640,9 +1639,8 @@ NUMKONG_INLINE void nk_attention_append_mxfp8e5m2_serial_(nk_mxfp8e5m2_cref_t co
                 (nk_u8_t const *)operand->scales + task.first_row * (stride * blocks / codes_bytes) +
                     task.key_value_head * blocks,
                 stride, task.rows, codes_bytes, blocks, plane + task.length * unit_bytes);
-            plane_exponents[2 * task.segment * key_value_head_count + plane_index] =
-                nk_attention_plane_exponent_ue8m0_serial_(plane + codes_bytes, unit_bytes, task.length + task.rows,
-                                                          blocks);
+            plane_exponents[2 * task.segment * key_value_head_count + plane_index] = nk_attention_plane_exponent_ue8m0_(
+                plane + codes_bytes, unit_bytes, task.length + task.rows, blocks);
         }
         nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
     }
@@ -2701,99 +2699,282 @@ NUMKONG_INLINE void nk_attention_packed_mxfp8e5m2_serial_(
     }
 }
 
-/**
- *  @brief BF16 attention backward: per (segment, kv_head) task, the gradients of exact softmax
- *      attention, recomputing every weight from its row's log-sum-exp.
- *
- *  Zeroes the task's key and value gradient rows, then walks the query heads sharing the KV head
- *  and their rows in order, so the sums run the same way on every call. Each row takes D = dO · O,
- *  and each visible key P = 2^(score · scale₂ − lse₂) and dV += P · dO, then adds dS · K to dQ and
- *  dS · Q to dK for the score gradient dS = P · (dO · V − D) · scale.
- */
-NUMKONG_INLINE void nk_attention_backward_bf16_serial_(
-    nk_bf16_t const *queries, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
-    nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
-    nk_size_t query_stride, nk_size_t output_stride, nk_size_t query_gradient_stride,
-    nk_size_t key_value_gradient_stride, nk_f32_t scale, nk_diagonal_band_t band, nk_size_t tasks_begin,
-    nk_size_t tasks_end) {
+/** One channel's dO · (V − O) for @p value at 2 to @p value_exponent, as a product of mantissas
+ *  standing at 2 to @p exponent, from V and O halved first so their difference never overflows:
+ *  zero for a zero term, and not finite where an operand is not. */
+NUMKONG_INLINE nk_f32_t nk_attention_backward_centered_serial_(nk_f32_t output_gradient, nk_f32_t value,
+                                                               nk_i32_t value_exponent, nk_f32_t output,
+                                                               nk_i32_t *exponent) NUMKONG_STREAMABLE_ {
+    nk_f32_t const difference = nk_scale_f32_serial_(value, value_exponent - 1) - nk_scale_f32_serial_(output, -1);
+    *exponent = 0;
+    if (!nk_f32_is_finite_serial_(output_gradient) || !nk_f32_is_finite_serial_(difference))
+        return output_gradient * difference;
+    if (output_gradient == 0 || difference == 0) return 0;
+    nk_i32_t gradient_exponent, difference_exponent;
+    nk_f32_t const product = nk_split_f32_serial_(output_gradient, &gradient_exponent) *
+                             nk_split_f32_serial_(difference, &difference_exponent);
+    *exponent = gradient_exponent + difference_exponent + 1;
+    return product;
+}
 
+/** The total of @p count compensated lane sums, with sums at @p sums and compensations at
+ *  @p compensations, that SIMD tiers keep for @c nk_attention_backward_recentered_serial_. */
+NUMKONG_INLINE nk_f32_t nk_attention_backward_compensated_serial_(nk_f32_t const *sums, nk_f32_t const *compensations,
+                                                                  nk_size_t count) NUMKONG_STREAMABLE_ {
+    nk_f32_t sum = 0, compensation = 0, remainder = 0;
+    for (nk_size_t lane = 0; lane < count; lane++) {
+        nk_f32_t rounding_error = 0;
+        nk_f32_two_sum_serial_(&sum, &rounding_error, sums[lane]);
+        nk_f32_two_sum_serial_(&compensation, &remainder, rounding_error);
+        nk_f32_two_sum_serial_(&compensation, &remainder, compensations[lane]);
+    }
+    return (sum + compensation) + remainder;
+}
+
+/** dS = P · (dP − D) · scale of one row and key from the sum @p centered of the
+ *  @c nk_attention_backward_centered_serial_ products at 2 to @p centered_bias, where it and P and
+ *  the scale are finite, which they are for finite operands, else the @p score_gradient IEEE gave:
+ *  all three join as mantissas and exponents, so no small weight flushes the sum. */
+NUMKONG_INLINE nk_f32_t nk_attention_backward_recentered_serial_(nk_f32_t score_gradient, nk_f32_t centered,
+                                                                 nk_i32_t centered_bias, nk_f32_t weight,
+                                                                 nk_f32_t scale) NUMKONG_STREAMABLE_ {
+    if (!nk_f32_is_finite_serial_(centered) || !nk_f32_is_finite_serial_(weight) || !nk_f32_is_finite_serial_(scale))
+        return score_gradient;
+    if (centered == 0 || weight == 0 || scale == 0) return centered * weight * scale;
+    nk_i32_t centered_exponent, weight_exponent, scale_exponent;
+    nk_f32_t const centered_mantissa = nk_split_f32_serial_(centered, &centered_exponent);
+    nk_f32_t const weight_mantissa = nk_split_f32_serial_(weight, &weight_exponent);
+    nk_f32_t const scale_mantissa = nk_split_f32_serial_(scale, &scale_exponent);
+    return nk_scale_f32_serial_(centered_mantissa * weight_mantissa * scale_mantissa,
+                                centered_exponent + centered_bias + weight_exponent + scale_exponent);
+}
+
+/** Whether each of the @p count rows whose bands start at @p visible_begin, empty bands aside, sees
+ *  every key from @p first up to @p last; rows that see no key stage zero Q and dO, so they never
+ *  need the masked path. */
+NUMKONG_INLINE int nk_attention_backward_covered_serial_(nk_i32_t const *visible_begin, nk_i32_t const *visible_end,
+                                                         nk_size_t count, nk_size_t first,
+                                                         nk_size_t last) NUMKONG_STREAMABLE_ {
+    for (nk_size_t row = 0; row < count; row++)
+        if ((nk_u32_t)visible_begin[row] < (nk_u32_t)visible_end[row] &&
+            ((nk_u32_t)visible_begin[row] > first || (nk_u32_t)visible_end[row] < last))
+            return 0;
+    return 1;
+}
+
+/** One query row's gradients over keys @p key_begin up to @p key_end, whose F32 rows start at key
+ *  @p first_key, @p row_values apart. */
+NUMKONG_INLINE void nk_attention_backward_row_bf16_serial_(
+    nk_byte_t const *query_row, nk_f32_t const *keys, nk_f32_t const *values, nk_size_t row_values, nk_size_t first_key,
+    nk_size_t key_begin, nk_size_t key_end, nk_size_t depth, nk_f32_t const *output_gradient_row,
+    nk_f32_t const *output_row, nk_f32_t row_dot, nk_f32_t log_sum_exp2, nk_f32_t scale, nk_f32_t scale2,
+    nk_f32_t *query_gradient_row, nk_f32_t *key_gradients, nk_f32_t *value_gradients,
+    nk_size_t gradient_stride_floats) {
+    for (nk_size_t position_index = key_begin; position_index < key_end; position_index++) {
+        nk_f32_t const *key_row = keys + (position_index - first_key) * row_values;
+        nk_f32_t const *value_row = values + (position_index - first_key) * row_values;
+        nk_f32_t score = 0, weight_gradient = 0;
+        for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+            score += nk_attention_load_bf16_serial_(query_row + channel_index * sizeof(nk_bf16_t)) *
+                     key_row[channel_index];
+            weight_gradient += output_gradient_row[channel_index] * value_row[channel_index];
+        }
+        nk_f32_t const weight = nk_f32_exp2_serial_(score * scale2 - log_sum_exp2);
+        nk_f32_t score_gradient = weight * (weight_gradient - row_dot) * scale;
+        if (!nk_f32_is_finite_serial_(score_gradient)) {
+            nk_i32_t largest = -(1 << 30), exponent;
+            for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+                nk_f32_t const term = nk_attention_backward_centered_serial_(output_gradient_row[channel_index],
+                                                                             value_row[channel_index], 0,
+                                                                             output_row[channel_index], &exponent);
+                largest = term != 0 && nk_f32_is_finite_serial_(term) && exponent > largest ? exponent : largest;
+            }
+            // Terms sum under 2 to half the exponent range, so the small ones stay normal
+            nk_i32_t const base = largest - FLT_MAX_EXP / 2;
+            nk_f32_t centered = 0, compensation = 0;
+            for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+                nk_f32_t const term = nk_attention_backward_centered_serial_(output_gradient_row[channel_index],
+                                                                             value_row[channel_index], 0,
+                                                                             output_row[channel_index], &exponent);
+                nk_f32_two_sum_serial_(&centered, &compensation, nk_scale_f32_serial_(term, exponent - base));
+            }
+            score_gradient = nk_attention_backward_recentered_serial_(score_gradient, centered + compensation, base,
+                                                                      weight, scale);
+        }
+        nk_f32_t *key_gradient_row = key_gradients + position_index * gradient_stride_floats;
+        nk_f32_t *value_gradient_row = value_gradients + position_index * gradient_stride_floats;
+        for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+            value_gradient_row[channel_index] += weight * output_gradient_row[channel_index];
+            query_gradient_row[channel_index] += score_gradient * key_row[channel_index];
+            key_gradient_row[channel_index] += score_gradient * nk_attention_load_bf16_serial_(
+                                                                    query_row + channel_index * sizeof(nk_bf16_t));
+        }
+    }
+}
+
+/** Zeroes the gradient rows task @p task_index owns, which every key range then adds into. */
+NUMKONG_INLINE void nk_attention_backward_begin_serial_(void const *key_value_packed, nk_f32_t *query_gradient,
+                                                        nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+                                                        nk_size_t head_count, nk_size_t depth,
+                                                        nk_u32_t const *query_offsets, nk_size_t query_gradient_stride,
+                                                        nk_size_t key_value_gradient_stride, nk_size_t task_index) {
     nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
-    nk_assert_(header->depth == depth && header->key_value_head_count == key_value_head_count &&
-               key_value_head_count != 0 && head_count % key_value_head_count == 0);
-    nk_size_t const segment_count = header->segments;
-    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(key_value_packed);
-    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(key_value_packed, segment_count);
-    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(key_value_packed, segment_count);
-    char const *payload_base = (char const *)key_value_packed + sizeof(*header) +
-                               nk_attention_pack_directory_size_(segment_count);
+    nk_size_t const key_value_head_count = header->key_value_head_count;
+    nk_size_t const segment_index = task_index / key_value_head_count,
+                    key_value_head_index = task_index % key_value_head_count;
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(key_value_packed, header->segments);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(key_value_packed, header->segments);
+    nk_size_t const gradient_stride_floats = key_value_gradient_stride / sizeof(nk_f32_t);
+    nk_size_t const first_gradient = key_offsets[segment_index] * gradient_stride_floats + key_value_head_index * depth;
+    for (nk_size_t position_index = 0; position_index < key_lengths[segment_index]; position_index++)
+        for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+            key_gradient[first_gradient + position_index * gradient_stride_floats + channel_index] = 0;
+            value_gradient[first_gradient + position_index * gradient_stride_floats + channel_index] = 0;
+        }
+    nk_size_t const head_group_size = head_count / key_value_head_count;
+    nk_size_t const query_gradient_stride_floats = query_gradient_stride / sizeof(nk_f32_t);
+    for (nk_size_t token = query_offsets[segment_index]; token < query_offsets[segment_index + 1]; token++)
+        for (nk_size_t channel_index = 0; channel_index < head_group_size * depth; channel_index++)
+            query_gradient[token * query_gradient_stride_floats + key_value_head_index * head_group_size * depth +
+                           channel_index] = 0;
+}
+
+/**
+ *  @brief BF16 attention backward over keys @p key_begin up to @p key_end of task @p task_index,
+ *      whose F32 rows start at @p key_begin, @p row_values apart.
+ *
+ *  Walks the query heads sharing the task's KV head and their rows in order, so consecutive key
+ *  ranges sum every gradient as one call over all keys does. Each row takes D = dO · O, and each
+ *  visible key P = 2^(score · scale₂ − lse₂) and dV += P · dO, then adds dS · K to dQ and dS · Q to
+ *  dK for the score gradient dS = P · (dO · V − D) · scale.
+ */
+NUMKONG_INLINE void nk_attention_backward_keys_bf16_serial_(
+    nk_bf16_t const *queries, void const *key_value_packed, nk_f32_t const *keys, nk_f32_t const *values,
+    nk_size_t row_values, nk_f32_t const *output, nk_f32_t const *output_gradient, nk_f32_t const *log_sum_exp,
+    nk_f32_t *query_gradient, nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t head_count, nk_size_t depth,
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_size_t query_gradient_stride,
+    nk_size_t key_value_gradient_stride, nk_f32_t scale, nk_diagonal_band_t band, nk_size_t task_index,
+    nk_size_t key_begin, nk_size_t key_end) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const key_value_head_count = header->key_value_head_count;
+    nk_size_t const segment_index = task_index / key_value_head_count,
+                    key_value_head_index = task_index % key_value_head_count;
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(key_value_packed, header->segments);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(key_value_packed, header->segments);
+    nk_size_t const position_count = key_lengths[segment_index];
+    nk_size_t const row_count = query_offsets[segment_index + 1] - query_offsets[segment_index];
+    nk_i64_t const first_position = nk_attention_first_position_serial_(row_count, position_count);
     nk_size_t const output_stride_floats = output_stride / sizeof(nk_f32_t);
     nk_size_t const query_gradient_stride_floats = query_gradient_stride / sizeof(nk_f32_t);
     nk_size_t const gradient_stride_floats = key_value_gradient_stride / sizeof(nk_f32_t);
+    nk_size_t const first_gradient = key_offsets[segment_index] * gradient_stride_floats + key_value_head_index * depth;
     nk_size_t const head_group_size = head_count / key_value_head_count;
+    nk_size_t const head_end = (key_value_head_index + 1) * head_group_size;
     nk_f32_t const scale2 = scale * NUMKONG_F32_LOG2E_;
+    for (nk_size_t head_index = key_value_head_index * head_group_size; head_index < head_end; head_index++) {
+        for (nk_size_t row_index = 0; row_index < row_count; row_index++) {
+            nk_size_t const token = query_offsets[segment_index] + row_index;
+            nk_size_t visible_begin, visible_end;
+            nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_index, position_count, &visible_begin,
+                                        &visible_end);
+            if (visible_begin < key_begin) visible_begin = key_begin;
+            if (visible_end > key_end) visible_end = key_end;
+            if (visible_begin >= visible_end) continue;
+            nk_size_t const first_output = token * output_stride_floats + head_index * depth;
+            nk_f32_t const *output_row = output + first_output;
+            nk_f32_t const *output_gradient_row = output_gradient + first_output;
+            nk_f32_t row_dot = 0;
+            for (nk_size_t channel_index = 0; channel_index < depth; channel_index++)
+                row_dot += output_gradient_row[channel_index] * output_row[channel_index];
+            nk_attention_backward_row_bf16_serial_(
+                (nk_byte_t const *)queries + token * query_stride + head_index * depth * sizeof(nk_bf16_t), keys,
+                values, row_values, key_begin, visible_begin, visible_end, depth, output_gradient_row, output_row,
+                row_dot, log_sum_exp[token * head_count + head_index] * NUMKONG_F32_LOG2E_, scale, scale2,
+                query_gradient + token * query_gradient_stride_floats + head_index * depth,
+                key_gradient + first_gradient, value_gradient + first_gradient, gradient_stride_floats);
+        }
+    }
+}
 
+/** Over F32 planes, which the pack writers of tiers with a depth limit also leave past it. */
+NUMKONG_INLINE void nk_attention_backward_bf16_serial_(
+    nk_bf16_t const *queries, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t head_count, nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_stride,
+    nk_size_t output_stride, nk_size_t query_gradient_stride, nk_size_t key_value_gradient_stride, nk_f32_t scale,
+    nk_diagonal_band_t band, nk_size_t tasks_begin, nk_size_t tasks_end) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const key_value_head_count = header->key_value_head_count, segment_count = header->segments;
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(key_value_packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(key_value_packed, segment_count);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(key_value_packed, segment_count);
+    nk_byte_t const *payload_base = (nk_byte_t const *)key_value_packed + sizeof(*header) +
+                                    nk_attention_pack_directory_size_(segment_count);
     if (tasks_end > segment_count * key_value_head_count) tasks_end = segment_count * key_value_head_count;
-    for (nk_size_t task_idx = tasks_begin; task_idx < tasks_end; task_idx++) {
-        nk_size_t const segment_idx = task_idx / key_value_head_count,
-                        key_value_head_idx = task_idx % key_value_head_count;
-        nk_size_t const position_count = key_lengths[segment_idx];
-        nk_size_t const slot_positions = nk_attention_pack_slot_serial_(key_offsets, segment_idx);
-        nk_size_t const row_count = query_offsets[segment_idx + 1] - query_offsets[segment_idx];
-        nk_i64_t const first_position = nk_attention_first_position_serial_(row_count, position_count);
-        nk_size_t const plane_floats = slot_positions * depth;
-        nk_f32_t const *keys_plane = (nk_f32_t const *)(payload_base + payload_offsets[segment_idx]) +
-                                     key_value_head_idx * plane_floats;
-        nk_f32_t const *values_plane = keys_plane + key_value_head_count * plane_floats;
-        nk_size_t const first_gradient = key_offsets[segment_idx] * gradient_stride_floats + key_value_head_idx * depth;
-        for (nk_size_t position_idx = 0; position_idx < position_count; position_idx++)
-            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                key_gradient[first_gradient + position_idx * gradient_stride_floats + channel_idx] = 0;
-                value_gradient[first_gradient + position_idx * gradient_stride_floats + channel_idx] = 0;
-            }
+    for (nk_size_t task_index = tasks_begin; task_index < tasks_end; task_index++) {
+        nk_size_t const segment_index = task_index / key_value_head_count;
+        nk_size_t const plane_floats = nk_attention_pack_slot_serial_(key_offsets, segment_index) * depth;
+        nk_f32_t const *keys = (nk_f32_t const *)(payload_base + payload_offsets[segment_index]) +
+                               task_index % key_value_head_count * plane_floats;
+        nk_attention_backward_begin_serial_(key_value_packed, query_gradient, key_gradient, value_gradient, head_count,
+                                            depth, query_offsets, query_gradient_stride, key_value_gradient_stride,
+                                            task_index);
+        nk_attention_backward_keys_bf16_serial_(
+            queries, key_value_packed, keys, keys + key_value_head_count * plane_floats, depth, output, output_gradient,
+            log_sum_exp, query_gradient, key_gradient, value_gradient, head_count, depth, query_offsets, query_stride,
+            output_stride, query_gradient_stride, key_value_gradient_stride, scale, band, task_index, 0,
+            key_lengths[segment_index]);
+    }
+}
 
-        nk_size_t const head_end = (key_value_head_idx + 1) * head_group_size;
-        for (nk_size_t head_idx = key_value_head_idx * head_group_size; head_idx < head_end; head_idx++) {
-            for (nk_size_t row_idx = 0; row_idx < row_count; row_idx++) {
-                nk_size_t const token = query_offsets[segment_idx] + row_idx;
-                char const *query_row = (char const *)queries + token * query_stride +
-                                        head_idx * depth * sizeof(nk_bf16_t);
-                nk_size_t const first_output = token * output_stride_floats + head_idx * depth;
-                nk_f32_t const *output_row = output + first_output;
-                nk_f32_t const *output_gradient_row = output_gradient + first_output;
-                nk_f32_t *query_gradient_row = query_gradient + token * query_gradient_stride_floats + head_idx * depth;
-                nk_f32_t const log_sum_exp2 = log_sum_exp[token * head_count + head_idx] * NUMKONG_F32_LOG2E_;
-                nk_f32_t row_dot = 0;
-                for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                    row_dot += output_gradient_row[channel_idx] * output_row[channel_idx];
-                    query_gradient_row[channel_idx] = 0;
-                }
-                nk_size_t key_begin, key_end;
-                nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
-                                            &key_end);
-                for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
-                    nk_f32_t const *key_row = keys_plane + position_idx * depth;
-                    nk_f32_t const *value_row = values_plane + position_idx * depth;
-                    nk_f32_t score = 0, weight_gradient = 0;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                        score += nk_attention_load_bf16_serial_(query_row + channel_idx * sizeof(nk_bf16_t)) *
-                                 key_row[channel_idx];
-                        weight_gradient += output_gradient_row[channel_idx] * value_row[channel_idx];
-                    }
-                    nk_f32_t const weight = nk_f32_exp2_serial_(score * scale2 - log_sum_exp2);
-                    nk_f32_t const score_gradient = weight * (weight_gradient - row_dot) * scale;
-                    nk_f32_t *key_gradient_row = key_gradient + first_gradient + position_idx * gradient_stride_floats;
-                    nk_f32_t *value_gradient_row = value_gradient + first_gradient +
-                                                   position_idx * gradient_stride_floats;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                        value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
-                        query_gradient_row[channel_idx] += score_gradient * key_row[channel_idx];
-                        key_gradient_row[channel_idx] += score_gradient *
-                                                         nk_attention_load_bf16_serial_(
-                                                             query_row + channel_idx * sizeof(nk_bf16_t));
-                    }
-                }
+/** One query row's gradients over keys @p key_begin up to @p key_end, whose F32 rows start at key
+ *  @p first_key, @p row_values apart. */
+NUMKONG_INLINE void nk_attention_backward_row_f16_serial_(nk_byte_t const *query_row, nk_f32_t const *keys,
+                                                          nk_f32_t const *values, nk_size_t row_values,
+                                                          nk_size_t first_key, nk_size_t key_begin, nk_size_t key_end,
+                                                          nk_size_t depth, nk_f32_t const *output_gradient_row,
+                                                          nk_f32_t const *output_row, nk_f32_t row_dot,
+                                                          nk_f32_t log_sum_exp2, nk_f32_t scale, nk_f32_t scale2,
+                                                          nk_f32_t *query_gradient_row, nk_f32_t *key_gradients,
+                                                          nk_f32_t *value_gradients, nk_size_t gradient_stride_floats) {
+    for (nk_size_t position_index = key_begin; position_index < key_end; position_index++) {
+        nk_f32_t const *key_row = keys + (position_index - first_key) * row_values;
+        nk_f32_t const *value_row = values + (position_index - first_key) * row_values;
+        nk_f32_t score = 0, weight_gradient = 0;
+        for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+            score += nk_attention_load_f16_serial_(query_row + channel_index * sizeof(nk_f16_t)) *
+                     key_row[channel_index];
+            weight_gradient += output_gradient_row[channel_index] * value_row[channel_index];
+        }
+        nk_f32_t const weight = nk_f32_exp2_serial_(score * scale2 - log_sum_exp2);
+        nk_f32_t score_gradient = weight * (weight_gradient - row_dot) * scale;
+        if (!nk_f32_is_finite_serial_(score_gradient)) {
+            nk_i32_t largest = -(1 << 30), exponent;
+            for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+                nk_f32_t const term = nk_attention_backward_centered_serial_(output_gradient_row[channel_index],
+                                                                             value_row[channel_index], 0,
+                                                                             output_row[channel_index], &exponent);
+                largest = term != 0 && nk_f32_is_finite_serial_(term) && exponent > largest ? exponent : largest;
             }
+            // Terms sum under 2 to half the exponent range, so the small ones stay normal
+            nk_i32_t const base = largest - FLT_MAX_EXP / 2;
+            nk_f32_t centered = 0, compensation = 0;
+            for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+                nk_f32_t const term = nk_attention_backward_centered_serial_(output_gradient_row[channel_index],
+                                                                             value_row[channel_index], 0,
+                                                                             output_row[channel_index], &exponent);
+                nk_f32_two_sum_serial_(&centered, &compensation, nk_scale_f32_serial_(term, exponent - base));
+            }
+            score_gradient = nk_attention_backward_recentered_serial_(score_gradient, centered + compensation, base,
+                                                                      weight, scale);
+        }
+        nk_f32_t *key_gradient_row = key_gradients + position_index * gradient_stride_floats;
+        nk_f32_t *value_gradient_row = value_gradients + position_index * gradient_stride_floats;
+        for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+            value_gradient_row[channel_index] += weight * output_gradient_row[channel_index];
+            query_gradient_row[channel_index] += score_gradient * key_row[channel_index];
+            key_gradient_row[channel_index] += score_gradient * nk_attention_load_f16_serial_(
+                                                                    query_row + channel_index * sizeof(nk_f16_t));
         }
     }
 }
@@ -2868,28 +3049,61 @@ NUMKONG_INLINE void nk_attention_backward_f16_serial_(
                 nk_size_t key_begin, key_end;
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
-                for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
-                    nk_f32_t const *key_row = keys_plane + position_idx * depth;
-                    nk_f32_t const *value_row = values_plane + position_idx * depth;
-                    nk_f32_t score = 0, weight_gradient = 0;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                        score += nk_attention_load_f16_serial_(query_row + channel_idx * sizeof(nk_f16_t)) *
-                                 key_row[channel_idx];
-                        weight_gradient += output_gradient_row[channel_idx] * value_row[channel_idx];
-                    }
-                    nk_f32_t const weight = nk_f32_exp2_serial_(score * scale2 - log_sum_exp2);
-                    nk_f32_t const score_gradient = weight * (weight_gradient - row_dot) * scale;
-                    nk_f32_t *key_gradient_row = key_gradient + first_gradient + position_idx * gradient_stride_floats;
-                    nk_f32_t *value_gradient_row = value_gradient + first_gradient +
-                                                   position_idx * gradient_stride_floats;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                        value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
-                        query_gradient_row[channel_idx] += score_gradient * key_row[channel_idx];
-                        key_gradient_row[channel_idx] +=
-                            score_gradient * nk_attention_load_f16_serial_(query_row + channel_idx * sizeof(nk_f16_t));
-                    }
-                }
+                nk_attention_backward_row_f16_serial_(
+                    (nk_byte_t const *)query_row, keys_plane, values_plane, depth, 0, key_begin, key_end, depth,
+                    output_gradient_row, output_row, row_dot, log_sum_exp2, scale, scale2, query_gradient_row,
+                    key_gradient + first_gradient, value_gradient + first_gradient, gradient_stride_floats);
             }
+        }
+    }
+}
+
+/** One query row's gradients over keys @p key_begin up to @p key_end, whose F32 rows start at key
+ *  @p first_key, @p row_values apart. */
+NUMKONG_INLINE void nk_attention_backward_row_e4m3_serial_(
+    nk_byte_t const *query_row, nk_f32_t const *keys, nk_f32_t const *values, nk_size_t row_values, nk_size_t first_key,
+    nk_size_t key_begin, nk_size_t key_end, nk_size_t depth, nk_f32_t const *output_gradient_row,
+    nk_f32_t const *output_row, nk_f32_t row_dot, nk_f32_t log_sum_exp2, nk_f32_t scale, nk_f32_t scale2,
+    nk_f32_t *query_gradient_row, nk_f32_t *key_gradients, nk_f32_t *value_gradients,
+    nk_size_t gradient_stride_floats) {
+    for (nk_size_t position_index = key_begin; position_index < key_end; position_index++) {
+        nk_f32_t const *key_row = keys + (position_index - first_key) * row_values;
+        nk_f32_t const *value_row = values + (position_index - first_key) * row_values;
+        nk_f32_t score = 0, weight_gradient = 0;
+        for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+            score += nk_attention_load_e4m3_serial_(query_row + channel_index * sizeof(nk_e4m3_t)) *
+                     key_row[channel_index];
+            weight_gradient += output_gradient_row[channel_index] * value_row[channel_index];
+        }
+        nk_f32_t const weight = nk_f32_exp2_serial_(score * scale2 - log_sum_exp2);
+        nk_f32_t score_gradient = weight * (weight_gradient - row_dot) * scale;
+        if (!nk_f32_is_finite_serial_(score_gradient)) {
+            nk_i32_t largest = -(1 << 30), exponent;
+            for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+                nk_f32_t const term = nk_attention_backward_centered_serial_(output_gradient_row[channel_index],
+                                                                             value_row[channel_index], 0,
+                                                                             output_row[channel_index], &exponent);
+                largest = term != 0 && nk_f32_is_finite_serial_(term) && exponent > largest ? exponent : largest;
+            }
+            // Terms sum under 2 to half the exponent range, so the small ones stay normal
+            nk_i32_t const base = largest - FLT_MAX_EXP / 2;
+            nk_f32_t centered = 0, compensation = 0;
+            for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+                nk_f32_t const term = nk_attention_backward_centered_serial_(output_gradient_row[channel_index],
+                                                                             value_row[channel_index], 0,
+                                                                             output_row[channel_index], &exponent);
+                nk_f32_two_sum_serial_(&centered, &compensation, nk_scale_f32_serial_(term, exponent - base));
+            }
+            score_gradient = nk_attention_backward_recentered_serial_(score_gradient, centered + compensation, base,
+                                                                      weight, scale);
+        }
+        nk_f32_t *key_gradient_row = key_gradients + position_index * gradient_stride_floats;
+        nk_f32_t *value_gradient_row = value_gradients + position_index * gradient_stride_floats;
+        for (nk_size_t channel_index = 0; channel_index < depth; channel_index++) {
+            value_gradient_row[channel_index] += weight * output_gradient_row[channel_index];
+            query_gradient_row[channel_index] += score_gradient * key_row[channel_index];
+            key_gradient_row[channel_index] += score_gradient * nk_attention_load_e4m3_serial_(
+                                                                    query_row + channel_index * sizeof(nk_e4m3_t));
         }
     }
 }
@@ -2964,28 +3178,10 @@ NUMKONG_INLINE void nk_attention_backward_e4m3_serial_(
                 nk_size_t key_begin, key_end;
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
-                for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
-                    nk_f32_t const *key_row = keys_plane + position_idx * depth;
-                    nk_f32_t const *value_row = values_plane + position_idx * depth;
-                    nk_f32_t score = 0, weight_gradient = 0;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                        score += nk_attention_load_e4m3_serial_(query_row + channel_idx * sizeof(nk_e4m3_t)) *
-                                 key_row[channel_idx];
-                        weight_gradient += output_gradient_row[channel_idx] * value_row[channel_idx];
-                    }
-                    nk_f32_t const weight = nk_f32_exp2_serial_(score * scale2 - log_sum_exp2);
-                    nk_f32_t const score_gradient = weight * (weight_gradient - row_dot) * scale;
-                    nk_f32_t *key_gradient_row = key_gradient + first_gradient + position_idx * gradient_stride_floats;
-                    nk_f32_t *value_gradient_row = value_gradient + first_gradient +
-                                                   position_idx * gradient_stride_floats;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                        value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
-                        query_gradient_row[channel_idx] += score_gradient * key_row[channel_idx];
-                        key_gradient_row[channel_idx] += score_gradient *
-                                                         nk_attention_load_e4m3_serial_(
-                                                             query_row + channel_idx * sizeof(nk_e4m3_t));
-                    }
-                }
+                nk_attention_backward_row_e4m3_serial_(
+                    (nk_byte_t const *)query_row, keys_plane, values_plane, depth, 0, key_begin, key_end, depth,
+                    output_gradient_row, output_row, row_dot, log_sum_exp2, scale, scale2, query_gradient_row,
+                    key_gradient + first_gradient, value_gradient + first_gradient, gradient_stride_floats);
             }
         }
     }
@@ -2998,9 +3194,9 @@ NUMKONG_INLINE void nk_attention_backward_e4m3_serial_(
 NUMKONG_INLINE void nk_attention_backward_row_nvfp4_serial_(
     nk_u8_t const *query_row, nk_u8_t const *query_row_scales, nk_u8_t const *keys_plane, nk_u8_t const *values_plane,
     nk_size_t row_bytes, nk_size_t key_begin, nk_size_t key_end, nk_size_t depth, nk_f32_t const *output_gradient_row,
-    nk_f32_t row_dot, nk_f32_t log_sum_exp2, nk_f32_t scale, nk_f32_t scale2, nk_i32_t exponent,
-    nk_f32_t query_tensor_scale, nk_f32_t value_tensor_scale, nk_f32_t *query_gradient_row, nk_f32_t *key_gradients,
-    nk_f32_t *value_gradients, nk_size_t gradient_stride_floats) {
+    nk_f32_t const *output_row, nk_f32_t row_dot, nk_f32_t log_sum_exp2, nk_f32_t scale, nk_f32_t scale2,
+    nk_i32_t exponent, nk_f32_t query_tensor_scale, nk_f32_t value_tensor_scale, nk_f32_t *query_gradient_row,
+    nk_f32_t *key_gradients, nk_f32_t *value_gradients, nk_size_t gradient_stride_floats) {
     for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
         nk_u8_t const *key_row = keys_plane + position_idx * row_bytes;
         nk_u8_t const *value_row = values_plane + position_idx * row_bytes;
@@ -3012,7 +3208,29 @@ NUMKONG_INLINE void nk_attention_backward_row_nvfp4_serial_(
                                nk_attention_load_nvfp4_serial_(value_row, value_row + depth / 2, channel_idx);
         }
         nk_f32_t const weight = nk_f32_exp2_serial_(nk_scale_f32_serial_(score * scale2, exponent) - log_sum_exp2);
-        nk_f32_t const score_gradient = weight * (weight_gradient * value_tensor_scale - row_dot) * scale;
+        nk_f32_t score_gradient = weight * (weight_gradient * value_tensor_scale - row_dot) * scale;
+        if (!nk_f32_is_finite_serial_(score_gradient)) {
+            nk_i32_t largest = -(1 << 30), exponent;
+            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+                nk_f32_t const value = nk_attention_load_nvfp4_serial_(value_row, value_row + depth / 2, channel_idx) *
+                                       value_tensor_scale;
+                nk_f32_t const term = nk_attention_backward_centered_serial_(output_gradient_row[channel_idx], value, 0,
+                                                                             output_row[channel_idx], &exponent);
+                largest = term != 0 && nk_f32_is_finite_serial_(term) && exponent > largest ? exponent : largest;
+            }
+            // Terms sum under 2 to half the exponent range, so the small ones stay normal
+            nk_i32_t const base = largest - FLT_MAX_EXP / 2;
+            nk_f32_t centered = 0, compensation = 0;
+            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+                nk_f32_t const value = nk_attention_load_nvfp4_serial_(value_row, value_row + depth / 2, channel_idx) *
+                                       value_tensor_scale;
+                nk_f32_t const term = nk_attention_backward_centered_serial_(output_gradient_row[channel_idx], value, 0,
+                                                                             output_row[channel_idx], &exponent);
+                nk_f32_two_sum_serial_(&centered, &compensation, nk_scale_f32_serial_(term, exponent - base));
+            }
+            score_gradient = nk_attention_backward_recentered_serial_(score_gradient, centered + compensation, base,
+                                                                      weight, scale);
+        }
         nk_f32_t const query_score_gradient = score_gradient * query_tensor_scale;
         nk_f32_t *key_gradient_row = key_gradients + position_idx * gradient_stride_floats;
         nk_f32_t *value_gradient_row = value_gradients + position_idx * gradient_stride_floats;
@@ -3026,25 +3244,22 @@ NUMKONG_INLINE void nk_attention_backward_row_nvfp4_serial_(
     }
 }
 
-/** NVFP4 attention backward: @c nk_attention_backward_bf16_serial_ over decoded queries, with every
- *  tensor scale applied where its operand enters. */
-NUMKONG_INLINE void nk_attention_backward_nvfp4_serial_(
-    nk_nvfp4_cref_t const *queries, void const *key_value_packed, nk_f32_t const *output,
-    nk_f32_t const *output_gradient, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_f32_t *key_gradient,
-    nk_f32_t *value_gradient, nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,
+/** NVFP4 backward over keys @p key_begin up to @p key_end of task @p task_index,
+ *  from raw rows that start at key @p key_begin, leaving out the key tensor scale
+ *  @c nk_attention_backward_end_nvfp4_serial_ applies once all keys are summed. */
+NUMKONG_INLINE void nk_attention_backward_keys_nvfp4_serial_(
+    nk_nvfp4_cref_t const *queries, void const *key_value_packed, nk_u8_t const *keys, nk_u8_t const *values,
+    nk_f32_t const *output, nk_f32_t const *output_gradient, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t head_count, nk_size_t depth,
     nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_size_t query_gradient_stride,
-    nk_size_t key_value_gradient_stride, nk_f32_t scale, nk_diagonal_band_t band, nk_size_t tasks_begin,
-    nk_size_t tasks_end) {
-
+    nk_size_t key_value_gradient_stride, nk_f32_t scale, nk_diagonal_band_t band, nk_size_t task_index,
+    nk_size_t key_begin, nk_size_t key_end) {
     nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
-    nk_assert_(header->depth == depth && header->key_value_head_count == key_value_head_count &&
-               key_value_head_count != 0 && head_count % key_value_head_count == 0 && depth % 16 == 0);
-    nk_size_t const segment_count = header->segments;
-    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(key_value_packed);
-    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(key_value_packed, segment_count);
-    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(key_value_packed, segment_count);
-    char const *payload_base = (char const *)key_value_packed + sizeof(*header) +
-                               nk_attention_pack_directory_size_(segment_count);
+    nk_size_t const key_value_head_count = header->key_value_head_count;
+    nk_size_t const segment_index = task_index / key_value_head_count,
+                    key_value_head_index = task_index % key_value_head_count;
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(key_value_packed, header->segments);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(key_value_packed, header->segments);
     nk_u8_t const *query_codes = (nk_u8_t const *)queries->elements, *query_scales = (nk_u8_t const *)queries->scales;
     nk_size_t const query_scales_stride = query_stride / 8, row_bytes = depth / 2 + depth / 16;
     nk_size_t const output_stride_floats = output_stride / sizeof(nk_f32_t);
@@ -3055,53 +3270,143 @@ NUMKONG_INLINE void nk_attention_backward_nvfp4_serial_(
     nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_serial_(query_tensor_scale,
                                                                            header->key_tensor_scale);
     nk_f32_t const scale2 = scale * NUMKONG_F32_LOG2E_ * factor.mantissa;
+    nk_size_t const position_count = key_lengths[segment_index];
+    nk_size_t const row_count = query_offsets[segment_index + 1] - query_offsets[segment_index];
+    nk_i64_t const first_position = nk_attention_first_position_serial_(row_count, position_count);
+    nk_size_t const first_gradient = (key_offsets[segment_index] + key_begin) * gradient_stride_floats +
+                                     key_value_head_index * depth;
+    nk_size_t const head_end = (key_value_head_index + 1) * head_group_size;
+    for (nk_size_t head_index = key_value_head_index * head_group_size; head_index < head_end; head_index++) {
+        for (nk_size_t row_index = 0; row_index < row_count; row_index++) {
+            nk_size_t const token = query_offsets[segment_index] + row_index;
+            nk_size_t visible_begin, visible_end;
+            nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_index, position_count, &visible_begin,
+                                        &visible_end);
+            if (visible_begin < key_begin) visible_begin = key_begin;
+            if (visible_end > key_end) visible_end = key_end;
+            if (visible_begin >= visible_end) continue;
+            nk_size_t const first_output = token * output_stride_floats + head_index * depth;
+            nk_f32_t const *output_row = output + first_output;
+            nk_f32_t const *output_gradient_row = output_gradient + first_output;
+            nk_f32_t row_dot = 0;
+            for (nk_size_t channel_index = 0; channel_index < depth; channel_index++)
+                row_dot += output_gradient_row[channel_index] * output_row[channel_index];
+            nk_attention_backward_row_nvfp4_serial_(
+                query_codes + token * query_stride + head_index * depth / 2,
+                query_scales + token * query_scales_stride + head_index * depth / 16, keys, values, row_bytes,
+                visible_begin - key_begin, visible_end - key_begin, depth, output_gradient_row, output_row, row_dot,
+                log_sum_exp[token * head_count + head_index] * NUMKONG_F32_LOG2E_, scale, scale2, factor.exponent,
+                query_tensor_scale, header->value_tensor_scale,
+                query_gradient + token * query_gradient_stride_floats + head_index * depth,
+                key_gradient + first_gradient, value_gradient + first_gradient, gradient_stride_floats);
+        }
+    }
+}
 
+/** Applies the key tensor scale to the query gradient rows of task @p task_index, once every key
+ *  range has been summed into them. */
+NUMKONG_INLINE void nk_attention_backward_end_nvfp4_serial_(void const *key_value_packed, nk_f32_t *query_gradient,
+                                                            nk_size_t head_count, nk_size_t depth,
+                                                            nk_u32_t const *query_offsets,
+                                                            nk_size_t query_gradient_stride, nk_size_t task_index) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const key_value_head_count = header->key_value_head_count;
+    nk_size_t const segment_index = task_index / key_value_head_count,
+                    key_value_head_index = task_index % key_value_head_count;
+    nk_size_t const group_values = head_count / key_value_head_count * depth;
+    nk_size_t const query_gradient_stride_floats = query_gradient_stride / sizeof(nk_f32_t);
+    for (nk_size_t token = query_offsets[segment_index]; token < query_offsets[segment_index + 1]; token++)
+        for (nk_size_t channel_index = 0; channel_index < group_values; channel_index++)
+            query_gradient[token * query_gradient_stride_floats + key_value_head_index * group_values +
+                           channel_index] *= header->key_tensor_scale;
+}
+
+/** NVFP4 attention backward over serial's raw rows, which tiers that rearrange codes and scales
+ *  restore into a workspace panel by panel. */
+NUMKONG_INLINE void nk_attention_backward_nvfp4_serial_(
+    nk_nvfp4_cref_t const *queries, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_f32_t *key_gradient,
+    nk_f32_t *value_gradient, nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_size_t query_gradient_stride,
+    nk_size_t key_value_gradient_stride, nk_f32_t scale, nk_diagonal_band_t band, nk_size_t tasks_begin,
+    nk_size_t tasks_end) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_assert_(header->depth == depth && header->key_value_head_count == key_value_head_count &&
+               key_value_head_count != 0 && head_count % key_value_head_count == 0 && depth % 16 == 0);
+    nk_size_t const segment_count = header->segments, row_bytes = depth / 2 + depth / 16;
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(key_value_packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(key_value_packed, segment_count);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(key_value_packed, segment_count);
+    nk_u8_t const *payload_base = (nk_u8_t const *)key_value_packed + sizeof(*header) +
+                                  nk_attention_pack_directory_size_(segment_count);
     if (tasks_end > segment_count * key_value_head_count) tasks_end = segment_count * key_value_head_count;
-    for (nk_size_t task_idx = tasks_begin; task_idx < tasks_end; task_idx++) {
-        nk_size_t const segment_idx = task_idx / key_value_head_count,
-                        key_value_head_idx = task_idx % key_value_head_count;
-        nk_size_t const position_count = key_lengths[segment_idx];
-        nk_size_t const slot_positions = nk_attention_pack_slot_serial_(key_offsets, segment_idx);
-        nk_size_t const row_count = query_offsets[segment_idx + 1] - query_offsets[segment_idx];
-        nk_i64_t const first_position = nk_attention_first_position_serial_(row_count, position_count);
-        nk_size_t const plane_bytes = slot_positions * row_bytes;
-        nk_u8_t const *keys_plane = (nk_u8_t const *)(payload_base + payload_offsets[segment_idx]) +
-                                    key_value_head_idx * plane_bytes;
-        nk_u8_t const *values_plane = keys_plane + key_value_head_count * plane_bytes;
-        nk_size_t const first_gradient = key_offsets[segment_idx] * gradient_stride_floats + key_value_head_idx * depth;
-        for (nk_size_t position_idx = 0; position_idx < position_count; position_idx++)
-            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                key_gradient[first_gradient + position_idx * gradient_stride_floats + channel_idx] = 0;
-                value_gradient[first_gradient + position_idx * gradient_stride_floats + channel_idx] = 0;
-            }
+    for (nk_size_t task_index = tasks_begin; task_index < tasks_end; task_index++) {
+        nk_size_t const segment_index = task_index / key_value_head_count;
+        nk_size_t const plane_bytes = nk_attention_pack_slot_serial_(key_offsets, segment_index) * row_bytes;
+        nk_u8_t const *keys = payload_base + payload_offsets[segment_index] +
+                              task_index % key_value_head_count * plane_bytes;
+        nk_attention_backward_begin_serial_(key_value_packed, query_gradient, key_gradient, value_gradient, head_count,
+                                            depth, query_offsets, query_gradient_stride, key_value_gradient_stride,
+                                            task_index);
+        nk_attention_backward_keys_nvfp4_serial_(
+            queries, key_value_packed, keys, keys + key_value_head_count * plane_bytes, output, output_gradient,
+            log_sum_exp, query_gradient, key_gradient, value_gradient, head_count, depth, query_offsets, query_stride,
+            output_stride, query_gradient_stride, key_value_gradient_stride, scale, band, task_index, 0,
+            key_lengths[segment_index]);
+        nk_attention_backward_end_nvfp4_serial_(key_value_packed, query_gradient, head_count, depth, query_offsets,
+                                                query_gradient_stride, task_index);
+    }
+}
 
-        nk_size_t const head_end = (key_value_head_idx + 1) * head_group_size;
-        for (nk_size_t head_idx = key_value_head_idx * head_group_size; head_idx < head_end; head_idx++) {
-            for (nk_size_t row_idx = 0; row_idx < row_count; row_idx++) {
-                nk_size_t const token = query_offsets[segment_idx] + row_idx;
-                nk_u8_t const *query_row = query_codes + token * query_stride + head_idx * depth / 2;
-                nk_u8_t const *query_row_scales = query_scales + token * query_scales_stride + head_idx * depth / 16;
-                nk_size_t const first_output = token * output_stride_floats + head_idx * depth;
-                nk_f32_t const *output_row = output + first_output;
-                nk_f32_t const *output_gradient_row = output_gradient + first_output;
-                nk_f32_t *query_gradient_row = query_gradient + token * query_gradient_stride_floats + head_idx * depth;
-                nk_f32_t const log_sum_exp2 = log_sum_exp[token * head_count + head_idx] * NUMKONG_F32_LOG2E_;
-                nk_f32_t row_dot = 0;
-                for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                    row_dot += output_gradient_row[channel_idx] * output_row[channel_idx];
-                    query_gradient_row[channel_idx] = 0;
-                }
-                nk_size_t key_begin, key_end;
-                nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
-                                            &key_end);
-                nk_attention_backward_row_nvfp4_serial_(
-                    query_row, query_row_scales, keys_plane, values_plane, row_bytes, key_begin, key_end, depth,
-                    output_gradient_row, row_dot, log_sum_exp2, scale, scale2, factor.exponent, query_tensor_scale,
-                    header->value_tensor_scale, query_gradient_row, key_gradient + first_gradient,
-                    value_gradient + first_gradient, gradient_stride_floats);
-                for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
-                    query_gradient_row[channel_idx] *= header->key_tensor_scale;
+/** One query row's gradients over keys @p key_begin up to @p key_end of the planes, whose rows
+ *  sit @p row_bytes apart; dK takes Q · dS before the query base. */
+NUMKONG_INLINE void nk_attention_backward_row_mxfp4_serial_(
+    nk_u8_t const *query_row, nk_u8_t const *query_row_scales, nk_i32_t query_base, nk_u8_t const *keys_plane,
+    nk_i8_t key_exponent, nk_u8_t const *values_plane, nk_i8_t value_exponent, nk_i32_t value_base, nk_size_t row_bytes,
+    nk_size_t key_begin, nk_size_t key_end, nk_size_t depth, nk_f32_t const *output_gradient_row,
+    nk_f32_t const *output_row, nk_f32_t row_dot, nk_f32_t log_sum_exp2, nk_f32_t scale, nk_f32_t scale2,
+    nk_f32_t *query_gradient_row, nk_f32_t *key_gradients, nk_f32_t *value_gradients,
+    nk_size_t gradient_stride_floats) {
+    for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
+        nk_u8_t const *key_row = keys_plane + position_idx * row_bytes;
+        nk_u8_t const *value_row = values_plane + position_idx * row_bytes;
+        nk_f32_t weight_gradient = 0;
+        for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
+            weight_gradient += output_gradient_row[channel_idx] *
+                               nk_attention_plane_mxfp4_serial_(value_row, value_exponent, depth, channel_idx);
+        nk_f32_t const weight = nk_f32_exp2_serial_(
+            nk_attention_score_mxfp4_serial_(query_row, query_row_scales, key_row, key_exponent, depth, scale2) -
+            log_sum_exp2);
+        nk_f32_t score_gradient = weight * (nk_scale_f32_serial_(weight_gradient, value_base) - row_dot) * scale;
+        if (!nk_f32_is_finite_serial_(score_gradient)) {
+            nk_i32_t largest = -(1 << 30), exponent;
+            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+                nk_f32_t const value = nk_attention_plane_mxfp4_serial_(value_row, value_exponent, depth, channel_idx);
+                nk_f32_t const term = nk_attention_backward_centered_serial_(
+                    output_gradient_row[channel_idx], value, value_base, output_row[channel_idx], &exponent);
+                largest = term != 0 && nk_f32_is_finite_serial_(term) && exponent > largest ? exponent : largest;
             }
+            // Terms sum under 2 to half the exponent range, so the small ones stay normal
+            nk_i32_t const base = largest - FLT_MAX_EXP / 2;
+            nk_f32_t centered = 0, compensation = 0;
+            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+                nk_f32_t const value = nk_attention_plane_mxfp4_serial_(value_row, value_exponent, depth, channel_idx);
+                nk_f32_t const term = nk_attention_backward_centered_serial_(
+                    output_gradient_row[channel_idx], value, value_base, output_row[channel_idx], &exponent);
+                nk_f32_two_sum_serial_(&centered, &compensation, nk_scale_f32_serial_(term, exponent - base));
+            }
+            score_gradient = nk_attention_backward_recentered_serial_(score_gradient, centered + compensation, base,
+                                                                      weight, scale);
+        }
+        nk_f32_t *key_gradient_row = key_gradients + position_idx * gradient_stride_floats;
+        nk_f32_t *value_gradient_row = value_gradients + position_idx * gradient_stride_floats;
+        for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+            value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
+            query_gradient_row[channel_idx] += score_gradient * nk_attention_plane_mxfp4_serial_(key_row, key_exponent,
+                                                                                                 depth, channel_idx);
+            key_gradient_row[channel_idx] += nk_scale_f32_serial_(
+                score_gradient * nk_attention_load_mxfp4_serial_(query_row, query_row_scales, channel_idx, query_base),
+                query_base);
         }
     }
 }
@@ -3166,6 +3471,9 @@ NUMKONG_INLINE void nk_attention_backward_mxfp4_serial_(
                 nk_size_t const token = query_offsets[segment_idx] + row_idx;
                 nk_u8_t const *query_row = query_codes + token * query_stride + head_idx * depth / 2;
                 nk_u8_t const *query_row_scales = query_scales + token * query_scales_stride + head_idx * depth / 32;
+                // dK takes the query row's base apart, so codes under 2¹²⁷ scales stay finite
+                nk_i32_t const query_base = nk_attention_plane_base_serial_(
+                    nk_attention_plane_exponent_ue8m0_(query_row_scales, depth / 32, 1, depth / 32));
                 nk_size_t const first_output = token * output_stride_floats + head_idx * depth;
                 nk_f32_t const *output_row = output + first_output;
                 nk_f32_t const *output_gradient_row = output_gradient + first_output;
@@ -3179,37 +3487,70 @@ NUMKONG_INLINE void nk_attention_backward_mxfp4_serial_(
                 nk_size_t key_begin, key_end;
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
-                for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
-                    nk_u8_t const *key_row = keys_plane + position_idx * row_bytes;
-                    nk_u8_t const *value_row = values_plane + position_idx * row_bytes;
-                    nk_f32_t weight_gradient = 0;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
-                        weight_gradient += output_gradient_row[channel_idx] *
-                                           nk_attention_plane_mxfp4_serial_(value_row, value_exponent, depth,
-                                                                            channel_idx);
-                    nk_f32_t const weight = nk_f32_exp2_serial_(
-                        nk_attention_score_mxfp4_serial_(query_row, query_row_scales, key_row, key_exponent, depth,
-                                                         scale2) -
-                        log_sum_exp2);
-                    nk_f32_t const score_gradient = weight *
-                                                    (nk_scale_f32_serial_(weight_gradient, value_base) - row_dot) *
-                                                    scale;
-                    nk_f32_t *key_gradient_row = key_gradient + first_gradient + position_idx * gradient_stride_floats;
-                    nk_f32_t *value_gradient_row = value_gradient + first_gradient +
-                                                   position_idx * gradient_stride_floats;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                        value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
-                        query_gradient_row[channel_idx] += score_gradient *
-                                                           nk_attention_plane_mxfp4_serial_(key_row, key_exponent,
-                                                                                            depth, channel_idx);
-                        key_gradient_row[channel_idx] += score_gradient *
-                                                         nk_attention_load_mxfp4_serial_(query_row, query_row_scales,
-                                                                                         channel_idx, 0);
-                    }
-                }
+                nk_attention_backward_row_mxfp4_serial_(
+                    query_row, query_row_scales, query_base, keys_plane, key_exponent, values_plane, value_exponent,
+                    value_base, row_bytes, key_begin, key_end, depth, output_gradient_row, output_row, row_dot,
+                    log_sum_exp2, scale, scale2, query_gradient_row, key_gradient + first_gradient,
+                    value_gradient + first_gradient, gradient_stride_floats);
                 for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
                     query_gradient_row[channel_idx] = nk_scale_f32_serial_(query_gradient_row[channel_idx], key_base);
             }
+        }
+    }
+}
+
+/** One query row's gradients over keys @p key_begin up to @p key_end of the planes, whose rows
+ *  sit @p row_bytes apart; dK takes Q · dS before the query base. */
+NUMKONG_INLINE void nk_attention_backward_row_mxfp6e2m3_serial_(
+    nk_u8_t const *query_row, nk_u8_t const *query_row_scales, nk_i32_t query_base, nk_u8_t const *keys_plane,
+    nk_i8_t key_exponent, nk_u8_t const *values_plane, nk_i8_t value_exponent, nk_i32_t value_base, nk_size_t row_bytes,
+    nk_size_t key_begin, nk_size_t key_end, nk_size_t depth, nk_f32_t const *output_gradient_row,
+    nk_f32_t const *output_row, nk_f32_t row_dot, nk_f32_t log_sum_exp2, nk_f32_t scale, nk_f32_t scale2,
+    nk_f32_t *query_gradient_row, nk_f32_t *key_gradients, nk_f32_t *value_gradients,
+    nk_size_t gradient_stride_floats) {
+    for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
+        nk_u8_t const *key_row = keys_plane + position_idx * row_bytes;
+        nk_u8_t const *value_row = values_plane + position_idx * row_bytes;
+        nk_f32_t weight_gradient = 0;
+        for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
+            weight_gradient += output_gradient_row[channel_idx] *
+                               nk_attention_plane_mxfp6e2m3_serial_(value_row, value_exponent, depth, channel_idx);
+        nk_f32_t const weight = nk_f32_exp2_serial_(
+            nk_attention_score_mxfp6e2m3_serial_(query_row, query_row_scales, key_row, key_exponent, depth, scale2) -
+            log_sum_exp2);
+        nk_f32_t score_gradient = weight * (nk_scale_f32_serial_(weight_gradient, value_base) - row_dot) * scale;
+        if (!nk_f32_is_finite_serial_(score_gradient)) {
+            nk_i32_t largest = -(1 << 30), exponent;
+            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+                nk_f32_t const value = nk_attention_plane_mxfp6e2m3_serial_(value_row, value_exponent, depth,
+                                                                            channel_idx);
+                nk_f32_t const term = nk_attention_backward_centered_serial_(
+                    output_gradient_row[channel_idx], value, value_base, output_row[channel_idx], &exponent);
+                largest = term != 0 && nk_f32_is_finite_serial_(term) && exponent > largest ? exponent : largest;
+            }
+            // Terms sum under 2 to half the exponent range, so the small ones stay normal
+            nk_i32_t const base = largest - FLT_MAX_EXP / 2;
+            nk_f32_t centered = 0, compensation = 0;
+            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+                nk_f32_t const value = nk_attention_plane_mxfp6e2m3_serial_(value_row, value_exponent, depth,
+                                                                            channel_idx);
+                nk_f32_t const term = nk_attention_backward_centered_serial_(
+                    output_gradient_row[channel_idx], value, value_base, output_row[channel_idx], &exponent);
+                nk_f32_two_sum_serial_(&centered, &compensation, nk_scale_f32_serial_(term, exponent - base));
+            }
+            score_gradient = nk_attention_backward_recentered_serial_(score_gradient, centered + compensation, base,
+                                                                      weight, scale);
+        }
+        nk_f32_t *key_gradient_row = key_gradients + position_idx * gradient_stride_floats;
+        nk_f32_t *value_gradient_row = value_gradients + position_idx * gradient_stride_floats;
+        for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+            value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
+            query_gradient_row[channel_idx] += score_gradient * nk_attention_plane_mxfp6e2m3_serial_(
+                                                                    key_row, key_exponent, depth, channel_idx);
+            key_gradient_row[channel_idx] += nk_scale_f32_serial_(
+                score_gradient *
+                    nk_attention_load_mxfp6e2m3_serial_(query_row, query_row_scales, channel_idx, query_base),
+                query_base);
         }
     }
 }
@@ -3272,6 +3613,9 @@ NUMKONG_INLINE void nk_attention_backward_mxfp6e2m3_serial_(
                 nk_size_t const token = query_offsets[segment_idx] + row_idx;
                 nk_u8_t const *query_row = query_codes + token * query_stride + head_idx * depth;
                 nk_u8_t const *query_row_scales = query_scales + token * query_scales_stride + head_idx * depth / 32;
+                // dK takes the query row's base apart, so codes under 2¹²⁷ scales stay finite
+                nk_i32_t const query_base = nk_attention_plane_base_serial_(
+                    nk_attention_plane_exponent_ue8m0_(query_row_scales, depth / 32, 1, depth / 32));
                 nk_size_t const first_output = token * output_stride_floats + head_idx * depth;
                 nk_f32_t const *output_row = output + first_output;
                 nk_f32_t const *output_gradient_row = output_gradient + first_output;
@@ -3285,37 +3629,70 @@ NUMKONG_INLINE void nk_attention_backward_mxfp6e2m3_serial_(
                 nk_size_t key_begin, key_end;
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
-                for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
-                    nk_u8_t const *key_row = keys_plane + position_idx * row_bytes;
-                    nk_u8_t const *value_row = values_plane + position_idx * row_bytes;
-                    nk_f32_t weight_gradient = 0;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
-                        weight_gradient += output_gradient_row[channel_idx] *
-                                           nk_attention_plane_mxfp6e2m3_serial_(value_row, value_exponent, depth,
-                                                                                channel_idx);
-                    nk_f32_t const weight = nk_f32_exp2_serial_(
-                        nk_attention_score_mxfp6e2m3_serial_(query_row, query_row_scales, key_row, key_exponent, depth,
-                                                             scale2) -
-                        log_sum_exp2);
-                    nk_f32_t const score_gradient = weight *
-                                                    (nk_scale_f32_serial_(weight_gradient, value_base) - row_dot) *
-                                                    scale;
-                    nk_f32_t *key_gradient_row = key_gradient + first_gradient + position_idx * gradient_stride_floats;
-                    nk_f32_t *value_gradient_row = value_gradient + first_gradient +
-                                                   position_idx * gradient_stride_floats;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                        value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
-                        query_gradient_row[channel_idx] += score_gradient *
-                                                           nk_attention_plane_mxfp6e2m3_serial_(key_row, key_exponent,
-                                                                                                depth, channel_idx);
-                        key_gradient_row[channel_idx] += score_gradient *
-                                                         nk_attention_load_mxfp6e2m3_serial_(
-                                                             query_row, query_row_scales, channel_idx, 0);
-                    }
-                }
+                nk_attention_backward_row_mxfp6e2m3_serial_(
+                    query_row, query_row_scales, query_base, keys_plane, key_exponent, values_plane, value_exponent,
+                    value_base, row_bytes, key_begin, key_end, depth, output_gradient_row, output_row, row_dot,
+                    log_sum_exp2, scale, scale2, query_gradient_row, key_gradient + first_gradient,
+                    value_gradient + first_gradient, gradient_stride_floats);
                 for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
                     query_gradient_row[channel_idx] = nk_scale_f32_serial_(query_gradient_row[channel_idx], key_base);
             }
+        }
+    }
+}
+
+/** One query row's gradients over keys @p key_begin up to @p key_end of the planes, whose rows
+ *  sit @p row_bytes apart; dK takes Q · dS before the query base. */
+NUMKONG_INLINE void nk_attention_backward_row_mxfp6e3m2_serial_(
+    nk_u8_t const *query_row, nk_u8_t const *query_row_scales, nk_i32_t query_base, nk_u8_t const *keys_plane,
+    nk_i8_t key_exponent, nk_u8_t const *values_plane, nk_i8_t value_exponent, nk_i32_t value_base, nk_size_t row_bytes,
+    nk_size_t key_begin, nk_size_t key_end, nk_size_t depth, nk_f32_t const *output_gradient_row,
+    nk_f32_t const *output_row, nk_f32_t row_dot, nk_f32_t log_sum_exp2, nk_f32_t scale, nk_f32_t scale2,
+    nk_f32_t *query_gradient_row, nk_f32_t *key_gradients, nk_f32_t *value_gradients,
+    nk_size_t gradient_stride_floats) {
+    for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
+        nk_u8_t const *key_row = keys_plane + position_idx * row_bytes;
+        nk_u8_t const *value_row = values_plane + position_idx * row_bytes;
+        nk_f32_t weight_gradient = 0;
+        for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
+            weight_gradient += output_gradient_row[channel_idx] *
+                               nk_attention_plane_mxfp6e3m2_serial_(value_row, value_exponent, depth, channel_idx);
+        nk_f32_t const weight = nk_f32_exp2_serial_(
+            nk_attention_score_mxfp6e3m2_serial_(query_row, query_row_scales, key_row, key_exponent, depth, scale2) -
+            log_sum_exp2);
+        nk_f32_t score_gradient = weight * (nk_scale_f32_serial_(weight_gradient, value_base) - row_dot) * scale;
+        if (!nk_f32_is_finite_serial_(score_gradient)) {
+            nk_i32_t largest = -(1 << 30), exponent;
+            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+                nk_f32_t const value = nk_attention_plane_mxfp6e3m2_serial_(value_row, value_exponent, depth,
+                                                                            channel_idx);
+                nk_f32_t const term = nk_attention_backward_centered_serial_(
+                    output_gradient_row[channel_idx], value, value_base, output_row[channel_idx], &exponent);
+                largest = term != 0 && nk_f32_is_finite_serial_(term) && exponent > largest ? exponent : largest;
+            }
+            // Terms sum under 2 to half the exponent range, so the small ones stay normal
+            nk_i32_t const base = largest - FLT_MAX_EXP / 2;
+            nk_f32_t centered = 0, compensation = 0;
+            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+                nk_f32_t const value = nk_attention_plane_mxfp6e3m2_serial_(value_row, value_exponent, depth,
+                                                                            channel_idx);
+                nk_f32_t const term = nk_attention_backward_centered_serial_(
+                    output_gradient_row[channel_idx], value, value_base, output_row[channel_idx], &exponent);
+                nk_f32_two_sum_serial_(&centered, &compensation, nk_scale_f32_serial_(term, exponent - base));
+            }
+            score_gradient = nk_attention_backward_recentered_serial_(score_gradient, centered + compensation, base,
+                                                                      weight, scale);
+        }
+        nk_f32_t *key_gradient_row = key_gradients + position_idx * gradient_stride_floats;
+        nk_f32_t *value_gradient_row = value_gradients + position_idx * gradient_stride_floats;
+        for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+            value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
+            query_gradient_row[channel_idx] += score_gradient * nk_attention_plane_mxfp6e3m2_serial_(
+                                                                    key_row, key_exponent, depth, channel_idx);
+            key_gradient_row[channel_idx] += nk_scale_f32_serial_(
+                score_gradient *
+                    nk_attention_load_mxfp6e3m2_serial_(query_row, query_row_scales, channel_idx, query_base),
+                query_base);
         }
     }
 }
@@ -3378,6 +3755,9 @@ NUMKONG_INLINE void nk_attention_backward_mxfp6e3m2_serial_(
                 nk_size_t const token = query_offsets[segment_idx] + row_idx;
                 nk_u8_t const *query_row = query_codes + token * query_stride + head_idx * depth;
                 nk_u8_t const *query_row_scales = query_scales + token * query_scales_stride + head_idx * depth / 32;
+                // dK takes the query row's base apart, so codes under 2¹²⁷ scales stay finite
+                nk_i32_t const query_base = nk_attention_plane_base_serial_(
+                    nk_attention_plane_exponent_ue8m0_(query_row_scales, depth / 32, 1, depth / 32));
                 nk_size_t const first_output = token * output_stride_floats + head_idx * depth;
                 nk_f32_t const *output_row = output + first_output;
                 nk_f32_t const *output_gradient_row = output_gradient + first_output;
@@ -3391,37 +3771,70 @@ NUMKONG_INLINE void nk_attention_backward_mxfp6e3m2_serial_(
                 nk_size_t key_begin, key_end;
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
-                for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
-                    nk_u8_t const *key_row = keys_plane + position_idx * row_bytes;
-                    nk_u8_t const *value_row = values_plane + position_idx * row_bytes;
-                    nk_f32_t weight_gradient = 0;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
-                        weight_gradient += output_gradient_row[channel_idx] *
-                                           nk_attention_plane_mxfp6e3m2_serial_(value_row, value_exponent, depth,
-                                                                                channel_idx);
-                    nk_f32_t const weight = nk_f32_exp2_serial_(
-                        nk_attention_score_mxfp6e3m2_serial_(query_row, query_row_scales, key_row, key_exponent, depth,
-                                                             scale2) -
-                        log_sum_exp2);
-                    nk_f32_t const score_gradient = weight *
-                                                    (nk_scale_f32_serial_(weight_gradient, value_base) - row_dot) *
-                                                    scale;
-                    nk_f32_t *key_gradient_row = key_gradient + first_gradient + position_idx * gradient_stride_floats;
-                    nk_f32_t *value_gradient_row = value_gradient + first_gradient +
-                                                   position_idx * gradient_stride_floats;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                        value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
-                        query_gradient_row[channel_idx] += score_gradient *
-                                                           nk_attention_plane_mxfp6e3m2_serial_(key_row, key_exponent,
-                                                                                                depth, channel_idx);
-                        key_gradient_row[channel_idx] += score_gradient *
-                                                         nk_attention_load_mxfp6e3m2_serial_(
-                                                             query_row, query_row_scales, channel_idx, 0);
-                    }
-                }
+                nk_attention_backward_row_mxfp6e3m2_serial_(
+                    query_row, query_row_scales, query_base, keys_plane, key_exponent, values_plane, value_exponent,
+                    value_base, row_bytes, key_begin, key_end, depth, output_gradient_row, output_row, row_dot,
+                    log_sum_exp2, scale, scale2, query_gradient_row, key_gradient + first_gradient,
+                    value_gradient + first_gradient, gradient_stride_floats);
                 for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
                     query_gradient_row[channel_idx] = nk_scale_f32_serial_(query_gradient_row[channel_idx], key_base);
             }
+        }
+    }
+}
+
+/** One query row's gradients over keys @p key_begin up to @p key_end of the planes, whose rows
+ *  sit @p row_bytes apart; dK takes Q · dS before the query base. */
+NUMKONG_INLINE void nk_attention_backward_row_mxfp8e4m3_serial_(
+    nk_u8_t const *query_row, nk_u8_t const *query_row_scales, nk_i32_t query_base, nk_u8_t const *keys_plane,
+    nk_i8_t key_exponent, nk_u8_t const *values_plane, nk_i8_t value_exponent, nk_i32_t value_base, nk_size_t row_bytes,
+    nk_size_t key_begin, nk_size_t key_end, nk_size_t depth, nk_f32_t const *output_gradient_row,
+    nk_f32_t const *output_row, nk_f32_t row_dot, nk_f32_t log_sum_exp2, nk_f32_t scale, nk_f32_t scale2,
+    nk_f32_t *query_gradient_row, nk_f32_t *key_gradients, nk_f32_t *value_gradients,
+    nk_size_t gradient_stride_floats) {
+    for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
+        nk_u8_t const *key_row = keys_plane + position_idx * row_bytes;
+        nk_u8_t const *value_row = values_plane + position_idx * row_bytes;
+        nk_f32_t weight_gradient = 0;
+        for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
+            weight_gradient += output_gradient_row[channel_idx] *
+                               nk_attention_plane_mxfp8e4m3_serial_(value_row, value_exponent, depth, channel_idx);
+        nk_f32_t const weight = nk_f32_exp2_serial_(
+            nk_attention_score_mxfp8e4m3_serial_(query_row, query_row_scales, key_row, key_exponent, depth, scale2) -
+            log_sum_exp2);
+        nk_f32_t score_gradient = weight * (nk_scale_f32_serial_(weight_gradient, value_base) - row_dot) * scale;
+        if (!nk_f32_is_finite_serial_(score_gradient)) {
+            nk_i32_t largest = -(1 << 30), exponent;
+            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+                nk_f32_t const value = nk_attention_plane_mxfp8e4m3_serial_(value_row, value_exponent, depth,
+                                                                            channel_idx);
+                nk_f32_t const term = nk_attention_backward_centered_serial_(
+                    output_gradient_row[channel_idx], value, value_base, output_row[channel_idx], &exponent);
+                largest = term != 0 && nk_f32_is_finite_serial_(term) && exponent > largest ? exponent : largest;
+            }
+            // Terms sum under 2 to half the exponent range, so the small ones stay normal
+            nk_i32_t const base = largest - FLT_MAX_EXP / 2;
+            nk_f32_t centered = 0, compensation = 0;
+            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+                nk_f32_t const value = nk_attention_plane_mxfp8e4m3_serial_(value_row, value_exponent, depth,
+                                                                            channel_idx);
+                nk_f32_t const term = nk_attention_backward_centered_serial_(
+                    output_gradient_row[channel_idx], value, value_base, output_row[channel_idx], &exponent);
+                nk_f32_two_sum_serial_(&centered, &compensation, nk_scale_f32_serial_(term, exponent - base));
+            }
+            score_gradient = nk_attention_backward_recentered_serial_(score_gradient, centered + compensation, base,
+                                                                      weight, scale);
+        }
+        nk_f32_t *key_gradient_row = key_gradients + position_idx * gradient_stride_floats;
+        nk_f32_t *value_gradient_row = value_gradients + position_idx * gradient_stride_floats;
+        for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+            value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
+            query_gradient_row[channel_idx] += score_gradient * nk_attention_plane_mxfp8e4m3_serial_(
+                                                                    key_row, key_exponent, depth, channel_idx);
+            key_gradient_row[channel_idx] += nk_scale_f32_serial_(
+                score_gradient *
+                    nk_attention_load_mxfp8e4m3_serial_(query_row, query_row_scales, channel_idx, query_base),
+                query_base);
         }
     }
 }
@@ -3484,6 +3897,9 @@ NUMKONG_INLINE void nk_attention_backward_mxfp8e4m3_serial_(
                 nk_size_t const token = query_offsets[segment_idx] + row_idx;
                 nk_u8_t const *query_row = query_codes + token * query_stride + head_idx * depth;
                 nk_u8_t const *query_row_scales = query_scales + token * query_scales_stride + head_idx * depth / 32;
+                // dK takes the query row's base apart, so codes under 2¹²⁷ scales stay finite
+                nk_i32_t const query_base = nk_attention_plane_base_serial_(
+                    nk_attention_plane_exponent_ue8m0_(query_row_scales, depth / 32, 1, depth / 32));
                 nk_size_t const first_output = token * output_stride_floats + head_idx * depth;
                 nk_f32_t const *output_row = output + first_output;
                 nk_f32_t const *output_gradient_row = output_gradient + first_output;
@@ -3497,37 +3913,70 @@ NUMKONG_INLINE void nk_attention_backward_mxfp8e4m3_serial_(
                 nk_size_t key_begin, key_end;
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
-                for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
-                    nk_u8_t const *key_row = keys_plane + position_idx * row_bytes;
-                    nk_u8_t const *value_row = values_plane + position_idx * row_bytes;
-                    nk_f32_t weight_gradient = 0;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
-                        weight_gradient += output_gradient_row[channel_idx] *
-                                           nk_attention_plane_mxfp8e4m3_serial_(value_row, value_exponent, depth,
-                                                                                channel_idx);
-                    nk_f32_t const weight = nk_f32_exp2_serial_(
-                        nk_attention_score_mxfp8e4m3_serial_(query_row, query_row_scales, key_row, key_exponent, depth,
-                                                             scale2) -
-                        log_sum_exp2);
-                    nk_f32_t const score_gradient = weight *
-                                                    (nk_scale_f32_serial_(weight_gradient, value_base) - row_dot) *
-                                                    scale;
-                    nk_f32_t *key_gradient_row = key_gradient + first_gradient + position_idx * gradient_stride_floats;
-                    nk_f32_t *value_gradient_row = value_gradient + first_gradient +
-                                                   position_idx * gradient_stride_floats;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                        value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
-                        query_gradient_row[channel_idx] += score_gradient *
-                                                           nk_attention_plane_mxfp8e4m3_serial_(key_row, key_exponent,
-                                                                                                depth, channel_idx);
-                        key_gradient_row[channel_idx] += score_gradient *
-                                                         nk_attention_load_mxfp8e4m3_serial_(
-                                                             query_row, query_row_scales, channel_idx, 0);
-                    }
-                }
+                nk_attention_backward_row_mxfp8e4m3_serial_(
+                    query_row, query_row_scales, query_base, keys_plane, key_exponent, values_plane, value_exponent,
+                    value_base, row_bytes, key_begin, key_end, depth, output_gradient_row, output_row, row_dot,
+                    log_sum_exp2, scale, scale2, query_gradient_row, key_gradient + first_gradient,
+                    value_gradient + first_gradient, gradient_stride_floats);
                 for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
                     query_gradient_row[channel_idx] = nk_scale_f32_serial_(query_gradient_row[channel_idx], key_base);
             }
+        }
+    }
+}
+
+/** One query row's gradients over keys @p key_begin up to @p key_end of the planes, whose rows
+ *  sit @p row_bytes apart; dK takes Q · dS before the query base. */
+NUMKONG_INLINE void nk_attention_backward_row_mxfp8e5m2_serial_(
+    nk_u8_t const *query_row, nk_u8_t const *query_row_scales, nk_i32_t query_base, nk_u8_t const *keys_plane,
+    nk_i8_t key_exponent, nk_u8_t const *values_plane, nk_i8_t value_exponent, nk_i32_t value_base, nk_size_t row_bytes,
+    nk_size_t key_begin, nk_size_t key_end, nk_size_t depth, nk_f32_t const *output_gradient_row,
+    nk_f32_t const *output_row, nk_f32_t row_dot, nk_f32_t log_sum_exp2, nk_f32_t scale, nk_f32_t scale2,
+    nk_f32_t *query_gradient_row, nk_f32_t *key_gradients, nk_f32_t *value_gradients,
+    nk_size_t gradient_stride_floats) {
+    for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
+        nk_u8_t const *key_row = keys_plane + position_idx * row_bytes;
+        nk_u8_t const *value_row = values_plane + position_idx * row_bytes;
+        nk_f32_t weight_gradient = 0;
+        for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
+            weight_gradient += output_gradient_row[channel_idx] *
+                               nk_attention_plane_mxfp8e5m2_serial_(value_row, value_exponent, depth, channel_idx);
+        nk_f32_t const weight = nk_f32_exp2_serial_(
+            nk_attention_score_mxfp8e5m2_serial_(query_row, query_row_scales, key_row, key_exponent, depth, scale2) -
+            log_sum_exp2);
+        nk_f32_t score_gradient = weight * (nk_scale_f32_serial_(weight_gradient, value_base) - row_dot) * scale;
+        if (!nk_f32_is_finite_serial_(score_gradient)) {
+            nk_i32_t largest = -(1 << 30), exponent;
+            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+                nk_f32_t const value = nk_attention_plane_mxfp8e5m2_serial_(value_row, value_exponent, depth,
+                                                                            channel_idx);
+                nk_f32_t const term = nk_attention_backward_centered_serial_(
+                    output_gradient_row[channel_idx], value, value_base, output_row[channel_idx], &exponent);
+                largest = term != 0 && nk_f32_is_finite_serial_(term) && exponent > largest ? exponent : largest;
+            }
+            // Terms sum under 2 to half the exponent range, so the small ones stay normal
+            nk_i32_t const base = largest - FLT_MAX_EXP / 2;
+            nk_f32_t centered = 0, compensation = 0;
+            for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+                nk_f32_t const value = nk_attention_plane_mxfp8e5m2_serial_(value_row, value_exponent, depth,
+                                                                            channel_idx);
+                nk_f32_t const term = nk_attention_backward_centered_serial_(
+                    output_gradient_row[channel_idx], value, value_base, output_row[channel_idx], &exponent);
+                nk_f32_two_sum_serial_(&centered, &compensation, nk_scale_f32_serial_(term, exponent - base));
+            }
+            score_gradient = nk_attention_backward_recentered_serial_(score_gradient, centered + compensation, base,
+                                                                      weight, scale);
+        }
+        nk_f32_t *key_gradient_row = key_gradients + position_idx * gradient_stride_floats;
+        nk_f32_t *value_gradient_row = value_gradients + position_idx * gradient_stride_floats;
+        for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
+            value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
+            query_gradient_row[channel_idx] += score_gradient * nk_attention_plane_mxfp8e5m2_serial_(
+                                                                    key_row, key_exponent, depth, channel_idx);
+            key_gradient_row[channel_idx] += nk_scale_f32_serial_(
+                score_gradient *
+                    nk_attention_load_mxfp8e5m2_serial_(query_row, query_row_scales, channel_idx, query_base),
+                query_base);
         }
     }
 }
@@ -3590,6 +4039,9 @@ NUMKONG_INLINE void nk_attention_backward_mxfp8e5m2_serial_(
                 nk_size_t const token = query_offsets[segment_idx] + row_idx;
                 nk_u8_t const *query_row = query_codes + token * query_stride + head_idx * depth;
                 nk_u8_t const *query_row_scales = query_scales + token * query_scales_stride + head_idx * depth / 32;
+                // dK takes the query row's base apart, so codes under 2¹²⁷ scales stay finite
+                nk_i32_t const query_base = nk_attention_plane_base_serial_(
+                    nk_attention_plane_exponent_ue8m0_(query_row_scales, depth / 32, 1, depth / 32));
                 nk_size_t const first_output = token * output_stride_floats + head_idx * depth;
                 nk_f32_t const *output_row = output + first_output;
                 nk_f32_t const *output_gradient_row = output_gradient + first_output;
@@ -3603,34 +4055,11 @@ NUMKONG_INLINE void nk_attention_backward_mxfp8e5m2_serial_(
                 nk_size_t key_begin, key_end;
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
-                for (nk_size_t position_idx = key_begin; position_idx < key_end; position_idx++) {
-                    nk_u8_t const *key_row = keys_plane + position_idx * row_bytes;
-                    nk_u8_t const *value_row = values_plane + position_idx * row_bytes;
-                    nk_f32_t weight_gradient = 0;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
-                        weight_gradient += output_gradient_row[channel_idx] *
-                                           nk_attention_plane_mxfp8e5m2_serial_(value_row, value_exponent, depth,
-                                                                                channel_idx);
-                    nk_f32_t const weight = nk_f32_exp2_serial_(
-                        nk_attention_score_mxfp8e5m2_serial_(query_row, query_row_scales, key_row, key_exponent, depth,
-                                                             scale2) -
-                        log_sum_exp2);
-                    nk_f32_t const score_gradient = weight *
-                                                    (nk_scale_f32_serial_(weight_gradient, value_base) - row_dot) *
-                                                    scale;
-                    nk_f32_t *key_gradient_row = key_gradient + first_gradient + position_idx * gradient_stride_floats;
-                    nk_f32_t *value_gradient_row = value_gradient + first_gradient +
-                                                   position_idx * gradient_stride_floats;
-                    for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
-                        value_gradient_row[channel_idx] += weight * output_gradient_row[channel_idx];
-                        query_gradient_row[channel_idx] += score_gradient *
-                                                           nk_attention_plane_mxfp8e5m2_serial_(key_row, key_exponent,
-                                                                                                depth, channel_idx);
-                        key_gradient_row[channel_idx] += score_gradient *
-                                                         nk_attention_load_mxfp8e5m2_serial_(
-                                                             query_row, query_row_scales, channel_idx, 0);
-                    }
-                }
+                nk_attention_backward_row_mxfp8e5m2_serial_(
+                    query_row, query_row_scales, query_base, keys_plane, key_exponent, values_plane, value_exponent,
+                    value_base, row_bytes, key_begin, key_end, depth, output_gradient_row, output_row, row_dot,
+                    log_sum_exp2, scale, scale2, query_gradient_row, key_gradient + first_gradient,
+                    value_gradient + first_gradient, gradient_stride_floats);
                 for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
                     query_gradient_row[channel_idx] = nk_scale_f32_serial_(query_gradient_row[channel_idx], key_base);
             }
@@ -3753,9 +4182,9 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_serial(
     if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     nk_attention_backward_bf16_serial_(queries, key_value_packed, output, output_gradient, log_sum_exp, query_gradient,
-                                       key_gradient, value_gradient, head_count, key_value_head_count, depth,
-                                       query_offsets, query_stride, output_stride, query_gradient_stride,
-                                       key_value_gradient_stride, scale, band, tasks_begin, tasks_end);
+                                       key_gradient, value_gradient, head_count, depth, query_offsets, query_stride,
+                                       output_stride, query_gradient_stride, key_value_gradient_stride, scale, band,
+                                       tasks_begin, tasks_end);
     return nk_success_k;
 }
 

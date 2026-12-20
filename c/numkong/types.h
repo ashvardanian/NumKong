@@ -1432,7 +1432,11 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
 #undef NUMKONG_ARCH_X8664_SAPPHIREAMX_
 #define NUMKONG_ARCH_X8664_SAPPHIREAMX_ 1
 #endif
-#if NUMKONG_ARCH_X8664_GENOA_ || NUMKONG_ARCH_X8664_SAPPHIRE_ || NUMKONG_ARCH_X8664_SAPPHIREAMX_
+#if NUMKONG_ARCH_X8664_SAPPHIREAMX_
+#undef NUMKONG_ARCH_X8664_GENOA_
+#define NUMKONG_ARCH_X8664_GENOA_ 1
+#endif
+#if NUMKONG_ARCH_X8664_GENOA_ || NUMKONG_ARCH_X8664_SAPPHIRE_
 #undef NUMKONG_ARCH_X8664_ICELAKE_
 #define NUMKONG_ARCH_X8664_ICELAKE_ 1
 #endif
@@ -1837,11 +1841,13 @@ typedef nk_f64_t nk_fmax_t;
 #define NUMKONG_U8_MAX 255U
 #define NUMKONG_U8_MIN 0x0U
 
-#define NUMKONG_F16_MAX nk_u16_as_f16_(0x7BFF) // IEEE 754 binary16: +65504.0
-#define NUMKONG_F16_MIN nk_u16_as_f16_(0xFBFF) // IEEE 754 binary16: -65504.0
+#define NUMKONG_F16_MAX             nk_u16_as_f16_(0x7BFF) // IEEE 754 binary16: +65504.0
+#define NUMKONG_F16_MIN             nk_u16_as_f16_(0xFBFF) // IEEE 754 binary16: -65504.0
+#define NUMKONG_F16_SMALLEST_NORMAL 0x1p-14                // IEEE 754 binary16: 2⁻¹⁴, its smallest normal
 
-#define NUMKONG_BF16_MAX nk_u16_as_bf16_(0x7F7F) // BFloat16: ~+3.39e38
-#define NUMKONG_BF16_MIN nk_u16_as_bf16_(0xFF7F) // BFloat16: ~-3.39e38
+#define NUMKONG_BF16_MAX             nk_u16_as_bf16_(0x7F7F) // BFloat16: ~+3.39e38
+#define NUMKONG_BF16_MIN             nk_u16_as_bf16_(0xFF7F) // BFloat16: ~-3.39e38
+#define NUMKONG_BF16_SMALLEST_NORMAL 0x1p-126                // BFloat16: 2⁻¹²⁶, its smallest normal
 
 #define NUMKONG_E4M3_MAX 0x7E // FP8 E4M3: +448.0
 #define NUMKONG_E4M3_MIN 0xFE // FP8 E4M3: -448.0

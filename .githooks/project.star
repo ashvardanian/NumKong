@@ -832,6 +832,7 @@ def _helpers_end_in_capability(c):
         "(maxsim|attention)_packed_by",
         "attention_(pack_validate|append_validate|pack_bound|pack_directory|pack_directory_size)",
         "attention_packed_(payload_offsets|key_offsets|key_lengths)",
+        "attention_plane_exponent_ue8m0",
         "chamfers_workspace_validate_(f16|f32|f64|##input_type##)",
         "(shapes_points_in_range|rmsds_points_fit)_(u32|u64|##count_type##)",
         "shapes_pack_fits_f16",

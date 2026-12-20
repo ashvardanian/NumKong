@@ -39,7 +39,7 @@ use core::{ffi::c_void, marker::PhantomData, ptr::null_mut};
 use forkunion as fu;
 
 use crate::{
-    capabilities::{Capabilities, Scope, StatusCode, Stream, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Capabilities, Scope, StatusCode, Stream, Workspace, nk_capability_t, nk_size_t, nk_status_t},
     scalar::Roots,
     tensor::{Allocator, Error, Global, PackedBuffer, Tensor, TensorMut, TensorRef},
     types::{StorageElement, bf16, e4m3, f16},
@@ -136,8 +136,19 @@ unsafe extern "C" {
         key_value_gradient_stride: nk_size_t,
         tasks_begin: nk_size_t,
         tasks_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_attention_packed_gradients_workspace_bf16_best(
+        head_count: nk_size_t,
+        key_value_head_count: nk_size_t,
+        depth: nk_size_t,
+        query_token_count: nk_size_t,
+        keys_before: nk_size_t,
+        keys_after: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -742,6 +753,35 @@ impl Attention for bf16 {
 }
 
 impl bf16 {
+    /// The scratch [`attention_packed_gradients`](Self::attention_packed_gradients) accepts for
+    /// these shapes on `stream`.
+    pub fn attention_packed_gradients_workspace(
+        head_count: usize,
+        heads: usize,
+        depth: usize,
+        query_token_count: usize,
+        keys_before: usize,
+        keys_after: usize,
+        stream: &Stream,
+    ) -> Result<Workspace, Error> {
+        let mut workspace = Workspace::default();
+        unsafe {
+            nk_attention_packed_gradients_workspace_bf16_best(
+                head_count,
+                heads,
+                depth,
+                query_token_count,
+                keys_before,
+                keys_after,
+                &mut workspace,
+                stream.capabilities().bits(),
+                stream.as_raw(),
+            )
+        }
+        .check()?;
+        Ok(workspace)
+    }
+
     /// Compute the gradients of [`attention_packed`](Attention::attention_packed) with respect to
     /// the queries, keys and values over the task window `tasks_begin..tasks_end` of the
     /// `(segment, kv_head)` grid, the end clipped to the grid.
@@ -758,6 +798,10 @@ impl bf16 {
     /// - every gradient buffer must be writable for its extent, and `output` and `output_gradient`
     ///   share `output_stride`
     /// - on a GPU, every buffer must lie in memory the device of `stream` reaches
+    /// - `workspace` must point to `workspace_bytes` writable bytes on a `DEFAULT_ALIGNMENT`
+    ///   boundary, a size that the [`Workspace`] of
+    ///   [`attention_packed_gradients_workspace`](Self::attention_packed_gradients_workspace)
+    ///   accepts
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn attention_packed_gradients(
         head_count: usize,
@@ -782,6 +826,8 @@ impl bf16 {
         key_value_gradient_stride: usize,
         tasks_begin: usize,
         tasks_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
@@ -809,8 +855,8 @@ impl bf16 {
                 key_value_gradient_stride,
                 tasks_begin,
                 tasks_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2510,6 +2556,90 @@ mod tests {
         assert!((causal.as_slice()[0] - 3.5).abs() < 5e-2, "decode sees the whole cache");
         let latest = query.view().attention(&cache, 1, depth, &[0u32, 1], None, 0, 0).unwrap();
         assert!((latest.as_slice()[0] - 7.0).abs() < 5e-2, "a one-key window sees the last key");
+    }
+
+    /// Equal keys and values leave every score gradient zero and give each value gradient row the
+    /// sum of its weights times the output gradient, here one, in the workspace the query sizes.
+    #[test]
+    fn gradients_run_in_the_queried_workspace() {
+        crate::capabilities::configure_cpu_thread().unwrap();
+        let (tokens, depth, all) = (8usize, 8usize, usize::MAX);
+        let keys = Tensor::<bf16>::full(&[tokens, depth], bf16::from_f32(0.1)).unwrap();
+        let offsets = [0u32, tokens as u32];
+        let cache = AttentionPackedMatrix::new(&keys.view(), &keys.view(), depth, &offsets, None).unwrap();
+        let (row_bytes, gradient_bytes) = (depth * size_of::<bf16>(), depth * size_of::<f32>());
+        let (mut output, mut log_sum_exp) = (vec![0f32; tokens * depth], vec![0f32; tokens]);
+        unsafe {
+            bf16::attention_packed(
+                1,
+                1,
+                depth,
+                offsets.as_ptr(),
+                tokens,
+                1.0,
+                all,
+                all,
+                keys.as_ptr(),
+                row_bytes,
+                cache.as_ptr(),
+                output.as_mut_ptr(),
+                gradient_bytes,
+                log_sum_exp.as_mut_ptr(),
+                0,
+                all,
+                Capabilities::CPUS,
+                null_mut(),
+            )
+        }
+        .unwrap();
+        let workspace_bytes = bf16::attention_packed_gradients_workspace(
+            1,
+            1,
+            depth,
+            tokens,
+            all,
+            all,
+            &Stream::default(Capabilities::CPUS),
+        )
+        .unwrap()
+        .fastest_bytes;
+        let output_gradient = vec![1f32; tokens * depth];
+        let mut gradients =
+            [vec![f32::NAN; tokens * depth], vec![f32::NAN; tokens * depth], vec![f32::NAN; tokens * depth]];
+        let [query_gradient, key_gradient, value_gradient] = &mut gradients;
+        crate::shapes::with_workspace(&Global, workspace_bytes, |workspace| unsafe {
+            bf16::attention_packed_gradients(
+                1,
+                1,
+                depth,
+                offsets.as_ptr(),
+                tokens,
+                1.0,
+                all,
+                all,
+                keys.as_ptr(),
+                row_bytes,
+                cache.as_ptr(),
+                output.as_ptr(),
+                output_gradient.as_ptr(),
+                gradient_bytes,
+                log_sum_exp.as_ptr(),
+                query_gradient.as_mut_ptr(),
+                gradient_bytes,
+                key_gradient.as_mut_ptr(),
+                value_gradient.as_mut_ptr(),
+                gradient_bytes,
+                0,
+                all,
+                workspace,
+                workspace_bytes,
+                Capabilities::CPUS,
+                null_mut(),
+            )
+        })
+        .unwrap();
+        assert!(query_gradient.iter().chain(key_gradient.iter()).all(|gradient| gradient.abs() < 1e-3));
+        assert!(value_gradient.iter().all(|gradient| (gradient - 1.0).abs() < 1e-3));
     }
 
     /// A cache `new_on` packs with spare slot rows and `append_on` grows scores through

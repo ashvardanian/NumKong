@@ -692,7 +692,10 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e5m2_best(nk_size_t h
  *  @p query_token_count × @p head_count × (2 × @p depth + 4) bytes, as
  *  @c nk_attention_packed_gradients_workspace_bf16_best reports, and add the @p query_gradient
  *  partials of different key blocks in F32 in any order.
- *  Other calls, and calls without a workspace, take the two-pass path.
+ *  Other GPU calls, and GPU calls without a workspace, take the two-pass path.
+ *  SIMD CPU tiers stage one panel of keys and one block of query rows in the workspace, sized by
+ *  @p depth and the vector length, and refuse a smaller one with @c nk_unexpected_dimensions_k;
+ *  serial needs none.
  *
  *  @param[in] head_count Query heads.
  *  @param[in] key_value_head_count K/V heads, at most @p head_count.
@@ -725,7 +728,8 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e5m2_best(nk_size_t h
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
- *  Every other parameter, and every status, follows @c nk_attention_packed_bf16_best.
+ *  Every other parameter and status follows @c nk_attention_packed_bf16_best, and a CPU workspace
+ *  off F32 alignment returns @c nk_misaligned_k.
  */
 NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_best(
     nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
@@ -791,8 +795,9 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e5m2_best(
 
 /**
  *  @brief Reports the scratch @c nk_attention_packed_gradients_bf16_best accepts for these shapes,
- *      as @c nk_attention_packed_workspace_bf16_best does for attention: the Blackwell single pass
- *      for BF16 is the only one that takes any.
+ *      as @c nk_attention_packed_workspace_bf16_best does for attention: one panel of keys and one
+ *      block of query rows on SIMD CPU tiers, sized by the depth and the vector length, none on
+ *      serial, and the Blackwell single pass for BF16 on the GPU.
  *  @param[in] head_count Query heads.
  *  @param[in] key_value_head_count K/V heads, at most @p head_count.
  *  @param[in] depth Head dimension.
@@ -1504,6 +1509,18 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_haswell(nk_size_t hea
                                                                    nk_size_t depth, nk_size_t query_token_count,
                                                                    nk_size_t keys_before, nk_size_t keys_after,
                                                                    nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_haswell(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_bf16_t const *queries,
+    nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_size_t query_gradient_stride,
+    nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t key_value_gradient_stride, nk_size_t tasks_begin,
+    nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_haswell(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_haswell(nk_size_t head_count, nk_size_t key_value_head_count,
                                                                    nk_size_t depth, nk_size_t query_token_count,
@@ -1595,6 +1612,18 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_skylake(nk_size_t hea
                                                                    nk_size_t depth, nk_size_t query_token_count,
                                                                    nk_size_t keys_before, nk_size_t keys_after,
                                                                    nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_skylake(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_bf16_t const *queries,
+    nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_size_t query_gradient_stride,
+    nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t key_value_gradient_stride, nk_size_t tasks_begin,
+    nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_skylake(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_skylake(nk_size_t head_count, nk_size_t key_value_head_count,
                                                                    nk_size_t depth, nk_size_t query_token_count,
@@ -1702,6 +1731,18 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_genoa(nk_size_t head_
                                                                  nk_size_t depth, nk_size_t query_token_count,
                                                                  nk_size_t keys_before, nk_size_t keys_after,
                                                                  nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_genoa(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_bf16_t const *queries,
+    nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_size_t query_gradient_stride,
+    nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t key_value_gradient_stride, nk_size_t tasks_begin,
+    nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_genoa(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_genoa(nk_size_t head_count, nk_size_t key_value_head_count,
                                                                  nk_size_t depth, nk_size_t query_token_count,
@@ -1797,6 +1838,18 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_sapphireamx(nk_size_t
                                                                        nk_size_t query_token_count,
                                                                        nk_size_t keys_before, nk_size_t keys_after,
                                                                        nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_sapphireamx(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_bf16_t const *queries,
+    nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_size_t query_gradient_stride,
+    nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t key_value_gradient_stride, nk_size_t tasks_begin,
+    nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_sapphireamx(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_sapphireamx(nk_size_t head_count,
                                                                        nk_size_t key_value_head_count, nk_size_t depth,
@@ -2150,6 +2203,20 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_sme(nk_size_t head_co
                                                                nk_size_t depth, nk_size_t query_token_count,
                                                                nk_size_t keys_before, nk_size_t keys_after,
                                                                nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_bf16_t const *queries,
+    nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_size_t query_gradient_stride,
+    nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t key_value_gradient_stride, nk_size_t tasks_begin,
+    nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_sme(nk_size_t head_count,
+                                                                         nk_size_t key_value_head_count,
+                                                                         nk_size_t depth, nk_size_t query_token_count,
+                                                                         nk_size_t keys_before, nk_size_t keys_after,
+                                                                         nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_f16_sme(nk_size_t head_count, nk_size_t key_value_head_count,
                                                               nk_size_t depth, nk_size_t query_token_count,
@@ -2170,35 +2237,113 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_nvfp4_sme(nk_size_t head_c
                                                                 nk_size_t depth, nk_size_t query_token_count,
                                                                 nk_size_t keys_before, nk_size_t keys_after,
                                                                 nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_nvfp4_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_nvfp4_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_nvfp4_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp4_sme(nk_size_t head_count, nk_size_t key_value_head_count,
                                                                 nk_size_t depth, nk_size_t query_token_count,
                                                                 nk_size_t keys_before, nk_size_t keys_after,
                                                                 nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp4_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp4_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp4_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e2m3_sme(nk_size_t head_count,
                                                                     nk_size_t key_value_head_count, nk_size_t depth,
                                                                     nk_size_t query_token_count, nk_size_t keys_before,
                                                                     nk_size_t keys_after, nk_workspace_t *workspace,
                                                                     nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp6e2m3_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp6e2m3_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp6e2m3_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e3m2_sme(nk_size_t head_count,
                                                                     nk_size_t key_value_head_count, nk_size_t depth,
                                                                     nk_size_t query_token_count, nk_size_t keys_before,
                                                                     nk_size_t keys_after, nk_workspace_t *workspace,
                                                                     nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp6e3m2_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp6e3m2_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp6e3m2_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e4m3_sme(nk_size_t head_count,
                                                                     nk_size_t key_value_head_count, nk_size_t depth,
                                                                     nk_size_t query_token_count, nk_size_t keys_before,
                                                                     nk_size_t keys_after, nk_workspace_t *workspace,
                                                                     nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e4m3_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp8e4m3_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp8e4m3_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e5m2_sme(nk_size_t head_count,
                                                                     nk_size_t key_value_head_count, nk_size_t depth,
                                                                     nk_size_t query_token_count, nk_size_t keys_before,
                                                                     nk_size_t keys_after, nk_workspace_t *workspace,
                                                                     nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e5m2_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp8e5m2_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp8e5m2_sme(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SME
 
 #if NUMKONG_TARGET_NEON
@@ -2502,6 +2647,18 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_neon(nk_size_t head_c
                                                                 nk_size_t depth, nk_size_t query_token_count,
                                                                 nk_size_t keys_before, nk_size_t keys_after,
                                                                 nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_bf16_t const *queries,
+    nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_size_t query_gradient_stride,
+    nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t key_value_gradient_stride, nk_size_t tasks_begin,
+    nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_f16_neon(nk_size_t head_count, nk_size_t key_value_head_count,
                                                                nk_size_t depth, nk_size_t query_token_count,
@@ -2522,35 +2679,113 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_nvfp4_neon(nk_size_t head_
                                                                  nk_size_t depth, nk_size_t query_token_count,
                                                                  nk_size_t keys_before, nk_size_t keys_after,
                                                                  nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_nvfp4_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_nvfp4_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_nvfp4_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp4_neon(nk_size_t head_count, nk_size_t key_value_head_count,
                                                                  nk_size_t depth, nk_size_t query_token_count,
                                                                  nk_size_t keys_before, nk_size_t keys_after,
                                                                  nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp4_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp4_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp4_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e2m3_neon(nk_size_t head_count,
                                                                      nk_size_t key_value_head_count, nk_size_t depth,
                                                                      nk_size_t query_token_count, nk_size_t keys_before,
                                                                      nk_size_t keys_after, nk_workspace_t *workspace,
                                                                      nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp6e2m3_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp6e2m3_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp6e2m3_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e3m2_neon(nk_size_t head_count,
                                                                      nk_size_t key_value_head_count, nk_size_t depth,
                                                                      nk_size_t query_token_count, nk_size_t keys_before,
                                                                      nk_size_t keys_after, nk_workspace_t *workspace,
                                                                      nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp6e3m2_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp6e3m2_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp6e3m2_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e4m3_neon(nk_size_t head_count,
                                                                      nk_size_t key_value_head_count, nk_size_t depth,
                                                                      nk_size_t query_token_count, nk_size_t keys_before,
                                                                      nk_size_t keys_after, nk_workspace_t *workspace,
                                                                      nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e4m3_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp8e4m3_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp8e4m3_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e5m2_neon(nk_size_t head_count,
                                                                      nk_size_t key_value_head_count, nk_size_t depth,
                                                                      nk_size_t query_token_count, nk_size_t keys_before,
                                                                      nk_size_t keys_after, nk_workspace_t *workspace,
                                                                      nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e5m2_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp8e5m2_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp8e5m2_neon(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEON
 
 #if NUMKONG_TARGET_NEONBFDOT
@@ -2714,26 +2949,103 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_neonbfdot(nk_size_t h
                                                                      nk_size_t query_token_count, nk_size_t keys_before,
                                                                      nk_size_t keys_after, nk_workspace_t *workspace,
                                                                      nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_neonbfdot(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_bf16_t const *queries,
+    nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_size_t query_gradient_stride,
+    nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t key_value_gradient_stride, nk_size_t tasks_begin,
+    nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_neonbfdot(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp4_neonbfdot(nk_size_t head_count,
                                                                       nk_size_t key_value_head_count, nk_size_t depth,
                                                                       nk_size_t query_token_count,
                                                                       nk_size_t keys_before, nk_size_t keys_after,
                                                                       nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp4_neonbfdot(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp4_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp4_neonbfdot(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e2m3_neonbfdot(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp6e2m3_neonbfdot(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp6e2m3_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp6e2m3_neonbfdot(
     nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
     nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e3m2_neonbfdot(
     nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
     nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp6e3m2_neonbfdot(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp6e3m2_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp6e3m2_neonbfdot(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e4m3_neonbfdot(
     nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
     nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e4m3_neonbfdot(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp8e4m3_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp8e4m3_neonbfdot(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e5m2_neonbfdot(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e5m2_neonbfdot(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_mxfp8e5m2_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp8e5m2_neonbfdot(
     nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
     nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEONBFDOT
@@ -2842,6 +3154,19 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_nvfp4_neonfhm(nk_size_t he
                                                                     nk_size_t query_token_count, nk_size_t keys_before,
                                                                     nk_size_t keys_after, nk_workspace_t *workspace,
                                                                     nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_nvfp4_neonfhm(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_nvfp4_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_nvfp4_neonfhm(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEONFHM
 
 #if NUMKONG_TARGET_NEONSDOT
@@ -2977,6 +3302,20 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_rvv(nk_size_t head_co
                                                                nk_size_t depth, nk_size_t query_token_count,
                                                                nk_size_t keys_before, nk_size_t keys_after,
                                                                nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_rvv(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_bf16_t const *queries,
+    nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_size_t query_gradient_stride,
+    nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t key_value_gradient_stride, nk_size_t tasks_begin,
+    nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_rvv(nk_size_t head_count,
+                                                                         nk_size_t key_value_head_count,
+                                                                         nk_size_t depth, nk_size_t query_token_count,
+                                                                         nk_size_t keys_before, nk_size_t keys_after,
+                                                                         nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_rvv(nk_size_t head_count, nk_size_t key_value_head_count,
                                                                nk_size_t depth, nk_size_t query_token_count,
@@ -3077,6 +3416,18 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_v128relaxed(nk_size_t
                                                                        nk_size_t query_token_count,
                                                                        nk_size_t keys_before, nk_size_t keys_after,
                                                                        nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_v128relaxed(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_bf16_t const *queries,
+    nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_size_t query_gradient_stride,
+    nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t key_value_gradient_stride, nk_size_t tasks_begin,
+    nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_v128relaxed(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_v128relaxed(nk_size_t head_count,
                                                                        nk_size_t key_value_head_count, nk_size_t depth,
@@ -5800,8 +6151,11 @@ NUMKONG_INLINE nk_error_bound_t nk_attention_score_error_bound(nk_dtype_t dtype,
  *  and Blackwell RTX, round to E4M3 and state that coarser rounding in their tests; I8 weights
  *  keep their own quantization. */
 NUMKONG_INLINE nk_error_bound_t nk_attention_weights_error_bound(nk_dtype_t dtype) {
-    nk_error_bound_t const f16 = {nk_rounding_error_bound(nk_f16_k), 0, 0x1p-25},
-                           bf16 = {nk_rounding_error_bound(nk_bf16_k), 0, 0x1p-134}, none = {0, 0, 0};
+    nk_error_bound_t const f16 = {nk_rounding_error_bound(nk_f16_k), 0,
+                                  nk_rounding_error_bound(nk_f16_k) * NUMKONG_F16_SMALLEST_NORMAL},
+                           bf16 = {nk_rounding_error_bound(nk_bf16_k), 0,
+                                   nk_rounding_error_bound(nk_bf16_k) * NUMKONG_BF16_SMALLEST_NORMAL},
+                           none = {0, 0, 0};
     switch (dtype) {
     case nk_f16_k: return f16;
     case nk_e4m3_k: return f16;

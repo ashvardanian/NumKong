@@ -113,6 +113,10 @@ void run_cross_x8664amx_cases() {
         "nk_attention_packed_bf16_sapphireamx", test_attention_packed<bf16_t>, sapphireamx,
         nk_attention_pack_size_bf16_sapphireamx, nk_attention_pack_bf16_sapphireamx,
         with_workspace(nk_attention_packed_bf16_sapphireamx, nk_attention_packed_workspace_bf16_sapphireamx));
+    run_kernel_case("nk_attention_packed_gradients_bf16_sapphireamx", test_attention_packed_gradients<bf16_t>,
+                    sapphireamx, nk_attention_pack_size_bf16_sapphireamx, nk_attention_pack_bf16_sapphireamx,
+                    with_workspace(nk_attention_packed_gradients_bf16_sapphireamx,
+                                   nk_attention_packed_gradients_workspace_bf16_sapphireamx));
     run_kernel_case("nk_attention_append_bf16_sapphireamx", test_attention_append<bf16_t>, sapphireamx,
                     nk_attention_pack_size_bf16_sapphireamx, nk_attention_packed_shape_bf16_sapphireamx,
                     nk_attention_pack_bf16_sapphireamx, nk_attention_append_bf16_sapphireamx);

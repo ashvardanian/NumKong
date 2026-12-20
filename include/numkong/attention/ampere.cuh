@@ -1964,6 +1964,46 @@ NUMKONG_INLINE nk_size_t nk_attention_backward_shared_ampere_(nk_size_t depth) {
     return 4 * nk_attention_panel_k * row_stride + sizeof(nk_attention_backward_rows_ampere_t);
 }
 
+/** Rounds @p low and @p high to a BF16 pair, finite values past BF16's largest clamped to it with
+ *  their sign, so a finite value never rounds to an infinity; NaN and infinities pass unchanged. */
+NUMKONG_DEVICE nk_u32_t nk_attention_backward_narrow_bf16x2_ampere_(nk_f32_t low, nk_f32_t high) {
+    nk_fui16_t largest_bf16;
+    largest_bf16.bf = NUMKONG_BF16_MAX;
+    nk_f32_t const largest = __uint_as_float((nk_u32_t)largest_bf16.u << 16);
+    low = isfinite(low) && fabsf(low) > largest ? copysignf(largest, low) : low;
+    high = isfinite(high) && fabsf(high) > largest ? copysignf(largest, high) : high;
+    return nk_f32x2_to_bf16x2_ampere_(low, high);
+}
+
+/** Packs the four channels from @p element_first of a row as BF16 pairs of Q and of dO, the latter
+ *  through the narrowing clamp, zero past @p depth or unless @p live, and returns @p dot plus their
+ *  share of D = dO · O. D sums the rounded dO that dP sees, so its rounding cancels in dP − D. */
+NUMKONG_DEVICE nk_f32_t nk_attention_backward_load_quad_ampere_(nk_u16_t const *query_row, nk_f32_t const *gradient_row,
+                                                                nk_f32_t const *output_row, int live,
+                                                                nk_size_t element_first, nk_size_t depth,
+                                                                nk_u32_t query_words[2], nk_u32_t gradient_words[2],
+                                                                nk_f32_t dot) {
+    nk_u32_t queries[4];
+    nk_f32_t gradients[4], outputs[4];
+#pragma unroll 4
+    for (unsigned index = 0; index != 4; ++index) {
+        nk_size_t const element = element_first + index;
+        int const inside = live && element < depth;
+        queries[index] = inside ? query_row[element] : 0u;
+        gradients[index] = inside ? gradient_row[element] : 0.0f;
+        outputs[index] = inside ? output_row[element] : 0.0f;
+    }
+    query_words[0] = queries[0] | queries[1] << 16, query_words[1] = queries[2] | queries[3] << 16;
+    gradient_words[0] = nk_attention_backward_narrow_bf16x2_ampere_(gradients[0], gradients[1]);
+    gradient_words[1] = nk_attention_backward_narrow_bf16x2_ampere_(gradients[2], gradients[3]);
+#pragma unroll 4
+    for (unsigned index = 0; index != 4; ++index)
+        dot = fmaf(
+            __uint_as_float(index & 1 ? gradient_words[index / 2] & 0xFFFF0000u : gradient_words[index / 2] << 16),
+            outputs[index], dot);
+    return dot;
+}
+
 /**
  *  @brief Stages @p rows folded rows of @p task from @p first, its query heads interleaved per
  *      query: Q and dO as BF16 in @p chunks 16-byte chunks per row, zero past the head, and each
@@ -2003,20 +2043,12 @@ NUMKONG_DEVICE void nk_attention_backward_stage_rows_ampere_(
         }
         for (unsigned step = 0; step < chunks * 8; step += 128) {
             unsigned const element_first = step + lane * 4;
-            nk_u32_t query_words[rows_in_flight_k][2];
-            nk_f32_t gradients[rows_in_flight_k][4];
+            nk_u32_t query_words[rows_in_flight_k][2], gradient_words[rows_in_flight_k][2];
 #pragma unroll rows_in_flight_k
             for (unsigned row = 0; row != rows_in_flight_k; ++row)
-#pragma unroll 4
-                for (unsigned index = 0; index != 4; ++index) {
-                    nk_size_t const element = element_first + index;
-                    int const inside = lives[row] && element < depth;
-                    nk_u32_t const query = inside ? query_rows[row][element] : 0u;
-                    gradients[row][index] = inside ? gradient_rows[row][element] : 0.0f;
-                    dots[row] = fmaf(gradients[row][index], inside ? output_rows[row][element] : 0.0f, dots[row]);
-                    if (index & 1) query_words[row][index / 2] |= query << 16;
-                    else query_words[row][index / 2] = query;
-                }
+                dots[row] = nk_attention_backward_load_quad_ampere_(query_rows[row], gradient_rows[row],
+                                                                    output_rows[row], lives[row], element_first, depth,
+                                                                    query_words[row], gradient_words[row], dots[row]);
             if (element_first >= chunks * 8) continue;
 #pragma unroll rows_in_flight_k
             for (unsigned row = 0; row != rows_in_flight_k; ++row) {
@@ -2026,9 +2058,7 @@ NUMKONG_DEVICE void nk_attention_backward_stage_rows_ampere_(
                                                                                                     block_bytes)
                                                          : local * row_stride + byte;
                 *(uint2 *)(queries_shared + destination) = make_uint2(query_words[row][0], query_words[row][1]);
-                *(uint2 *)(gradients_shared + destination) = make_uint2(
-                    nk_f32x2_to_bf16x2_ampere_(gradients[row][0], gradients[row][1]),
-                    nk_f32x2_to_bf16x2_ampere_(gradients[row][2], gradients[row][3]));
+                *(uint2 *)(gradients_shared + destination) = make_uint2(gradient_words[row][0], gradient_words[row][1]);
             }
         }
 #pragma unroll rows_in_flight_k
@@ -2079,13 +2109,15 @@ NUMKONG_DEVICE void nk_attention_backward_prepare_ampere_(nk_attention_backward_
         nk_u32_t *prepared_pairs = (nk_u32_t *)prepared_row;
         // Four adjacent elements per lane per 128, as the staging of unprepared rows sums them.
         for (nk_size_t element = lane * 4; element < depth; element += 128) {
-            nk_f32_t const gradients[4] = {gradient_row[element], gradient_row[element + 1], gradient_row[element + 2],
-                                           gradient_row[element + 3]};
+            nk_u32_t const pairs[2] = {
+                nk_attention_backward_narrow_bf16x2_ampere_(gradient_row[element], gradient_row[element + 1]),
+                nk_attention_backward_narrow_bf16x2_ampere_(gradient_row[element + 2], gradient_row[element + 3])};
+            // D sums the rounded dO that dP sees, so its rounding cancels in dP − D.
 #pragma unroll 4
             for (unsigned index = 0; index != 4; ++index)
-                dot = fmaf(gradients[index], output_row[element + index], dot);
-            prepared_pairs[element / 2] = nk_f32x2_to_bf16x2_ampere_(gradients[0], gradients[1]);
-            prepared_pairs[element / 2 + 1] = nk_f32x2_to_bf16x2_ampere_(gradients[2], gradients[3]);
+                dot = fmaf(__uint_as_float(index & 1 ? pairs[index / 2] & 0xFFFF0000u : pairs[index / 2] << 16),
+                           output_row[element + index], dot);
+            prepared_pairs[element / 2] = pairs[0], prepared_pairs[element / 2 + 1] = pairs[1];
         }
         for (unsigned offset = 16; offset != 0; offset >>= 1) dot += __shfl_xor_sync(0xFFFFFFFFu, dot, offset);
         if (lane == 0) prepared_row[depth - 1] = dot;
@@ -2179,15 +2211,17 @@ NUMKONG_DEVICE void nk_attention_backward_span_ampere_(nk_attention_backward_arg
 
 /** P = 2^(S · scale₂ − lse₂) and dS = P · (dP − D) of one 16 × 16 fragment pair, @p transposed when
  *  rows run along the fragments' columns, packed into BF16 A fragments; positions a row does not
- *  see weigh 0. */
-NUMKONG_DEVICE void nk_attention_backward_weights_ampere_(nk_fui32_t const scores[2][4],
-                                                          nk_fui32_t const weight_gradients[2][4],
-                                                          nk_attention_backward_rows_ampere_t const *rows,
-                                                          unsigned row_first, unsigned position_first, int transposed,
-                                                          nk_f32_t scale2, nk_u32_t weights[4],
-                                                          nk_u32_t score_gradients[4]) {
+ *  see weigh 0 and score 0. Returns whether such a position met a non-finite S or dP, which the
+ *  products would turn into NaN through its zero, or a seen one got a non-finite dS. */
+NUMKONG_DEVICE int nk_attention_backward_weights_ampere_(nk_fui32_t const scores[2][4],
+                                                         nk_fui32_t const weight_gradients[2][4],
+                                                         nk_attention_backward_rows_ampere_t const *rows,
+                                                         unsigned row_first, unsigned position_first, int transposed,
+                                                         nk_f32_t scale2, nk_u32_t weights[4],
+                                                         nk_u32_t score_gradients[4]) {
     unsigned const lane = threadIdx.x & 31, fragment_row = lane >> 2, quad = lane & 3;
     nk_f32_t weight[2][4], score_gradient[2][4];
+    int unseen_non_finite = 0;
 #pragma unroll 2
     for (unsigned tile = 0; tile != 2; ++tile)
 #pragma unroll 4
@@ -2196,19 +2230,24 @@ NUMKONG_DEVICE void nk_attention_backward_weights_ampere_(nk_fui32_t const score
             unsigned const local = row_first + (transposed ? along : across);
             unsigned const position = position_first + (transposed ? across : along);
             int const visible = position >= rows->key_begin[local] && position < rows->key_end[local];
-            weight[tile][element] =
-                visible ? nk_f32_exp2_cuda_(scores[tile][element].f * scale2 - rows->log_sum_exp2[local]) : 0.0f;
-            score_gradient[tile][element] = weight[tile][element] *
-                                            (weight_gradients[tile][element].f - rows->dot[local]);
+            nk_f32_t const score = scores[tile][element].f, weight_gradient = weight_gradients[tile][element].f;
+            weight[tile][element] = visible ? nk_f32_exp2_cuda_(score * scale2 - rows->log_sum_exp2[local]) : 0.0f;
+            score_gradient[tile][element] = visible ? weight[tile][element] * (weight_gradient - rows->dot[local])
+                                                    : 0.0f;
+            unseen_non_finite |= !visible & !(isfinite(score) & isfinite(weight_gradient));
+            // dP and D of finite operands can each overflow F32; the redo rebuilds dS
+            unseen_non_finite |= visible & !isfinite(score_gradient[tile][element]);
         }
 #pragma unroll 2
     for (unsigned tile = 0; tile != 2; ++tile)
 #pragma unroll 2
         for (unsigned half = 0; half != 2; ++half) {
-            weights[tile * 2 + half] = nk_f32x2_to_bf16x2_ampere_(weight[tile][half * 2], weight[tile][half * 2 + 1]);
-            score_gradients[tile * 2 + half] = nk_f32x2_to_bf16x2_ampere_(score_gradient[tile][half * 2],
-                                                                          score_gradient[tile][half * 2 + 1]);
+            weights[tile * 2 + half] = nk_attention_backward_narrow_bf16x2_ampere_(weight[tile][half * 2],
+                                                                                   weight[tile][half * 2 + 1]);
+            score_gradients[tile * 2 + half] = nk_attention_backward_narrow_bf16x2_ampere_(
+                score_gradient[tile][half * 2], score_gradient[tile][half * 2 + 1]);
         }
+    return unseen_non_finite;
 }
 
 /** Zeroes a slice's gradient tiles. */
@@ -2254,8 +2293,9 @@ NUMKONG_DEVICE void nk_attention_backward_store_queries_ampere_(
 
 /** Adds the staged folded rows from @p first, 16 at a time up to @p folded_rows, to this warp's 16
  *  keys' gradients in the slice from pair @p pair_first: Sᵀ = K · Qᵀ and dPᵀ = V · dOᵀ over the
- *  full depth, keys on fragment rows, then dV += Pᵀ · dO and dK += dSᵀ · Q. */
-NUMKONG_DEVICE void nk_attention_backward_add_key_rows_ampere_(
+ *  full depth, keys on fragment rows, then dV += Pᵀ · dO and dK += dSᵀ · Q. Returns whether an
+ *  unseen pair met a non-finite operand, as @c nk_attention_backward_weights_ampere_ says. */
+NUMKONG_DEVICE int nk_attention_backward_add_key_rows_ampere_(
     nk_attention_backward_arguments_t const *arguments, nk_byte_t const *keys_shared, nk_byte_t const *values_shared,
     nk_byte_t const *queries_shared, nk_byte_t const *gradients_shared, nk_attention_backward_rows_ampere_t const *rows,
     unsigned row_stride, unsigned depth_steps, unsigned depth_tiles, unsigned key_first, nk_size_t first,
@@ -2265,6 +2305,7 @@ NUMKONG_DEVICE void nk_attention_backward_add_key_rows_ampere_(
     // `ldmatrix.x4` lanes: an A fragment or a transposed B pair, then a B pair.
     unsigned const a_row = (lane & 7) + ((lane >> 3) & 1) * 8, a_column = (lane >> 4) * 16;
     unsigned const b_row = (lane & 7) + (lane >> 4) * 8, b_column = ((lane >> 3) & 1) * 16;
+    int unseen_non_finite = 0;
     for (unsigned row_group = 0; row_group < nk_attention_panel_k / 16; ++row_group) {
         if (first + row_group * 16 >= folded_rows) break;
         nk_fui32_t scores[2][4], weight_gradients[2][4];
@@ -2287,8 +2328,9 @@ NUMKONG_DEVICE void nk_attention_backward_add_key_rows_ampere_(
             nk_mma_bf16_ampere_(weight_gradients[1], values, gradients[2], gradients[3]);
         }
         nk_u32_t weights[4], score_gradients[4];
-        nk_attention_backward_weights_ampere_(scores, weight_gradients, rows, row_group * 16, key_first + warp * 16, 1,
-                                              arguments->scale2, weights, score_gradients);
+        unseen_non_finite |= nk_attention_backward_weights_ampere_(scores, weight_gradients, rows, row_group * 16,
+                                                                   key_first + warp * 16, 1, arguments->scale2, weights,
+                                                                   score_gradients);
 #pragma unroll nk_attention_backward_tiles_ampere_k / 2
         for (unsigned pair = 0; pair != nk_attention_backward_tiles_ampere_k / 2; ++pair) {
             if ((pair_first + pair) * 2 >= depth_tiles) continue;
@@ -2302,12 +2344,14 @@ NUMKONG_DEVICE void nk_attention_backward_add_key_rows_ampere_(
             nk_mma_bf16_ampere_(key_gradient[pair * 2 + 1], score_gradients, queries[2], queries[3]);
         }
     }
+    return unseen_non_finite;
 }
 
 /** Adds the staged panel of keys from @p position_first to this warp's 16 rows' query gradients in
  *  the slice from pair @p pair_first: S = Q · Kᵀ and dP = dO · Vᵀ over the full depth, rows on
- *  fragment rows, then dQ += dS · K. */
-NUMKONG_DEVICE void nk_attention_backward_add_query_keys_ampere_(
+ *  fragment rows, then dQ += dS · K. Returns whether a pair the rows do not see met a non-finite
+ *  operand, as @c nk_attention_backward_weights_ampere_ says. */
+NUMKONG_DEVICE int nk_attention_backward_add_query_keys_ampere_(
     nk_attention_backward_arguments_t const *arguments, nk_byte_t const *keys_shared, nk_byte_t const *values_shared,
     nk_byte_t const *queries_shared, nk_byte_t const *gradients_shared, nk_attention_backward_rows_ampere_t const *rows,
     unsigned row_stride, unsigned depth_steps, unsigned depth_tiles, unsigned position_first, unsigned pair_first,
@@ -2339,12 +2383,13 @@ NUMKONG_DEVICE void nk_attention_backward_add_query_keys_ampere_(
             nk_mma_bf16_ampere_(weight_gradients[position_group * 2 + 1], gradients, values[2], values[3]);
         }
     }
+    int unseen_non_finite = 0;
 #pragma unroll nk_attention_position_groups_ampere_k
     for (unsigned position_group = 0; position_group != nk_attention_position_groups_ampere_k; ++position_group) {
         nk_u32_t weights[4], score_gradients[4];
-        nk_attention_backward_weights_ampere_(scores + position_group * 2, weight_gradients + position_group * 2, rows,
-                                              warp * 16, position_first + position_group * 16, 0, arguments->scale2,
-                                              weights, score_gradients);
+        unseen_non_finite |= nk_attention_backward_weights_ampere_(
+            scores + position_group * 2, weight_gradients + position_group * 2, rows, warp * 16,
+            position_first + position_group * 16, 0, arguments->scale2, weights, score_gradients);
 #pragma unroll nk_attention_backward_tiles_ampere_k / 2
         for (unsigned pair = 0; pair != nk_attention_backward_tiles_ampere_k / 2; ++pair) {
             if ((pair_first + pair) * 2 >= depth_tiles) continue;
@@ -2357,6 +2402,7 @@ NUMKONG_DEVICE void nk_attention_backward_add_query_keys_ampere_(
             nk_mma_bf16_ampere_(query_gradient[pair * 2 + 1], score_gradients, keys[2], keys[3]);
         }
     }
+    return unseen_non_finite;
 }
 
 /** The key and value gradients of every task of the window, a block per 64 keys: each warp owns 16
@@ -2396,6 +2442,7 @@ NUMKONG_DEVICE void nk_attention_backward_keys_ampere_(nk_attention_backward_arg
         nk_attention_stage_rows_ampere_(values_shared, task.values_plane, key_first, nk_attention_panel_k, row_bytes);
         nk_commit_async_ampere_();
 
+        int unseen_non_finite = 0;
         for (unsigned slice = 0; slice < slices; ++slice) {
             unsigned const pair_first = slice * nk_attention_backward_tiles_ampere_k / 2;
             nk_fui32_t key_gradient[nk_attention_backward_tiles_ampere_k][4],
@@ -2418,7 +2465,7 @@ NUMKONG_DEVICE void nk_attention_backward_keys_ampere_(nk_attention_backward_arg
                 nk_wait_async_ampere_(0);
                 __syncthreads();
 
-                nk_attention_backward_add_key_rows_ampere_(
+                unseen_non_finite |= nk_attention_backward_add_key_rows_ampere_(
                     arguments, keys_shared, values_shared, queries_shared, gradients_shared, rows, row_stride,
                     depth_steps, depth_tiles, key_first, first, folded_rows, pair_first, key_gradient, value_gradient);
             }
@@ -2433,6 +2480,11 @@ NUMKONG_DEVICE void nk_attention_backward_keys_ampere_(nk_attention_backward_arg
                                                          value_gradient, half, pair_first, depth, arguments->scale);
             }
         }
+        // An unseen pair met a non-finite operand and its zero weight made NaN: redo pair by pair.
+        if (__syncthreads_or(unseen_non_finite))
+            for (unsigned position = key_first + warp;
+                 position < key_first + nk_attention_panel_k && position < task.length; position += blockDim.x >> 5)
+                nk_attention_backward_key_bf16_cuda_(arguments, &task, row_bytes, position, lane, 32);
     }
     // A last block of keys that no row chunk sees leaves its panel copies in flight.
     nk_wait_async_ampere_(0);
@@ -2482,6 +2534,7 @@ NUMKONG_DEVICE void nk_attention_backward_queries_ampere_(nk_attention_backward_
         nk_commit_async_ampere_();
         int const warp_live = first + warp * 16 < folded_rows;
 
+        int unseen_non_finite = 0;
         for (unsigned slice = 0; slice < slices; ++slice) {
             unsigned const pair_first = slice * nk_attention_backward_tiles_ampere_k / 2;
             nk_fui32_t query_gradient[nk_attention_backward_tiles_ampere_k][4];
@@ -2499,9 +2552,9 @@ NUMKONG_DEVICE void nk_attention_backward_queries_ampere_(nk_attention_backward_
                 nk_wait_async_ampere_(0);
                 __syncthreads();
                 if (!warp_live) continue;
-                nk_attention_backward_add_query_keys_ampere_(arguments, keys_shared, values_shared, queries_shared,
-                                                             gradients_shared, rows, row_stride, depth_steps,
-                                                             depth_tiles, position_first, pair_first, query_gradient);
+                unseen_non_finite |= nk_attention_backward_add_query_keys_ampere_(
+                    arguments, keys_shared, values_shared, queries_shared, gradients_shared, rows, row_stride,
+                    depth_steps, depth_tiles, position_first, pair_first, query_gradient);
             }
 
 #pragma unroll 2
@@ -2517,6 +2570,13 @@ NUMKONG_DEVICE void nk_attention_backward_queries_ampere_(nk_attention_backward_
                                                             arguments->scale);
             }
         }
+        // An unseen pair met a non-finite operand and its zero weight made NaN: redo row by row.
+        if (__syncthreads_or(unseen_non_finite))
+            for (nk_size_t folded = first + warp; folded < first + nk_attention_panel_k && folded < folded_rows;
+                 folded += blockDim.x >> 5)
+                nk_attention_backward_query_bf16_cuda_(arguments, &task, row_bytes,
+                                                       task.key_value_head * group + folded % group, folded / group,
+                                                       lane, 32);
     }
     // A last chunk without key panels leaves its row copies in flight.
     nk_wait_async_ampere_(0);

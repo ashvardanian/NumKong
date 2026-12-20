@@ -54,6 +54,13 @@ NUMKONG_INLINE void nk_f64_two_sum_serial_(nk_f64_t *sum, nk_f64_t *compensation
     *sum = running_sum;
 }
 
+/** @copydoc nk_f64_two_sum_serial_ */
+NUMKONG_INLINE void nk_f32_two_sum_serial_(nk_f32_t *sum, nk_f32_t *compensation, nk_f32_t addend) NUMKONG_STREAMABLE_ {
+    nk_f32_t const running_sum = *sum + addend, recovered_addend = running_sum - *sum;
+    *compensation += (*sum - (running_sum - recovered_addend)) + (addend - recovered_addend);
+    *sum = running_sum;
+}
+
 /** A zero times @p a and @p b from their bits: the zero takes the product's sign, and an infinite
  *  or NaN factor gives a NaN, as IEEE multiplication does and fast-math folding might not. */
 NUMKONG_INLINE nk_f32_t nk_f32_zero_product_serial_(nk_f32_t a, nk_f32_t b) NUMKONG_STREAMABLE_ {

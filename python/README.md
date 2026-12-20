@@ -837,17 +837,16 @@ Attention names the K/V head count the cache was packed with, and the depth of a
 Gradients allocated by the call read the key slots from the cache, so they need a host-readable one; on a GPU, pass `key_gradient=` and `value_gradient=`.
 
 For training, the forward also fills a `(tokens, heads)` log-sum-exp, and `attention_packed_gradients` turns it, the output and its gradient into `float32` query, key and value gradients of a BF16 cache under the same band.
-CPUs compute them serially, so the cache is packed with `nk.Capability.SERIAL`:
+The gradients call takes the capabilities the cache was packed with, here the defaults of both.
+On a CPU, `workspace=` takes scratch of the size `attention_packed_gradients_workspace` reports, and without it the call allocates that scratch itself:
 
 ```python
-kv = nk.attention_pack(k, v, key_offsets=offsets, depth=depth, capabilities=nk.Capability.SERIAL)
 log_sum_exp = np.empty((tokens, heads), dtype=np.float32)
-serial = nk.Capability.SERIAL
-out = nk.attention_packed(queries, kv, query_offsets=offsets, **geometry, keys_after=0, log_sum_exp=log_sum_exp, capabilities=serial)
+out = nk.attention_packed(queries, kv, query_offsets=offsets, **geometry, keys_after=0, log_sum_exp=log_sum_exp)
 output_gradient = np.random.randn(tokens, heads * depth).astype(np.float32)
 query_gradient, key_gradient, value_gradient = nk.attention_packed_gradients(
     queries, kv, query_offsets=offsets, **geometry, output=out, output_gradient=output_gradient,
-    log_sum_exp=log_sum_exp, keys_after=0, capabilities=serial)
+    log_sum_exp=log_sum_exp, keys_after=0)
 ```
 
 `query_gradient=` takes a pre-allocated `(tokens, heads * depth)` f32 tensor, whose rows may sit in a wider buffer.

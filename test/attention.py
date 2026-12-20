@@ -333,7 +333,7 @@ def reference_attention_gradients(
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("band", BANDS)
 def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random.Generator):
-    """BF16 gradients over ragged segments match a float64 reference, ignoring a CPU `workspace=`."""
+    """BF16 gradients over ragged segments match a float64 reference, in the workspace their query reports."""
     lengths, query_counts = [40, 0, 17, 5], [40, 2, 1, 9]
     key_offsets = np.array([0, *np.cumsum(lengths)], dtype=np.uint32)
     query_offsets = np.array([0, *np.cumsum(query_counts)], dtype=np.uint32)
@@ -352,8 +352,8 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
         for _ in range(2)
     )
     output_gradient = (np_rng.standard_normal((query_tokens, head_count * depth)) * 0.3).astype(np.float32)
-    serial = nk.Capability.SERIAL
-    kv = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, capabilities=serial)
+    cpu = nk.capabilities_enabled_cpu()
+    kv = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, capabilities=cpu)
 
     log_sum_exp = np.empty((query_tokens, head_count), dtype=np.float32)
     band_keywords = dict(
@@ -361,10 +361,12 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
         depth=depth,
         keys_before=keys_before,
         keys_after=keys_after,
-        capabilities=serial,
+        capabilities=cpu,
     )
-    for query in (nk.attention_packed_workspace, nk.attention_packed_gradients_workspace):
-        assert query(q, kv, query_offsets=query_offsets, threads=3, **band_keywords) == (0, 0, 0)
+    assert nk.attention_packed_workspace(q, kv, query_offsets=query_offsets, threads=3, **band_keywords) == (0, 0, 0)
+    gradients_workspace = nk.attention_packed_gradients_workspace(
+        q, kv, query_offsets=query_offsets, threads=0, **band_keywords
+    )
     out = nk.attention_packed(
         q, kv, query_offsets=query_offsets, log_sum_exp=log_sum_exp, workspace=bytearray(1), **band_keywords
     )
@@ -378,7 +380,7 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
         output_gradient=output_gradient,
         log_sum_exp=log_sum_exp,
         query_gradient=query_gradient_buffer[:, : head_count * depth],
-        workspace=bytearray(1),
+        workspace=bytearray(gradients_workspace.fastest_bytes),
         threads=0,
         **band_keywords,
     )
@@ -386,15 +388,17 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
     expected = reference_attention_gradients(
         *rounded, output_gradient, query_offsets, key_offsets, head_count, key_value_head_count, depth, scale, band
     )
+    # BF16 tiers round the weights, the output gradient and the score gradient to 8 bits each
+    bf16_rounding = 3 * 2.0**-8
     for result, reference in zip(gradients, expected):
-        assert_allclose(np.from_dlpack(result), reference, atol=1e-4 * max(1.0, np.abs(reference).max()))
+        assert_allclose(np.from_dlpack(result), reference, atol=bf16_rounding * max(1.0, np.abs(reference).max()))
     assert np.isnan(np.from_dlpack(query_gradient_buffer)[:, head_count * depth :]).all()
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @requires_gpu
 def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_rng: np.random.Generator):
-    """A GPU pack fills caller outputs as the serial pack returns them, with and without `workspace=`."""
+    """A GPU pack fills caller outputs as the CPU pack returns them, with and without `workspace=`."""
     key_offsets = np.array([0, 24, 24, 37], dtype=np.uint32)
     query_offsets = np.array([0, 9, 11, 15], dtype=np.uint32)
     head_count, key_value_head_count, depth = 4, 2, 64
@@ -404,27 +408,28 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
         for rows, heads in ((query_tokens, head_count), (key_tokens, key_value_head_count), (key_tokens, key_value_head_count))
     )
     output_gradient = nk.Tensor((np_rng.standard_normal((query_tokens, head_count * depth)) * 0.3).astype(np.float32))
-    serial = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, capabilities=nk.Capability.SERIAL)
+    cpu = nk.capabilities_enabled_cpu()
+    cpu_pack = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, capabilities=cpu)
     log_sum_exp = np.empty((query_tokens, head_count), dtype=np.float32)
     out = nk.attention_packed(
         q,
-        serial,
+        cpu_pack,
         query_offsets=query_offsets,
         key_value_head_count=key_value_head_count,
         depth=depth,
         log_sum_exp=log_sum_exp,
-        capabilities=nk.Capability.SERIAL,
+        capabilities=cpu,
     )
     expected = nk.attention_packed_gradients(
         q,
-        serial,
+        cpu_pack,
         query_offsets=query_offsets,
         key_value_head_count=key_value_head_count,
         depth=depth,
         output=out,
         output_gradient=output_gradient,
         log_sum_exp=log_sum_exp,
-        capabilities=nk.Capability.SERIAL,
+        capabilities=cpu,
     )
 
     def zeros(*shape):

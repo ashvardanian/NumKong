@@ -386,8 +386,8 @@ constexpr std::size_t attention_all_keys_k = (std::numeric_limits<std::size_t>::
 /** The segments of one attention case's batch. */
 enum class attention_batch_t {
 
-    /** The long segment, then four of other query-to-key offsets, one without keys. */
-    five_segments_k,
+    /** The long segment, then segments of other query-to-key offsets, one without keys. */
+    mixed_segments_k,
 
     /** The ragged batch of @c make_many_attention_segments. */
     many_segments_k,
@@ -411,7 +411,7 @@ enum class attention_value_scale_t {
 };
 
 inline std::string_view format_as(attention_batch_t batch) noexcept {
-    constexpr std::string_view names[] = {"five segments", "many segments", "decode"};
+    constexpr std::string_view names[] = {"mixed segments", "many segments", "decode"};
     return names[static_cast<std::size_t>(batch)];
 }
 
@@ -440,10 +440,13 @@ struct attention_case_t {
     std::size_t keys_after;
 
     /** The segments of the batch. */
-    attention_batch_t batch = attention_batch_t::five_segments_k;
+    attention_batch_t batch = attention_batch_t::mixed_segments_k;
 
     /** The V tensor scale. */
     attention_value_scale_t value_scale = attention_value_scale_t::near_one_k;
+
+    /** The attention scale multiplying the scores. */
+    float scale = 0.05f;
 
     /** Whether every key of a segment is visible to all of its queries. */
     bool unmasked() const noexcept { return keys_before == attention_all_keys_k && keys_after == attention_all_keys_k; }
@@ -3183,6 +3186,16 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
                     blocks[crossed.high] = narrow<ue8m0_t>(0x1p97f);
                 }
     }
+    // NaN scales in the 60-token segment: first query, last key of the last K/V head, first value
+    if constexpr (format.scale_dtype == nk_ue8m0_k)
+        if (test_case.batch == attention_batch_t::mixed_segments_k) {
+            using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
+            std::size_t const last_key = segments.key_offsets[4] + segments.lengths[4] - 1;
+            query_scales.blocks.operator[](segments.query_offsets[4], 0) = scale_t::quiet_nan();
+            key_scales.blocks.operator[](last_key,
+                                         layout.key_value_width() / format.block_size - 1) = scale_t::quiet_nan();
+            value_scales.blocks.operator[](segments.key_offsets[4], 0) = scale_t::quiet_nan();
+        }
     auto key_value_packed = make_vector<nk::byte_t>(
         backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
                                  segments.count()));
@@ -3262,7 +3275,10 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
  *  queries, keys and values of two blocks or more spread their first two scales past the window
  *  an MX plane rebases across, as does the last query row against rebased planes. The fourth
  *  segment's MX query and key rows hold 2⁸ blocks but for a 2⁹⁷ first block in queries and second
- *  in keys, so its first head's score multiplier overflows while its scores stay finite.
+ *  in keys, so its first head's score multiplier overflows while its scores stay finite. The
+ *  60-token segment holds a NaN MX scale in its first query's and first value's head-0 block and in
+ *  its last key's last block, so the rows and channels that see one come out NaN and every other
+ *  one as without it.
  *  Block-scaled outputs and log-sum-exps widen by @c attention_score_errors through the softmax,
  *  and every output by the weights rounding of @c nk_attention_weights_error_bound, or for E2M1
  *  weights by @c attention_weight_errors, weight by weight. */
@@ -3432,17 +3448,21 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, packe
 }
 
 /** The cases of @c test_attention_packed_gradients over its ragged segments: panel-edge depths and
- *  GQA groups unmasked, then causal, sliding-window, diagonal and two-sided bands. */
+ *  GQA groups unmasked, then causal, sliding-window, diagonal and two-sided bands, the last sliding
+ *  one past 256 channels. */
 inline std::vector<attention_case_t> attention_gradients_cases() {
     std::size_t const all = attention_all_keys_k;
     std::vector<attention_case_t> cases;
-    for (std::size_t depth : {1ul, 64ul, 65ul, 128ul, 129ul, 256ul, 257ul}) cases.push_back({130, 2, depth, all, all});
-    for (std::size_t group : {1ul, 4ul}) cases.push_back({130, group, 64, all, all});
+    for (std::size_t depth : {1ul, 64ul, 65ul, 128ul, 129ul, 256ul, 257ul}) cases.push_back({600, 2, depth, all, all});
+    for (std::size_t group : {1ul, 4ul}) cases.push_back({600, group, 64, all, all});
     for (std::size_t keys_before : {all, std::size_t(0), std::size_t(32)})
-        cases.push_back({130, 2, 65, keys_before, 0});
-    cases.push_back({130, 2, 65, 3, 5});
-    cases.push_back({130, 2, 64, 3, 5});
-    cases.push_back({130, 2, 192, 32, 0});
+        cases.push_back({600, 2, 65, keys_before, 0});
+    cases.push_back({600, 2, 65, 3, 5});
+    cases.push_back({600, 2, 64, 3, 5});
+    cases.push_back({600, 2, 192, 32, 0});
+    cases.push_back({600, 2, 257, 32, 0});
+    cases.push_back(
+        {600, 2, 64, all, all, attention_batch_t::mixed_segments_k, attention_value_scale_t::near_one_k, 0x1p100f});
     return cases;
 }
 
@@ -3463,7 +3483,8 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
     attention_gradients_t reference;
     nk::matrix<nk_f64_t> query_values, key_values, value_values, output_gradient_values;
     attention_layout_t const layout {attention_key_value_heads_k * test_case.group, attention_key_value_heads_k,
-                                     nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple, 0.05f};
+                                     nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple,
+                                     test_case.scale};
     // Query gradient rows sit in a wider buffer, so their stride differs from the output's
     std::size_t const query_gradient_width = layout.query_width() + 4;
     std::size_t const query_stride = attention_row_bytes<scalar_t>(layout.query_width()),
@@ -3492,6 +3513,185 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
                 scales->blocks.operator[](0, 0) = narrow<ue8m0_t>(0x1p-90f);
                 scales->blocks.operator[](0, 1) = narrow<ue8m0_t>(0x1p3f);
             }
+    }
+    // NaN scales in the 600-key segment: first query, last key of the last K/V head, first value
+    if constexpr (format.scale_dtype == nk_ue8m0_k) {
+        using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
+        std::size_t const last_key = segments.key_offsets[1] + segments.lengths[1] - 1;
+        query_scales.blocks.operator[](segments.query_offsets[1], 0) = scale_t::quiet_nan();
+        key_scales.blocks.operator[](last_key, layout.key_value_width() / format.block_size - 1) = scale_t::quiet_nan();
+        value_scales.blocks.operator[](segments.key_offsets[1], 0) = scale_t::quiet_nan();
+    }
+    // The GQA-1 case also sends the 33-key and 5-key segments' planes under F32's normal range:
+    // keys at 2⁻⁹⁶ and values at 2⁻¹²⁰ under a 2⁸⁰ output gradient, against the one query at 2⁹⁶
+    // and nine queries spread from 2⁹⁶ down by 2⁷ a row, so both plane bases fall below −126, 2 to
+    // the value base below F32's subnormals and each query row of one block sits at its own base,
+    // while every true score, dP and gradient stays finite; they set their segments' bounds
+    if constexpr (format.scale_dtype == nk_ue8m0_k) {
+        if (test_case.group == 1)
+            for (std::size_t segment : {3ul, 4ul}) {
+                for (std::size_t key = segments.key_offsets[segment];
+                     key != segments.key_offsets[segment] + segments.lengths[segment]; ++key)
+                    for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
+                        key_scales.blocks.operator[](key, block) = narrow<ue8m0_t>(0x1p-96f),
+                                                          value_scales.blocks.operator[](
+                                                              key, block) = narrow<ue8m0_t>(0x1p-120f);
+                for (std::size_t token = segments.query_offsets[segment]; token != segments.query_offsets[segment + 1];
+                     ++token) {
+                    int const spread = 7 * static_cast<int>(token - segments.query_offsets[segment]);
+                    for (std::size_t block = 0; block != layout.query_width() / format.block_size; ++block)
+                        query_scales.blocks.operator[](token, block) = narrow<ue8m0_t>(std::ldexp(1.0f, 96 - spread));
+                    for (std::size_t channel = 0; channel != layout.query_width(); ++channel)
+                        output_gradient[token * layout.query_width() + channel] = narrow<gradient_t>(
+                            static_cast<float>(output_gradient[token * layout.query_width() + channel]) * 0x1p80f);
+                }
+            }
+        // The 2¹⁰⁰-scale case puts the 33-key segment's zero keys and query under 2¹²⁷ scales, so
+        // the two plane bases and the scale push the score multiplier past 2²⁵⁴
+        if (test_case.scale > 1) {
+            std::size_t const token = segments.query_offsets[3];
+            for (std::size_t key = segments.key_offsets[3]; key != segments.key_offsets[3] + segments.lengths[3]; ++key)
+                for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
+                    key_scales.blocks.operator[](key, block) = narrow<ue8m0_t>(0x1p127f);
+            for (std::size_t block = 0; block != layout.query_width() / format.block_size; ++block)
+                query_scales.blocks.operator[](token, block) = narrow<ue8m0_t>(0x1p127f);
+        }
+        // The GQA-4 case zeroes the 33-key segment's keys under 2¹²⁷ scales against its query of 3s
+        // under 2¹²⁷ too and a 2⁻¹⁰⁰ output gradient, so the two plane bases push the score
+        // multiplier past F32's largest value and Q past it at its own scale, while every true
+        // score is 0 and every gradient finite; the 5-key segment's keys and queries all sit at
+        // 2⁻⁴⁵, so the two bases push the score multiplier under F32's normal range
+        if (test_case.group == 4) {
+            std::size_t const token = segments.query_offsets[3];
+            char *const key_bytes = reinterpret_cast<char *>(keys.raw_values_data());
+            std::memset(key_bytes + segments.key_offsets[3] * key_value_stride, 0,
+                        segments.lengths[3] * key_value_stride);
+            for (std::size_t key = segments.key_offsets[3]; key != segments.key_offsets[3] + segments.lengths[3]; ++key)
+                for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
+                    key_scales.blocks.operator[](key, block) = narrow<ue8m0_t>(0x1p127f);
+            for (std::size_t block = 0; block != layout.query_width() / format.block_size; ++block)
+                query_scales.blocks.operator[](token, block) = narrow<ue8m0_t>(0x1p127f);
+            auto *const query_codes = reinterpret_cast<nk_u8_t *>(queries.raw_values_data()) + token * query_stride;
+            for (std::size_t channel = 0; channel != layout.query_width(); ++channel)
+                set_block_scaled_code<scalar_type_>(query_codes, channel,
+                                                    element_code_reference<typename scalar_type_::element_t>(3.0f));
+            for (std::size_t channel = 0; channel != layout.query_width(); ++channel)
+                output_gradient[token * layout.query_width() + channel] = narrow<gradient_t>(
+                    static_cast<float>(output_gradient[token * layout.query_width() + channel]) * 0x1p-100f);
+            for (std::size_t key = segments.key_offsets[4]; key != segments.key_offsets[4] + segments.lengths[4]; ++key)
+                for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
+                    key_scales.blocks.operator[](key, block) = narrow<ue8m0_t>(0x1p-45f);
+            for (std::size_t token = segments.query_offsets[4]; token != segments.query_offsets[5]; ++token)
+                for (std::size_t block = 0; block != layout.query_width() / format.block_size; ++block)
+                    query_scales.blocks.operator[](token, block) = narrow<ue8m0_t>(0x1p-45f);
+        }
+        // The GQA-2 case gives the 5-key segment zero keys, values (1, −1, 1, −1, 0), queries of 1
+        // under 2⁻⁵⁰ and a 2⁻⁷⁵ output gradient, so dS near 2⁻⁷⁶ times 2 to the query base of −81
+        // falls under F32's subnormals while every dK, near 2⁻¹²², stays normal
+        if (test_case.group == 2 && test_case.unmasked() && test_case.scale <= 1) {
+            std::size_t const first_key = segments.key_offsets[4];
+            std::memset(reinterpret_cast<nk_byte_t *>(keys.raw_values_data()) + first_key * key_value_stride, 0,
+                        segments.lengths[4] * key_value_stride);
+            for (std::size_t key = 0; key != segments.lengths[4]; ++key) {
+                auto *const value_codes = reinterpret_cast<nk_u8_t *>(values.raw_values_data()) +
+                                          (first_key + key) * key_value_stride;
+                float const value = key == 4 ? 0.0f : key % 2 ? -1.0f : 1.0f;
+                for (std::size_t channel = 0; channel != layout.key_value_width(); ++channel)
+                    set_block_scaled_code<scalar_type_>(
+                        value_codes, channel, element_code_reference<typename scalar_type_::element_t>(value));
+                for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
+                    value_scales.blocks.operator[](first_key + key, block) = narrow<ue8m0_t>(1.0f);
+            }
+            for (std::size_t token = segments.query_offsets[4]; token != segments.query_offsets[5]; ++token) {
+                auto *const query_codes = reinterpret_cast<nk_u8_t *>(queries.raw_values_data()) + token * query_stride;
+                for (std::size_t channel = 0; channel != layout.query_width(); ++channel) {
+                    set_block_scaled_code<scalar_type_>(query_codes, channel,
+                                                        element_code_reference<typename scalar_type_::element_t>(1.0f));
+                    output_gradient[token * layout.query_width() + channel] = narrow<gradient_t>(0x1p-75f);
+                }
+                for (std::size_t block = 0; block != layout.query_width() / format.block_size; ++block)
+                    query_scales.blocks.operator[](token, block) = narrow<ue8m0_t>(0x1p-50f);
+            }
+        }
+    }
+    // F32 logits at a large scale keep too few bits for the softmax, so that case zeroes Q and K
+    if (test_case.scale > 1)
+        std::memset(queries.raw_values_data(), 0, query_tokens * query_stride),
+            std::memset(keys.raw_values_data(), 0, key_tokens * key_value_stride);
+    // Plain dtypes take a NaN and ∞ in the 600-key segment's last two keys and in its first four
+    // queries' Q and dO, which banded rows elsewhere in their blocks and tiles never see
+    if constexpr (format.block_size == 0 && scalar_t::has_infinity()) {
+        std::size_t const last_key = segments.key_offsets[1] + segments.lengths[1] - 1;
+        std::size_t const first_query = segments.query_offsets[1];
+        keys[last_key * layout.key_value_width()] = scalar_t::quiet_nan();
+        keys[(last_key - 1) * layout.key_value_width()] = scalar_t::positive_infinity();
+        queries[first_query * layout.query_width()] = scalar_t::quiet_nan();
+        queries[(first_query + 1) * layout.query_width()] = scalar_t::positive_infinity();
+        output_gradient[(first_query + 2) * layout.query_width()] = gradient_t::quiet_nan();
+        output_gradient[(first_query + 3) * layout.query_width()] = gradient_t::negative_infinity();
+        // Causal rows before 32 miss key 513, just past the odd panel range [512, 513) of row 31
+        keys[(segments.key_offsets[1] + 513) * layout.key_value_width()] = scalar_t::positive_infinity();
+        // A finite dO past BF16's largest value over a constant value channel, so dP − D is finite,
+        // in the 128-key segment, whose row sees all keys of whole panels on every tier, so neither
+        // a non-finite value nor a padded key sends it to the masked path; a large scale would
+        // carry the rounding of dP and D past F32's largest dS
+        for (std::size_t key = 0; test_case.scale <= 1 && key < segments.lengths[5]; key++)
+            values[(segments.key_offsets[5] + key) * layout.key_value_width()] = narrow<scalar_t>(0.25);
+        if (test_case.scale <= 1)
+            output_gradient[segments.query_offsets[5] * layout.query_width()] = narrow<gradient_t>(3.4e38);
+        // The 33-key segment's one query takes finite dS whose dP and D overflow F32, each dK
+        // cell holding one query head's dS under a one-hot Q. The first K/V head's last key
+        // weighs 0, so the other 32 weigh 2⁻⁵ and O stays exact: head 0 takes dO (2¹²⁷, 1)
+        // over V (2, ±1), a residual of ±1; head 1 leaves ±2⁻²⁴ between cancelling overflowing
+        // products and cancelling 2¹⁰⁰ corrections, which share lanes with them on AVX2. Head
+        // 2 takes V = 1.5 · 2¹²⁷ over O of −1.40625 · 2¹²⁷; head 3 takes dO (2¹²⁷, 2²³) over V
+        // = O = 2 in channels 20 and 21, no term surviving beside a zero channel 2⁻¹²⁸ off its
+        // largest exponent. On the second K/V head, key 32 weighs 2⁻¹²⁰ of the rest and holds
+        // V = 2¹⁰⁰ under dO = 2³⁰, so its dS is near 2¹⁰ times the scale
+        std::size_t const depth = layout.depth, last = segments.lengths[3] - 1, group = test_case.group;
+        bool const wide = to_double(nk::finite_max<scalar_t>()) > 0x1p127;
+        double const mute = 800.0 / layout.scale, light = 120.0 * std::log(2.0) / layout.scale;
+        for (std::size_t key = 0; test_case.scale <= 1 && key <= last; key++)
+            for (std::size_t channel = 0; channel != depth; ++channel) {
+                std::size_t const row = (segments.key_offsets[3] + key) * layout.key_value_width() + channel;
+                double const sign = key == last ? 0.0 : key < 16 ? 1.0 : -1.0;
+                double const huge = wide && key != last ? (key == 31 ? 0x1.8p127 : -0x1.8p127) : 0.0;
+                keys[row] = narrow<scalar_t>(key == last && channel < 4 ? -mute : 0.0);
+                values[row] = narrow<scalar_t>(channel == 0                     ? 2.0 * (key != last)
+                                               : channel == 1                   ? sign
+                                               : channel == 2                   ? 4 * sign
+                                               : channel == 5                   ? huge
+                                               : channel == 3 || channel == 10  ? sign
+                                               : channel == 6                   ? -4 * sign
+                                               : channel == 14                  ? -sign
+                                               : channel == 20 || channel == 21 ? 2.0 * (key != last)
+                                                                                : 0.0);
+                keys[row + depth] = narrow<scalar_t>(channel == 0 && key == last && wide ? -light : 0.0);
+                values[row + depth] = narrow<scalar_t>(channel == 0 && key == last && wide ? 0x1p100 : 0.0);
+            }
+        if (test_case.scale <= 1) {
+            std::size_t const row = segments.query_offsets[3] * layout.query_width();
+            for (std::size_t column = 0; column != layout.query_width(); column++)
+                output_gradient[row + column] = narrow<gradient_t>(0.0), queries[row + column] = narrow<scalar_t>(0.0);
+            for (std::size_t head = 0; head != nk::min_of<std::size_t>(group, nk::min_of<std::size_t>(depth, 4));
+                 head++)
+                queries[row + head * depth + head] = narrow<scalar_t>(1.0);
+            output_gradient[row] = narrow<gradient_t>(0x1p127);
+            if (depth > 1) output_gradient[row + 1] = narrow<gradient_t>(1.0);
+            if (group > 1 && depth >= 20) {
+                output_gradient[row + depth + 2] = output_gradient[row + depth + 6] = narrow<gradient_t>(0x1p127);
+                output_gradient[row + depth + 10] = output_gradient[row + depth + 14] = narrow<gradient_t>(0x1p100);
+                output_gradient[row + depth + 3] = narrow<gradient_t>(0x1p-24);
+            }
+            if (group > 3 && depth >= 22)
+                output_gradient[row + 3 * depth + 20] = narrow<gradient_t>(0x1p127),
+                                                  output_gradient[row + 3 * depth + 21] = narrow<gradient_t>(0x1p23);
+            if (group > 2 && depth >= 6 && wide) output_gradient[row + 2 * depth + 5] = narrow<gradient_t>(1.0);
+            if (wide) output_gradient[row + group * depth] = narrow<gradient_t>(0x1p30);
+            queries[row + group * depth] = narrow<scalar_t>(1.0);
+        }
+        // The 9-query, 5-key segment's first row sits at position −4, seeing no key when causal
+        queries[segments.query_offsets[4] * layout.query_width()] = scalar_t::quiet_nan();
     }
     nk::matrix_span<nk_f64_t> const queries_view = resize_matrix(query_values, query_tokens, layout.query_width());
     nk::matrix_span<nk_f64_t> const keys_view = resize_matrix(key_values, key_tokens, layout.key_value_width()),
@@ -3526,12 +3726,19 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
     pack_attention_in_two_windows(backend, pack_fn, keys, values, key_scales, value_scales, segments, layout,
                                   key_value_packed);
     if (!stats.expect_status(backend.synchronize())) return;
+    // Segments are independent problems, so each bounds its own rows by its largest finite term
     auto const accumulate_gradient = [&](nk::matrix_view<gradient_t> actual, nk::vector<nk_f64_t> const &expected,
-                                         nk::vector<nk_f64_t> const &magnitudes) {
-        double largest = 0;
-        for (double magnitude : magnitudes) largest = nk::max_of(largest, magnitude);
-        for (std::size_t index = 0; index < expected.size(); index++)
-            stats.accumulate_bounded(actual[index], expected[index], test_run.settings.scale_threshold * largest);
+                                         nk::vector<nk_f64_t> const &magnitudes, auto const &offsets,
+                                         std::size_t width) {
+        for (std::size_t segment = 0; segment != segments.count(); ++segment) {
+            std::size_t const first = offsets[segment] * width, last = offsets[segment + 1] * width;
+            // Non-finite terms make non-finite gradients, held to their exact class, and bound none
+            double largest = 0;
+            for (std::size_t index = first; index != last; index++)
+                if (std::isfinite(magnitudes[index])) largest = nk::max_of(largest, magnitudes[index]);
+            for (std::size_t index = first; index != last; index++)
+                stats.accumulate_bounded(actual[index], expected[index], test_run.settings.scale_threshold * largest);
+        }
     };
     // A workspace takes the single pass where a capability has one, and none the two passes
     std::size_t const windows[2][2] = {{0, 1}, {1, NUMKONG_SIZE_MAX}};
@@ -3551,12 +3758,44 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
     auto const check = [&] {
         accumulate_gradient(
             strided_matrix(query_gradient.data(), query_tokens, layout.query_width(), query_gradient_width),
-            reference.query_gradient, reference.query_magnitude);
+            reference.query_gradient, reference.query_magnitude, segments.query_offsets, layout.query_width());
         accumulate_gradient({key_gradient.data(), key_tokens, layout.key_value_width()}, reference.key_gradient,
-                            reference.key_magnitude);
+                            reference.key_magnitude, segments.key_offsets, layout.key_value_width());
         accumulate_gradient({value_gradient.data(), key_tokens, layout.key_value_width()}, reference.value_gradient,
-                            reference.value_magnitude);
+                            reference.value_magnitude, segments.key_offsets, layout.key_value_width());
         expect_padding_untouched(stats, query_gradient, query_tokens, output_stride, query_gradient_stride);
+        // Cells whose dK sit far below the terms bounding their segment bound themselves
+        nk::matrix_view<gradient_t> const actual {key_gradient.data(), key_tokens, layout.key_value_width()};
+        bool const own_rows = test_case.unmasked() && test_case.scale <= 1;
+        if constexpr (format.block_size == 0 && scalar_t::has_infinity())
+            for (std::size_t key = 0; own_rows && key != segments.lengths[3]; key++)
+                for (std::size_t column = 0; column != layout.key_value_width(); column++) {
+                    std::size_t const cell = (segments.key_offsets[3] + key) * layout.key_value_width() + column;
+                    // F64 rounds the residual's dP = 2¹²⁸ ± 1; its dS is ±scale/32
+                    double const residual = key + 1 == segments.lengths[3] || layout.depth == 1 ? 0.0
+                                            : key < 16                                          ? 1.0
+                                                                                                : -1.0;
+                    double expected = reference.key_gradient[cell];
+                    if (column == 0) expected = residual * layout.scale / 32;
+                    if (column == 1 && test_case.group > 1 && layout.depth >= 20)
+                        expected = residual * 0x1p-24 * layout.scale / 32;
+                    stats.accumulate_bounded(actual[cell], expected,
+                                             test_run.settings.scale_threshold * std::abs(expected));
+                }
+        [[maybe_unused]] auto const expect_own_row = [&](std::size_t key, std::size_t head) {
+            std::size_t const first = key * layout.key_value_width() + head * layout.depth;
+            double largest = 0;
+            for (std::size_t channel = 0; channel != layout.depth; channel++)
+                largest = nk::max_of(largest, std::abs(reference.key_gradient[first + channel]));
+            for (std::size_t channel = 0; largest != 0 && channel != layout.depth; channel++)
+                stats.accumulate_bounded(actual[first + channel], reference.key_gradient[first + channel],
+                                         test_run.settings.scale_threshold * largest);
+        };
+        // The GQA-2 case's 5-key segment, whose dS under the query base falls past F32's subnormals
+        if constexpr (format.scale_dtype == nk_ue8m0_k)
+            for (std::size_t key = 0; own_rows && test_case.group == 2 && key != segments.lengths[4]; key++)
+                for (std::size_t head = 0; head != layout.key_value_head_count; head++)
+                    expect_own_row(segments.key_offsets[4] + key, head);
     };
     [[maybe_unused]] bool const accepted = expect_workspace_sizes(stats, workspace_record, workspace, launch, check);
 }
@@ -3567,7 +3806,17 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
  *  diagonal and two-sided bands. Gradients start as canaries, the query ones in rows wider than the
  *  output's, and two task windows cover the grid, the second relying on @c tasks_end clipping.
  *  Block-scaled formats round each depth up to a whole block, and MX keys and values of two blocks
- *  or more spread their first two scales past the window an MX plane rebases across. */
+ *  or more spread their first two scales past the window an MX plane rebases across. The 600-key
+ *  segment crosses a 512-key panel and holds the NaN scales of @c check_attention_packed_case, and
+ *  in plain dtypes a NaN and an infinity in its keys, queries and output gradients and an infinite
+ *  key just past an odd panel range. Its 119 queries over four query heads fill more than one
+ *  128-row block, and the 9-query segment's first, unseeing row holds a NaN query. The last
+ *  segment's one query sees 128 keys, whole panels on every tier, and in plain dtypes takes a
+ *  finite output gradient past BF16's largest value. In the 33-key segment, dP and D overflow F32
+ *  around a unit residual, around exactly cancelling products, around opposite-sign V and O past
+ *  1.7e38 and under a key 2¹²⁰ below the rest in weight, whose dK cells bound themselves, as do MX
+ *  dK rows of the 5-key segment whose dS times 2 to the query base falls past F32's subnormals.
+ *  Each segment bounds its own gradients. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename pack_size_kernel_type_,
           typename pack_kernel_type_, typename gradients_kernel_type_>
 error_stats_t test_attention_packed_gradients(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
@@ -3575,7 +3824,7 @@ error_stats_t test_attention_packed_gradients(pack_size_kernel_type_ packed_size
     backend_type_ backend = make_backend<backend_type_>();
     error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
-    auto const segments = make_attention_segments(backend, {60, 130, 0, 33, 5}, {60, 24, 2, 1, 9});
+    auto const segments = make_attention_segments(backend, {60, 600, 0, 33, 5, 128}, {60, 119, 2, 1, 9, 1});
     deadline_t const deadline = test_run.settings.deadline();
     std::vector<attention_case_t> const cases = attention_gradients_cases();
     for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {

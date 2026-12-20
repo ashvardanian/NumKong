@@ -289,6 +289,10 @@ void run_cross_wasm_cases() {
         "nk_attention_packed_bf16_v128relaxed", test_attention_packed<bf16_t>, v128relaxed,
         nk_attention_pack_size_bf16_v128relaxed, nk_attention_pack_bf16_v128relaxed,
         with_workspace(nk_attention_packed_bf16_v128relaxed, nk_attention_packed_workspace_bf16_v128relaxed));
+    run_kernel_case("nk_attention_packed_gradients_bf16_v128relaxed", test_attention_packed_gradients<bf16_t>,
+                    v128relaxed, nk_attention_pack_size_bf16_v128relaxed, nk_attention_pack_bf16_v128relaxed,
+                    with_workspace(nk_attention_packed_gradients_bf16_v128relaxed,
+                                   nk_attention_packed_gradients_workspace_bf16_v128relaxed));
     run_kernel_case("nk_attention_append_bf16_v128relaxed", test_attention_append<bf16_t>, v128relaxed,
                     nk_attention_pack_size_bf16_v128relaxed, nk_attention_packed_shape_bf16_v128relaxed,
                     nk_attention_pack_bf16_v128relaxed, nk_attention_append_bf16_v128relaxed);

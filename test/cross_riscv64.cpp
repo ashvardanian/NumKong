@@ -207,6 +207,10 @@ void run_cross_riscv64_cases() {
     run_kernel_case("nk_attention_packed_bf16_rvv", test_attention_packed<bf16_t>, rvv, nk_attention_pack_size_bf16_rvv,
                     nk_attention_pack_bf16_rvv,
                     with_workspace(nk_attention_packed_bf16_rvv, nk_attention_packed_workspace_bf16_rvv));
+    run_kernel_case(
+        "nk_attention_packed_gradients_bf16_rvv", test_attention_packed_gradients<bf16_t>, rvv,
+        nk_attention_pack_size_bf16_rvv, nk_attention_pack_bf16_rvv,
+        with_workspace(nk_attention_packed_gradients_bf16_rvv, nk_attention_packed_gradients_workspace_bf16_rvv));
     run_kernel_case("nk_attention_append_bf16_rvv", test_attention_append<bf16_t>, rvv, nk_attention_pack_size_bf16_rvv,
                     nk_attention_packed_shape_bf16_rvv, nk_attention_pack_bf16_rvv, nk_attention_append_bf16_rvv);
     run_kernel_case("nk_attention_packed_e4m3_rvv", test_attention_packed<e4m3_t>, rvv, nk_attention_pack_size_e4m3_rvv,

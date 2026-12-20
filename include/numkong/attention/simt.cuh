@@ -417,7 +417,9 @@ NUMKONG_DEVICE nk_f32_t *nk_attention_log_sum_exp_slot_simt_(nk_attention_argume
  *  weights relative to that peak, each @p unit for a probability of one, as U8 weights count 255
  *  and amplified E4M3 ones 256; −∞ for a row that saw no key. */
 NUMKONG_DEVICE nk_f32_t nk_attention_log_sum_exp_simt_(nk_f32_t max2, nk_f32_t sum, nk_f32_t unit) {
-    return sum > 0 ? (max2 + log2f(sum / unit)) * NUMKONG_F32_LN2_ : nk_attention_negative_infinity_simt_();
+    return sum > 0    ? (max2 + log2f(sum / unit)) * NUMKONG_F32_LN2_
+           : sum == 0 ? nk_attention_negative_infinity_simt_()
+                      : sum;
 }
 
 #pragma endregion Schedule

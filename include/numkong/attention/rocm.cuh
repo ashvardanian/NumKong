@@ -14,6 +14,8 @@
 
 #if NUMKONG_ARCH_ROCM_
 
+#include <float.h> // `FLT_MAX_EXP`
+
 #include "numkong/rocm.cuh"           // `nk_memory_accessible_rocm_`
 #include "numkong/attention/simt.cuh" // `nk_attention_backward_arguments_t`
 
@@ -441,6 +443,69 @@ NUMKONG_DEVICE void nk_attention_fallback_nvfp4_rocm_(nk_attention_arguments_t c
 
 #pragma region Backward
 
+/** dS of one query row against one key whose dP or D overflowed, as the CPU tiers rebuild it:
+ *  where dO, V and O are finite, dO · (V − O) again as mantissa products under their largest
+ *  exponent, then P and the scale joining as mantissas and exponents; where any of them is not
+ *  finite, the IEEE @p score_gradient. */
+NUMKONG_DEVICE nk_f32_t nk_attention_backward_recenter_rocm_(nk_attention_backward_arguments_t const *arguments,
+                                                             nk_size_t token, nk_size_t head,
+                                                             nk_byte_t const *value_row, nk_f32_t score_gradient,
+                                                             nk_f32_t weight, unsigned lane, unsigned lanes) {
+    nk_size_t const depth = arguments->depth, row_offset = token * arguments->output_stride;
+    nk_f32_t const *output_row = (nk_f32_t const *)((nk_byte_t const *)arguments->output + row_offset) + head * depth;
+    nk_f32_t const *output_gradient_row =
+        (nk_f32_t const *)((nk_byte_t const *)arguments->output_gradient + row_offset) + head * depth;
+    // Exponents and the non-finite flag travel as F32, exact for these small integers
+    nk_f32_t largest = -(1 << 30), special = 0;
+    for (nk_size_t element = lane; element < depth; element += lanes) {
+        nk_f32_t const gradient = output_gradient_row[element];
+        nk_f32_t const difference = 0.5f * nk_attention_decode_bf16_simt_(value_row, element) -
+                                    0.5f * output_row[element];
+        if (!isfinite(gradient) || !isfinite(difference)) special = 1;
+        if (gradient == 0 || difference == 0) continue;
+        int gradient_exponent, difference_exponent;
+        frexpf(gradient, &gradient_exponent), frexpf(difference, &difference_exponent);
+        largest = fmaxf(largest, (nk_f32_t)(gradient_exponent + difference_exponent + 1));
+    }
+    for (unsigned offset = lanes / 2; offset != 0; offset >>= 1)
+        largest = fmaxf(largest, nk_shuffle_xor_f32_rocm_(largest, offset)),
+        special = fmaxf(special, nk_shuffle_xor_f32_rocm_(special, offset));
+    // GPUs flush subnormals, so the largest term sums at half the exponent range rather than 1
+    int const base = (int)largest - FLT_MAX_EXP / 2;
+    if (special != 0 || !isfinite(weight) || !isfinite(arguments->scale)) return score_gradient;
+    nk_f32_t centered = 0, compensation = 0;
+    for (nk_size_t element = lane; element < depth; element += lanes) {
+        nk_f32_t const gradient = output_gradient_row[element];
+        nk_f32_t const difference = 0.5f * nk_attention_decode_bf16_simt_(value_row, element) -
+                                    0.5f * output_row[element];
+        if (gradient == 0 || difference == 0) continue;
+        int gradient_exponent, difference_exponent;
+        nk_f32_t const gradient_mantissa = frexpf(gradient, &gradient_exponent);
+        nk_f32_t const difference_mantissa = frexpf(difference, &difference_exponent);
+        nk_f32_t const term = ldexpf(gradient_mantissa * difference_mantissa,
+                                     gradient_exponent + difference_exponent + 1 - base);
+        nk_f32_t const running = centered + term, recovered = running - centered;
+        compensation += (centered - (running - recovered)) + (term - recovered);
+        centered = running;
+    }
+    // Lanes join by TwoSum too, so a residual outlives cancelling lanes and every lane agrees
+    for (unsigned offset = lanes / 2; offset != 0; offset >>= 1) {
+        nk_f32_t const other = nk_shuffle_xor_f32_rocm_(centered, offset), running = centered + other,
+                       recovered = running - centered;
+        compensation = (compensation + nk_shuffle_xor_f32_rocm_(compensation, offset)) +
+                       ((centered - (running - recovered)) + (other - recovered));
+        centered = running;
+    }
+    centered += compensation;
+    if (centered == 0 || weight == 0 || arguments->scale == 0) return centered * weight * arguments->scale;
+    int centered_exponent, weight_exponent, scale_exponent;
+    nk_f32_t const centered_mantissa = frexpf(centered, &centered_exponent);
+    nk_f32_t const weight_mantissa = frexpf(weight, &weight_exponent);
+    nk_f32_t const scale_mantissa = frexpf(arguments->scale, &scale_exponent);
+    return ldexpf(centered_mantissa * weight_mantissa * scale_mantissa,
+                  centered_exponent + base + weight_exponent + scale_exponent);
+}
+
 /** Accumulates the gradients of one query row, of @p head at @p row of the task, against one key at
  *  @p position: dV += P · dO and dK += dS · Q, or with @p query_gradient non-null, dQ += dS · K,
  *  where P = 2^(score₂ − lse₂) and dS = P · (dO · V − D) · scale, D being the row's @p row_dot. */
@@ -468,7 +533,11 @@ NUMKONG_DEVICE void nk_attention_backward_pair_bf16_rocm_(nk_attention_backward_
                                weight_gradient);
     for (unsigned offset = lanes / 2; offset != 0; offset >>= 1)
         weight_gradient += nk_shuffle_xor_f32_rocm_(weight_gradient, offset);
-    nk_f32_t const score_gradient = weight * (weight_gradient - row_dot) * arguments->scale;
+    nk_f32_t score_gradient = weight * (weight_gradient - row_dot) * arguments->scale;
+    // dP and D of finite operands can each overflow F32 while dO · (V − O) stays finite
+    if (!isfinite(score_gradient))
+        score_gradient = nk_attention_backward_recenter_rocm_(arguments, token, head, value_row, score_gradient, weight,
+                                                              lane, lanes);
     if (query_gradient) {
         for (nk_size_t element = lane; element < depth; element += lanes)
             query_gradient[element] = fmaf(score_gradient, nk_attention_decode_bf16_simt_(key_row, element),
@@ -499,6 +568,50 @@ NUMKONG_DEVICE nk_f32_t nk_attention_backward_row_dot_rocm_(nk_attention_backwar
     return sum;
 }
 
+/** The key and value gradients of the key at @p position of @p task, a wavefront of @p lanes
+ *  summing over the query heads sharing the key-value head and the rows of each whose band shows
+ *  the key, in order, straight into its gradient rows. */
+NUMKONG_DEVICE void nk_attention_backward_key_bf16_rocm_(nk_attention_backward_arguments_t const *arguments,
+                                                         nk_attention_backward_task_t const *task, nk_size_t row_bytes,
+                                                         nk_size_t position, unsigned lane, unsigned lanes) {
+    nk_size_t const depth = arguments->depth, group = arguments->head_count / arguments->key_value_head_count;
+    nk_size_t const gradient_floats = arguments->key_value_gradient_stride / sizeof(nk_f32_t);
+    nk_size_t const first = (task->key_first + position) * gradient_floats + task->key_value_head * depth;
+    nk_f32_t *key_gradient = arguments->key_gradient + first, *value_gradient = arguments->value_gradient + first;
+    for (nk_size_t element = lane; element < depth; element += lanes)
+        key_gradient[element] = 0, value_gradient[element] = 0;
+    for (nk_size_t head = task->key_value_head * group; head < (task->key_value_head + 1) * group; ++head)
+        for (nk_size_t row = 0; row < task->rows; ++row) {
+            nk_size_t key_begin, key_end;
+            nk_diagonal_band_row_range_simt_(arguments->band, task->first_band_row + (nk_i64_t)row, task->length,
+                                             &key_begin, &key_end);
+            if (position < key_begin || position >= key_end) continue;
+            nk_f32_t const row_dot = nk_attention_backward_row_dot_rocm_(arguments, task, head, row, lane, lanes);
+            nk_attention_backward_pair_bf16_rocm_(arguments, task, row_bytes, head, row, position, row_dot,
+                                                  key_gradient, value_gradient, NUMKONG_NULL, lane, lanes);
+        }
+}
+
+/** The query gradient of @p head at @p row of @p task, a wavefront of @p lanes summing over the
+ *  keys the row's band shows, in order, straight into its gradient row. */
+NUMKONG_DEVICE void nk_attention_backward_query_bf16_rocm_(nk_attention_backward_arguments_t const *arguments,
+                                                           nk_attention_backward_task_t const *task,
+                                                           nk_size_t row_bytes, nk_size_t head, nk_size_t row,
+                                                           unsigned lane, unsigned lanes) {
+    nk_size_t const depth = arguments->depth, token = arguments->query_offsets[task->segment] + row;
+    nk_f32_t *query_gradient =
+        (nk_f32_t *)((nk_byte_t *)arguments->query_gradient + token * arguments->query_gradient_stride) + head * depth;
+    for (nk_size_t element = lane; element < depth; element += lanes) query_gradient[element] = 0;
+    nk_size_t key_begin, key_end;
+    nk_diagonal_band_row_range_simt_(arguments->band, task->first_band_row + (nk_i64_t)row, task->length, &key_begin,
+                                     &key_end);
+    if (key_begin == key_end) return;
+    nk_f32_t const row_dot = nk_attention_backward_row_dot_rocm_(arguments, task, head, row, lane, lanes);
+    for (nk_size_t position = key_begin; position < key_end; ++position)
+        nk_attention_backward_pair_bf16_rocm_(arguments, task, row_bytes, head, row, position, row_dot, NUMKONG_NULL,
+                                              NUMKONG_NULL, query_gradient, lane, lanes);
+}
+
 /** The key and value gradients of every task of the window, a wavefront per key, summed over the
  *  query heads sharing the key-value head and their rows in order, and stored straight into the
  *  gradient rows of that key. */
@@ -506,29 +619,11 @@ NUMKONG_DEVICE void nk_attention_backward_keys_bf16_rocm_(nk_attention_backward_
     unsigned const lanes = nk_warp_lanes_rocm_(), lane = threadIdx.x % lanes, warps = blockDim.x / lanes;
     nk_size_t const depth = arguments->depth, element_bytes = 2;
     nk_size_t const row_bytes = nk_size_round_up_to_multiple_(depth * element_bytes, nk_attention_step_bytes_k);
-    nk_size_t const group = arguments->head_count / arguments->key_value_head_count;
-    nk_size_t const gradient_floats = arguments->key_value_gradient_stride / sizeof(nk_f32_t);
     nk_size_t const tasks_end = nk_attention_backward_task_end_simt_(arguments);
     for (nk_size_t task_index = arguments->tasks_begin + blockIdx.x; task_index < tasks_end; task_index += gridDim.x) {
         nk_attention_backward_task_t const task = nk_attention_backward_task_simt_(arguments, task_index, row_bytes);
-        for (nk_size_t position = threadIdx.x / lanes; position < task.length; position += warps) {
-            nk_size_t const first = (task.key_first + position) * gradient_floats + task.key_value_head * depth;
-            nk_f32_t *key_gradient = arguments->key_gradient + first,
-                     *value_gradient = arguments->value_gradient + first;
-            for (nk_size_t element = lane; element < depth; element += lanes)
-                key_gradient[element] = 0, value_gradient[element] = 0;
-            for (nk_size_t head = task.key_value_head * group; head < (task.key_value_head + 1) * group; ++head)
-                for (nk_size_t row = 0; row < task.rows; ++row) {
-                    nk_size_t key_begin, key_end;
-                    nk_diagonal_band_row_range_simt_(arguments->band, task.first_band_row + (nk_i64_t)row, task.length,
-                                                     &key_begin, &key_end);
-                    if (position < key_begin || position >= key_end) continue;
-                    nk_f32_t const row_dot = nk_attention_backward_row_dot_rocm_(arguments, &task, head, row, lane,
-                                                                                 lanes);
-                    nk_attention_backward_pair_bf16_rocm_(arguments, &task, row_bytes, head, row, position, row_dot,
-                                                          key_gradient, value_gradient, NUMKONG_NULL, lane, lanes);
-                }
-        }
+        for (nk_size_t position = threadIdx.x / lanes; position < task.length; position += warps)
+            nk_attention_backward_key_bf16_rocm_(arguments, &task, row_bytes, position, lane, lanes);
     }
 }
 
@@ -542,22 +637,10 @@ NUMKONG_DEVICE void nk_attention_backward_queries_bf16_rocm_(nk_attention_backwa
     nk_size_t const tasks_end = nk_attention_backward_task_end_simt_(arguments);
     for (nk_size_t task_index = arguments->tasks_begin + blockIdx.x; task_index < tasks_end; task_index += gridDim.x) {
         nk_attention_backward_task_t const task = nk_attention_backward_task_simt_(arguments, task_index, row_bytes);
-        for (nk_size_t local = threadIdx.x / lanes; local < group * task.rows; local += warps) {
-            nk_size_t const head = task.key_value_head * group + local / task.rows, row = local % task.rows;
-            nk_size_t const token = arguments->query_offsets[task.segment] + row;
-            nk_f32_t *query_gradient = (nk_f32_t *)((unsigned char *)arguments->query_gradient +
-                                                    token * arguments->query_gradient_stride) +
-                                       head * depth;
-            for (nk_size_t element = lane; element < depth; element += lanes) query_gradient[element] = 0;
-            nk_size_t key_begin, key_end;
-            nk_diagonal_band_row_range_simt_(arguments->band, task.first_band_row + (nk_i64_t)row, task.length,
-                                             &key_begin, &key_end);
-            if (key_begin == key_end) continue;
-            nk_f32_t const row_dot = nk_attention_backward_row_dot_rocm_(arguments, &task, head, row, lane, lanes);
-            for (nk_size_t position = key_begin; position < key_end; ++position)
-                nk_attention_backward_pair_bf16_rocm_(arguments, &task, row_bytes, head, row, position, row_dot,
-                                                      NUMKONG_NULL, NUMKONG_NULL, query_gradient, lane, lanes);
-        }
+        for (nk_size_t local = threadIdx.x / lanes; local < group * task.rows; local += warps)
+            nk_attention_backward_query_bf16_rocm_(arguments, &task, row_bytes,
+                                                   task.key_value_head * group + local / task.rows, local % task.rows,
+                                                   lane, lanes);
     }
 }
 

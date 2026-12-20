@@ -915,7 +915,7 @@ char const doc_attention_packed_gradients[] =                                   
     "Args:\n"                                                                                        //
     "  q, query_offsets, key_value_head_count, depth, scale, keys_before, keys_after: As in\n"       //
     "    the forward attention_packed().\n"                                                          //
-    "  kv (AttentionPackedMatrix): Packed by a gradient-capable capability, SERIAL on CPUs.\n"       //
+    "  kv (AttentionPackedMatrix): Packed with the capabilities this call takes.\n"                  //
     "  output (array_like): The forward's contiguous f32 output for these queries.\n"                //
     "  output_gradient (array_like): Contiguous f32 gradient of the loss, shaped like output.\n"     //
     "  log_sum_exp (array_like): The forward's contiguous f32 (tokens, heads) log-sum-exp.\n"        //
@@ -929,7 +929,7 @@ char const doc_attention_packed_gradients[] =                                   
     "    on a GPU, enqueues and returns; without it the call allocates `fastest_bytes`\n"            //
     "    itself, and on a GPU waits on the device to free it.\n"                                     //
     "  threads (int): Threads over the segment*kv_head task grid; 0 = all.\n"                        //
-    "  capabilities, stream: As in the forward, SERIAL for a CPU pack.\n\n"                          //
+    "  capabilities, stream: As in the forward, the ones kv was packed with.\n\n"                    //
     "On a GPU, query_gradient=, key_gradient= and value_gradient= are required, and every\n"         //
     "operand lies in memory the device reaches.\n\n"                                                 //
     "Returns:\n"                                                                                     //

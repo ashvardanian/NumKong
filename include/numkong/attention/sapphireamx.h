@@ -120,6 +120,7 @@
 #if NUMKONG_ARCH_X8664_SAPPHIREAMX_
 
 #include "numkong/attention/serial.h" // `nk_attention_packed_header_t`
+#include "numkong/attention/genoa.h"  // `nk_attention_backward_rows_bf16_genoa_`, Skylake's F32 backward
 #include "numkong/each/skylake.h"     // `nk_exp2_f32x16_skylake_`, `nk_exp2_u8_i32x16_skylake_`
 #include "numkong/reduce/skylake.h"   // `nk_reduce_add_f32x16_skylake_`, `nk_reduce_max_f32x16_skylake_`
 #include "numkong/dots/sapphireamx.h" // `nk_amx_tile_configure_sapphireamx_`, tile transposer, FP8 loaders
@@ -150,6 +151,10 @@ enum {
 
     /** Widest head this backend handles in tiles; larger heads route to the serial kernel. */
     nk_attention_max_depth_sapphireamx_k = 256,
+
+    /** Rows of a backward block, the chunk's query blocks, so dK and dV tiles add that many
+     *  products per load and store. */
+    nk_attention_backward_rows_sapphireamx_k = 32 * nk_attention_chunk_sapphireamx_k,
 };
 
 /** Loads a 16×32 BF16 A-tile from rows @p source_stride bytes apart, zero-padding its edges. */
@@ -964,6 +969,432 @@ NUMKONG_INLINE void nk_attention_packed_bf16_sapphireamx_(                      
     _tile_release();
 }
 
+/** Workspace of the AMX backward, or of Skylake's F32 body past the depth limit: a panel's K and V
+ *  as A tiles both ways, its F32 dK and dV sums, the block scratch, P and dS strips of one 32-key
+ *  tile, the panel's dS key pairs, and F32 32 × 32 Sᵀ, dPᵀ and dQᵀ tiles. */
+NUMKONG_INLINE nk_size_t nk_attention_backward_bytes_bf16_sapphireamx_(nk_size_t depth) {
+    if (depth > nk_attention_max_depth_sapphireamx_k)
+        return nk_attention_backward_scratch_f32_skylake_(depth) * sizeof(nk_f32_t);
+    nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 32), panel = nk_attention_panel_sapphireamx_k;
+    nk_size_t const rows = nk_attention_backward_rows_sapphireamx_k;
+    return 3 * panel * depth_padded * sizeof(nk_bf16_t) + 2 * panel * depth_padded * sizeof(nk_f32_t) +
+           nk_attention_backward_block_bytes_bf16_genoa_(rows, depth_padded) + 2 * 32 * rows * sizeof(nk_bf16_t) +
+           panel / 2 * rows * sizeof(nk_u32_t) + 3 * 32 * 32 * sizeof(nk_f32_t);
+}
+
+/** Re-lays keys @p key_begin up to @p key_end, a whole number of 32-key tiles from a multiple of
+ *  32, of one head's B tiles as row-major BF16 A operands: @p keys and @p values as
+ *  <tt>[key][channel]</tt>, @p keys_transposed as <tt>[channel][key]</tt>, @p panel keys wide. */
+NUMKONG_INLINE void nk_attention_backward_unpack_bf16_sapphireamx_(nk_byte_t const *keys_head,
+                                                                   nk_byte_t const *values_head, nk_size_t depth,
+                                                                   nk_size_t slot_positions, nk_size_t key_begin,
+                                                                   nk_size_t key_end, nk_size_t panel, nk_bf16_t *keys,
+                                                                   nk_bf16_t *values, nk_bf16_t *keys_transposed) {
+    nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 32);
+    nk_size_t const depth_tiles = depth_padded / 32, position_blocks = nk_size_divide_round_up_(slot_positions, 32);
+    __m512i const lanes_i32x16 = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+    __m512i const words_i16x32 = _mm512_add_epi32(_mm512_mullo_epi32(lanes_i32x16, _mm512_set1_epi32(0x00020002)),
+                                                  _mm512_set1_epi32(0x00010000));
+    __m512i const doubled_i16x32 = _mm512_add_epi16(words_i16x32, words_i16x32);
+    // Even words of a row first, then odd ones: splits pair-interleaved positions or channels
+    __m512i const split_i16x32 = _mm512_mask_sub_epi16(doubled_i16x32,
+                                                       _mm512_cmpge_epi16_mask(doubled_i16x32, _mm512_set1_epi16(32)),
+                                                       doubled_i16x32, _mm512_set1_epi16(31));
+    nk_dots_bf16_a16x32_sapphireamx_t source_tile;
+    nk_dots_bf16_b32x16_sapphireamx_t transposed_tile;
+    for (nk_size_t position_tile = key_begin / 16; position_tile * 16 < key_end; position_tile++)
+        for (nk_size_t depth_tile = 0; depth_tile < depth_tiles; depth_tile++) {
+            nk_bf16_t const *tile = (nk_bf16_t const *)keys_head + (position_tile * depth_tiles + depth_tile) * 512;
+            nk_size_t const first_key = position_tile * 16 - key_begin;
+            for (nk_size_t pair = 0; pair < 16; pair++) {
+                __m512i const pairs_i16x32 = _mm512_loadu_si512(tile + pair * 32);
+                _mm512_store_si512(source_tile.data[pair], pairs_i16x32);
+                __m512i const split_bf16x32 = _mm512_permutexvar_epi16(split_i16x32, pairs_i16x32);
+                nk_bf16_t *channel_row = keys_transposed + (depth_tile * 32 + pair * 2) * panel + first_key;
+                _mm256_storeu_si256((__m256i *)channel_row, _mm512_castsi512_si256(split_bf16x32));
+                _mm256_storeu_si256((__m256i *)(channel_row + panel), _mm512_extracti64x4_epi64(split_bf16x32, 1));
+            }
+            nk_dots_pack_bf16_transposed_sapphireamx_(&source_tile, &transposed_tile);
+            for (nk_size_t position = 0; position < 16; position++)
+                _mm512_storeu_si512(keys + (first_key + position) * depth_padded + depth_tile * 32,
+                                    _mm512_load_si512(transposed_tile.data[position]));
+        }
+    for (nk_size_t depth_tile = 0; depth_tile < depth_padded / 16; depth_tile++)
+        for (nk_size_t position_block = key_begin / 32; position_block * 32 < key_end; position_block++) {
+            nk_bf16_t const *tile = (nk_bf16_t const *)values_head +
+                                    (depth_tile * position_blocks + position_block) * 512;
+            for (nk_size_t pair = 0; pair < 16; pair++) {
+                __m512i const split_bf16x32 = _mm512_permutexvar_epi16(split_i16x32,
+                                                                       _mm512_loadu_si512(tile + pair * 32));
+                nk_bf16_t *first_row = values + (position_block * 32 - key_begin + pair * 2) * depth_padded +
+                                       depth_tile * 16;
+                _mm256_storeu_si256((__m256i *)first_row, _mm512_castsi512_si256(split_bf16x32));
+                _mm256_storeu_si256((__m256i *)(first_row + depth_padded), _mm512_extracti64x4_epi64(split_bf16x32, 1));
+            }
+        }
+}
+
+/** Sᵀ or dPᵀ of 32 keys against 32 block rows into the F32 32 × 32 @p staged: two A tiles of key
+ *  rows @p row_bytes apart times two B tiles of channel pairs @p pairs_bytes apart. */
+NUMKONG_INLINE void nk_attention_backward_scores_sapphireamx_(nk_bf16_t const *keys, nk_size_t row_bytes,
+                                                              nk_u32_t const *pairs, nk_size_t pairs_bytes,
+                                                              nk_size_t depth_tiles, nk_f32_t *staged) {
+    _tile_zero(0), _tile_zero(1), _tile_zero(2), _tile_zero(3);
+    for (nk_size_t depth_tile = 0; depth_tile < depth_tiles; depth_tile++) {
+        nk_byte_t const *key_tile = (nk_byte_t const *)(keys + depth_tile * 32);
+        nk_byte_t const *pair_tile = (nk_byte_t const *)pairs + depth_tile * 16 * pairs_bytes;
+        _tile_loadd(4, key_tile, row_bytes);
+        _tile_loadd(5, key_tile + 16 * row_bytes, row_bytes);
+        _tile_loadd(6, pair_tile, pairs_bytes);
+        _tile_loadd(7, pair_tile + 16 * sizeof(nk_u32_t), pairs_bytes);
+        _tile_dpbf16ps(0, 4, 6), _tile_dpbf16ps(1, 4, 7), _tile_dpbf16ps(2, 5, 6), _tile_dpbf16ps(3, 5, 7);
+    }
+    _tile_stored(0, staged, 32 * sizeof(nk_f32_t));
+    _tile_stored(1, staged + 16, 32 * sizeof(nk_f32_t));
+    _tile_stored(2, staged + 16 * 32, 32 * sizeof(nk_f32_t));
+    _tile_stored(3, staged + 16 * 32 + 16, 32 * sizeof(nk_f32_t));
+}
+
+/** Adds A × B over @p steps 32-deep steps into the F32 32 × 32 block at @p sums, @p sums_bytes
+ *  between rows: A tiles of 16 rows @p a_bytes apart advancing 64 bytes a step, B tiles of 16 pair
+ *  rows @p b_bytes apart advancing 16 rows a step, their second halves @p b_half bytes on. */
+NUMKONG_INLINE void nk_attention_backward_sums_sapphireamx_(nk_byte_t const *a, nk_size_t a_bytes, nk_byte_t const *b,
+                                                            nk_size_t b_bytes, nk_size_t b_half, nk_size_t steps,
+                                                            nk_f32_t *sums, nk_size_t sums_bytes, int accumulate) {
+    if (accumulate) {
+        _tile_loadd(0, sums, sums_bytes);
+        _tile_loadd(1, (nk_byte_t *)sums + 64, sums_bytes);
+        _tile_loadd(2, (nk_byte_t *)sums + 16 * sums_bytes, sums_bytes);
+        _tile_loadd(3, (nk_byte_t *)sums + 16 * sums_bytes + 64, sums_bytes);
+    }
+    else _tile_zero(0), _tile_zero(1), _tile_zero(2), _tile_zero(3);
+    for (nk_size_t step = 0; step < steps; step++) {
+        _tile_loadd(4, a + step * 64, a_bytes);
+        _tile_loadd(5, a + step * 64 + 16 * a_bytes, a_bytes);
+        _tile_loadd(6, b + step * 16 * b_bytes, b_bytes);
+        _tile_loadd(7, b + step * 16 * b_bytes + b_half, b_bytes);
+        _tile_dpbf16ps(0, 4, 6), _tile_dpbf16ps(1, 4, 7), _tile_dpbf16ps(2, 5, 6), _tile_dpbf16ps(3, 5, 7);
+    }
+    _tile_stored(0, sums, sums_bytes);
+    _tile_stored(1, (nk_byte_t *)sums + 64, sums_bytes);
+    _tile_stored(2, (nk_byte_t *)sums + 16 * sums_bytes, sums_bytes);
+    _tile_stored(3, (nk_byte_t *)sums + 16 * sums_bytes + 64, sums_bytes);
+}
+
+/** One 32-key tile of an AMX block from key @p tile_first of the panel at @p key_begin: per 32-row
+ *  step Sᵀ and dPᵀ tiles and Genoa's weights, then dV and dK over the block rows into the panel's
+ *  F32 @p value_sums and @p key_sums. Unless @p finite_rows, a tile some row misses takes Genoa's
+ *  masked sums, each row adding only to the keys it sees. */
+NUMKONG_INLINE void nk_attention_backward_tile_sapphireamx_(
+    nk_bf16_t const *keys, nk_bf16_t const *values, nk_attention_backward_block_bf16_genoa_t const *block,
+    nk_size_t tile_first, nk_size_t key_begin, nk_size_t row_steps, nk_size_t depth_tiles, nk_f32_t scale,
+    nk_f32_t scale2, nk_f32_t *scores, nk_bf16_t *weights, nk_bf16_t *score_gradients, nk_u32_t *score_gradient_pairs,
+    nk_f32_t *value_sums, nk_f32_t *key_sums, nk_size_t tile_live, nk_size_t live_rows, nk_size_t depth,
+    int finite_rows) {
+    nk_size_t const rows = block->rows, depth_padded = block->depth_padded, tile_offset = tile_first - key_begin;
+    nk_f32_t const *products = scores + 32 * 32;
+    for (nk_size_t row_step = 0; row_step < row_steps; row_step++) {
+        nk_attention_backward_scores_sapphireamx_(keys + tile_offset * depth_padded, depth_padded * sizeof(nk_bf16_t),
+                                                  block->queries_transposed + row_step * 32, rows * sizeof(nk_u32_t),
+                                                  depth_tiles, scores);
+        nk_attention_backward_scores_sapphireamx_(values + tile_offset * depth_padded, depth_padded * sizeof(nk_bf16_t),
+                                                  block->gradients_transposed + row_step * 32, rows * sizeof(nk_u32_t),
+                                                  depth_tiles, scores + 32 * 32);
+        for (nk_size_t key = 0; key < 32; key += 2)
+            for (nk_size_t half = 0; half < 2; half++)
+                nk_attention_backward_weights_f32x16x2_genoa_(
+                    _mm512_loadu_ps(scores + key * 32 + half * 16), _mm512_loadu_ps(products + key * 32 + half * 16),
+                    _mm512_loadu_ps(scores + (key + 1) * 32 + half * 16),
+                    _mm512_loadu_ps(products + (key + 1) * 32 + half * 16), values + (tile_offset + key) * depth_padded,
+                    values + (tile_offset + key + 1) * depth_padded, depth, tile_first + key, block,
+                    row_step * 32 + half * 16, scale, scale2, weights + key * rows, score_gradients + key * rows, rows,
+                    score_gradient_pairs + (tile_offset + key) / 2 * rows);
+    }
+    nk_compiler_barrier_sapphireamx_();
+    if (!finite_rows && !nk_attention_backward_covered_serial_(block->visible_begin, block->visible_end, live_rows,
+                                                               tile_first, tile_first + 32)) {
+        nk_attention_backward_keys_masked_bf16_genoa_(weights, score_gradients, rows, block, live_rows, tile_first,
+                                                      tile_live, depth, value_sums + tile_offset * depth_padded,
+                                                      key_sums + tile_offset * depth_padded, depth_padded);
+        return;
+    }
+    for (nk_size_t channel = 0; channel < depth_padded; channel += 32) {
+        nk_attention_backward_sums_sapphireamx_(
+            (nk_byte_t const *)weights, rows * sizeof(nk_bf16_t), (nk_byte_t const *)(block->gradient_pairs + channel),
+            depth_padded * sizeof(nk_u32_t), 64, row_steps, value_sums + tile_offset * depth_padded + channel,
+            depth_padded * sizeof(nk_f32_t), 1);
+        nk_attention_backward_sums_sapphireamx_(
+            (nk_byte_t const *)score_gradients, rows * sizeof(nk_bf16_t),
+            (nk_byte_t const *)(block->query_pairs + channel), depth_padded * sizeof(nk_u32_t), 64, row_steps,
+            key_sums + tile_offset * depth_padded + channel, depth_padded * sizeof(nk_f32_t), 1);
+    }
+}
+
+/** Every 32-key tile of an AMX block from @p range_begin up to @p range_end, after its staging. */
+NUMKONG_INLINE void nk_attention_backward_tiles_sapphireamx_(
+    nk_bf16_t const *keys, nk_bf16_t const *values, nk_attention_backward_block_bf16_genoa_t const *block,
+    nk_size_t range_begin, nk_size_t range_end, nk_size_t key_begin, nk_size_t row_steps, nk_size_t depth_tiles,
+    nk_f32_t scale, nk_f32_t scale2, nk_f32_t *scores, nk_bf16_t *weights, nk_bf16_t *score_gradients,
+    nk_u32_t *score_gradient_pairs, nk_f32_t *value_sums, nk_f32_t *key_sums, nk_size_t key_end, nk_size_t live_rows,
+    nk_size_t depth) {
+    int const finite_rows = nk_attention_backward_finite_bf16_genoa_(block->query_rows,
+                                                                     2 * block->rows * block->depth_padded);
+    nk_compiler_barrier_sapphireamx_();
+    for (nk_size_t tile_first = range_begin; tile_first < range_end; tile_first += 32)
+        nk_attention_backward_tile_sapphireamx_(
+            keys, values, block, tile_first, key_begin, row_steps, depth_tiles, scale, scale2, scores, weights,
+            score_gradients, score_gradient_pairs, value_sums, key_sums,
+            key_end - tile_first < 32 ? key_end - tile_first : 32, live_rows, depth, finite_rows);
+}
+
+/** Adds the F32 32 × 32 dQᵀ block @p query_sums, 32 channels from @p channel by 32 block rows from
+ *  @p row_first, transposed into the live dQ rows. Block row @c i is flat row @p block_first + @c i
+ *  of the task, whose dQ rows start at @p first_query_gradient, heads @c depth apart; rows that see
+ *  no key are left alone. */
+NUMKONG_INLINE void nk_attention_backward_add_queries_sapphireamx_(
+    nk_f32_t const *query_sums, nk_size_t channel, nk_size_t depth, nk_size_t row_first, nk_size_t live_rows,
+    nk_size_t block_first, nk_size_t row_count, nk_f32_t *first_query_gradient, nk_size_t query_gradient_stride_floats,
+    nk_i32_t const *visible_begin, nk_i32_t const *visible_end) {
+    __mmask16 const low_m16 = channel < depth ? nk_attention_channel_mask_skylake_(channel, depth) : (__mmask16)0;
+    __mmask16 const high_m16 = channel + 16 < depth ? nk_attention_channel_mask_skylake_(channel + 16, depth)
+                                                    : (__mmask16)0;
+    nk_size_t const high_offset = high_m16 ? 16 : 0;
+    for (nk_size_t half = 0; half < 2; half++) {
+        __m512i low_b32x16[16], high_b32x16[16];
+        for (nk_size_t lane = 0; lane < 16; lane++)
+            low_b32x16[lane] = _mm512_loadu_si512(query_sums + lane * 32 + half * 16),
+            high_b32x16[lane] = _mm512_loadu_si512(query_sums + (16 + lane) * 32 + half * 16);
+        nk_attention_transpose_b32x16x16_skylake_(low_b32x16);
+        nk_attention_transpose_b32x16x16_skylake_(high_b32x16);
+        for (nk_size_t lane = 0; lane < 16 && row_first + half * 16 + lane < live_rows; lane++) {
+            nk_size_t const row = row_first + half * 16 + lane, flat = block_first + row;
+            if (visible_begin[row] >= visible_end[row]) continue;
+            nk_f32_t *query_gradient_row = first_query_gradient + flat % row_count * query_gradient_stride_floats +
+                                           flat / row_count * depth + channel;
+            _mm512_mask_storeu_ps(query_gradient_row, low_m16,
+                                  _mm512_add_ps(_mm512_maskz_loadu_ps(low_m16, query_gradient_row),
+                                                _mm512_castsi512_ps(low_b32x16[lane])));
+            _mm512_mask_storeu_ps(query_gradient_row + high_offset, high_m16,
+                                  _mm512_add_ps(_mm512_maskz_loadu_ps(high_m16, query_gradient_row + high_offset),
+                                                _mm512_castsi512_ps(high_b32x16[lane])));
+        }
+    }
+}
+
+/** Genoa's masked dQ over @p step_rows block rows from @p row_first, four at a time, with keys
+ *  @p range_begin up to @p range_end of the row-major @p keys of the panel at @p key_begin. */
+NUMKONG_INLINE void nk_attention_backward_queries_masked_sapphireamx_(
+    nk_bf16_t const *keys, nk_u32_t const *score_gradient_pairs, nk_attention_backward_block_bf16_genoa_t const *block,
+    nk_size_t key_begin, nk_size_t range_begin, nk_size_t range_end, nk_size_t row_first, nk_size_t step_rows,
+    nk_size_t depth, nk_size_t block_first, nk_size_t row_count, nk_f32_t *first_query_gradient,
+    nk_size_t query_gradient_stride_floats) {
+    for (nk_size_t row = row_first; row < row_first + step_rows; row += 4) {
+        nk_f32_t *four_rows[4];
+        for (nk_size_t offset = 0; offset < 4; offset++) {
+            nk_size_t const flat = block_first + row + offset;
+            four_rows[offset] = row + offset < row_first + step_rows &&
+                                        block->visible_begin[row + offset] < block->visible_end[row + offset]
+                                    ? first_query_gradient + flat % row_count * query_gradient_stride_floats +
+                                          flat / row_count * depth
+                                    : 0;
+        }
+        nk_attention_backward_queries_masked_bf16_genoa_(keys, key_begin, score_gradient_pairs, key_begin, range_begin,
+                                                         range_end, block, depth, row, four_rows);
+    }
+}
+
+/** dQ of an AMX block over panel keys @p range_begin up to @p range_end, both multiples of 32:
+ *  dQᵀ = Kᵀ · dSᵀ per 32 channels and 32 rows, added into the dQ rows. Unless @p finite_keys, a
+ *  step of 32 rows some of which miss a key takes Genoa's masked dQ over the row-major keys. */
+NUMKONG_INLINE void nk_attention_backward_queries_sapphireamx_(
+    nk_bf16_t const *keys, nk_bf16_t const *keys_transposed, nk_u32_t const *score_gradient_pairs,
+    nk_attention_backward_block_bf16_genoa_t const *block, nk_size_t range_begin, nk_size_t range_end,
+    nk_size_t row_steps, nk_size_t live_rows, nk_size_t depth, nk_f32_t *query_sums, nk_size_t block_first,
+    nk_size_t row_count, nk_f32_t *first_query_gradient, nk_size_t query_gradient_stride_floats, int finite_keys,
+    nk_size_t key_begin) {
+    nk_size_t const rows = block->rows, panel = nk_attention_panel_sapphireamx_k;
+    for (nk_size_t row_step = 0; row_step < row_steps; row_step++) {
+        nk_size_t const step_rows = live_rows - row_step * 32 < 32 ? live_rows - row_step * 32 : 32;
+        if (!finite_keys && !nk_attention_backward_covered_serial_(block->visible_begin + row_step * 32,
+                                                                   block->visible_end + row_step * 32, step_rows,
+                                                                   key_begin + range_begin, key_begin + range_end)) {
+            nk_attention_backward_queries_masked_sapphireamx_(keys, score_gradient_pairs, block, key_begin,
+                                                              key_begin + range_begin, key_begin + range_end,
+                                                              row_step * 32, step_rows, depth, block_first, row_count,
+                                                              first_query_gradient, query_gradient_stride_floats);
+            continue;
+        }
+        for (nk_size_t channel = 0; channel < block->depth_padded; channel += 32) {
+            nk_attention_backward_sums_sapphireamx_(
+                (nk_byte_t const *)(keys_transposed + channel * panel + range_begin), panel * sizeof(nk_bf16_t),
+                (nk_byte_t const *)(score_gradient_pairs + range_begin / 2 * rows + row_step * 32),
+                rows * sizeof(nk_u32_t), 64, (range_end - range_begin) / 32, query_sums, 32 * sizeof(nk_f32_t), 0);
+            nk_attention_backward_add_queries_sapphireamx_(
+                query_sums, channel, depth, row_step * 32, live_rows, block_first, row_count, first_query_gradient,
+                query_gradient_stride_floats, block->visible_begin, block->visible_end);
+        }
+    }
+}
+
+/** Stores @p key_count rows of the panel's F32 dV and dK sums into the caller's gradient rows. */
+NUMKONG_INLINE void nk_attention_backward_store_keys_sapphireamx_(nk_f32_t const *value_sums, nk_f32_t const *key_sums,
+                                                                  nk_size_t key_count, nk_size_t depth,
+                                                                  nk_f32_t *value_gradient_rows,
+                                                                  nk_f32_t *key_gradient_rows,
+                                                                  nk_size_t gradient_stride_floats) {
+    nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 32);
+    for (nk_size_t position = 0; position < key_count; position++)
+        for (nk_size_t channel = 0; channel < depth; channel += 16) {
+            __mmask16 const channel_m16 = nk_attention_channel_mask_skylake_(channel, depth);
+            nk_size_t const source = position * depth_padded + channel;
+            nk_size_t const target = position * gradient_stride_floats + channel;
+            _mm512_mask_storeu_ps(value_gradient_rows + target, channel_m16, _mm512_loadu_ps(value_sums + source));
+            _mm512_mask_storeu_ps(key_gradient_rows + target, channel_m16, _mm512_loadu_ps(key_sums + source));
+        }
+}
+
+/**
+ *  @brief BF16 attention backward on AMX tiles, from the pack's own tiles.
+ *
+ *  Per task and 512-key panel, K and V become row-major A tiles and Kᵀ a channel-major one; blocks
+ *  of 128 rows over the task's heads and rows stage Genoa's row layouts, which serve as B tiles
+ *  unchanged. Per 32-key tile of the block's band: Sᵀ = K · Qᵀ and dPᵀ = V · dOᵀ, Genoa's weights,
+ *  then dV += Pᵀ · dO and dK += dSᵀ · Q over the block rows into panel accumulators; per block,
+ *  dQᵀ = Kᵀ · dSᵀ over the band, transposed into dQ. Panels store their dK and dV rows once.
+ */
+NUMKONG_INLINE void nk_attention_backward_bf16_sapphireamx_(
+    nk_bf16_t const *queries, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t head_count, nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_stride,
+    nk_size_t output_stride, nk_size_t query_gradient_stride, nk_size_t key_value_gradient_stride, nk_f32_t scale,
+    nk_diagonal_band_t band, nk_size_t tasks_begin, nk_size_t tasks_end, nk_byte_t *workspace) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const key_value_head_count = header->key_value_head_count, segment_count = header->segments;
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(key_value_packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(key_value_packed, segment_count);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(key_value_packed, segment_count);
+    nk_byte_t const *payload_base = (nk_byte_t const *)key_value_packed + sizeof(*header) +
+                                    nk_attention_pack_directory_size_(segment_count);
+    nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 32), depth_tiles = depth_padded / 32;
+    nk_size_t const panel = nk_attention_panel_sapphireamx_k, rows = nk_attention_backward_rows_sapphireamx_k;
+    nk_size_t const gradient_stride_floats = key_value_gradient_stride / sizeof(nk_f32_t);
+    nk_size_t const query_gradient_stride_floats = query_gradient_stride / sizeof(nk_f32_t);
+    nk_size_t const head_group_size = head_count / key_value_head_count;
+    nk_f32_t const scale2 = scale * NUMKONG_F32_LOG2E_;
+    nk_bf16_t *keys = (nk_bf16_t *)workspace, *values = keys + panel * depth_padded;
+    nk_bf16_t *keys_transposed = values + panel * depth_padded;
+    nk_f32_t *value_sums = (nk_f32_t *)(keys_transposed + panel * depth_padded);
+    nk_f32_t *key_sums = value_sums + panel * depth_padded;
+    nk_byte_t *block_scratch = (nk_byte_t *)(key_sums + panel * depth_padded);
+    nk_f32_t const *output_rows[nk_attention_backward_rows_sapphireamx_k];
+    nk_attention_backward_block_bf16_genoa_t const block = nk_attention_backward_block_bf16_genoa_(
+        block_scratch, rows, depth_padded, output_rows);
+    nk_bf16_t *weights = (nk_bf16_t *)(block_scratch +
+                                       nk_attention_backward_block_bytes_bf16_genoa_(rows, depth_padded));
+    nk_bf16_t *score_gradients = weights + 32 * rows;
+    nk_u32_t *score_gradient_pairs = (nk_u32_t *)(score_gradients + 32 * rows);
+    nk_f32_t *scores = (nk_f32_t *)(score_gradient_pairs + panel / 2 * rows);
+    nk_f32_t *query_sums = scores + 2 * 32 * 32;
+    if (tasks_end > segment_count * key_value_head_count) tasks_end = segment_count * key_value_head_count;
+    nk_amx_tile_configure_sapphireamx_();
+    for (nk_size_t task_index = tasks_begin; task_index < tasks_end; task_index++) {
+        nk_size_t const segment_index = task_index / key_value_head_count,
+                        key_value_head_index = task_index % key_value_head_count;
+        nk_size_t const slot_positions = nk_attention_pack_slot_serial_(key_offsets, segment_index);
+        nk_size_t const head_bytes = nk_size_round_up_to_multiple_(slot_positions, 32) * depth_padded *
+                                     sizeof(nk_bf16_t);
+        nk_byte_t const *keys_head = payload_base + payload_offsets[segment_index] + key_value_head_index * head_bytes;
+        nk_byte_t const *values_head = keys_head + key_value_head_count * head_bytes;
+        nk_size_t const position_count = key_lengths[segment_index];
+        nk_size_t const row_count = query_offsets[segment_index + 1] - query_offsets[segment_index];
+        nk_i64_t const first_position = nk_attention_first_position_serial_(row_count, position_count);
+        nk_size_t const first_gradient = key_offsets[segment_index] * gradient_stride_floats +
+                                         key_value_head_index * depth;
+        nk_attention_backward_zero_skylake_(key_value_packed, query_gradient, key_gradient, value_gradient, head_count,
+                                            depth, query_offsets, query_gradient_stride, key_value_gradient_stride,
+                                            task_index);
+        for (nk_size_t key_begin = 0; key_begin < position_count; key_begin += panel) {
+            nk_size_t const key_end = position_count - key_begin < panel ? position_count : key_begin + panel;
+            nk_size_t const tiles_end = key_begin + nk_size_round_up_to_multiple_(key_end - key_begin, 32);
+            nk_attention_backward_unpack_bf16_sapphireamx_(keys_head, values_head, depth, slot_positions, key_begin,
+                                                           tiles_end, panel, keys, values, keys_transposed);
+            int const finite_keys = nk_attention_backward_finite_bf16_genoa_(keys,
+                                                                             (tiles_end - key_begin) * depth_padded);
+            for (nk_size_t value = 0; value < (tiles_end - key_begin) * depth_padded; value += 16)
+                _mm512_storeu_ps(value_sums + value, _mm512_setzero_ps()),
+                    _mm512_storeu_ps(key_sums + value, _mm512_setzero_ps());
+            for (nk_size_t block_first = 0; block_first < head_group_size * row_count; block_first += rows) {
+                nk_size_t const live_rows = head_group_size * row_count - block_first < rows
+                                                ? head_group_size * row_count - block_first
+                                                : rows;
+                nk_size_t const row_steps = nk_size_divide_round_up_(live_rows, 32);
+                nk_size_t range_begin, range_end;
+                nk_attention_backward_rows_bf16_genoa_(
+                    &block, queries, output, output_gradient, log_sum_exp, head_count, depth, query_stride,
+                    output_stride, query_offsets[segment_index], key_value_head_index * head_group_size, row_count,
+                    first_position, position_count, band, block_first, live_rows, key_begin, key_end, &range_begin,
+                    &range_end);
+                if (range_begin >= range_end) continue;
+                range_begin = key_begin + (range_begin - key_begin) / 32 * 32;
+                range_end = key_begin + nk_size_round_up_to_multiple_(range_end - key_begin, 32);
+                nk_attention_backward_tiles_sapphireamx_(keys, values, &block, range_begin, range_end, key_begin,
+                                                         row_steps, depth_tiles, scale, scale2, scores, weights,
+                                                         score_gradients, score_gradient_pairs, value_sums, key_sums,
+                                                         key_end, live_rows, depth);
+                nk_attention_backward_queries_sapphireamx_(
+                    keys, keys_transposed, score_gradient_pairs, &block, range_begin - key_begin, range_end - key_begin,
+                    row_steps, live_rows, depth, query_sums, block_first, row_count,
+                    query_gradient + query_offsets[segment_index] * query_gradient_stride_floats +
+                        key_value_head_index * head_group_size * depth,
+                    query_gradient_stride_floats, finite_keys, key_begin);
+            }
+            nk_attention_backward_store_keys_sapphireamx_(
+                value_sums, key_sums, key_end - key_begin, depth,
+                value_gradient + first_gradient + key_begin * gradient_stride_floats,
+                key_gradient + first_gradient + key_begin * gradient_stride_floats, gradient_stride_floats);
+        }
+    }
+    _tile_release();
+}
+
+/** Skylake's F32 body over the serial F32 rows the pack holds past the AMX depth limit. */
+NUMKONG_INLINE void nk_attention_backward_f32_sapphireamx_(
+    nk_bf16_t const *queries, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t head_count, nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_stride,
+    nk_size_t output_stride, nk_size_t query_gradient_stride, nk_size_t key_value_gradient_stride, nk_f32_t scale,
+    nk_diagonal_band_t band, nk_size_t tasks_begin, nk_size_t tasks_end, nk_f32_t *scratch) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const key_value_head_count = header->key_value_head_count, segment_count = header->segments;
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(key_value_packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(key_value_packed, segment_count);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(key_value_packed, segment_count);
+    nk_byte_t const *payload_base = (nk_byte_t const *)key_value_packed + sizeof(*header) +
+                                    nk_attention_pack_directory_size_(segment_count);
+    if (tasks_end > segment_count * key_value_head_count) tasks_end = segment_count * key_value_head_count;
+    for (nk_size_t task_index = tasks_begin; task_index < tasks_end; task_index++) {
+        nk_size_t const segment_index = task_index / key_value_head_count;
+        nk_size_t const plane_floats = nk_attention_pack_slot_serial_(key_offsets, segment_index) * depth;
+        nk_f32_t const *keys = (nk_f32_t const *)(payload_base + payload_offsets[segment_index]) +
+                               task_index % key_value_head_count * plane_floats;
+        nk_f32_t const *values = keys + key_value_head_count * plane_floats;
+        nk_attention_backward_zero_skylake_(key_value_packed, query_gradient, key_gradient, value_gradient, head_count,
+                                            depth, query_offsets, query_gradient_stride, key_value_gradient_stride,
+                                            task_index);
+        for (nk_size_t key_begin = 0; key_begin < key_lengths[segment_index];
+             key_begin += nk_attention_panel_skylake_k) {
+            nk_size_t const key_end = key_lengths[segment_index] - key_begin < nk_attention_panel_skylake_k
+                                          ? key_lengths[segment_index]
+                                          : key_begin + nk_attention_panel_skylake_k;
+            nk_attention_backward_keys_f32_skylake_(
+                queries, key_value_packed, keys + key_begin * depth, values + key_begin * depth, depth, output,
+                output_gradient, log_sum_exp, query_gradient, key_gradient, value_gradient, head_count, depth,
+                query_offsets, query_stride, output_stride, query_gradient_stride, key_value_gradient_stride, scale,
+                band, task_index, key_begin, key_end, scratch);
+        }
+    }
+}
+
 /** Gathers the Q tiles of one chunk's @p blocks row blocks from E4M3 queries into @p scratch. */
 NUMKONG_INLINE void nk_attention_gather_queries_e4m3_sapphireamx_(                           //
     nk_e4m3_t const *queries, nk_size_t query_stride, nk_size_t query_first, nk_size_t head, //
@@ -1566,6 +1997,47 @@ NUMKONG_API nk_status_t nk_attention_packed_bf16_sapphireamx(
         nk_attention_packed_bf16_sapphireamx_(queries, key_value_packed, output, log_sum_exp, head_count,
                                               key_value_head_count, depth, query_offsets, query_stride, output_stride,
                                               scale, band, tasks_begin, tasks_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_sapphireamx(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_bf16_t const *queries,
+    nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_size_t query_gradient_stride,
+    nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t key_value_gradient_stride, nk_size_t tasks_begin,
+    nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_status_t const checked = nk_attention_packed_validate_(key_value_packed, nk_cap_sapphireamx_k, head_count,
+                                                              key_value_head_count, depth, query_offsets,
+                                                              query_token_count);
+    if (checked != nk_success_k) return checked;
+    nk_size_t const rows_bytes = nk_attention_backward_bytes_bf16_sapphireamx_(depth);
+    if (!workspace || workspace_bytes < rows_bytes) return nk_unexpected_dimensions_k;
+    if ((nk_size_t)workspace % sizeof(nk_f32_t)) return nk_misaligned_k;
+    nk_diagonal_band_t const band = {keys_before, keys_after};
+    if (depth <= nk_attention_max_depth_sapphireamx_k)
+        nk_attention_backward_bf16_sapphireamx_(
+            queries, key_value_packed, output, output_gradient, log_sum_exp, query_gradient, key_gradient,
+            value_gradient, head_count, depth, query_offsets, query_stride, output_stride, query_gradient_stride,
+            key_value_gradient_stride, scale, band, tasks_begin, tasks_end, (nk_byte_t *)workspace);
+    else
+        nk_attention_backward_f32_sapphireamx_(
+            queries, key_value_packed, output, output_gradient, log_sum_exp, query_gradient, key_gradient,
+            value_gradient, head_count, depth, query_offsets, query_stride, output_stride, query_gradient_stride,
+            key_value_gradient_stride, scale, band, tasks_begin, tasks_end, (nk_f32_t *)workspace);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_sapphireamx(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(query_token_count), nk_unused_(keys_before),
+        nk_unused_(keys_after), nk_unused_(stream);
+    nk_size_t const rows_bytes = nk_attention_backward_bytes_bf16_sapphireamx_(depth);
+    workspace->fastest_bytes = rows_bytes, workspace->smallest_bytes = rows_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 

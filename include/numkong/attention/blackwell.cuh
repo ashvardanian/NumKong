@@ -1033,7 +1033,10 @@ NUMKONG_DEVICE void nk_attention_reduce_output_blackwell_(nk_attention_schedule_
         nk_f32_t maximum = negative_infinity, total = 0;
 #pragma unroll nk_attention_cluster_limit_blackwell_k
         for (unsigned share = 0; share != nk_attention_cluster_limit_blackwell_k; ++share)
-            if (share < item->shares) maximum = fmaxf(maximum, log_sum_exps[share]);
+            if (share < item->shares)
+                maximum = log_sum_exps[share] > maximum || log_sum_exps[share] != log_sum_exps[share]
+                              ? log_sum_exps[share]
+                              : maximum;
 #pragma unroll nk_attention_cluster_limit_blackwell_k
         for (unsigned share = 0; share != nk_attention_cluster_limit_blackwell_k; ++share)
             if (share < item->shares) total += expf(log_sum_exps[share] - maximum);
@@ -1269,6 +1272,19 @@ NUMKONG_DEVICE void nk_attention_backward_copy_plane_blackwell_(unsigned char *o
     }
 }
 
+/** Whether @p predicate holds on any of the @p threads compute threads, through a named barrier no
+ *  other barrier instruction shares, as PTX forbids mixing its reduction with plain syncs. */
+NUMKONG_DEVICE int nk_attention_backward_any_threads_blackwell_(int predicate, unsigned threads) {
+    int any;
+    asm volatile("{\n.reg .pred source, result;\nsetp.ne.b32 source, %1, 0;\n" //
+                 "bar.red.or.pred result, 3, %2, source;\n"                    //
+                 "selp.s32 %0, 1, 0, result;\n}\n"
+                 : "=r"(any)
+                 : "r"(predicate), "r"(threads)
+                 : "memory");
+    return any;
+}
+
 /** Publishes the operands the compute warps staged and their tensor-memory writes to the thread
  *  issuing the products, past the compute warps alone. */
 NUMKONG_DEVICE void nk_attention_backward_publish_blackwell_(void) {
@@ -1342,12 +1358,13 @@ NUMKONG_DEVICE void nk_attention_backward_values_blackwell_(nk_attention_backwar
 
 /** Turns this thread's lane of S and dP, @p inner columns each, into BF16 dS over dP's first half
  *  and, when it @p weighs, P over S's: P = 2^(S · scale₂ − lse₂) and dS = P · (dP − D), positions a
- *  row does not see weighing 0. Lanes are keys from @p position_first and columns rows when
- *  @p transposed, else lanes are rows and columns positions from it. */
-NUMKONG_DEVICE void nk_attention_backward_weigh_blackwell_(nk_u32_t tensor_memory,
-                                                           nk_attention_backward_rows_ampere_t const *rows,
-                                                           unsigned position_first, unsigned inner, int transposed,
-                                                           int weighs, nk_f32_t scale2) {
+ *  row does not see weighing and scoring 0. Lanes are keys from @p position_first and columns rows
+ *  when @p transposed, else lanes are rows and columns positions from it. Returns whether such a
+ *  position met a non-finite S or dP, which the products would turn into NaN through its zero. */
+NUMKONG_DEVICE int nk_attention_backward_weigh_blackwell_(nk_u32_t tensor_memory,
+                                                          nk_attention_backward_rows_ampere_t const *rows,
+                                                          unsigned position_first, unsigned inner, int transposed,
+                                                          int weighs, nk_f32_t scale2) {
     unsigned const lane_first = (threadIdx.x >> 5) * 32, lane = threadIdx.x % nk_attention_backward_rows_blackwell_k;
     nk_u32_t const scores = nk_tmem_offset_blackwell_(tensor_memory, lane_first,
                                                       nk_attention_backward_scores_column_blackwell_k);
@@ -1356,6 +1373,7 @@ NUMKONG_DEVICE void nk_attention_backward_weigh_blackwell_(nk_u32_t tensor_memor
     // A lane's own row state, read once, when lanes are rows.
     nk_f32_t const lane_log_sum_exp2 = rows->log_sum_exp2[lane], lane_dot = rows->dot[lane];
     unsigned const lane_key_begin = rows->key_begin[lane], lane_key_end = rows->key_end[lane];
+    int unseen_non_finite = 0;
     // Each chunk writes the half-width columns that earlier chunks already read.
     for (unsigned chunk = 0; chunk < inner; chunk += 32) {
         nk_u32_t score_bits[32], gradient_bits[32], weight_words[16], gradient_words[16];
@@ -1372,19 +1390,25 @@ NUMKONG_DEVICE void nk_attention_backward_weigh_blackwell_(nk_u32_t tensor_memor
                 nk_f32_t const dot = transposed ? rows->dot[column] : lane_dot;
                 unsigned const key_begin = transposed ? rows->key_begin[column] : lane_key_begin;
                 unsigned const key_end = transposed ? rows->key_end[column] : lane_key_end;
+                nk_f32_t const score = __uint_as_float(score_bits[pair * 2 + index]);
+                nk_f32_t const weight_gradient = __uint_as_float(gradient_bits[pair * 2 + index]);
+                int const visible = (position >= key_begin) & (position < key_end);
                 // A select, not a branch, so the exponentials of a chunk issue back to back.
-                nk_f32_t const power = nk_f32_exp2_cuda_(__uint_as_float(score_bits[pair * 2 + index]) * scale2 -
-                                                         log_sum_exp2);
-                weight[index] = (position >= key_begin) & (position < key_end) ? power : 0.0f;
-                score_gradient[index] = weight[index] * (__uint_as_float(gradient_bits[pair * 2 + index]) - dot);
+                nk_f32_t const power = nk_f32_exp2_cuda_(score * scale2 - log_sum_exp2);
+                weight[index] = visible ? power : 0.0f;
+                score_gradient[index] = visible ? weight[index] * (weight_gradient - dot) : 0.0f;
+                unseen_non_finite |= !visible & !(isfinite(score) & isfinite(weight_gradient));
+                // dP and D of finite operands can each overflow F32; the redo rebuilds dS
+                unseen_non_finite |= visible & !isfinite(score_gradient[index]);
             }
-            weight_words[pair] = nk_f32x2_to_bf16x2_ampere_(weight[0], weight[1]);
-            gradient_words[pair] = nk_f32x2_to_bf16x2_ampere_(score_gradient[0], score_gradient[1]);
+            weight_words[pair] = nk_attention_backward_narrow_bf16x2_ampere_(weight[0], weight[1]);
+            gradient_words[pair] = nk_attention_backward_narrow_bf16x2_ampere_(score_gradient[0], score_gradient[1]);
         }
         if (weighs) nk_tmem_store_x16_blackwell_(scores + chunk / 2, weight_words);
         nk_tmem_store_x16_blackwell_(gradients + chunk / 2, gradient_words);
     }
     nk_tmem_wait_store_blackwell_();
+    return unseen_non_finite;
 }
 
 /** Writes this thread's lane of the accumulator at @p column times @p multiplier as @p depth F32
@@ -1569,6 +1593,7 @@ NUMKONG_DEVICE void nk_attention_backward_keys_blackwell_(nk_attention_backward_
         unsigned const position = key_first + threadIdx.x;
         nk_size_t const row_first = (task.key_first + position) * gradient_floats + task.key_value_head * depth;
         int const live = position < task.length;
+        int unseen_non_finite = 0;
         for (unsigned slice = 0; slice < slices; ++slice) {
             unsigned const column_first = slice * nk_attention_backward_slice_blackwell_k;
             unsigned const slice_columns = columns - column_first < nk_attention_backward_slice_blackwell_k
@@ -1603,8 +1628,8 @@ NUMKONG_DEVICE void nk_attention_backward_keys_blackwell_(nk_attention_backward_
                                                         values_address, gradients_address, row_bytes / 32, inner,
                                                         scores_instruction);
                 nk_attention_backward_wait_blackwell_(control, &phase);
-                nk_attention_backward_weigh_blackwell_(tensor_memory, &control->rows[slot], key_first, inner, 1, 1,
-                                                       arguments->scale2);
+                unseen_non_finite |= nk_attention_backward_weigh_blackwell_(tensor_memory, &control->rows[slot],
+                                                                            key_first, inner, 1, 1, arguments->scale2);
                 nk_attention_backward_publish_blackwell_();
                 nk_attention_backward_values_blackwell_(control, tensor_memory, queries_address + slice_offset,
                                                         gradients_address + slice_offset, 1, inner, values_instruction,
@@ -1620,6 +1645,13 @@ NUMKONG_DEVICE void nk_attention_backward_keys_blackwell_(nk_attention_backward_
                 tensor_memory, nk_attention_backward_second_column_blackwell_k, stored, 1.0f, accumulated,
                 live ? arguments->value_gradient + row_first + column_first : NUMKONG_NULL);
         }
+        // An unseen pair met a non-finite operand and its zero weight made NaN: redo pair by pair.
+        if (!producer && nk_attention_backward_any_threads_blackwell_(
+                             unseen_non_finite, nk_attention_backward_compute_threads_blackwell_k))
+            for (unsigned redone = key_first + (threadIdx.x >> 5);
+                 redone < key_first + nk_attention_backward_rows_blackwell_k && redone < task.length;
+                 redone += nk_attention_backward_compute_threads_blackwell_k / 32)
+                nk_attention_backward_key_bf16_cuda_(arguments, &task, row_bytes, redone, threadIdx.x & 31, 32);
     }
     nk_attention_backward_release_blackwell_(tensor_memory);
 }
@@ -1692,7 +1724,7 @@ NUMKONG_DEVICE void nk_attention_backward_queries_blackwell_(nk_attention_backwa
             nk_attention_backward_publish_blackwell_();
             if (boxed) nk_mbarrier_wait_blackwell_(nk_shared_address_ampere_(&control->staged), stagings++ & 1);
         }
-        int accumulated = 0;
+        int accumulated = 0, unseen_non_finite = 0;
         for (unsigned panel = panel_first; panel < panel_end; ++panel) {
             unsigned const position_first = panel * inner;
             unsigned const slot = sequence % slots;
@@ -1729,8 +1761,8 @@ NUMKONG_DEVICE void nk_attention_backward_queries_blackwell_(nk_attention_backwa
                                                     gradients_address, values_address, row_bytes / 32, inner,
                                                     scores_instruction);
             nk_attention_backward_wait_blackwell_(control, &phase);
-            nk_attention_backward_weigh_blackwell_(tensor_memory, &control->rows[0], position_first, inner, 0, 0,
-                                                   arguments->scale2);
+            unseen_non_finite |= nk_attention_backward_weigh_blackwell_(tensor_memory, &control->rows[0],
+                                                                        position_first, inner, 0, 0, arguments->scale2);
             nk_attention_backward_publish_blackwell_();
             nk_attention_backward_values_blackwell_(control, tensor_memory, keys_address, keys_address, 0, inner,
                                                     values_instruction, accumulated, &control->empty[slot]);
@@ -1748,6 +1780,15 @@ NUMKONG_DEVICE void nk_attention_backward_queries_blackwell_(nk_attention_backwa
                                                         : NUMKONG_NULL;
         nk_attention_backward_store_blackwell_(tensor_memory, nk_attention_backward_first_column_blackwell_k, depth,
                                                arguments->scale, accumulated, destination);
+        // An unseen pair met a non-finite operand and its zero weight made NaN: redo row by row.
+        if (nk_attention_backward_any_threads_blackwell_(unseen_non_finite,
+                                                         nk_attention_backward_compute_threads_blackwell_k))
+            for (nk_size_t redone = first + (threadIdx.x >> 5);
+                 redone < first + nk_attention_backward_rows_blackwell_k && redone < folded_rows;
+                 redone += nk_attention_backward_compute_threads_blackwell_k / 32)
+                nk_attention_backward_query_bf16_cuda_(arguments, &task, row_bytes,
+                                                       task.key_value_head * group + redone % group, redone / group,
+                                                       threadIdx.x & 31, 32);
     }
     nk_attention_backward_release_blackwell_(tensor_memory);
 }
@@ -1871,7 +1912,14 @@ NUMKONG_DEVICE void nk_attention_backward_prepare_single_blackwell_(
         }
 #pragma unroll nk_attention_backward_prepared_loads_blackwell_k
         for (unsigned load = 0; load != nk_attention_backward_prepared_loads_blackwell_k; ++load) {
-            float4 const gradient = gradients[load], output = outputs[load];
+            nk_u32_t const pairs[2] = {
+                nk_attention_backward_narrow_bf16x2_ampere_(gradients[load].x, gradients[load].y),
+                nk_attention_backward_narrow_bf16x2_ampere_(gradients[load].z, gradients[load].w)};
+            // D sums the rounded dO that dP sees, so its rounding cancels in dP − D.
+            float4 const gradient = make_float4(
+                __uint_as_float(pairs[0] << 16), __uint_as_float(pairs[0] & 0xFFFF0000u),
+                __uint_as_float(pairs[1] << 16), __uint_as_float(pairs[1] & 0xFFFF0000u));
+            float4 const output = outputs[load];
             unsigned const row = load * rows_per_load + row_in_load, folded = folded_first + row;
             nk_size_t const token = token_first + folded / group32, head = head_first + folded % group32;
             nk_size_t const prepared = token * arguments->head_count + head;
@@ -1881,8 +1929,7 @@ NUMKONG_DEVICE void nk_attention_backward_prepare_single_blackwell_(
                                             ? nk_attention_backward_prepared_dot_blackwell_(gradient, output, 16, 0)
                                             : 0.0f;
             if (row >= live) continue;
-            *(uint2 *)(maps->prepared_gradients + (prepared * depth + element) * 2) = make_uint2(
-                nk_f32x2_to_bf16x2_ampere_(gradient.x, gradient.y), nk_f32x2_to_bf16x2_ampere_(gradient.z, gradient.w));
+            *(uint2 *)(maps->prepared_gradients + (prepared * depth + element) * 2) = make_uint2(pairs[0], pairs[1]);
             *(float4 *)((nk_f32_t *)((unsigned char *)arguments->query_gradient +
                                      token * arguments->query_gradient_stride) +
                         head * depth + element) = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -1951,12 +1998,15 @@ NUMKONG_DEVICE void nk_attention_backward_wait_single_blackwell_(nk_u64_t *done,
     nk_tmem_fence_after_blackwell_();
 }
 
-/** Publishes the compute warps' shared-memory and tensor-memory writes past all eight of them. */
-NUMKONG_DEVICE void nk_attention_backward_publish_single_blackwell_(void) {
+/** Publishes the compute warps' shared-memory and tensor-memory writes past all eight of them,
+ *  returning whether @p predicate holds on any of them. */
+NUMKONG_DEVICE int nk_attention_backward_publish_single_blackwell_(int predicate) {
     nk_fence_async_shared_blackwell_();
     nk_tmem_fence_before_blackwell_();
-    nk_barrier_sync_blackwell_(1, nk_attention_backward_single_compute_threads_blackwell_k);
+    int const any = nk_attention_backward_any_threads_blackwell_(
+        predicate, nk_attention_backward_single_compute_threads_blackwell_k);
     nk_tmem_fence_after_blackwell_();
+    return any;
 }
 
 /** One folded row's state as a key block sees it, held in registers until the window frees. */
@@ -2112,13 +2162,16 @@ NUMKONG_DEVICE void nk_attention_backward_products_single_blackwell_(nk_u64_t *d
 }
 
 /** Weighs 32 columns of this thread's lane from @p column: P = 2^(S · scale₂ − lse₂) and dS =
- *  P · (dP · scale − D · scale), masked by each row's keys unless every row sees all. */
-NUMKONG_DEVICE void nk_attention_backward_weigh_columns_blackwell_(nk_attention_backward_window_blackwell_t const *rows,
-                                                                   unsigned column, unsigned lane, int masked,
-                                                                   nk_u32_t const score_bits[32],
-                                                                   nk_u32_t const gradient_bits[32], nk_u64_t scales2,
-                                                                   nk_u64_t scales, nk_u32_t weight_words[16],
-                                                                   nk_u32_t gradient_words[16]) {
+ *  P · (dP · scale − D · scale), masked by each row's keys unless every row sees all. Returns
+ *  whether a non-finite S or dP met a position its row does not see, or whether a position its
+ *  row sees took a non-finite dS. */
+NUMKONG_DEVICE int nk_attention_backward_weigh_columns_blackwell_(nk_attention_backward_window_blackwell_t const *rows,
+                                                                  unsigned column, unsigned lane, int masked,
+                                                                  nk_u32_t const score_bits[32],
+                                                                  nk_u32_t const gradient_bits[32], nk_u64_t scales2,
+                                                                  nk_u64_t scales, nk_u32_t weight_words[16],
+                                                                  nk_u32_t gradient_words[16]) {
+    int unseen_non_finite = 0;
 #pragma unroll 8
     for (unsigned quad = 0; quad != 8; ++quad) {
         ulonglong2 const offsets = *(ulonglong2 const *)(rows->negated_log_sum_exp2 + column + quad * 4);
@@ -2131,34 +2184,42 @@ NUMKONG_DEVICE void nk_attention_backward_weigh_columns_blackwell_(nk_attention_
             nk_u64_t const exponents = nk_f32x2_fma_blackwell_(((nk_u64_t)score_bits[bit + 1] << 32) | score_bits[bit],
                                                                scales2, pair ? offsets.y : offsets.x);
             nk_f32_t weight[2];
+            int visible[2];
 #pragma unroll 2
             for (unsigned index = 0; index != 2; ++index) {
                 nk_f32_t const power = nk_f32_exp2_cuda_(index ? nk_f32x2_high_blackwell_(exponents)
                                                                : nk_f32x2_low_blackwell_(exponents));
                 unsigned const shift = 8 * (pair * 2 + index);
-                weight[index] = !masked || ((lane >= ((key_begin >> shift) & 0xFFu)) &
-                                            (lane < ((key_end >> shift) & 0xFFu)))
-                                    ? power
-                                    : 0.0f;
+                visible[index] = !masked ||
+                                 ((lane >= ((key_begin >> shift) & 0xFFu)) & (lane < ((key_end >> shift) & 0xFFu)));
+                weight[index] = visible[index] ? power : 0.0f;
+                unseen_non_finite |= !visible[index] & !(isfinite(__uint_as_float(score_bits[bit + index])) &
+                                                         isfinite(__uint_as_float(gradient_bits[bit + index])));
             }
             nk_u64_t const differences = nk_f32x2_fma_blackwell_(
                 ((nk_u64_t)gradient_bits[bit + 1] << 32) | gradient_bits[bit], scales, pair ? dots.y : dots.x);
             nk_u64_t const score_gradients = nk_f32x2_mul_blackwell_(nk_f32x2_blackwell_(weight[0], weight[1]),
                                                                      differences);
-            weight_words[quad * 2 + pair] = nk_f32x2_to_bf16x2_ampere_(weight[0], weight[1]);
-            gradient_words[quad * 2 + pair] = nk_f32x2_to_bf16x2_ampere_(nk_f32x2_low_blackwell_(score_gradients),
-                                                                         nk_f32x2_high_blackwell_(score_gradients));
+            // dP and D of finite operands can each overflow F32; the redo rebuilds dS
+            unseen_non_finite |= (visible[0] & !isfinite(nk_f32x2_low_blackwell_(score_gradients))) |
+                                 (visible[1] & !isfinite(nk_f32x2_high_blackwell_(score_gradients)));
+            weight_words[quad * 2 + pair] = nk_attention_backward_narrow_bf16x2_ampere_(weight[0], weight[1]);
+            gradient_words[quad * 2 + pair] = nk_attention_backward_narrow_bf16x2_ampere_(
+                visible[0] ? nk_f32x2_low_blackwell_(score_gradients) : 0.0f,
+                visible[1] ? nk_f32x2_high_blackwell_(score_gradients) : 0.0f);
         }
     }
+    return unseen_non_finite;
 }
 
 /** Turns this warp's quarter of keys and half of the 128 rows of Sᵀ and dPᵀ into BF16 Pᵀ over the
  *  first half of the S columns and dSᵀ · scale into @p score_gradients, K-major in the 128-byte
- *  swizzle; positions a row does not see weigh 0. */
-NUMKONG_DEVICE void nk_attention_backward_weigh_single_blackwell_(nk_u32_t tensor_memory,
-                                                                  nk_attention_backward_window_blackwell_t const *rows,
-                                                                  unsigned char *score_gradients, nk_f32_t scale2,
-                                                                  nk_f32_t scale) {
+ *  swizzle; positions a row does not see weigh and score 0. Returns whether such a position met a
+ *  non-finite S or dP, which the products would turn into NaN through its zero. */
+NUMKONG_DEVICE int nk_attention_backward_weigh_single_blackwell_(nk_u32_t tensor_memory,
+                                                                 nk_attention_backward_window_blackwell_t const *rows,
+                                                                 nk_byte_t *score_gradients, nk_f32_t scale2,
+                                                                 nk_f32_t scale) {
     unsigned const warp = threadIdx.x >> 5, quarter = warp & 3, half = warp >> 2;
     unsigned const lane = quarter * 32 + (threadIdx.x & 31), column_first = half * 64;
     nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, quarter * 32, 0);
@@ -2173,6 +2234,7 @@ NUMKONG_DEVICE void nk_attention_backward_weigh_single_blackwell_(nk_u32_t tenso
     nk_barrier_sync_blackwell_(1, nk_attention_backward_single_compute_threads_blackwell_k);
     nk_tmem_fence_after_blackwell_();
     nk_byte_t *const block = score_gradients + half * nk_attention_block_bytes_blackwell_k;
+    int unseen_non_finite = 0;
 #pragma unroll 2
     for (unsigned chunk = 0; chunk != 2; ++chunk) {
         nk_u32_t gradient_bits[32], weight_words[16], gradient_words[16];
@@ -2180,13 +2242,13 @@ NUMKONG_DEVICE void nk_attention_backward_weigh_single_blackwell_(nk_u32_t tenso
             lanes + nk_attention_backward_single_gradients_column_blackwell_k + column_first + chunk * 32,
             gradient_bits);
         if (masked)
-            nk_attention_backward_weigh_columns_blackwell_(rows, column_first + chunk * 32, lane, 1,
-                                                           score_bits + chunk * 32, gradient_bits, scales2, scales,
-                                                           weight_words, gradient_words);
+            unseen_non_finite |= nk_attention_backward_weigh_columns_blackwell_(
+                rows, column_first + chunk * 32, lane, 1, score_bits + chunk * 32, gradient_bits, scales2, scales,
+                weight_words, gradient_words);
         else
-            nk_attention_backward_weigh_columns_blackwell_(rows, column_first + chunk * 32, lane, 0,
-                                                           score_bits + chunk * 32, gradient_bits, scales2, scales,
-                                                           weight_words, gradient_words);
+            unseen_non_finite |= nk_attention_backward_weigh_columns_blackwell_(
+                rows, column_first + chunk * 32, lane, 0, score_bits + chunk * 32, gradient_bits, scales2, scales,
+                weight_words, gradient_words);
         nk_tmem_store_x16_blackwell_(
             lanes + nk_attention_backward_scores_column_blackwell_k + column_first / 2 + chunk * 16, weight_words);
 #pragma unroll 4
@@ -2196,6 +2258,7 @@ NUMKONG_DEVICE void nk_attention_backward_weigh_single_blackwell_(nk_u32_t tenso
                 gradient_words[part * 4 + 3]);
     }
     nk_tmem_wait_store_blackwell_();
+    return unseen_non_finite;
 }
 
 /** Stores this warp's half of the dQ partial of its quarter's rows into @p staging: whole chunks as
@@ -2292,6 +2355,46 @@ NUMKONG_DEVICE void nk_attention_backward_store_single_blackwell_(nk_u32_t tenso
     }
 }
 
+/** Adds into dQ, atomically, the terms of folded row @p folded of @p task against the keys of the
+ *  block from @p key_first that its band shows, a warp computing each pair as the baseline does. */
+NUMKONG_DEVICE void nk_attention_backward_add_query_row_blackwell_(nk_attention_backward_arguments_t const *arguments,
+                                                                   nk_attention_backward_task_t const *task,
+                                                                   nk_size_t row_bytes, nk_size_t folded,
+                                                                   nk_size_t key_first) {
+    unsigned const lane = threadIdx.x & 31;
+    nk_size_t const depth = arguments->depth, group = arguments->head_count / arguments->key_value_head_count;
+    nk_size_t const row = folded / group, head = task->key_value_head * group + folded % group;
+    nk_size_t const token = arguments->query_offsets[task->segment] + row;
+    nk_size_t key_begin, key_end;
+    nk_diagonal_band_row_range_simt_(arguments->band, task->first_band_row + (nk_i64_t)row, task->length, &key_begin,
+                                     &key_end);
+    if (key_begin < key_first) key_begin = key_first;
+    if (key_end > key_first + nk_attention_backward_rows_blackwell_k)
+        key_end = key_first + nk_attention_backward_rows_blackwell_k;
+    if (key_begin >= key_end) return;
+    // The single pass takes depths up to 128, and a lane touches only its own channels.
+    nk_f32_t sums[128];
+    for (nk_size_t element = lane; element < depth; element += 32) sums[element] = 0;
+    nk_f32_t const row_dot = nk_attention_backward_row_dot_cuda_(arguments, task, head, row, lane, 32);
+    for (nk_size_t position = key_begin; position < key_end; ++position)
+        nk_attention_backward_pair_bf16_cuda_(arguments, task, row_bytes, head, row, position, row_dot, NUMKONG_NULL,
+                                              NUMKONG_NULL, sums, lane, 32);
+    nk_f32_t *query_gradient =
+        (nk_f32_t *)((nk_byte_t *)arguments->query_gradient + token * arguments->query_gradient_stride) + head * depth;
+    for (nk_size_t element = lane; element < depth; element += 32) atomicAdd(query_gradient + element, sums[element]);
+}
+
+/** Adds into dQ, atomically, the terms of the @p count folded rows from @p first against the keys
+ *  of the block from @p key_first, a compute warp per row. */
+NUMKONG_DEVICE void nk_attention_backward_add_query_block_blackwell_(nk_attention_backward_arguments_t const *arguments,
+                                                                     nk_attention_backward_task_t const *task,
+                                                                     nk_size_t row_bytes, nk_size_t first,
+                                                                     unsigned count, nk_size_t key_first) {
+    unsigned const warps = nk_attention_backward_single_compute_threads_blackwell_k / 32;
+    for (unsigned entry = threadIdx.x >> 5; entry < count; entry += warps)
+        nk_attention_backward_add_query_row_blackwell_(arguments, task, row_bytes, first + entry, key_first);
+}
+
 /** All three gradients in one pass, a block per 128 keys: per chunk of 128 folded rows that sees
  *  the block, Sᵀ and dPᵀ once, then dV += Pᵀ · dO and dK += dSᵀ · Q in tensor memory and the dQ
  *  partial dS · K over the dP columns. The partial stages in the chunk's spent slot, which the
@@ -2342,7 +2445,7 @@ NUMKONG_DEVICE void nk_attention_backward_single_blackwell_(nk_attention_backwar
             nk_mbarrier_wait_blackwell_(nk_shared_address_ampere_(&control->planes), planes_phase);
             planes_phase ^= 1;
         }
-        int accumulated = 0, scored = 0;
+        int accumulated = 0, scored = 0, item_unseen_non_finite = 0;
         unsigned chunk_begin, chunk_end;
         nk_attention_backward_chunks_blackwell_(arguments, &task, key_first, inner, folded_rows, &chunk_begin,
                                                 &chunk_end);
@@ -2432,10 +2535,11 @@ NUMKONG_DEVICE void nk_attention_backward_single_blackwell_(nk_attention_backwar
                     values_address, gradients_address, row_bytes / 32, scores_instruction);
             }
             nk_attention_backward_wait_single_blackwell_(&control->done, &phase);
-            nk_attention_backward_weigh_single_blackwell_(tensor_memory, &control->rows, score_gradients,
-                                                          arguments->scale2, arguments->scale);
+            int const unseen_non_finite = nk_attention_backward_weigh_single_blackwell_(
+                tensor_memory, &control->rows, score_gradients, arguments->scale2, arguments->scale);
             nk_attention_warp_arrive_blackwell_(&control->weighed);
-            nk_attention_backward_publish_single_blackwell_();
+            int const chunk_unseen_non_finite = nk_attention_backward_publish_single_blackwell_(unseen_non_finite);
+            item_unseen_non_finite |= chunk_unseen_non_finite;
             nk_attention_backward_products_single_blackwell_(
                 &control->done, tensor_memory, keys_address, queries_address, gradients_address,
                 score_gradients_address, values_instruction, queries_instruction, accumulated);
@@ -2451,9 +2555,12 @@ NUMKONG_DEVICE void nk_attention_backward_single_blackwell_(nk_attention_backwar
                     NUMKONG_NULL, tensor_memory + nk_attention_backward_scores_column_blackwell_k, keys_address,
                     nk_shared_address_ampere_(ring + next * slot_bytes), row_bytes / 32, scores_instruction);
             }
+            // A flagged chunk's partial skips the reduction; its visible terms add atomically.
             nk_attention_backward_drain_single_blackwell_(maps, &task, tensor_memory, queries_shared, query_first,
-                                                          remainder, count, &control->reductions[slot],
-                                                          &control->drained[slot]);
+                                                          remainder, chunk_unseen_non_finite ? 0 : count,
+                                                          &control->reductions[slot], &control->drained[slot]);
+            if (chunk_unseen_non_finite)
+                nk_attention_backward_add_query_block_blackwell_(arguments, &task, row_bytes, first, count, key_first);
             accumulated = 1;
         }
         if (producer) continue;
@@ -2466,6 +2573,13 @@ NUMKONG_DEVICE void nk_attention_backward_single_blackwell_(nk_attention_backwar
         nk_attention_backward_store_single_blackwell_(
             tensor_memory, nk_attention_backward_single_value_column_blackwell_k, depth, accumulated,
             live ? arguments->value_gradient + row_first : NUMKONG_NULL);
+        if (!item_unseen_non_finite) continue;
+        // The stores above land before the redo overwrites them pair by pair.
+        nk_barrier_sync_blackwell_(1, compute_threads);
+        for (unsigned redone = key_first + (threadIdx.x >> 5);
+             redone < key_first + nk_attention_backward_rows_blackwell_k && redone < task.length;
+             redone += compute_threads / 32)
+            nk_attention_backward_key_bf16_cuda_(arguments, &task, row_bytes, redone, threadIdx.x & 31, 32);
     }
     // The last two partials still wait in their slots.
     for (nk_u32_t staged = sequence > 2 ? sequence - 2 : 0; producer && staged < sequence; ++staged) {

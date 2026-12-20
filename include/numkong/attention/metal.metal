@@ -134,8 +134,8 @@ struct nk_attention_backward_arguments_metal_t {
 
 static_assert(sizeof(nk_attention_backward_arguments_metal_t) == 264, "mirrors the C record in attention/metal.h");
 
-/** The widest span of block exponents an MX plane or query row rebases across, a raw plane's
- *  entry, and the binades a rebase leaves above the largest block, all as <tt>serial.h</tt> sets them. */
+/** The widest span of block exponents an MX plane or query row rebases across, a raw plane's entry,
+ *  and the binades a rebase leaves above the largest block, as <tt>serial.h</tt> sets each of them. */
 constant int nk_attention_plane_window_metal_k = 89, nk_attention_raw_plane_metal_k = -128,
              nk_attention_headroom_metal_k = 31;
 
@@ -377,9 +377,16 @@ inline int nk_attention_plane_base_ue8m0_metal_(int entry) {
     return entry == nk_attention_raw_plane_metal_k ? 0 : entry - nk_attention_headroom_metal_k;
 }
 
+/** Widens @p low to @p high over UE8M0 @p code at @p scale: zero codes add nothing, and a NaN one
+ *  spans every binade, so its plane goes raw. */
+inline void nk_attention_span_ue8m0_metal_(uint code, uint scale, thread uint &low, thread uint &high) {
+    if (code == 255) low = 0, high = 255;
+    else if (code != 0) low = min(low, scale), high = max(high, scale);
+}
+
 /** The plane-exponent entry of a plane once @p positions rows of @p blocks UE8M0 codes,
  *  @p scales_stride bytes apart, join the @p kept rows it holds at entry @p stored, the threadgroup
- *  together, as @c nk_attention_plane_exponent_ue8m0_serial_ finds it over all of them. */
+ *  together, as @c nk_attention_plane_exponent_ue8m0_ finds it over all of them. */
 inline int nk_attention_plane_exponent_ue8m0_metal_(device uchar const *scales, ulong scales_stride, ulong positions,
                                                     ulong blocks, device uchar const *plane, ulong kept, int stored,
                                                     constant nk_attention_pack_arguments_metal_t &a, uint thread_index,
@@ -387,14 +394,14 @@ inline int nk_attention_plane_exponent_ue8m0_metal_(device uchar const *scales, 
     uint low = 255, high = 0;
     for (ulong cell = thread_index; cell < positions * blocks; cell += 256) {
         uint const code = scales[cell / blocks * scales_stride + cell % blocks];
-        if (code != 0 && code != 255) low = min(low, code), high = max(high, code);
+        nk_attention_span_ue8m0_metal_(code, code, low, high);
     }
     int const stored_base = nk_attention_plane_base_ue8m0_metal_(stored);
     ulong const block_bytes = a.head_bytes / blocks;
     for (ulong cell = thread_index; cell < kept * blocks; cell += 256) {
         uint const code = plane[cell / blocks * a.head_bytes + (cell % blocks + 1) * block_bytes - 1];
         uint const scale = uint(int(code) + stored_base);
-        if (code != 0 && code != 255) low = min(low, scale), high = max(high, scale);
+        nk_attention_span_ue8m0_metal_(code, scale, low, high);
     }
     low = simd_min(low), high = simd_max(high);
     if (simd_is_first()) partials[simdgroup] = low, partials[8 + simdgroup] = high;
@@ -508,9 +515,10 @@ inline void nk_attention_store_plane_exponents_ue8m0_metal_(device uchar *packed
 }
 
 /** The natural log-sum-exp of a row whose base-2 scores peak at @p maximum, given the @p sum of its
- *  weights relative to it, each @p unit for a probability of one, or −∞ for a row without keys. */
+ *  weights relative to it, each @p unit for a probability of one, −∞ for a row without keys and NaN
+ *  for a row a NaN reached. */
 inline float nk_attention_log_sum_exp_metal_(float maximum, float sum, float unit) {
-    return sum > 0 ? (maximum + log2(sum / unit)) * M_LN2_F : -INFINITY;
+    return sum > 0 ? (maximum + log2(sum / unit)) * M_LN2_F : sum == 0 ? -INFINITY : sum;
 }
 
 /** One over a plain row's weight @p sum, or 0 for a row without keys. */
@@ -677,8 +685,7 @@ inline void nk_attention_rebase_ue8m0_metal_(thread nk_attention_scaled_query_me
                                : raw;
     uint low = 255, high = 0;
     for (ulong block = 0; block < a.depth / 32; ++block) {
-        uint const code = query.scales[block];
-        if (code != 0 && code != 255) low = min(low, code), high = max(high, code);
+        nk_attention_span_ue8m0_metal_(query.scales[block], query.scales[block], low, high);
     }
     int const query_exponent = nk_attention_plane_entry_metal_(low, high);
     query.base = query_exponent - nk_attention_headroom_metal_k;
@@ -2222,7 +2229,7 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
  *      the gradients paste.
  */
 #define nk_define_attention_backward_metal_(input_type, isa)                                                           \
-    inline void nk_attention_backward_keys_slice_##input_type##_##isa##_(                                              \
+    inline bool nk_attention_backward_keys_slice_##input_type##_##isa##_(                                              \
         device uchar const *queries, device uchar const *output, constant nk_attention_backward_arguments_metal_t &b,  \
         device float const *log_sum_exp, device uchar const *output_gradient, device uchar *key_gradient,              \
         device uchar *value_gradient, thread nk_attention_work_metal_t const &work, ulong key_value_head, ulong tile,  \
@@ -2235,13 +2242,15 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
         threadgroup float *gradient_tile = (threadgroup float *)stage;                                                 \
         nk_attention_backward_gradient_##isa##_t key_sums, value_sums;                                                 \
         nk_attention_backward_zero_##isa##_(key_sums), nk_attention_backward_zero_##isa##_(value_sums);                \
+        bool unseen_non_finite = false;                                                                                \
         for (ulong first = row_begin * group_size; first < row_end * group_size; first += 32) {                        \
             nk_attention_backward_panel_metal_(output, output_gradient, log_sum_exp, work, a, key_value_head, first,   \
                                                panel, thread_index);                                                   \
             nk_attention_backward_scores_##isa##_(queries, output_gradient, work, a, key_value_head, first, tile,      \
                                                   stage, scores, weight_gradients, thread_index, warp);                \
-            nk_attention_backward_weights_metal_(scores, weight_gradients, weights, score_gradients, panel, b, tile,   \
-                                                 thread_index, nk_attention_backward_keys_metal_k);                    \
+            unseen_non_finite |= nk_attention_backward_weights_metal_(scores, weight_gradients, weights,               \
+                                                                      score_gradients, panel, b, tile, thread_index,   \
+                                                                      nk_attention_backward_keys_metal_k);             \
             nk_attention_backward_stage_rows_metal_(queries, output_gradient, work, a, key_value_head, first, slice,   \
                                                     128, stage, stage + 4096, thread_index);                           \
             threadgroup_barrier(mem_flags::mem_threadgroup);                                                           \
@@ -2257,6 +2266,7 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
         threadgroup_barrier(mem_flags::mem_threadgroup);                                                               \
         nk_attention_backward_store_keys_metal_(gradient_tile, key_gradient + gradient_offset, gradient_stride,        \
                                                 work.length - tile, slice, a.depth, thread_index);                     \
+        return unseen_non_finite;                                                                                      \
     }                                                                                                                  \
     inline void nk_attention_backward_keys_##input_type##_##isa##_(                                                    \
         device uchar const *queries, device uchar const *packed, device uchar const *output,                           \
@@ -2287,15 +2297,26 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
                 nk_attention_panel_rows_metal_(a, work, tile, min(tile + 32, work.length), row_begin, row_end);        \
                 ulong const gradient_offset = (key_first + tile) * gradient_stride +                                   \
                                               key_value_head * a.depth * sizeof(float);                                \
+                bool unseen_non_finite = false;                                                                        \
                 for (ulong slice = 0; slice < a.depth; slice += 128)                                                   \
-                    nk_attention_backward_keys_slice_##input_type##_##isa##_(                                          \
+                    unseen_non_finite |= nk_attention_backward_keys_slice_##input_type##_##isa##_(                     \
                         queries, output, b, log_sum_exp, output_gradient, key_gradient, value_gradient, work,          \
                         key_value_head, tile, row_begin, row_end, slice, gradient_offset, thread_index, warp, stage,   \
                         scores, weight_gradients, weights, score_gradients, panel);                                    \
+                /* A non-finite value met an unseen pair's zero weight: redo by pairs. */                              \
+                if (!nk_attention_backward_any_metal_(uint(unseen_non_finite), panel, thread_index)) continue;         \
+                for (ulong position = tile + warp; position < min(tile + 32, work.length); position += 128 / 32) {     \
+                    ulong const offset = (key_first + position) * gradient_stride +                                    \
+                                         key_value_head * a.depth * sizeof(float);                                     \
+                    nk_attention_backward_key_bf16_metal_(                                                             \
+                        queries, output, log_sum_exp, output_gradient, b, work, key_value_head, position,              \
+                        (device float *)(key_gradient + offset), (device float *)(value_gradient + offset),            \
+                        thread_index % 32);                                                                            \
+                }                                                                                                      \
             }                                                                                                          \
         }                                                                                                              \
     }                                                                                                                  \
-    inline void nk_attention_backward_queries_slice_##input_type##_##isa##_(                                           \
+    inline bool nk_attention_backward_queries_slice_##input_type##_##isa##_(                                           \
         device uchar const *queries, constant nk_attention_backward_arguments_metal_t &b,                              \
         device uchar const *output_gradient, device uchar *query_gradient,                                             \
         thread nk_attention_work_metal_t const &work, ulong key_value_head, ulong tile, ulong key_begin,               \
@@ -2307,11 +2328,13 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
         threadgroup float *gradient_tile = (threadgroup float *)stage;                                                 \
         nk_attention_backward_gradient_##isa##_t query_sums;                                                           \
         nk_attention_backward_zero_##isa##_(query_sums);                                                               \
+        bool unseen_non_finite = false;                                                                                \
         for (ulong first = key_begin; first < key_end; first += 32) {                                                  \
             nk_attention_backward_scores_##isa##_(queries, output_gradient, work, a, key_value_head, tile, first,      \
                                                   stage, scores, weight_gradients, thread_index, warp);                \
-            nk_attention_backward_weights_metal_(scores, weight_gradients, weights, score_gradients, panel, b, first,  \
-                                                 thread_index, nk_attention_backward_queries_metal_k);                 \
+            unseen_non_finite |= nk_attention_backward_weights_metal_(scores, weight_gradients, weights,               \
+                                                                      score_gradients, panel, b, first, thread_index,  \
+                                                                      nk_attention_backward_queries_metal_k);          \
             nk_attention_backward_stage_plane_metal_(work.keys, work, a, first, slice, 128, stage, thread_index);      \
             threadgroup_barrier(mem_flags::mem_threadgroup);                                                           \
             nk_attention_backward_accumulate_##isa##_(query_sums, score_gradients, stage, warp);                       \
@@ -2328,6 +2351,7 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
                              uint(channel), gradient_tile[cell]);                                                      \
         }                                                                                                              \
         threadgroup_barrier(mem_flags::mem_threadgroup);                                                               \
+        return unseen_non_finite;                                                                                      \
     }                                                                                                                  \
     inline void nk_attention_backward_queries_##input_type##_##isa##_(                                                 \
         device uchar const *queries, device uchar const *packed, device uchar const *output,                           \
@@ -2353,10 +2377,22 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
                                               work.length, key_begin, key_end);                                        \
                 nk_attention_backward_panel_metal_(output, output_gradient, log_sum_exp, work, a, key_value_head,      \
                                                    tile, panel, thread_index);                                         \
+                bool unseen_non_finite = false;                                                                        \
                 for (ulong slice = 0; slice < a.depth; slice += 128)                                                   \
-                    nk_attention_backward_queries_slice_##input_type##_##isa##_(                                       \
+                    unseen_non_finite |= nk_attention_backward_queries_slice_##input_type##_##isa##_(                  \
                         queries, b, output_gradient, query_gradient, work, key_value_head, tile, key_begin, key_end,   \
                         slice, thread_index, warp, stage, scores, weight_gradients, weights, score_gradients, panel);  \
+                /* A non-finite value met an unseen pair's zero weight: redo by rows. */                               \
+                if (!nk_attention_backward_any_metal_(uint(unseen_non_finite), panel, thread_index)) continue;         \
+                for (ulong entry = tile + warp; entry < min(tile + 32, entries); entry += 128 / 32) {                  \
+                    ulong const token = work.query_first + entry / group_size;                                         \
+                    ulong const head = key_value_head * group_size + entry % group_size;                               \
+                    nk_attention_backward_query_bf16_metal_(                                                           \
+                        queries, output, log_sum_exp, output_gradient, b, work, key_value_head, entry,                 \
+                        (device float *)(query_gradient + token * b.query_gradient_stride +                            \
+                                         head * a.depth * sizeof(float)),                                              \
+                        thread_index % 32);                                                                            \
+                }                                                                                                      \
             }                                                                                                          \
         }                                                                                                              \
     }                                                                                                                  \
@@ -2435,6 +2471,59 @@ inline float nk_attention_backward_row_dot_metal_(device uchar const *output, de
     for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)
         sum = fma(gradient_row[channel], output_row[channel], sum);
     return simd_sum(sum);
+}
+
+/** dS of a row against a key whose dP or D overflowed from finite dO, V and O, as the CPU tiers
+ *  rebuild it: dO · (V − O) again, each term a mantissa product under a power of two that the
+ *  largest term sets, then P and the scale joining as mantissas and exponents; V halves with O, so
+ *  V − O never overflows, and a non-finite operand keeps the IEEE @p score_gradient. */
+inline float nk_attention_backward_recenter_metal_(device float const *gradient, device float const *output_row,
+                                                   device uchar const *value, float score_gradient, float weight,
+                                                   float scale, uint depth, uint lane) {
+#pragma clang fp contract(off) reassociate(off)
+    int largest = -(1 << 30);
+    bool finite = true;
+    for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32) {
+        float const output_gradient = gradient[channel];
+        float const difference = 0.5f * nk_bf16_load_f32_metal_(value, channel) - 0.5f * output_row[channel];
+        finite = finite && isfinite(output_gradient) && isfinite(difference);
+        if (output_gradient == 0 || difference == 0) continue;
+        int gradient_exponent, difference_exponent;
+        frexp(output_gradient, gradient_exponent), frexp(difference, difference_exponent);
+        largest = max(largest, gradient_exponent + difference_exponent + 1);
+    }
+    // GPUs flush subnormals, so the largest term sums at half the exponent range rather than 1
+    int const base = simd_max(largest) - FLT_MAX_EXP / 2;
+    if (!simd_all(finite) || !isfinite(weight) || !isfinite(scale)) return score_gradient;
+    float centered = 0, compensation = 0;
+    for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32) {
+        float const output_gradient = gradient[channel];
+        float const difference = 0.5f * nk_bf16_load_f32_metal_(value, channel) - 0.5f * output_row[channel];
+        if (output_gradient == 0 || difference == 0) continue;
+        int gradient_exponent, difference_exponent;
+        float const gradient_mantissa = frexp(output_gradient, gradient_exponent);
+        float const difference_mantissa = frexp(difference, difference_exponent);
+        float const term = ldexp(gradient_mantissa * difference_mantissa,
+                                 gradient_exponent + difference_exponent + 1 - base);
+        float const running = centered + term, recovered = running - centered;
+        compensation += (centered - (running - recovered)) + (term - recovered);
+        centered = running;
+    }
+    // Lanes join by TwoSum too, so a residual outlives cancelling lanes and every lane agrees
+    for (ushort offset = 16; offset != 0; offset >>= 1) {
+        float const other = simd_shuffle_xor(centered, offset), running = centered + other,
+                    recovered = running - centered;
+        compensation = (compensation + simd_shuffle_xor(compensation, offset)) +
+                       ((centered - (running - recovered)) + (other - recovered));
+        centered = running;
+    }
+    centered += compensation;
+    if (centered == 0 || weight == 0 || scale == 0) return centered * weight * scale;
+    int centered_exponent, weight_exponent, scale_exponent;
+    float const centered_mantissa = frexp(centered, centered_exponent);
+    float const weight_mantissa = frexp(weight, weight_exponent), scale_mantissa = frexp(scale, scale_exponent);
+    return ldexp(centered_mantissa * weight_mantissa * scale_mantissa,
+                 centered_exponent + base + weight_exponent + scale_exponent);
 }
 
 /** What the key pass keeps of each of the eight folded query rows it stages: where its Q and dO
@@ -2554,7 +2643,7 @@ inline void nk_attention_backward_add_gradients_metal_(float weight, float score
  *  @p count staged rows whose band shows it: P = 2^(score₂ − lse₂) and dS = P · (dO · V − D) ·
  *  scale, then dV += P · dO and dK += dS · Q, kept where @p accumulation says. */
 inline void nk_attention_backward_add_key_rows_metal_(
-    device uchar const *queries, device uchar const *output_gradient,
+    device uchar const *queries, device uchar const *output, device uchar const *output_gradient,
     constant nk_attention_backward_arguments_metal_t &b, ulong position, device uchar const *key,
     device uchar const *value, uint count, nk_attention_accumulation_metal_t accumulation,
     threadgroup float const *queries_tile, threadgroup float const *gradients_tile,
@@ -2576,7 +2665,12 @@ inline void nk_attention_backward_add_key_rows_metal_(
                                : nk_attention_backward_dots_metal_(query, gradient, key, value, depth, lane);
         dots = simd_sum(dots);
         float const weight = nk_exp2_metal_(dots.x * a.scale2 - rows.log_sum_exp2[staged]);
-        float const score_gradient = weight * (dots.y - rows.dots[staged]) * b.scale;
+        float score_gradient = weight * (dots.y - rows.dots[staged]) * b.scale;
+        // dP and D of finite operands can each overflow F32 while dO · (V − O) stays finite
+        if (!isfinite(score_gradient))
+            score_gradient = nk_attention_backward_recenter_metal_(
+                gradient, (device float const *)(output + rows.output_offset[staged]), value, score_gradient, weight,
+                b.scale, depth, lane);
         if (resident)
             nk_attention_backward_cached_sums_metal_(weight, score_gradient, query_tile, gradient_tile, depth, lane,
                                                      key_sums, value_sums);
@@ -2652,7 +2746,7 @@ inline void nk_attention_backward_keys_bf16_metal_(device uchar const *queries, 
                                                            key_value_head, first, count, accumulation, warp, lane,
                                                            queries_tile, gradients_tile, rows);
                 threadgroup_barrier(mem_flags::mem_threadgroup);
-                nk_attention_backward_add_key_rows_metal_(queries, output_gradient, b, position, key, value,
+                nk_attention_backward_add_key_rows_metal_(queries, output, output_gradient, b, position, key, value,
                                                           live ? count : 0, accumulation, queries_tile, gradients_tile,
                                                           rows, key_cached, value_cached, key_sums, value_sums,
                                                           key_gradient_row, value_gradient_row, lane);
@@ -2678,8 +2772,9 @@ inline void nk_attention_backward_keys_bf16_metal_(device uchar const *queries, 
 inline void nk_attention_backward_add_query_keys_metal_(
     thread nk_attention_work_metal_t const &work, constant nk_attention_backward_arguments_metal_t &b, ulong row_bytes,
     ulong panel_begin, ulong panel_end, ulong begin, ulong end, float dot, float log_sum_exp2,
-    thread float const *query_cached, thread float const *gradient_cached, thread float *query_sums,
-    threadgroup float *keys_tile, threadgroup float *values_tile, uint warp, uint lane) {
+    device float const *gradient, device float const *output_row, thread float const *query_cached,
+    thread float const *gradient_cached, thread float *query_sums, threadgroup float *keys_tile,
+    threadgroup float *values_tile, uint warp, uint lane) {
 #pragma clang fp contract(off) reassociate(off)
     uint const depth = uint(b.attention.depth);
     for (ulong panel = panel_begin; panel < panel_end; panel += 8) {
@@ -2696,10 +2791,55 @@ inline void nk_attention_backward_add_query_keys_metal_(
             float2 const dots = simd_sum(nk_attention_backward_cached_dots_metal_(
                 key_tile, values_tile + staged * 256, query_cached, gradient_cached, depth, lane));
             float const weight = nk_exp2_metal_(dots.x * b.attention.scale2 - log_sum_exp2);
-            float const score_gradient = weight * (dots.y - dot) * b.scale;
+            float score_gradient = weight * (dots.y - dot) * b.scale;
+            // dP and D of finite operands can each overflow F32 while dO · (V − O) stays finite
+            if (!isfinite(score_gradient))
+                score_gradient = nk_attention_backward_recenter_metal_(gradient, output_row,
+                                                                       work.values + (panel + staged) * row_bytes,
+                                                                       score_gradient, weight, b.scale, depth, lane);
             nk_attention_backward_cached_query_sums_metal_(score_gradient, key_tile, depth, lane, query_sums);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}
+
+/** The query gradient of folded row @p entry of @p work, a simdgroup summing over the keys its band
+ *  shows, in order, straight into @p query_gradient_row: dQ += dS · K. */
+inline void nk_attention_backward_query_bf16_metal_(device uchar const *queries, device uchar const *output,
+                                                    device float const *log_sum_exp,
+                                                    device uchar const *output_gradient,
+                                                    constant nk_attention_backward_arguments_metal_t &b,
+                                                    thread nk_attention_work_metal_t const &work, ulong key_value_head,
+                                                    ulong entry, device float *query_gradient_row, uint lane) {
+#pragma clang fp contract(off) reassociate(off)
+    constant nk_attention_arguments_metal_t &a = b.attention;
+    ulong const group_size = a.heads / a.kv_heads, row_bytes = a.depth * sizeof(bfloat);
+    uint const depth = uint(a.depth);
+    ulong const row = entry / group_size, token = work.query_first + row;
+    ulong const head = key_value_head * group_size + entry % group_size;
+    for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)
+        query_gradient_row[channel] = 0;
+    ulong begin, end;
+    nk_attention_row_range_metal_(a, work.first_position + long(row), work.length, begin, end);
+    if (begin == end) return;
+    ulong const output_offset = token * a.output_stride + head * a.depth * sizeof(float);
+    device uchar const *query = queries + token * a.query_stride + head * row_bytes;
+    device float const *gradient = (device float const *)(output_gradient + output_offset);
+    float const dot = nk_attention_backward_row_dot_metal_(output, output_gradient, output_offset, depth, lane);
+    float const log_sum_exp2 = log_sum_exp[token * a.heads + head] * M_LOG2E_F;
+    for (ulong position = begin; position < end; ++position) {
+        device uchar const *key = work.keys + position * row_bytes, *value = work.values + position * row_bytes;
+        float2 const dots = simd_sum(nk_attention_backward_dots_metal_(query, gradient, key, value, depth, lane));
+        float const weight = nk_exp2_metal_(dots.x * a.scale2 - log_sum_exp2);
+        float score_gradient = weight * (dots.y - dot) * b.scale;
+        // dP and D of finite operands can each overflow F32 while dO · (V − O) stays finite
+        if (!isfinite(score_gradient))
+            score_gradient = nk_attention_backward_recenter_metal_(gradient,
+                                                                   (device float const *)(output + output_offset),
+                                                                   value, score_gradient, weight, b.scale, depth, lane);
+        for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)
+            query_gradient_row[channel] = fma(score_gradient, nk_bf16_load_f32_metal_(key, channel),
+                                              query_gradient_row[channel]);
     }
 }
 
@@ -2734,13 +2874,15 @@ inline void nk_attention_backward_queries_bf16_metal_(device uchar const *querie
             ulong const head = key_value_head * group_size + entry % group_size;
             ulong const output_offset = token * a.output_stride + head * a.depth * sizeof(float);
             bool const live = entry < entries;
-            device uchar const *query = queries + token * a.query_stride + head * row_bytes;
-            device float const *gradient = (device float const *)(output_gradient + output_offset);
-            device float *query_gradient_row = (device float *)(query_gradient + token * b.query_gradient_stride) +
-                                               head * a.depth;
+            // Groups past the last entry form no row pointers, as their token can lie past the rows
+            device uchar const *query = live ? queries + token * a.query_stride + head * row_bytes : nullptr;
+            device float const *gradient = live ? (device float const *)(output_gradient + output_offset) : nullptr;
+            device float const *output_row = live ? (device float const *)(output + output_offset) : nullptr;
+            device float *query_gradient_row =
+                live ? (device float *)(query_gradient + token * b.query_gradient_stride) + head * a.depth : nullptr;
             ulong begin = 0, end = 0;
             float dot = 0, log_sum_exp2 = 0;
-            if (live) {
+            if (live && resident) {
                 nk_attention_row_range_metal_(a, work.first_position + long(row), work.length, begin, end);
                 dot = nk_attention_backward_row_dot_metal_(output, output_gradient, output_offset, depth, lane);
                 log_sum_exp2 = log_sum_exp[token * a.heads + head] * M_LOG2E_F;
@@ -2760,32 +2902,17 @@ inline void nk_attention_backward_queries_bf16_metal_(device uchar const *querie
                                               work.first_position + long((min(block + 8, entries) - 1) / group_size),
                                               work.length, panel_begin, panel_end);
                 nk_attention_backward_add_query_keys_metal_(work, b, row_bytes, panel_begin, panel_end, begin, end, dot,
-                                                            log_sum_exp2, query_cached, gradient_cached, sums,
-                                                            keys_tile, values_tile, warp, lane);
+                                                            log_sum_exp2, gradient, output_row, query_cached,
+                                                            gradient_cached, sums, keys_tile, values_tile, warp, lane);
 #pragma unroll 8
                 for (uint index = 0; index != 8; ++index) {
                     uint const channel = lane + index * 32;
                     if (live && channel < depth) query_gradient_row[channel] = sums[index];
                 }
             }
-            else if (live) {
-                for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)
-                    query_gradient_row[channel] = 0;
-                for (ulong position = begin; position < end; ++position) {
-                    device uchar const *key = work.keys + position * row_bytes;
-                    device uchar const *value = work.values + position * row_bytes;
-                    float2 dots = 0;
-                    for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)
-                        dots = fma(float2(nk::bf16_t::load(query, channel), gradient[channel]),
-                                   float2(nk::bf16_t::load(key, channel), nk::bf16_t::load(value, channel)), dots);
-                    dots = simd_sum(dots);
-                    float const weight = nk_exp2_metal_(dots.x * a.scale2 - log_sum_exp2);
-                    float const score_gradient = weight * (dots.y - dot) * b.scale;
-                    for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)
-                        query_gradient_row[channel] = fma(score_gradient, nk::bf16_t::load(key, channel),
-                                                          query_gradient_row[channel]);
-                }
-            }
+            else if (live)
+                nk_attention_backward_query_bf16_metal_(queries, output, log_sum_exp, output_gradient, b, work,
+                                                        key_value_head, entry, query_gradient_row, lane);
         }
     }
 }
@@ -2801,7 +2928,32 @@ enum nk_attention_backward_pass_metal_t {
 struct nk_attention_backward_panel_metal_t {
     float log_sum_exp2[32], dots[32];
     uint key_begin[32], key_end[32];
+
+    /** One vote per SIMD group, so no two groups store to one word between barriers. */
+    uint unseen_non_finite[8];
 };
+
+/** Clamps a finite @p value past BF16's largest to it with its sign before it narrows to BF16, so a
+ *  finite value never rounds to an infinity; NaN and infinities pass unchanged. */
+inline bfloat nk_attention_backward_narrow_bf16_metal_(float value) {
+    float const largest = as_type<float>(0x7F7F0000u);
+    return bfloat(isfinite(value) && fabs(value) > largest ? copysign(largest, value) : value);
+}
+
+/** Whether @p predicate holds on any thread of the threadgroup, through @p panel, after every
+ *  thread's device writes so far are visible to the others. */
+inline bool nk_attention_backward_any_metal_(uint predicate, threadgroup nk_attention_backward_panel_metal_t &panel,
+                                             uint thread_index) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (thread_index < 8) panel.unseen_non_finite[thread_index] = 0;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    bool const any = simd_any(predicate != 0);
+    if (simd_is_first()) panel.unseen_non_finite[thread_index / 32] = uint(any);
+    threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+    uint votes = 0;
+    for (uint group = 0; group != 8; ++group) votes |= panel.unseen_non_finite[group];
+    return votes != 0;
+}
 
 /** Fills @p panel for the 32 folded rows of the task from @p first, four threads summing each D. */
 inline void nk_attention_backward_panel_metal_(device uchar const *output, device uchar const *output_gradient,
@@ -2818,9 +2970,11 @@ inline void nk_attention_backward_panel_metal_(device uchar const *output, devic
     bool const live = entry < work.queries * group_size;
     ulong const offset = token * a.output_stride + head * a.depth * sizeof(float);
     float dot = 0;
+    // D sums the rounded dO that dP sees, so its rounding cancels in dP − D.
     for (ulong channel = part; live && channel < a.depth; channel += 4)
-        dot = fma(nk::f32_t::load(output_gradient + offset, uint(channel)),
-                  nk::f32_t::load(output + offset, uint(channel)), dot);
+        dot = fma(
+            float(nk_attention_backward_narrow_bf16_metal_(nk::f32_t::load(output_gradient + offset, uint(channel)))),
+            nk::f32_t::load(output + offset, uint(channel)), dot);
     dot += simd_shuffle_xor(dot, 1);
     dot += simd_shuffle_xor(dot, 2);
     if (part) return;
@@ -2846,7 +3000,7 @@ inline void nk_attention_backward_stage_rows_metal_(device uchar const *queries,
         bool const live = entry < work.queries * group_size && channel < a.depth;
         query_tile[cell] = bfloat(
             live ? nk::bf16_t::load(queries + token * a.query_stride + head * a.depth * sizeof(bfloat), channel) : 0);
-        gradient_tile[cell] = bfloat(
+        gradient_tile[cell] = nk_attention_backward_narrow_bf16_metal_(
             live ? nk::f32_t::load(output_gradient + token * a.output_stride + head * a.depth * sizeof(float), channel)
                  : 0);
     }
@@ -2870,14 +3024,17 @@ inline void nk_attention_backward_stage_plane_metal_(device uchar const *plane,
 
 /** Turns a tile's scores S and weight gradients dP, its 32 folded rows by 32 keys from
  *  @p key_first, into BF16 weights and score gradients, zero outside each row's band and laid out
- *  by keys for the key @p pass: P = 2^(S · scale₂ − lse₂) and dS = P · (dP − D) · scale. */
-inline void nk_attention_backward_weights_metal_(threadgroup float const *scores,
+ *  by keys for the key @p pass: P = 2^(S · scale₂ − lse₂) and dS = P · (dP − D) · scale. Returns
+ *  whether a cell outside its row's band met a non-finite S or dP, which the products would turn
+ *  into NaN through its zero, or a cell inside it got a non-finite dS. */
+inline bool nk_attention_backward_weights_metal_(threadgroup float const *scores,
                                                  threadgroup float const *weight_gradients, threadgroup bfloat *weights,
                                                  threadgroup bfloat *score_gradients,
                                                  threadgroup nk_attention_backward_panel_metal_t const &panel,
                                                  constant nk_attention_backward_arguments_metal_t &b, ulong key_first,
                                                  uint thread_index, nk_attention_backward_pass_metal_t pass) {
 #pragma clang fp contract(off) reassociate(off)
+    bool unseen_non_finite = false;
     for (uint cell = thread_index; cell < 32 * 32; cell += 128) {
         uint const row = cell / 32, key = cell % 32;
         ulong const position = key_first + key;
@@ -2885,9 +3042,53 @@ inline void nk_attention_backward_weights_metal_(threadgroup float const *scores
         if (position >= panel.key_begin[row] && position < panel.key_end[row]) {
             weight = nk_exp2_metal_(scores[cell] * b.attention.scale2 - panel.log_sum_exp2[row]);
             score_gradient = weight * (weight_gradients[cell] - panel.dots[row]) * b.scale;
+            // dP and D of finite operands can each overflow F32; the redo rebuilds dS
+            unseen_non_finite |= !isfinite(score_gradient);
         }
+        else unseen_non_finite |= !isfinite(scores[cell]) || !isfinite(weight_gradients[cell]);
         uint const slot = pass == nk_attention_backward_keys_metal_k ? key * 32 + row : cell;
-        weights[slot] = bfloat(weight), score_gradients[slot] = bfloat(score_gradient);
+        weights[slot] = nk_attention_backward_narrow_bf16_metal_(weight);
+        score_gradients[slot] = nk_attention_backward_narrow_bf16_metal_(score_gradient);
+    }
+    return unseen_non_finite;
+}
+
+/** The key and value gradients of the key at @p position of @p work, a simdgroup summing over the
+ *  folded rows whose band shows it, in order, straight into @p key_gradient_row and
+ *  @p value_gradient_row: P = 2^(score₂ − lse₂) and dS = P · (dO · V − D) · scale. */
+inline void nk_attention_backward_key_bf16_metal_(device uchar const *queries, device uchar const *output,
+                                                  device float const *log_sum_exp, device uchar const *output_gradient,
+                                                  constant nk_attention_backward_arguments_metal_t &b,
+                                                  thread nk_attention_work_metal_t const &work, ulong key_value_head,
+                                                  ulong position, device float *key_gradient_row,
+                                                  device float *value_gradient_row, uint lane) {
+#pragma clang fp contract(off) reassociate(off)
+    constant nk_attention_arguments_metal_t &a = b.attention;
+    ulong const group_size = a.heads / a.kv_heads, row_bytes = a.depth * sizeof(bfloat);
+    uint const depth = uint(a.depth);
+    device uchar const *key = work.keys + position * row_bytes, *value = work.values + position * row_bytes;
+    for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)
+        key_gradient_row[channel] = 0, value_gradient_row[channel] = 0;
+    for (ulong entry = 0; entry < work.queries * group_size; ++entry) {
+        ulong const row = entry / group_size, token = work.query_first + row;
+        ulong const head = key_value_head * group_size + entry % group_size;
+        ulong begin, end;
+        nk_attention_row_range_metal_(a, work.first_position + long(row), work.length, begin, end);
+        if (position < begin || position >= end) continue;
+        ulong const output_offset = token * a.output_stride + head * a.depth * sizeof(float);
+        device uchar const *query = queries + token * a.query_stride + head * row_bytes;
+        device float const *gradient = (device float const *)(output_gradient + output_offset);
+        float const dot = nk_attention_backward_row_dot_metal_(output, output_gradient, output_offset, depth, lane);
+        float2 const dots = simd_sum(nk_attention_backward_dots_metal_(query, gradient, key, value, depth, lane));
+        float const weight = nk_exp2_metal_(dots.x * a.scale2 - log_sum_exp[token * a.heads + head] * M_LOG2E_F);
+        float score_gradient = weight * (dots.y - dot) * b.scale;
+        // dP and D of finite operands can each overflow F32 while dO · (V − O) stays finite
+        if (!isfinite(score_gradient))
+            score_gradient = nk_attention_backward_recenter_metal_(gradient,
+                                                                   (device float const *)(output + output_offset),
+                                                                   value, score_gradient, weight, b.scale, depth, lane);
+        nk_attention_backward_add_gradients_metal_(weight, score_gradient, query, gradient, depth, lane,
+                                                   key_gradient_row, value_gradient_row);
     }
 }
 

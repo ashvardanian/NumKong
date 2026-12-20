@@ -191,6 +191,255 @@ NUMKONG_INLINE nk_size_t nk_attention_nvfp4_group_rows_neonfhm_(
     return group_key_begin;
 }
 
+/** Decodes an NVFP4 row of @p depth elements, a multiple of 16, through
+ *  @c nk_attention_nvfp4_row_to_f16_neonfhm_ 256 elements at a time, at every depth. */
+NUMKONG_INLINE void nk_attention_backward_widen_nvfp4_neonfhm_(nk_u8_t const *codes, nk_u8_t const *scales,
+                                                               nk_size_t depth, nk_u16_t *destination) {
+    for (nk_size_t first = 0; first < depth; first += 256)
+        nk_attention_nvfp4_row_to_f16_neonfhm_(codes + first / 2, scales + first / 16, destination + first,
+                                               depth - first < 256 ? depth - first : 256);
+}
+
+/** @c nk_attention_backward_stage_nvfp4_neon_ into F16 @p query_halves through
+ *  @c nk_attention_backward_widen_nvfp4_neonfhm_. */
+NUMKONG_INLINE void nk_attention_backward_stage_nvfp4_neonfhm_(nk_nvfp4_cref_t const *queries, nk_size_t query_stride,
+                                                               nk_size_t depth, nk_size_t first_token,
+                                                               nk_size_t first_head, nk_size_t row_count,
+                                                               nk_size_t block_first, nk_size_t grid_rows,
+                                                               nk_u16_t *query_halves) {
+    nk_size_t const query_scales_stride = query_stride / 8;
+    for (nk_size_t row = 0; row < nk_attention_backward_rows_neon_k && block_first + row < grid_rows; row++) {
+        nk_size_t const flat = block_first + row, token = first_token + flat % row_count;
+        nk_size_t const head_index = first_head + flat / row_count;
+        nk_attention_backward_widen_nvfp4_neonfhm_(
+            (nk_u8_t const *)queries->elements + token * query_stride + head_index * depth / 2,
+            (nk_u8_t const *)queries->scales + token * query_scales_stride + head_index * depth / 16, depth,
+            query_halves + row * depth);
+    }
+}
+
+/** @c nk_attention_backward_bytes_f32_neon_ plus a panel's F16 keys and a block's F16 Q rows. */
+NUMKONG_INLINE nk_size_t nk_attention_backward_bytes_nvfp4_neonfhm_(nk_size_t depth) {
+    return nk_attention_backward_bytes_f32_neon_(depth) +
+           (nk_attention_panel_neon_k + nk_attention_backward_rows_neon_k) * depth * sizeof(nk_f16_t);
+}
+
+/** @c nk_attention_backward_tile_f32x4x4_neon_ over NVFP4 rows of @p depth, a multiple of 16, whose
+ *  Sᵀ takes each live row's F16 Q at @p query_halves against the tile's F16 keys at @p key_halves
+ *  through @c FMLAL, while dPᵀ, P, dS, dV and dK stay F32. */
+NUMKONG_INLINE void nk_attention_backward_tile_nvfp4_neonfhm_(
+    nk_u16_t const *key_halves, nk_u16_t const *query_halves, nk_f32_t const *values, nk_size_t tile_first,
+    nk_size_t tile_live, nk_size_t key_first, nk_size_t depth, nk_size_t live_rows,
+    nk_f32_t const *gradients_transposed, nk_f32_t const *query_rows, nk_f32_t const *gradient_rows,
+    nk_f32_t const *log_sum_exp2, nk_f32_t const *row_dots, nk_i32_t const *visible_begin, nk_i32_t const *visible_end,
+    nk_f32_t scale, nk_f32_t const *row_scale2, nk_f32_t const *query_high, nk_f32_t const *query_low,
+    nk_f32_t const *const *output_rows, nk_f32_t *weights, nk_f32_t *score_gradients, nk_f32_t *key_gradient_rows,
+    nk_f32_t *value_gradient_rows, nk_size_t gradient_stride_floats, int finite_rows) {
+    nk_size_t const rows = nk_attention_backward_rows_neon_k;
+    nk_align_(16) nk_f32_t row_scores[nk_attention_backward_rows_neon_k][4] = {{0}};
+    for (nk_size_t row = 0; row < live_rows; row++)
+        nk_attention_scores_panel_f16_neonfhm_(query_halves + row * depth, row_scores[row],
+                                               (nk_byte_t const *)(key_halves + (tile_first - key_first) * depth),
+                                               tile_live, depth, depth * sizeof(nk_f16_t));
+    nk_f32_t const *value_rows[4];
+    for (nk_size_t key = 0; key < 4; key++)
+        value_rows[key] = values + (tile_first - key_first + (key < tile_live ? key : tile_live - 1)) * depth;
+    for (nk_size_t half = 0; half < rows; half += 8) {
+        float32x4_t scores_f32x4[4][2], products_f32x4[4][2];
+        for (nk_size_t part = 0; part < 2; part++) {
+            uint32x4_t scores_u32x4[4];
+            for (nk_size_t row = 0; row < 4; row++)
+                scores_u32x4[row] = vld1q_u32((nk_u32_t const *)row_scores[half + part * 4 + row]);
+            nk_dots_transpose_b32x4x4_neon_(scores_u32x4);
+            for (nk_size_t key = 0; key < 4; key++)
+                scores_f32x4[key][part] = vreinterpretq_f32_u32(scores_u32x4[key]),
+                products_f32x4[key][part] = vdupq_n_f32(0);
+        }
+        nk_f32_t const *gradients = gradients_transposed + half;
+        for (nk_size_t channel = 0; channel < depth; channel++) {
+            float32x4_t const gradient0_f32x4 = vld1q_f32(gradients + channel * rows),
+                              gradient1_f32x4 = vld1q_f32(gradients + channel * rows + 4);
+            for (nk_size_t key = 0; key < 4; key++)
+                products_f32x4[key][0] = vfmaq_n_f32(products_f32x4[key][0], gradient0_f32x4, value_rows[key][channel]),
+                products_f32x4[key][1] = vfmaq_n_f32(products_f32x4[key][1], gradient1_f32x4, value_rows[key][channel]);
+        }
+        for (nk_size_t key = 0; key < 4; key++)
+            for (nk_size_t part = 0; part < 2; part++) {
+                float32x4_t const shift_f32x4 = vld1q_f32(row_scale2 + rows + half + part * 4);
+                scores_f32x4[key][part] = vmulq_f32(vmulq_f32(scores_f32x4[key][part], shift_f32x4), shift_f32x4);
+            }
+        for (nk_size_t quad = 0; quad < 8; quad++) {
+            nk_size_t const key = quad / 2, part = quad % 2, row = half + part * 4;
+            // A dead key's dS lands on its own weights, which nothing past this tile reads
+            nk_f32_t *key_score_gradients = key < tile_live ? score_gradients + (tile_first - key_first + key) * rows
+                                                            : weights + key * rows;
+            float32x4_t weight_f32x4, score_gradient_f32x4;
+            nk_attention_backward_weights_f32x4_neon_(
+                scores_f32x4[key][part], products_f32x4[key][part], tile_first + key, log_sum_exp2 + row,
+                row_dots + row, visible_begin + row, visible_end + row, scale, vld1q_f32(row_scale2 + row),
+                &weight_f32x4, &score_gradient_f32x4);
+            score_gradient_f32x4 = nk_attention_backward_recenter_f32x4_neon_(
+                score_gradient_f32x4, weight_f32x4, gradient_rows + row * depth, depth, value_rows[key],
+                output_rows + row, depth, scale, 1, 1);
+            vst1q_f32(weights + key * rows + row, weight_f32x4);
+            vst1q_f32(key_score_gradients + row, score_gradient_f32x4);
+        }
+    }
+    nk_attention_backward_tile_gradients_f32x4x4_neon_(tile_first, tile_live, key_first, depth, live_rows, query_rows,
+                                                       gradient_rows, visible_begin, visible_end, query_high, query_low,
+                                                       weights, score_gradients, key_gradient_rows, value_gradient_rows,
+                                                       gradient_stride_floats, finite_rows);
+}
+
+/** @c nk_attention_backward_block_f32_neon_ for NVFP4 with Sᵀ through
+ *  @c nk_attention_backward_tile_nvfp4_neonfhm_, over a panel's keys in F32 at @p keys and in F16
+ *  at @p key_halves, once the caller staged the block's F32 Q rows and F16 @p query_halves. */
+NUMKONG_INLINE void nk_attention_backward_block_nvfp4_neonfhm_(
+    void const *key_value_packed, nk_u16_t const *key_halves, nk_u16_t const *query_halves, nk_f32_t const *keys,
+    nk_f32_t const *values, int finite_keys, nk_f32_t const *output, nk_f32_t const *output_gradient,
+    nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t head_count, nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t output_stride,
+    nk_size_t query_gradient_stride, nk_size_t key_value_gradient_stride, nk_f32_t scale, nk_f32_t score_scale,
+    nk_i32_t score_exponent, nk_diagonal_band_t band, nk_size_t task_index, nk_size_t key_begin, nk_size_t key_end,
+    nk_size_t block_first, nk_f32_t *scratch) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const key_value_head_count = header->key_value_head_count;
+    nk_size_t const segment_index = task_index / key_value_head_count,
+                    key_value_head_index = task_index % key_value_head_count;
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(key_value_packed, header->segments);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(key_value_packed, header->segments);
+    nk_size_t const position_count = key_lengths[segment_index];
+    nk_size_t const row_count = query_offsets[segment_index + 1] - query_offsets[segment_index];
+    nk_i64_t const first_position = nk_attention_first_position_serial_(row_count, position_count);
+    nk_size_t const gradient_stride_floats = key_value_gradient_stride / sizeof(nk_f32_t);
+    nk_size_t const first_gradient = key_offsets[segment_index] * gradient_stride_floats + key_value_head_index * depth;
+    nk_size_t const head_group_size = head_count / key_value_head_count;
+    nk_size_t const rows = nk_attention_backward_rows_neon_k;
+    nk_f32_t *gradients_transposed = scratch + depth * rows;
+    nk_f32_t *query_rows = gradients_transposed + depth * rows, *gradient_rows = query_rows + rows * depth;
+    nk_f32_t *weights = gradient_rows + rows * depth;
+    nk_f32_t *score_gradients = weights + nk_attention_backward_keys_neon_k * rows;
+    nk_f32_t *log_sum_exp2 = score_gradients + nk_attention_panel_neon_k * rows;
+    nk_f32_t *row_dots = log_sum_exp2 + rows;
+    nk_i32_t *visible_begin = (nk_i32_t *)(row_dots + rows), *visible_end = visible_begin + rows;
+    nk_f32_t const *row_scale2 = (nk_f32_t const *)(visible_end + rows);
+    nk_size_t const grid_rows = head_group_size * row_count;
+    nk_size_t const live_rows = grid_rows - block_first < rows ? grid_rows - block_first : rows;
+    nk_size_t range_begin, range_end;
+    nk_f32_t *query_gradient_rows[nk_attention_backward_rows_neon_k];
+    nk_f32_t const *output_rows[nk_attention_backward_rows_neon_k];
+    nk_f32_t query_high[nk_attention_backward_rows_neon_k], query_low[nk_attention_backward_rows_neon_k];
+    nk_attention_backward_rows_f32_neon_(
+        output, output_gradient, log_sum_exp, query_gradient, head_count, depth, output_stride, query_gradient_stride,
+        query_offsets[segment_index], key_value_head_index * head_group_size, row_count, first_position, position_count,
+        band, block_first, live_rows, key_begin, key_end, score_scale, score_exponent, NUMKONG_NULL, scratch,
+        query_gradient_rows, output_rows, query_high, query_low, &range_begin, &range_end);
+    if (range_begin >= range_end) return;
+    int const finite_rows = nk_attention_backward_finite_f32_neon_(query_rows, 2 * rows * depth);
+    for (nk_size_t tile_first = range_begin; tile_first < range_end; tile_first += nk_attention_backward_keys_neon_k) {
+        nk_size_t const tile_live = range_end - tile_first < nk_attention_backward_keys_neon_k
+                                        ? range_end - tile_first
+                                        : nk_attention_backward_keys_neon_k;
+        nk_attention_backward_tile_nvfp4_neonfhm_(
+            key_halves, query_halves, values, tile_first, tile_live, key_begin, depth, live_rows, gradients_transposed,
+            query_rows, gradient_rows, log_sum_exp2, row_dots, visible_begin, visible_end, scale, row_scale2,
+            query_high, query_low, output_rows, weights, score_gradients, key_gradient + first_gradient,
+            value_gradient + first_gradient, gradient_stride_floats, finite_rows);
+    }
+    for (nk_size_t row = 0; row < live_rows; row += 4) {
+        nk_f32_t *const four_rows[4] = {query_gradient_rows[row], query_gradient_rows[row + 1],
+                                        query_gradient_rows[row + 2], query_gradient_rows[row + 3]};
+        nk_attention_backward_queries_f32x4x4_neon_(keys, depth, key_begin, range_begin, range_end, depth,
+                                                    score_gradients, visible_begin, visible_end, finite_keys, row,
+                                                    four_rows);
+    }
+}
+
+/**
+ *  @brief NVFP4 attention backward with @c FMLAL scores in @c nk_attention_backward_nvfp4_neon_'s
+ *      order, over the workspace of @c nk_attention_backward_bytes_nvfp4_neonfhm_, at every depth.
+ *
+ *  Each panel's keys also decode exactly to F16 after the F32 panel, and each block's Q rows after
+ *  their F32 rows, for @c nk_attention_backward_block_nvfp4_neonfhm_.
+ */
+NUMKONG_INLINE void nk_attention_backward_nvfp4_neonfhm_(
+    nk_nvfp4_cref_t const *queries, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_f32_t *key_gradient,
+    nk_f32_t *value_gradient, nk_size_t head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_stride, nk_size_t output_stride, nk_size_t query_gradient_stride,
+    nk_size_t key_value_gradient_stride, nk_f32_t scale, nk_diagonal_band_t band, nk_size_t tasks_begin,
+    nk_size_t tasks_end, nk_f32_t *rows) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const key_value_head_count = header->key_value_head_count, segment_count = header->segments;
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(key_value_packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_(key_value_packed, segment_count);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_(key_value_packed, segment_count);
+    nk_u8_t const *payload_base = (nk_u8_t const *)key_value_packed + sizeof(*header) +
+                                  nk_attention_pack_directory_size_(segment_count);
+    nk_size_t const row_bytes = depth / 2 + depth / 16;
+    nk_size_t const head_group_size = head_count / key_value_head_count, block_rows = nk_attention_backward_rows_neon_k;
+    nk_size_t const gradient_stride_floats = key_value_gradient_stride / sizeof(nk_f32_t);
+    nk_f32_t const query_tensor_scale = nk_cross_tensor_scale_serial_(queries->tensor_scale);
+    nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_serial_(query_tensor_scale,
+                                                                           header->key_tensor_scale);
+    nk_f32_t *keys = rows, *values = rows + nk_attention_panel_neon_k * depth;
+    nk_f32_t *scratch = values + nk_attention_panel_neon_k * depth;
+    nk_f32_t *query_rows = nk_attention_backward_query_rows_neon_(scratch, depth);
+    nk_u16_t *key_halves = (nk_u16_t *)((nk_byte_t *)rows + nk_attention_backward_bytes_f32_neon_(depth));
+    nk_u16_t *query_halves = key_halves + nk_attention_panel_neon_k * depth;
+    if (tasks_end > segment_count * key_value_head_count) tasks_end = segment_count * key_value_head_count;
+    for (nk_size_t task_index = tasks_begin; task_index < tasks_end; task_index++) {
+        nk_size_t const segment_index = task_index / key_value_head_count,
+                        key_value_head_index = task_index % key_value_head_count;
+        nk_size_t const plane_bytes = nk_attention_pack_slot_serial_(key_offsets, segment_index) * row_bytes;
+        nk_u8_t const *keys_plane = payload_base + payload_offsets[segment_index] + key_value_head_index * plane_bytes;
+        nk_u8_t const *values_plane = keys_plane + key_value_head_count * plane_bytes;
+        nk_size_t const first_token = query_offsets[segment_index];
+        nk_size_t const row_count = query_offsets[segment_index + 1] - first_token,
+                        grid_rows = head_group_size * row_count;
+        nk_attention_backward_zero_neon_(key_value_packed, query_gradient, key_gradient, value_gradient, head_count,
+                                         depth, query_offsets, query_gradient_stride, key_value_gradient_stride,
+                                         task_index);
+        for (nk_size_t key_begin = 0; key_begin < key_lengths[segment_index]; key_begin += nk_attention_panel_neon_k) {
+            nk_size_t const key_end = key_lengths[segment_index] - key_begin < nk_attention_panel_neon_k
+                                          ? key_lengths[segment_index]
+                                          : key_begin + nk_attention_panel_neon_k;
+            for (nk_size_t position = key_begin; position < key_end; position++) {
+                nk_u8_t const *key_row = keys_plane + position * row_bytes,
+                              *value_row = values_plane + position * row_bytes;
+                nk_attention_widen_nvfp4_neon_(key_row, key_row + depth / 2, depth, 1,
+                                               keys + (position - key_begin) * depth);
+                nk_attention_backward_widen_nvfp4_neonfhm_(key_row, key_row + depth / 2, depth,
+                                                           key_halves + (position - key_begin) * depth);
+                nk_attention_widen_nvfp4_neon_(value_row, value_row + depth / 2, depth, header->value_tensor_scale,
+                                               values + (position - key_begin) * depth);
+            }
+            int const finite_keys = nk_attention_backward_finite_f32_neon_(keys, (key_end - key_begin) * depth);
+            for (nk_size_t block_first = 0; block_first < grid_rows; block_first += block_rows) {
+                nk_attention_backward_stage_nvfp4_neon_(queries, query_stride, depth, first_token,
+                                                        key_value_head_index * head_group_size, row_count, block_first,
+                                                        grid_rows, query_rows);
+                nk_attention_backward_stage_nvfp4_neonfhm_(queries, query_stride, depth, first_token,
+                                                           key_value_head_index * head_group_size, row_count,
+                                                           block_first, grid_rows, query_halves);
+                nk_attention_backward_block_nvfp4_neonfhm_(
+                    key_value_packed, key_halves, query_halves, keys, values, finite_keys, output, output_gradient,
+                    log_sum_exp, query_gradient, key_gradient, value_gradient, head_count, depth, query_offsets,
+                    output_stride, query_gradient_stride, key_value_gradient_stride, scale,
+                    scale * NUMKONG_F32_LOG2E_ * factor.mantissa, factor.exponent, band, task_index, key_begin, key_end,
+                    block_first, scratch);
+            }
+        }
+        nk_attention_backward_scale_rows_neon_(
+            query_gradient + first_token * (query_gradient_stride / sizeof(nk_f32_t)) +
+                key_value_head_index * head_group_size * depth,
+            query_gradient_stride / sizeof(nk_f32_t), row_count, head_group_size * depth, header->key_tensor_scale, 1);
+        nk_attention_backward_scale_rows_neon_(
+            key_gradient + key_offsets[segment_index] * gradient_stride_floats + key_value_head_index * depth,
+            gradient_stride_floats, key_lengths[segment_index], depth, query_tensor_scale, 1);
+    }
+}
+
 #if NUMKONG_TARGET_NEONFHM
 #if NUMKONG_FAMILY_ATTENTION
 
@@ -808,6 +1057,41 @@ NUMKONG_API nk_status_t nk_attention_packed_nvfp4_neonfhm(
                     first_position - (nk_i64_t)query_first, position_count, output, output_stride_floats, log_sum_exp);
         }
     }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_nvfp4_neonfhm(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
+    nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
+    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(query_token_count), nk_unused_(keys_before),
+        nk_unused_(keys_after), nk_unused_(stream);
+    nk_size_t const rows_bytes = nk_attention_backward_bytes_nvfp4_neonfhm_(depth);
+    workspace->fastest_bytes = rows_bytes, workspace->smallest_bytes = rows_bytes, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_packed_gradients_nvfp4_neonfhm(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
+    nk_nvfp4_cref_t const *queries, nk_size_t query_stride, void const *key_value_packed, nk_f32_t const *output,
+    nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient,
+    nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,
+    nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_status_t const checked = nk_attention_packed_validate_(
+        key_value_packed, nk_cap_neonfhm_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    if (checked != nk_success_k) return checked;
+    nk_size_t const rows_bytes = nk_attention_backward_bytes_nvfp4_neonfhm_(depth);
+    if (!workspace || workspace_bytes < rows_bytes) return nk_unexpected_dimensions_k;
+    if ((nk_size_t)workspace % sizeof(nk_f32_t)) return nk_misaligned_k;
+    nk_diagonal_band_t const band = {keys_before, keys_after};
+    nk_attention_backward_nvfp4_neonfhm_(queries, key_value_packed, output, output_gradient, log_sum_exp,
+                                         query_gradient, key_gradient, value_gradient, head_count, depth, query_offsets,
+                                         query_stride, output_stride, query_gradient_stride, key_value_gradient_stride,
+                                         scale, band, tasks_begin, tasks_end, (nk_f32_t *)workspace);
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_ATTENTION

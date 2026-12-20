@@ -269,6 +269,10 @@ void run_cross_x8664_cases() {
     run_kernel_case("nk_attention_packed_bf16_haswell", test_attention_packed<bf16_t>, haswell,
                     nk_attention_pack_size_bf16_haswell, nk_attention_pack_bf16_haswell,
                     with_workspace(nk_attention_packed_bf16_haswell, nk_attention_packed_workspace_bf16_haswell));
+    run_kernel_case("nk_attention_packed_gradients_bf16_haswell", test_attention_packed_gradients<bf16_t>, haswell,
+                    nk_attention_pack_size_bf16_haswell, nk_attention_pack_bf16_haswell,
+                    with_workspace(nk_attention_packed_gradients_bf16_haswell,
+                                   nk_attention_packed_gradients_workspace_bf16_haswell));
     run_kernel_case("nk_attention_append_bf16_haswell", test_attention_append<bf16_t>, haswell,
                     nk_attention_pack_size_bf16_haswell, nk_attention_packed_shape_bf16_haswell,
                     nk_attention_pack_bf16_haswell, nk_attention_append_bf16_haswell);
@@ -661,6 +665,10 @@ void run_cross_x8664_cases() {
     run_kernel_case("nk_attention_packed_bf16_skylake", test_attention_packed<bf16_t>, skylake,
                     nk_attention_pack_size_bf16_skylake, nk_attention_pack_bf16_skylake,
                     with_workspace(nk_attention_packed_bf16_skylake, nk_attention_packed_workspace_bf16_skylake));
+    run_kernel_case("nk_attention_packed_gradients_bf16_skylake", test_attention_packed_gradients<bf16_t>, skylake,
+                    nk_attention_pack_size_bf16_skylake, nk_attention_pack_bf16_skylake,
+                    with_workspace(nk_attention_packed_gradients_bf16_skylake,
+                                   nk_attention_packed_gradients_workspace_bf16_skylake));
     run_kernel_case("nk_attention_append_bf16_skylake", test_attention_append<bf16_t>, skylake,
                     nk_attention_pack_size_bf16_skylake, nk_attention_packed_shape_bf16_skylake,
                     nk_attention_pack_bf16_skylake, nk_attention_append_bf16_skylake);
@@ -907,6 +915,10 @@ void run_cross_x8664_cases() {
     run_kernel_case("nk_attention_packed_bf16_genoa", test_attention_packed<bf16_t>, genoa,
                     nk_attention_pack_size_bf16_genoa, nk_attention_pack_bf16_genoa,
                     with_workspace(nk_attention_packed_bf16_genoa, nk_attention_packed_workspace_bf16_genoa));
+    run_kernel_case(
+        "nk_attention_packed_gradients_bf16_genoa", test_attention_packed_gradients<bf16_t>, genoa,
+        nk_attention_pack_size_bf16_genoa, nk_attention_pack_bf16_genoa,
+        with_workspace(nk_attention_packed_gradients_bf16_genoa, nk_attention_packed_gradients_workspace_bf16_genoa));
     run_kernel_case("nk_attention_append_bf16_genoa", test_attention_append<bf16_t>, genoa,
                     nk_attention_pack_size_bf16_genoa, nk_attention_packed_shape_bf16_genoa,
                     nk_attention_pack_bf16_genoa, nk_attention_append_bf16_genoa);

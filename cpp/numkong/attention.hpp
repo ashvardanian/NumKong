@@ -398,9 +398,8 @@ expected<nk_workspace_t> attention_packed_workspace(std::size_t head_count, std:
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *
  *  Recomputes the forward weights from @p log_sum_exp. The band must be the forward's. The caller
- *  covers the key rows without a header readback, as the kernel never reads one on a GPU. For BF16
- *  training on the CPU, select @c nk_cap_serial_k for packing and both passes, since the serial
- *  backward kernel cannot consume a SIMD pack.
+ *  covers the key rows without a header readback, as the kernel never reads one on a GPU. Pack with
+ *  the capabilities of this call, since each tier's backward reads its own tier's layout.
  */
 template <a_numeric_dtype value_type_, std::size_t max_rank_, typename allocator_type_,
           a_attention_tokens_of_<value_type_> queries_type_>
@@ -459,8 +458,9 @@ status_t attention_packed_gradients(
 }
 
 /**
- *  @brief Reports the scratch @c attention_packed_gradients accepts for these shapes, all zero
- *      where it has no single pass.
+ *  @brief Reports the scratch @c attention_packed_gradients accepts for these shapes: a panel of
+ *      keys and a block of query rows on SIMD CPU tiers, the single pass on GPUs that have one,
+ *      and all zero on serial and on the other GPUs.
  *  @param[in] head_count Query heads.
  *  @param[in] key_value_head_count K/V heads, at most @p head_count.
  *  @param[in] depth Head dimension.
