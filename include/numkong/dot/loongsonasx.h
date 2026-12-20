@@ -571,10 +571,10 @@ NUMKONG_API nk_status_t nk_dot_i8_loongsonasx(nk_i8_t const *a_scalars, nk_i8_t 
         sum_i32x8 = __lasx_xvadd_w(sum_i32x8, __lasx_xvaddwev_w_h(products_even_i16x16, products_odd_i16x16));
         sum_i32x8 = __lasx_xvadd_w(sum_i32x8, __lasx_xvaddwod_w_h(products_even_i16x16, products_odd_i16x16));
     }
-    nk_i32_t sum = nk_reduce_add_i32x8_loongsonasx_(sum_i32x8);
+    nk_u32_t sum = (nk_u32_t)nk_reduce_add_i32x8_loongsonasx_(sum_i32x8);
     for (; index_scalars < count_scalars; ++index_scalars)
-        sum += (nk_i32_t)a_scalars[index_scalars] * b_scalars[index_scalars];
-    *result = sum;
+        sum += (nk_u32_t)(a_scalars[index_scalars] * b_scalars[index_scalars]);
+    *result = (nk_i32_t)sum;
     return nk_success_k;
 }
 

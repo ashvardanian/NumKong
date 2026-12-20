@@ -51,13 +51,14 @@
  *  - f64: Dot2/Ogita-Rump-Oishi style compensated summation across serial and SIMD stateful paths.
  *  - f32: public outputs widen to f64/f64c. Arithmetic widens before the first lossy reduction
  *    step.
- *  - f16/bf16: Promoted to f32 accumulator.
- *  - e4m3/e5m2: Promoted to f32.
- *  - i8: i32 accumulator. Max product |(-128)²| = 16,384. Overflows at n > 2^31/16,384 ≈ 131K.
- *  - u8: u32 accumulator. Max product 255² = 65,025. Overflows at n > 2^32/65,025 ≈ 66K.
- *  - i4: i32 accumulator. Max product 8² = 64. Safe for n ≤ ~33M.
- *  - u4: u32 accumulator. Max product 15² = 225. Safe for n ≤ ~19M.
- *  - u1: Popcount of AND into u32. Safe for n_bits ≤ 2^32.
+ *  - bf16/f16: Promoted to f32 accumulator.
+ *  - e5m2/e4m3: Promoted to f32.
+ *  - i8: i32 result, exact through a depth of 131,071.
+ *  - i4: i32 result, exact for even depths through 33,554,430.
+ *  - u8: u32 result, exact through a depth of 66,051.
+ *  - u4: u32 result, exact for even depths through 19,088,742.
+ *  - u1: Popcount of AND into u32, exact for whole bytes through 4,294,967,288 bits.
+ *  - Deeper i8 and u8 sums wrap modulo 2³² on every tier.
  *  - Complex: Components accumulated independently; same guarantees as real counterpart.
  *
  *  @section dot_streaming_api Streaming API

@@ -427,9 +427,10 @@ NUMKONG_API nk_status_t nk_dot_i8_neonsdot(nk_i8_t const *a_scalars, nk_i8_t con
         int8x16_t b_i8x16 = vld1q_s8(b_scalars + idx_scalars);
         sum_i32x4 = vdotq_s32(sum_i32x4, a_i8x16, b_i8x16);
     }
-    nk_i32_t sum = vaddvq_s32(sum_i32x4);
-    for (; idx_scalars < count_scalars; ++idx_scalars) sum += (nk_i32_t)a_scalars[idx_scalars] * b_scalars[idx_scalars];
-    *result = sum;
+    nk_u32_t sum = (nk_u32_t)vaddvq_s32(sum_i32x4);
+    for (; idx_scalars < count_scalars; ++idx_scalars)
+        sum += (nk_u32_t)(a_scalars[idx_scalars] * b_scalars[idx_scalars]);
+    *result = (nk_i32_t)sum;
     return nk_success_k;
 }
 

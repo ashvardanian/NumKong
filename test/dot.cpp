@@ -73,6 +73,35 @@ error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
             should_fail(saturated) && should_fail(unbounded) && !should_fail(infinite) && !should_fail(straddling),
             "a reference past the overflow midpoint took a saturated result or refused +Inf");
     }
+    // Past the depth where every sum fits, an 8-bit integer dot wraps modulo 2³², tails included
+    if constexpr (scalar_t::is_integer() && scalar_t::bits_per_dimension() == 8) {
+        nk_f64_t const extreme = to_double(scalar_t::is_signed() ? scalar_t::finite_min() : scalar_t::finite_max());
+        nk_f64_t const product = extreme * extreme, fitting = scalar_t::is_signed() ? 0x1p31 - 1 : 0x1p32 - 1;
+        std::size_t const exact_depth = static_cast<std::size_t>(fitting / product), tail_depth = exact_depth + 2;
+        auto deep_a = make_vector<scalar_t>(tail_depth), deep_b = make_vector<scalar_t>(tail_depth);
+        std::fill_n(deep_a.values_data(), tail_depth, narrow<scalar_t>(extreme));
+        std::fill_n(deep_b.values_data(), tail_depth, narrow<scalar_t>(extreme));
+        for (std::size_t depth : {exact_depth, exact_depth + 1, tail_depth}) {
+            std::size_t const products = depth - (depth == tail_depth);
+            nk_f64_t const sum = static_cast<nk_f64_t>(products) * product;
+            result_t result;
+            if (depth == tail_depth) {
+                deep_b[0] = narrow<scalar_t>(0);
+                stats.expect_true(sum - product <= fitting && sum > fitting,
+                                  "the last integer product must cross the accumulator boundary");
+                if (!stats.expect_status(
+                        kernel(deep_a.raw_values_data(), deep_b.raw_values_data(), depth - 1, &result.raw_, nullptr)))
+                    return stats;
+                stats.expect_true(static_cast<nk_u32_t>(result.raw_) == static_cast<nk_u32_t>(sum - product),
+                                  "the integer dot before the last product must fit the accumulator");
+            }
+            if (!stats.expect_status(
+                    kernel(deep_a.raw_values_data(), deep_b.raw_values_data(), depth, &result.raw_, nullptr)))
+                return stats;
+            stats.expect_true(static_cast<nk_u32_t>(result.raw_) == static_cast<nk_u32_t>(static_cast<nk_u64_t>(sum)),
+                              "an 8-bit integer dot must equal its sum modulo 2^32");
+        }
+    }
     return stats;
 }
 

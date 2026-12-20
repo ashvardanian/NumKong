@@ -70,9 +70,12 @@
  *  - f32: public outputs widen to f64. Packed and symmetric kernels keep payloads narrow but widen
  *    accumulation.
  *  - bf16/f16: f32 accumulation. VDPBF16PS on Genoa does bf16 × bf16 → f32 natively.
- *  - e4m3/e5m2/e3m2: f32 accumulation.
- *  - e2m3/e2m1: exact i32 sums of scaled codes.
- *  - i8: i32 accumulation. AMX TDPBSSD gives i8 × i8 → i32 tiles. Overflows at k > ~131K.
+ *  - e5m2/e4m3/e3m2: f32 accumulation.
+ *  - e2m3: f32 results.
+ *  - e2m1: f32 results. Serial sums the products of doubled codes modulo 2³², then interprets
+ *    the sum as signed and multiplies by ¼.
+ *  - i8: i32 results. Every sum fits through depth 131,071. AMX TDPBSSD gives i8 × i8 → i32 tiles.
+ *  - u8: u32 results. Every sum fits through depth 66,051.
  *  - u1: Popcount, exact.
  *
  *  @section gpu_backends GPU Backends

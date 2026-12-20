@@ -1470,14 +1470,14 @@ NUMKONG_INLINE void nk_dot_i8x16_finalize_v128relaxed(                          
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     // For each state: result = reduce(product_sum) − 128 × reduce(negative_sum_a)
-    result->i32s[0] = nk_reduce_add_i32x4_v128_(state_a->product_sum_i32x4) -
-                      128 * nk_reduce_add_i32x4_v128_(state_a->negative_sum_a_i32x4);
-    result->i32s[1] = nk_reduce_add_i32x4_v128_(state_b->product_sum_i32x4) -
-                      128 * nk_reduce_add_i32x4_v128_(state_b->negative_sum_a_i32x4);
-    result->i32s[2] = nk_reduce_add_i32x4_v128_(state_c->product_sum_i32x4) -
-                      128 * nk_reduce_add_i32x4_v128_(state_c->negative_sum_a_i32x4);
-    result->i32s[3] = nk_reduce_add_i32x4_v128_(state_d->product_sum_i32x4) -
-                      128 * nk_reduce_add_i32x4_v128_(state_d->negative_sum_a_i32x4);
+    result->u32s[0] = nk_reduce_add_u32x4_v128_(state_a->product_sum_i32x4) -
+                      128 * nk_reduce_add_u32x4_v128_(state_a->negative_sum_a_i32x4);
+    result->u32s[1] = nk_reduce_add_u32x4_v128_(state_b->product_sum_i32x4) -
+                      128 * nk_reduce_add_u32x4_v128_(state_b->negative_sum_a_i32x4);
+    result->u32s[2] = nk_reduce_add_u32x4_v128_(state_c->product_sum_i32x4) -
+                      128 * nk_reduce_add_u32x4_v128_(state_c->negative_sum_a_i32x4);
+    result->u32s[3] = nk_reduce_add_u32x4_v128_(state_d->product_sum_i32x4) -
+                      128 * nk_reduce_add_u32x4_v128_(state_d->negative_sum_a_i32x4);
 }
 
 typedef struct nk_dot_u8x16_state_v128relaxed_t {
@@ -1517,19 +1517,14 @@ NUMKONG_INLINE void nk_dot_u8x16_finalize_v128relaxed(                          
     nk_size_t total_dimensions, nk_u32_t a_sum, nk_b128_vec_t const *b_sums_vec, nk_b128_vec_t *result_vec) {
     nk_unused_(total_dimensions);
     nk_unused_(a_sum);
-    // Σ a · b = reduce(low) + 128 · reduce(high) + 128 · Σb
-    result_vec->u32s[0] = (nk_u32_t)(nk_reduce_add_i32x4_v128_(state_a->product_low_i32x4) +
-                                     128 * nk_reduce_add_i32x4_v128_(state_a->product_high_i32x4) +
-                                     128 * (nk_i32_t)b_sums_vec->u32s[0]);
-    result_vec->u32s[1] = (nk_u32_t)(nk_reduce_add_i32x4_v128_(state_b->product_low_i32x4) +
-                                     128 * nk_reduce_add_i32x4_v128_(state_b->product_high_i32x4) +
-                                     128 * (nk_i32_t)b_sums_vec->u32s[1]);
-    result_vec->u32s[2] = (nk_u32_t)(nk_reduce_add_i32x4_v128_(state_c->product_low_i32x4) +
-                                     128 * nk_reduce_add_i32x4_v128_(state_c->product_high_i32x4) +
-                                     128 * (nk_i32_t)b_sums_vec->u32s[2]);
-    result_vec->u32s[3] = (nk_u32_t)(nk_reduce_add_i32x4_v128_(state_d->product_low_i32x4) +
-                                     128 * nk_reduce_add_i32x4_v128_(state_d->product_high_i32x4) +
-                                     128 * (nk_i32_t)b_sums_vec->u32s[3]);
+    result_vec->u32s[0] = nk_reduce_add_u32x4_v128_(state_a->product_low_i32x4) +
+                          128 * (nk_reduce_add_u32x4_v128_(state_a->product_high_i32x4) + b_sums_vec->u32s[0]);
+    result_vec->u32s[1] = nk_reduce_add_u32x4_v128_(state_b->product_low_i32x4) +
+                          128 * (nk_reduce_add_u32x4_v128_(state_b->product_high_i32x4) + b_sums_vec->u32s[1]);
+    result_vec->u32s[2] = nk_reduce_add_u32x4_v128_(state_c->product_low_i32x4) +
+                          128 * (nk_reduce_add_u32x4_v128_(state_c->product_high_i32x4) + b_sums_vec->u32s[2]);
+    result_vec->u32s[3] = nk_reduce_add_u32x4_v128_(state_d->product_low_i32x4) +
+                          128 * (nk_reduce_add_u32x4_v128_(state_d->product_high_i32x4) + b_sums_vec->u32s[3]);
 }
 
 typedef struct nk_dot_e2m3x16_state_v128relaxed_t {
@@ -1864,10 +1859,10 @@ NUMKONG_INLINE void nk_dot_i4x32_finalize_v128relaxed(                          
     nk_unused_(total_dimensions);
     nk_unused_(a_sum);
     // Only A carries the bias: result = biased_dot - 8*b_sum
-    result_vec->i32s[0] = nk_reduce_add_i32x4_v128_(state_a->biased_product_sum_i32x4) - 8 * b_sums_vec->i32s[0];
-    result_vec->i32s[1] = nk_reduce_add_i32x4_v128_(state_b->biased_product_sum_i32x4) - 8 * b_sums_vec->i32s[1];
-    result_vec->i32s[2] = nk_reduce_add_i32x4_v128_(state_c->biased_product_sum_i32x4) - 8 * b_sums_vec->i32s[2];
-    result_vec->i32s[3] = nk_reduce_add_i32x4_v128_(state_d->biased_product_sum_i32x4) - 8 * b_sums_vec->i32s[3];
+    result_vec->u32s[0] = nk_reduce_add_u32x4_v128_(state_a->biased_product_sum_i32x4) - 8 * b_sums_vec->u32s[0];
+    result_vec->u32s[1] = nk_reduce_add_u32x4_v128_(state_b->biased_product_sum_i32x4) - 8 * b_sums_vec->u32s[1];
+    result_vec->u32s[2] = nk_reduce_add_u32x4_v128_(state_c->biased_product_sum_i32x4) - 8 * b_sums_vec->u32s[2];
+    result_vec->u32s[3] = nk_reduce_add_u32x4_v128_(state_d->biased_product_sum_i32x4) - 8 * b_sums_vec->u32s[3];
 }
 
 #if NUMKONG_TARGET_V128RELAXED

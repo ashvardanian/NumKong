@@ -174,12 +174,28 @@ nk_define_dot_(e4m3, f32, f32, nk_e4m3_to_f32_serial_)            // nk_dot_e4m3
 nk_define_dot_(e5m2, f32, f32, nk_e5m2_to_f32_serial_)            // nk_dot_e5m2_serial_
 nk_define_dot_(e2m3, f32, f32, nk_e2m3_to_f32_serial_)            // nk_dot_e2m3_serial_
 nk_define_dot_(e3m2, f32, f32, nk_e3m2_to_f32_serial_)            // nk_dot_e3m2_serial_
-nk_define_dot_(i8, i32, i32, nk_assign_from_to_)                  // nk_dot_i8_serial_
 nk_define_dot_(u8, u32, u32, nk_assign_from_to_)                  // nk_dot_u8_serial_
 
 #undef nk_define_dot_
 #undef nk_define_dot_complex_
 #undef nk_define_vdot_complex_
+
+NUMKONG_INLINE void nk_dot_i8_serial_(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_i32_t *result) {
+    nk_u32_t sum = 0;
+    for (nk_size_t i = 0; i != n; ++i) sum += (nk_u32_t)(a[i] * b[i]);
+    *result = (nk_i32_t)sum;
+}
+
+NUMKONG_INLINE nk_u32_t nk_dot_e2m1x2_serial_(nk_e2m1x2_t a, nk_e2m1x2_t b) {
+    return (nk_u32_t)(nk_e2m1_nibble_to_i8x2_serial_(a) * nk_e2m1_nibble_to_i8x2_serial_(b) +
+                      nk_e2m1_nibble_to_i8x2_serial_(a >> 4) * nk_e2m1_nibble_to_i8x2_serial_(b >> 4));
+}
+
+NUMKONG_INLINE nk_f32_t nk_dot_e2m1_from_sum_serial_(nk_u32_t sum) {
+    nk_i32_t const signed_sum = (nk_i32_t)sum;
+    // Doubling both E2M1 operands quadruples each product.
+    return (nk_f32_t)signed_sum * 0.25f;
+}
 
 #if NUMKONG_TARGET_SERIAL
 #if NUMKONG_FAMILY_DOT
@@ -242,12 +258,9 @@ NUMKONG_API nk_status_t nk_dot_e2m1_serial(nk_e2m1x2_t const *a, nk_e2m1x2_t con
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_e2m1_k);
     nk_size_t const n_bytes = n / NUMKONG_NIBBLES_PER_BYTE;
-    nk_i32_t sum = 0; // twice every E2M1 value is an integer, so products sum exactly
-    for (nk_size_t i = 0; i < n_bytes; ++i) {
-        sum += nk_e2m1_nibble_to_i8x2_serial_(a[i] >> 4) * nk_e2m1_nibble_to_i8x2_serial_(b[i] >> 4);
-        sum += nk_e2m1_nibble_to_i8x2_serial_(a[i] & 0x0F) * nk_e2m1_nibble_to_i8x2_serial_(b[i] & 0x0F);
-    }
-    *result = (nk_f32_t)sum * 0.25f;
+    nk_u32_t sum = 0;
+    for (nk_size_t i = 0; i < n_bytes; ++i) sum += nk_dot_e2m1x2_serial_(a[i], b[i]);
+    *result = nk_dot_e2m1_from_sum_serial_(sum);
     return nk_success_k;
 }
 
@@ -267,18 +280,11 @@ NUMKONG_API nk_status_t nk_dot_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const *b,
     if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_i4_k);
-    // i4 values are packed as nibbles: two 4-bit signed values per byte.
-    // Sign extension: (nibble ^ 8) - 8 maps [0,15] to [-8,7]
     nk_size_t const n_bytes = n / NUMKONG_NIBBLES_PER_BYTE;
-    nk_i32_t sum = 0;
-    for (nk_size_t i = 0; i < n_bytes; ++i) {
-        nk_i32_t a_low = (nk_i32_t)nk_i4x2_low_(a[i]);
-        nk_i32_t b_low = (nk_i32_t)nk_i4x2_low_(b[i]);
-        nk_i32_t a_high = (nk_i32_t)nk_i4x2_high_(a[i]);
-        nk_i32_t b_high = (nk_i32_t)nk_i4x2_high_(b[i]);
-        sum += a_low * b_low + a_high * b_high;
-    }
-    *result = sum;
+    nk_u32_t sum = 0;
+    for (nk_size_t i = 0; i < n_bytes; ++i)
+        sum += (nk_u32_t)(nk_i4x2_low_(a[i]) * nk_i4x2_low_(b[i]) + nk_i4x2_high_(a[i]) * nk_i4x2_high_(b[i]));
+    *result = (nk_i32_t)sum;
     return nk_success_k;
 }
 
@@ -790,9 +796,9 @@ NUMKONG_INLINE void nk_dot_e3m2x16_finalize_serial(                             
     result->f32s[3] = state_d->sums[0] + state_d->sums[1] + state_d->sums[2] + state_d->sums[3];
 }
 
-/** E2M1 state: 16 nibbles, 8 bytes, per update, doubled values accumulated exactly in i32. */
+/** E2M1 state accumulates products of doubled values modulo 2³². */
 typedef struct nk_dot_e2m1x16_state_serial_t {
-    nk_i32_t sum;
+    nk_u32_t sum;
 } nk_dot_e2m1x16_state_serial_t;
 
 NUMKONG_INLINE void nk_dot_e2m1x16_init_serial(nk_dot_e2m1x16_state_serial_t *state) { state->sum = 0; }
@@ -801,13 +807,7 @@ NUMKONG_INLINE void nk_dot_e2m1x16_update_serial(nk_dot_e2m1x16_state_serial_t *
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
-    nk_u8_t const *a_bytes = (nk_u8_t const *)&a.u64, *b_bytes = (nk_u8_t const *)&b.u64;
-    nk_i32_t sum = state->sum;
-    for (nk_size_t i = 0; i != 8; ++i) {
-        sum += nk_e2m1_nibble_to_i8x2_serial_(a_bytes[i] >> 4) * nk_e2m1_nibble_to_i8x2_serial_(b_bytes[i] >> 4);
-        sum += nk_e2m1_nibble_to_i8x2_serial_(a_bytes[i] & 0x0F) * nk_e2m1_nibble_to_i8x2_serial_(b_bytes[i] & 0x0F);
-    }
-    state->sum = sum;
+    for (nk_size_t i = 0; i != 8; ++i) state->sum += nk_dot_e2m1x2_serial_(a.u8s[i], b.u8s[i]);
 }
 
 NUMKONG_INLINE void nk_dot_e2m1x16_finalize_serial(                                             //
@@ -815,10 +815,10 @@ NUMKONG_INLINE void nk_dot_e2m1x16_finalize_serial(                             
     nk_dot_e2m1x16_state_serial_t const *state_c, nk_dot_e2m1x16_state_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
-    result->f32s[0] = (nk_f32_t)state_a->sum * 0.25f;
-    result->f32s[1] = (nk_f32_t)state_b->sum * 0.25f;
-    result->f32s[2] = (nk_f32_t)state_c->sum * 0.25f;
-    result->f32s[3] = (nk_f32_t)state_d->sum * 0.25f;
+    result->f32s[0] = nk_dot_e2m1_from_sum_serial_(state_a->sum);
+    result->f32s[1] = nk_dot_e2m1_from_sum_serial_(state_b->sum);
+    result->f32s[2] = nk_dot_e2m1_from_sum_serial_(state_c->sum);
+    result->f32s[3] = nk_dot_e2m1_from_sum_serial_(state_d->sum);
 }
 
 /** An F32 sum scaled by 2^exponent: exact block terms of any scales add without overflow or

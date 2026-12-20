@@ -2445,9 +2445,10 @@ NUMKONG_API nk_status_t nk_dot_i8_haswell(nk_i8_t const *a_scalars, nk_i8_t cons
         sum_low_i32x8 = _mm256_add_epi32(sum_low_i32x8, _mm256_madd_epi16(a_low_i16x16, b_low_i16x16));
         sum_high_i32x8 = _mm256_add_epi32(sum_high_i32x8, _mm256_madd_epi16(a_high_i16x16, b_high_i16x16));
     }
-    nk_i32_t sum = nk_reduce_add_i32x8_haswell_(_mm256_add_epi32(sum_low_i32x8, sum_high_i32x8));
-    for (; idx_scalars < count_scalars; ++idx_scalars) sum += (nk_i32_t)a_scalars[idx_scalars] * b_scalars[idx_scalars];
-    *result = sum;
+    nk_u32_t sum = (nk_u32_t)nk_reduce_add_i32x8_haswell_(_mm256_add_epi32(sum_low_i32x8, sum_high_i32x8));
+    for (; idx_scalars < count_scalars; ++idx_scalars)
+        sum += (nk_u32_t)(a_scalars[idx_scalars] * b_scalars[idx_scalars]);
+    *result = (nk_i32_t)sum;
     return nk_success_k;
 }
 
