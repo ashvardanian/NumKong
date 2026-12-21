@@ -78,6 +78,10 @@
  *  - u8: u32 results. Every sum fits through depth 66,051.
  *  - u1: Popcount, exact.
  *
+ *  The scalar squared norm uses the dot result type except for @c i8 and @c i4, whose dots are
+ *  @c nk_i32_t and squared norms are @c nk_u32_t. For integer inputs, @c nk_reduce_moments_*
+ *  returns the sum of squares in @c nk_u64_t.
+ *
  *  @section gpu_backends GPU Backends
  *
  *  Every GPU kernel, like @c nk_dots_packed_bf16_ampere, keeps its CPU twin's arguments, queues on

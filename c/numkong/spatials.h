@@ -7,10 +7,6 @@
  *  Signatures are BLAS-minimal by design: each independent dimension appears exactly once, and
  *  no argument repeats a size that another argument carries.
  *
- *  This module provides efficient batched computation of angular and euclidean distances via a
- *  two-pass approach: compute dot products first, then post-process with spatial distance formulas
- *  using pre-computed norms stored in the packed buffer.
- *
  *  For dtypes:
  *
  *  - f64: 64-bit IEEE floating point numbers → 64-bit floats
@@ -32,15 +28,8 @@
  *
  *  @section spatials_numerical_stability Numerical Stability
  *
- *  Inherits dot-product precision from nk_dots_packed_* and keeps packed payloads narrow. @c f32
- *  batched spatial kernels normalize from widened @c f64 dots and norms into @c f64 results.
- *
- *  @section spatials_approach Two-Pass Approach
- *
- *  1. Pack B matrix using @c nk_dots_pack_*, which stores the norms in the packed buffer footer.
- *  2. Compute @c nk_angulars_packed_* or @c nk_euclideans_packed_*:
- *     - Internally calls @c nk_dots_packed_* to fill the result buffer with dot products.
- *     - Post-processes each result cell by the angular or euclidean formula with precomputed norms.
+ *  Spatial kernels combine dot products and squared norms at the precision described in
+ *  @ref dots_numerical_stability. For @c f32 inputs, both terms and the distance use @c f64.
  *
  *  @section spatials_math Mathematical Foundation
  *
@@ -69,8 +58,8 @@
  *
  *  @section spatials_packing Packing
  *
- *  Uses the same pack functions as dot products, nk_dots_pack_size_*, nk_dots_pack_*. The packed
- *  buffer includes norms appended after the data.
+ *  Size and pack B with @c nk_dots_pack_size_* and @c nk_dots_pack_* for the same capability
+ *  as the distance kernel. The packed layout, including squared norm metadata, is opaque.
  */
 
 #ifndef NUMKONG_SPATIALS_H

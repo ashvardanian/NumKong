@@ -345,6 +345,7 @@ struct f32_t {
     using scale_t = nk_f32_t;
     using sparse_dot_index_t = u32_t;
     using dot_result_t = f64_t;           // `nk_dot_f32` output
+    using squared_norm_t = f64_t;         // `nk_dots_pack_f32_best` column sum of squares
     using sqeuclidean_result_t = f64_t;   // `nk_sqeuclidean_f32` output
     using euclidean_result_t = f64_t;     // `nk_euclidean_f32` output
     using angular_result_t = f64_t;       // `nk_angular_f32` output
@@ -640,6 +641,7 @@ struct f64_t {
 
     using scale_t = nk_f64_t;
     using dot_result_t = f64_t;           // `nk_dot_f64` output
+    using squared_norm_t = f64_t;         // `nk_dots_pack_f64_best` column sum of squares
     using sqeuclidean_result_t = f64_t;   // `nk_sqeuclidean_f64` output
     using euclidean_result_t = f64_t;     // `nk_euclidean_f64` output
     using angular_result_t = f64_t;       // `nk_angular_f64` output
@@ -1419,6 +1421,7 @@ struct f16_t {
 
     using scale_t = nk_f32_t;
     using dot_result_t = f32_t;           // `nk_dot_f16` output
+    using squared_norm_t = f32_t;         // `nk_dots_pack_f16_best` column sum of squares
     using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_f16` output
     using euclidean_result_t = f32_t;     // `nk_euclidean_f16` output
     using angular_result_t = f32_t;       // `nk_angular_f16` output
@@ -1594,6 +1597,7 @@ struct bf16_t {
     using scale_t = nk_f32_t;
     using sparse_dot_index_t = u16_t;
     using dot_result_t = f32_t;           // `nk_dot_bf16` output
+    using squared_norm_t = f32_t;         // `nk_dots_pack_bf16_best` column sum of squares
     using attention_result_t = f32_t;     // `nk_attention_*_packed_*` output
     using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_bf16` output
     using euclidean_result_t = f32_t;     // `nk_euclidean_bf16` output
@@ -1906,6 +1910,7 @@ struct e4m3_t {
 
     using scale_t = nk_f32_t;
     using dot_result_t = f32_t;           // `nk_dot_e4m3` output
+    using squared_norm_t = f32_t;         // `nk_dots_pack_e4m3_best` column sum of squares
     using attention_result_t = f32_t;     // `nk_attention_*_packed_*` output
     using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_e4m3` output
     using euclidean_result_t = f32_t;     // `nk_euclidean_e4m3` output
@@ -2073,6 +2078,7 @@ struct e5m2_t {
 
     using scale_t = nk_f32_t;
     using dot_result_t = f32_t;           // `nk_dot_e5m2` output
+    using squared_norm_t = f32_t;         // `nk_dots_pack_e5m2_best` column sum of squares
     using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_e5m2` output
     using euclidean_result_t = f32_t;     // `nk_euclidean_e5m2` output
     using angular_result_t = f32_t;       // `nk_angular_e5m2` output
@@ -2230,6 +2236,7 @@ struct e2m3_t {
 
     using scale_t = nk_f32_t;
     using dot_result_t = f32_t;           // `nk_dot_e2m3` output
+    using squared_norm_t = f32_t;         // `nk_dots_pack_e2m3_best` column sum of squares
     using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_e2m3` output
     using euclidean_result_t = f32_t;     // `nk_euclidean_e2m3` output
     using angular_result_t = f32_t;       // `nk_angular_e2m3` output
@@ -2384,6 +2391,7 @@ struct e3m2_t {
 
     using scale_t = nk_f32_t;
     using dot_result_t = f32_t;           // `nk_dot_e3m2` output
+    using squared_norm_t = f32_t;         // `nk_dots_pack_e3m2_best` column sum of squares
     using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_e3m2` output
     using euclidean_result_t = f32_t;     // `nk_euclidean_e3m2` output
     using angular_result_t = f32_t;       // `nk_angular_e3m2` output
@@ -3665,6 +3673,7 @@ struct i8_t {
 
     using scale_t = nk_f32_t;
     using dot_result_t = i32_t;           // `nk_dot_i8` output
+    using squared_norm_t = u32_t;         // `nk_dots_pack_i8_best` column sum of squares
     using attention_result_t = f32_t;     // `nk_attention_*_packed_*` output
     using sqeuclidean_result_t = u32_t;   // `nk_sqeuclidean_i8` output
     using euclidean_result_t = f32_t;     // `nk_euclidean_i8` output
@@ -3848,6 +3857,7 @@ struct u8_t {
 
     using scale_t = nk_f32_t;
     using dot_result_t = u32_t;           // `nk_dot_u8` output
+    using squared_norm_t = u32_t;         // `nk_dots_pack_u8_best` column sum of squares
     using sqeuclidean_result_t = u32_t;   // `nk_sqeuclidean_u8` output
     using euclidean_result_t = f32_t;     // `nk_euclidean_u8` output
     using angular_result_t = f32_t;       // `nk_angular_u8` output
@@ -5196,6 +5206,7 @@ struct u1x8_t {
     using dimension_proxy_t = dimension_proxy<u1x8_t>;
 
     using dot_result_t = u32_t;           // `nk_dot_u1` output
+    using squared_norm_t = u32_t;         // `nk_dots_pack_u1_best` column popcount
     using hamming_result_t = u32_t;       // `nk_hamming_u1` output
     using jaccard_result_t = f32_t;       // `nk_jaccard_u1` output
     using reduce_moments_sum_t = u64_t;   // `nk_reduce_moments_u1` sum output
@@ -5324,6 +5335,7 @@ struct i4x2_t {
     using dimension_proxy_t = dimension_proxy<i4x2_t>;
 
     using dot_result_t = i32_t;           // `nk_dot_i4` output
+    using squared_norm_t = u32_t;         // `nk_dots_pack_i4_best` column sum of squares
     using sqeuclidean_result_t = u32_t;   // `nk_sqeuclidean_i4` output
     using euclidean_result_t = f32_t;     // `nk_euclidean_i4` output
     using angular_result_t = f32_t;       // `nk_angular_i4` output
@@ -5447,10 +5459,11 @@ struct u4x2_t {
     using component_t = u8_t;
     using dimension_proxy_t = dimension_proxy<u4x2_t>;
 
-    using dot_result_t = u32_t;
-    using sqeuclidean_result_t = u32_t;
-    using euclidean_result_t = f32_t;
-    using angular_result_t = f32_t;
+    using dot_result_t = u32_t;           // `nk_dot_u4_best` output
+    using squared_norm_t = u32_t;         // `nk_dots_pack_u4_best` column sum of squares
+    using sqeuclidean_result_t = u32_t;   // `nk_sqeuclidean_u4_best` output
+    using euclidean_result_t = f32_t;     // `nk_euclidean_u4_best` output
+    using angular_result_t = f32_t;       // `nk_angular_u4_best` output
     using reduce_moments_sum_t = u64_t;   // `nk_reduce_moments_u4` sum output
     using reduce_moments_sumsq_t = u64_t; // `nk_reduce_moments_u4` sumsq output
     using reduce_minmax_value_t = u8_t;   // `nk_reduce_minmax_u4` value output
@@ -5566,6 +5579,7 @@ struct e2m1x2_t {
     using component_t = f32_t;
 
     using dot_result_t = f32_t;           // `nk_dot_e2m1` output
+    using squared_norm_t = f32_t;         // `nk_dots_pack_e2m1_best` column sum of squares
     using euclidean_result_t = f32_t;     // `nk_euclideans_packed_e2m1` output
     using angular_result_t = f32_t;       // `nk_angulars_packed_e2m1` output
     using reduce_moments_sum_t = f32_t;   // `nk_reduce_moments_e2m1_serial` sum output
@@ -5661,6 +5675,9 @@ struct nvfp4_t {
     /** Output of @c nk_dots_packed_nvfp4 and @c nk_dot_nvfp4. */
     using dot_result_t = f32_t;
 
+    /** Column squared norm in @c nk_dots_pack_nvfp4_best, separate from the scales. */
+    using squared_norm_t = f32_t;
+
     /** Outputs of @c nk_reduce_moments_nvfp4. */
     using reduce_moments_sum_t = f32_t;
     using reduce_moments_sumsq_t = f32_t;
@@ -5723,6 +5740,9 @@ struct mxfp4_t {
     /** Output of @c nk_dots_packed_mxfp4. */
     using dot_result_t = f32_t;
 
+    /** Column squared norm in @c nk_dots_pack_mxfp4_best, separate from the scales. */
+    using squared_norm_t = f32_t;
+
     /** Output of @c nk_angulars_packed_mxfp4. */
     using angular_result_t = f32_t;
 
@@ -5778,9 +5798,20 @@ struct mxfp6e2m3_t {
     using scale_t = ue8m0_t;
     using tensor_scale_t = void;
     using dimension_proxy_t = dimension_proxy<mxfp6e2m3_t>;
+
+    /** Output of @c nk_dots_packed_mxfp6e2m3_best. */
     using dot_result_t = f32_t;
+
+    /** Column squared norm in @c nk_dots_pack_mxfp6e2m3_best, separate from the scales. */
+    using squared_norm_t = f32_t;
+
+    /** Output of @c nk_angulars_packed_mxfp6e2m3_best. */
     using angular_result_t = f32_t;
+
+    /** Output of @c nk_euclideans_packed_mxfp6e2m3_best. */
     using euclidean_result_t = f32_t;
+
+    /** Output of @c nk_attention_packed_mxfp6e2m3_best. */
     using attention_result_t = f32_t;
     using gradient_t = f32_t;
 
@@ -5828,9 +5859,20 @@ struct mxfp6e3m2_t {
     using scale_t = ue8m0_t;
     using tensor_scale_t = void;
     using dimension_proxy_t = dimension_proxy<mxfp6e3m2_t>;
+
+    /** Output of @c nk_dots_packed_mxfp6e3m2_best. */
     using dot_result_t = f32_t;
+
+    /** Column squared norm in @c nk_dots_pack_mxfp6e3m2_best, separate from the scales. */
+    using squared_norm_t = f32_t;
+
+    /** Output of @c nk_angulars_packed_mxfp6e3m2_best. */
     using angular_result_t = f32_t;
+
+    /** Output of @c nk_euclideans_packed_mxfp6e3m2_best. */
     using euclidean_result_t = f32_t;
+
+    /** Output of @c nk_attention_packed_mxfp6e3m2_best. */
     using attention_result_t = f32_t;
     using gradient_t = f32_t;
 
@@ -5880,6 +5922,9 @@ struct mxfp8e4m3_t {
 
     /** Output of @c nk_dots_packed_mxfp8e4m3. */
     using dot_result_t = f32_t;
+
+    /** Column squared norm in @c nk_dots_pack_mxfp8e4m3_best, separate from the scales. */
+    using squared_norm_t = f32_t;
 
     /** Output of @c nk_angulars_packed_mxfp8e4m3. */
     using angular_result_t = f32_t;
@@ -5938,6 +5983,9 @@ struct mxfp8e5m2_t {
 
     /** Output of @c nk_dots_packed_mxfp8e5m2. */
     using dot_result_t = f32_t;
+
+    /** Column squared norm in @c nk_dots_pack_mxfp8e5m2_best, separate from the scales. */
+    using squared_norm_t = f32_t;
 
     /** Output of @c nk_angulars_packed_mxfp8e5m2. */
     using angular_result_t = f32_t;

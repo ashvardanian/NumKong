@@ -6,13 +6,82 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "harness.hpp"     // `run_kernel_case`, `error_stats_t`
-#include "numkong/dot.hpp" // `dot`
+#include "harness.hpp" // `run_kernel_case`, `error_stats_t`
 
 namespace ashvardanian::numkong::test {
 
-/** Unified dot product test for all types: float, integer, and complex. Works with f32_t, f64_t,
- *  f16_t, bf16_t, e4m3_t, e5m2_t, i8_t, u8_t, f32c_t, f64c_t. */
+/** The first product is 2²⁴, so both operands must represent 2¹². */
+template <typename scalar_type_>
+    requires(is_narrow_float<scalar_type_>() &&
+             scalar_type_::max_exponent() > std::numeric_limits<typename scalar_type_::dot_result_t::raw_t>::digits / 2)
+void check_dot_depth(error_stats_t &stats, typename scalar_type_::dot_kernel_t kernel) {
+    using scalar_t = scalar_type_;
+    using result_t = typename scalar_t::dot_result_t;
+    // At 2²² roundings F32's n × u reaches 1, where γ(n) stops; the bound must keep growing
+    std::size_t const depth =
+        static_cast<std::size_t>(1 / nk_accumulation_error_bound(nk_dot_output_dtype(scalar_t::dtype()))) - 1;
+    nk_f64_t const shallower = nk_dot_error_bound(scalar_t::dtype(), depth - 1).magnitude,
+                   deeper = nk_dot_error_bound(scalar_t::dtype(), depth).magnitude;
+    stats.expect_true(shallower <= deeper && std::isfinite(deeper),
+                      "the dot bound shrinks or turns infinite across n × u = 1");
+    auto deep_a = make_vector<scalar_t>(depth), deep_b = make_vector<scalar_t>(depth);
+    deep_a[0] = narrow<scalar_t>(0x1p12), deep_b[0] = narrow<scalar_t>(0x1p12);
+    deep_a[depth - 1] = narrow<scalar_t>(8.0), deep_b[depth - 1] = narrow<scalar_t>(1.0);
+    result_t result;
+    if (!stats.expect_status(kernel(deep_a.raw_values_data(), deep_b.raw_values_data(), depth, &result.raw_, nullptr)))
+        return;
+    // A bound past n × u = ½ admits zero, so the exact 2²⁴ + 8 holds the result to its rounding
+    stats.accumulate_bounded(result, 0x1p24 + 8.0, 0.0);
+    // Past any bound, or the F32 range, only the value the reference rounds to passes
+    nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity(), past_range = 0x1.fffffep127 + 0x1p102;
+    error_stats_t rounded(nk_error_bound_t {0, 1, 0}), misrounded(nk_error_bound_t {0, 1, 0}),
+        clamped(nk_error_bound_t {0, 1, 0}), overflowed(nk_error_bound_t {0, 1, 0}),
+        saturated(nk_error_bound_t {0, 1, 0}), infinite(nk_error_bound_t {0, 1, 0}),
+        straddling(nk_error_bound_t {0, 1, 0}), unbounded(nk_error_bound_t {0, 1, 0});
+    rounded.accumulate_bounded(result_t(0x1p24f), 0x1p24 + 1.0, infinity);
+    misrounded.accumulate_bounded(result_t(0x1p24f + 2.0f), 0x1p24 + 1.0, infinity);
+    clamped.accumulate_bounded(result_t(0x1.fffffep127f), past_range, 0.0);
+    overflowed.accumulate_bounded(result_t(std::numeric_limits<float>::infinity()), past_range, 0.0);
+    // 2^128 lies 2^103 past the overflow midpoint, so IEEE rounds it to +Inf
+    saturated.accumulate_bounded(result_t(0x1.fffffep127f), 0x1p128, 0.0);
+    infinite.accumulate_bounded(result_t(std::numeric_limits<float>::infinity()), 0x1p128, 0.0);
+    straddling.accumulate_bounded(result_t(0x1.fffffep127f), 0x1p128, 0x1p104);
+    unbounded.accumulate_bounded(result_t(0x1.fffffep127f), 0x1p128, infinity);
+    stats.expect_true(!should_fail(rounded) && should_fail(misrounded),
+                      "an infinite bound judged a result by more than its rounding");
+    stats.expect_true(!should_fail(clamped) && should_fail(overflowed),
+                      "a reference rounding to F32_MAX took an overflowed result or refused it");
+    stats.expect_true(
+        should_fail(saturated) && should_fail(unbounded) && !should_fail(infinite) && !should_fail(straddling),
+        "a reference past the overflow midpoint took a saturated result or refused +Inf");
+}
+
+/** A leading zero shifts the first wrap into the tail without changing the last fitting sum. */
+template <typename scalar_type_>
+    requires(scalar_type_::is_integer() && !nk::a_packed_dtype<scalar_type_>)
+void check_dot_depth(error_stats_t &stats, typename scalar_type_::dot_kernel_t kernel) {
+    using result_t = typename scalar_type_::dot_result_t;
+    using unsigned_t = std::make_unsigned_t<typename result_t::raw_t>;
+    constexpr scalar_type_ extreme = scalar_type_::is_signed() ? scalar_type_::finite_min()
+                                                               : scalar_type_::finite_max();
+    constexpr unsigned_t product = extreme.raw() * extreme.raw();
+    constexpr unsigned_t fitting = result_t::finite_max().raw() / product;
+    auto a = make_vector<scalar_type_>(fitting + 2), b = make_vector<scalar_type_>(fitting + 2);
+    std::fill_n(a.values_data(), a.size(), extreme);
+    std::fill_n(b.values_data(), b.size(), extreme);
+    for (std::size_t padding : {0, 1}) {
+        b[0] = padding ? scalar_type_::zero() : extreme;
+        for (unsigned_t count : {fitting, fitting + 1}) {
+            result_t result;
+            if (!stats.expect_status(
+                    kernel(a.raw_values_data(), b.raw_values_data(), count + padding, &result.raw_, nullptr)))
+                return;
+            stats.expect_true(static_cast<unsigned_t>(result.raw()) == count * product,
+                              "integer dot differs from its sum modulo the result width");
+        }
+    }
+}
+
 template <typename scalar_type_>
 error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
     using scalar_t = scalar_type_;
@@ -33,75 +102,7 @@ error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
 
         stats.accumulate(result, dot_reference(a.view(), b.view()));
     }
-    // At 2²² roundings F32's n × u reaches 1, where γ(n) stops; the bound must keep growing
-    if constexpr (is_narrow_float<scalar_t>() && scalar_t::bits_per_dimension() == 16) {
-        std::size_t const depth =
-            static_cast<std::size_t>(1 / nk_accumulation_error_bound(nk_dot_output_dtype(scalar_t::dtype()))) - 1;
-        nk_f64_t const shallower = nk_dot_error_bound(scalar_t::dtype(), depth - 1).magnitude,
-                       deeper = nk_dot_error_bound(scalar_t::dtype(), depth).magnitude;
-        stats.expect_true(shallower <= deeper && std::isfinite(deeper),
-                          "the dot bound shrinks or turns infinite across n × u = 1");
-        auto deep_a = make_vector<scalar_t>(depth), deep_b = make_vector<scalar_t>(depth);
-        deep_a[0] = narrow<scalar_t>(4096.0), deep_b[0] = narrow<scalar_t>(4096.0);
-        deep_a[depth - 1] = narrow<scalar_t>(8.0), deep_b[depth - 1] = narrow<scalar_t>(1.0);
-        result_t result;
-        if (!stats.expect_status(
-                kernel(deep_a.raw_values_data(), deep_b.raw_values_data(), depth, &result.raw_, nullptr)))
-            return stats;
-        // A bound past n × u = ½ admits zero, so the exact 2²⁴ + 8 holds the result to its rounding
-        stats.accumulate_bounded(result, 0x1p24 + 8.0, 0.0);
-        // Past any bound, or the F32 range, only the value the reference rounds to passes
-        nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity(), past_range = 0x1.fffffep127 + 0x1p102;
-        error_stats_t rounded(nk_error_bound_t {0, 1, 0}), misrounded(nk_error_bound_t {0, 1, 0}),
-            clamped(nk_error_bound_t {0, 1, 0}), overflowed(nk_error_bound_t {0, 1, 0}),
-            saturated(nk_error_bound_t {0, 1, 0}), infinite(nk_error_bound_t {0, 1, 0}),
-            straddling(nk_error_bound_t {0, 1, 0}), unbounded(nk_error_bound_t {0, 1, 0});
-        rounded.accumulate_bounded(result_t(0x1p24f), 0x1p24 + 1.0, infinity);
-        misrounded.accumulate_bounded(result_t(0x1p24f + 2.0f), 0x1p24 + 1.0, infinity);
-        clamped.accumulate_bounded(result_t(0x1.fffffep127f), past_range, 0.0);
-        overflowed.accumulate_bounded(result_t(std::numeric_limits<float>::infinity()), past_range, 0.0);
-        // 2^128 lies 2^103 past the overflow midpoint, so IEEE rounds it to +Inf
-        saturated.accumulate_bounded(result_t(0x1.fffffep127f), 0x1p128, 0.0);
-        infinite.accumulate_bounded(result_t(std::numeric_limits<float>::infinity()), 0x1p128, 0.0);
-        straddling.accumulate_bounded(result_t(0x1.fffffep127f), 0x1p128, 0x1p104);
-        unbounded.accumulate_bounded(result_t(0x1.fffffep127f), 0x1p128, infinity);
-        stats.expect_true(!should_fail(rounded) && should_fail(misrounded),
-                          "an infinite bound judged a result by more than its rounding");
-        stats.expect_true(!should_fail(clamped) && should_fail(overflowed),
-                          "a reference rounding to F32_MAX took an overflowed result or refused it");
-        stats.expect_true(
-            should_fail(saturated) && should_fail(unbounded) && !should_fail(infinite) && !should_fail(straddling),
-            "a reference past the overflow midpoint took a saturated result or refused +Inf");
-    }
-    // Past the depth where every sum fits, an 8-bit integer dot wraps modulo 2³², tails included
-    if constexpr (scalar_t::is_integer() && scalar_t::bits_per_dimension() == 8) {
-        nk_f64_t const extreme = to_double(scalar_t::is_signed() ? scalar_t::finite_min() : scalar_t::finite_max());
-        nk_f64_t const product = extreme * extreme, fitting = scalar_t::is_signed() ? 0x1p31 - 1 : 0x1p32 - 1;
-        std::size_t const exact_depth = static_cast<std::size_t>(fitting / product), tail_depth = exact_depth + 2;
-        auto deep_a = make_vector<scalar_t>(tail_depth), deep_b = make_vector<scalar_t>(tail_depth);
-        std::fill_n(deep_a.values_data(), tail_depth, narrow<scalar_t>(extreme));
-        std::fill_n(deep_b.values_data(), tail_depth, narrow<scalar_t>(extreme));
-        for (std::size_t depth : {exact_depth, exact_depth + 1, tail_depth}) {
-            std::size_t const products = depth - (depth == tail_depth);
-            nk_f64_t const sum = static_cast<nk_f64_t>(products) * product;
-            result_t result;
-            if (depth == tail_depth) {
-                deep_b[0] = narrow<scalar_t>(0);
-                stats.expect_true(sum - product <= fitting && sum > fitting,
-                                  "the last integer product must cross the accumulator boundary");
-                if (!stats.expect_status(
-                        kernel(deep_a.raw_values_data(), deep_b.raw_values_data(), depth - 1, &result.raw_, nullptr)))
-                    return stats;
-                stats.expect_true(static_cast<nk_u32_t>(result.raw_) == static_cast<nk_u32_t>(sum - product),
-                                  "the integer dot before the last product must fit the accumulator");
-            }
-            if (!stats.expect_status(
-                    kernel(deep_a.raw_values_data(), deep_b.raw_values_data(), depth, &result.raw_, nullptr)))
-                return stats;
-            stats.expect_true(static_cast<nk_u32_t>(result.raw_) == static_cast<nk_u32_t>(static_cast<nk_u64_t>(sum)),
-                              "an 8-bit integer dot must equal its sum modulo 2^32");
-        }
-    }
+    if constexpr (requires { check_dot_depth<scalar_t>(stats, kernel); }) check_dot_depth<scalar_t>(stats, kernel);
     return stats;
 }
 

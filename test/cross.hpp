@@ -420,6 +420,20 @@ inline std::string_view format_as(attention_value_scale_t scale) noexcept {
     return names[static_cast<std::size_t>(scale)];
 }
 
+enum class attention_gradient_input_t {
+    ordinary_k,
+    subnormal_bases_k,
+    overflowing_multiplier_k,
+    score_gradient_underflow_k,
+    large_scale_k,
+};
+
+inline std::string_view format_as(attention_gradient_input_t input) noexcept {
+    constexpr std::string_view names[] = {"ordinary", "subnormal plane bases", "overflowing score multiplier",
+                                          "score gradient underflow", "large attention scale"};
+    return names[static_cast<std::size_t>(input)];
+}
+
 /** One attention case: the long segment's key count, the GQA group, the head depth, the band of
  *  keys each query sees around its position, the batch, and the V tensor scale. */
 struct attention_case_t {
@@ -428,7 +442,7 @@ struct attention_case_t {
     nk_u32_t main_length;
 
     /** Query heads per key-value head. */
-    std::size_t group;
+    std::size_t heads_per_key_value_head;
 
     /** Elements per head. */
     std::size_t depth;
@@ -445,8 +459,7 @@ struct attention_case_t {
     /** The V tensor scale. */
     attention_value_scale_t value_scale = attention_value_scale_t::near_one_k;
 
-    /** The attention scale multiplying the scores. */
-    float scale = 0.05f;
+    attention_gradient_input_t gradient_input = attention_gradient_input_t::ordinary_k;
 
     /** Whether every key of a segment is visible to all of its queries. */
     bool unmasked() const noexcept { return keys_before == attention_all_keys_k && keys_after == attention_all_keys_k; }
@@ -458,9 +471,9 @@ inline std::string format_as(attention_case_t const &test_case) {
     auto const side = [](std::size_t keys) {
         return keys == attention_all_keys_k ? std::string("all") : fmt::format("{}", keys);
     };
-    return fmt::format("{} keys, GQA {}, depth {}, band {}/{}, {}, {}", test_case.main_length, test_case.group,
-                       test_case.depth, side(test_case.keys_before), side(test_case.keys_after), test_case.batch,
-                       test_case.value_scale);
+    return fmt::format("{} keys, GQA {}, depth {}, band {}/{}, {}, {}", test_case.main_length,
+                       test_case.heads_per_key_value_head, test_case.depth, side(test_case.keys_before),
+                       side(test_case.keys_after), test_case.batch, test_case.value_scale);
 }
 
 /** Queries of the long segment: about half its keys, capped to keep the per-row reference cheap. */
@@ -1286,85 +1299,6 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
                  2, infinite_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
     if (!stats.expect_status(backend.synchronize())) return;
     stats.expect_true(std::isnan(to_double(angular[0])), "a BF16 norm of only infinities and zeros is not infinite");
-}
-
-/** Two BF16 rows of a Gram matrix, of @c bf16_terms_near_max_k and the same scaled by 2^-63, and
- *  expects their angular within the published bound of 0, as only finite in-tile norms let it.
- *  Rows of 1, 0, 0, 0 and four 2^-75 must give 0.5, and 1 had the tiny norm 2^-148 flushed. Rows
- *  of -2^-70, 0, 0, 0 and four 2^-70, both norms subnormal, must give 1.5. */
-template <typename backend_type_, typename launch_type_>
-void expect_symmetric_norms_near_max_bf16(error_stats_t &stats, backend_type_ &backend, launch_type_ launch) {
-    std::size_t const depth = 256 * (bf16_terms_near_max_k.size() - 1) + 1;
-    std::size_t const stride = backend.row_stride(depth * sizeof(bf16_t)), stride_values = stride / sizeof(bf16_t);
-    backend_vector<bf16_t, backend_type_> vectors = make_vector<bf16_t>(backend, 2 * stride_values);
-    backend_vector<bf16_t::angular_result_t, backend_type_> angulars = make_vector<bf16_t::angular_result_t>(backend,
-                                                                                                             4);
-    for (std::size_t index = 0; index < 2 * stride_values; ++index) vectors[index] = narrow<bf16_t>(0.0);
-    auto const inputs = strided_matrix(vectors.data(), 2, depth, stride_values);
-    for (std::size_t term = 0; term < bf16_terms_near_max_k.size(); ++term)
-        inputs.operator[](0, 256 * term) = narrow<bf16_t>(bf16_terms_near_max_k[term]),
-                                   inputs.operator[](
-                                       1, 256 * term) = narrow<bf16_t>(bf16_terms_near_max_k[term] * 0x1p-63);
-    if (!stats.expect_status(launch(vectors.raw_values_data(), 2, depth, stride, angulars.raw_values_data(),
-                                    2 * sizeof(bf16_t::angular_result_t))))
-        return;
-    accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angulars[1], 0.0, 0.0, depth);
-    std::size_t const tiny_stride = backend.row_stride(4 * sizeof(bf16_t)), tiny_values = tiny_stride / sizeof(bf16_t);
-    backend_vector<bf16_t, backend_type_> tiny = make_vector<bf16_t>(backend, 2 * tiny_values);
-    auto const tiny_rows = strided_matrix(tiny.data(), 2, 4, tiny_values);
-    tiny_rows.operator[](0, 0) = narrow<bf16_t>(1.0);
-    for (std::size_t index = 0; index < 4; ++index) tiny_rows.operator[](1, index) = narrow<bf16_t>(0x1p-75);
-    if (!stats.expect_status(launch(tiny.raw_values_data(), 2, 4, tiny_stride, angulars.raw_values_data(),
-                                    2 * sizeof(bf16_t::angular_result_t))))
-        return;
-    accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angulars[1], 0.5, 0.0, 4);
-    // Both norms subnormal, where the product of their reciprocal roots overflows
-    for (std::size_t index = 0; index < 4; ++index)
-        tiny_rows.operator[](0, index) = narrow<bf16_t>(index == 0 ? -0x1p-70 : 0.0),
-                                tiny_rows.operator[](1, index) = narrow<bf16_t>(0x1p-70);
-    if (!stats.expect_status(launch(tiny.raw_values_data(), 2, 4, tiny_stride, angulars.raw_values_data(),
-                                    2 * sizeof(bf16_t::angular_result_t))))
-        return;
-    accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angulars[1], 1.5, 0.0, 4);
-}
-
-/** Two BF16 rows through @p launch, a @p kind_ kernel, where their F32 dot or norms leave the
- *  range: finite rows give their finite distance within the published bound, an infinite
- *  difference +Inf, and a NaN or an angle against an infinity NaN. */
-template <nk_kernel_kind_t kind_, typename backend_type_, typename launch_type_>
-void expect_spatials_past_range_bf16(error_stats_t &stats, backend_type_ &backend, launch_type_ launch) {
-    constexpr bool angular = kind_ == nk_kernel_angular_k;
-    using result_t = std::conditional_t<angular, bf16_t::angular_result_t, bf16_t::euclidean_result_t>;
-    struct range_case_t {
-        double first[4], second[4];
-        double angular, euclidean;
-    };
-    double const infinity = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
-    range_case_t const cases[] = {
-        {{0x1p80, 0x1p80, 0, 0}, {0x1p80, -0x1p80, 0, 0}, 1, 0x1p81},
-        {{0x1p64, 0, 0, 0}, {0x1p65, 0, 0, 0}, 0, 0x1p64},
-        {{0x1p63, 0, 0, 0}, {-0x1p63, 0, 0, 0}, 2, 0x1p64},
-        {{0x1p-75, 0x1p-75, 0x1p-75, 0x1p-75}, {-0x1p-75, -0x1p-75, -0x1p-75, -0x1p-75}, 2, 0x1p-73},
-        {{0x1p-75, 0x1p-75, 0x1p-75, 0x1p-75}, {0x1p-76, 0x1p-76, 0x1p-76, 0x1p-76}, 0, 0x1p-75},
-        {{infinity, 0, 0, 0}, {0x1p80, 0, 0, 0}, nan, infinity},
-        {{nan, 0x1p80, 0, 0}, {0x1p80, 0, 0, 0}, nan, nan}};
-    std::size_t const stride = backend.row_stride(4 * sizeof(bf16_t)), stride_values = stride / sizeof(bf16_t);
-    backend_vector<bf16_t, backend_type_> rows = make_vector<bf16_t>(backend, 2 * stride_values);
-    backend_vector<result_t, backend_type_> results = make_vector<result_t>(backend, 4);
-    auto const inputs = strided_matrix(rows.data(), 2, 4, stride_values);
-    for (range_case_t const &range : cases) {
-        double squared_norms = 0;
-        for (std::size_t index = 0; index < 4; ++index) {
-            inputs.operator[](0, index) = narrow<bf16_t>(range.first[index]);
-            inputs.operator[](1, index) = narrow<bf16_t>(range.second[index]);
-            squared_norms += range.first[index] * range.first[index] + range.second[index] * range.second[index];
-        }
-        if (!stats.expect_status(
-                launch(rows.raw_values_data(), 2, 4, stride, results.raw_values_data(), 2 * sizeof(result_t))))
-            return;
-        accumulate_spatial<bf16_t, kind_>(stats, results[1], angular ? range.angular : range.euclidean, squared_norms,
-                                          4);
-    }
 }
 
 /** @c expect_packed_norm_near_max_bf16 over the plain pack and the pack from the transpose. */
@@ -2253,7 +2187,7 @@ error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
     using raw_t = typename scalar_t::raw_t;
     using result_t = typename scalar_type_::dot_result_t;
-    using norm_t = std::conditional_t<nk::is_integral_dtype<result_t>(), nk_u32_t, result_t>;
+    using squared_norm_t = typename scalar_type_::squared_norm_t;
 
     error_stats_t stats(comparison_family_t::exact_k);
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
@@ -2262,9 +2196,9 @@ error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_
     for (dots_packed_case_t const &test_case : dots_packed_cases<scalar_type_>()) {
         std::size_t const columns = test_case.columns;
         std::size_t const depth = nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple;
-        std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
+        std::size_t const row_bytes = depth / depth_multiple * sizeof(scalar_type_);
         stats.expect_true(pack_size_bytes(stats, packed_size_fn, columns, depth) >=
-                              64 + columns * row_bytes + columns * sizeof(norm_t),
+                              64 + columns * (row_bytes + sizeof(squared_norm_t)),
                           "pack size below a header, every row, and every norm");
     }
 
@@ -2519,19 +2453,131 @@ error_stats_t test_jaccards_symmetric(kernels_types_... kernels) {
 
 #pragma region Spatial Distances
 
+enum class spatial_layout_t { packed_k, symmetric_k };
+
+template <typename scalar_type_, nk_kernel_kind_t kind_>
+using spatial_result = std::conditional_t<kind_ == nk_kernel_angular_k, typename scalar_type_::angular_result_t,
+                                          typename scalar_type_::euclidean_result_t>;
+
+/** Finite distances when the dot or squared norms exceed their range, and non-finite inputs. */
+template <typename scalar_type_, nk_kernel_kind_t kind_, spatial_layout_t layout_, typename backend_type_,
+          typename launch_type_>
+    requires(is_narrow_float<scalar_type_>() &&
+             scalar_type_::max_exponent() >= scalar_type_::squared_norm_t::max_exponent())
+void expect_spatial_range(error_stats_t &stats, backend_type_ &backend, launch_type_ launch) {
+    constexpr bool angular = kind_ == nk_kernel_angular_k;
+    using result_t = spatial_result<scalar_type_, kind_>;
+    auto results = make_vector<result_t>(backend, 4);
+    auto const check = [&](auto const &rows, std::size_t depth, std::size_t stride, double expected, double norms) {
+        fill_canary(results);
+        if (!stats.expect_status(
+                launch(rows.raw_values_data(), 2, depth, stride, results.raw_values_data(), 2 * sizeof(result_t))))
+            return;
+        accumulate_spatial<scalar_type_, kind_>(stats, results[1], expected, norms, depth);
+        if constexpr (layout_ == spatial_layout_t::packed_k)
+            accumulate_spatial<scalar_type_, kind_>(stats, results[2], expected, norms, depth);
+    };
+    if constexpr (angular) {
+        constexpr std::size_t depth = 256 * (bf16_terms_near_max_k.size() - 1) + 1;
+        std::size_t const stride = backend.row_stride(depth * sizeof(scalar_type_));
+        auto rows = make_vector<scalar_type_>(backend, 2 * stride / sizeof(scalar_type_));
+        auto const inputs = strided_matrix(rows.data(), 2, depth, stride / sizeof(scalar_type_));
+        for (std::size_t term = 0; term < bf16_terms_near_max_k.size(); ++term) {
+            inputs.operator[](0, 256 * term) = narrow<scalar_type_>(bf16_terms_near_max_k[term]);
+            inputs.operator[](1, 256 * term) = narrow<scalar_type_>(bf16_terms_near_max_k[term] * 0x1p-63);
+        }
+        check(rows, depth, stride, 0, 0);
+    }
+
+    struct range_case_t {
+        double first[4], second[4];
+        double angular, euclidean;
+    };
+    double const infinity = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
+    range_case_t const cases[] = {
+        {{0x1p80, 0x1p80, 0, 0}, {0x1p80, -0x1p80, 0, 0}, 1, 0x1p81},
+        {{0x1p64, 0, 0, 0}, {0x1p65, 0, 0, 0}, 0, 0x1p64},
+        {{0x1p63, 0, 0, 0}, {-0x1p63, 0, 0, 0}, 2, 0x1p64},
+        {{0x1p-75, 0x1p-75, 0x1p-75, 0x1p-75}, {-0x1p-75, -0x1p-75, -0x1p-75, -0x1p-75}, 2, 0x1p-73},
+        {{0x1p-75, 0x1p-75, 0x1p-75, 0x1p-75}, {0x1p-76, 0x1p-76, 0x1p-76, 0x1p-76}, 0, 0x1p-75},
+        {{1, 0, 0, 0}, {0x1p-75, 0x1p-75, 0x1p-75, 0x1p-75}, 0.5, 1},
+        {{-0x1p-70, 0, 0, 0}, {0x1p-70, 0x1p-70, 0x1p-70, 0x1p-70}, 1.5, std::sqrt(7.0) * 0x1p-70},
+        {{infinity, 0, 0, 0}, {-infinity, 0, 0, 0}, nan, infinity},
+        {{infinity, 0, 0, 0}, {0x1p80, 0, 0, 0}, nan, infinity},
+        {{nan, 0x1p80, 0, 0}, {0x1p80, 0, 0, 0}, nan, nan}};
+    constexpr std::size_t depth = std::size(cases[0].first);
+    std::size_t const stride = backend.row_stride(depth * sizeof(scalar_type_));
+    auto rows = make_vector<scalar_type_>(backend, 2 * stride / sizeof(scalar_type_));
+    auto const inputs = strided_matrix(rows.data(), 2, depth, stride / sizeof(scalar_type_));
+    for (range_case_t const &range : cases) {
+        double squared_norms = 0;
+        for (std::size_t index = 0; index < depth; ++index) {
+            inputs.operator[](0, index) = narrow<scalar_type_>(range.first[index]);
+            inputs.operator[](1, index) = narrow<scalar_type_>(range.second[index]);
+            squared_norms += range.first[index] * range.first[index] + range.second[index] * range.second[index];
+        }
+        check(rows, depth, stride, angular ? range.angular : range.euclidean, squared_norms);
+    }
+}
+
+template <typename scalar_type_>
+constexpr int widest_component() {
+    if constexpr (nk::a_packed_dtype<scalar_type_>)
+        return scalar_type_::is_signed() ? scalar_type_::component_min().raw() : scalar_type_::component_max().raw();
+    else return scalar_type_::is_signed() ? scalar_type_::finite_min().raw() : scalar_type_::finite_max().raw();
+}
+
+/** Pair the first norm past the signed dot range with a row of −1 so the dot still fits. */
+template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, typename pack_size_kernel_type_,
+          typename pack_kernel_type_, typename spatials_kernel_type_>
+    requires std::signed_integral<typename scalar_type_::dot_result_t::raw_t>
+void expect_packed_squared_norm(error_stats_t &stats, backend_type_ &backend, pack_size_kernel_type_ packed_size_fn,
+                                pack_kernel_type_ pack_fn, spatials_kernel_type_ spatials_fn) {
+    using dot_t = typename scalar_type_::dot_result_t;
+    using squared_norm_t = typename scalar_type_::squared_norm_t;
+    using result_t = spatial_result<scalar_type_, kind_>;
+    using reference_t = reference_for<scalar_type_>;
+    constexpr int lowest = widest_component<scalar_type_>();
+    constexpr std::size_t depth = dot_t::finite_max().raw() / (lowest * lowest) + 1;
+    constexpr squared_norm_t squared_norm {depth * (lowest * lowest)};
+    constexpr std::size_t per_value = nk::dimensions_per_value<scalar_type_>();
+    std::size_t const stride = backend.row_stride(depth / per_value * sizeof(scalar_type_));
+    auto row = make_vector<scalar_type_>(backend, stride / sizeof(scalar_type_) * per_value);
+    auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, 1, depth));
+    auto result = make_vector<result_t>(backend, 1);
+    std::array<double, per_value> ones;
+    ones.fill(-1);
+    scalar_type_ query, column = scalar_type_::finite_min();
+    encode_values(ones.data(), ones.size(), &query);
+    reference_t const first(squared_norm.raw()), second(depth), dot(depth * -lowest);
+    double const expected = to_double(spatial_distance<kind_>(dot, first, second));
+    for (std::size_t order = 0; order != 2; ++order) {
+        std::fill_n(row.values_data(), row.size_values(), column);
+        backend.call(pack_fn, row.raw_values_data(), 1, depth, stride, packed.raw_values_data(), 0, 1);
+        if (!stats.expect_status(backend.synchronize())) return;
+        std::fill_n(row.values_data(), row.size_values(), query);
+        fill_canary(result);
+        backend.call(kernel_of(spatials_fn), row.raw_values_data(), packed.raw_values_data(), result.raw_values_data(),
+                     1, 1, depth, stride, sizeof(result_t), nullptr, 0);
+        if (!stats.expect_status(backend.synchronize())) return;
+        // The integer sums are exact, so only the distance rounds.
+        stats.accumulate_bounded(result[0], expected, result_t::epsilon().raw() * expected);
+        std::swap(query, column);
+    }
+}
+
 /** Launches @p launch, a @p kind_ kernel shaped as for @c expect_angular_edges, over rows x, y and
  *  x again of an integer @p scalar_type_: x repeats the type's widest value and y moves one element
  *  a step toward zero, at the first depth from 1024 up where ‖x‖² passes 2²⁴, so norms and dots no
  *  longer survive a cast to F32. Equal rows must be exactly 0 apart, and x and y within four F32
  *  ulps of their exact angular distance, or one ulp of their exact euclidean one, both relative. */
-template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, typename launch_type_>
-void expect_near_parallel_integers(error_stats_t &stats, backend_type_ &backend, launch_type_ launch) {
-    constexpr bool angular_ = kind_ == nk_kernel_angulars_packed_k || kind_ == nk_kernel_angulars_symmetric_k;
-    constexpr bool symmetric_ = kind_ == nk_kernel_angulars_symmetric_k || kind_ == nk_kernel_euclideans_symmetric_k;
-    using result_t = std::conditional_t<angular_, typename scalar_type_::angular_result_t,
-                                        typename scalar_type_::euclidean_result_t>;
-    constexpr nk_dtype_t dtype = scalar_type_::dtype();
-    constexpr double widest = dtype == nk_i8_k ? -128 : dtype == nk_u8_k ? 255 : dtype == nk_i4_k ? -8 : 15;
+template <typename scalar_type_, nk_kernel_kind_t kind_, spatial_layout_t layout_, typename backend_type_,
+          typename launch_type_>
+    requires(nk::is_integral_dtype<scalar_type_>())
+void expect_spatial_range(error_stats_t &stats, backend_type_ &backend, launch_type_ launch) {
+    constexpr bool angular_ = kind_ == nk_kernel_angular_k;
+    using result_t = spatial_result<scalar_type_, kind_>;
+    constexpr int widest = widest_component<scalar_type_>();
     constexpr std::size_t rows = 3;
     std::size_t depth = 1024;
     while (widest * widest * to_double(depth) <= std::ldexp(1.0, std::numeric_limits<float>::digits)) depth *= 2;
@@ -2558,32 +2604,77 @@ void expect_near_parallel_integers(error_stats_t &stats, backend_type_ &backend,
     };
     nk::matrix_view<result_t> const distances {results.data(), rows, rows};
     for (std::size_t i = 0; i != rows; ++i)
-        for (std::size_t j = symmetric_ ? i + 1 : 0; j != rows; ++j) {
+        for (std::size_t j = layout_ == spatial_layout_t::symmetric_k ? i + 1 : 0; j != rows; ++j) {
             double const distance = to_double(distances.operator[](i, j));
             std::int64_t const dot = exact_dot(i, j), a_sumsq = exact_dot(i, i), b_sumsq = exact_dot(j, j);
             if (dot == a_sumsq && dot == b_sumsq) {
                 stats.expect_true(distance == 0, "equal integer vectors are not exactly 0 apart");
                 continue;
             }
-            double expected;
-            if constexpr (angular_)
-                expected = to_double(angular_from_dot(f118_t(dot), f118_t(a_sumsq), f118_t(b_sumsq)));
-            else expected = std::sqrt(to_double(a_sumsq + b_sumsq - 2 * dot));
+            double const expected = to_double(spatial_distance<kind_>(f118_t(dot), f118_t(a_sumsq), f118_t(b_sumsq)));
             stats.expect_true(std::fabs(distance - expected) <=
                                   std::ldexp(expected, (angular_ ? 3 : 1) - std::numeric_limits<float>::digits),
                               "integer vectors one step apart miss their exact distance");
         }
 }
 
-/** Launches angular distances through @p launch, a @p kind_ kernel, over two zero rows, a row of
- *  ones, and, for dtypes that hold NaN, a row with a NaN element or a NaN first block scale. Checks
- *  the angles of `spatials.h`: 0 between the zero rows, 1 from a zero row to the ones, and NaN with
- *  the NaN row. @p launch takes the operand, its rows, depth and stride, and the output and its
- *  stride, and returns once the output is readable. */
-template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, typename launch_type_>
+/** An orthogonal pair with overflowing and vanishing squared norms, then three subnormal norms. */
+template <nk::a_block_scaled_dtype scalar_type_, spatial_layout_t layout_, typename backend_type_,
+          typename launch_type_>
+    requires(scalar_type_::scale_t::max_exponent() >= scalar_type_::squared_norm_t::max_exponent())
+void expect_scaled_angles(error_stats_t &stats, backend_type_ &backend, split_mix_generator_t &generator,
+                          launch_type_ launch) {
+    using element_t = typename scalar_type_::element_t;
+    using scale_t = typename scalar_type_::scale_t;
+    using result_t = typename scalar_type_::angular_result_t;
+    using reference_t = reference_for<scalar_type_>;
+    constexpr std::size_t rows = 3, depth = nk::dimensions_per_value<scalar_type_>();
+    constexpr std::size_t per_value = nk::dimensions_per_value<element_t>();
+    std::size_t const stride = backend.row_stride(depth / per_value * sizeof(element_t));
+    std::size_t const stride_values = stride / sizeof(element_t);
+    auto codes = make_vector<element_t>(backend, rows * stride_values * per_value);
+    auto scales = random_scales<scalar_type_>(backend, generator, rows, depth, stride, 1.0f);
+    auto angles = make_vector<result_t>(backend, rows * rows);
+    std::array<double, depth> values;
+    values.fill(1);
+    encode_values(values.data(), depth, codes.values_data());
+    if constexpr (holds_special_values<element_t>()) values.fill(to_double(element_t::positive_min()));
+    values[0] = to_double(scalar_type_::component_max());
+    encode_values(values.data(), depth, codes.values_data() + stride_values);
+    fill_cancelling_blocks<scalar_type_>(codes, scales, 2, stride_values, 1);
+    scales.blocks.operator[](0, 0) = narrow<scale_t>(1.0 / to_double(scale_t::positive_min()));
+    scales.blocks.operator[](1, 0) = scale_t::positive_min();
+    auto const check = [&](std::size_t count) {
+        if (!stats.expect_status(launch(scales.operand(codes.raw_values_data()), count, depth, stride,
+                                        angles.raw_values_data(), count * sizeof(result_t))))
+            return;
+        auto const inputs = scales.view(codes.values_data(), count, depth, stride);
+        nk::matrix_view<result_t> const actual {angles.data(), count, count};
+        for (std::size_t i = 0; i != count; ++i)
+            for (std::size_t j = layout_ == spatial_layout_t::symmetric_k ? i + 1 : 0; j != count; ++j) {
+                reference_t const first = dot_rows_reference<reference_t>(inputs, i, inputs, i);
+                reference_t const second = dot_rows_reference<reference_t>(inputs, j, inputs, j);
+                reference_t const dot = dot_rows_reference<reference_t>(inputs, i, inputs, j);
+                stats.accumulate_bounded(actual.operator[](i, j), to_double(angular_from_dot(dot, first, second)),
+                                         dot == reference_t(0) ? 0 : 8 * result_t::epsilon().raw());
+            }
+    };
+    check(2);
+    for (std::size_t row = 0; row != rows; ++row) {
+        values.fill(1);
+        if (row) std::fill_n(values.data() + (rows - row - 1) * depth / 2, depth / 2, 0.0);
+        encode_values(values.data(), depth, codes.values_data() + row * stride_values);
+        scales.blocks.operator[](row, 0) = narrow<scale_t>(0x1p-75);
+    }
+    check(rows);
+}
+
+/** Angles between zeros, ones and, where representable, a NaN value or block scale. */
+template <typename scalar_type_, spatial_layout_t layout_, typename backend_type_, typename launch_type_>
 void expect_angular_edges(error_stats_t &stats, backend_type_ &backend, split_mix_generator_t &generator,
                           launch_type_ launch) {
-    constexpr bool symmetric_ = kind_ == nk_kernel_angulars_symmetric_k;
+    if constexpr (requires { expect_scaled_angles<scalar_type_, layout_>(stats, backend, generator, launch); })
+        expect_scaled_angles<scalar_type_, layout_>(stats, backend, generator, launch);
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
     using result_t = typename scalar_type_::angular_result_t;
@@ -2609,12 +2700,22 @@ void expect_angular_edges(error_stats_t &stats, backend_type_ &backend, split_mi
 
     nk::matrix_view<result_t> const distances {results.data(), rows, rows};
     for (std::size_t i = 0; i != rows; ++i)
-        for (std::size_t j = symmetric_ ? i + 1 : 0; j != rows; ++j) {
+        for (std::size_t j = layout_ == spatial_layout_t::symmetric_k ? i + 1 : 0; j != rows; ++j) {
             double const angle = to_double(distances.operator[](i, j));
             if (i == 3 || j == 3) stats.expect_true(std::isnan(angle), "a NaN input gives no NaN angle");
             else if (i < 2 && j < 2) stats.accumulate_bounded(distances.operator[](i, j), 0.0, 0.0);
             else if (i < 2 || j < 2) stats.accumulate_bounded(distances.operator[](i, j), 1.0, 0.0);
         }
+}
+
+template <typename scalar_type_, nk_kernel_kind_t kind_, spatial_layout_t layout_, typename backend_type_,
+          typename launch_type_>
+void expect_spatial_edges(error_stats_t &stats, backend_type_ &backend, split_mix_generator_t &generator,
+                          launch_type_ launch) {
+    if constexpr (kind_ == nk_kernel_angular_k)
+        expect_angular_edges<scalar_type_, layout_>(stats, backend, generator, launch);
+    if constexpr (requires { expect_spatial_range<scalar_type_, kind_, layout_>(stats, backend, launch); })
+        expect_spatial_range<scalar_type_, kind_, layout_>(stats, backend, launch);
 }
 
 /** One @c test_spatials_packed case: B packed in two column windows, the second's norms from a pack
@@ -2628,8 +2729,7 @@ void check_spatials_packed_case(error_stats_t &stats, backend_type_ &backend, pa
     constexpr bool angular = kind_ == nk_kernel_angular_k;
     static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t =
-        std::conditional_t<angular, typename scalar_type_::angular_result_t, typename scalar_type_::euclidean_result_t>;
+    using result_t = spatial_result<scalar_type_, kind_>;
     using reference_t = reference_for<scalar_type_>;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
@@ -2708,59 +2808,9 @@ template <typename scalar_type_, typename backend_type_, nk_kernel_kind_t kind_,
           typename pack_kernel_type_, typename spatials_kernel_type_>
 error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
                                    spatials_kernel_type_ spatials_fn) {
-    constexpr bool angular = kind_ == nk_kernel_angular_k;
-    static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
-    using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t =
-        std::conditional_t<angular, typename scalar_type_::angular_result_t, typename scalar_type_::euclidean_result_t>;
-    using reference_t = reference_for<scalar_type_>;
-
     backend_type_ backend = make_backend<backend_type_>();
     error_stats_t stats(comparison_family_t::bounded_k);
-    if constexpr (angular && scalar_type_::dtype() == nk_mxfp8e5m2_k) {
-        auto codes = make_vector<scalar_t>(backend, 64);
-        auto *raw = reinterpret_cast<nk_u8_t *>(codes.raw_values_data());
-        std::memset(raw, 0x3c, 32);
-        std::memset(raw + 33, 0x04, 15);
-        std::memset(raw + 49, 0x84, 15);
-        raw[32] = 0x7b, raw[48] = 0xfb;
-        auto scales = make_vector<ue8m0_t>(backend, 2);
-        auto *scale_codes = reinterpret_cast<nk_u8_t *>(scales.raw_values_data());
-        scale_codes[0] = 253, scale_codes[1] = 1;
-        nk_mxfp8e5m2_cref_t const a {codes.raw_values_data(), scales.raw_values_data()};
-        nk_mxfp8e5m2_cref_t const b {codes.raw_values_data() + 32, scales.raw_values_data() + 1};
-        auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, 1, 32));
-        auto result = make_vector<result_t>(backend, 1);
-        backend.call(pack_fn, &b, 1, 32, 32, packed.raw_values_data(), 0, 1);
-        backend.call(kernel_of(spatials_fn), &a, packed.raw_values_data(), result.raw_values_data(), 1, 1, 32, 32,
-                     sizeof(result_t), nullptr, 0);
-        if (!stats.expect_status(backend.synchronize())) return stats;
-        stats.expect_true(static_cast<float>(result[0]) == 1,
-                          "orthogonal block-scaled vectors whose norms pass F32 range are not 1 apart");
-        // Ones and each half of them under 2⁻⁷⁵: subnormal norms whose inverses' product overflows
-        auto rows = make_vector<scalar_t>(backend, 96);
-        auto *row_codes = reinterpret_cast<nk_u8_t *>(rows.raw_values_data());
-        std::memset(row_codes, 0, 96);
-        std::memset(row_codes, 0x3c, 48);
-        std::memset(row_codes + 80, 0x3c, 16);
-        auto row_scales = make_vector<ue8m0_t>(backend, 3);
-        std::memset(row_scales.raw_values_data(), 127 - 75, 3);
-        nk_mxfp8e5m2_cref_t const tiny {rows.raw_values_data(), row_scales.raw_values_data()};
-        auto tiny_packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, 3, 32));
-        auto angles = make_vector<result_t>(backend, 9);
-        backend.call(pack_fn, &tiny, 3, 32, 32, tiny_packed.raw_values_data(), 0, 3);
-        backend.call(kernel_of(spatials_fn), &tiny, tiny_packed.raw_values_data(), angles.raw_values_data(), 3, 3, 32,
-                     32, 3 * sizeof(result_t), nullptr, 0);
-        if (!stats.expect_status(backend.synchronize())) return stats;
-        double const ones[3] = {32, 16, 16}, shared_ones[3][3] = {{32, 16, 16}, {16, 16, 0}, {16, 0, 16}};
-        for (std::size_t i = 0; i != 3; ++i)
-            for (std::size_t j = 0; j != 3; ++j)
-                stats.expect_true(std::fabs(static_cast<float>(angles[i * 3 + j]) -
-                                            (1 - shared_ones[i][j] / std::sqrt(ones[i] * ones[j]))) <= 0x1p-20,
-                                  "block-scaled vectors of subnormal norms miss their angle");
-    }
     split_mix_generator_t generator(case_stream_key());
-    constexpr nk_kernel_kind_t packed_kind = angular ? nk_kernel_angulars_packed_k : nk_kernel_euclideans_packed_k;
     auto const launch = [&](auto operand, std::size_t rows, std::size_t depth, std::size_t stride, auto c,
                             std::size_t c_stride) {
         auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, rows, depth));
@@ -2769,25 +2819,12 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
                      nullptr, 0);
         return backend.synchronize();
     };
-    if constexpr (angular) expect_angular_edges<scalar_type_, packed_kind>(stats, backend, generator, launch);
-    if constexpr (angular &&
-                  std::numeric_limits<scalar_type_>::max_exponent == std::numeric_limits<float>::max_exponent &&
-                  std::numeric_limits<scalar_type_>::digits < std::numeric_limits<float>::digits) {
-        auto const pack_row = [&](backend_vector<bf16_t, backend_type_> const &b,
-                                  std::size_t depth) -> backend_vector<nk::byte_t, backend_type_> {
-            backend_vector<nk::byte_t, backend_type_> packed = make_vector<nk::byte_t>(
-                backend, pack_size_bytes(stats, packed_size_fn, 1, depth));
-            backend.call(pack_fn, b.raw_values_data(), 1, depth, depth * sizeof(bf16_t), packed.raw_values_data(), 0,
-                         1);
-            return packed;
-        };
-        expect_packed_norm_near_max_bf16(stats, backend, pack_row, spatials_fn);
-    }
-    if constexpr (std::numeric_limits<scalar_type_>::max_exponent == std::numeric_limits<float>::max_exponent &&
-                  std::numeric_limits<scalar_type_>::digits < std::numeric_limits<float>::digits)
-        expect_spatials_past_range_bf16<kind_>(stats, backend, launch);
-    if constexpr (nk::is_integral_dtype<scalar_type_>())
-        expect_near_parallel_integers<scalar_type_, packed_kind>(stats, backend, launch);
+    expect_spatial_edges<scalar_type_, kind_, spatial_layout_t::packed_k>(stats, backend, generator, launch);
+    if constexpr (requires {
+                      expect_packed_squared_norm<scalar_type_, kind_>(stats, backend, packed_size_fn, pack_fn,
+                                                                      spatials_fn);
+                  })
+        expect_packed_squared_norm<scalar_type_, kind_>(stats, backend, packed_size_fn, pack_fn, spatials_fn);
     deadline_t const deadline = test_run.settings.deadline();
     std::vector<matrix_shape_t> const cases = matrix_shapes();
     for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
@@ -2804,11 +2841,9 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
 template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, typename symmetric_kernel_type_>
 void check_spatials_symmetric_case(error_stats_t &stats, backend_type_ &backend, symmetric_kernel_type_ symmetric_fn,
                                    split_mix_generator_t &generator, matrix_shape_t const &shape) {
-    constexpr bool angular = kind_ == nk_kernel_angular_k;
     static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t =
-        std::conditional_t<angular, typename scalar_type_::angular_result_t, typename scalar_type_::euclidean_result_t>;
+    using result_t = spatial_result<scalar_type_, kind_>;
     using reference_t = reference_for<scalar_type_>;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
@@ -2859,33 +2894,15 @@ void check_spatials_symmetric_case(error_stats_t &stats, backend_type_ &backend,
  *  cancelling its products. */
 template <typename scalar_type_, typename backend_type_, nk_kernel_kind_t kind_, typename symmetric_kernel_type_>
 error_stats_t test_spatials_symmetric(symmetric_kernel_type_ symmetric_fn) {
-    constexpr bool angular = kind_ == nk_kernel_angular_k;
-    static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
-    using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t =
-        std::conditional_t<angular, typename scalar_type_::angular_result_t, typename scalar_type_::euclidean_result_t>;
-    using reference_t = reference_for<scalar_type_>;
-
     backend_type_ backend = make_backend<backend_type_>();
     error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
-    constexpr nk_kernel_kind_t symmetric_kind = angular ? nk_kernel_angulars_symmetric_k
-                                                        : nk_kernel_euclideans_symmetric_k;
     auto const launch = [&](auto operand, std::size_t rows, std::size_t depth, std::size_t stride, auto c,
                             std::size_t c_stride) {
         backend.call(kernel_of(symmetric_fn), operand, rows, depth, stride, c, c_stride, 0, rows, nullptr, 0);
         return backend.synchronize();
     };
-    if constexpr (angular) expect_angular_edges<scalar_type_, symmetric_kind>(stats, backend, generator, launch);
-    if constexpr (angular &&
-                  std::numeric_limits<scalar_type_>::max_exponent == std::numeric_limits<float>::max_exponent &&
-                  std::numeric_limits<scalar_type_>::digits < std::numeric_limits<float>::digits)
-        expect_symmetric_norms_near_max_bf16(stats, backend, launch);
-    if constexpr (std::numeric_limits<scalar_type_>::max_exponent == std::numeric_limits<float>::max_exponent &&
-                  std::numeric_limits<scalar_type_>::digits < std::numeric_limits<float>::digits)
-        expect_spatials_past_range_bf16<kind_>(stats, backend, launch);
-    if constexpr (nk::is_integral_dtype<scalar_type_>())
-        expect_near_parallel_integers<scalar_type_, symmetric_kind>(stats, backend, launch);
+    expect_spatial_edges<scalar_type_, kind_, spatial_layout_t::symmetric_k>(stats, backend, generator, launch);
     deadline_t const deadline = test_run.settings.deadline();
     std::vector<matrix_shape_t> const cases = matrix_shapes();
     for (std::size_t trial = 0; trial < cases.size() || deadline.ahead(); ++trial) {
@@ -2919,7 +2936,6 @@ template <typename scalar_type_, typename backend_type_ = host_backend_t, typena
 error_stats_t test_euclideans_symmetric(kernels_types_... kernels) {
     return test_spatials_symmetric<scalar_type_, backend_type_, nk_kernel_euclidean_k>(kernels...);
 }
-
 #pragma endregion Spatial Distances
 
 #pragma region Attention
@@ -3048,6 +3064,121 @@ void expect_log_sum_exp(error_stats_t &stats, actual_vector_type_ const &actual,
     stats.expect_true(held, "log-sum-exp");
 }
 
+/** Give one segment a NaN scale in its first query, last key's last block and first value. */
+template <nk::a_block_scaled_dtype scalar_type_, typename backend_type_>
+void place_attention_nan_scales(operand_scales<scalar_type_, backend_type_> &queries,
+                                operand_scales<scalar_type_, backend_type_> &keys,
+                                operand_scales<scalar_type_, backend_type_> &values,
+                                attention_segments<backend_type_> const &segments, std::size_t segment) {
+    using scale_t = typename scalar_type_::scale_t;
+    std::size_t const first = segments.key_offsets[segment], last = first + segments.lengths[segment] - 1;
+    queries.blocks.operator[](segments.query_offsets[segment], 0) = scale_t::quiet_nan();
+    keys.blocks.operator[](last, keys.blocks.extent(1) - 1) = scale_t::quiet_nan();
+    values.blocks.operator[](first, 0) = scale_t::quiet_nan();
+}
+
+/** Separate weights by channel and vary the tensor scale to both extremes. */
+template <nk::a_block_scaled_dtype scalar_type_, typename backend_type_>
+    requires(scalar_type_::has_tensor_scale())
+void fill_attention_scales(error_stats_t &stats, attention_case_t const &test_case,
+                           attention_segments<backend_type_> const &segments, attention_layout_t const &layout,
+                           backend_vector<typename scalar_type_::element_t, backend_type_> &queries,
+                           backend_vector<typename scalar_type_::element_t, backend_type_> &keys,
+                           backend_vector<typename scalar_type_::element_t, backend_type_> &values,
+                           operand_scales<scalar_type_, backend_type_> &query_scales,
+                           operand_scales<scalar_type_, backend_type_> &key_scales,
+                           operand_scales<scalar_type_, backend_type_> &value_scales) {
+    using element_t = typename scalar_type_::element_t;
+    using scale_t = typename scalar_type_::scale_t;
+    constexpr std::size_t block_size = scalar_type_::dimensions_per_value(),
+                          per_value = element_t::dimensions_per_value();
+    std::size_t const key_values = layout.key_value_width() / per_value;
+    float const largest = static_cast<float>(element_t::component_max());
+    fill_cancelling_blocks<scalar_type_>(queries, query_scales, segments.query_tokens(),
+                                         layout.query_width() / per_value, 0);
+    fill_cancelling_blocks<scalar_type_>(keys, key_scales, segments.key_tokens(), key_values, 1);
+    if (test_case.value_scale == attention_value_scale_t::near_one_k) {
+        // Each key's weight lands in a separate channel under the smallest block scale.
+        stats.expect_status(values.fill_zeros());
+        stats.expect_status(value_scales.blocks.fill(std::numeric_limits<scale_t>::denorm_min()));
+        for (std::size_t segment = 0; segment != segments.count(); ++segment)
+            for (std::size_t key = 0; key < nk::min_of<std::size_t>(segments.lengths[segment], layout.depth); ++key)
+                for (std::size_t head = 0; head != layout.key_value_head_count; ++head) {
+                    std::size_t const row = segments.key_offsets[segment] + key;
+                    values[row * layout.key_value_width() + head * layout.depth + key] =
+                        element_code_reference<element_t>(1.0f);
+                }
+        // Only separate rounding keeps the second weight beside the largest scale.
+        if (test_case.unmasked() && segments.key_offsets[1] < segments.key_tokens() &&
+            segments.lengths[0] > block_size && layout.depth >= 2 * block_size) {
+            std::size_t const first = segments.key_offsets[0], second = first + block_size;
+            std::fill_n(keys.values_data() + first * key_values, segments.lengths[0] * key_values, element_t {});
+            for (std::size_t head = 0; head != layout.key_value_head_count; ++head) {
+                std::size_t const channel = head * layout.depth, block = channel / block_size;
+                keys[first * layout.key_value_width() + channel] = element_code_reference<element_t>(largest);
+                keys[second * layout.key_value_width() + channel] = element_code_reference<element_t>(4.0f);
+                key_scales.blocks.operator[](first, block) = scale_t::finite_max();
+                key_scales.blocks.operator[](second, block) = scale_t::finite_max();
+                value_scales.blocks.operator[](first, block + 1) = scale_t::finite_max();
+            }
+            // Equal halves still cancel against the last key row.
+            for (std::size_t token = segments.query_offsets[0]; token != segments.query_offsets[1]; ++token)
+                for (std::size_t head = 0; head != layout.head_count; ++head) {
+                    std::size_t const channel = token * layout.query_width() + head * layout.depth;
+                    std::fill_n(queries.values_data() + channel / per_value, block_size / per_value, element_t {});
+                    queries[channel] = element_code_reference<element_t>(largest);
+                    queries[channel + block_size / 2] = element_code_reference<element_t>(largest);
+                    query_scales.blocks.operator[](token, head * layout.depth / block_size) = scale_t::finite_max();
+                }
+        }
+    }
+    else if (test_case.value_scale == attention_value_scale_t::largest_k)
+        value_scales.tensor_scale[0] = f32_t(0x1.8p126f / (largest * narrow_to_f32(scale_t::finite_max())));
+    else {
+        value_scales.tensor_scale[0] = f32_t(std::numeric_limits<float>::denorm_min());
+        if (test_case.batch != attention_batch_t::decode_k) return;
+        // Two equally weighted values of 2 average to 2⁻¹⁴⁸ under the 2⁻¹⁴⁹ tensor scale.
+        stats.expect_status(queries.fill_zeros());
+        for (std::size_t channel = 0; channel != values.size(); ++channel)
+            values[channel] = element_code_reference<element_t>(2.0f);
+        stats.expect_status(value_scales.blocks.fill(narrow<scale_t>(1.0f)));
+    }
+}
+
+/** Spread scales beyond one plane's rebasing window, then cross the high query and key blocks. */
+template <nk::a_block_scaled_dtype scalar_type_, typename backend_type_>
+    requires(!scalar_type_::has_tensor_scale())
+void fill_attention_scales(error_stats_t &stats, attention_case_t const &test_case,
+                           attention_segments<backend_type_> const &segments, attention_layout_t const &layout,
+                           backend_vector<typename scalar_type_::element_t, backend_type_> &,
+                           backend_vector<typename scalar_type_::element_t, backend_type_> &,
+                           backend_vector<typename scalar_type_::element_t, backend_type_> &,
+                           operand_scales<scalar_type_, backend_type_> &query_scales,
+                           operand_scales<scalar_type_, backend_type_> &key_scales,
+                           operand_scales<scalar_type_, backend_type_> &value_scales) {
+    using scale_t = typename scalar_type_::scale_t;
+    if (layout.depth >= 2 * scalar_type_::dimensions_per_value()) {
+        for (auto row : {query_scales.blocks.row(0), key_scales.blocks.row(0), value_scales.blocks.row(0),
+                         query_scales.blocks.row(segments.query_tokens() - 1)}) {
+            row[0] = narrow<scale_t>(0x1p-90f);
+            row[1] = narrow<scale_t>(0x1p3f);
+        }
+        // Crossed scales overflow the fourth segment's multipliers while its scores stay finite.
+        if (segments.count() >= 4) {
+            auto const cross = [&stats](auto &blocks, auto const &offsets, std::size_t high) {
+                for (std::size_t row = offsets[3]; row != offsets[4]; ++row) {
+                    stats.expect_status(blocks.row(row).fill(narrow<scale_t>(0x1p8f)));
+                    blocks.operator[](row, high) = narrow<scale_t>(0x1p97f);
+                }
+            };
+            cross(query_scales.blocks, segments.query_offsets, 0);
+            cross(key_scales.blocks, segments.key_offsets, 1);
+        }
+    }
+    if (test_case.batch == attention_batch_t::mixed_segments_k)
+        place_attention_nan_scales(query_scales, key_scales, value_scales, segments, 4);
+}
+
 /** One @c test_attention_packed case: the whole query tokens × heads grid in one call and in
  *  shuffled windows, against @c reference_attention_gradients at every workspace size, after a
  *  segment count past the batch is refused on the host. */
@@ -3075,7 +3206,8 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
                               : make_attention_segments(backend, {test_case.main_length, 0, 33, 5, 60},
                                                         {attention_main_queries(test_case.main_length), 2, 1, 9, 60},
                                                         {5, 2, 0, 3, 0});
-    attention_layout_t const layout {attention_key_value_heads_k * test_case.group, attention_key_value_heads_k,
+    attention_layout_t const layout {attention_key_value_heads_k * test_case.heads_per_key_value_head,
+                                     attention_key_value_heads_k,
                                      nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple, 0.05f};
     std::size_t const query_tokens = segments.query_tokens(), key_tokens = segments.key_tokens();
     // No row sees more keys than the batch holds, each off by the absolute term at most
@@ -3093,124 +3225,16 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
     auto keys = make_vector<scalar_t>(backend, key_tokens * layout.key_value_width()),
          values = make_vector<scalar_t>(backend, key_tokens * layout.key_value_width());
     fill_random(generator, queries), fill_random(generator, keys), fill_random(generator, values);
-    // NVFP4 tensor scales keep scores near 1, as UE4M3 block scales reach 448
+    // Small tensor scales keep scores near one even at the largest block scale.
     auto query_scales = random_scales<scalar_type_>(backend, generator, query_tokens, layout.query_width(),
                                                     query_stride, 0x1.8p-8f);
-    bool const near_one = test_case.value_scale == attention_value_scale_t::near_one_k;
-    float const value_tensor_scale = near_one ? 1.25f
-                                     : test_case.value_scale == attention_value_scale_t::smallest_k
-                                         ? 0x1p-149f
-                                         : 0x1.8p126f / (6 * 448);
     auto key_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
                                                   key_value_stride, 0x1.8p-9f),
          value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
-                                                    key_value_stride, value_tensor_scale);
-    // Near-one cases set every V block to UE4M3's smallest, which weights keep by an F32 factor.
-    // Key k < depth of each segment holds a one in channel k and later keys hold zeros, so every
-    // tested weight lands in an output coordinate of its own; a case setting chosen V block scales
-    // and scores keeps that placement.
-    if constexpr (format.scale_dtype == nk_ue4m3_k)
-        if (near_one) {
-            auto *codes = reinterpret_cast<unsigned char *>(values.raw_values_data());
-            std::memset(codes, 0, values.size_bytes());
-            for (std::size_t row = 0; row != key_tokens; ++row)
-                for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
-                    value_scales.blocks.operator[](row, block) = std::numeric_limits<
-                        typename operand_scales<scalar_type_, backend_type_>::scale_t>::denorm_min();
-            for (std::size_t segment = 0; segment != segments.count(); ++segment)
-                for (std::size_t key = 0; key < nk::min_of<std::size_t>(segments.lengths[segment], layout.depth); ++key)
-                    // E2M1 code 2 is 1.0, the low nibble holding the even element
-                    for (std::size_t head = 0; head != layout.key_value_head_count; ++head) {
-                        std::size_t const element = head * layout.depth + key,
-                                          row = segments.key_offsets[segment] + key;
-                        codes[row * key_value_stride + element / 2] |= 0x2u << (element % 2 * 4);
-                    }
-        }
-    // Equal-halved first query blocks against the last key row's opposite halves under 448
-    if constexpr (format.scale_dtype == nk_ue4m3_k) {
-        fill_cancelling_blocks<scalar_type_>(queries, query_scales, query_tokens, query_stride / sizeof(scalar_t), 0);
-        fill_cancelling_blocks<scalar_type_>(keys, key_scales, key_tokens, key_value_stride / sizeof(scalar_t), 1);
-    }
-    // Near-one unmasked cases give the first segment's queries weights 1 and about 1/8 on keys 0
-    // and 16 alone, scores of 6 · 6 and 6 · 4 at 448² against the other keys' zeros, with key 0's
-    // V scale 448 against key 16's 2⁻⁹ in key 16's channel: key 16 keeps its weight only if the
-    // reduction blocks round apart, and the last key row keeps its cancelling block outside the
-    // first segment, which these keys and queries never reach.
-    if constexpr (format.scale_dtype == nk_ue4m3_k)
-        if (near_one && test_case.unmasked() && segments.key_offsets[1] < key_tokens && segments.lengths[0] > 16 &&
-            layout.depth >= 32) {
-            using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
-            auto *query_codes = reinterpret_cast<unsigned char *>(queries.raw_values_data());
-            auto *key_codes = reinterpret_cast<unsigned char *>(keys.raw_values_data());
-            std::size_t const first_key = segments.key_offsets[0];
-            for (std::size_t key = 0; key != segments.lengths[0]; ++key)
-                std::memset(key_codes + (first_key + key) * key_value_stride, 0, key_value_stride);
-            for (std::size_t head = 0; head != layout.key_value_head_count; ++head) {
-                std::size_t const byte = head * layout.depth / 2, block = head * layout.depth / 16;
-                // E2M1 codes 7 and 6 are 6.0 and 4.0, the low nibble the even element
-                key_codes[first_key * key_value_stride + byte] = 0x7u;
-                key_codes[(first_key + 16) * key_value_stride + byte] = 0x6u;
-                key_scales.blocks.operator[](first_key, block) = scale_t::finite_max();
-                key_scales.blocks.operator[](first_key + 16, block) = scale_t::finite_max();
-                value_scales.blocks.operator[](first_key, block + 1) = scale_t::finite_max();
-            }
-            // Equal elements 0 and 8 keep the block equal-halved against the last key row
-            for (std::size_t token = segments.query_offsets[0]; token != segments.query_offsets[1]; ++token)
-                for (std::size_t head = 0; head != layout.head_count; ++head) {
-                    unsigned char *first_block = query_codes + token * query_stride + head * layout.depth / 2;
-                    std::memset(first_block, 0, format.block_size / 2);
-                    first_block[0] = first_block[4] = 0x7u;
-                    query_scales.blocks.operator[](token, head * layout.depth / 16) = scale_t::finite_max();
-                }
-        }
-    // 2⁻⁹⁰ and 2³ blocks keep the first and last query rows, K and V planes past the window
-    if constexpr (format.scale_dtype == nk_ue8m0_k)
-        if (layout.depth >= 2 * format.block_size)
-            for (auto *blocks : {query_scales.blocks.data(), key_scales.blocks.data(), value_scales.blocks.data(),
-                                 query_scales.blocks.row(query_tokens - 1).data()}) {
-                blocks[0] = narrow<ue8m0_t>(0x1p-90f);
-                blocks[1] = narrow<ue8m0_t>(0x1p3f);
-            }
-    // Crossed 2⁹⁷ and 2⁸ blocks overflow the fourth segment's multipliers, not its scores
-    struct crossed_case_t {
-        operand_scales<scalar_type_, backend_type_> *scales;
-        nk_u32_t const *offsets;
-        std::size_t high;
-    };
-    if constexpr (format.scale_dtype == nk_ue8m0_k) {
-        if (layout.depth >= 2 * format.block_size && segments.count() >= 4)
-            for (crossed_case_t const crossed :
-                 {crossed_case_t {&query_scales, segments.query_offsets.values_data(), 0},
-                  crossed_case_t {&key_scales, segments.key_offsets.values_data(), 1}})
-                for (std::size_t row = crossed.offsets[3]; row != crossed.offsets[4]; row++) {
-                    auto *blocks = crossed.scales->blocks.row(row).data();
-                    std::fill_n(blocks, crossed.scales->scale_stride, narrow<ue8m0_t>(0x1p8f));
-                    blocks[crossed.high] = narrow<ue8m0_t>(0x1p97f);
-                }
-    }
-    // NaN scales in the 60-token segment: first query, last key of the last K/V head, first value
-    if constexpr (format.scale_dtype == nk_ue8m0_k)
-        if (test_case.batch == attention_batch_t::mixed_segments_k) {
-            using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
-            std::size_t const last_key = segments.key_offsets[4] + segments.lengths[4] - 1;
-            query_scales.blocks.operator[](segments.query_offsets[4], 0) = scale_t::quiet_nan();
-            key_scales.blocks.operator[](last_key,
-                                         layout.key_value_width() / format.block_size - 1) = scale_t::quiet_nan();
-            value_scales.blocks.operator[](segments.key_offsets[4], 0) = scale_t::quiet_nan();
-        }
-    // Smallest-scale decodes weigh their keys alike over V elements of 2
-    if constexpr (format.scale_dtype == nk_ue4m3_k) {
-        using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
-        if (test_case.batch == attention_batch_t::decode_k &&
-            test_case.value_scale == attention_value_scale_t::smallest_k) {
-            std::memset(queries.raw_values_data(), 0, queries.size_bytes());
-            // E2M1 code 4 is 2.0, so two keys average to 2⁻¹⁴⁸ under the 2⁻¹⁴⁹ tensor scale
-            std::memset(values.raw_values_data(), 0x44, values.size_bytes());
-            for (std::size_t row = 0; row != key_tokens; ++row)
-                for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
-                    value_scales.blocks.operator[](row, block) = narrow<scale_t>(1.0f);
-        }
-    }
+                                                    key_value_stride, 1.25f);
+    if constexpr (nk::a_block_scaled_dtype<scalar_type_>)
+        fill_attention_scales(stats, test_case, segments, layout, queries, keys, values, query_scales, key_scales,
+                              value_scales);
     auto key_value_packed = make_vector<nk::byte_t>(
         backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
                                  segments.count()));
@@ -3240,7 +3264,7 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
     decode_scaled_rows<scalar_type_>(keys, key_scales, keys_view);
     reference_attention_gradients(queries_view, keys_view, values_view, {}, segments, layout, test_case.keys_before,
                                   test_case.keys_after, reference);
-    if constexpr (format.block_size != 0)
+    if constexpr (nk::a_block_scaled_dtype<scalar_type_>)
         attention_score_errors<scalar_type_>(queries_view, keys_view, segments, layout, test_case.keys_before,
                                              test_case.keys_after, errors_view);
     if constexpr (weights_ == attention_weights_t::bits_2_k)
@@ -3331,6 +3355,7 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, packe
                                     pack_kernel_type_ pack_fn, append_kernel_type_ append_fn) {
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
+    using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
     backend_type_ backend = make_backend<backend_type_>();
     error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
@@ -3354,11 +3379,12 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, packe
     float const value_tensor_scale = 1.25f;
     auto key_scales = random_scales<scalar_type_>(backend, generator, key_tokens, width, stride, key_tensor_scale),
          value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, width, stride, value_tensor_scale);
-    if constexpr (format.scale_dtype == nk_ue8m0_k)
+    if constexpr (std::numeric_limits<scale_t>::max_exponent == std::numeric_limits<float>::max_exponent) {
         for (auto *scales : {&key_scales, &value_scales}) {
-            scales->blocks.operator[](segments.key_offsets[0] + before[0], 0) = narrow<ue8m0_t>(0x1p90f);
-            scales->blocks.operator[](segments.key_offsets[2] + before[2], 0) = narrow<ue8m0_t>(0x1p20f);
+            scales->blocks.operator[](segments.key_offsets[0] + before[0], 0) = narrow<scale_t>(0x1p90f);
+            scales->blocks.operator[](segments.key_offsets[2] + before[2], 0) = narrow<scale_t>(0x1p20f);
         }
+    }
     std::size_t const bytes = pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth,
                                               key_tokens, segments.count());
     auto packed = make_vector<nk::byte_t>(backend, bytes), expected = make_vector<nk::byte_t>(backend, bytes);
@@ -3392,14 +3418,9 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, packe
             for (std::size_t added = 0; added != counts[segment]; ++added, ++row) {
                 std::size_t const source = segments.key_offsets[segment] + from[segment] + added;
                 copy_row(keys, new_keys, source, row), copy_row(values, new_values, source, row);
-                if constexpr (nk_block_scaled_format_of_dtype(scalar_type_::dtype()).block_size != 0) {
-                    std::size_t const scale_bytes = key_scales.scale_stride;
-                    std::memcpy(reinterpret_cast<char *>(new_key_scales.blocks.data()) + row * scale_bytes,
-                                reinterpret_cast<char const *>(key_scales.blocks.data()) + source * scale_bytes,
-                                scale_bytes);
-                    std::memcpy(reinterpret_cast<char *>(new_value_scales.blocks.data()) + row * scale_bytes,
-                                reinterpret_cast<char const *>(value_scales.blocks.data()) + source * scale_bytes,
-                                scale_bytes);
+                if constexpr (nk::a_block_scaled_dtype<scalar_type_>) {
+                    stats.expect_status(new_key_scales.blocks.row(row).copy_from(key_scales.blocks.row(source)));
+                    stats.expect_status(new_value_scales.blocks.row(row).copy_from(value_scales.blocks.row(source)));
                 }
             }
             row += segment == 0 ? extra : 0;
@@ -3432,7 +3453,8 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, packe
     stats.expect_true(shape_reads(nk_success_k, before), "the shape verb reads the pack");
     stats.expect_true(append(before, appended, 0, {1, heads + 1}) == nk_unexpected_dimensions_k,
                       "windows splitting a segment's heads refused");
-    if constexpr (format.tensor_scale_dtype == nk_f32_k) {
+    bool const tensor_scaled = !key_scales.tensor_scale.empty();
+    if (tensor_scaled) {
         // Rows under another tensor scale than the pack's would mis-score, so they are left out
         key_tensor_scale *= 2;
         nk_status_t const refused = append(before, appended, 0, {0, heads, NUMKONG_SIZE_MAX});
@@ -3445,7 +3467,7 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, packe
         !pack(after, expected, NUMKONG_SIZE_MAX))
         return stats;
     // A clean append after the mismatched one leaves the flag set; a header-only pack clears it
-    nk_status_t const flagged = format.tensor_scale_dtype == nk_f32_k ? nk_pack_mismatch_k : nk_success_k;
+    nk_status_t const flagged = tensor_scaled ? nk_pack_mismatch_k : nk_success_k;
     stats.expect_true(shape_reads(flagged, after), "the mismatch stays reported until the next pack");
     if (flagged != nk_success_k && !pack(after, packed, 0)) return stats;
     stats.expect_true(shape_reads(nk_success_k, after) && same_bytes(), "appended pack equals a fresh pack");
@@ -3462,23 +3484,111 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, packe
     return stats;
 }
 
-/** The cases of @c test_attention_packed_gradients over its ragged segments: panel-edge depths and
- *  GQA groups unmasked, then causal, sliding-window, diagonal and two-sided bands, the last sliding
- *  one past 256 channels. */
 inline std::vector<attention_case_t> attention_gradients_cases() {
+    using enum attention_gradient_input_t;
     std::size_t const all = attention_all_keys_k;
     std::vector<attention_case_t> cases;
-    for (std::size_t depth : {1ul, 64ul, 65ul, 128ul, 129ul, 256ul, 257ul}) cases.push_back({600, 2, depth, all, all});
-    for (std::size_t group : {1ul, 4ul}) cases.push_back({600, group, 64, all, all});
+    auto const unmasked = [&](std::size_t heads, std::size_t depth, attention_gradient_input_t input) {
+        cases.push_back({600, heads, depth, all, all});
+        cases.back().gradient_input = input;
+    };
+    for (std::size_t depth : {1ul, 64ul, 65ul, 128ul, 129ul, 256ul, 257ul})
+        unmasked(2, depth, score_gradient_underflow_k);
+    unmasked(1, 64, subnormal_bases_k);
+    unmasked(4, 64, overflowing_multiplier_k);
     for (std::size_t keys_before : {all, std::size_t(0), std::size_t(32)})
         cases.push_back({600, 2, 65, keys_before, 0});
     cases.push_back({600, 2, 65, 3, 5});
     cases.push_back({600, 2, 64, 3, 5});
     cases.push_back({600, 2, 192, 32, 0});
     cases.push_back({600, 2, 257, 32, 0});
-    cases.push_back(
-        {600, 2, 64, all, all, attention_batch_t::mixed_segments_k, attention_value_scale_t::near_one_k, 0x1p100f});
+    unmasked(2, 64, large_scale_k);
     return cases;
+}
+
+template <nk::a_block_scaled_dtype scalar_type_, typename backend_type_>
+void fill_attention_gradient_scales(error_stats_t &stats, attention_gradient_input_t input,
+                                    attention_segments<backend_type_> const &segments, attention_layout_t const &layout,
+                                    backend_vector<typename scalar_type_::element_t, backend_type_> &queries,
+                                    backend_vector<typename scalar_type_::element_t, backend_type_> &keys,
+                                    backend_vector<typename scalar_type_::element_t, backend_type_> &values,
+                                    backend_vector<typename scalar_type_::gradient_t, backend_type_> &output_gradient,
+                                    operand_scales<scalar_type_, backend_type_> &query_scales,
+                                    operand_scales<scalar_type_, backend_type_> &key_scales,
+                                    operand_scales<scalar_type_, backend_type_> &value_scales) {
+    using enum attention_gradient_input_t;
+    using element_t = typename scalar_type_::element_t;
+    using scale_t = typename scalar_type_::scale_t;
+    using gradient_t = typename scalar_type_::gradient_t;
+    std::size_t const query_stride = attention_row_bytes<element_t>(layout.query_width()),
+                      key_value_stride = attention_row_bytes<element_t>(layout.key_value_width());
+    if (layout.depth >= 2 * scalar_type_::dimensions_per_value())
+        for (auto *scales : {&key_scales, &value_scales}) {
+            scales->blocks.operator[](0, 0) = narrow<scale_t>(0x1p-90f);
+            scales->blocks.operator[](0, 1) = narrow<scale_t>(0x1p3f);
+        }
+    place_attention_nan_scales(query_scales, key_scales, value_scales, segments, 1);
+    // A 2⁸⁰ output gradient keeps the gradients finite under subnormal plane bases.
+    if (input == subnormal_bases_k)
+        for (std::size_t segment : {3ul, 4ul}) {
+            for (std::size_t key = segments.key_offsets[segment];
+                 key != segments.key_offsets[segment] + segments.lengths[segment]; ++key) {
+                stats.expect_status(key_scales.blocks.row(key).fill(narrow<scale_t>(0x1p-96f)));
+                stats.expect_status(value_scales.blocks.row(key).fill(narrow<scale_t>(0x1p-120f)));
+            }
+            for (std::size_t token = segments.query_offsets[segment]; token != segments.query_offsets[segment + 1];
+                 ++token) {
+                int const spread = 7 * static_cast<int>(token - segments.query_offsets[segment]);
+                stats.expect_status(
+                    query_scales.blocks.row(token).fill(narrow<scale_t>(std::ldexp(1.0f, 96 - spread))));
+                for (std::size_t channel = 0; channel != layout.query_width(); ++channel)
+                    output_gradient[token * layout.query_width() + channel] = narrow<gradient_t>(
+                        static_cast<float>(output_gradient[token * layout.query_width() + channel]) * 0x1p80f);
+            }
+        }
+    // Both cases drive the score multiplier past F32's largest value over zero keys.
+    if (input == large_scale_k || input == overflowing_multiplier_k) {
+        for (std::size_t key = segments.key_offsets[3]; key != segments.key_offsets[3] + segments.lengths[3]; ++key)
+            stats.expect_status(key_scales.blocks.row(key).fill(narrow<scale_t>(0x1p127f)));
+        stats.expect_status(query_scales.blocks.row(segments.query_offsets[3]).fill(narrow<scale_t>(0x1p127f)));
+    }
+    if (input == overflowing_multiplier_k) {
+        std::size_t const token = segments.query_offsets[3];
+        std::memset(reinterpret_cast<nk_byte_t *>(keys.raw_values_data()) + segments.key_offsets[3] * key_value_stride,
+                    0, segments.lengths[3] * key_value_stride);
+        auto *const query_codes = reinterpret_cast<nk_u8_t *>(queries.raw_values_data()) + token * query_stride;
+        for (std::size_t channel = 0; channel != layout.query_width(); ++channel)
+            set_block_scaled_code<scalar_type_>(query_codes, channel, element_code_reference<element_t>(3.0f));
+        for (std::size_t channel = 0; channel != layout.query_width(); ++channel)
+            output_gradient[token * layout.query_width() + channel] = narrow<gradient_t>(
+                static_cast<float>(output_gradient[token * layout.query_width() + channel]) * 0x1p-100f);
+        for (std::size_t key = segments.key_offsets[4]; key != segments.key_offsets[4] + segments.lengths[4]; ++key)
+            stats.expect_status(key_scales.blocks.row(key).fill(narrow<scale_t>(0x1p-45f)));
+        for (std::size_t token = segments.query_offsets[4]; token != segments.query_offsets[5]; ++token)
+            stats.expect_status(query_scales.blocks.row(token).fill(narrow<scale_t>(0x1p-45f)));
+    }
+    // The query base scales dS below F32 subnormals while dK stays normal near 2⁻¹²².
+    if (input == score_gradient_underflow_k) {
+        std::size_t const first_key = segments.key_offsets[4];
+        std::memset(reinterpret_cast<nk_byte_t *>(keys.raw_values_data()) + first_key * key_value_stride, 0,
+                    segments.lengths[4] * key_value_stride);
+        for (std::size_t key = 0; key != segments.lengths[4]; ++key) {
+            auto *const value_codes = reinterpret_cast<nk_u8_t *>(values.raw_values_data()) +
+                                      (first_key + key) * key_value_stride;
+            float const value = key == 4 ? 0.0f : key % 2 ? -1.0f : 1.0f;
+            for (std::size_t channel = 0; channel != layout.key_value_width(); ++channel)
+                set_block_scaled_code<scalar_type_>(value_codes, channel, element_code_reference<element_t>(value));
+            stats.expect_status(value_scales.blocks.row(first_key + key).fill(narrow<scale_t>(1.0f)));
+        }
+        for (std::size_t token = segments.query_offsets[4]; token != segments.query_offsets[5]; ++token) {
+            auto *const query_codes = reinterpret_cast<nk_u8_t *>(queries.raw_values_data()) + token * query_stride;
+            for (std::size_t channel = 0; channel != layout.query_width(); ++channel) {
+                set_block_scaled_code<scalar_type_>(query_codes, channel, element_code_reference<element_t>(1.0f));
+                output_gradient[token * layout.query_width() + channel] = narrow<gradient_t>(0x1p-75f);
+            }
+            stats.expect_status(query_scales.blocks.row(token).fill(narrow<scale_t>(0x1p-50f)));
+        }
+    }
 }
 
 /** One @c test_attention_packed_gradients case over @p segments in two task windows, against
@@ -3489,17 +3599,23 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
                                     pack_kernel_type_ pack_fn, gradients_kernel_type_ gradients_fn,
                                     segments_type_ const &segments, split_mix_generator_t &generator,
                                     attention_case_t const &test_case) {
+    using enum attention_gradient_input_t;
+    attention_gradient_input_t const input = test_case.gradient_input;
     static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
     using result_t = typename scalar_type_::attention_result_t;
     using gradient_t = typename scalar_type_::gradient_t;
+    using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
+    constexpr bool wide_scales = std::numeric_limits<scale_t>::max_exponent == std::numeric_limits<float>::max_exponent;
+    bool const large_scale = input == large_scale_k;
+    if (large_scale || (wide_scales && input != ordinary_k)) stats.row += fmt::format(", {}", input);
     std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
     std::size_t const query_tokens = segments.query_tokens(), key_tokens = segments.key_tokens();
     attention_gradients_t reference;
     nk::matrix<nk_f64_t> query_values, key_values, value_values, output_gradient_values;
-    attention_layout_t const layout {attention_key_value_heads_k * test_case.group, attention_key_value_heads_k,
-                                     nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple,
-                                     test_case.scale};
+    attention_layout_t const layout {
+        attention_key_value_heads_k * test_case.heads_per_key_value_head, attention_key_value_heads_k,
+        nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple, large_scale ? 0x1p100f : 0.05f};
     // Query gradient rows sit in a wider buffer, so their stride differs from the output's
     std::size_t const query_gradient_width = layout.query_width() + 4;
     std::size_t const query_stride = attention_row_bytes<scalar_t>(layout.query_width()),
@@ -3514,128 +3630,23 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
     auto output_gradient = make_vector<gradient_t>(backend, query_tokens * layout.query_width());
     fill_random(generator, queries), fill_random(generator, keys), fill_random(generator, values),
         fill_random(generator, output_gradient);
-    // NVFP4 tensor scales keep scores near 1, as UE4M3 block scales reach 448
+    // Small tensor scales keep scores near one even at the largest block scale.
     auto query_scales = random_scales<scalar_type_>(backend, generator, query_tokens, layout.query_width(),
                                                     query_stride, 0x1.8p-8f);
     auto key_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
                                                   key_value_stride, 0x1.8p-9f),
          value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
                                                     key_value_stride, 1.25f);
-    // 2⁻⁹⁰ and 2³ blocks keep the first K and V planes raw at magnitudes like the others
-    if constexpr (format.scale_dtype == nk_ue8m0_k) {
-        if (layout.depth >= 2 * format.block_size)
-            for (auto *scales : {&key_scales, &value_scales}) {
-                scales->blocks.operator[](0, 0) = narrow<ue8m0_t>(0x1p-90f);
-                scales->blocks.operator[](0, 1) = narrow<ue8m0_t>(0x1p3f);
-            }
-    }
-    // NaN scales in the 600-key segment: first query, last key of the last K/V head, first value
-    if constexpr (format.scale_dtype == nk_ue8m0_k) {
-        using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
-        std::size_t const last_key = segments.key_offsets[1] + segments.lengths[1] - 1;
-        query_scales.blocks.operator[](segments.query_offsets[1], 0) = scale_t::quiet_nan();
-        key_scales.blocks.operator[](last_key, layout.key_value_width() / format.block_size - 1) = scale_t::quiet_nan();
-        value_scales.blocks.operator[](segments.key_offsets[1], 0) = scale_t::quiet_nan();
-    }
-    // The GQA-1 case also sends the 33-key and 5-key segments' planes under F32's normal range:
-    // keys at 2⁻⁹⁶ and values at 2⁻¹²⁰ under a 2⁸⁰ output gradient, against the one query at 2⁹⁶
-    // and nine queries spread from 2⁹⁶ down by 2⁷ a row, so both plane bases fall below −126, 2 to
-    // the value base below F32's subnormals and each query row of one block sits at its own base,
-    // while every true score, dP and gradient stays finite; they set their segments' bounds
-    if constexpr (format.scale_dtype == nk_ue8m0_k) {
-        if (test_case.group == 1)
-            for (std::size_t segment : {3ul, 4ul}) {
-                for (std::size_t key = segments.key_offsets[segment];
-                     key != segments.key_offsets[segment] + segments.lengths[segment]; ++key)
-                    for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
-                        key_scales.blocks.operator[](key, block) = narrow<ue8m0_t>(0x1p-96f),
-                                                          value_scales.blocks.operator[](
-                                                              key, block) = narrow<ue8m0_t>(0x1p-120f);
-                for (std::size_t token = segments.query_offsets[segment]; token != segments.query_offsets[segment + 1];
-                     ++token) {
-                    int const spread = 7 * static_cast<int>(token - segments.query_offsets[segment]);
-                    for (std::size_t block = 0; block != layout.query_width() / format.block_size; ++block)
-                        query_scales.blocks.operator[](token, block) = narrow<ue8m0_t>(std::ldexp(1.0f, 96 - spread));
-                    for (std::size_t channel = 0; channel != layout.query_width(); ++channel)
-                        output_gradient[token * layout.query_width() + channel] = narrow<gradient_t>(
-                            static_cast<float>(output_gradient[token * layout.query_width() + channel]) * 0x1p80f);
-                }
-            }
-        // The 2¹⁰⁰-scale case puts the 33-key segment's zero keys and query under 2¹²⁷ scales, so
-        // the two plane bases and the scale push the score multiplier past 2²⁵⁴
-        if (test_case.scale > 1) {
-            std::size_t const token = segments.query_offsets[3];
-            for (std::size_t key = segments.key_offsets[3]; key != segments.key_offsets[3] + segments.lengths[3]; ++key)
-                for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
-                    key_scales.blocks.operator[](key, block) = narrow<ue8m0_t>(0x1p127f);
-            for (std::size_t block = 0; block != layout.query_width() / format.block_size; ++block)
-                query_scales.blocks.operator[](token, block) = narrow<ue8m0_t>(0x1p127f);
-        }
-        // The GQA-4 case zeroes the 33-key segment's keys under 2¹²⁷ scales against its query of 3s
-        // under 2¹²⁷ too and a 2⁻¹⁰⁰ output gradient, so the two plane bases push the score
-        // multiplier past F32's largest value and Q past it at its own scale, while every true
-        // score is 0 and every gradient finite; the 5-key segment's keys and queries all sit at
-        // 2⁻⁴⁵, so the two bases push the score multiplier under F32's normal range
-        if (test_case.group == 4) {
-            std::size_t const token = segments.query_offsets[3];
-            char *const key_bytes = reinterpret_cast<char *>(keys.raw_values_data());
-            std::memset(key_bytes + segments.key_offsets[3] * key_value_stride, 0,
-                        segments.lengths[3] * key_value_stride);
-            for (std::size_t key = segments.key_offsets[3]; key != segments.key_offsets[3] + segments.lengths[3]; ++key)
-                for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
-                    key_scales.blocks.operator[](key, block) = narrow<ue8m0_t>(0x1p127f);
-            for (std::size_t block = 0; block != layout.query_width() / format.block_size; ++block)
-                query_scales.blocks.operator[](token, block) = narrow<ue8m0_t>(0x1p127f);
-            auto *const query_codes = reinterpret_cast<nk_u8_t *>(queries.raw_values_data()) + token * query_stride;
-            for (std::size_t channel = 0; channel != layout.query_width(); ++channel)
-                set_block_scaled_code<scalar_type_>(query_codes, channel,
-                                                    element_code_reference<typename scalar_type_::element_t>(3.0f));
-            for (std::size_t channel = 0; channel != layout.query_width(); ++channel)
-                output_gradient[token * layout.query_width() + channel] = narrow<gradient_t>(
-                    static_cast<float>(output_gradient[token * layout.query_width() + channel]) * 0x1p-100f);
-            for (std::size_t key = segments.key_offsets[4]; key != segments.key_offsets[4] + segments.lengths[4]; ++key)
-                for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
-                    key_scales.blocks.operator[](key, block) = narrow<ue8m0_t>(0x1p-45f);
-            for (std::size_t token = segments.query_offsets[4]; token != segments.query_offsets[5]; ++token)
-                for (std::size_t block = 0; block != layout.query_width() / format.block_size; ++block)
-                    query_scales.blocks.operator[](token, block) = narrow<ue8m0_t>(0x1p-45f);
-        }
-        // The GQA-2 case gives the 5-key segment zero keys, values (1, −1, 1, −1, 0), queries of 1
-        // under 2⁻⁵⁰ and a 2⁻⁷⁵ output gradient, so dS near 2⁻⁷⁶ times 2 to the query base of −81
-        // falls under F32's subnormals while every dK, near 2⁻¹²², stays normal
-        if (test_case.group == 2 && test_case.unmasked() && test_case.scale <= 1) {
-            std::size_t const first_key = segments.key_offsets[4];
-            std::memset(reinterpret_cast<nk_byte_t *>(keys.raw_values_data()) + first_key * key_value_stride, 0,
-                        segments.lengths[4] * key_value_stride);
-            for (std::size_t key = 0; key != segments.lengths[4]; ++key) {
-                auto *const value_codes = reinterpret_cast<nk_u8_t *>(values.raw_values_data()) +
-                                          (first_key + key) * key_value_stride;
-                float const value = key == 4 ? 0.0f : key % 2 ? -1.0f : 1.0f;
-                for (std::size_t channel = 0; channel != layout.key_value_width(); ++channel)
-                    set_block_scaled_code<scalar_type_>(
-                        value_codes, channel, element_code_reference<typename scalar_type_::element_t>(value));
-                for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
-                    value_scales.blocks.operator[](first_key + key, block) = narrow<ue8m0_t>(1.0f);
-            }
-            for (std::size_t token = segments.query_offsets[4]; token != segments.query_offsets[5]; ++token) {
-                auto *const query_codes = reinterpret_cast<nk_u8_t *>(queries.raw_values_data()) + token * query_stride;
-                for (std::size_t channel = 0; channel != layout.query_width(); ++channel) {
-                    set_block_scaled_code<scalar_type_>(query_codes, channel,
-                                                        element_code_reference<typename scalar_type_::element_t>(1.0f));
-                    output_gradient[token * layout.query_width() + channel] = narrow<gradient_t>(0x1p-75f);
-                }
-                for (std::size_t block = 0; block != layout.query_width() / format.block_size; ++block)
-                    query_scales.blocks.operator[](token, block) = narrow<ue8m0_t>(0x1p-50f);
-            }
-        }
-    }
+    if constexpr (wide_scales)
+        fill_attention_gradient_scales(stats, input, segments, layout, queries, keys, values, output_gradient,
+                                       query_scales, key_scales, value_scales);
     // F32 logits at a large scale keep too few bits for the softmax, so that case zeroes Q and K
-    if (test_case.scale > 1)
+    if (large_scale)
         std::memset(queries.raw_values_data(), 0, query_tokens * query_stride),
             std::memset(keys.raw_values_data(), 0, key_tokens * key_value_stride);
     // Plain dtypes take a NaN and ∞ in the 600-key segment's last two keys and in its first four
     // queries' Q and dO, which banded rows elsewhere in their blocks and tiles never see
-    if constexpr (format.block_size == 0 && scalar_t::has_infinity()) {
+    if constexpr (!nk::a_block_scaled_dtype<scalar_type_> && scalar_t::has_infinity()) {
         std::size_t const last_key = segments.key_offsets[1] + segments.lengths[1] - 1;
         std::size_t const first_query = segments.query_offsets[1];
         keys[last_key * layout.key_value_width()] = scalar_t::quiet_nan();
@@ -3650,9 +3661,9 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
         // in the 128-key segment, whose row sees all keys of whole panels on every tier, so neither
         // a non-finite value nor a padded key sends it to the masked path; a large scale would
         // carry the rounding of dP and D past F32's largest dS
-        for (std::size_t key = 0; test_case.scale <= 1 && key < segments.lengths[5]; key++)
+        for (std::size_t key = 0; !large_scale && key < segments.lengths[5]; key++)
             values[(segments.key_offsets[5] + key) * layout.key_value_width()] = narrow<scalar_t>(0.25);
-        if (test_case.scale <= 1)
+        if (!large_scale)
             output_gradient[segments.query_offsets[5] * layout.query_width()] = narrow<gradient_t>(3.4e38);
         // The 33-key segment's one query takes finite dS whose dP and D overflow F32, each dK
         // cell holding one query head's dS under a one-hot Q. The first K/V head's last key
@@ -3663,10 +3674,11 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
         // = O = 2 in channels 20 and 21, no term surviving beside a zero channel 2⁻¹²⁸ off its
         // largest exponent. On the second K/V head, key 32 weighs 2⁻¹²⁰ of the rest and holds
         // V = 2¹⁰⁰ under dO = 2³⁰, so its dS is near 2¹⁰ times the scale
-        std::size_t const depth = layout.depth, last = segments.lengths[3] - 1, group = test_case.group;
+        std::size_t const depth = layout.depth, last = segments.lengths[3] - 1;
+        std::size_t const group = test_case.heads_per_key_value_head;
         bool const wide = to_double(nk::finite_max<scalar_t>()) > 0x1p127;
         double const mute = 800.0 / layout.scale, light = 120.0 * std::log(2.0) / layout.scale;
-        for (std::size_t key = 0; test_case.scale <= 1 && key <= last; key++)
+        for (std::size_t key = 0; !large_scale && key <= last; key++)
             for (std::size_t channel = 0; channel != depth; ++channel) {
                 std::size_t const row = (segments.key_offsets[3] + key) * layout.key_value_width() + channel;
                 double const sign = key == last ? 0.0 : key < 16 ? 1.0 : -1.0;
@@ -3684,7 +3696,7 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
                 keys[row + depth] = narrow<scalar_t>(channel == 0 && key == last && wide ? -light : 0.0);
                 values[row + depth] = narrow<scalar_t>(channel == 0 && key == last && wide ? 0x1p100 : 0.0);
             }
-        if (test_case.scale <= 1) {
+        if (!large_scale) {
             std::size_t const row = segments.query_offsets[3] * layout.query_width();
             for (std::size_t column = 0; column != layout.query_width(); column++)
                 output_gradient[row + column] = narrow<gradient_t>(0.0), queries[row + column] = narrow<scalar_t>(0.0);
@@ -3781,9 +3793,8 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
         expect_padding_untouched(stats, query_gradient, query_tokens, output_stride, query_gradient_stride);
         // Cells whose dK sit far below the terms bounding their segment bound themselves
         nk::matrix_view<gradient_t> const actual {key_gradient.data(), key_tokens, layout.key_value_width()};
-        bool const own_rows = test_case.unmasked() && test_case.scale <= 1;
-        if constexpr (format.block_size == 0 && scalar_t::has_infinity())
-            for (std::size_t key = 0; own_rows && key != segments.lengths[3]; key++)
+        if constexpr (!nk::a_block_scaled_dtype<scalar_type_> && scalar_t::has_infinity())
+            for (std::size_t key = 0; test_case.unmasked() && !large_scale && key != segments.lengths[3]; key++)
                 for (std::size_t column = 0; column != layout.key_value_width(); column++) {
                     std::size_t const cell = (segments.key_offsets[3] + key) * layout.key_value_width() + column;
                     // F64 rounds the residual's dP = 2¹²⁸ ± 1; its dS is ±scale/32
@@ -3792,7 +3803,7 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
                                                                                                 : -1.0;
                     double expected = reference.key_gradient[cell];
                     if (column == 0) expected = residual * layout.scale / 32;
-                    if (column == 1 && test_case.group > 1 && layout.depth >= 20)
+                    if (column == 1 && test_case.heads_per_key_value_head > 1 && layout.depth >= 20)
                         expected = residual * 0x1p-24 * layout.scale / 32;
                     stats.accumulate_bounded(actual[cell], expected,
                                              test_run.settings.scale_threshold * std::abs(expected));
@@ -3806,9 +3817,8 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
                 stats.accumulate_bounded(actual[first + channel], reference.key_gradient[first + channel],
                                          test_run.settings.scale_threshold * largest);
         };
-        // The GQA-2 case's 5-key segment, whose dS under the query base falls past F32's subnormals
-        if constexpr (format.scale_dtype == nk_ue8m0_k)
-            for (std::size_t key = 0; own_rows && test_case.group == 2 && key != segments.lengths[4]; key++)
+        if constexpr (wide_scales)
+            for (std::size_t key = 0; input == score_gradient_underflow_k && key != segments.lengths[4]; key++)
                 for (std::size_t head = 0; head != layout.key_value_head_count; head++)
                     expect_own_row(segments.key_offsets[4] + key, head);
     };

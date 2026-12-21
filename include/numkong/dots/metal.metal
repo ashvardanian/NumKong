@@ -116,25 +116,25 @@ inline uint nk_sumsq_u32x4_metal_(uint sum, uint4 values) {
  *  @brief Stamps a lane's share of a row's squares, @c nk_<input_type_name>_lane_sumsq_metal_, as
  *      @c nk_define_lane_sumsq_simt_ stamps the share of CUDA's packs.
  *  @param[in] value_type The dtype class of <tt>types.metal</tt> whose @c quad widens a chunk.
- *  @param[in] norm_suffix @c f32 or @c u32, as the class's @c norm_t sums.
+ *  @param[in] norm_suffix @c f32 or @c u32, matching @c squared_norm_t.
  *
  *  A lane's share of the squares of the row at GPU address @p row_address, over its 16-byte chunks
  *  lane, lane + 32 and on, which the caller's @c simd_sum completes. Packs and the @c apple10 row
  *  norms both run it. The block scales and tensor scale every pack norm takes go unused.
  */
-#define nk_define_lane_sumsq_metal_(input_type_name, value_type, norm_suffix)                                      \
-    nk::value_type::norm_t nk_##input_type_name##_lane_sumsq_metal_(ulong row_address, uint depth, uint lane,      \
-                                                                    device uchar const *, float) {                 \
-        constexpr uint chunk_values = nk::value_type::chunk_values;                                                \
-        nk::value_type::norm_t sum = 0;                                                                            \
-        for (uint chunk_index = lane; chunk_index < nk::divide_round_up(depth, chunk_values); chunk_index += 32) { \
-            uint const dimensions = min(depth - chunk_index * chunk_values, chunk_values);                         \
-            uint4 const chunk = nk_lane_chunk_metal_(row_address, chunk_index, dimensions, chunk_values);          \
-            for (uint quad = 0; quad != chunk_values / 4; ++quad)                                                  \
-                sum = nk_sumsq_##norm_suffix##x4_metal_(                                                           \
-                    sum, vec<nk::value_type::norm_t, 4>(nk::value_type::quad(chunk, quad)));                       \
-        }                                                                                                          \
-        return sum;                                                                                                \
+#define nk_define_lane_sumsq_metal_(input_type_name, value_type, norm_suffix)                                         \
+    nk::value_type::squared_norm_t nk_##input_type_name##_lane_sumsq_metal_(ulong row_address, uint depth, uint lane, \
+                                                                            device uchar const *, float) {            \
+        constexpr uint chunk_values = nk::value_type::chunk_values;                                                   \
+        nk::value_type::squared_norm_t sum = 0;                                                                       \
+        for (uint chunk_index = lane; chunk_index < nk::divide_round_up(depth, chunk_values); chunk_index += 32) {    \
+            uint const dimensions = min(depth - chunk_index * chunk_values, chunk_values);                            \
+            uint4 const chunk = nk_lane_chunk_metal_(row_address, chunk_index, dimensions, chunk_values);             \
+            for (uint quad = 0; quad != chunk_values / 4; ++quad)                                                     \
+                sum = nk_sumsq_##norm_suffix##x4_metal_(                                                              \
+                    sum, vec<nk::value_type::squared_norm_t, 4>(nk::value_type::quad(chunk, quad)));                  \
+        }                                                                                                             \
+        return sum;                                                                                                   \
     }
 
 nk_define_lane_sumsq_metal_(i8, i8_t, u32)

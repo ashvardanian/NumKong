@@ -264,7 +264,7 @@ inline int nk_i4_load_i32_metal_(device uchar const *row, uint index) {
 inline uint nk_u4_load_u32_metal_(device uchar const *row, uint index) { return nk_b4_load_metal_(row, index); }
 
 /*  How the kernels read each dtype, named as in `types.hpp`: its stored @c raw_t, the dimensions
- *  one value holds, the @c dot_result_t the @c metal tile sums it in, and the @c norm_t of its
+ *  one value holds, the @c dot_result_t the @c metal tile sums it in, and @c squared_norm_t for
  *  squares. A float also names the @c stage_t its codes widen into for multiplying. Every dtype
  *  counts the dimensions of a 16-byte chunk in @c chunk_values and widens the four from dimension
  *  4 × @c index of one with @c quad, and every dtype a kernel writes stores a single dimension
@@ -293,7 +293,7 @@ struct u32_t {
 struct i8_t {
     using raw_t = int8_t;
     using dot_result_t = int;
-    using norm_t = uint;
+    using squared_norm_t = uint;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
     static int load(device uchar const *row, uint index) { return nk_i8_load_i32_metal_(row, index); }
@@ -306,7 +306,7 @@ struct i8_t {
 struct u8_t {
     using raw_t = uchar;
     using dot_result_t = uint;
-    using norm_t = uint;
+    using squared_norm_t = uint;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
     static uint load(device uchar const *row, uint index) { return nk_u8_load_u32_metal_(row, index); }
@@ -319,7 +319,7 @@ struct u8_t {
 struct i4x2_t {
     using raw_t = uchar;
     using dot_result_t = int;
-    using norm_t = uint;
+    using squared_norm_t = uint;
     static constant constexpr uint dimensions_per_value = 2;
     static constant constexpr uint chunk_values = 32;
     static int load(device uchar const *row, uint index) { return nk_i4_load_i32_metal_(row, index); }
@@ -329,7 +329,7 @@ struct i4x2_t {
 struct u4x2_t {
     using raw_t = uchar;
     using dot_result_t = uint;
-    using norm_t = uint;
+    using squared_norm_t = uint;
     static constant constexpr uint dimensions_per_value = 2;
     static constant constexpr uint chunk_values = 32;
     static uint load(device uchar const *row, uint index) { return nk_u4_load_u32_metal_(row, index); }
@@ -340,7 +340,7 @@ struct f16_t {
     using raw_t = half;
     using stage_t = half;
     using dot_result_t = float;
-    using norm_t = float;
+    using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 8;
     static float load(device uchar const *row, uint index) { return nk_f16_load_f32_metal_(row, index); }
@@ -357,7 +357,7 @@ struct bf16_t {
     using raw_t = bfloat;
     using stage_t = bfloat;
     using dot_result_t = float;
-    using norm_t = float;
+    using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 8;
     static float load(device uchar const *row, uint index) { return nk_bf16_load_f32_metal_(row, index); }
@@ -376,7 +376,7 @@ struct e4m3_t {
     using raw_t = uchar;
     using stage_t = half;
     using dot_result_t = float;
-    using norm_t = float;
+    using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
     static float load(device uchar const *row, uint index) { return nk_e4m3_load_f32_metal_(row, index); }
@@ -393,7 +393,7 @@ struct e5m2_t {
     using raw_t = uchar;
     using stage_t = half;
     using dot_result_t = float;
-    using norm_t = float;
+    using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
     static float load(device uchar const *row, uint index) { return nk_e5m2_load_f32_metal_(row, index); }
@@ -410,7 +410,7 @@ struct e3m2_t {
     using raw_t = uchar;
     using stage_t = half;
     using dot_result_t = float;
-    using norm_t = float;
+    using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
     static float load(device uchar const *row, uint index) { return nk_e3m2_load_f32_metal_(row, index); }
@@ -427,7 +427,7 @@ struct e2m3_t {
     using raw_t = uchar;
     using stage_t = half;
     using dot_result_t = float;
-    using norm_t = float;
+    using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
     static float load(device uchar const *row, uint index) { return nk_e2m3_load_f32_metal_(row, index); }
@@ -445,7 +445,7 @@ struct e2m1x2_t {
     using raw_t = uchar;
     using stage_t = half;
     using dot_result_t = float;
-    using norm_t = float;
+    using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 2;
     static constant constexpr uint chunk_values = 32;
     static float load(device uchar const *row, uint index) { return nk_e2m1_load_f32_metal_(row, index); }
