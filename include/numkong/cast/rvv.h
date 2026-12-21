@@ -617,7 +617,7 @@ NUMKONG_INLINE vuint8m1_t nk_f32m4_to_e4m3m1_rvv_(vfloat32m4_t f32_f32m4, nk_siz
     // Subnormal path: mantissa = round(|f32| * 512)
     vfloat32m4_t abs_f32m4 = __riscv_vreinterpret_v_u32m4_f32m4(abs_u32m4);
     vfloat32m4_t scaled_f32m4 = __riscv_vfmul_vf_f32m4(abs_f32m4, 512.0f, vector_length);
-    vint32m4_t subnorm_mantissa_i32m4 = __riscv_vfcvt_x_f_v_i32m4(scaled_f32m4, vector_length); // RNE rounding
+    vint32m4_t subnorm_mantissa_i32m4 = __riscv_vfcvt_x_f_v_i32m4_rm(scaled_f32m4, __RISCV_FRM_RNE, vector_length); // RNE rounding
     // If rounds to 8+, promote to first normal (exp=1, mant=0 = 0x08)
     vbool8_t promotes_b8 = __riscv_vmsgt_vx_i32m4_b8(subnorm_mantissa_i32m4, 7, vector_length);
     subnorm_mantissa_i32m4 = __riscv_vmin_vx_i32m4(subnorm_mantissa_i32m4, 7, vector_length);
@@ -692,7 +692,7 @@ NUMKONG_INLINE vuint8m1_t nk_f32m4_to_e5m2m1_rvv_(vfloat32m4_t f32_f32m4, nk_siz
     // Subnormal path: mantissa = round(|f32| * 65536)
     vfloat32m4_t abs_f32m4 = __riscv_vreinterpret_v_u32m4_f32m4(abs_u32m4);
     vfloat32m4_t scaled_f32m4 = __riscv_vfmul_vf_f32m4(abs_f32m4, 65536.0f, vector_length);
-    vint32m4_t subnorm_mantissa_i32m4 = __riscv_vfcvt_x_f_v_i32m4(scaled_f32m4, vector_length);
+    vint32m4_t subnorm_mantissa_i32m4 = __riscv_vfcvt_x_f_v_i32m4_rm(scaled_f32m4, __RISCV_FRM_RNE, vector_length);
     vbool8_t promotes_b8 = __riscv_vmsgt_vx_i32m4_b8(subnorm_mantissa_i32m4, 3, vector_length);
     subnorm_mantissa_i32m4 = __riscv_vmin_vx_i32m4(subnorm_mantissa_i32m4, 3, vector_length);
     subnorm_mantissa_i32m4 = __riscv_vmax_vx_i32m4(subnorm_mantissa_i32m4, 0, vector_length);

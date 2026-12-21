@@ -171,7 +171,7 @@ NUMKONG_INLINE void nk_each_affine_i8_rvv_(nk_i8_t const *a, nk_size_t n, nk_f32
         // RVV converts NaN to the largest integer, where serial gives zero
         a_f32m4 = __riscv_vfmerge_vfm_f32m4(a_f32m4, 0.0f, __riscv_vmfne_vv_f32m4_b8(a_f32m4, a_f32m4, vector_length),
                                             vector_length);
-        vint32m4_t result_i32m4 = __riscv_vfcvt_x_f_v_i32m4(a_f32m4, vector_length);
+        vint32m4_t result_i32m4 = __riscv_vfcvt_x_f_v_i32m4_rm(a_f32m4, __RISCV_FRM_RNE, vector_length);
         result_i32m4 = __riscv_vmax_vx_i32m4(result_i32m4, -128, vector_length);
         result_i32m4 = __riscv_vmin_vx_i32m4(result_i32m4, 127, vector_length);
         vint16m2_t result_i16m2 = __riscv_vncvt_x_x_w_i16m2(result_i32m4, vector_length);
@@ -194,7 +194,7 @@ NUMKONG_INLINE void nk_each_affine_u8_rvv_(nk_u8_t const *a, nk_size_t n, nk_f32
         a_f32m4 = __riscv_vfmadd_vf_f32m4(a_f32m4, alpha_val, beta_f32m4, vector_length);
         // vfmax returns the non-NaN operand, so NaNs clamp to zero along with negatives
         a_f32m4 = __riscv_vfmax_vf_f32m4(a_f32m4, 0.0f, vector_length);
-        vuint32m4_t result_u32m4 = __riscv_vfcvt_xu_f_v_u32m4(a_f32m4, vector_length);
+        vuint32m4_t result_u32m4 = __riscv_vfcvt_xu_f_v_u32m4_rm(a_f32m4, __RISCV_FRM_RNE, vector_length);
         result_u32m4 = __riscv_vminu_vx_u32m4(result_u32m4, 255, vector_length);
         vuint16m2_t result_u16m2 = __riscv_vncvt_x_x_w_u16m2(result_u32m4, vector_length);
         vuint8m1_t result_u8m1 = __riscv_vncvt_x_x_w_u8m1(result_u16m2, vector_length);
@@ -209,7 +209,7 @@ NUMKONG_INLINE vfloat32m4_t nk_exp2_split_f32m4_rvv_(vfloat32m4_t input_f32m4, v
                                                      nk_size_t vector_length) {
     vfloat32m4_t x_f32m4 = __riscv_vfmin_vf_f32m4(input_f32m4, 100000.0f, vector_length);
     x_f32m4 = __riscv_vfmax_vf_f32m4(x_f32m4, -100000.0f, vector_length);
-    vint32m4_t const whole_raw_i32m4 = __riscv_vfcvt_x_f_v_i32m4(x_f32m4, vector_length);
+    vint32m4_t const whole_raw_i32m4 = __riscv_vfcvt_x_f_v_i32m4_rm(x_f32m4, __RISCV_FRM_RNE, vector_length);
     vfloat32m4_t reduced_f32m4 = __riscv_vfsub_vv_f32m4(
         x_f32m4, __riscv_vfcvt_f_x_v_f32m4(whole_raw_i32m4, vector_length), vector_length);
     vfloat32m4_t poly_f32m4 = __riscv_vfmv_v_f_f32m4(1.52527338e-5f, vector_length);
@@ -493,7 +493,7 @@ NUMKONG_API nk_status_t nk_each_scale_i16_rvv(nk_i16_t const *a, nk_size_t n, nk
         // RVV converts NaN to the largest integer, where serial gives zero
         a_f32m2 = __riscv_vfmerge_vfm_f32m2(a_f32m2, 0.0f, __riscv_vmfne_vv_f32m2_b16(a_f32m2, a_f32m2, vector_length),
                                             vector_length);
-        vint32m2_t result_i32m2 = __riscv_vfcvt_x_f_v_i32m2(a_f32m2, vector_length);
+        vint32m2_t result_i32m2 = __riscv_vfcvt_x_f_v_i32m2_rm(a_f32m2, __RISCV_FRM_RNE, vector_length);
         result_i32m2 = __riscv_vmax_vx_i32m2(result_i32m2, -32768, vector_length);
         result_i32m2 = __riscv_vmin_vx_i32m2(result_i32m2, 32767, vector_length);
         vint16m1_t result_i16m1 = __riscv_vncvt_x_x_w_i16m1(result_i32m2, vector_length);
@@ -517,7 +517,7 @@ NUMKONG_API nk_status_t nk_each_scale_u16_rvv(nk_u16_t const *a, nk_size_t n, nk
         a_f32m2 = __riscv_vfmadd_vf_f32m2(a_f32m2, alpha_val, beta_f32m2, vector_length);
         // vfmax returns the non-NaN operand, so NaNs clamp to zero along with negatives
         a_f32m2 = __riscv_vfmax_vf_f32m2(a_f32m2, 0.0f, vector_length);
-        vuint32m2_t result_u32m2 = __riscv_vfcvt_xu_f_v_u32m2(a_f32m2, vector_length);
+        vuint32m2_t result_u32m2 = __riscv_vfcvt_xu_f_v_u32m2_rm(a_f32m2, __RISCV_FRM_RNE, vector_length);
         result_u32m2 = __riscv_vminu_vx_u32m2(result_u32m2, 65535, vector_length);
         vuint16m1_t result_u16m1 = __riscv_vncvt_x_x_w_u16m1(result_u32m2, vector_length);
         __riscv_vse16_v_u16m1(result, result_u16m1, vector_length);
@@ -583,7 +583,7 @@ NUMKONG_API nk_status_t nk_each_scale_i64_rvv(nk_i64_t const *a, nk_size_t n, nk
         // RVV converts NaN to the largest integer, where serial gives zero
         a_f64m4 = __riscv_vfmerge_vfm_f64m4(a_f64m4, 0.0, __riscv_vmfne_vv_f64m4_b16(a_f64m4, a_f64m4, vector_length),
                                             vector_length);
-        vint64m4_t result_i64m4 = __riscv_vfcvt_x_f_v_i64m4(a_f64m4, vector_length);
+        vint64m4_t result_i64m4 = __riscv_vfcvt_x_f_v_i64m4_rm(a_f64m4, __RISCV_FRM_RNE, vector_length);
         __riscv_vse64_v_i64m4(result, result_i64m4, vector_length);
     }
     return nk_success_k;
@@ -602,7 +602,7 @@ NUMKONG_API nk_status_t nk_each_scale_u64_rvv(nk_u64_t const *a, nk_size_t n, nk
         vfloat64m4_t a_f64m4 = __riscv_vfcvt_f_xu_v_f64m4(a_u64m4, vector_length);
         a_f64m4 = __riscv_vfmadd_vf_f64m4(a_f64m4, alpha_val, beta_f64m4, vector_length);
         a_f64m4 = __riscv_vfmax_vf_f64m4(a_f64m4, 0.0, vector_length);
-        vuint64m4_t result_u64m4 = __riscv_vfcvt_xu_f_v_u64m4(a_f64m4, vector_length);
+        vuint64m4_t result_u64m4 = __riscv_vfcvt_xu_f_v_u64m4_rm(a_f64m4, __RISCV_FRM_RNE, vector_length);
         __riscv_vse64_v_u64m4(result, result_u64m4, vector_length);
     }
     return nk_success_k;
@@ -785,7 +785,7 @@ NUMKONG_API nk_status_t nk_each_blend_i8_rvv(nk_i8_t const *a, nk_i8_t const *b,
         // RVV converts NaN to the largest integer, where serial gives zero
         result_f32m4 = __riscv_vfmerge_vfm_f32m4(
             result_f32m4, 0.0f, __riscv_vmfne_vv_f32m4_b8(result_f32m4, result_f32m4, vector_length), vector_length);
-        vint32m4_t result_i32m4 = __riscv_vfcvt_x_f_v_i32m4(result_f32m4, vector_length);
+        vint32m4_t result_i32m4 = __riscv_vfcvt_x_f_v_i32m4_rm(result_f32m4, __RISCV_FRM_RNE, vector_length);
         result_i32m4 = __riscv_vmax_vx_i32m4(result_i32m4, -128, vector_length);
         result_i32m4 = __riscv_vmin_vx_i32m4(result_i32m4, 127, vector_length);
         vint16m2_t result_i16m2 = __riscv_vncvt_x_x_w_i16m2(result_i32m4, vector_length);
@@ -824,7 +824,7 @@ NUMKONG_API nk_status_t nk_each_blend_u8_rvv(nk_u8_t const *a, nk_u8_t const *b,
         result_f32m4 = __riscv_vfmacc_vf_f32m4(result_f32m4, beta_val, b_f32m4, vector_length);
         // vfmax returns the non-NaN operand, so NaNs clamp to zero along with negatives
         result_f32m4 = __riscv_vfmax_vf_f32m4(result_f32m4, 0.0f, vector_length);
-        vuint32m4_t result_u32m4 = __riscv_vfcvt_xu_f_v_u32m4(result_f32m4, vector_length);
+        vuint32m4_t result_u32m4 = __riscv_vfcvt_xu_f_v_u32m4_rm(result_f32m4, __RISCV_FRM_RNE, vector_length);
         result_u32m4 = __riscv_vminu_vx_u32m4(result_u32m4, 255, vector_length);
         vuint16m2_t result_u16m2 = __riscv_vncvt_x_x_w_u16m2(result_u32m4, vector_length);
         vuint8m1_t result_u8m1 = __riscv_vncvt_x_x_w_u8m1(result_u16m2, vector_length);
@@ -990,7 +990,7 @@ NUMKONG_API nk_status_t nk_each_fma_i8_rvv(nk_i8_t const *a, nk_i8_t const *b, n
         // RVV converts NaN to the largest integer, where serial gives zero
         result_f32m4 = __riscv_vfmerge_vfm_f32m4(
             result_f32m4, 0.0f, __riscv_vmfne_vv_f32m4_b8(result_f32m4, result_f32m4, vector_length), vector_length);
-        vint32m4_t result_i32m4 = __riscv_vfcvt_x_f_v_i32m4(result_f32m4, vector_length);
+        vint32m4_t result_i32m4 = __riscv_vfcvt_x_f_v_i32m4_rm(result_f32m4, __RISCV_FRM_RNE, vector_length);
         result_i32m4 = __riscv_vmax_vx_i32m4(result_i32m4, -128, vector_length);
         result_i32m4 = __riscv_vmin_vx_i32m4(result_i32m4, 127, vector_length);
         vint16m2_t result_i16m2 = __riscv_vncvt_x_x_w_i16m2(result_i32m4, vector_length);
@@ -1026,7 +1026,7 @@ NUMKONG_API nk_status_t nk_each_fma_u8_rvv(nk_u8_t const *a, nk_u8_t const *b, n
         vfloat32m4_t result_f32m4 = __riscv_vfmacc_vf_f32m4(scaled_product_f32m4, beta_val, c_f32m4, vector_length);
         // vfmax returns the non-NaN operand, so NaNs clamp to zero along with negatives
         result_f32m4 = __riscv_vfmax_vf_f32m4(result_f32m4, 0.0f, vector_length);
-        vuint32m4_t result_u32m4 = __riscv_vfcvt_xu_f_v_u32m4(result_f32m4, vector_length);
+        vuint32m4_t result_u32m4 = __riscv_vfcvt_xu_f_v_u32m4_rm(result_f32m4, __RISCV_FRM_RNE, vector_length);
         result_u32m4 = __riscv_vminu_vx_u32m4(result_u32m4, 255, vector_length);
         vuint16m2_t result_u16m2 = __riscv_vncvt_x_x_w_u16m2(result_u32m4, vector_length);
         vuint8m1_t result_u8m1 = __riscv_vncvt_x_x_w_u8m1(result_u16m2, vector_length);
@@ -1059,7 +1059,7 @@ NUMKONG_API nk_status_t nk_each_fma_i16_rvv(nk_i16_t const *a, nk_i16_t const *b
         // RVV converts NaN to the largest integer, where serial gives zero
         result_f32m2 = __riscv_vfmerge_vfm_f32m2(
             result_f32m2, 0.0f, __riscv_vmfne_vv_f32m2_b16(result_f32m2, result_f32m2, vector_length), vector_length);
-        vint32m2_t result_i32m2 = __riscv_vfcvt_x_f_v_i32m2(result_f32m2, vector_length);
+        vint32m2_t result_i32m2 = __riscv_vfcvt_x_f_v_i32m2_rm(result_f32m2, __RISCV_FRM_RNE, vector_length);
         result_i32m2 = __riscv_vmax_vx_i32m2(result_i32m2, -32768, vector_length);
         result_i32m2 = __riscv_vmin_vx_i32m2(result_i32m2, 32767, vector_length);
         vint16m1_t result_i16m1 = __riscv_vncvt_x_x_w_i16m1(result_i32m2, vector_length);
@@ -1091,7 +1091,7 @@ NUMKONG_API nk_status_t nk_each_fma_u16_rvv(nk_u16_t const *a, nk_u16_t const *b
         vfloat32m2_t result_f32m2 = __riscv_vfmacc_vf_f32m2(scaled_product_f32m2, beta_val, c_f32m2, vector_length);
         // vfmax returns the non-NaN operand, so NaNs clamp to zero along with negatives
         result_f32m2 = __riscv_vfmax_vf_f32m2(result_f32m2, 0.0f, vector_length);
-        vuint32m2_t result_u32m2 = __riscv_vfcvt_xu_f_v_u32m2(result_f32m2, vector_length);
+        vuint32m2_t result_u32m2 = __riscv_vfcvt_xu_f_v_u32m2_rm(result_f32m2, __RISCV_FRM_RNE, vector_length);
         result_u32m2 = __riscv_vminu_vx_u32m2(result_u32m2, 65535, vector_length);
         vuint16m1_t result_u16m1 = __riscv_vncvt_x_x_w_u16m1(result_u32m2, vector_length);
         __riscv_vse16_v_u16m1(result, result_u16m1, vector_length);
@@ -1175,7 +1175,7 @@ NUMKONG_API nk_status_t nk_each_fma_i64_rvv(nk_i64_t const *a, nk_i64_t const *b
         // RVV converts NaN to the largest integer, where serial gives zero
         result_f64m4 = __riscv_vfmerge_vfm_f64m4(
             result_f64m4, 0.0, __riscv_vmfne_vv_f64m4_b16(result_f64m4, result_f64m4, vector_length), vector_length);
-        vint64m4_t result_i64m4 = __riscv_vfcvt_x_f_v_i64m4(result_f64m4, vector_length);
+        vint64m4_t result_i64m4 = __riscv_vfcvt_x_f_v_i64m4_rm(result_f64m4, __RISCV_FRM_RNE, vector_length);
         __riscv_vse64_v_i64m4(result, result_i64m4, vector_length);
     }
     return nk_success_k;
@@ -1200,7 +1200,7 @@ NUMKONG_API nk_status_t nk_each_fma_u64_rvv(nk_u64_t const *a, nk_u64_t const *b
         vfloat64m4_t scaled_product_f64m4 = __riscv_vfmul_vf_f64m4(product_f64m4, alpha_val, vector_length);
         vfloat64m4_t result_f64m4 = __riscv_vfmacc_vf_f64m4(scaled_product_f64m4, beta_val, c_f64m4, vector_length);
         result_f64m4 = __riscv_vfmax_vf_f64m4(result_f64m4, 0.0, vector_length);
-        vuint64m4_t result_u64m4 = __riscv_vfcvt_xu_f_v_u64m4(result_f64m4, vector_length);
+        vuint64m4_t result_u64m4 = __riscv_vfcvt_xu_f_v_u64m4_rm(result_f64m4, __RISCV_FRM_RNE, vector_length);
         __riscv_vse64_v_u64m4(result, result_u64m4, vector_length);
     }
     return nk_success_k;
