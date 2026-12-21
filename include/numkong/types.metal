@@ -265,10 +265,10 @@ inline uint nk_u4_load_u32_metal_(device uchar const *row, uint index) { return 
 
 /*  How the kernels read each dtype, named as in `types.hpp`: its stored @c raw_t, the dimensions
  *  one value holds, the @c dot_result_t the @c metal tile sums it in, and @c squared_norm_t for
- *  squares. A float also names the @c stage_t its codes widen into for multiplying. Every dtype
- *  counts the dimensions of a 16-byte chunk in @c chunk_values and widens the four from dimension
- *  4 × @c index of one with @c quad, and every dtype a kernel writes stores a single dimension
- *  through @c store. */
+ *  squares. A float also names the @c stage_t its codes widen into for multiplying. Every dtype the
+ *  tiles stage counts the dimensions of a 16-byte chunk in @c chunk_values and widens the four from
+ *  dimension 4 × @c index of one with @c quad, and every dtype a kernel writes stores a single
+ *  dimension through @c store. U1 and NVFP4 name only their storage and result types. */
 namespace nk {
 
 struct f32_t {
@@ -334,6 +334,14 @@ struct u4x2_t {
     static constant constexpr uint chunk_values = 32;
     static uint load(device uchar const *row, uint index) { return nk_u4_load_u32_metal_(row, index); }
     static uint4 quad(uint4 chunk, uint index) { return uint4(nk_b4x4_from_chunk_metal_(chunk, index)); }
+};
+
+/** Eight bits to a byte, the lowest first, whose products and squared norms count set bits. */
+struct u1x8_t {
+    using raw_t = uchar;
+    using dot_result_t = uint;
+    using squared_norm_t = uint;
+    static constant constexpr uint dimensions_per_value = 8;
 };
 
 struct f16_t {
@@ -456,6 +464,20 @@ struct e2m1x2_t {
     static half4 quad(uint4 chunk, uint index) {
         return nk_e2m1x4_to_f16x4_metal_(nk_b4x4_from_chunk_metal_(chunk, index));
     }
+};
+
+/** NVFP4: E2M1 codes in blocks of 16 under a UE4M3 scale and an F32 tensor scale, as C++'s
+ *  @c nk::nvfp4_t . */
+struct nvfp4_t {
+
+    /** 16 E2M1 codes two to a byte, then their UE4M3 scale, as @c nk_nvfp4_t . */
+    struct raw_t {
+        uchar elements_[8];
+        uchar scale_;
+    };
+    using dot_result_t = float;
+    using squared_norm_t = float;
+    static constant constexpr uint dimensions_per_value = 16;
 };
 
 } // namespace nk
