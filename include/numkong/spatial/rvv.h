@@ -85,19 +85,9 @@ NUMKONG_INLINE vfloat64m1_t nk_rsqrt_f64m1_rvv_(vfloat64m1_t values_f64m1, size_
     return __riscv_vfmerge_vfm_f64m1(rsqrt_f64m1, 0.0, infinite_b64, vector_length);
 }
 
-/** Approximate reciprocal of f32 vector (m4) using vfrec7 + 2 Newton-Raphson steps. Achieves
- *  ~28-bit precision, sufficient for f32 (24-bit mantissa). */
+/** Exact reciprocal of f32 vector (m4). */
 NUMKONG_INLINE vfloat32m4_t nk_f32m4_reciprocal_rvv_(vfloat32m4_t x_f32m4, nk_size_t vector_length) {
-    vfloat32m4_t est_f32m4 = __riscv_vfrec7_v_f32m4(x_f32m4, vector_length);
-    vfloat32m4_t two_f32m4 = __riscv_vfmv_v_f_f32m4(2.0f, vector_length);
-    // NR step 1: est = est * (2 - x * est)
-    est_f32m4 = __riscv_vfmul_vv_f32m4(
-        est_f32m4, __riscv_vfnmsac_vv_f32m4(two_f32m4, x_f32m4, est_f32m4, vector_length), vector_length);
-    // NR step 2: est = est * (2 - x * est)
-    two_f32m4 = __riscv_vfmv_v_f_f32m4(2.0f, vector_length);
-    est_f32m4 = __riscv_vfmul_vv_f32m4(
-        est_f32m4, __riscv_vfnmsac_vv_f32m4(two_f32m4, x_f32m4, est_f32m4, vector_length), vector_length);
-    return est_f32m4;
+    return __riscv_vfrdiv_vf_f32m4(x_f32m4, 1.f, vector_length);
 }
 
 /** Approximate reciprocal of f32 vector (m2) using vfrec7 + 2 Newton-Raphson steps. Achieves
