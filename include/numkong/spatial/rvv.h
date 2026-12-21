@@ -922,6 +922,38 @@ NUMKONG_API nk_status_t nk_angular_e5m2_rvv(nk_e5m2_t const *a_scalars, nk_e5m2_
     return nk_success_k;
 }
 
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_rvv(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_size_t pairs = n / NUMKONG_NIBBLES_PER_BYTE;
+    nk_size_t const max_length = __riscv_vsetvlmax_e32m4();
+    static nk_i8_t const lut_data[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
+    vint8m1_t const lut_i8m1 = __riscv_vle8_v_i8m1(lut_data, 16);
+    vint32m1_t const zero_i32m1 = __riscv_vmv_v_x_i32m1(0, 1);
+    vint32m4_t sum_i32m4 = __riscv_vmv_v_x_i32m4(0, max_length);
+
+    while (pairs) {
+        nk_size_t const vector_length = __riscv_vsetvl_e8m1(pairs);
+        vint8m1_t a_low_i8m1, a_high_i8m1, b_low_i8m1, b_high_i8m1;
+        nk_e2m1m1_to_i8m1x2_rvv_(__riscv_vle8_v_u8m1(a, vector_length), lut_i8m1, &a_low_i8m1, &a_high_i8m1,
+                                 vector_length);
+        nk_e2m1m1_to_i8m1x2_rvv_(__riscv_vle8_v_u8m1(b, vector_length), lut_i8m1, &b_low_i8m1, &b_high_i8m1,
+                                 vector_length);
+        vint8m1_t const low_i8m1 = __riscv_vsub_vv_i8m1(a_low_i8m1, b_low_i8m1, vector_length);
+        vint8m1_t const high_i8m1 = __riscv_vsub_vv_i8m1(a_high_i8m1, b_high_i8m1, vector_length);
+        vint16m2_t squares_i16m2 = __riscv_vwmul_vv_i16m2(low_i8m1, low_i8m1, vector_length);
+        squares_i16m2 = __riscv_vwmacc_vv_i16m2(squares_i16m2, high_i8m1, high_i8m1, vector_length);
+        sum_i32m4 = __riscv_vwadd_wv_i32m4_tu(sum_i32m4, sum_i32m4, squares_i16m2, vector_length);
+        a += vector_length, b += vector_length, pairs -= vector_length;
+    }
+    nk_u32_t const sum = (nk_u32_t)__riscv_vmv_x_s_i32m1_i32(
+        __riscv_vredsum_vs_i32m4_i32m1(sum_i32m4, zero_i32m1, max_length));
+    // Doubled operands make every squared difference 4× too large
+    *result = (nk_f32_t)sum * 0.25f;
+    return nk_success_k;
+}
+
 #pragma endregion F16 and BF16 Floats
 
 #pragma region I8 and U8 Integers
@@ -1130,6 +1162,42 @@ NUMKONG_API nk_status_t nk_angular_u4_rvv(nk_u4x2_t const *a_scalars, nk_u4x2_t 
                                         nk_rsqrt_f32_rvv_((nk_f32_t)b_norm_sq_u32);
         *result = unclipped < 0 ? 0 : unclipped;
     }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_rvv(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_size_t count_bytes = n / NUMKONG_BITS_PER_BYTE;
+
+    // Accumulator for total differences
+    vuint32m1_t sum_u32m1 = __riscv_vmv_v_x_u32m1(0, 1);
+    nk_size_t const max_vector_length = __riscv_vsetvlmax_e8m4();
+
+    nk_size_t i = 0;
+    while (i < count_bytes) {
+        // U8 lanes hold 31 strips of popcounts, up to 8 per byte, before they must drain
+        vuint8m4_t lanes_u8m4 = __riscv_vmv_v_x_u8m4(0, max_vector_length);
+        for (unsigned strip = 0; strip != 31 && i < count_bytes; ++strip) {
+            nk_size_t const vector_length = __riscv_vsetvl_e8m4(count_bytes - i);
+
+            // Load and XOR to find differing bits
+            vuint8m4_t a_u8m4 = __riscv_vle8_v_u8m4(a + i, vector_length);
+            vuint8m4_t b_u8m4 = __riscv_vle8_v_u8m4(b + i, vector_length);
+            vuint8m4_t xor_u8m4 = __riscv_vxor_vv_u8m4(a_u8m4, b_u8m4, vector_length);
+
+            // Popcount each byte (0-8 per byte) using arithmetic SWAR
+            vuint8m4_t popcount_u8m4 = nk_popcount_u8m4_rvv_(xor_u8m4, vector_length);
+
+            lanes_u8m4 = __riscv_vadd_vv_u8m4_tu(lanes_u8m4, lanes_u8m4, popcount_u8m4, vector_length);
+            i += vector_length;
+        }
+        vuint16m8_t lanes_u16m8 = __riscv_vwaddu_vx_u16m8(lanes_u8m4, 0, max_vector_length);
+        sum_u32m1 = __riscv_vwredsumu_vs_u16m8_u32m1(lanes_u16m8, sum_u32m1, max_vector_length);
+    }
+
+    *result = __riscv_vmv_x_s_u32m1_u32(sum_u32m1);
     return nk_success_k;
 }
 

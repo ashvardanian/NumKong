@@ -229,6 +229,35 @@ NUMKONG_API nk_status_t nk_angular_f64_sve(nk_f64_t const *a, nk_f64_t const *b,
     *result = nk_angular_normalize_f64_neon_(ab_f64, a2_f64, b2_f64);
     return nk_success_k;
 }
+
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_sve(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
+    nk_size_t const words_per_register = svcntb();
+    nk_size_t i = 0, cycle = 0;
+    nk_u32_t differences = 0;
+    svuint8_t popcount_u8x = svdup_n_u8(0);
+    svbool_t const all_predicate_b8x = svptrue_b8();
+    while (i < n_bytes) {
+        do {
+            svbool_t active_predicate_b8x = svwhilelt_b8_u64(i, n_bytes);
+            svuint8_t a_u8x = svld1_u8(active_predicate_b8x, a + i);
+            svuint8_t b_u8x = svld1_u8(active_predicate_b8x, b + i);
+            popcount_u8x = svadd_u8_z(all_predicate_b8x, popcount_u8x,
+                                      svcnt_u8_x(all_predicate_b8x, sveor_u8_m(all_predicate_b8x, a_u8x, b_u8x)));
+            i += words_per_register;
+            ++cycle;
+        } while (i < n_bytes && cycle < 31);
+        differences += nk_svaddv_u8_(all_predicate_b8x, popcount_u8x);
+        popcount_u8x = svdup_n_u8(0);
+        cycle = 0; // Reset the cycle counter.
+    }
+
+    *result = differences;
+    return nk_success_k;
+}
 #endif // NUMKONG_FAMILY_SPATIAL
 #endif // NUMKONG_TARGET_SVE
 

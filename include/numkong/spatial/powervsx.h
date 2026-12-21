@@ -915,6 +915,32 @@ nk_angular_u8_powervsx_cycle:
     *result = nk_angular_normalize_f32_powervsx_((nk_f32_t)ab, (nk_f32_t)aa, (nk_f32_t)bb);
     return nk_success_k;
 }
+
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_powervsx(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n,
+                                                   nk_u32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
+    nk_vu64x2_t differences_u64x2 = vec_splats((nk_u64_t)0);
+    nk_size_t i = 0;
+    // Process 16 bytes at a time using doubleword popcount (vpopcntd)
+    for (; i + 16 <= n_bytes; i += 16) {
+        nk_vu8x16_t a_u8x16 = vec_xl(0, (nk_u8_t const *)(a + i));
+        nk_vu8x16_t b_u8x16 = vec_xl(0, (nk_u8_t const *)(b + i));
+        nk_vu8x16_t xor_u8x16 = vec_xor(a_u8x16, b_u8x16);
+        nk_vu64x2_t popcnt_u64x2 = vec_popcnt((nk_vu64x2_t)xor_u8x16);
+        differences_u64x2 = vec_add(differences_u64x2, popcnt_u64x2);
+    }
+    // Branchless tail: vec_xl_len zero-fills beyond remaining_bytes
+    nk_size_t remaining_bytes = n_bytes - i;
+    nk_vu8x16_t a_u8x16 = vec_xl_len((nk_u8_t *)(a + i), remaining_bytes);
+    nk_vu8x16_t b_u8x16 = vec_xl_len((nk_u8_t *)(b + i), remaining_bytes);
+    nk_vu8x16_t xor_u8x16 = vec_xor(a_u8x16, b_u8x16);
+    nk_vu64x2_t popcnt_u64x2 = vec_popcnt((nk_vu64x2_t)xor_u8x16);
+    differences_u64x2 = vec_add(differences_u64x2, popcnt_u64x2);
+    *result = (nk_u32_t)nk_hsum_u64x2_powervsx_(differences_u64x2);
+    return nk_success_k;
+}
 #endif // NUMKONG_FAMILY_SPATIAL
 
 #pragma endregion I8 and U8 Integers

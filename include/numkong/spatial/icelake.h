@@ -884,6 +884,33 @@ nk_angular_u4_icelake_cycle:
     return nk_success_k;
 }
 
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_icelake(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n,
+                                                  nk_u32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
+    __m512i differences_u64x8 = _mm512_setzero_si512();
+    __m512i a_u8x64, b_u8x64;
+
+nk_sqeuclidean_u1_icelake_cycle:
+    if (n_bytes < 64) {
+        __mmask64 const mask_m64 = (__mmask64)_bzhi_u64(0xFFFFFFFFFFFFFFFF, n_bytes);
+        a_u8x64 = _mm512_maskz_loadu_epi8(mask_m64, a);
+        b_u8x64 = _mm512_maskz_loadu_epi8(mask_m64, b);
+        n_bytes = 0;
+    }
+    else {
+        a_u8x64 = _mm512_loadu_epi8(a);
+        b_u8x64 = _mm512_loadu_epi8(b);
+        a += 64, b += 64, n_bytes -= 64;
+    }
+    differences_u64x8 = _mm512_add_epi64(differences_u64x8, _mm512_popcnt_epi64(_mm512_xor_si512(a_u8x64, b_u8x64)));
+    if (n_bytes) goto nk_sqeuclidean_u1_icelake_cycle;
+
+    *result = (nk_u32_t)_mm512_reduce_add_epi64(differences_u64x8);
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_sqeuclidean_e4m3_icelake(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n,
                                                     nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;

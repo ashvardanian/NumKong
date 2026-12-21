@@ -22,17 +22,19 @@
  *  - e5m2: 8-bit e5m2 floating point numbers → 32-bit floats
  *  - e2m3: 8-bit e2m3 floating point numbers (MX) → 32-bit floats
  *  - e3m2: 8-bit e3m2 floating point numbers (MX) → 32-bit floats
+ *  - e2m1: 4-bit e2m1 floating point numbers (packed pairs) → 32-bit floats
  *  - i8: 8-bit signed integers → 32-bit floats
  *  - u8: 8-bit unsigned integers → 32-bit floats
  *  - i4: 4-bit signed integers (packed pairs) → 32-bit floats
  *  - u4: 4-bit unsigned integers (packed pairs) → 32-bit floats
+ *  - u1: packed bits → 32-bit unsigned integers, the count of differing bits
  *  - block-scaled NVFP4, MXFP4, MXFP6 (E2M3, E3M2) and MXFP8 (E4M3, E5M2) → 32-bit floats
  *
  *  For hardware architectures:
  *
  *  - Arm: NEON, NEON+FHM, NEON+BF16, NEON+SDOT, NEON+FP8, SVE, SVE+SDOT, SVE+F16, SVE+BF16
  *  - x86: Haswell, Skylake, Ice Lake, Genoa, Alder Lake, Sierra Forest, Diamond Rapids
- *  - RISC-V: RVV, RVV+BF16, RVV+HALF
+ *  - RISC-V: RVV, RVV+BB, RVV+BF16, RVV+HALF
  *  - WASM: V128, V128Relaxed
  *  - Power: VSX
  *  - LoongArch: LASX
@@ -280,6 +282,13 @@ NUMKONG_API nk_status_t nk_sqeuclidean_e3m2_best(nk_e3m2_t const *a, nk_e3m2_t c
 
 /**
  *  @copydoc nk_sqeuclidean_f64_best
+ *  @note @p n counts raw E2M1 dimensions, two per byte and so even, without block or tensor scales.
+ */
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_best(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                 nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream);
+
+/**
+ *  @copydoc nk_sqeuclidean_f64_best
  *  @note An NVFP4 row is its E2M1 codes, then its UE4M3 block scales; @p n is a multiple of 16.
  */
 NUMKONG_API nk_status_t nk_sqeuclidean_nvfp4_best(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
@@ -318,6 +327,13 @@ NUMKONG_API nk_status_t nk_sqeuclidean_i4_best(nk_i4x2_t const *a, nk_i4x2_t con
                                                nk_capability_t capabilities, nk_stream_t stream);
 /** @copydoc nk_sqeuclidean_f64_best */
 NUMKONG_API nk_status_t nk_sqeuclidean_u4_best(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_u32_t *result,
+                                               nk_capability_t capabilities, nk_stream_t stream);
+
+/**
+ *  @copydoc nk_sqeuclidean_f64_best
+ *  @note @p n counts bits in whole bytes, and each differing bit contributes one.
+ */
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_best(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
                                                nk_capability_t capabilities, nk_stream_t stream);
 
 /**
@@ -477,6 +493,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_e3m2_serial(nk_e3m2_t const *a, nk_e3m2_t
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_e3m2_serial(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_e2m1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_serial(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                   nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_angular_nvfp4_best */
 NUMKONG_API nk_status_t nk_angular_nvfp4_serial(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                 nk_f32_t *result, nk_stream_t stream);
@@ -568,6 +587,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u4_serial(nk_u4x2_t const *a, nk_u4x2_t c
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_u4_serial(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_f32_t *result,
                                              nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_u1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_serial(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                                 nk_stream_t stream);
 
 /*  SIMD-powered backends for Arm NEON, mostly using 32-bit arithmetic over 128-bit words. By far
  *  the most portable backend, covering most Arm v8 devices, over a billion phones, and almost all
@@ -645,6 +667,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_e3m2_neon(nk_e3m2_t const *a, nk_e3m2_t c
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_e3m2_neon(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_f32_t *result,
                                              nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_u1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_neon(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                               nk_stream_t stream);
 /** @copydoc nk_angular_nvfp4_best */
 NUMKONG_API nk_status_t nk_angular_nvfp4_neon(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                               nk_f32_t *result, nk_stream_t stream);
@@ -714,6 +739,9 @@ NUMKONG_API nk_status_t nk_angular_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_t 
 #endif // NUMKONG_TARGET_NEONBFDOT
 
 #if NUMKONG_TARGET_NEONSDOT
+/** @copydoc nk_sqeuclidean_e2m1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_neonsdot(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                     nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_euclidean_f64_best */
 NUMKONG_API nk_status_t nk_euclidean_i8_neonsdot(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,
                                                  nk_stream_t stream);
@@ -882,6 +910,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f64_sve(nk_f64_t const *a, nk_f64_t const
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_f64_sve(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                            nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_u1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_sve(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                              nk_stream_t stream);
 #endif // NUMKONG_TARGET_SVE
 
 #if NUMKONG_TARGET_SVEHALF
@@ -1003,6 +1034,12 @@ NUMKONG_API nk_status_t nk_sqeuclidean_e3m2_haswell(nk_e3m2_t const *a, nk_e3m2_
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_e3m2_haswell(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_f32_t *result,
                                                 nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_e2m1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_haswell(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                    nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_u1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_haswell(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                                  nk_stream_t stream);
 /** @copydoc nk_angular_nvfp4_best */
 NUMKONG_API nk_status_t nk_angular_nvfp4_haswell(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                  nk_f32_t *result, nk_stream_t stream);
@@ -1139,6 +1176,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_e3m2_skylake(nk_e3m2_t const *a, nk_e3m2_
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_e3m2_skylake(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_f32_t *result,
                                                 nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_e2m1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_skylake(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                    nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_angular_nvfp4_best */
 NUMKONG_API nk_status_t nk_angular_nvfp4_skylake(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                  nk_f32_t *result, nk_stream_t stream);
@@ -1218,6 +1258,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_e3m2_icelake(nk_e3m2_t const *a, nk_e3m2_
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_e3m2_icelake(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_f32_t *result,
                                                 nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_u1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_icelake(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                                  nk_stream_t stream);
 /** @copydoc nk_angular_nvfp4_best */
 NUMKONG_API nk_status_t nk_angular_nvfp4_icelake(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                  nk_f32_t *result, nk_stream_t stream);
@@ -1320,6 +1363,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_e3m2_sierra(nk_e3m2_t const *a, nk_e3m2_t
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_e3m2_sierra(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_e2m1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_sierra(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                   nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_angular_nvfp4_best */
 NUMKONG_API nk_status_t nk_angular_nvfp4_sierra(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                 nk_f32_t *result, nk_stream_t stream);
@@ -1368,6 +1414,9 @@ NUMKONG_API nk_status_t nk_euclidean_e3m2_alder(nk_e3m2_t const *a, nk_e3m2_t co
 /** @copydoc nk_sqeuclidean_f64_best */
 NUMKONG_API nk_status_t nk_sqeuclidean_e3m2_alder(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_f32_t *result,
                                                   nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_e2m1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_alder(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                  nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_ALDER
 
 #if NUMKONG_TARGET_V128
@@ -1398,6 +1447,9 @@ NUMKONG_API nk_status_t nk_euclidean_i8_v128(nk_i8_t const *a, nk_i8_t const *b,
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_i8_v128(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,
                                            nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_u1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_v128(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                               nk_stream_t stream);
 #endif // NUMKONG_TARGET_V128
 
 #if NUMKONG_TARGET_V128RELAXED
@@ -1491,6 +1543,9 @@ NUMKONG_API nk_status_t nk_euclidean_e3m2_v128relaxed(nk_e3m2_t const *a, nk_e3m
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_e3m2_v128relaxed(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n,
                                                     nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_e2m1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_v128relaxed(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                        nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_angular_nvfp4_best */
 NUMKONG_API nk_status_t nk_angular_nvfp4_v128relaxed(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                      nk_f32_t *result, nk_stream_t stream);
@@ -1604,6 +1659,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_e5m2_rvv(nk_e5m2_t const *a, nk_e5m2_t co
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_e5m2_rvv(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_f32_t *result,
                                             nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_e2m1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_rvv(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_euclidean_f64_best */
 NUMKONG_API nk_status_t nk_euclidean_i8_rvv(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,
                                             nk_stream_t stream);
@@ -1640,6 +1698,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u4_rvv(nk_u4x2_t const *a, nk_u4x2_t cons
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_u4_rvv(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_f32_t *result,
                                           nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_u1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_rvv(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                              nk_stream_t stream);
 /** @copydoc nk_angular_nvfp4_best */
 NUMKONG_API nk_status_t nk_angular_nvfp4_rvv(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                              nk_f32_t *result, nk_stream_t stream);
@@ -1695,6 +1756,12 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e4m3_rvv(nk_mxfp8e4m3_cref_t const *
 NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e5m2_rvv(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
                                                      nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_RVV
+
+#if NUMKONG_TARGET_RVVBB
+/** @copydoc nk_sqeuclidean_u1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_rvvbb(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                                nk_stream_t stream);
+#endif // NUMKONG_TARGET_RVVBB
 
 #if NUMKONG_TARGET_RVVHALF
 /** @copydoc nk_euclidean_f64_best */
@@ -1775,6 +1842,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t con
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_u1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_powervsx(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n,
+                                                   nk_u32_t *result, nk_stream_t stream);
 /** @copydoc nk_angular_nvfp4_best */
 NUMKONG_API nk_status_t nk_angular_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                   nk_f32_t *result, nk_stream_t stream);
@@ -1886,6 +1956,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u8_loongsonasx(nk_u8_t const *a, nk_u8_t 
 /** @copydoc nk_angular_f64_best */
 NUMKONG_API nk_status_t nk_angular_u8_loongsonasx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_f32_t *result,
                                                   nk_stream_t stream);
+/** @copydoc nk_sqeuclidean_u1_best */
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_loongsonasx(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n,
+                                                      nk_u32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_LOONGSONASX
 
 /** Returns the output dtype for L2 (Euclidean) distance. */
@@ -1925,6 +1998,7 @@ NUMKONG_INLINE nk_dtype_t nk_sqeuclidean_output_dtype(nk_dtype_t dtype) {
     case nk_e5m2_k: return nk_f32_k;
     case nk_e2m3_k: return nk_f32_k;
     case nk_e3m2_k: return nk_f32_k;
+    case nk_e2m1_k: return nk_f32_k;
     case nk_nvfp4_k:
     case nk_mxfp4_k:
     case nk_mxfp6e2m3_k:
@@ -1935,6 +2009,7 @@ NUMKONG_INLINE nk_dtype_t nk_sqeuclidean_output_dtype(nk_dtype_t dtype) {
     case nk_u8_k: return nk_u32_k;
     case nk_i4_k: return nk_u32_k;
     case nk_u4_k: return nk_u32_k;
+    case nk_u1_k: return nk_u32_k;
     default: return nk_dtype_unknown_k;
     }
 }
@@ -2044,6 +2119,7 @@ NUMKONG_API nk_status_t nk_spatial_find_kernel(nk_kernel_kind_t kind, nk_dtype_t
 #include "numkong/spatial/rvv.h"         // `nk_sqeuclidean_i8_rvv`
 #include "numkong/spatial/rvvhalf.h"     // `nk_sqeuclidean_f16_rvvhalf`
 #include "numkong/spatial/rvvbf16.h"     // `nk_sqeuclidean_bf16_rvvbf16`
+#include "numkong/spatial/rvvbb.h"       // `nk_sqeuclidean_u1_rvvbb`
 #include "numkong/spatial/v128.h"        // `nk_sqeuclidean_bf16_v128`
 #include "numkong/spatial/v128relaxed.h" // `nk_sqeuclidean_f32_v128relaxed`
 #include "numkong/spatial/powervsx.h"    // `nk_sqeuclidean_f32_powervsx`
@@ -2317,6 +2393,12 @@ NUMKONG_API nk_status_t nk_sqeuclidean_e2m3_best(nk_e2m3_t const *a, nk_e2m3_t c
     return nk_missing_library_k;
 }
 
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_best(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                 nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(a), nk_unused_(b), nk_unused_(n), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
 NUMKONG_API nk_status_t nk_angular_i8_best(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,
                                            nk_capability_t capabilities, nk_stream_t stream) {
     nk_unused_(a), nk_unused_(b), nk_unused_(n), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
@@ -2384,6 +2466,12 @@ NUMKONG_API nk_status_t nk_euclidean_u4_best(nk_u4x2_t const *a, nk_u4x2_t const
 }
 
 NUMKONG_API nk_status_t nk_sqeuclidean_u4_best(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_u32_t *result,
+                                               nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(a), nk_unused_(b), nk_unused_(n), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_best(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
                                                nk_capability_t capabilities, nk_stream_t stream) {
     nk_unused_(a), nk_unused_(b), nk_unused_(n), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
     return nk_missing_library_k;

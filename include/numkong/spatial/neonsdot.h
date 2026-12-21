@@ -90,6 +90,38 @@ nk_sqeuclidean_i8_neonsdot_cycle:
 
 #if NUMKONG_TARGET_NEONSDOT
 #if NUMKONG_FAMILY_SPATIAL
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_neonsdot(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                     nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    int32x4_t sum_i32x4 = vdupq_n_s32(0);
+    nk_b128_vec_t a_vec, b_vec;
+
+nk_sqeuclidean_e2m1_neonsdot_cycle:
+    if (n < 32) {
+        nk_partial_load_b4x32_neon_(a, &a_vec, n);
+        nk_partial_load_b4x32_neon_(b, &b_vec, n);
+        n = 0;
+    }
+    else {
+        nk_load_b128_neon_(a, &a_vec);
+        nk_load_b128_neon_(b, &b_vec);
+        a += 16, b += 16, n -= 32;
+    }
+    int8x16_t a_low_i8x16, a_high_i8x16, b_low_i8x16, b_high_i8x16;
+    nk_e2m1x32_to_i8x16x2_neon_(a_vec.u8x16, &a_low_i8x16, &a_high_i8x16);
+    nk_e2m1x32_to_i8x16x2_neon_(b_vec.u8x16, &b_low_i8x16, &b_high_i8x16);
+    int8x16_t const low_i8x16 = vsubq_s8(a_low_i8x16, b_low_i8x16);
+    int8x16_t const high_i8x16 = vsubq_s8(a_high_i8x16, b_high_i8x16);
+    sum_i32x4 = vdotq_s32(sum_i32x4, low_i8x16, low_i8x16);
+    sum_i32x4 = vdotq_s32(sum_i32x4, high_i8x16, high_i8x16);
+    if (n) goto nk_sqeuclidean_e2m1_neonsdot_cycle;
+
+    // Doubled operands make every squared difference 4× too large
+    *result = (nk_f32_t)(nk_u32_t)vaddvq_s32(sum_i32x4) * 0.25f;
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_sqeuclidean_i8_neonsdot(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result,
                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;

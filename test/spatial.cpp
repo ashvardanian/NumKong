@@ -56,8 +56,7 @@ constexpr bool shares_result_range = std::numeric_limits<input_type_>::has_infin
                                      std::numeric_limits<input_type_>::max_exponent ==
                                          std::numeric_limits<result_type_>::max_exponent;
 
-/** Unified squared Euclidean distance test for float types. Works with f32_t, f64_t, f16_t, bf16_t
- *  wrapper types. */
+/** Squared Euclidean distance over logical dimensions, including every lane of a packed value. */
 template <typename scalar_type_>
 error_stats_t test_sqeuclidean(typename scalar_type_::sqeuclidean_kernel_t kernel) {
     using scalar_t = scalar_type_;
@@ -87,6 +86,27 @@ error_stats_t test_sqeuclidean(typename scalar_type_::sqeuclidean_kernel_t kerne
             stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
             stats.accumulate(result, reference_t(0x1.74p-13 * 0x1.74p-13));
         }
+    }
+
+    if constexpr (nk::a_packed_dtype<scalar_t>) {
+        raw_t const lowest = scalar_t::finite_min().raw(), highest = scalar_t::finite_max().raw();
+        auto const difference = to_double(scalar_t::component_max()) - to_double(scalar_t::component_min());
+        result_t result;
+        stats.expect_status(kernel(&lowest, &highest, 0, &result.raw_, nullptr));
+        stats.expect_true(result.raw() == 0, "empty packed vectors must have zero distance");
+        stats.expect_status(kernel(&lowest, &highest, dims_per_value, &result.raw_, nullptr));
+        stats.expect_true(result.raw() == dims_per_value * difference * difference,
+                          "one packed value must contribute every squared difference");
+        // 520 bytes pass the 496-byte U8 popcount window and leave a partial tail
+        constexpr std::size_t ragged_values = 520;
+        auto lows = make_vector<scalar_t>(ragged_values * dims_per_value);
+        auto highs = make_vector<scalar_t>(ragged_values * dims_per_value);
+        std::fill_n(lows.raw_values_data(), ragged_values, lowest);
+        std::fill_n(highs.raw_values_data(), ragged_values, highest);
+        stats.expect_status(kernel(lows.raw_values_data(), highs.raw_values_data(), ragged_values * dims_per_value,
+                                   &result.raw_, nullptr));
+        stats.expect_true(result.raw() == ragged_values * dims_per_value * difference * difference,
+                          "ragged packed vectors over many steps must add every squared difference");
     }
 
     // The longest run of the widest differences whose squares still fit an integer result, and half
@@ -438,6 +458,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_sqeuclidean_bf16_serial", test_sqeuclidean<bf16_t>, serial, nk_sqeuclidean_bf16_serial);
     run_kernel_case("nk_sqeuclidean_e2m3_serial", test_sqeuclidean<e2m3_t>, serial, nk_sqeuclidean_e2m3_serial);
     run_kernel_case("nk_sqeuclidean_e3m2_serial", test_sqeuclidean<e3m2_t>, serial, nk_sqeuclidean_e3m2_serial);
+    run_kernel_case("nk_sqeuclidean_e2m1_serial", test_sqeuclidean<e2m1x2_t>, serial, nk_sqeuclidean_e2m1_serial);
     run_kernel_case("nk_euclidean_f32_serial", test_euclidean<f32_t>, serial, nk_euclidean_f32_serial);
     run_kernel_case("nk_euclidean_f64_serial", test_euclidean<f64_t>, serial, nk_euclidean_f64_serial);
     run_kernel_case("nk_euclidean_f16_serial", test_euclidean<f16_t>, serial, nk_euclidean_f16_serial);
@@ -464,6 +485,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_e3m2_serial", test_angular<e3m2_t>, serial, nk_angular_e3m2_serial);
     run_kernel_case("nk_sqeuclidean_i4_serial", test_sqeuclidean<i4x2_t>, serial, nk_sqeuclidean_i4_serial);
     run_kernel_case("nk_sqeuclidean_u4_serial", test_sqeuclidean<u4x2_t>, serial, nk_sqeuclidean_u4_serial);
+    run_kernel_case("nk_sqeuclidean_u1_serial", test_sqeuclidean<u1x8_t>, serial, nk_sqeuclidean_u1_serial);
     run_kernel_case("nk_euclidean_i4_serial", test_euclidean<i4x2_t>, serial, nk_euclidean_i4_serial);
     run_kernel_case("nk_euclidean_u4_serial", test_euclidean<u4x2_t>, serial, nk_euclidean_u4_serial);
     run_kernel_case("nk_angular_i4_serial", test_angular<i4x2_t>, serial, nk_angular_i4_serial);
@@ -487,6 +509,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_sqeuclidean_bf16_best", test_sqeuclidean<bf16_t>, serial, cpu_best<nk_sqeuclidean_bf16_best>);
     run_kernel_case("nk_sqeuclidean_e2m3_best", test_sqeuclidean<e2m3_t>, serial, cpu_best<nk_sqeuclidean_e2m3_best>);
     run_kernel_case("nk_sqeuclidean_e3m2_best", test_sqeuclidean<e3m2_t>, serial, cpu_best<nk_sqeuclidean_e3m2_best>);
+    run_kernel_case("nk_sqeuclidean_e2m1_best", test_sqeuclidean<e2m1x2_t>, serial, cpu_best<nk_sqeuclidean_e2m1_best>);
     run_kernel_case("nk_euclidean_f32_best", test_euclidean<f32_t>, serial, cpu_best<nk_euclidean_f32_best>);
     run_kernel_case("nk_euclidean_f64_best", test_euclidean<f64_t>, serial, cpu_best<nk_euclidean_f64_best>);
     run_kernel_case("nk_euclidean_f16_best", test_euclidean<f16_t>, serial, cpu_best<nk_euclidean_f16_best>);
@@ -519,6 +542,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_e3m2_best", test_angular<e3m2_t>, serial, cpu_best<nk_angular_e3m2_best>);
     run_kernel_case("nk_sqeuclidean_i4_best", test_sqeuclidean<i4x2_t>, serial, cpu_best<nk_sqeuclidean_i4_best>);
     run_kernel_case("nk_sqeuclidean_u4_best", test_sqeuclidean<u4x2_t>, serial, cpu_best<nk_sqeuclidean_u4_best>);
+    run_kernel_case("nk_sqeuclidean_u1_best", test_sqeuclidean<u1x8_t>, serial, cpu_best<nk_sqeuclidean_u1_best>);
     run_kernel_case("nk_euclidean_i4_best", test_euclidean<i4x2_t>, serial, cpu_best<nk_euclidean_i4_best>);
     run_kernel_case("nk_euclidean_u4_best", test_euclidean<u4x2_t>, serial, cpu_best<nk_euclidean_u4_best>);
     run_kernel_case("nk_angular_i4_best", test_angular<i4x2_t>, serial, cpu_best<nk_angular_i4_best>);
@@ -561,6 +585,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_e4m3_neon", test_angular<e4m3_t>, nk_cap_neon_k, nk_angular_e4m3_neon);
     run_kernel_case("nk_angular_e3m2_neon", test_angular<e3m2_t>, nk_cap_neon_k, nk_angular_e3m2_neon);
     run_kernel_case("nk_angular_e2m3_neon", test_angular<e2m3_t>, nk_cap_neon_k, nk_angular_e2m3_neon);
+    run_kernel_case("nk_sqeuclidean_u1_neon", test_sqeuclidean<u1x8_t>, nk_cap_neon_k, nk_sqeuclidean_u1_neon);
     run_kernel_case("nk_spatial_nvfp4_neon", test_spatial_block_scaled<nvfp4_t>, nk_cap_neon_k, nk_angular_nvfp4_neon,
                     nk_euclidean_nvfp4_neon, nk_sqeuclidean_nvfp4_neon);
     run_kernel_case("nk_spatial_mxfp4_neon", test_spatial_block_scaled<mxfp4_t>, nk_cap_neon_k, nk_angular_mxfp4_neon,
@@ -585,6 +610,7 @@ void run_spatial_cases() {
 
 #if NUMKONG_TARGET_NEONSDOT
     auto const neonsdot = nk_cap_neonsdot_k;
+    run_kernel_case("nk_sqeuclidean_e2m1_neonsdot", test_sqeuclidean<e2m1x2_t>, neonsdot, nk_sqeuclidean_e2m1_neonsdot);
     run_kernel_case("nk_angular_i8_neonsdot", test_angular<i8_t>, neonsdot, nk_angular_i8_neonsdot);
     run_kernel_case("nk_sqeuclidean_i8_neonsdot", test_sqeuclidean<i8_t>, neonsdot, nk_sqeuclidean_i8_neonsdot);
     run_kernel_case("nk_euclidean_i8_neonsdot", test_euclidean<i8_t>, neonsdot, nk_euclidean_i8_neonsdot);
@@ -635,6 +661,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_f32_sve", test_angular<f32_t>, nk_cap_sve_k, nk_angular_f32_sve);
     run_kernel_case("nk_sqeuclidean_f32_sve", test_sqeuclidean<f32_t>, nk_cap_sve_k, nk_sqeuclidean_f32_sve);
     run_kernel_case("nk_euclidean_f32_sve", test_euclidean<f32_t>, nk_cap_sve_k, nk_euclidean_f32_sve);
+    run_kernel_case("nk_sqeuclidean_u1_sve", test_sqeuclidean<u1x8_t>, nk_cap_sve_k, nk_sqeuclidean_u1_sve);
 #endif // NUMKONG_TARGET_SVE
 
 #if NUMKONG_TARGET_SVEHALF
@@ -686,12 +713,14 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_e2m3_haswell", test_angular<e2m3_t>, haswell, nk_angular_e2m3_haswell);
     run_kernel_case("nk_sqeuclidean_e2m3_haswell", test_sqeuclidean<e2m3_t>, haswell, nk_sqeuclidean_e2m3_haswell);
     run_kernel_case("nk_euclidean_e2m3_haswell", test_euclidean<e2m3_t>, haswell, nk_euclidean_e2m3_haswell);
+    run_kernel_case("nk_sqeuclidean_e2m1_haswell", test_sqeuclidean<e2m1x2_t>, haswell, nk_sqeuclidean_e2m1_haswell);
     run_kernel_case("nk_angular_i8_haswell", test_angular<i8_t>, haswell, nk_angular_i8_haswell);
     run_kernel_case("nk_sqeuclidean_i8_haswell", test_sqeuclidean<i8_t>, haswell, nk_sqeuclidean_i8_haswell);
     run_kernel_case("nk_euclidean_i8_haswell", test_euclidean<i8_t>, haswell, nk_euclidean_i8_haswell);
     run_kernel_case("nk_angular_u8_haswell", test_angular<u8_t>, haswell, nk_angular_u8_haswell);
     run_kernel_case("nk_sqeuclidean_u8_haswell", test_sqeuclidean<u8_t>, haswell, nk_sqeuclidean_u8_haswell);
     run_kernel_case("nk_euclidean_u8_haswell", test_euclidean<u8_t>, haswell, nk_euclidean_u8_haswell);
+    run_kernel_case("nk_sqeuclidean_u1_haswell", test_sqeuclidean<u1x8_t>, haswell, nk_sqeuclidean_u1_haswell);
     run_kernel_case("nk_spatial_nvfp4_haswell", test_spatial_block_scaled<nvfp4_t>, nk_cap_haswell_k,
                     nk_angular_nvfp4_haswell, nk_euclidean_nvfp4_haswell, nk_sqeuclidean_nvfp4_haswell);
     run_kernel_case("nk_spatial_mxfp4_haswell", test_spatial_block_scaled<mxfp4_t>, nk_cap_haswell_k,
@@ -729,6 +758,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_e2m3_skylake", test_angular<e2m3_t>, skylake, nk_angular_e2m3_skylake);
     run_kernel_case("nk_sqeuclidean_e2m3_skylake", test_sqeuclidean<e2m3_t>, skylake, nk_sqeuclidean_e2m3_skylake);
     run_kernel_case("nk_euclidean_e2m3_skylake", test_euclidean<e2m3_t>, skylake, nk_euclidean_e2m3_skylake);
+    run_kernel_case("nk_sqeuclidean_e2m1_skylake", test_sqeuclidean<e2m1x2_t>, skylake, nk_sqeuclidean_e2m1_skylake);
     run_kernel_case("nk_spatial_nvfp4_skylake", test_spatial_block_scaled<nvfp4_t>, nk_cap_skylake_k,
                     nk_angular_nvfp4_skylake, nk_euclidean_nvfp4_skylake, nk_sqeuclidean_nvfp4_skylake);
 #endif // NUMKONG_TARGET_SKYLAKE
@@ -747,6 +777,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_u4_icelake", test_angular<u4x2_t>, icelake, nk_angular_u4_icelake);
     run_kernel_case("nk_sqeuclidean_u4_icelake", test_sqeuclidean<u4x2_t>, icelake, nk_sqeuclidean_u4_icelake);
     run_kernel_case("nk_euclidean_u4_icelake", test_euclidean<u4x2_t>, icelake, nk_euclidean_u4_icelake);
+    run_kernel_case("nk_sqeuclidean_u1_icelake", test_sqeuclidean<u1x8_t>, icelake, nk_sqeuclidean_u1_icelake);
     run_kernel_case("nk_angular_e4m3_icelake", test_angular<e4m3_t>, icelake, nk_angular_e4m3_icelake);
     run_kernel_case("nk_sqeuclidean_e4m3_icelake", test_sqeuclidean<e4m3_t>, icelake, nk_sqeuclidean_e4m3_icelake);
     run_kernel_case("nk_euclidean_e4m3_icelake", test_euclidean<e4m3_t>, icelake, nk_euclidean_e4m3_icelake);
@@ -788,6 +819,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_e2m3_alder", test_angular<e2m3_t>, nk_cap_alder_k, nk_angular_e2m3_alder);
     run_kernel_case("nk_sqeuclidean_e2m3_alder", test_sqeuclidean<e2m3_t>, nk_cap_alder_k, nk_sqeuclidean_e2m3_alder);
     run_kernel_case("nk_euclidean_e2m3_alder", test_euclidean<e2m3_t>, nk_cap_alder_k, nk_euclidean_e2m3_alder);
+    run_kernel_case("nk_sqeuclidean_e2m1_alder", test_sqeuclidean<e2m1x2_t>, nk_cap_alder_k, nk_sqeuclidean_e2m1_alder);
     run_kernel_case("nk_angular_i8_alder", test_angular<i8_t>, nk_cap_alder_k, nk_angular_i8_alder);
     run_kernel_case("nk_sqeuclidean_i8_alder", test_sqeuclidean<i8_t>, nk_cap_alder_k, nk_sqeuclidean_i8_alder);
     run_kernel_case("nk_euclidean_i8_alder", test_euclidean<i8_t>, nk_cap_alder_k, nk_euclidean_i8_alder);
@@ -804,6 +836,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_e3m2_sierra", test_angular<e3m2_t>, sierra, nk_angular_e3m2_sierra);
     run_kernel_case("nk_sqeuclidean_e3m2_sierra", test_sqeuclidean<e3m2_t>, sierra, nk_sqeuclidean_e3m2_sierra);
     run_kernel_case("nk_euclidean_e3m2_sierra", test_euclidean<e3m2_t>, sierra, nk_euclidean_e3m2_sierra);
+    run_kernel_case("nk_sqeuclidean_e2m1_sierra", test_sqeuclidean<e2m1x2_t>, sierra, nk_sqeuclidean_e2m1_sierra);
     run_kernel_case("nk_angular_i8_sierra", test_angular<i8_t>, sierra, nk_angular_i8_sierra);
     run_kernel_case("nk_sqeuclidean_i8_sierra", test_sqeuclidean<i8_t>, sierra, nk_sqeuclidean_i8_sierra);
     run_kernel_case("nk_euclidean_i8_sierra", test_euclidean<i8_t>, sierra, nk_euclidean_i8_sierra);
@@ -833,6 +866,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_e4m3_rvv", test_angular<e4m3_t>, nk_cap_rvv_k, nk_angular_e4m3_rvv);
     run_kernel_case("nk_sqeuclidean_e4m3_rvv", test_sqeuclidean<e4m3_t>, nk_cap_rvv_k, nk_sqeuclidean_e4m3_rvv);
     run_kernel_case("nk_euclidean_e4m3_rvv", test_euclidean<e4m3_t>, nk_cap_rvv_k, nk_euclidean_e4m3_rvv);
+    run_kernel_case("nk_sqeuclidean_e2m1_rvv", test_sqeuclidean<e2m1x2_t>, nk_cap_rvv_k, nk_sqeuclidean_e2m1_rvv);
     run_kernel_case("nk_angular_i8_rvv", test_angular<i8_t>, nk_cap_rvv_k, nk_angular_i8_rvv);
     run_kernel_case("nk_sqeuclidean_i8_rvv", test_sqeuclidean<i8_t>, nk_cap_rvv_k, nk_sqeuclidean_i8_rvv);
     run_kernel_case("nk_euclidean_i8_rvv", test_euclidean<i8_t>, nk_cap_rvv_k, nk_euclidean_i8_rvv);
@@ -845,6 +879,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_u4_rvv", test_angular<u4x2_t>, nk_cap_rvv_k, nk_angular_u4_rvv);
     run_kernel_case("nk_sqeuclidean_u4_rvv", test_sqeuclidean<u4x2_t>, nk_cap_rvv_k, nk_sqeuclidean_u4_rvv);
     run_kernel_case("nk_euclidean_u4_rvv", test_euclidean<u4x2_t>, nk_cap_rvv_k, nk_euclidean_u4_rvv);
+    run_kernel_case("nk_sqeuclidean_u1_rvv", test_sqeuclidean<u1x8_t>, nk_cap_rvv_k, nk_sqeuclidean_u1_rvv);
     run_kernel_case("nk_spatial_nvfp4_rvv", test_spatial_block_scaled<nvfp4_t>, nk_cap_rvv_k, nk_angular_nvfp4_rvv,
                     nk_euclidean_nvfp4_rvv, nk_sqeuclidean_nvfp4_rvv);
     run_kernel_case("nk_spatial_mxfp4_rvv", test_spatial_block_scaled<mxfp4_t>, nk_cap_rvv_k, nk_angular_mxfp4_rvv,
@@ -858,6 +893,10 @@ void run_spatial_cases() {
     run_kernel_case("nk_spatial_mxfp8e5m2_rvv", test_spatial_block_scaled<mxfp8e5m2_t>, nk_cap_rvv_k,
                     nk_angular_mxfp8e5m2_rvv, nk_euclidean_mxfp8e5m2_rvv, nk_sqeuclidean_mxfp8e5m2_rvv);
 #endif // NUMKONG_TARGET_RVV
+
+#if NUMKONG_TARGET_RVVBB
+    run_kernel_case("nk_sqeuclidean_u1_rvvbb", test_sqeuclidean<u1x8_t>, nk_cap_rvvbb_k, nk_sqeuclidean_u1_rvvbb);
+#endif // NUMKONG_TARGET_RVVBB
 
 #if NUMKONG_TARGET_V128RELAXED
     auto const v128relaxed = nk_cap_v128relaxed_k;
@@ -906,6 +945,8 @@ void run_spatial_cases() {
     run_kernel_case("nk_euclidean_e3m2_v128relaxed", test_euclidean<e3m2_t>, v128relaxed,
                     nk_euclidean_e3m2_v128relaxed);
     run_kernel_case("nk_angular_e3m2_v128relaxed", test_angular<e3m2_t>, v128relaxed, nk_angular_e3m2_v128relaxed);
+    run_kernel_case("nk_sqeuclidean_e2m1_v128relaxed", test_sqeuclidean<e2m1x2_t>, v128relaxed,
+                    nk_sqeuclidean_e2m1_v128relaxed);
     run_kernel_case("nk_spatial_nvfp4_v128relaxed", test_spatial_block_scaled<nvfp4_t>, nk_cap_v128relaxed_k,
                     nk_angular_nvfp4_v128relaxed, nk_euclidean_nvfp4_v128relaxed, nk_sqeuclidean_nvfp4_v128relaxed);
     run_kernel_case("nk_spatial_mxfp4_v128relaxed", test_spatial_block_scaled<mxfp4_t>, nk_cap_v128relaxed_k,
@@ -934,6 +975,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_sqeuclidean_i8_v128", test_sqeuclidean<i8_t>, nk_cap_v128_k, nk_sqeuclidean_i8_v128);
     run_kernel_case("nk_euclidean_i8_v128", test_euclidean<i8_t>, nk_cap_v128_k, nk_euclidean_i8_v128);
     run_kernel_case("nk_angular_i8_v128", test_angular<i8_t>, nk_cap_v128_k, nk_angular_i8_v128);
+    run_kernel_case("nk_sqeuclidean_u1_v128", test_sqeuclidean<u1x8_t>, nk_cap_v128_k, nk_sqeuclidean_u1_v128);
 #endif // NUMKONG_TARGET_V128
 
 #if NUMKONG_TARGET_RVVHALF
@@ -973,6 +1015,8 @@ void run_spatial_cases() {
     run_kernel_case("nk_sqeuclidean_u8_loongsonasx", test_sqeuclidean<u8_t>, loongsonasx,
                     nk_sqeuclidean_u8_loongsonasx);
     run_kernel_case("nk_euclidean_u8_loongsonasx", test_euclidean<u8_t>, loongsonasx, nk_euclidean_u8_loongsonasx);
+    run_kernel_case("nk_sqeuclidean_u1_loongsonasx", test_sqeuclidean<u1x8_t>, loongsonasx,
+                    nk_sqeuclidean_u1_loongsonasx);
 #endif // NUMKONG_TARGET_LOONGSONASX
 
 #if NUMKONG_TARGET_POWERVSX
@@ -995,6 +1039,7 @@ void run_spatial_cases() {
     run_kernel_case("nk_sqeuclidean_u8_powervsx", test_sqeuclidean<u8_t>, powervsx, nk_sqeuclidean_u8_powervsx);
     run_kernel_case("nk_euclidean_u8_powervsx", test_euclidean<u8_t>, powervsx, nk_euclidean_u8_powervsx);
     run_kernel_case("nk_angular_u8_powervsx", test_angular<u8_t>, powervsx, nk_angular_u8_powervsx);
+    run_kernel_case("nk_sqeuclidean_u1_powervsx", test_sqeuclidean<u1x8_t>, powervsx, nk_sqeuclidean_u1_powervsx);
     run_kernel_case("nk_spatial_nvfp4_powervsx", test_spatial_block_scaled<nvfp4_t>, nk_cap_powervsx_k,
                     nk_angular_nvfp4_powervsx, nk_euclidean_nvfp4_powervsx, nk_sqeuclidean_nvfp4_powervsx);
     run_kernel_case("nk_spatial_mxfp4_powervsx", test_spatial_block_scaled<mxfp4_t>, nk_cap_powervsx_k,

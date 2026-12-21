@@ -699,6 +699,43 @@ NUMKONG_API nk_status_t nk_euclidean_e3m2_alder(nk_e3m2_t const *a, nk_e3m2_t co
     *result = _mm_cvtss_f32(_mm_sqrt_ps(_mm_set_ss(*result)));
     return nk_success_k;
 }
+
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_alder(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                  nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    __m256i const lut_i8x32 = _mm256_setr_epi8(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12, //
+                                               0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12);
+    __m256i const nibble_mask_u8x32 = _mm256_set1_epi8(0x0F);
+    __m256i sum_i32x8 = _mm256_setzero_si256();
+    nk_b256_vec_t a_vec, b_vec;
+
+nk_sqeuclidean_e2m1_alder_cycle:
+    if (n < 64) {
+        nk_partial_load_b4x64_haswell_(a, &a_vec, n);
+        nk_partial_load_b4x64_haswell_(b, &b_vec, n);
+        n = 0;
+    }
+    else {
+        nk_load_b256_haswell_(a, &a_vec);
+        nk_load_b256_haswell_(b, &b_vec);
+        a += 32, b += 32, n -= 64;
+    }
+    __m256i const a_high_u8x32 = _mm256_and_si256(_mm256_srli_epi16(a_vec.ymm, 4), nibble_mask_u8x32);
+    __m256i const b_high_u8x32 = _mm256_and_si256(_mm256_srli_epi16(b_vec.ymm, 4), nibble_mask_u8x32);
+    __m256i low_i8x32 = _mm256_sub_epi8(_mm256_shuffle_epi8(lut_i8x32, _mm256_and_si256(a_vec.ymm, nibble_mask_u8x32)),
+                                        _mm256_shuffle_epi8(lut_i8x32, _mm256_and_si256(b_vec.ymm, nibble_mask_u8x32)));
+    __m256i high_i8x32 = _mm256_sub_epi8(_mm256_shuffle_epi8(lut_i8x32, a_high_u8x32),
+                                         _mm256_shuffle_epi8(lut_i8x32, b_high_u8x32));
+    low_i8x32 = _mm256_abs_epi8(low_i8x32), high_i8x32 = _mm256_abs_epi8(high_i8x32);
+    sum_i32x8 = _mm256_dpbusd_avx_epi32(sum_i32x8, low_i8x32, low_i8x32);
+    sum_i32x8 = _mm256_dpbusd_avx_epi32(sum_i32x8, high_i8x32, high_i8x32);
+    if (n) goto nk_sqeuclidean_e2m1_alder_cycle;
+
+    // Doubled operands make every squared difference 4× too large
+    *result = (nk_f32_t)(nk_u32_t)nk_reduce_add_i32x8_haswell_(sum_i32x8) * 0.25f;
+    return nk_success_k;
+}
 #endif // NUMKONG_FAMILY_SPATIAL
 
 #if defined(__clang__)

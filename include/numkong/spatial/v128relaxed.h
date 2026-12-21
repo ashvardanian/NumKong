@@ -754,6 +754,41 @@ nk_angular_e3m2_v128relaxed_cycle:
     return nk_success_k;
 }
 
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_v128relaxed(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                        nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    v128_t const lut_i8x16 = wasm_i8x16_const(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12);
+    v128_t const mask_u8x16 = wasm_u8x16_splat(0x0F);
+    v128_t sum_i32x4 = wasm_i32x4_splat(0);
+    nk_b128_vec_t a_vec, b_vec;
+
+nk_sqeuclidean_e2m1_v128relaxed_cycle:
+    if (n < 32) {
+        nk_partial_load_b8x16_v128_(a, &a_vec, n / NUMKONG_NIBBLES_PER_BYTE);
+        nk_partial_load_b8x16_v128_(b, &b_vec, n / NUMKONG_NIBBLES_PER_BYTE);
+        n = 0;
+    }
+    else {
+        nk_load_b128_v128_(a, &a_vec);
+        nk_load_b128_v128_(b, &b_vec);
+        a += 16, b += 16, n -= 32;
+    }
+    v128_t const a_low_i8x16 = wasm_i8x16_relaxed_swizzle(lut_i8x16, wasm_v128_and(a_vec.v128, mask_u8x16));
+    v128_t const b_low_i8x16 = wasm_i8x16_relaxed_swizzle(lut_i8x16, wasm_v128_and(b_vec.v128, mask_u8x16));
+    v128_t const a_high_i8x16 = wasm_i8x16_relaxed_swizzle(lut_i8x16, wasm_u8x16_shr(a_vec.v128, 4));
+    v128_t const b_high_i8x16 = wasm_i8x16_relaxed_swizzle(lut_i8x16, wasm_u8x16_shr(b_vec.v128, 4));
+    v128_t const low_i8x16 = wasm_i8x16_abs(wasm_i8x16_sub(a_low_i8x16, b_low_i8x16));
+    v128_t const high_i8x16 = wasm_i8x16_abs(wasm_i8x16_sub(a_high_i8x16, b_high_i8x16));
+    sum_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(low_i8x16, low_i8x16, sum_i32x4);
+    sum_i32x4 = wasm_i32x4_relaxed_dot_i8x16_i7x16_add(high_i8x16, high_i8x16, sum_i32x4);
+    if (n) goto nk_sqeuclidean_e2m1_v128relaxed_cycle;
+
+    // Doubled operands make every squared difference 4× too large
+    *result = (nk_f32_t)nk_reduce_add_u32x4_v128_(sum_i32x4) * 0.25f;
+    return nk_success_k;
+}
+
 #pragma endregion FP8 Floats
 #pragma region I8 and U8 Integers
 

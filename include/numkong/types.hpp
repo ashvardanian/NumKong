@@ -5207,6 +5207,7 @@ struct u1x8_t {
 
     using dot_result_t = u32_t;           // `nk_dot_u1` output
     using squared_norm_t = u32_t;         // `nk_dots_pack_u1_best` column popcount
+    using sqeuclidean_result_t = u32_t;   // `nk_sqeuclidean_u1` output
     using hamming_result_t = u32_t;       // `nk_hamming_u1` output
     using jaccard_result_t = f32_t;       // `nk_jaccard_u1` output
     using reduce_moments_sum_t = u64_t;   // `nk_reduce_moments_u1` sum output
@@ -5214,6 +5215,7 @@ struct u1x8_t {
     using reduce_minmax_value_t = u8_t;   // `nk_reduce_minmax_u1` value output
 
     using dot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_u32_t *, nk_stream_t);
+    using sqeuclidean_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_u32_t *, nk_stream_t);
     using hamming_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_u32_t *, nk_stream_t);
     using jaccard_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
     using reduce_moments_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_u64_t *, nk_u64_t *,
@@ -5580,12 +5582,14 @@ struct e2m1x2_t {
 
     using dot_result_t = f32_t;           // `nk_dot_e2m1` output
     using squared_norm_t = f32_t;         // `nk_dots_pack_e2m1_best` column sum of squares
+    using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_e2m1` output
     using euclidean_result_t = f32_t;     // `nk_euclideans_packed_e2m1` output
     using angular_result_t = f32_t;       // `nk_angulars_packed_e2m1` output
     using reduce_moments_sum_t = f32_t;   // `nk_reduce_moments_e2m1_serial` sum output
     using reduce_moments_sumsq_t = f32_t; // `nk_reduce_moments_e2m1_serial` sumsq output
 
     using dot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using sqeuclidean_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
     using reduce_moments_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
                                                     nk_stream_t);
     using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);

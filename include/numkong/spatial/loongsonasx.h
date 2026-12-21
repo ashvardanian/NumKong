@@ -496,6 +496,35 @@ nk_angular_u8_loongsonasx_cycle:
     *result = nk_angular_normalize_i32_loongsonasx_(dot, a_sq, b_sq);
     return nk_success_k;
 }
+
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_loongsonasx(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n,
+                                                      nk_u32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
+    __m256i differences_u64x4 = __lasx_xvreplgr2vr_d(0);
+    nk_b256_vec_t a_vec, b_vec;
+
+nk_sqeuclidean_u1_loongsonasx_cycle:
+    if (n_bytes < 32) {
+        nk_partial_load_b8x32_loongsonasx_(a, &a_vec, n_bytes);
+        nk_partial_load_b8x32_loongsonasx_(b, &b_vec, n_bytes);
+        n_bytes = 0;
+    }
+    else {
+        nk_load_b256_loongsonasx_(a, &a_vec);
+        nk_load_b256_loongsonasx_(b, &b_vec);
+        a += 32, b += 32, n_bytes -= 32;
+    }
+    differences_u64x4 = __lasx_xvadd_d(differences_u64x4, __lasx_xvpcnt_d(__lasx_xvxor_v(a_vec.ymm, b_vec.ymm)));
+    if (n_bytes) goto nk_sqeuclidean_u1_loongsonasx_cycle;
+
+    nk_b256_vec_t differences_vec;
+    differences_vec.ymm = differences_u64x4;
+    *result = (nk_u32_t)(differences_vec.u64s[0] + differences_vec.u64s[1] + differences_vec.u64s[2] +
+                         differences_vec.u64s[3]);
+    return nk_success_k;
+}
 #endif // NUMKONG_FAMILY_SPATIAL
 
 #pragma endregion I8 and U8 Integers

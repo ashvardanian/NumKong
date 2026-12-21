@@ -438,6 +438,23 @@ nk_define_sqeuclidean_serial_(e3m2, f32)                                 // nk_s
 nk_define_euclidean_(e3m2, f32, f32, f32, nk_e3m2_to_f32_serial_, nk_sqrt_f32_serial_) // nk_euclidean_e3m2_serial
 #endif
 
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_serial(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                   nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_assert_dims_(n, nk_e2m1_k);
+    nk_size_t const pairs = n / NUMKONG_NIBBLES_PER_BYTE;
+    nk_u32_t sum = 0;
+    for (nk_size_t i = 0; i != pairs; ++i) {
+        nk_i32_t const low = nk_e2m1_nibble_to_i8x2_serial_(a[i]) - nk_e2m1_nibble_to_i8x2_serial_(b[i]);
+        nk_i32_t const high = nk_e2m1_nibble_to_i8x2_serial_(a[i] >> 4) - nk_e2m1_nibble_to_i8x2_serial_(b[i] >> 4);
+        sum += (nk_u32_t)(low * low + high * high);
+    }
+    // Doubled operands make every squared difference 4× too large
+    *result = (nk_f32_t)sum * 0.25f;
+    return nk_success_k;
+}
+
 #if NUMKONG_DTYPE_I8
 nk_define_angular_(i8, u32, i32, f32, nk_assign_from_to_, nk_rsqrt_f32_serial_) // nk_angular_i8_serial
 nk_define_sqeuclidean_serial_(i8, u32)                                    // nk_sqeuclidean_i8_serial
@@ -536,6 +553,18 @@ NUMKONG_API nk_status_t nk_angular_u4_serial(nk_u4x2_t const *a, nk_u4x2_t const
                                         nk_rsqrt_f32_serial_((nk_f32_t)b_norm_sq);
         *result = unclipped < 0 ? 0 : unclipped;
     }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_serial(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_assert_dims_(n, nk_u1_k);
+    nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
+    nk_u32_t differences = 0;
+    for (nk_size_t i = 0; i != n_bytes; ++i) differences += nk_u1x8_popcount_(a[i] ^ b[i]);
+    *result = differences;
     return nk_success_k;
 }
 

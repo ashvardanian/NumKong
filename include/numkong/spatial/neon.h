@@ -1132,6 +1132,30 @@ nk_angular_e5m2_neon_cycle:
 }
 
 #pragma endregion F16 and BF16 Floats
+
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_neon(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
+    nk_u32_t differences = 0;
+    nk_size_t i = 0;
+    // Each byte holds up to 8 differences, so 31 steps of 16 bytes fit the U8 lanes
+    while (i + 16 <= n_bytes) {
+        uint8x16_t popcount_u8x16 = vdupq_n_u8(0);
+        for (nk_size_t cycle = 0; cycle < 31 && i + 16 <= n_bytes; ++cycle, i += 16)
+            popcount_u8x16 = vaddq_u8(popcount_u8x16, vcntq_u8(veorq_u8(vld1q_u8(a + i), vld1q_u8(b + i))));
+        differences += (nk_u32_t)vaddlvq_u8(popcount_u8x16);
+    }
+    if (i != n_bytes) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_neon_(a + i, &a_vec, n_bytes - i);
+        nk_partial_load_b8x16_neon_(b + i, &b_vec, n_bytes - i);
+        differences += (nk_u32_t)vaddlvq_u8(vcntq_u8(veorq_u8(a_vec.u8x16, b_vec.u8x16)));
+    }
+    *result = differences;
+    return nk_success_k;
+}
 #endif // NUMKONG_FAMILY_SPATIAL
 
 /** One pass over two NVFP4 rows: their dot in every lane of @p dots_vec, the first's squared norm

@@ -525,8 +525,35 @@ nk_angular_i8_v128_cycle:
     *result = nk_angular_normalize_f32_v128_((nk_f32_t)dot_ab_total, (nk_f32_t)dot_aa_total, (nk_f32_t)dot_bb_total);
     return nk_success_k;
 }
+
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_v128(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
+    nk_u32_t differences = 0;
+    nk_size_t i = 0;
+    // Each byte holds up to 8 differences, so 31 steps of 16 bytes fit the U8 lanes
+    while (i + 16 <= n_bytes) {
+        v128_t popcount_u8x16 = wasm_i8x16_splat(0);
+        for (nk_size_t cycle = 0; cycle < 31 && i + 16 <= n_bytes; ++cycle, i += 16)
+            popcount_u8x16 = wasm_i8x16_add(
+                popcount_u8x16, wasm_i8x16_popcnt(wasm_v128_xor(wasm_v128_load(a + i), wasm_v128_load(b + i))));
+        differences += nk_reduce_add_u8x16_v128_(popcount_u8x16);
+    }
+    if (i != n_bytes) {
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_v128_(a + i, &a_vec, n_bytes - i);
+        nk_partial_load_b8x16_v128_(b + i, &b_vec, n_bytes - i);
+        differences += nk_reduce_add_u8x16_v128_(wasm_i8x16_popcnt(wasm_v128_xor(a_vec.v128, b_vec.v128)));
+    }
+    *result = differences;
+    return nk_success_k;
+}
 #endif // NUMKONG_FAMILY_SPATIAL
 #endif // NUMKONG_TARGET_V128
+
+
 
 #if defined(__clang__)
 #pragma clang attribute pop

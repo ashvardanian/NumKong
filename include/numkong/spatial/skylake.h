@@ -746,6 +746,46 @@ nk_angular_e3m2_skylake_cycle:
     return nk_success_k;
 }
 
+NUMKONG_API nk_status_t nk_sqeuclidean_e2m1_skylake(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
+                                                    nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    __m512i const lut_i8x64 = _mm512_broadcast_i32x4(
+        _mm_setr_epi8(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12));
+    __m512i const mask_u8x64 = _mm512_set1_epi8(0x0F);
+    __m512i sum_i32x16 = _mm512_setzero_si512();
+    nk_b512_vec_t a_vec, b_vec;
+
+nk_sqeuclidean_e2m1_skylake_cycle:
+    if (n < 128) {
+        nk_partial_load_b4x128_skylake_(a, &a_vec, n);
+        nk_partial_load_b4x128_skylake_(b, &b_vec, n);
+        n = 0;
+    }
+    else {
+        nk_load_b512_skylake_(a, &a_vec);
+        nk_load_b512_skylake_(b, &b_vec);
+        a += 64, b += 64, n -= 128;
+    }
+    __m512i const a_low_i8x64 = _mm512_shuffle_epi8(lut_i8x64, _mm512_and_si512(a_vec.zmm, mask_u8x64));
+    __m512i const b_low_i8x64 = _mm512_shuffle_epi8(lut_i8x64, _mm512_and_si512(b_vec.zmm, mask_u8x64));
+    __m512i const a_high_i8x64 = _mm512_shuffle_epi8(lut_i8x64,
+                                                     _mm512_and_si512(_mm512_srli_epi16(a_vec.zmm, 4), mask_u8x64));
+    __m512i const b_high_i8x64 = _mm512_shuffle_epi8(lut_i8x64,
+                                                     _mm512_and_si512(_mm512_srli_epi16(b_vec.zmm, 4), mask_u8x64));
+    __m512i const low_i8x64 = _mm512_abs_epi8(_mm512_sub_epi8(a_low_i8x64, b_low_i8x64));
+    __m512i const high_i8x64 = _mm512_abs_epi8(_mm512_sub_epi8(a_high_i8x64, b_high_i8x64));
+    __m512i const low_i16x32 = _mm512_maddubs_epi16(low_i8x64, low_i8x64);
+    __m512i const high_i16x32 = _mm512_maddubs_epi16(high_i8x64, high_i8x64);
+    __m512i const squares_i32x16 = _mm512_madd_epi16(_mm512_add_epi16(low_i16x32, high_i16x32), _mm512_set1_epi16(1));
+    sum_i32x16 = _mm512_add_epi32(sum_i32x16, squares_i32x16);
+    if (n) goto nk_sqeuclidean_e2m1_skylake_cycle;
+
+    // Doubled operands make every squared difference 4× too large
+    *result = (nk_f32_t)(nk_u32_t)_mm512_reduce_add_epi32(sum_i32x16) * 0.25f;
+    return nk_success_k;
+}
+
 #pragma endregion F16 and BF16 Floats
 #endif // NUMKONG_FAMILY_SPATIAL
 

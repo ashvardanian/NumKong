@@ -100,10 +100,12 @@ expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &
     else if constexpr (std::is_same_v<value_type_, e5m2_t>) return call(nk_sqeuclidean_e5m2_best);
     else if constexpr (std::is_same_v<value_type_, e2m3_t>) return call(nk_sqeuclidean_e2m3_best);
     else if constexpr (std::is_same_v<value_type_, e3m2_t>) return call(nk_sqeuclidean_e3m2_best);
+    else if constexpr (std::is_same_v<value_type_, e2m1x2_t>) return call(nk_sqeuclidean_e2m1_best);
     else if constexpr (std::is_same_v<value_type_, i8_t>) return call(nk_sqeuclidean_i8_best);
     else if constexpr (std::is_same_v<value_type_, u8_t>) return call(nk_sqeuclidean_u8_best);
     else if constexpr (std::is_same_v<value_type_, i4x2_t>) return call(nk_sqeuclidean_i4_best);
     else if constexpr (std::is_same_v<value_type_, u4x2_t>) return call(nk_sqeuclidean_u4_best);
+    else if constexpr (std::is_same_v<value_type_, u1x8_t>) return call(nk_sqeuclidean_u1_best);
     else static_assert(false, "nk_sqeuclidean has no kernel for this dtype");
 }
 
