@@ -368,8 +368,7 @@ NUMKONG_INLINE void nk_euclideans_scaled_finish_row_sapphireamx_(nk_f32_t *value
 NUMKONG_INLINE void nk_angulars_packed_finalize_bf16_sapphireamx_(nk_bf16_t const *a, void const *b_packed, nk_f32_t *c,
                                                                   nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                                   nk_size_t a_stride_elements, nk_size_t c_stride) {
-    nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
-    nk_f32_t const *b_norms = (nk_f32_t const *)((char const *)b_packed + header->norms_byte_offset);
+    nk_f32_t const *b_norms = nk_dots_bf16_packed_norms_sapphireamx_(b_packed);
     int const columns_in_range = nk_cross_all_in_range_bf16_serial_(b_norms, columns, depth);
     for (nk_size_t row = 0; row < rows; row++) {
         nk_f32_t query_norm_sq = nk_dots_reduce_sumsq_bf16_skylake_(a + row * a_stride_elements, depth,
@@ -392,8 +391,7 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_bf16_sapphireamx_(nk_bf16_t co
                                                                     nk_f32_t *c, nk_size_t rows, nk_size_t columns,
                                                                     nk_size_t depth, nk_size_t a_stride_elements,
                                                                     nk_size_t c_stride) {
-    nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
-    nk_f32_t const *b_norms = (nk_f32_t const *)((char const *)b_packed + header->norms_byte_offset);
+    nk_f32_t const *b_norms = nk_dots_bf16_packed_norms_sapphireamx_(b_packed);
     int const columns_in_range = nk_cross_all_in_range_bf16_serial_(b_norms, columns, depth);
     for (nk_size_t row = 0; row < rows; row++) {
         nk_f32_t query_norm_sq = nk_dots_reduce_sumsq_bf16_skylake_(a + row * a_stride_elements, depth,
