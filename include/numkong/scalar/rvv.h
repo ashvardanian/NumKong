@@ -30,6 +30,7 @@ extern "C" {
 
 /** Reciprocal square root of @p number: a 7-bit @c vfrsqrt7 estimate and two Newton steps. */
 NUMKONG_INLINE nk_f32_t nk_rsqrt_f32_rvv_(nk_f32_t number) {
+    if (number == 0.f) return 1.f / number;
     nk_fui32_t conv;
     conv.f = number;
     nk_u32_t const result_mask = (nk_u32_t)0 - (conv.u != 0x7F800000u);
