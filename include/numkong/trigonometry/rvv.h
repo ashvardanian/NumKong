@@ -28,7 +28,7 @@
  *  __riscv_vfmadd_vv_f32m4                 FMA: a = a*b + c (Horner step)
  *  __riscv_vfmacc_vv_f32m4                 FMA: a = b*c + a (accumulate form)
  *  __riscv_vfnmsac_vf_f32m4                FNMS: a = a - b*c (range reduction)
- *  __riscv_vfcvt_x_f_v_i32m4              Round-to-nearest float → int
+ *  __riscv_vfcvt_x_f_v_i32m4_rm           Round-to-nearest-even float → int
  *  __riscv_vfcvt_f_x_v_f32m4              Int → float conversion
  *  __riscv_vfabs_v_f32m4                   Absolute value
  *  __riscv_vmerge_vvm_f32m4                Conditional select (blend)
@@ -66,8 +66,8 @@ NUMKONG_INLINE vfloat32m4_t nk_f32m4_sin_rvv_(vfloat32m4_t angles_f32m4, nk_size
 
     // Range reduce: round(angle / pi)
     vfloat32m4_t quotients_f32m4 = __riscv_vfmul_vf_f32m4(angles_f32m4, pi_recip, vector_length);
-    // vfcvt_x_f rounds to nearest integer by default (RNE)
-    vint32m4_t rounded_i32m4 = __riscv_vfcvt_x_f_v_i32m4(quotients_f32m4, vector_length);
+    // Pin RNE explicitly so caller frm does not alter range reduction
+    vint32m4_t rounded_i32m4 = __riscv_vfcvt_x_f_v_i32m4_rm(quotients_f32m4, __RISCV_FRM_RNE, vector_length);
     vfloat32m4_t rounded_f32m4 = __riscv_vfcvt_f_x_v_f32m4(rounded_i32m4, vector_length);
 
     // Cody-Waite range reduction: reduced = angle - rounded * (pi_high + pi_low + pi_lowest)
@@ -103,7 +103,7 @@ NUMKONG_INLINE vfloat32m4_t nk_f32m4_cos_rvv_(vfloat32m4_t angles_f32m4, nk_size
     // Compute round((angle / pi) - 0.5)
     vfloat32m4_t quotients_f32m4 = __riscv_vfsub_vf_f32m4(__riscv_vfmul_vf_f32m4(angles_f32m4, pi_recip, vector_length),
                                                           0.5f, vector_length);
-    vint32m4_t rounded_i32m4 = __riscv_vfcvt_x_f_v_i32m4(quotients_f32m4, vector_length);
+    vint32m4_t rounded_i32m4 = __riscv_vfcvt_x_f_v_i32m4_rm(quotients_f32m4, __RISCV_FRM_RNE, vector_length);
     vfloat32m4_t rounded_f32m4 = __riscv_vfcvt_f_x_v_f32m4(rounded_i32m4, vector_length);
 
     // Reduce by the odd multiple of π/2, never subtracting a rounded π/2 on its own
@@ -280,8 +280,8 @@ NUMKONG_INLINE vfloat64m4_t nk_f64m4_sin_rvv_(vfloat64m4_t angles_radians_f64m4,
 
     // Compute round(angle / pi)
     vfloat64m4_t quotients_f64m4 = __riscv_vfmul_vf_f64m4(angles_radians_f64m4, pi_recip, vector_length);
-    // Round to nearest: vfcvt_x_f rounds to nearest (RNE), then convert back
-    vint64m4_t rounded_i64m4 = __riscv_vfcvt_x_f_v_i64m4(quotients_f64m4, vector_length);
+    // Round to nearest-even explicitly, then convert back
+    vint64m4_t rounded_i64m4 = __riscv_vfcvt_x_f_v_i64m4_rm(quotients_f64m4, __RISCV_FRM_RNE, vector_length);
     vfloat64m4_t rounded_f64m4 = __riscv_vfcvt_f_x_v_f64m4(rounded_i64m4, vector_length);
 
     // Two-step Cody-Waite reduction: angle - rounded * pi_high - rounded * pi_low
@@ -353,7 +353,7 @@ NUMKONG_INLINE vfloat64m4_t nk_f64m4_cos_rvv_(vfloat64m4_t angles_radians_f64m4,
     // Compute 2 * round(angle / pi - 0.5) + 1
     vfloat64m4_t quotients_f64m4 = __riscv_vfsub_vf_f64m4(
         __riscv_vfmul_vf_f64m4(angles_radians_f64m4, pi_recip, vector_length), 0.5, vector_length);
-    vint64m4_t rounded_i64m4 = __riscv_vfcvt_x_f_v_i64m4(quotients_f64m4, vector_length);
+    vint64m4_t rounded_i64m4 = __riscv_vfcvt_x_f_v_i64m4_rm(quotients_f64m4, __RISCV_FRM_RNE, vector_length);
     vfloat64m4_t rounded_f64m4 = __riscv_vfcvt_f_x_v_f64m4(rounded_i64m4, vector_length);
     // rounded_quotients = 2 * rounded + 1
     vfloat64m4_t rounded_quotients_f64m4 = __riscv_vfmadd_vf_f64m4(
@@ -366,7 +366,7 @@ NUMKONG_INLINE vfloat64m4_t nk_f64m4_cos_rvv_(vfloat64m4_t angles_radians_f64m4,
 
     // If (rounded_quotients & 2) == 0, negate the angle
     // We need the integer version of rounded_quotients for the bit check
-    vint64m4_t quotients_i64m4 = __riscv_vfcvt_x_f_v_i64m4(rounded_quotients_f64m4, vector_length);
+    vint64m4_t quotients_i64m4 = __riscv_vfcvt_x_f_v_i64m4_rm(rounded_quotients_f64m4, __RISCV_FRM_RNE, vector_length);
     vuint64m4_t bit2_u64m4 = __riscv_vand_vx_u64m4(__riscv_vreinterpret_v_i64m4_u64m4(quotients_i64m4), 2,
                                                    vector_length);
     vbool16_t flip_mask_b16 = __riscv_vmseq_vx_u64m4_b16(bit2_u64m4, 0, vector_length);
@@ -596,7 +596,7 @@ NUMKONG_INLINE vfloat64m4_t nk_f64m4_atan2_rvv_(vfloat64m4_t ys_inputs_f64m4, vf
 
 NUMKONG_INLINE vfloat32m2_t nk_f32m2_sin_for_f16_rvv_(vfloat32m2_t angles_f32m2, nk_size_t vector_length) {
     vfloat32m2_t quotients_f32m2 = __riscv_vfmul_vf_f32m2(angles_f32m2, 0.31830988618379067154f, vector_length);
-    vint32m2_t rounded_i32m2 = __riscv_vfcvt_x_f_v_i32m2(quotients_f32m2, vector_length);
+    vint32m2_t rounded_i32m2 = __riscv_vfcvt_x_f_v_i32m2_rm(quotients_f32m2, __RISCV_FRM_RNE, vector_length);
     vfloat32m2_t rounded_f32m2 = __riscv_vfcvt_f_x_v_f32m2(rounded_i32m2, vector_length);
 
     // π in two parts, one FMA each
@@ -623,7 +623,7 @@ NUMKONG_INLINE vfloat32m2_t nk_f32m2_sin_for_f16_rvv_(vfloat32m2_t angles_f32m2,
 NUMKONG_INLINE vfloat32m2_t nk_f32m2_cos_for_f16_rvv_(vfloat32m2_t angles_f32m2, nk_size_t vector_length) {
     vfloat32m2_t quotients_f32m2 = __riscv_vfsub_vf_f32m2(
         __riscv_vfmul_vf_f32m2(angles_f32m2, 0.31830988618379067154f, vector_length), 0.5f, vector_length);
-    vint32m2_t rounded_i32m2 = __riscv_vfcvt_x_f_v_i32m2(quotients_f32m2, vector_length);
+    vint32m2_t rounded_i32m2 = __riscv_vfcvt_x_f_v_i32m2_rm(quotients_f32m2, __RISCV_FRM_RNE, vector_length);
     vfloat32m2_t rounded_f32m2 = __riscv_vfcvt_f_x_v_f32m2(rounded_i32m2, vector_length);
 
     // Reduce by the odd multiple of π/2, never subtracting a rounded π/2 on its own
