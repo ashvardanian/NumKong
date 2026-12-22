@@ -559,6 +559,9 @@ assert sums.shape == sums_of_squares.shape == (3,)
 
 Pass `keepdims=True` to retain the reduced axes with length one, and `out` with a pair of tensors to write into them.
 
+`nk.histogram_u8(a)` counts all entries in a C-contiguous uint8 buffer into 256 uint64 bins.
+For example, `np.asarray(nk.histogram_u8(x))[255]` gives the number of 255 values in the array above.
+
 ## Min/Max Reductions
 
 Min/max reductions are in a separate section because they cover strided reduction cases.
