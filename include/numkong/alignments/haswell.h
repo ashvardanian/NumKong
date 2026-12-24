@@ -27,7 +27,6 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_HASWELL // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("avx2,f16c,fma,bmi,bmi2"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -267,7 +266,9 @@ NUMKONG_INLINE void nk_superposition_chains_haswell_(nk_alignments_chain_serial_
     *rmsd = nk_superposition_rmsd_serial_(&pass, nk_superposition_residuals_haswell_(&pass));
 }
 
+#if NUMKONG_TARGET_HASWELL
 #if NUMKONG_FAMILY_ALIGNMENTS
+
 NUMKONG_API nk_status_t nk_superposition_f64_haswell(nk_f64_t const *a_points, nk_size_t a_count,
                                                      nk_f64_t const *b_points, nk_size_t b_count,
                                                      nk_u32_t const *pairs_a, nk_u32_t const *pairs_b, nk_size_t pairs,
@@ -427,14 +428,16 @@ NUMKONG_API nk_status_t nk_warping_f32_haswell(nk_f32_t const *costs, nk_size_t 
     *result = nk_warping_finish_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_ALIGNMENTS
+
+#endif // NUMKONG_TARGET_HASWELL
 
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_HASWELL
 
 #if defined(__cplusplus)
 } // extern "C"

@@ -25,7 +25,6 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_V128RELAXED // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("relaxed-simd"))), apply_to = function)
 #endif
@@ -265,7 +264,9 @@ NUMKONG_INLINE void nk_superposition_chains_v128relaxed_(nk_alignments_chain_ser
     *rmsd = nk_superposition_rmsd_serial_(&pass, nk_superposition_residuals_v128relaxed_(&pass));
 }
 
+#if NUMKONG_TARGET_V128RELAXED
 #if NUMKONG_FAMILY_ALIGNMENTS
+
 NUMKONG_API nk_status_t nk_superposition_f64_v128relaxed(nk_f64_t const *a_points, nk_size_t a_count,
                                                          nk_f64_t const *b_points, nk_size_t b_count,
                                                          nk_u32_t const *pairs_a, nk_u32_t const *pairs_b,
@@ -427,12 +428,14 @@ NUMKONG_API nk_status_t nk_warping_f32_v128relaxed(nk_f32_t const *costs, nk_siz
     *result = nk_warping_finish_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_ALIGNMENTS
+
+#endif // NUMKONG_TARGET_V128RELAXED
 
 #if defined(__clang__)
 #pragma clang attribute pop
 #endif
-#endif // NUMKONG_TARGET_V128RELAXED
 
 #if defined(__cplusplus)
 } // extern "C"
