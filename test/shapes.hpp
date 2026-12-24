@@ -1555,28 +1555,37 @@ status_t shapes_transport_reference(std::span<shapes_reference_cloud_<reference_
     return status_t::success_k;
 }
 
+/** Restores one packed cloud through @p kernel into @p points. */
+template <typename kernel_type_, typename points_type_>
+nk_status_t shapes_unpack_cloud(kernel_type_ kernel, shapes_cloud_t cloud, points_type_ *points) noexcept {
+    return kernel(cloud.host, cloud.device, cloud.index, points, nullptr);
+}
+
 /** Reads the point count, centroid, frame 𝑄, scale, spreads and largest radius of a raw kernel pack
- *  through the host packed-shape kernel of the capabilities under test; any output may be null. */
+ *  through the host pose reader from the host block alone; any output may be null. */
 template <typename scalar_type_>
-nk::status_t shapes_packed_shape(void const *packed, nk_size_t *points,
+nk::status_t shapes_packed_poses(shapes_cloud_t cloud, nk_size_t *points,
                                  typename scalar_type_::shapes_distance_t *centroid,
                                  typename scalar_type_::shapes_distance_t *frame,
                                  typename scalar_type_::shapes_distance_t *scale,
                                  typename scalar_type_::shapes_distance_t *spreads,
                                  typename scalar_type_::shapes_distance_t *max_radius) noexcept {
     using raw_t = typename scalar_type_::shapes_distance_t::raw_t;
+    nk_size_t clouds = 0;
+    nk_shapes_packed_shape(cloud.host, &clouds, nullptr, nullptr);
+    if (cloud.index >= clouds) return nk::status_t::unexpected_dimensions_k;
     return static_cast<nk::status_t>(
-        host_kernel<typename scalar_type_::shapes_packed_shape_kernel_t, scalar_type_>(nk_kernel_shapes_packed_shape_k)(
-            packed, points, reinterpret_cast<raw_t *>(centroid), reinterpret_cast<raw_t *>(frame),
+        host_kernel<typename scalar_type_::shapes_packed_poses_kernel_t, scalar_type_>(nk_kernel_shapes_packed_poses_k)(
+            cloud.host, points, reinterpret_cast<raw_t *>(centroid), reinterpret_cast<raw_t *>(frame),
             reinterpret_cast<raw_t *>(scale), reinterpret_cast<raw_t *>(spreads), reinterpret_cast<raw_t *>(max_radius),
-            nullptr));
+            cloud.index, cloud.index + 1));
 }
 
 /** Largest point norm of a raw kernel pack, or NaN when the header cannot be read. */
 template <typename scalar_type_>
-nk_f64_t shapes_packed_radius(void const *packed) noexcept {
+nk_f64_t shapes_packed_radius(shapes_cloud_t cloud) noexcept {
     typename scalar_type_::shapes_distance_t max_radius {};
-    nk::status_t const status = shapes_packed_shape<scalar_type_>(packed, nullptr, nullptr, nullptr, nullptr, nullptr,
+    nk::status_t const status = shapes_packed_poses<scalar_type_>(cloud, nullptr, nullptr, nullptr, nullptr, nullptr,
                                                                   &max_radius);
     return nk::succeeded(status) ? to_double(max_radius) : std::numeric_limits<nk_f64_t>::quiet_NaN();
 }

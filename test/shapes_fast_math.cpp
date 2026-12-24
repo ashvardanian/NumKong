@@ -22,28 +22,25 @@
 namespace ashvardanian::numkong::test {
 namespace {
 
-/** Packs @p points of @p scalar_type_ from @p cloud into @p storage, and returns the pack, or
- *  null. */
+/** Packs @p points of @p scalar_type_ from @p cloud as one cloud, or none when packing fails. */
 template <typename scalar_type_>
-void const *pack_points(typename scalar_type_::raw_t const *cloud, std::size_t points, nk::vector<nk::byte_t> &storage,
-                        typename scalar_type_::shapes_pack_size_kernel_t pack_size,
-                        typename scalar_type_::shapes_pack_kernel_t pack) {
-    nk_workspace_t workspace {};
-    if (pack_size(points, &workspace) != nk_success_k) return nullptr;
-    resize_vector(storage, workspace.device.fastest_bytes);
-    void *packed = storage.raw_values_data();
-    return pack(cloud, points, packed, nullptr) == nk_success_k ? packed : nullptr;
+tier_clouds<scalar_type_> pack_points(typename scalar_type_::raw_t const *cloud, std::size_t points,
+                                      typename scalar_type_::shapes_pack_size_kernel_t pack_size,
+                                      typename scalar_type_::shapes_pack_kernel_t pack) {
+    std::array<std::span<scalar_type_ const>, 1> const spans {
+        {{reinterpret_cast<scalar_type_ const *>(cloud), points * 3}}};
+    auto [packs, status] = tier_clouds<scalar_type_>::make(spans, {}, pack_size, pack);
+    return nk::failed(status) ? tier_clouds<scalar_type_> {} : std::move(packs);
 }
 
-/** Packs @p points of @p scalar_type_ from @p coordinates into @p storage, as @ref pack_points
- *  does. */
+/** Packs @p points of @p scalar_type_ from @p coordinates, as @ref pack_points does. */
 template <typename scalar_type_>
-void const *pack_cloud(nk_f64_t const *coordinates, std::size_t points, nk::vector<nk::byte_t> &storage,
-                       typename scalar_type_::shapes_pack_size_kernel_t pack_size,
-                       typename scalar_type_::shapes_pack_kernel_t pack) {
+tier_clouds<scalar_type_> pack_cloud(nk_f64_t const *coordinates, std::size_t points,
+                                     typename scalar_type_::shapes_pack_size_kernel_t pack_size,
+                                     typename scalar_type_::shapes_pack_kernel_t pack) {
     nk::vector<scalar_type_> cloud = make_vector<scalar_type_>(points * 3);
     for (std::size_t index = 0; index != points * 3; ++index) cloud[index] = narrow<scalar_type_>(coordinates[index]);
-    return pack_points<scalar_type_>(cloud.raw_values_data(), points, storage, pack_size, pack);
+    return pack_points<scalar_type_>(cloud.raw_values_data(), points, pack_size, pack);
 }
 
 /** Packing rescales clouds in the top binade of @p scalar_type_ , where their rotated points or
@@ -59,7 +56,6 @@ error_stats_t test_shapes_fast_math(typename scalar_type_::shapes_pack_size_kern
     using distance_wrapper_t = typename scalar_type_::shapes_distance_t;
     using distance_t = typename distance_wrapper_t::raw_t;
     error_stats_t stats(comparison_family_t::bounded_k);
-    nk::vector<nk::byte_t> row_storage, column_storage;
     distance_t const unbounded = std::numeric_limits<distance_t>::infinity();
     distance_t distance;
     nk_f32_t rotation[9];
@@ -96,13 +92,13 @@ error_stats_t test_shapes_fast_math(typename scalar_type_::shapes_pack_size_kern
         };
         for (case_t const &test_case : {case_t {pack, half, 4, (edges[shape] / 2) * largest},
                                         case_t {pack_normalized, origin, 1, largest / std::sqrt(squares / 4)}}) {
-            void const *row = pack_cloud<scalar_type_>(cloud, 4, row_storage, pack_size, test_case.packer);
-            void const *column = pack_cloud<scalar_type_>(test_case.coordinates, test_case.points, column_storage,
-                                                          pack_size, test_case.packer);
-            if (!stats.expect_true(row && column, "a range-edge cloud did not pack")) return stats;
+            auto const row = pack_cloud<scalar_type_>(cloud, 4, pack_size, test_case.packer);
+            auto const column = pack_cloud<scalar_type_>(test_case.coordinates, test_case.points, pack_size,
+                                                         test_case.packer);
+            if (!stats.expect_true(row.size() && column.size(), "a range-edge cloud did not pack")) return stats;
             distance = std::numeric_limits<distance_t>::quiet_NaN();
-            stats.expect_status(hausdorffs(&row, 1, &column, 1, 4, test_case.points, &distance, sizeof(distance),
-                                           rotation, &unbounded, nullptr));
+            stats.expect_status(
+                shapes_verb(hausdorffs, row, column, &distance, sizeof(distance), rotation, &unbounded, nullptr));
             stats.expect_true(std::isfinite(distance) &&
                                   std::fabs(distance - test_case.expected) <= relative_bound * test_case.expected,
                               "a range-edge cloud scores off its exact distance");
@@ -129,15 +125,13 @@ error_stats_t test_shapes_fast_math(typename scalar_type_::shapes_pack_size_kern
         nk::vector<scalar_type_> const &row_cloud = finite || sweep.index % 2 == 0 ? special : clean;
         nk::vector<scalar_type_> const &column_cloud = finite || sweep.index % 2 == 1 ? special : clean;
         for (typename scalar_type_::shapes_pack_kernel_t const packer : {pack, pack_normalized}) {
-            void const *row = pack_points<scalar_type_>(row_cloud.raw_values_data(), points, row_storage, pack_size,
-                                                        packer);
-            void const *column = pack_points<scalar_type_>(column_cloud.raw_values_data(), points, column_storage,
-                                                           pack_size, packer);
-            if (!stats.expect_true(row && column, "a special-values cloud did not pack")) return stats;
+            auto const row = pack_points<scalar_type_>(row_cloud.raw_values_data(), points, pack_size, packer);
+            auto const column = pack_points<scalar_type_>(column_cloud.raw_values_data(), points, pack_size, packer);
+            if (!stats.expect_true(row.size() && column.size(), "a special-values cloud did not pack")) return stats;
             distance = 0;
             for (nk_f32_t &entry : rotation) entry = 0;
-            stats.expect_status(hausdorffs(&row, 1, &column, 1, points, points, &distance, sizeof(distance), rotation,
-                                           &unbounded, nullptr));
+            stats.expect_status(
+                shapes_verb(hausdorffs, row, column, &distance, sizeof(distance), rotation, &unbounded, nullptr));
             nk_f64_t const expected = finite ? 0 : std::numeric_limits<nk_f64_t>::quiet_NaN();
             nk_f64_t const bound = finite ? relative_bound * (packer == pack ? largest : 1) : 0;
             if (!special_value_holds(distance_wrapper_t::from_raw(distance), expected, bound))
@@ -157,16 +151,16 @@ error_stats_t test_coincident_fast_math(f16_t::shapes_pack_size_kernel_t pack_si
                                         f16_t::wassersteinprocrustes_packed_kernel_t transport) {
     error_stats_t stats(comparison_family_t::exact_k);
     nk_f64_t const points[3 * 3] = {1, 2, -3, 1, 2, -3, 1, 2, -3};
-    nk::vector<nk::byte_t> row_storage, column_storage, scratch;
-    void const *row = pack_cloud<f16_t>(points, 2, row_storage, pack_size, pack);
-    void const *column = pack_cloud<f16_t>(points, 3, column_storage, pack_size, pack);
-    if (!stats.expect_true(row && column, "a coincident cloud did not pack")) return stats;
+    nk::vector<nk::byte_t> scratch;
+    auto const row = pack_cloud<f16_t>(points, 2, pack_size, pack);
+    auto const column = pack_cloud<f16_t>(points, 3, pack_size, pack);
+    if (!stats.expect_true(row.size() && column.size(), "a coincident cloud did not pack")) return stats;
     nk_workspace_t workspace {};
     if (!stats.expect_status(workspace_query(2, 3, &workspace, nullptr))) return stats;
     resize_vector(scratch, workspace.device.fastest_bytes);
     nk_f32_t distance = std::numeric_limits<nk_f32_t>::quiet_NaN();
-    stats.expect_status(transport(&row, 1, &column, 1, 2, 3, &distance, sizeof(distance), nullptr, scratch.data(),
-                                  scratch.size_bytes(), nullptr));
+    stats.expect_status(shapes_verb(transport, row, column, &distance, sizeof(distance), nullptr, scratch.data(),
+                                    scratch.size_bytes(), nullptr));
     stats.expect_true(distance == 0, "coincident clouds score above zero");
     return stats;
 }

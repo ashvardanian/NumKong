@@ -155,8 +155,12 @@ The [alignments family](../alignments/README.md) runs the same warping and super
 
 A pack is opaque and, like the transport workspace and every NumKong buffer, starts on an `nk_default_alignment_k` boundary.
 Packing centers the cloud, rotates it onto the eigenvectors of its covariance in descending eigenvalue order, and rounds the result once into the input type.
-The pack keeps the centroid, the frame as a unit quaternion, the scale, the descending spreads of the packed points, and their largest norm, which `nk_shapes_packed_shape_*` reads.
+The pack keeps the centroid, the frame as a unit quaternion, the scale, the descending spreads of the packed points, and their largest norm, which `nk_shapes_packed_poses_*` reads from the host block.
 Every capability reads every pack, since the layout is shared, while each capability packs in its own arithmetic and rounds its own way.
+A pack owner holds two blocks: a host block with the sizes and poses host code reads, and a device block that kernels read, with its own copy of everything kernels need.
+A verb reads only the host block on the host and hands the device block to the kernel untouched, so a warmed GPU verb is a pure enqueue that never faults a pack page.
+A GPU pack queues the poses back into the host block behind its launch, so the readers take no stream and see them once that stream is done.
+Every verb takes a range of row clouds and scores it against every column cloud, so concurrent calls over disjoint row ranges of one result matrix are safe.
 
 Eigenvalues within $\tau$ of each other, relative to the largest, leave their eigenvectors to rounding, so packing settles them by higher moments, with $\tau = 2^{-16}$ for `f32` and `f64` inputs and $2^{-7}$ for `f16`, whose own rounding moves the moments by more.
 A tied plane around the third axis $c$ turns until the first harmonic of $w = x \cdot a + i \, x \cdot b$ to clear $\tau$ lies along $a$, and three tied axes first point $c$ at a point.
@@ -179,7 +183,7 @@ Normalized packing also divides the centered cloud by its RMS distance from the 
 A rotation between normalized packs takes column cloud $b$ onto row cloud $a$ as $a_i \approx (s_a / s_b) \, R \, (b_j - \bar{b}) + \bar{a}$.
 Every kind compares the packed coordinates, so it sees only shape between normalized packs, and mixing absolute and normalized packs in one call is the caller's choice.
 
-The spreads and largest radius that `nk_shapes_packed_shape_*` reads bound the expensive kinds from below, the way vector norms bound dot products:
+The spreads and largest radius that `nk_shapes_packed_poses_*` reads bound the expensive kinds from below, the way vector norms bound dot products:
 
 - Hausdorff ≥ $|r_a - r_b|$ over the largest radii
 - Wasserstein-Procrustes ≥ $\sqrt{\sum_k (\sqrt{\lambda_{a,k}} - \sqrt{\lambda_{b,k}})^2}$ over the descending spreads, from Gelbrich's bound between second moments
@@ -233,7 +237,8 @@ A simdgroup solves each flip of a pair by the serial network simplex in its own 
 The batched kernels spread a pair's 8 flips over the simdgroups of every threadgroup, and for Wasserstein-Procrustes the last flip to arrive at the pair's counter finishes it with the least flip.
 Gromov-Wasserstein runs its three Frank-Wolfe starts as the items of a second dispatch, each from its flip's plan, and the last start to arrive finishes the pair.
 The simdgroup entries a graph walk calls, `nk_wassersteinprocrustes_simdgroup_packed_f16_metal_` and `nk_gromovwassersteins_simdgroup_packed_f16_metal_`, run one pair on one simdgroup, or on every simdgroup of the threadgroup, which then meet in threadgroup memory.
-Pack tables, packs and outputs are unified memory, and a shared buffer's host address is never its GPU address, so the launcher resolves the allocations the packs lie in, at most 64 per call, and the kernels translate the tables through them.
+Each side's device block, holding its head and then its packs, the outputs and the workspace are unified memory, and the launcher binds each device block whole, so the kernels find every pack at the offset its head entry holds.
+The head reaches the device block by a staged copy that the pack encodes into its own command buffer ahead of its one dispatch.
 
 ### Exact Transport by Network Simplex
 
@@ -260,7 +265,7 @@ The workspace holds pair slots, each a counter and the records of its flips and 
 No call waits on the device: Wasserstein-Procrustes lists each chunk's pairs on the device by the class of their larger cloud, then one launch takes their flips from a queue word, the largest clouds first, with each warp's state in the workspace, or in shared memory where that keeps as many warps resident.
 Clouds past one block's shared memory take teams of blocks over the workspace instead.
 A launch sizes its states for the larger of `row_points` and `column_points`, refuses a workspace short of that, and takes as many pair slots as the workspace holds beside them, down to one.
-Pack tables, packs, outputs and workspace are device memory, so the host cannot check a pack against its side's size, and a pair above it gets a NaN.
+Each side's device block, holding its head and then its packs, the outputs and the workspace are device memory, so the host cannot check a pack against its side's size, and a pair above it gets a NaN.
 
 ### Canonical Pair Order
 

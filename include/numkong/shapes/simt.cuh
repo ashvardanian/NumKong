@@ -140,7 +140,7 @@ enum {
     /** Bytes where a team of several blocks meets: the barrier, then 2 argmins and 10 sums of
      *  doubles per block, then the argmins' indices. */
     nk_shapes_meeting_bytes_simt_k = 64 + (2 + nk_shapes_team_values_simt_k) * nk_shapes_team_blocks_simt_k * 8 +
-        2 * nk_shapes_team_blocks_simt_k * 4,
+                                     2 * nk_shapes_team_blocks_simt_k * 4,
 };
 
 /** Bytes of a block's team scratch in shared memory for @p threads threads. */
@@ -167,6 +167,12 @@ NUMKONG_CONSTEXPR nk_size_t nk_shapes_state_bytes_simt_(nk_size_t rows, nk_size_
 NUMKONG_INLINE nk_size_t nk_shapes_team_bytes_simt_(nk_size_t rows, nk_size_t columns, nk_size_t threads,
                                                     nk_size_t point_bytes) {
     return nk_shapes_scratch_bytes_simt_(threads) + nk_shapes_state_bytes_simt_(rows, columns, point_bytes);
+}
+
+/** The pack of cloud @p index of @p packs, as @c nk_shapes_pack_serial_ finds it on the host. */
+NUMKONG_DEVICE void const *nk_shapes_pack_simt_(nk_shapes_packs_t packs, nk_size_t index) {
+    nk_u64_t const *const pack_offsets = (nk_u64_t const *)packs.device;
+    return packs.device + pack_offsets[packs.begin + index];
 }
 
 /** Carves the block's team scratch from @p scratch and the network of @p rows and @p columns
@@ -1141,136 +1147,228 @@ nk_define_shapes_settle_(f16, f32, nk_f16_to_f32_simt_, nk_sqrt_f32_simt_, nk_rs
 
 #pragma region Warp Pack
 
+/** What a normalized pack divides by, from the RMS @p radius , as
+ *  @c nk_shapes_normalized_scale_f32_serial_ picks it. */
+NUMKONG_DEVICE nk_f32_t nk_shapes_normalized_scale_f32_simt_(nk_f32_t radius) {
+    nk_u32_t bits = __float_as_uint(radius);
+    if (bits > 0x3F800000u && bits < 0x7F800000u && !(bits & 0x007FFFFFu)) ++bits;
+    return bits - 1 < 0x7F800000u ? __uint_as_float(bits) : 1;
+}
+
+/** @copydoc nk_shapes_normalized_scale_f32_simt_ */
+NUMKONG_DEVICE nk_f64_t nk_shapes_normalized_scale_f64_simt_(nk_f64_t radius) {
+    nk_u64_t bits = (nk_u64_t)__double_as_longlong(radius);
+    if (bits > 0x3FF0000000000000ull && bits < 0x7FF0000000000000ull && !(bits & 0x000FFFFFFFFFFFFFull)) ++bits;
+    return bits - 1 < 0x7FF0000000000000ull ? __longlong_as_double((long long)bits) : 1;
+}
+
+/** The power of two bringing an F64 cloud's @p largest coordinate into [1, 4) for its moments, or 1
+ *  up to 2²⁵⁰ and for a non-finite one, as @c nk_shapes_moments_f64_serial_ picks it. */
+NUMKONG_DEVICE nk_f64_t nk_shapes_moments_prescale_f64_simt_(nk_f64_t largest) {
+    nk_u64_t const exponent = (nk_u64_t)__double_as_longlong(largest) >> 52;
+    if (!(largest > 0x1p250) || exponent == 2047) return 1;
+    // The top binade takes 2⁻¹⁰²², the least normal power
+    return __longlong_as_double((long long)((exponent == 2046 ? 1ull : 2046ull - exponent) << 52));
+}
+
+/** @copydoc nk_shapes_moments_prescale_f64_simt_ F32 holds the moments of every F16 cloud as is. */
+NUMKONG_DEVICE nk_f32_t nk_shapes_moments_prescale_f32_simt_(nk_f32_t largest) {
+    nk_unused_(largest);
+    return 1;
+}
+
 /** Generates the pack of @p input_type points by a whole team of 32 lanes for @p vendor , @c cuda
  *  or @c rocm , after @c nk_define_shapes_pack_ of the serial backend, laying points out as it
  *  does: the moments by xor shuffles of the vendor, the frame on lane zero, the points by every
  *  lane. Also the team's sums of @p math_type values, leaving every lane the same totals, as each
  *  butterfly step adds the same two values in either order, and the broadcast of lane zero's
- *  values, bit for bit with negative zeros, so each @p math_type takes a single instance. Tied
- *  eigenvalues settle through @p turn_plane and @p pick_axis , which @c nk_define_shapes_settle_
- *  generates beside @p compute_sqrt , @p compute_eigenanalysis and @p compute_frame ; the axes
- *  come from the quaternion matrix of @p suffix . */
-#define nk_define_shapes_pack_simt_(input_type, math_type, suffix, load_and_convert, convert_and_store, compute_sqrt, \
-                                    compute_eigenanalysis, compute_frame, turn_plane, pick_axis, tie_tolerance,       \
-                                    vendor)                                                                           \
-    NUMKONG_DEVICE void nk_shapes_warp_sum_##math_type##_##vendor##_(nk_##math_type##_t *values, int count) {         \
-        for (unsigned offset = 16; offset; offset >>= 1)                                                              \
-            for (int index = 0; index != count; ++index)                                                              \
-                values[index] += nk_shuffle_xor_##math_type##_##vendor##_(values[index], offset);                     \
-    }                                                                                                                 \
-    NUMKONG_DEVICE void nk_shapes_warp_broadcast_##math_type##_##vendor##_(nk_##math_type##_t *values, int count,     \
-                                                                           unsigned lane) {                           \
-        for (unsigned offset = 16; offset; offset >>= 1)                                                              \
-            for (int index = 0; index != count; ++index) {                                                            \
-                nk_##math_type##_t const other = nk_shuffle_xor_##math_type##_##vendor##_(values[index], offset);     \
-                values[index] = lane & offset ? other : values[index];                                                \
-            }                                                                                                         \
-    }                                                                                                                 \
-    NUMKONG_DEVICE void nk_shapes_pack_##input_type##_##vendor##_(nk_##input_type##_t const *points, nk_size_t count, \
-                                                                  void *packed) {                                     \
-        unsigned const lane = threadIdx.x % 32;                                                                       \
-        nk_shapes_packed_header_##math_type##_t *header = (nk_shapes_packed_header_##math_type##_t *)packed;          \
-        nk_u64_t *header_words = (nk_u64_t *)packed;                                                                  \
-        nk_size_t const header_bytes = nk_size_round_up_to_multiple_(sizeof(nk_shapes_packed_header_##math_type##_t), \
-                                                                     nk_shapes_alignment_k);                          \
-        nk_size_t const axis_stride = nk_size_round_up_to_multiple_(count * sizeof(nk_##input_type##_t),              \
-                                                                    nk_shapes_alignment_k) /                          \
-                                      sizeof(nk_##input_type##_t);                                                    \
-        nk_##input_type##_t *packed_x = (nk_##input_type##_t *)((nk_byte_t *)packed + header_bytes);                  \
-        if (lane == 0) {                                                                                              \
-            for (nk_size_t word = 0; word != header_bytes / sizeof(nk_u64_t); ++word) header_words[word] = 0;         \
-            header->frame[3] = 1, header->scale = 1;                                                                  \
-        }                                                                                                             \
-        for (nk_size_t index = count + lane; index < axis_stride; index += 32)                                        \
-            for (int axis = 0; axis != 3; ++axis) packed_x[axis * axis_stride + index] = 0;                           \
-        if (!count) return;                                                                                           \
-        nk_##math_type##_t x, y, z, product, sums[3] = {0, 0, 0}, covariance[6] = {0, 0, 0, 0, 0, 0};                 \
-        for (nk_size_t index = lane; index < count; index += 32) {                                                    \
-            load_and_convert(points + index * 3 + 0, &x), load_and_convert(points + index * 3 + 1, &y);               \
-            load_and_convert(points + index * 3 + 2, &z);                                                             \
-            sums[0] += x, sums[1] += y, sums[2] += z;                                                                 \
-        }                                                                                                             \
-        nk_shapes_warp_sum_##math_type##_##vendor##_(sums, 3);                                                        \
-        nk_##math_type##_t const points_count = (nk_##math_type##_t)count;                                            \
-        nk_##math_type##_t const centroid[3] = {sums[0] / points_count, sums[1] / points_count,                       \
-                                                sums[2] / points_count};                                              \
-        for (nk_size_t index = lane; index < count; index += 32) {                                                    \
-            load_and_convert(points + index * 3 + 0, &x), load_and_convert(points + index * 3 + 1, &y);               \
-            load_and_convert(points + index * 3 + 2, &z);                                                             \
-            x -= centroid[0], y -= centroid[1], z -= centroid[2];                                                     \
-            product = x * x, covariance[0] += product, product = y * x, covariance[1] += product;                     \
-            product = y * y, covariance[2] += product, product = z * x, covariance[3] += product;                     \
-            product = z * y, covariance[4] += product, product = z * z, covariance[5] += product;                     \
-        }                                                                                                             \
-        nk_shapes_warp_sum_##math_type##_##vendor##_(covariance, 6);                                                  \
-        for (int entry = 0; entry != 6; ++entry) covariance[entry] /= points_count;                                   \
-        nk_##math_type##_t const spread = covariance[0] + covariance[2] + covariance[5];                              \
-        nk_##math_type##_t frame[4] = {0, 0, 0, 1}, quaternion[4], basis[9], axes[9];                                 \
-        if (lane == 0) {                                                                                              \
-            int upper_tied, lower_tied;                                                                               \
-            compute_eigenanalysis(covariance, quaternion);                                                            \
-            nk_shapes_sorted_basis_##math_type##_##vendor##_(covariance, quaternion, tie_tolerance, basis,            \
-                                                             &upper_tied, &lower_tied);                               \
-            if (upper_tied && lower_tied) pick_axis(points, count, centroid, basis);                                  \
-            else if (upper_tied || lower_tied) turn_plane(points, count, centroid, basis);                            \
-            compute_frame(basis, upper_tied, frame, axes);                                                            \
-        }                                                                                                             \
-        nk_shapes_warp_broadcast_##math_type##_##vendor##_(frame, 4, lane);                                           \
-        nk_##math_type##_t rotated[3], moments[6], max_norm_squared, scale = 1;                                       \
-        nk_##math_type##_t const limit = sizeof(nk_##input_type##_t) == 2 ? 0x1.ffp15 : 0x1.ffp127;                   \
-        /* Points past the storage range pack again by the least power of two keeping them finite */                  \
-        for (int attempt = 0; attempt != 2; ++attempt) {                                                              \
-            nk_quaternion_to_mat3x3_##math_type##_##suffix##_(frame, axes);                                           \
-            for (int cell = 0; cell != 9; ++cell) axes[cell] /= scale;                                                \
-            for (int entry = 0; entry != 6; ++entry) moments[entry] = 0;                                              \
-            max_norm_squared = 0;                                                                                     \
-            for (nk_size_t index = lane; index < count; index += 32) {                                                \
-                load_and_convert(points + index * 3 + 0, &x), load_and_convert(points + index * 3 + 1, &y);           \
-                load_and_convert(points + index * 3 + 2, &z);                                                         \
-                x -= centroid[0], y -= centroid[1], z -= centroid[2];                                                 \
-                for (int axis = 0; axis != 3; ++axis) {                                                               \
-                    rotated[axis] = axes[axis * 3 + 0] * x;                                                           \
-                    product = axes[axis * 3 + 1] * y, rotated[axis] += product;                                       \
-                    product = axes[axis * 3 + 2] * z, rotated[axis] += product;                                       \
-                    convert_and_store(&rotated[axis], packed_x + axis * axis_stride + index);                         \
-                    load_and_convert(packed_x + axis * axis_stride + index, &rotated[axis]);                          \
-                }                                                                                                     \
-                x = rotated[0], y = rotated[1], z = rotated[2];                                                       \
-                nk_##math_type##_t const xx = x * x, yy = y * y, zz = z * z, norm_squared = xx + yy + zz;             \
-                moments[0] += xx, moments[2] += yy, moments[5] += zz;                                                 \
-                product = y * x, moments[1] += product, product = z * x, moments[3] += product;                       \
-                product = z * y, moments[4] += product;                                                               \
-                max_norm_squared = norm_squared > max_norm_squared ? norm_squared : max_norm_squared;                 \
-            }                                                                                                         \
-            nk_shapes_warp_sum_##math_type##_##vendor##_(moments, 6);                                                 \
-            for (unsigned offset = 16; offset; offset >>= 1) {                                                        \
-                nk_##math_type##_t const other = nk_shuffle_xor_##math_type##_##vendor##_(max_norm_squared, offset);  \
-                max_norm_squared = other > max_norm_squared ? other : max_norm_squared;                               \
-            }                                                                                                         \
-            if (nk_shapes_finite_##math_type##_simt_(max_norm_squared) ||                                             \
-                !nk_shapes_finite_##math_type##_simt_(spread))                                                        \
-                break;                                                                                                \
-            nk_##math_type##_t reach = 0;                                                                             \
-            for (nk_size_t index = lane; index < count; index += 32) {                                                \
-                load_and_convert(points + index * 3 + 0, &x), load_and_convert(points + index * 3 + 1, &y);           \
-                load_and_convert(points + index * 3 + 2, &z);                                                         \
-                x -= centroid[0], y -= centroid[1], z -= centroid[2];                                                 \
-                nk_##math_type##_t const norm_squared = x * x + y * y + z * z;                                        \
-                reach = norm_squared > reach ? norm_squared : reach;                                                  \
-            }                                                                                                         \
-            for (unsigned offset = 16; offset; offset >>= 1) {                                                        \
-                nk_##math_type##_t const other = nk_shuffle_xor_##math_type##_##vendor##_(reach, offset);             \
-                reach = other > reach ? other : reach;                                                                \
-            }                                                                                                         \
-            while (compute_sqrt(reach) > limit * scale) scale *= 2;                                                   \
-        }                                                                                                             \
-        if (lane != 0) return;                                                                                        \
-        header->scale = scale;                                                                                        \
-        for (int entry = 0; entry != 6; ++entry) moments[entry] /= points_count;                                      \
-        compute_eigenanalysis(moments, quaternion);                                                                   \
-        for (int component = 0; component != 4; ++component) header->frame[component] = frame[component];             \
-        nk_shapes_close_pack_##math_type##_##vendor##_(header, count, centroid, moments,                              \
-                                                       compute_sqrt(max_norm_squared));                               \
+ *  values, bit for bit with negative zeros, named by @p input_type so each takes its own
+ *  instance. A plain pack divides by the least power of two that keeps the stored points within
+ *  @p limit , a normalized one by the RMS distance from the centroid. Tied eigenvalues settle
+ *  through @p turn_plane and @p pick_axis , which @c nk_define_shapes_settle_ generates beside
+ *  @p compute_sqrt , @p compute_eigenanalysis and @p compute_frame ; the axes come from the
+ *  quaternion matrix of @p suffix . */
+#define nk_define_shapes_pack_simt_(input_type, math_type, suffix, load_and_convert, convert_and_store, compute_sqrt,  \
+                                    compute_eigenanalysis, compute_frame, turn_plane, pick_axis, tie_tolerance, limit, \
+                                    vendor)                                                                            \
+    NUMKONG_DEVICE void nk_shapes_warp_sum_##input_type##_##vendor##_(nk_##math_type##_t *values, int count) {         \
+        for (unsigned offset = 16; offset; offset >>= 1)                                                               \
+            for (int index = 0; index != count; ++index)                                                               \
+                values[index] += nk_shuffle_xor_##math_type##_##vendor##_(values[index], offset);                      \
+    }                                                                                                                  \
+    NUMKONG_DEVICE nk_##math_type##_t nk_shapes_warp_max_##input_type##_##vendor##_(nk_##math_type##_t value) {        \
+        for (unsigned offset = 16; offset; offset >>= 1) {                                                             \
+            nk_##math_type##_t const other = nk_shuffle_xor_##math_type##_##vendor##_(value, offset);                  \
+            value = other > value ? other : value;                                                                     \
+        }                                                                                                              \
+        return value;                                                                                                  \
+    }                                                                                                                  \
+    NUMKONG_DEVICE void nk_shapes_warp_broadcast_##input_type##_##vendor##_(nk_##math_type##_t *values, int count,     \
+                                                                            unsigned lane) {                           \
+        for (unsigned offset = 16; offset; offset >>= 1)                                                               \
+            for (int index = 0; index != count; ++index) {                                                             \
+                nk_##math_type##_t const other = nk_shuffle_xor_##math_type##_##vendor##_(values[index], offset);      \
+                values[index] = lane & offset ? other : values[index];                                                 \
+            }                                                                                                          \
+    }                                                                                                                  \
+    NUMKONG_DEVICE void nk_shapes_pack_##input_type##_##vendor##_(nk_##input_type##_t const *points, nk_size_t count,  \
+                                                                  void *packed, int normalized) {                      \
+        unsigned const lane = threadIdx.x % 32;                                                                        \
+        nk_shapes_packed_header_##math_type##_t *header = (nk_shapes_packed_header_##math_type##_t *)packed;           \
+        nk_u64_t *header_words = (nk_u64_t *)packed;                                                                   \
+        nk_size_t const header_bytes = nk_size_round_up_to_multiple_(sizeof(nk_shapes_packed_header_##math_type##_t),  \
+                                                                     nk_shapes_alignment_k);                           \
+        nk_size_t const axis_stride = nk_size_round_up_to_multiple_(count * sizeof(nk_##input_type##_t),               \
+                                                                    nk_shapes_alignment_k) /                           \
+                                      sizeof(nk_##input_type##_t);                                                     \
+        nk_##input_type##_t *packed_x = (nk_##input_type##_t *)((nk_byte_t *)packed + header_bytes);                   \
+        if (lane == 0) {                                                                                               \
+            for (nk_size_t word = 0; word != header_bytes / sizeof(nk_u64_t); ++word) header_words[word] = 0;          \
+            header->frame[3] = 1, header->scale = 1;                                                                   \
+        }                                                                                                              \
+        for (nk_size_t index = count + lane; index < axis_stride; index += 32)                                         \
+            for (int axis = 0; axis != 3; ++axis) packed_x[axis * axis_stride + index] = 0;                            \
+        if (!count) return;                                                                                            \
+        nk_##math_type##_t x, y, z, product, sums[3] = {0, 0, 0}, covariance[6] = {0, 0, 0, 0, 0, 0}, first[3];        \
+        nk_##math_type##_t differing = 0, largest = 0, moments_prescale = 1, sums_prescale = 1;                        \
+        /* Only F64 clouds can overflow their own math type, so only they prescale it */                               \
+        int const prescales = sizeof(nk_##input_type##_t) == sizeof(nk_f64_t);                                         \
+        load_and_convert(points + 0, &first[0]), load_and_convert(points + 1, &first[1]);                              \
+        load_and_convert(points + 2, &first[2]);                                                                       \
+        for (nk_size_t index = lane; index < count; index += 32) {                                                     \
+            load_and_convert(points + index * 3 + 0, &x), load_and_convert(points + index * 3 + 1, &y);                \
+            load_and_convert(points + index * 3 + 2, &z);                                                              \
+            sums[0] += x, sums[1] += y, sums[2] += z;                                                                  \
+            differing += !(x == first[0] && y == first[1] && z == first[2]);                                           \
+            if (!prescales) continue;                                                                                  \
+            x = x < 0 ? -x : x, y = y < 0 ? -y : y, z = z < 0 ? -z : z;                                                \
+            largest = x > largest ? x : largest, largest = y > largest ? y : largest;                                  \
+            largest = z > largest ? z : largest;                                                                       \
+        }                                                                                                              \
+        nk_shapes_warp_sum_##input_type##_##vendor##_(sums, 3);                                                        \
+        nk_shapes_warp_sum_##input_type##_##vendor##_(&differing, 1);                                                  \
+        if (prescales) {                                                                                               \
+            largest = nk_shapes_warp_max_##input_type##_##vendor##_(largest);                                          \
+            moments_prescale = nk_shapes_moments_prescale_##math_type##_simt_(largest);                                \
+        }                                                                                                              \
+        /* Sums past the range restart over the prescaled coordinates */                                               \
+        if (moments_prescale != 1 &&                                                                                   \
+            !(nk_shapes_finite_##math_type##_simt_(sums[0]) && nk_shapes_finite_##math_type##_simt_(sums[1]) &&        \
+              nk_shapes_finite_##math_type##_simt_(sums[2]))) {                                                        \
+            sums_prescale = moments_prescale, sums[0] = 0, sums[1] = 0, sums[2] = 0;                                   \
+            for (nk_size_t index = lane; index < count; index += 32) {                                                 \
+                load_and_convert(points + index * 3 + 0, &x), load_and_convert(points + index * 3 + 1, &y);            \
+                load_and_convert(points + index * 3 + 2, &z);                                                          \
+                product = x * sums_prescale, sums[0] += product, product = y * sums_prescale, sums[1] += product;      \
+                product = z * sums_prescale, sums[2] += product;                                                       \
+            }                                                                                                          \
+            nk_shapes_warp_sum_##input_type##_##vendor##_(sums, 3);                                                    \
+        }                                                                                                              \
+        nk_##math_type##_t const points_count = (nk_##math_type##_t)count;                                             \
+        nk_##math_type##_t const centroid[3] = {sums[0] / points_count / sums_prescale,                                \
+                                                sums[1] / points_count / sums_prescale,                                \
+                                                sums[2] / points_count / sums_prescale};                               \
+        for (nk_size_t index = lane; index < count; index += 32) {                                                     \
+            load_and_convert(points + index * 3 + 0, &x), load_and_convert(points + index * 3 + 1, &y);                \
+            load_and_convert(points + index * 3 + 2, &z);                                                              \
+            x = x * moments_prescale - centroid[0] * moments_prescale;                                                 \
+            y = y * moments_prescale - centroid[1] * moments_prescale;                                                 \
+            z = z * moments_prescale - centroid[2] * moments_prescale;                                                 \
+            product = x * x, covariance[0] += product, product = y * x, covariance[1] += product;                      \
+            product = y * y, covariance[2] += product, product = z * x, covariance[3] += product;                      \
+            product = z * y, covariance[4] += product, product = z * z, covariance[5] += product;                      \
+        }                                                                                                              \
+        nk_shapes_warp_sum_##input_type##_##vendor##_(covariance, 6);                                                  \
+        for (int entry = 0; entry != 6; ++entry) covariance[entry] /= points_count;                                    \
+        nk_##math_type##_t const spread = covariance[0] + covariance[2] + covariance[5];                               \
+        nk_##math_type##_t frame[4] = {0, 0, 0, 1}, quaternion[4], basis[9], axes[9];                                  \
+        if (lane == 0) {                                                                                               \
+            int upper_tied, lower_tied;                                                                                \
+            compute_eigenanalysis(covariance, quaternion);                                                             \
+            nk_shapes_sorted_basis_##math_type##_##vendor##_(covariance, quaternion, tie_tolerance, basis,             \
+                                                             &upper_tied, &lower_tied);                                \
+            if (upper_tied && lower_tied) pick_axis(points, count, centroid, basis);                                   \
+            else if (upper_tied || lower_tied) turn_plane(points, count, centroid, basis);                             \
+            compute_frame(basis, upper_tied, frame, axes);                                                             \
+        }                                                                                                              \
+        nk_shapes_warp_broadcast_##input_type##_##vendor##_(frame, 4, lane);                                           \
+        nk_##math_type##_t rotated[3], moments[6], max_norm_squared, quarter_scale = 0;                                \
+        nk_##math_type##_t const radius = differing ? compute_sqrt(spread) / moments_prescale : 0;                     \
+        nk_##math_type##_t scale = normalized ? nk_shapes_normalized_scale_##math_type##_simt_(radius) : 1;            \
+        /* Points past the storage range pack again by the least power of two keeping them finite */                   \
+        for (int attempt = 0; attempt != 2; ++attempt) {                                                               \
+            /* Rescaled clouds halve points before centering, as the serial pack does */                               \
+            nk_##math_type##_t prescale = scale >= 2 ? 0.5 : 1, divisor = scale * prescale;                            \
+            if (!nk_shapes_finite_##math_type##_simt_(scale)) {                                                        \
+                nk_##math_type##_t sum = 0;                                                                            \
+                prescale = sizeof(nk_##math_type##_t) == sizeof(nk_f32_t) ? 0x1p-60 : 0x1p-600;                        \
+                for (nk_size_t index = lane; index < count; index += 32) {                                             \
+                    load_and_convert(points + index * 3 + 0, &x), load_and_convert(points + index * 3 + 1, &y);        \
+                    load_and_convert(points + index * 3 + 2, &z);                                                      \
+                    x = x * prescale - centroid[0] * prescale, y = y * prescale - centroid[1] * prescale;              \
+                    z = z * prescale - centroid[2] * prescale;                                                         \
+                    product = x * x, sum += product, product = y * y, sum += product, product = z * z, sum += product; \
+                }                                                                                                      \
+                nk_shapes_warp_sum_##input_type##_##vendor##_(&sum, 1);                                                \
+                divisor = compute_sqrt(sum / points_count);                                                            \
+                quarter_scale = divisor * ((nk_##math_type##_t)0.25 / prescale);                                       \
+            }                                                                                                          \
+            nk_quaternion_to_mat3x3_##math_type##_##suffix##_(frame, axes);                                            \
+            /* F64 divides the points instead, as a huge divisor leaves the frame subnormal */                         \
+            if (!prescales)                                                                                            \
+                for (int cell = 0; cell != 9; ++cell) axes[cell] /= divisor;                                           \
+            for (int entry = 0; entry != 6; ++entry) moments[entry] = 0;                                               \
+            max_norm_squared = 0;                                                                                      \
+            for (nk_size_t index = lane; index < count; index += 32) {                                                 \
+                load_and_convert(points + index * 3 + 0, &x), load_and_convert(points + index * 3 + 1, &y);            \
+                load_and_convert(points + index * 3 + 2, &z);                                                          \
+                x = x * prescale - centroid[0] * prescale, y = y * prescale - centroid[1] * prescale;                  \
+                z = z * prescale - centroid[2] * prescale;                                                             \
+                if (prescales) x /= divisor, y /= divisor, z /= divisor;                                               \
+                for (int axis = 0; axis != 3; ++axis) {                                                                \
+                    rotated[axis] = axes[axis * 3 + 0] * x;                                                            \
+                    product = axes[axis * 3 + 1] * y, rotated[axis] += product;                                        \
+                    product = axes[axis * 3 + 2] * z, rotated[axis] += product;                                        \
+                    convert_and_store(&rotated[axis], packed_x + axis * axis_stride + index);                          \
+                    load_and_convert(packed_x + axis * axis_stride + index, &rotated[axis]);                           \
+                }                                                                                                      \
+                x = rotated[0], y = rotated[1], z = rotated[2];                                                        \
+                nk_##math_type##_t const xx = x * x, yy = y * y, zz = z * z, norm_squared = xx + yy + zz;              \
+                moments[0] += xx, moments[2] += yy, moments[5] += zz;                                                  \
+                product = y * x, moments[1] += product, product = z * x, moments[3] += product;                        \
+                product = z * y, moments[4] += product;                                                                \
+                max_norm_squared = norm_squared > max_norm_squared ? norm_squared : max_norm_squared;                  \
+            }                                                                                                          \
+            nk_shapes_warp_sum_##input_type##_##vendor##_(moments, 6);                                                 \
+            max_norm_squared = nk_shapes_warp_max_##input_type##_##vendor##_(max_norm_squared);                        \
+            /* A NaN norm loses every comparison, so the moments tell of an overflow */                                \
+            nk_##math_type##_t const trace = moments[0] + moments[2] + moments[5];                                     \
+            if (normalized || !nk_shapes_finite_##math_type##_simt_(spread) ||                                         \
+                (nk_shapes_finite_##math_type##_simt_(trace) &&                                                        \
+                 nk_shapes_finite_##math_type##_simt_(max_norm_squared) &&                                             \
+                 (!prescales || compute_sqrt(max_norm_squared) <= (limit))))                                           \
+                break;                                                                                                 \
+            nk_##math_type##_t const reach_prescale = prescales ? 0x1p-600 : 1;                                        \
+            nk_##math_type##_t reach = 0;                                                                              \
+            for (nk_size_t index = lane; index < count; index += 32) {                                                 \
+                load_and_convert(points + index * 3 + 0, &x), load_and_convert(points + index * 3 + 1, &y);            \
+                load_and_convert(points + index * 3 + 2, &z);                                                          \
+                x = x * reach_prescale - centroid[0] * reach_prescale;                                                 \
+                y = y * reach_prescale - centroid[1] * reach_prescale;                                                 \
+                z = z * reach_prescale - centroid[2] * reach_prescale;                                                 \
+                nk_##math_type##_t const norm_squared = x * x + y * y + z * z;                                         \
+                reach = norm_squared > reach ? norm_squared : reach;                                                   \
+            }                                                                                                          \
+            reach = compute_sqrt(nk_shapes_warp_max_##input_type##_##vendor##_(reach));                                \
+            while (reach > (limit) * reach_prescale * scale) scale *= 2;                                               \
+        }                                                                                                              \
+        if (lane != 0) return;                                                                                         \
+        header->scale = scale, header->quarter_scale = quarter_scale;                                                  \
+        for (int entry = 0; entry != 6; ++entry) moments[entry] /= points_count;                                       \
+        compute_eigenanalysis(moments, quaternion);                                                                    \
+        for (int component = 0; component != 4; ++component) header->frame[component] = frame[component];              \
+        nk_shapes_close_pack_##math_type##_##vendor##_(header, count, centroid, moments,                               \
+                                                       compute_sqrt(max_norm_squared));                                \
     }
 
 #pragma endregion Warp Pack
@@ -1657,8 +1755,8 @@ enum {
  *  word, the classes up to @c class_count largest first, each block keeping its state at
  *  @c warp_scratch , @c warp_stride bytes per block, or in shared memory for a zero stride. */
 typedef struct {
-    void const *const *a_packed;
-    void const *const *b_packed;
+    nk_shapes_packs_t a_packed;
+    nk_shapes_packs_t b_packed;
     void *results;
     nk_f32_t *rotations;
     nk_size_t rows, columns, results_stride;
@@ -1878,7 +1976,8 @@ NUMKONG_DEVICE nk_size_t nk_shapes_item_slot_simt_(nk_shapes_transport_schedule_
         nk_shapes_transport_schedule_simt_t const *schedule, nk_size_t pair,                                           \
         nk_##math_type##_t const volatile *records) {                                                                  \
         nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;                             \
-        void const *a = schedule->a_packed[row], *b = schedule->b_packed[column];                                      \
+        void const *a = nk_shapes_pack_simt_(schedule->a_packed, row),                                                 \
+                   *b = nk_shapes_pack_simt_(schedule->b_packed, column);                                              \
         int const swapped = nk_shapes_column_first_##input_type##_simt_(a, b);                                         \
         nk_shapes_packed_header_##math_type##_t const *row_header =                                                    \
             (nk_shapes_packed_header_##math_type##_t const *)(swapped ? b : a);                                        \
@@ -2012,23 +2111,51 @@ enum {
 /** One Chamfer, Hausdorff or RMSD launch: the packs, the outputs in the kind's dtype, and the limit
  *  in F32, rounded up from an F64 one so every distance within the caller's limit stays exact. */
 typedef struct {
-    void const *const *a_packed;
-    void const *const *b_packed;
+    nk_shapes_packs_t a_packed;
+    nk_shapes_packs_t b_packed;
     void *results;
     nk_f32_t *rotations;
     nk_size_t rows, columns, results_stride;
     nk_f32_t limit;
 } nk_shapes_schedule_simt_t;
 
-NUMKONG_INLINE nk_shapes_schedule_simt_t nk_shapes_schedule_simt_(void const *const *a_packed, nk_size_t rows,
-                                                                  void const *const *b_packed, nk_size_t columns,
-                                                                  void *results, nk_size_t results_stride,
-                                                                  nk_f32_t *rotations, nk_f32_t limit) {
-    nk_shapes_schedule_simt_t schedule;
-    schedule.a_packed = a_packed, schedule.b_packed = b_packed, schedule.results = results;
-    schedule.rotations = rotations, schedule.rows = rows, schedule.columns = columns;
-    schedule.results_stride = results_stride, schedule.limit = limit;
-    return schedule;
+/** The clouds of @p packs from @p begin on. */
+NUMKONG_INLINE nk_shapes_packs_t nk_shapes_packs_from_simt_(nk_shapes_packs_t packs, nk_size_t begin) {
+    packs.begin += begin;
+    return packs;
+}
+
+/** The slot of @p cloud in a device block of @p clouds , with its first point and count. */
+NUMKONG_DEVICE nk_byte_t *nk_shapes_pack_slot_simt_(nk_byte_t *packed_device, nk_size_t clouds, nk_size_t cloud,
+                                                    nk_size_t *first, nk_size_t *count) {
+    nk_u64_t const *table = (nk_u64_t const *)packed_device;
+    nk_u32_t const *firsts = (nk_u32_t const *)(packed_device + clouds * sizeof(nk_u64_t));
+    *first = firsts[cloud], *count = firsts[cloud + 1] - firsts[cloud];
+    return packed_device + table[cloud];
+}
+
+/** Copies the header of @p pack into pose @p cloud of @p poses on lane zero, which wrote it, and
+ *  zeroes the padding past the poses for the last of @p clouds . */
+NUMKONG_DEVICE void nk_shapes_keep_pose_simt_(nk_byte_t *poses, nk_size_t cloud, nk_size_t clouds,
+                                              nk_byte_t const *pack, nk_size_t pose_bytes) {
+    if (threadIdx.x % nk_shapes_lanes_simt_k) return;
+    nk_u32_t const *source = (nk_u32_t const *)pack;
+    nk_u32_t *target = (nk_u32_t *)(poses + cloud * pose_bytes);
+    for (nk_size_t word = 0; word != pose_bytes / sizeof(nk_u32_t); ++word) target[word] = source[word];
+    if (cloud + 1 != clouds) return;
+    for (nk_size_t byte = clouds * pose_bytes;
+         byte != nk_size_round_up_to_multiple_(clouds * pose_bytes, nk_default_alignment_k); ++byte)
+        poses[byte] = 0;
+}
+
+/** Zeroes the bytes of a slot past its pack of @p count points, up to the slot's alignment. */
+NUMKONG_DEVICE void nk_shapes_pack_tail_simt_(nk_byte_t *pack, nk_size_t count, nk_size_t header_bytes,
+                                              nk_size_t point_bytes) {
+    nk_size_t const bytes = nk_size_round_up_to_multiple_(header_bytes, nk_shapes_alignment_k) +
+                            3 * nk_size_round_up_to_multiple_(count * point_bytes, nk_shapes_alignment_k);
+    for (nk_size_t byte = bytes + threadIdx.x % nk_shapes_lanes_simt_k;
+         byte < nk_size_round_up_to_multiple_(bytes, nk_default_alignment_k); byte += nk_shapes_lanes_simt_k)
+        pack[byte] = 0;
 }
 
 /** The F32 limit of a launch over f32 packs, the least F32 at or above the caller's @p limit . */
@@ -2059,15 +2186,15 @@ NUMKONG_INLINE nk_f32_t nk_shapes_limit_f64_to_f32_simt_(nk_f64_t limit) {
         for (int flip = 1; flip != 8; ++flip)                                                                        \
             if (flip_distances[flip] < flip_distances[best_flip]) best_flip = flip;                                  \
         /* A non-finite coordinate propagates as NaN, whatever its passes found */                                   \
-        int const finite = nk_shapes_packs_finite_##input_type##_simt_(schedule->a_packed[row],                      \
-                                                                       schedule->b_packed[column]);                  \
+        int const finite = nk_shapes_packs_finite_##input_type##_simt_(                                              \
+            nk_shapes_pack_simt_(schedule->a_packed, row), nk_shapes_pack_simt_(schedule->b_packed, column));        \
         ((nk_##math_type##_t *)((nk_byte_t *)schedule->results + row * schedule->results_stride))[column] =          \
             finite ? flip_distances[best_flip] : nk_##math_type##_nan_();                                            \
         if (!schedule->rotations) return;                                                                            \
         nk_shapes_packed_header_##math_type##_t const *row_header =                                                  \
-            (nk_shapes_packed_header_##math_type##_t const *)schedule->a_packed[row];                                \
+            (nk_shapes_packed_header_##math_type##_t const *)nk_shapes_pack_simt_(schedule->a_packed, row);          \
         nk_shapes_packed_header_##math_type##_t const *column_header =                                               \
-            (nk_shapes_packed_header_##math_type##_t const *)schedule->b_packed[column];                             \
+            (nk_shapes_packed_header_##math_type##_t const *)nk_shapes_pack_simt_(schedule->b_packed, column);       \
         nk_##math_type##_t flip_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1},                                           \
                            pair_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};                                           \
         if (row_header->points && column_header->points) {                                                           \
@@ -2398,7 +2525,8 @@ enum {
     NUMKONG_DEVICE void nk_gromovwassersteins_finish_f32_##vendor##_(                                                  \
         nk_shapes_transport_schedule_simt_t const *schedule, nk_size_t pair, nk_f64_t const volatile *records) {       \
         nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;                             \
-        void const *a = schedule->a_packed[row], *b = schedule->b_packed[column];                                      \
+        void const *a = nk_shapes_pack_simt_(schedule->a_packed, row),                                                 \
+                   *b = nk_shapes_pack_simt_(schedule->b_packed, column);                                              \
         int const swapped = nk_shapes_column_first_f32_simt_(a, b);                                                    \
         nk_shapes_packed_header_f64_t const *row_header = (nk_shapes_packed_header_f64_t const *)(swapped ? b : a);    \
         nk_shapes_packed_header_f64_t const *column_header = (nk_shapes_packed_header_f64_t const *)(swapped ? a : b); \
@@ -2430,7 +2558,8 @@ enum {
     NUMKONG_DEVICE void nk_gromovwassersteins_finish_f16_##vendor##_(                                                  \
         nk_shapes_transport_schedule_simt_t const *schedule, nk_size_t pair, nk_f32_t const volatile *records) {       \
         nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;                             \
-        void const *a = schedule->a_packed[row], *b = schedule->b_packed[column];                                      \
+        void const *a = nk_shapes_pack_simt_(schedule->a_packed, row),                                                 \
+                   *b = nk_shapes_pack_simt_(schedule->b_packed, column);                                              \
         int const swapped = nk_shapes_column_first_f16_simt_(a, b);                                                    \
         nk_shapes_packed_header_f32_t const *row_header = (nk_shapes_packed_header_f32_t const *)(swapped ? b : a);    \
         nk_shapes_packed_header_f32_t const *column_header = (nk_shapes_packed_header_f32_t const *)(swapped ? a : b); \
@@ -3880,8 +4009,8 @@ enum {
             nk_size_t const pair = schedule->pair_begin + slot_index;                                                  \
             unsigned char *slot = schedule->slots + slot_index * schedule->slot_stride;                                \
             int const flip = (int)(item & 7);                                                                          \
-            void const *a = schedule->a_packed[pair / schedule->columns];                                              \
-            void const *b = schedule->b_packed[pair % schedule->columns];                                              \
+            void const *a = nk_shapes_pack_simt_(schedule->a_packed, pair / schedule->columns);                        \
+            void const *b = nk_shapes_pack_simt_(schedule->b_packed, pair % schedule->columns);                        \
             int const swapped = nk_shapes_column_first_f32_simt_(a, b);                                                \
             void const *row_pack = swapped ? b : a, *column_pack = swapped ? a : b;                                    \
             /* The pair runs on the column cloud's unit, the row points moved onto it */                               \
@@ -3943,8 +4072,8 @@ enum {
             nk_size_t const pair = schedule->pair_begin + slot_index;                                                  \
             unsigned char *slot = schedule->slots + slot_index * schedule->slot_stride;                                \
             int const flip = (int)(item & 7);                                                                          \
-            void const *a = schedule->a_packed[pair / schedule->columns];                                              \
-            void const *b = schedule->b_packed[pair % schedule->columns];                                              \
+            void const *a = nk_shapes_pack_simt_(schedule->a_packed, pair / schedule->columns);                        \
+            void const *b = nk_shapes_pack_simt_(schedule->b_packed, pair % schedule->columns);                        \
             int const swapped = nk_shapes_column_first_f16_simt_(a, b);                                                \
             void const *row_pack = swapped ? b : a, *column_pack = swapped ? a : b;                                    \
             /* The pair runs on the column cloud's unit, the row points moved onto it */                               \
@@ -3997,8 +4126,8 @@ enum {
             nk_size_t const slot_index = item / 3, pair = schedule->pair_begin + slot_index;                           \
             unsigned char *slot = schedule->slots + slot_index * schedule->slot_stride;                                \
             int const start = (int)(item % 3);                                                                         \
-            void const *a = schedule->a_packed[pair / schedule->columns];                                              \
-            void const *b = schedule->b_packed[pair % schedule->columns];                                              \
+            void const *a = nk_shapes_pack_simt_(schedule->a_packed, pair / schedule->columns);                        \
+            void const *b = nk_shapes_pack_simt_(schedule->b_packed, pair % schedule->columns);                        \
             int const swapped = nk_shapes_column_first_f32_simt_(a, b);                                                \
             void const *row_pack = swapped ? b : a, *column_pack = swapped ? a : b;                                    \
             /* The pair runs on the column cloud's unit, the row points moved onto it */                               \
@@ -4077,8 +4206,8 @@ enum {
             nk_size_t const slot_index = item / 3, pair = schedule->pair_begin + slot_index;                           \
             unsigned char *slot = schedule->slots + slot_index * schedule->slot_stride;                                \
             int const start = (int)(item % 3);                                                                         \
-            void const *a = schedule->a_packed[pair / schedule->columns];                                              \
-            void const *b = schedule->b_packed[pair % schedule->columns];                                              \
+            void const *a = nk_shapes_pack_simt_(schedule->a_packed, pair / schedule->columns);                        \
+            void const *b = nk_shapes_pack_simt_(schedule->b_packed, pair % schedule->columns);                        \
             int const swapped = nk_shapes_column_first_f16_simt_(a, b);                                                \
             void const *row_pack = swapped ? b : a, *column_pack = swapped ? a : b;                                    \
             /* The pair runs on the column cloud's unit, the row points moved onto it */                               \
@@ -4777,7 +4906,7 @@ NUMKONG_DEVICE void nk_warpingprocrustes_widen_f32_simt_(void const *packed, nk_
 /** One batched Warping-Procrustes launch: every pair of the batches, one warp each over its
  *  slot. */
 typedef struct nk_warpingprocrustes_schedule_simt_t {
-    void const *const *a_packed, *const *b_packed;
+    nk_shapes_packs_t a_packed, b_packed;
     nk_size_t rows, columns;
     void *results, *workspace;
     nk_f32_t *rotations;
@@ -4795,7 +4924,8 @@ typedef struct nk_warpingprocrustes_schedule_simt_t {
             nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;                   \
             nk_f32_t *rotation = schedule->rotations ? schedule->rotations + pair * 9 : NUMKONG_NULL;            \
             nk_##math_type##_t const distance = nk_warpingprocrustes_flips_packed_##input_type##_##vendor##_(    \
-                schedule->a_packed[row], schedule->b_packed[column], scratch, schedule->points, lane, rotation); \
+                nk_shapes_pack_simt_(schedule->a_packed, row), nk_shapes_pack_simt_(schedule->b_packed, column), \
+                scratch, schedule->points, lane, rotation);                                                      \
             nk_##math_type##_t *results_row = (nk_##math_type##_t *)((nk_byte_t *)schedule->results +            \
                                                                      row * schedule->results_stride);            \
             if (lane == 0) results_row[column] = distance;                                                       \

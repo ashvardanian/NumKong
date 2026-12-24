@@ -38,7 +38,7 @@
 
 #include "numkong/attention.hpp" // `nk::attention_packed_workspace`
 #include "numkong/cast.h"        // `nk_cast_serial`
-#include "numkong/shapes.hpp"    // `nk::shapes_pack`, `nk::shapes_pack_size`
+#include "numkong/shapes.hpp"    // `nk::shapes_pack`
 
 #include "harness.hpp"     // `bench_settings_t`
 #include "backend_cpu.hpp" // `host_backend_t`, the drivers' default backend
@@ -1347,94 +1347,106 @@ struct shapes_tile_t {
 /** The tiles that keep a data-center GPU busy on the kinds whose pairs finish in a pass. */
 inline constexpr shapes_tile_t shapes_flips_tile_k {512, 512, 256, 256}, shapes_rmsds_tile_k {4096, 4096, 300, 300};
 
-/** Launches a shape @p kernel, whichever kind the aliases of @p input_type_ say it is, with no
- *  rotations and every pair scored in full. */
+/** Launches a shape @p kernel, whichever kind the aliases of @p input_type_ say it is, over every
+ *  row cloud, with no rotations and every pair scored in full. */
 template <typename input_type_, typename backend_type_, typename kernel_type_>
-nk_status_t call_shapes_packed(backend_type_ &backend, kernel_type_ kernel, void const *const *a_packed, nk_size_t rows,
-                               void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
-                               nk_size_t column_points, typename input_type_::shapes_distance_t::raw_t *results,
-                               std::byte *workspace, nk_size_t workspace_bytes) {
+nk_status_t call_shapes_packed(backend_type_ &backend, kernel_type_ kernel, void const *a_host, void const *a_device,
+                               void const *b_host, void const *b_device, nk_size_t rows, nk_size_t columns,
+                               typename input_type_::shapes_distance_t::raw_t *results, std::byte *workspace,
+                               nk_size_t workspace_bytes) {
     using input_t = input_type_;
     using distance_t = typename input_t::shapes_distance_t;
     using raw_distance_t = typename distance_t::raw_t;
-    nk_size_t const results_stride = columns * sizeof(raw_distance_t);
+    nk_size_t const results_stride = columns * sizeof(raw_distance_t), first_row = 0;
     nk_f32_t *const no_rotations = nullptr;
     raw_distance_t const unbounded = distance_t::positive_infinity().raw_;
     if constexpr (std::is_same_v<kernel_type_, typename input_t::rmsds_packed_kernel_t>)
-        return backend.call(kernel, a_packed, rows, b_packed, columns, row_points, column_points, results,
-                            results_stride);
+        return backend.call(kernel, a_host, a_device, b_host, b_device, results, results_stride, first_row, rows);
     else if constexpr (std::is_same_v<kernel_type_, typename input_t::hausdorffs_packed_kernel_t>)
-        return backend.call(kernel, a_packed, rows, b_packed, columns, row_points, column_points, results,
-                            results_stride, no_rotations, &unbounded);
+        return backend.call(kernel, a_host, a_device, b_host, b_device, results, results_stride, first_row, rows,
+                            no_rotations, &unbounded);
     else if constexpr (std::is_same_v<kernel_type_, typename input_t::chamfers_packed_kernel_t>)
-        return backend.call(kernel, a_packed, rows, b_packed, columns, row_points, column_points, results,
-                            results_stride, no_rotations, &unbounded, workspace, workspace_bytes);
+        return backend.call(kernel, a_host, a_device, b_host, b_device, results, results_stride, first_row, rows,
+                            no_rotations, &unbounded, workspace, workspace_bytes);
     else
-        return backend.call(kernel, a_packed, rows, b_packed, columns, row_points, column_points, results,
-                            results_stride, no_rotations, workspace, workspace_bytes);
+        return backend.call(kernel, a_host, a_device, b_host, b_device, results, results_stride, first_row, rows,
+                            no_rotations, workspace, workspace_bytes);
 }
 
-/** Times a shape @p kernel over one @p tile per rotating set. Clouds are packed on the host by the
- *  serial routine every capability reads, then uploaded with the tables of their addresses. */
+/** Times a shape @p kernel over one @p tile per rotating set. The serial routine every capability
+ *  reads packs both sides on the host, which keeps the host blocks and uploads the device ones. */
 template <nk_dtype_t input_dtype_, typename backend_type_, typename kernel_type_>
 void measure_shapes_packed(loop_t &loop, bench_settings_t const &env, backend_type_ backend, kernel_type_ kernel,
                            shapes_tile_t tile) {
     using input_t = typename nk::type_for<input_dtype_>::type;
     using distance_t = typename input_t::shapes_distance_t;
-    using packs_t = nk::vector<std::byte, typename backend_type_::template allocator<std::byte>>;
+    using blocks_t = nk::vector<std::byte, typename backend_type_::template allocator<std::byte>>;
     using outputs_t = nk::vector<distance_t, typename backend_type_::template allocator<distance_t>>;
 
-    nk::expected<std::size_t> const row_pack = nk::shapes_pack_size<input_t>(tile.row_points, nk_cap_serial_k);
-    nk::expected<std::size_t> const column_pack = nk::shapes_pack_size<input_t>(tile.column_points, nk_cap_serial_k);
-    if (nk::failed(row_pack.status) || nk::failed(column_pack.status)) return loop.skip("pack size failed");
+    std::vector<nk_u32_t> row_offsets(tile.rows + 1), column_offsets(tile.columns + 1);
+    for (std::size_t cloud = 0; cloud <= tile.rows; ++cloud) row_offsets[cloud] = nk_u32_t(cloud * tile.row_points);
+    for (std::size_t cloud = 0; cloud <= tile.columns; ++cloud)
+        column_offsets[cloud] = nk_u32_t(cloud * tile.column_points);
+    nk_kernel_punned_t size = nullptr, pack = nullptr;
+    nk_capability_t capability = 0;
+    if (nk_find_kernel_punned(nk_kernel_shapes_pack_size_k, input_t::dtype(), nk_cap_serial_k, &size, &capability) !=
+            nk_success_k ||
+        nk_find_kernel_punned(nk_kernel_shapes_pack_k, input_t::dtype(), nk_cap_serial_k, &pack, &capability) !=
+            nk_success_k)
+        return loop.skip("no pack kernel");
+    auto const pack_size = reinterpret_cast<typename input_t::shapes_pack_size_kernel_t>(size);
+    auto const pack_clouds = reinterpret_cast<typename input_t::shapes_pack_kernel_t>(pack);
+    nk_workspace_t row_workspace {}, column_workspace {};
+    if (pack_size(row_offsets.data(), tile.rows, &row_workspace) != nk_success_k ||
+        pack_size(column_offsets.data(), tile.columns, &column_workspace) != nk_success_k)
+        return loop.skip("pack size failed");
+    nk_size_t const row_host = row_workspace.host.fastest_bytes, row_device = row_workspace.device.fastest_bytes;
+    nk_size_t const column_host = column_workspace.host.fastest_bytes,
+                    column_device = column_workspace.device.fastest_bytes;
     nk_size_t workspace_bytes = 0;
     if (!workspace_size_bytes(loop, backend, workspace_bytes, kernel, tile.row_points, tile.column_points)) return;
 
-    // Each set holds the row packs, the column packs and the table of their addresses, back to back
-    std::size_t const row_stride = nk_size_round_up_to_multiple_(row_pack.value, nk_default_alignment_k);
-    std::size_t const column_stride = nk_size_round_up_to_multiple_(column_pack.value, nk_default_alignment_k);
-    std::size_t const clouds = tile.rows + tile.columns;
-    std::size_t const table_offset = tile.rows * row_stride + tile.columns * column_stride;
-    std::size_t const set_bytes = nk_size_round_up_to_multiple_(table_offset + clouds * sizeof(void const *),
-                                                                nk_default_alignment_k);
+    // Each set holds the row blocks, then the column blocks, the host ones on the host
+    std::size_t const column_host_offset = nk_size_round_up_to_multiple_(row_host, nk_default_alignment_k);
+    std::size_t const column_device_offset = nk_size_round_up_to_multiple_(row_device, nk_default_alignment_k);
+    std::size_t const host_set_bytes = column_host_offset +
+                                       nk_size_round_up_to_multiple_(column_host, nk_default_alignment_k);
+    std::size_t const set_bytes = column_device_offset +
+                                  nk_size_round_up_to_multiple_(column_device, nk_default_alignment_k);
     std::size_t const sets_count = backend.input_sets(bytes_t {set_bytes});
 
-    packs_t packs = packs_t::uninitialized(sets_count * set_bytes, allocator_of<std::byte>(backend)).value;
-    auto [scratch, scratch_status] = packs_t::uninitialized(workspace_bytes, allocator_of<std::byte>(backend));
-    outputs_t results = outputs_t::uninitialized(tile.rows * tile.columns, allocator_of<distance_t>(backend)).value;
-    if (packs.empty() || results.empty() || nk::failed(scratch_status)) return loop.skip("allocation failed");
+    auto [devices, devices_status] = blocks_t::uninitialized(sets_count * set_bytes, allocator_of<std::byte>(backend));
+    auto [scratch, scratch_status] = blocks_t::uninitialized(workspace_bytes, allocator_of<std::byte>(backend));
+    auto [results, results_status] = outputs_t::uninitialized(tile.rows * tile.columns,
+                                                              allocator_of<distance_t>(backend));
+    if (nk::failed(devices_status) || nk::failed(scratch_status) || nk::failed(results_status))
+        return loop.skip("allocation failed");
 
+    nk::vector<std::byte> hosts = make_vector<std::byte>(sets_count * host_set_bytes);
     nk::vector<std::byte> staged = make_vector<std::byte>(set_bytes);
-    nk::vector<input_t> cloud = make_vector<input_t>(nk::max_of(tile.row_points, tile.column_points) * 3);
-    void const **staged_table = reinterpret_cast<void const **>(staged.raw_values_data() + table_offset);
+    nk::vector<input_t> row_points = make_vector<input_t>(tile.rows * tile.row_points * 3);
+    nk::vector<input_t> column_points = make_vector<input_t>(tile.columns * tile.column_points * 3);
     split_mix_generator_t generator(env.seed);
-    nk_kernel_punned_t pack = nullptr;
-    nk_capability_t pack_capability = 0;
-    if (nk_find_kernel_punned(nk_kernel_shapes_pack_k, input_t::dtype(), nk_cap_serial_k, &pack, &pack_capability) !=
-        nk_success_k)
-        return loop.skip("no pack kernel");
     for (std::size_t set = 0; set != sets_count; ++set) {
-        std::byte *uploaded = packs.raw_values_data() + set * set_bytes;
-        for (std::size_t index = 0; index != clouds; ++index) {
-            bool const is_row = index < tile.rows;
-            std::size_t const points = is_row ? tile.row_points : tile.column_points;
-            std::size_t const offset = is_row ? index * row_stride
-                                              : tile.rows * row_stride + (index - tile.rows) * column_stride;
-            nk::fill_uniform(generator, std::span<input_t>(cloud).first(points * 3));
-            if (reinterpret_cast<typename input_t::shapes_pack_kernel_t>(pack)(
-                    cloud.raw_values_data(), points, staged.raw_values_data() + offset, nullptr) != nk_success_k)
-                return loop.skip("pack failed");
-            staged_table[index] = uploaded + offset;
-        }
-        if (!succeeded(loop, backend.copy(uploaded, staged.raw_values_data(), set_bytes))) return;
+        std::byte *host = hosts.raw_values_data() + set * host_set_bytes;
+        nk::fill_uniform(generator, std::span<input_t>(row_points));
+        nk::fill_uniform(generator, std::span<input_t>(column_points));
+        if (pack_clouds(row_points.raw_values_data(), row_offsets.data(), tile.rows, host, staged.raw_values_data(), 0,
+                        tile.rows, nullptr) != nk_success_k ||
+            pack_clouds(column_points.raw_values_data(), column_offsets.data(), tile.columns, host + column_host_offset,
+                        staged.raw_values_data() + column_device_offset, 0, tile.columns, nullptr) != nk_success_k)
+            return loop.skip("pack failed");
+        if (!succeeded(loop,
+                       backend.copy(devices.raw_values_data() + set * set_bytes, staged.raw_values_data(), set_bytes)))
+            return;
     }
 
     bool const timed = time_rotating(loop, backend, sets_count, [&](std::size_t set) {
-        void const *const *table = reinterpret_cast<void const *const *>(packs.raw_values_data() + set * set_bytes +
-                                                                         table_offset);
-        return call_shapes_packed<input_t>(backend, kernel_of(kernel), table, tile.rows, table + tile.rows,
-                                           tile.columns, tile.row_points, tile.column_points, results.raw_values_data(),
-                                           scratch.raw_values_data(), workspace_bytes);
+        std::byte const *host = hosts.raw_values_data() + set * host_set_bytes;
+        std::byte const *device = devices.raw_values_data() + set * set_bytes;
+        return call_shapes_packed<input_t>(backend, kernel_of(kernel), host, device, host + column_host_offset,
+                                           device + column_device_offset, tile.rows, tile.columns,
+                                           results.raw_values_data(), scratch.raw_values_data(), workspace_bytes);
     });
     if (timed) loop.rate("distances", static_cast<double>(tile.rows * tile.columns));
 }

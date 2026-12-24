@@ -201,6 +201,21 @@ NUMKONG_INLINE nk_status_t nk_read_rocm_(void *host, void const *device, nk_size
     return status == hipSuccess ? nk_success_k : nk_device_code_mismatch_k;
 }
 
+/** Queues a copy of @p bytes from @p source to @p target on @p stream, either end on the host or
+ *  the device, which the runtime tells apart by address. */
+NUMKONG_INLINE nk_status_t nk_memory_copy_rocm_(void *target, void const *source, nk_size_t bytes, nk_stream_t stream) {
+    if (!bytes) return nk_success_k;
+    if (!target || !source) return nk_device_memory_mismatch_k;
+    int caller = 0;
+    nk_status_t const entered = nk_device_enter_rocm_(stream, &caller);
+    if (entered != nk_success_k) return entered;
+    hipError_t const status = hipMemcpyAsync(target, source, bytes, hipMemcpyDefault, (hipStream_t)stream);
+    nk_device_leave_rocm_(caller);
+    return status == hipSuccess             ? nk_success_k
+           : status == hipErrorInvalidValue ? nk_device_memory_mismatch_k
+                                            : nk_device_code_mismatch_k;
+}
+
 /** Allocates @p bytes of managed memory on the device of @p stream, the current one for a null
  *  stream, leaving the caller's current device as it was. */
 NUMKONG_INLINE nk_status_t nk_memory_allocate_unified_rocm_(nk_size_t bytes, void **pointer, nk_stream_t stream) {

@@ -44,14 +44,19 @@ nk_define_shapes_pack_frame_simt_(f64, rocm, 0x1p-53, rocm)
 nk_define_shapes_pack_frame_simt_(f32, simt, 0x1p-24f, rocm)
 
 /** Eigenvalues within 2⁻¹⁶ of the largest tie; F16's coarser rounding widens that to 2⁻⁷. */
+nk_define_shapes_settle_(f64, f64, nk_assign_from_to_, nk_sqrt_f64_rocm_, nk_rsqrt_f64_rocm_, 0x1p-16, NUMKONG_DEVICE,
+                         rocm)
 nk_define_shapes_settle_(f32, f64, nk_assign_from_to_, nk_sqrt_f64_rocm_, nk_rsqrt_f64_rocm_, 0x1p-16, NUMKONG_DEVICE,
                          rocm)
+nk_define_shapes_pack_simt_(f64, f64, rocm, nk_assign_from_to_, nk_assign_from_to_, nk_sqrt_f64_rocm_,
+                            nk_shapes_eigenanalysis_f64_rocm_, nk_shapes_frame_f64_rocm_,
+                            nk_shapes_turn_plane_f64_rocm_, nk_shapes_pick_axis_f64_rocm_, 0x1p-16, 0x1p100, rocm)
 nk_define_shapes_pack_simt_(f32, f64, rocm, nk_assign_from_to_, nk_assign_from_to_, nk_sqrt_f64_rocm_,
                             nk_shapes_eigenanalysis_f64_rocm_, nk_shapes_frame_f64_rocm_,
-                            nk_shapes_turn_plane_f32_rocm_, nk_shapes_pick_axis_f32_rocm_, 0x1p-16, rocm)
+                            nk_shapes_turn_plane_f32_rocm_, nk_shapes_pick_axis_f32_rocm_, 0x1p-16, 0x1.ffp127, rocm)
 nk_define_shapes_pack_simt_(f16, f32, simt, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_, nk_sqrt_f32_simt_,
                             nk_shapes_eigenanalysis_f32_rocm_, nk_shapes_frame_f32_rocm_,
-                            nk_shapes_turn_plane_f16_simt_, nk_shapes_pick_axis_f16_simt_, 0x1p-7f, rocm)
+                            nk_shapes_turn_plane_f16_simt_, nk_shapes_pick_axis_f16_simt_, 0x1p-7f, 0x1.ffp15f, rocm)
 
 #pragma endregion Warp Pack
 
@@ -384,23 +389,23 @@ NUMKONG_DEVICE nk_f32_t nk_hausdorff_warp_packed_f16_rocm_(void const *a_packed,
 
 #pragma region Memory Reach
 
-/** Whether the device of @p stream reaches the pack tables, @p results of @p value_bytes each, the
- *  @c rows @c × @c columns rotations and the workspace. Packs follow their tables, as @c copy and
- *  @c UnifiedAllocator gather both into one block, and one query per pack would outweigh a pair. */
-NUMKONG_INLINE nk_status_t nk_shapes_accessible_rocm_(void const *const *a_packed, nk_size_t rows,
-                                                      void const *const *b_packed, nk_size_t columns,
-                                                      void const *results, nk_size_t results_stride,
-                                                      nk_size_t value_bytes, void const *rotations,
-                                                      void const *workspace, nk_size_t workspace_bytes,
-                                                      nk_stream_t stream) {
+/** Whether the device of @p stream reaches each side's pack head, the results of @p value_bytes
+ *  each and the rotations of @p rows against every column cloud, and the workspace. Packs follow
+ *  their heads, as one block holds both, and a query per pack costs more than all. */
+NUMKONG_INLINE nk_status_t nk_shapes_accessible_rocm_(void const *a_host, void const *a_device, void const *b_host,
+                                                      void const *b_device, void const *results, nk_size_t rows,
+                                                      nk_size_t results_stride, nk_size_t value_bytes,
+                                                      void const *rotations, void const *workspace,
+                                                      nk_size_t workspace_bytes, nk_stream_t stream) {
+    nk_size_t const a_clouds = (nk_size_t)((nk_shapes_packed_host_t const *)a_host)->clouds;
+    nk_size_t const columns = (nk_size_t)((nk_shapes_packed_host_t const *)b_host)->clouds;
     int caller = 0;
     nk_status_t const entered = nk_device_enter_rocm_(stream, &caller);
     if (entered != nk_success_k) return entered;
-    nk_size_t const rotations_bytes = rotations ? rows * columns * 9 * sizeof(nk_f32_t) : 0;
-    int const reached = nk_memory_accessible_rocm_(a_packed, rows * sizeof(void const *)) &&
-                        nk_memory_accessible_rocm_(b_packed, columns * sizeof(void const *)) &&
+    int const reached = nk_memory_accessible_rocm_(a_device, nk_shapes_head_bytes_serial_(a_clouds)) &&
+                        nk_memory_accessible_rocm_(b_device, nk_shapes_head_bytes_serial_(columns)) &&
                         nk_memory_accessible_rocm_(results, (rows - 1) * results_stride + columns * value_bytes) &&
-                        nk_memory_accessible_rocm_(rotations, rotations_bytes) &&
+                        nk_memory_accessible_rocm_(rotations, rotations ? rows * columns * 9 * sizeof(nk_f32_t) : 0) &&
                         nk_memory_accessible_rocm_(workspace, workspace_bytes);
     nk_device_leave_rocm_(caller);
     return reached ? nk_success_k : nk_device_memory_mismatch_k;
@@ -506,10 +511,12 @@ static __global__ void __launch_bounds__(nk_shapes_classify_threads_rocm_k, 1)
     for (nk_size_t slot_index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; slot_index < schedule.pairs;
          slot_index += (nk_size_t)gridDim.x * blockDim.x) {
         nk_size_t const pair = schedule.pair_begin + slot_index;
-        nk_u32_t const rows =
-            (nk_u32_t)((nk_shapes_packed_header_f64_t const *)schedule.a_packed[pair / schedule.columns])->points;
-        nk_u32_t const columns =
-            (nk_u32_t)((nk_shapes_packed_header_f64_t const *)schedule.b_packed[pair % schedule.columns])->points;
+        nk_u32_t const rows = (nk_u32_t)((nk_shapes_packed_header_f64_t const *)nk_shapes_pack_simt_(
+                                             schedule.a_packed, pair / schedule.columns))
+                                  ->points;
+        nk_u32_t const columns = (nk_u32_t)((nk_shapes_packed_header_f64_t const *)nk_shapes_pack_simt_(
+                                                schedule.b_packed, pair % schedule.columns))
+                                     ->points;
         nk_shapes_classify_simt_(&schedule, slot_index, rows > columns ? rows : columns);
     }
 }
@@ -521,14 +528,249 @@ static __global__ void __launch_bounds__(nk_shapes_classify_threads_rocm_k, 1)
     for (nk_size_t slot_index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; slot_index < schedule.pairs;
          slot_index += (nk_size_t)gridDim.x * blockDim.x) {
         nk_size_t const pair = schedule.pair_begin + slot_index;
-        nk_u32_t const rows =
-            ((nk_shapes_packed_header_f32_t const *)schedule.a_packed[pair / schedule.columns])->points;
-        nk_u32_t const columns =
-            ((nk_shapes_packed_header_f32_t const *)schedule.b_packed[pair % schedule.columns])->points;
+        nk_u32_t const rows = ((nk_shapes_packed_header_f32_t const *)nk_shapes_pack_simt_(schedule.a_packed,
+                                                                                           pair / schedule.columns))
+                                  ->points;
+        nk_u32_t const columns = ((nk_shapes_packed_header_f32_t const *)nk_shapes_pack_simt_(schedule.b_packed,
+                                                                                              pair % schedule.columns))
+                                     ->points;
         nk_shapes_classify_simt_(&schedule, slot_index, rows > columns ? rows : columns);
     }
 }
 #endif
+#endif // NUMKONG_FAMILY_SHAPES
+
+/** Whether the device of @p stream reaches the points of clouds @p clouds_begin up to
+ *  @p clouds_end , @p host_bytes of @p packed_host and @p device_bytes of @p packed_device , which
+ *  a pack checks before writing either block. */
+NUMKONG_INLINE nk_status_t nk_shapes_pack_reach_rocm_(void const *points, nk_size_t point_bytes,
+                                                      nk_u32_t const *offsets, nk_size_t clouds,
+                                                      void const *packed_host, nk_size_t host_bytes,
+                                                      void const *packed_device, nk_size_t device_bytes,
+                                                      nk_size_t clouds_begin, nk_size_t clouds_end,
+                                                      nk_stream_t stream) {
+    if (clouds_end > clouds) clouds_end = clouds;
+    if (clouds_begin > clouds_end) clouds_begin = clouds_end;
+    nk_size_t const first_point = offsets[clouds_begin];
+    void const *range_points = (nk_byte_t const *)points + first_point * 3 * point_bytes;
+    int caller = 0;
+    nk_status_t const status = nk_device_enter_rocm_(stream, &caller);
+    if (status != nk_success_k) return status;
+    int const reached = nk_memory_accessible_rocm_(range_points,
+                                                   (nk_size_t)(offsets[clouds_end] - first_point) * 3 * point_bytes) &&
+                        nk_memory_accessible_rocm_(packed_host, host_bytes) &&
+                        nk_memory_accessible_rocm_(packed_device, device_bytes);
+    nk_device_leave_rocm_(caller);
+    return reached ? nk_success_k : nk_device_memory_mismatch_k;
+}
+
+/** Queues the head of @p packed_host into @p packed_device in one copy, then @p kernel over clouds
+ *  @p clouds_begin up to @p clouds_end on one warp each, given the range's first point and only
+ *  its points, so ranges packed in any order on one stream land where the head says, then the
+ *  range's poses of @p pose_bytes each back into the host block. */
+NUMKONG_INLINE nk_status_t nk_shapes_pack_launch_rocm_(void const *kernel, void const *points, nk_size_t point_bytes,
+                                                       nk_size_t pose_bytes, nk_u32_t const *offsets, nk_size_t clouds,
+                                                       void *packed_host, void *packed_device, nk_size_t clouds_begin,
+                                                       nk_size_t clouds_end, int normalized, nk_stream_t stream) {
+    if (clouds_end > clouds) clouds_end = clouds;
+    if (clouds_begin > clouds_end) clouds_begin = clouds_end;
+    nk_size_t const head_bytes = nk_shapes_head_bytes_serial_(clouds);
+    nk_byte_t *const host_poses = nk_shapes_head_poses_serial_(nk_shapes_host_head_serial_(packed_host), clouds);
+    nk_byte_t *device_poses = nk_shapes_head_poses_serial_(packed_device, clouds);
+    nk_size_t first_point = offsets[clouds_begin];
+    void const *range_points = (nk_byte_t const *)points + first_point * 3 * point_bytes;
+    nk_status_t status = nk_memory_copy_rocm_(packed_device, nk_shapes_host_head_serial_(packed_host), head_bytes,
+                                              stream);
+    if (status != nk_success_k || clouds_begin == clouds_end) return status;
+    void *arguments[7] = {(void *)&range_points, (void *)&packed_device, (void *)&device_poses, (void *)&clouds,
+                          (void *)&clouds_begin, (void *)&first_point,   (void *)&normalized};
+    status = nk_launch_rocm_(kernel, clouds_end - clouds_begin, nk_shapes_lanes_simt_k, arguments, 0, stream);
+    if (status != nk_success_k) return status;
+    return nk_memory_copy_rocm_(host_poses + clouds_begin * pose_bytes, device_poses + clouds_begin * pose_bytes,
+                                (clouds_end - clouds_begin) * pose_bytes, stream);
+}
+
+#if NUMKONG_FAMILY_SHAPES
+#if NUMKONG_DTYPE_F64
+
+/** Packs each block's own cloud of the range on one warp, where the head its device block holds
+ *  says, zeroes its slot's tail and copies its header into @p poses . */
+static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
+    nk_shapes_pack_f64_rocm_kernel_(nk_f64_t const *points, nk_byte_t *packed_device, nk_byte_t *poses,
+                                    nk_size_t clouds, nk_size_t clouds_begin, nk_size_t first_point, int normalized) {
+    nk_size_t const cloud = clouds_begin + blockIdx.x;
+    nk_size_t first = 0, count = 0;
+    nk_byte_t *pack = nk_shapes_pack_slot_simt_(packed_device, clouds, cloud, &first, &count);
+    nk_shapes_pack_f64_rocm_(points + (first - first_point) * 3, count, pack, normalized);
+    nk_shapes_pack_tail_simt_(pack, count, sizeof(nk_shapes_packed_header_f64_t), sizeof(nk_f64_t));
+    nk_shapes_keep_pose_simt_(poses, cloud, clouds, pack, sizeof(nk_shapes_packed_header_f64_t));
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_rocm(nk_u32_t const *offsets, nk_size_t clouds,
+                                                     nk_workspace_t *workspace) {
+    nk_size_t host_bytes = 0, device_bytes = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    nk_status_t const status = nk_shapes_pack_sizes_f64_serial_(offsets, clouds, &host_bytes, &device_bytes);
+    if (status != nk_success_k) return status;
+    workspace->host.fastest_bytes = workspace->host.smallest_bytes = host_bytes;
+    workspace->device.fastest_bytes = workspace->device.smallest_bytes = device_bytes;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_f64_rocm(nk_f64_t const *points, nk_u32_t const *offsets, nk_size_t clouds,
+                                                void *packed_host, void *packed_device, nk_size_t clouds_begin,
+                                                nk_size_t clouds_end, nk_stream_t stream) {
+    nk_size_t host_bytes = 0, device_bytes = 0, head_begin = 0, head_end = clouds;
+    nk_status_t status = nk_shapes_pack_sizes_f64_serial_(offsets, clouds, &host_bytes, &device_bytes);
+    if (status == nk_success_k)
+        status = nk_shapes_pack_reach_rocm_(points, sizeof(nk_f64_t), offsets, clouds, packed_host, host_bytes,
+                                            packed_device, device_bytes, clouds_begin, clouds_end, stream);
+    if (status == nk_success_k)
+        status = nk_shapes_pack_head_f64_serial_(offsets, clouds, packed_host, &head_begin, &head_end);
+    if (status != nk_success_k) return status;
+    return nk_shapes_pack_launch_rocm_((void const *)&nk_shapes_pack_f64_rocm_kernel_, points, sizeof(nk_f64_t),
+                                       sizeof(nk_shapes_packed_header_f64_t), offsets, clouds, packed_host,
+                                       packed_device, clouds_begin, clouds_end, 0, stream);
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_normalized_f64_rocm(nk_f64_t const *points, nk_u32_t const *offsets,
+                                                           nk_size_t clouds, void *packed_host, void *packed_device,
+                                                           nk_size_t clouds_begin, nk_size_t clouds_end,
+                                                           nk_stream_t stream) {
+    nk_size_t host_bytes = 0, device_bytes = 0, head_begin = 0, head_end = clouds;
+    nk_status_t status = nk_shapes_pack_sizes_f64_serial_(offsets, clouds, &host_bytes, &device_bytes);
+    if (status == nk_success_k)
+        status = nk_shapes_pack_reach_rocm_(points, sizeof(nk_f64_t), offsets, clouds, packed_host, host_bytes,
+                                            packed_device, device_bytes, clouds_begin, clouds_end, stream);
+    if (status == nk_success_k)
+        status = nk_shapes_pack_head_f64_serial_(offsets, clouds, packed_host, &head_begin, &head_end);
+    if (status != nk_success_k) return status;
+    return nk_shapes_pack_launch_rocm_((void const *)&nk_shapes_pack_f64_rocm_kernel_, points, sizeof(nk_f64_t),
+                                       sizeof(nk_shapes_packed_header_f64_t), offsets, clouds, packed_host,
+                                       packed_device, clouds_begin, clouds_end, 1, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_F32
+
+/** Packs each block's own cloud of the range on one warp, where the head its device block holds
+ *  says, zeroes its slot's tail and copies its header into @p poses . */
+static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
+    nk_shapes_pack_f32_rocm_kernel_(nk_f32_t const *points, nk_byte_t *packed_device, nk_byte_t *poses,
+                                    nk_size_t clouds, nk_size_t clouds_begin, nk_size_t first_point, int normalized) {
+    nk_size_t const cloud = clouds_begin + blockIdx.x;
+    nk_size_t first = 0, count = 0;
+    nk_byte_t *pack = nk_shapes_pack_slot_simt_(packed_device, clouds, cloud, &first, &count);
+    nk_shapes_pack_f32_rocm_(points + (first - first_point) * 3, count, pack, normalized);
+    nk_shapes_pack_tail_simt_(pack, count, sizeof(nk_shapes_packed_header_f64_t), sizeof(nk_f32_t));
+    nk_shapes_keep_pose_simt_(poses, cloud, clouds, pack, sizeof(nk_shapes_packed_header_f64_t));
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_size_f32_rocm(nk_u32_t const *offsets, nk_size_t clouds,
+                                                     nk_workspace_t *workspace) {
+    nk_size_t host_bytes = 0, device_bytes = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    nk_status_t const status = nk_shapes_pack_sizes_f32_serial_(offsets, clouds, &host_bytes, &device_bytes);
+    if (status != nk_success_k) return status;
+    workspace->host.fastest_bytes = workspace->host.smallest_bytes = host_bytes;
+    workspace->device.fastest_bytes = workspace->device.smallest_bytes = device_bytes;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_f32_rocm(nk_f32_t const *points, nk_u32_t const *offsets, nk_size_t clouds,
+                                                void *packed_host, void *packed_device, nk_size_t clouds_begin,
+                                                nk_size_t clouds_end, nk_stream_t stream) {
+    nk_size_t host_bytes = 0, device_bytes = 0, head_begin = 0, head_end = clouds;
+    nk_status_t status = nk_shapes_pack_sizes_f32_serial_(offsets, clouds, &host_bytes, &device_bytes);
+    if (status == nk_success_k)
+        status = nk_shapes_pack_reach_rocm_(points, sizeof(nk_f32_t), offsets, clouds, packed_host, host_bytes,
+                                            packed_device, device_bytes, clouds_begin, clouds_end, stream);
+    if (status == nk_success_k)
+        status = nk_shapes_pack_head_f32_serial_(offsets, clouds, packed_host, &head_begin, &head_end);
+    if (status != nk_success_k) return status;
+    return nk_shapes_pack_launch_rocm_((void const *)&nk_shapes_pack_f32_rocm_kernel_, points, sizeof(nk_f32_t),
+                                       sizeof(nk_shapes_packed_header_f64_t), offsets, clouds, packed_host,
+                                       packed_device, clouds_begin, clouds_end, 0, stream);
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_normalized_f32_rocm(nk_f32_t const *points, nk_u32_t const *offsets,
+                                                           nk_size_t clouds, void *packed_host, void *packed_device,
+                                                           nk_size_t clouds_begin, nk_size_t clouds_end,
+                                                           nk_stream_t stream) {
+    nk_size_t host_bytes = 0, device_bytes = 0, head_begin = 0, head_end = clouds;
+    nk_status_t status = nk_shapes_pack_sizes_f32_serial_(offsets, clouds, &host_bytes, &device_bytes);
+    if (status == nk_success_k)
+        status = nk_shapes_pack_reach_rocm_(points, sizeof(nk_f32_t), offsets, clouds, packed_host, host_bytes,
+                                            packed_device, device_bytes, clouds_begin, clouds_end, stream);
+    if (status == nk_success_k)
+        status = nk_shapes_pack_head_f32_serial_(offsets, clouds, packed_host, &head_begin, &head_end);
+    if (status != nk_success_k) return status;
+    return nk_shapes_pack_launch_rocm_((void const *)&nk_shapes_pack_f32_rocm_kernel_, points, sizeof(nk_f32_t),
+                                       sizeof(nk_shapes_packed_header_f64_t), offsets, clouds, packed_host,
+                                       packed_device, clouds_begin, clouds_end, 1, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_F16
+
+/** Packs each block's own cloud of the range on one warp, where the head its device block holds
+ *  says, zeroes its slot's tail and copies its header into @p poses . */
+static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
+    nk_shapes_pack_f16_rocm_kernel_(nk_f16_t const *points, nk_byte_t *packed_device, nk_byte_t *poses,
+                                    nk_size_t clouds, nk_size_t clouds_begin, nk_size_t first_point, int normalized) {
+    nk_size_t const cloud = clouds_begin + blockIdx.x;
+    nk_size_t first = 0, count = 0;
+    nk_byte_t *pack = nk_shapes_pack_slot_simt_(packed_device, clouds, cloud, &first, &count);
+    nk_shapes_pack_f16_rocm_(points + (first - first_point) * 3, count, pack, normalized);
+    nk_shapes_pack_tail_simt_(pack, count, sizeof(nk_shapes_packed_header_f32_t), sizeof(nk_f16_t));
+    nk_shapes_keep_pose_simt_(poses, cloud, clouds, pack, sizeof(nk_shapes_packed_header_f32_t));
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_size_f16_rocm(nk_u32_t const *offsets, nk_size_t clouds,
+                                                     nk_workspace_t *workspace) {
+    nk_size_t host_bytes = 0, device_bytes = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    nk_status_t const status = nk_shapes_pack_sizes_f16_serial_(offsets, clouds, &host_bytes, &device_bytes);
+    if (status != nk_success_k) return status;
+    workspace->host.fastest_bytes = workspace->host.smallest_bytes = host_bytes;
+    workspace->device.fastest_bytes = workspace->device.smallest_bytes = device_bytes;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_f16_rocm(nk_f16_t const *points, nk_u32_t const *offsets, nk_size_t clouds,
+                                                void *packed_host, void *packed_device, nk_size_t clouds_begin,
+                                                nk_size_t clouds_end, nk_stream_t stream) {
+    nk_size_t host_bytes = 0, device_bytes = 0, head_begin = 0, head_end = clouds;
+    nk_status_t status = nk_shapes_pack_sizes_f16_serial_(offsets, clouds, &host_bytes, &device_bytes);
+    if (status == nk_success_k)
+        status = nk_shapes_pack_reach_rocm_(points, sizeof(nk_f16_t), offsets, clouds, packed_host, host_bytes,
+                                            packed_device, device_bytes, clouds_begin, clouds_end, stream);
+    if (status == nk_success_k)
+        status = nk_shapes_pack_head_f16_serial_(offsets, clouds, packed_host, &head_begin, &head_end);
+    if (status != nk_success_k) return status;
+    return nk_shapes_pack_launch_rocm_((void const *)&nk_shapes_pack_f16_rocm_kernel_, points, sizeof(nk_f16_t),
+                                       sizeof(nk_shapes_packed_header_f32_t), offsets, clouds, packed_host,
+                                       packed_device, clouds_begin, clouds_end, 0, stream);
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_rocm(nk_f16_t const *points, nk_u32_t const *offsets,
+                                                           nk_size_t clouds, void *packed_host, void *packed_device,
+                                                           nk_size_t clouds_begin, nk_size_t clouds_end,
+                                                           nk_stream_t stream) {
+    nk_size_t host_bytes = 0, device_bytes = 0, head_begin = 0, head_end = clouds;
+    nk_status_t status = nk_shapes_pack_sizes_f16_serial_(offsets, clouds, &host_bytes, &device_bytes);
+    if (status == nk_success_k)
+        status = nk_shapes_pack_reach_rocm_(points, sizeof(nk_f16_t), offsets, clouds, packed_host, host_bytes,
+                                            packed_device, device_bytes, clouds_begin, clouds_end, stream);
+    if (status == nk_success_k)
+        status = nk_shapes_pack_head_f16_serial_(offsets, clouds, packed_host, &head_begin, &head_end);
+    if (status != nk_success_k) return status;
+    return nk_shapes_pack_launch_rocm_((void const *)&nk_shapes_pack_f16_rocm_kernel_, points, sizeof(nk_f16_t),
+                                       sizeof(nk_shapes_packed_header_f32_t), offsets, clouds, packed_host,
+                                       packed_device, clouds_begin, clouds_end, 1, stream);
+}
+#endif
+
 #endif // NUMKONG_FAMILY_SHAPES
 
 #pragma endregion Packs
@@ -707,23 +949,34 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_rocm(nk_si
 #endif
 
 #if NUMKONG_DTYPE_F32
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_rocm(void const *const *a_packed, nk_size_t rows,
-                                                                 void const *const *b_packed, nk_size_t columns,
-                                                                 nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_rocm(void const *a_host, void const *a_device,
+                                                                 void const *b_host, void const *b_device,
                                                                  nk_f64_t *results, nk_size_t results_stride,
+                                                                 nk_size_t rows_begin, nk_size_t rows_end,
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f64_t) - 1) || (nk_size_t)rotations & 3)
         return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_rocm_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f64_t), rotations, workspace, workspace_bytes,
-                                                           stream);
-    if (reached != nk_success_k) return reached;
     nk_shapes_transport_schedule_simt_t schedule;
-    schedule.a_packed = a_packed, schedule.b_packed = b_packed, schedule.results = results;
-    schedule.rotations = rotations, schedule.rows = rows, schedule.columns = columns;
-    schedule.results_stride = results_stride;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    nk_status_t const reached = nk_shapes_accessible_rocm_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f64_t),
+                                                           schedule.rotations, workspace, workspace_bytes, stream);
+    if (reached != nk_success_k) return reached;
     return nk_shapes_transport_launch_rocm_((void const *)&nk_wassersteinprocrustes_packed_f32_rocm_kernel_,
                                             (void const *)&nk_shapes_classify_f32_rocm_kernel_, schedule,
                                             sizeof(nk_f64_t), row_points, column_points, workspace, workspace_bytes,
@@ -732,23 +985,34 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_rocm(void const *con
 #endif
 
 #if NUMKONG_DTYPE_F16
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_rocm(void const *const *a_packed, nk_size_t rows,
-                                                                 void const *const *b_packed, nk_size_t columns,
-                                                                 nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_rocm(void const *a_host, void const *a_device,
+                                                                 void const *b_host, void const *b_device,
                                                                  nk_f32_t *results, nk_size_t results_stride,
+                                                                 nk_size_t rows_begin, nk_size_t rows_end,
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f32_t) - 1) || (nk_size_t)rotations & 3)
         return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_rocm_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f32_t), rotations, workspace, workspace_bytes,
-                                                           stream);
-    if (reached != nk_success_k) return reached;
     nk_shapes_transport_schedule_simt_t schedule;
-    schedule.a_packed = a_packed, schedule.b_packed = b_packed, schedule.results = results;
-    schedule.rotations = rotations, schedule.rows = rows, schedule.columns = columns;
-    schedule.results_stride = results_stride;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    nk_status_t const reached = nk_shapes_accessible_rocm_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f32_t),
+                                                           schedule.rotations, workspace, workspace_bytes, stream);
+    if (reached != nk_success_k) return reached;
     return nk_shapes_transport_launch_rocm_((void const *)&nk_wassersteinprocrustes_packed_f16_rocm_kernel_,
                                             (void const *)&nk_shapes_classify_f16_rocm_kernel_, schedule,
                                             sizeof(nk_f32_t), row_points, column_points, workspace, workspace_bytes,
@@ -808,7 +1072,8 @@ static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shape
     void *scratch = schedule.slots + (blockIdx.x * warps + rank) * schedule.slot_stride;
     nk_f64_t *start_records = records + 8 * nk_shapes_record_simt_k;
     for (nk_size_t pair = blockIdx.x; pair < schedule.pairs; pair += gridDim.x) {
-        void const *a = schedule.a_packed[pair / schedule.columns], *b = schedule.b_packed[pair % schedule.columns];
+        void const *a = nk_shapes_pack_simt_(schedule.a_packed, pair / schedule.columns),
+                   *b = nk_shapes_pack_simt_(schedule.b_packed, pair % schedule.columns);
         nk_size_t const rows = ((nk_shapes_packed_header_f64_t const *)a)->points;
         nk_size_t const columns = ((nk_shapes_packed_header_f64_t const *)b)->points;
         // An oversized pair finishes from a private record that no slower warp still reads
@@ -830,9 +1095,10 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, nk_shapes_trans
     void *scratch = schedule.slots + blockIdx.x * schedule.slot_stride;
     for (nk_size_t pair = blockIdx.x; pair < schedule.pairs; pair += gridDim.x) {
         nk_f64_t records[3 * nk_shapes_record_simt_k];
-        nk_gromovwassersteins_warp_starts_f32_rocm_(
-            schedule.a_packed[pair / schedule.columns], schedule.b_packed[pair % schedule.columns], schedule.row_points,
-            schedule.column_points, scratch, threadIdx.x, schedule.rotations != NUMKONG_NULL, records);
+        nk_gromovwassersteins_warp_starts_f32_rocm_(nk_shapes_pack_simt_(schedule.a_packed, pair / schedule.columns),
+                                                    nk_shapes_pack_simt_(schedule.b_packed, pair % schedule.columns),
+                                                    schedule.row_points, schedule.column_points, scratch, threadIdx.x,
+                                                    schedule.rotations != NUMKONG_NULL, records);
         if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_rocm_(&schedule, pair, records);
     }
 }
@@ -846,7 +1112,8 @@ static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shape
     void *scratch = schedule.slots + (blockIdx.x * warps + rank) * schedule.slot_stride;
     nk_f32_t *start_records = records + 8 * nk_shapes_record_simt_k;
     for (nk_size_t pair = blockIdx.x; pair < schedule.pairs; pair += gridDim.x) {
-        void const *a = schedule.a_packed[pair / schedule.columns], *b = schedule.b_packed[pair % schedule.columns];
+        void const *a = nk_shapes_pack_simt_(schedule.a_packed, pair / schedule.columns),
+                   *b = nk_shapes_pack_simt_(schedule.b_packed, pair % schedule.columns);
         nk_u32_t const rows = ((nk_shapes_packed_header_f32_t const *)a)->points;
         nk_u32_t const columns = ((nk_shapes_packed_header_f32_t const *)b)->points;
         // An oversized pair finishes from a private record that no slower warp still reads
@@ -868,9 +1135,10 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, nk_shapes_trans
     void *scratch = schedule.slots + blockIdx.x * schedule.slot_stride;
     for (nk_size_t pair = blockIdx.x; pair < schedule.pairs; pair += gridDim.x) {
         nk_f32_t records[3 * nk_shapes_record_simt_k];
-        nk_gromovwassersteins_warp_starts_f16_rocm_(
-            schedule.a_packed[pair / schedule.columns], schedule.b_packed[pair % schedule.columns], schedule.row_points,
-            schedule.column_points, scratch, threadIdx.x, schedule.rotations != NUMKONG_NULL, records);
+        nk_gromovwassersteins_warp_starts_f16_rocm_(nk_shapes_pack_simt_(schedule.a_packed, pair / schedule.columns),
+                                                    nk_shapes_pack_simt_(schedule.b_packed, pair % schedule.columns),
+                                                    schedule.row_points, schedule.column_points, scratch, threadIdx.x,
+                                                    schedule.rotations != NUMKONG_NULL, records);
         if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_rocm_(&schedule, pair, records);
     }
 }
@@ -1016,23 +1284,34 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f16_rocm(nk_size_
 #endif
 
 #if NUMKONG_DTYPE_F32
-NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_rocm(void const *const *a_packed, nk_size_t rows,
-                                                              void const *const *b_packed, nk_size_t columns,
-                                                              nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_rocm(void const *a_host, void const *a_device,
+                                                              void const *b_host, void const *b_device,
                                                               nk_f64_t *results, nk_size_t results_stride,
+                                                              nk_size_t rows_begin, nk_size_t rows_end,
                                                               nk_f32_t *rotations, void *workspace,
                                                               nk_size_t workspace_bytes, nk_stream_t stream) {
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f64_t) - 1) || (nk_size_t)rotations & 3)
         return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_rocm_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f64_t), rotations, workspace, workspace_bytes,
-                                                           stream);
-    if (reached != nk_success_k) return reached;
     nk_shapes_transport_schedule_simt_t schedule;
-    schedule.a_packed = a_packed, schedule.b_packed = b_packed, schedule.results = results;
-    schedule.rotations = rotations, schedule.rows = rows, schedule.columns = columns;
-    schedule.results_stride = results_stride;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    nk_status_t const reached = nk_shapes_accessible_rocm_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f64_t),
+                                                           schedule.rotations, workspace, workspace_bytes, stream);
+    if (reached != nk_success_k) return reached;
     return nk_gromov_launch_rocm_((void const *)&nk_wassersteinprocrustes_packed_f32_rocm_kernel_,
                                   (void const *)&nk_gromovwassersteins_packed_f32_rocm_kernel_,
                                   (void const *)&nk_gromovwassersteins_pairs_f32_rocm_kernel_,
@@ -1042,23 +1321,34 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_rocm(void const *const 
 #endif
 
 #if NUMKONG_DTYPE_F16
-NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_rocm(void const *const *a_packed, nk_size_t rows,
-                                                              void const *const *b_packed, nk_size_t columns,
-                                                              nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_rocm(void const *a_host, void const *a_device,
+                                                              void const *b_host, void const *b_device,
                                                               nk_f32_t *results, nk_size_t results_stride,
+                                                              nk_size_t rows_begin, nk_size_t rows_end,
                                                               nk_f32_t *rotations, void *workspace,
                                                               nk_size_t workspace_bytes, nk_stream_t stream) {
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f32_t) - 1) || (nk_size_t)rotations & 3)
         return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_rocm_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f32_t), rotations, workspace, workspace_bytes,
-                                                           stream);
-    if (reached != nk_success_k) return reached;
     nk_shapes_transport_schedule_simt_t schedule;
-    schedule.a_packed = a_packed, schedule.b_packed = b_packed, schedule.results = results;
-    schedule.rotations = rotations, schedule.rows = rows, schedule.columns = columns;
-    schedule.results_stride = results_stride;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    nk_status_t const reached = nk_shapes_accessible_rocm_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f32_t),
+                                                           schedule.rotations, workspace, workspace_bytes, stream);
+    if (reached != nk_success_k) return reached;
     return nk_gromov_launch_rocm_((void const *)&nk_wassersteinprocrustes_packed_f16_rocm_kernel_,
                                   (void const *)&nk_gromovwassersteins_packed_f16_rocm_kernel_,
                                   (void const *)&nk_gromovwassersteins_pairs_f16_rocm_kernel_,
@@ -1079,7 +1369,8 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
     nk_f64_t flip_distances[8];
     for (nk_size_t pair = blockIdx.x; pair < schedule.rows * schedule.columns; pair += gridDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
-        nk_chamfer_flips_warp_packed_f32_rocm_(schedule.a_packed[row], schedule.b_packed[column],
+        nk_chamfer_flips_warp_packed_f32_rocm_(nk_shapes_pack_simt_(schedule.a_packed, row),
+                                               nk_shapes_pack_simt_(schedule.b_packed, column),
                                                (nk_f64_t)schedule.limit, threadIdx.x, flip_distances);
         if (threadIdx.x == 0) nk_shapes_write_best_flip_f64_rocm_(&schedule, row, column, flip_distances);
     }
@@ -1090,7 +1381,8 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
     nk_f64_t flip_distances[8];
     for (nk_size_t pair = blockIdx.x; pair < schedule.rows * schedule.columns; pair += gridDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
-        nk_hausdorff_flips_warp_packed_f32_rocm_(schedule.a_packed[row], schedule.b_packed[column],
+        nk_hausdorff_flips_warp_packed_f32_rocm_(nk_shapes_pack_simt_(schedule.a_packed, row),
+                                                 nk_shapes_pack_simt_(schedule.b_packed, column),
                                                  (nk_f64_t)schedule.limit, threadIdx.x, flip_distances);
         if (threadIdx.x == 0) nk_shapes_write_best_flip_f64_rocm_(&schedule, row, column, flip_distances);
     }
@@ -1103,7 +1395,8 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
     nk_f32_t flip_distances[8];
     for (nk_size_t pair = blockIdx.x; pair < schedule.rows * schedule.columns; pair += gridDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
-        nk_chamfer_flips_warp_packed_f16_rocm_(schedule.a_packed[row], schedule.b_packed[column],
+        nk_chamfer_flips_warp_packed_f16_rocm_(nk_shapes_pack_simt_(schedule.a_packed, row),
+                                               nk_shapes_pack_simt_(schedule.b_packed, column),
                                                (nk_f32_t)schedule.limit, threadIdx.x, flip_distances);
         if (threadIdx.x == 0) nk_shapes_write_best_flip_f32_rocm_(&schedule, row, column, flip_distances);
     }
@@ -1114,7 +1407,8 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
     nk_f32_t flip_distances[8];
     for (nk_size_t pair = blockIdx.x; pair < schedule.rows * schedule.columns; pair += gridDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
-        nk_hausdorff_flips_warp_packed_f16_rocm_(schedule.a_packed[row], schedule.b_packed[column],
+        nk_hausdorff_flips_warp_packed_f16_rocm_(nk_shapes_pack_simt_(schedule.a_packed, row),
+                                                 nk_shapes_pack_simt_(schedule.b_packed, column),
                                                  (nk_f32_t)schedule.limit, threadIdx.x, flip_distances);
         if (threadIdx.x == 0) nk_shapes_write_best_flip_f32_rocm_(&schedule, row, column, flip_distances);
     }
@@ -1140,80 +1434,126 @@ NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_rocm(nk_size_t row_poin
 #endif
 
 #if NUMKONG_DTYPE_F32
-NUMKONG_API nk_status_t nk_chamfers_packed_f32_rocm(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns,
-                                                    nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
-                                                    nk_size_t results_stride, nk_f32_t *rotations,
+NUMKONG_API nk_status_t nk_chamfers_packed_f32_rocm(void const *a_host, void const *a_device, void const *b_host,
+                                                    void const *b_device, nk_f64_t *results, nk_size_t results_stride,
+                                                    nk_size_t rows_begin, nk_size_t rows_end, nk_f32_t *rotations,
                                                     nk_f64_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                     nk_stream_t stream) {
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    if (!rows || !columns) return nk_success_k;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f64_t) - 1) || (nk_size_t)rotations & 3)
         return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_rocm_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f64_t), rotations, NUMKONG_NULL, 0, stream);
+    nk_shapes_schedule_simt_t schedule;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    schedule.limit = nk_shapes_limit_f64_to_f32_simt_(*limit);
+    nk_status_t const reached = nk_shapes_accessible_rocm_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f64_t),
+                                                           schedule.rotations, NUMKONG_NULL, 0, stream);
     if (reached != nk_success_k) return reached;
-    nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
-                                                                  results_stride, rotations,
-                                                                  nk_shapes_limit_f64_to_f32_simt_(*limit));
     return nk_launch_resident_rocm_((void const *)nk_chamfers_packed_f32_rocm_kernel_, nk_shapes_lanes_simt_k, 0,
-                                    rows * columns, &schedule, stream);
+                                    schedule.rows * schedule.columns, &schedule, stream);
 }
 
-NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_rocm(void const *const *a_packed, nk_size_t rows,
-                                                      void const *const *b_packed, nk_size_t columns,
-                                                      nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
-                                                      nk_size_t results_stride, nk_f32_t *rotations,
+NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_rocm(void const *a_host, void const *a_device, void const *b_host,
+                                                      void const *b_device, nk_f64_t *results, nk_size_t results_stride,
+                                                      nk_size_t rows_begin, nk_size_t rows_end, nk_f32_t *rotations,
                                                       nk_f64_t const *limit, nk_stream_t stream) {
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f64_t) - 1) || (nk_size_t)rotations & 3)
         return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_rocm_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f64_t), rotations, NUMKONG_NULL, 0, stream);
+    nk_shapes_schedule_simt_t schedule;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    schedule.limit = nk_shapes_limit_f64_to_f32_simt_(*limit);
+    nk_status_t const reached = nk_shapes_accessible_rocm_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f64_t),
+                                                           schedule.rotations, NUMKONG_NULL, 0, stream);
     if (reached != nk_success_k) return reached;
-    nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
-                                                                  results_stride, rotations,
-                                                                  nk_shapes_limit_f64_to_f32_simt_(*limit));
     return nk_launch_resident_rocm_((void const *)nk_hausdorffs_packed_f32_rocm_kernel_, nk_shapes_lanes_simt_k, 0,
-                                    rows * columns, &schedule, stream);
+                                    schedule.rows * schedule.columns, &schedule, stream);
 }
 #endif
 
 #if NUMKONG_DTYPE_F16
-NUMKONG_API nk_status_t nk_chamfers_packed_f16_rocm(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns,
-                                                    nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
-                                                    nk_size_t results_stride, nk_f32_t *rotations,
+NUMKONG_API nk_status_t nk_chamfers_packed_f16_rocm(void const *a_host, void const *a_device, void const *b_host,
+                                                    void const *b_device, nk_f32_t *results, nk_size_t results_stride,
+                                                    nk_size_t rows_begin, nk_size_t rows_end, nk_f32_t *rotations,
                                                     nk_f32_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                     nk_stream_t stream) {
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    if (!rows || !columns) return nk_success_k;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f32_t) - 1) || (nk_size_t)rotations & 3)
         return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_rocm_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f32_t), rotations, NUMKONG_NULL, 0, stream);
+    nk_shapes_schedule_simt_t schedule;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    schedule.limit = *limit;
+    nk_status_t const reached = nk_shapes_accessible_rocm_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f32_t),
+                                                           schedule.rotations, NUMKONG_NULL, 0, stream);
     if (reached != nk_success_k) return reached;
-    nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
-                                                                  results_stride, rotations, *limit);
     return nk_launch_resident_rocm_((void const *)nk_chamfers_packed_f16_rocm_kernel_, nk_shapes_lanes_simt_k, 0,
-                                    rows * columns, &schedule, stream);
+                                    schedule.rows * schedule.columns, &schedule, stream);
 }
 
-NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_rocm(void const *const *a_packed, nk_size_t rows,
-                                                      void const *const *b_packed, nk_size_t columns,
-                                                      nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
-                                                      nk_size_t results_stride, nk_f32_t *rotations,
+NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_rocm(void const *a_host, void const *a_device, void const *b_host,
+                                                      void const *b_device, nk_f32_t *results, nk_size_t results_stride,
+                                                      nk_size_t rows_begin, nk_size_t rows_end, nk_f32_t *rotations,
                                                       nk_f32_t const *limit, nk_stream_t stream) {
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f32_t) - 1) || (nk_size_t)rotations & 3)
         return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_rocm_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f32_t), rotations, NUMKONG_NULL, 0, stream);
+    nk_shapes_schedule_simt_t schedule;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    schedule.limit = *limit;
+    nk_status_t const reached = nk_shapes_accessible_rocm_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f32_t),
+                                                           schedule.rotations, NUMKONG_NULL, 0, stream);
     if (reached != nk_success_k) return reached;
-    nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
-                                                                  results_stride, rotations, *limit);
     return nk_launch_resident_rocm_((void const *)nk_hausdorffs_packed_f16_rocm_kernel_, nk_shapes_lanes_simt_k, 0,
-                                    rows * columns, &schedule, stream);
+                                    schedule.rows * schedule.columns, &schedule, stream);
 }
 #endif
 #endif // NUMKONG_FAMILY_SHAPES
@@ -1231,7 +1571,8 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
          pair += (nk_size_t)gridDim.x * blockDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
         nk_f64_t *results_row = (nk_f64_t *)((char *)schedule.results + row * schedule.results_stride);
-        results_row[column] = nk_rmsds_pair_f64_rocm_(schedule.a_packed[row], schedule.b_packed[column]);
+        results_row[column] = nk_rmsds_pair_f64_rocm_(nk_shapes_pack_simt_(schedule.a_packed, row),
+                                                      nk_shapes_pack_simt_(schedule.b_packed, column));
     }
 }
 #endif
@@ -1244,7 +1585,8 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
          pair += (nk_size_t)gridDim.x * blockDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
         nk_f64_t *results_row = (nk_f64_t *)((char *)schedule.results + row * schedule.results_stride);
-        results_row[column] = nk_rmsds_pair_f32_rocm_(schedule.a_packed[row], schedule.b_packed[column]);
+        results_row[column] = nk_rmsds_pair_f32_rocm_(nk_shapes_pack_simt_(schedule.a_packed, row),
+                                                      nk_shapes_pack_simt_(schedule.b_packed, column));
     }
 }
 #endif
@@ -1257,62 +1599,99 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
          pair += (nk_size_t)gridDim.x * blockDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
         nk_f32_t *results_row = (nk_f32_t *)((char *)schedule.results + row * schedule.results_stride);
-        results_row[column] = nk_rmsds_pair_f16_rocm_(schedule.a_packed[row], schedule.b_packed[column]);
+        results_row[column] = nk_rmsds_pair_f16_rocm_(nk_shapes_pack_simt_(schedule.a_packed, row),
+                                                      nk_shapes_pack_simt_(schedule.b_packed, column));
     }
 }
 #endif
 
 #if NUMKONG_DTYPE_F64
-NUMKONG_API nk_status_t nk_rmsds_packed_f64_rocm(void const *const *a_packed, nk_size_t rows,
-                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
-                                                 nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
-                                                 nk_stream_t stream) {
-    if (!rows || !columns) return nk_success_k;
+NUMKONG_API nk_status_t nk_rmsds_packed_f64_rocm(void const *a_host, void const *a_device, void const *b_host,
+                                                 void const *b_device, nk_f64_t *results, nk_size_t results_stride,
+                                                 nk_size_t rows_begin, nk_size_t rows_end, nk_stream_t stream) {
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f64_t) - 1)) return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_rocm_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f64_t), NUMKONG_NULL, NUMKONG_NULL, 0, stream);
+    nk_shapes_schedule_simt_t schedule;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    schedule.limit = 0;
+    nk_status_t const reached = nk_shapes_accessible_rocm_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f64_t),
+                                                           schedule.rotations, NUMKONG_NULL, 0, stream);
     if (reached != nk_success_k) return reached;
-    nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
-                                                                  results_stride, NUMKONG_NULL, 0);
     return nk_launch_resident_rocm_((void const *)nk_rmsds_packed_f64_rocm_kernel_, nk_rmsds_threads_simt_k, 0,
-                                    nk_size_divide_round_up_(rows * columns, nk_rmsds_threads_simt_k), &schedule,
-                                    stream);
+                                    nk_size_divide_round_up_(schedule.rows * schedule.columns, nk_rmsds_threads_simt_k),
+                                    &schedule, stream);
 }
 #endif
 
 #if NUMKONG_DTYPE_F32
-NUMKONG_API nk_status_t nk_rmsds_packed_f32_rocm(void const *const *a_packed, nk_size_t rows,
-                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
-                                                 nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
-                                                 nk_stream_t stream) {
-    if (!rows || !columns) return nk_success_k;
+NUMKONG_API nk_status_t nk_rmsds_packed_f32_rocm(void const *a_host, void const *a_device, void const *b_host,
+                                                 void const *b_device, nk_f64_t *results, nk_size_t results_stride,
+                                                 nk_size_t rows_begin, nk_size_t rows_end, nk_stream_t stream) {
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f64_t) - 1)) return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_rocm_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f64_t), NUMKONG_NULL, NUMKONG_NULL, 0, stream);
+    nk_shapes_schedule_simt_t schedule;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    schedule.limit = 0;
+    nk_status_t const reached = nk_shapes_accessible_rocm_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f64_t),
+                                                           schedule.rotations, NUMKONG_NULL, 0, stream);
     if (reached != nk_success_k) return reached;
-    nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
-                                                                  results_stride, NUMKONG_NULL, 0);
     return nk_launch_resident_rocm_((void const *)nk_rmsds_packed_f32_rocm_kernel_, nk_rmsds_threads_simt_k, 0,
-                                    nk_size_divide_round_up_(rows * columns, nk_rmsds_threads_simt_k), &schedule,
-                                    stream);
+                                    nk_size_divide_round_up_(schedule.rows * schedule.columns, nk_rmsds_threads_simt_k),
+                                    &schedule, stream);
 }
 #endif
 
 #if NUMKONG_DTYPE_F16
-NUMKONG_API nk_status_t nk_rmsds_packed_f16_rocm(void const *const *a_packed, nk_size_t rows,
-                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
-                                                 nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride,
-                                                 nk_stream_t stream) {
-    if (!rows || !columns) return nk_success_k;
+NUMKONG_API nk_status_t nk_rmsds_packed_f16_rocm(void const *a_host, void const *a_device, void const *b_host,
+                                                 void const *b_device, nk_f32_t *results, nk_size_t results_stride,
+                                                 nk_size_t rows_begin, nk_size_t rows_end, nk_stream_t stream) {
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f32_t) - 1)) return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_rocm_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f32_t), NUMKONG_NULL, NUMKONG_NULL, 0, stream);
+    nk_shapes_schedule_simt_t schedule;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    schedule.limit = 0;
+    nk_status_t const reached = nk_shapes_accessible_rocm_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f32_t),
+                                                           schedule.rotations, NUMKONG_NULL, 0, stream);
     if (reached != nk_success_k) return reached;
-    nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
-                                                                  results_stride, NUMKONG_NULL, 0);
     return nk_launch_resident_rocm_((void const *)nk_rmsds_packed_f16_rocm_kernel_, nk_rmsds_threads_simt_k, 0,
-                                    nk_size_divide_round_up_(rows * columns, nk_rmsds_threads_simt_k), &schedule,
-                                    stream);
+                                    nk_size_divide_round_up_(schedule.rows * schedule.columns, nk_rmsds_threads_simt_k),
+                                    &schedule, stream);
 }
 #endif
 #endif // NUMKONG_FAMILY_SHAPES
@@ -1361,36 +1740,25 @@ NUMKONG_INLINE nk_status_t nk_warpingprocrustes_packed_workspace_rocm_(nk_size_t
     return nk_success_k;
 }
 
-/** Checks the host-side contract of a launch and fills its @p schedule , leaving in @p blocks the
- *  warps to launch, none for an empty batch, else one per slot the workspace holds, each scoring
- *  pairs in turn. */
+/** Checks the host-side contract of a launch over the rectangle @p schedule holds, with each
+ *  side's pack head, and fills the rest of it, leaving in @p blocks the warps to launch, one per
+ *  slot the workspace holds, each scoring pairs in turn. */
 NUMKONG_INLINE nk_status_t nk_warpingprocrustes_schedule_rocm_(
-    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
-    nk_size_t column_points, void *results, nk_size_t results_stride, nk_size_t value_bytes, nk_f32_t *rotations,
-    void *workspace, nk_size_t workspace_bytes, nk_stream_t stream, nk_warpingprocrustes_schedule_simt_t *schedule,
-    nk_size_t *blocks) {
+    nk_warpingprocrustes_schedule_simt_t *schedule, void const *a_host, void const *a_device, void const *b_host,
+    void const *b_device, nk_size_t value_bytes, nk_size_t row_points, nk_size_t column_points, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream, nk_size_t *blocks) {
     *blocks = 0;
-    if (!rows || !columns) return nk_success_k;
     nk_size_t const points = row_points > column_points ? row_points : column_points;
     if ((nk_u64_t)points >> 32) return nk_unexpected_dimensions_k;
     if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
     nk_size_t const slot = nk_warpingprocrustes_slot_bytes_rocm_(points), slots = workspace_bytes / slot;
     if (!slots) return nk_unexpected_dimensions_k;
-    int caller = 0;
-    nk_status_t const entered = nk_device_enter_rocm_(stream, &caller);
-    if (entered != nk_success_k) return entered;
-    int const reached = nk_memory_accessible_rocm_(a_packed, rows * sizeof(void const *)) &&
-                        nk_memory_accessible_rocm_(b_packed, columns * sizeof(void const *)) &&
-                        nk_memory_accessible_rocm_(results, (rows - 1) * results_stride + columns * value_bytes) &&
-                        nk_memory_accessible_rocm_(rotations, rotations ? rows * columns * 9 * sizeof(nk_f32_t) : 0) &&
-                        nk_memory_accessible_rocm_(workspace, workspace_bytes);
-    nk_device_leave_rocm_(caller);
-    if (!reached) return nk_device_memory_mismatch_k;
-    schedule->a_packed = a_packed, schedule->rows = rows, schedule->b_packed = b_packed, schedule->columns = columns;
-    schedule->results = results, schedule->workspace = workspace;
-    schedule->rotations = rotations, schedule->results_stride = results_stride, schedule->slot_bytes = slot;
-    schedule->points = points;
-    nk_size_t const pairs = rows * columns, reach = slots < pairs ? slots : pairs;
+    nk_status_t const reached = nk_shapes_accessible_rocm_(a_host, a_device, b_host, b_device, schedule->results,
+                                                           schedule->rows, schedule->results_stride, value_bytes,
+                                                           schedule->rotations, workspace, workspace_bytes, stream);
+    if (reached != nk_success_k) return reached;
+    schedule->workspace = workspace, schedule->slot_bytes = slot, schedule->points = points;
+    nk_size_t const pairs = schedule->rows * schedule->columns, reach = slots < pairs ? slots : pairs;
     *blocks = reach < 65535 ? reach : 65535;
     return nk_success_k;
 }
@@ -1413,17 +1781,32 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_rocm(nk_size_t
 #endif
 
 #if NUMKONG_DTYPE_F32
-NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_rocm(void const *const *a_packed, nk_size_t rows,
-                                                             void const *const *b_packed, nk_size_t columns,
-                                                             nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_rocm(void const *a_host, void const *a_device,
+                                                             void const *b_host, void const *b_device,
                                                              nk_f64_t *results, nk_size_t results_stride,
+                                                             nk_size_t rows_begin, nk_size_t rows_end,
                                                              nk_f32_t *rotations, void *workspace,
                                                              nk_size_t workspace_bytes, nk_stream_t stream) {
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_warpingprocrustes_schedule_simt_t schedule;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
     nk_size_t blocks = 0;
-    nk_status_t const scheduled = nk_warpingprocrustes_schedule_rocm_(
-        a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride, sizeof(nk_f64_t),
-        rotations, workspace, workspace_bytes, stream, &schedule, &blocks);
+    nk_status_t const scheduled = nk_warpingprocrustes_schedule_rocm_(&schedule, a_host, a_device, b_host, b_device,
+                                                                      sizeof(nk_f64_t), row_points, column_points,
+                                                                      workspace, workspace_bytes, stream, &blocks);
     if (scheduled != nk_success_k || !blocks) return scheduled;
     void *arguments[1] = {&schedule};
     return nk_launch_rocm_((void const *)&nk_warpingprocrustes_packed_f32_rocm_kernel_, blocks,
@@ -1432,17 +1815,32 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_rocm(void const *const *
 #endif
 
 #if NUMKONG_DTYPE_F16
-NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_rocm(void const *const *a_packed, nk_size_t rows,
-                                                             void const *const *b_packed, nk_size_t columns,
-                                                             nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_rocm(void const *a_host, void const *a_device,
+                                                             void const *b_host, void const *b_device,
                                                              nk_f32_t *results, nk_size_t results_stride,
+                                                             nk_size_t rows_begin, nk_size_t rows_end,
                                                              nk_f32_t *rotations, void *workspace,
                                                              nk_size_t workspace_bytes, nk_stream_t stream) {
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_warpingprocrustes_schedule_simt_t schedule;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
     nk_size_t blocks = 0;
-    nk_status_t const scheduled = nk_warpingprocrustes_schedule_rocm_(
-        a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride, sizeof(nk_f32_t),
-        rotations, workspace, workspace_bytes, stream, &schedule, &blocks);
+    nk_status_t const scheduled = nk_warpingprocrustes_schedule_rocm_(&schedule, a_host, a_device, b_host, b_device,
+                                                                      sizeof(nk_f32_t), row_points, column_points,
+                                                                      workspace, workspace_bytes, stream, &blocks);
     if (scheduled != nk_success_k || !blocks) return scheduled;
     void *arguments[1] = {&schedule};
     return nk_launch_rocm_((void const *)&nk_warpingprocrustes_packed_f16_rocm_kernel_, blocks,

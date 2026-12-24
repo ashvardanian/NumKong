@@ -49,8 +49,8 @@ constant uint nk_rmsds_slab_points_apple10_k = 64;
 
 /** One threadgroup's tile of 21 row and 21 column frames: every slab of their points staged as
  *  operand rows, each frame's axes in rows f, 21 + f and 42 + f, multiplied and accumulated, then
- *  each pair folded from its 3 × 3 lattice of the product. Every frame holds the points of the
- *  first row frame, as the launcher checks. */
+ *  each pair folded from its 3 × 3 lattice of the product. A pair with a frame of other points than
+ *  the tile's first row frame scores NaN. */
 kernel void nk_rmsds_packed_f16_apple10_kernel_(
     device ulong const *a_table [[buffer(0)]], device ulong const *b_table [[buffer(1)]],
     device uchar *results [[buffer(2)]], device float *rotations [[buffer(3)]],
@@ -70,7 +70,9 @@ kernel void nk_rmsds_packed_f16_apple10_kernel_(
     ulong const tile = ulong(group.y) * groups.x + group.x;
     if (tile >= nk::divide_round_up(arguments.rows, ulong(frames)) * column_tiles) return;
     ulong const row_begin = tile / column_tiles * frames, column_begin = tile % column_tiles * frames;
-    uint const points = nk_shapes_packed_header_f16_metal_(nk_shapes_pack_metal_(a_table[0], arguments))->points;
+    uint const points = nk_shapes_packed_header_f16_metal_(
+                            nk_shapes_pack_metal_(a_table, row_begin, nk_shapes_rows_metal_k, arguments))
+                            ->points;
     uint const axis_stride = nk::round_up_to_multiple(points * 2, nk_shapes_alignment_metal_k) / 2;
     uint const header_bytes = nk::round_up_to_multiple((uint)sizeof(nk_shapes_packed_header_f32_metal_t),
                                                        nk_shapes_alignment_metal_k);
@@ -78,8 +80,11 @@ kernel void nk_rmsds_packed_f16_apple10_kernel_(
         uint const operand = thread_index / frames, frame = thread_index % frames;
         ulong const index = (operand ? column_begin : row_begin) + frame;
         bool const inside = index < (operand ? arguments.columns : arguments.rows);
-        packs[operand][frame] = inside ? ulong(nk_shapes_pack_metal_((operand ? b_table : a_table)[index], arguments))
-                                       : 0;
+        device uchar const *pack = inside ? nk_shapes_pack_metal_(operand ? b_table : a_table, index,
+                                                                  nk_shapes_side_metal_t(operand), arguments)
+                                          : nullptr;
+        // A frame of other points stages as zeros, and its pairs score NaN
+        packs[operand][frame] = pack && nk_shapes_packed_header_f16_metal_(pack)->points == points ? ulong(pack) : 0;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -137,6 +142,11 @@ kernel void nk_rmsds_packed_f16_apple10_kernel_(
     for (uint pair = thread_index; pair < frames * frames; pair += threads) {
         uint const row = pair / frames, column = pair % frames;
         if (row_begin + row >= arguments.rows || column_begin + column >= arguments.columns) continue;
+        device float *results_row = (device float *)(results + (row_begin + row) * arguments.results_stride);
+        if (!packs[0][row] || !packs[1][column]) {
+            results_row[column_begin + column] = NAN;
+            continue;
+        }
         device uchar const *row_pack = reinterpret_cast<device uchar const *>(packs[0][row]);
         device uchar const *column_pack = reinterpret_cast<device uchar const *>(packs[1][column]);
         // Both frames fold on the larger unit, and a non-finite coordinate propagates as NaN
@@ -152,7 +162,6 @@ kernel void nk_rmsds_packed_f16_apple10_kernel_(
         float const residual = nk_rmsds_folded_f32_metal_(
             cross_covariance,
             norms[0][row] * row_factor * row_factor + norms[1][column] * column_factor * column_factor);
-        device float *results_row = (device float *)(results + (row_begin + row) * arguments.results_stride);
         results_row[column_begin + column] = !nk_shapes_packs_finite_f16_metal_(row_pack, column_pack) ? NAN
                                              : points ? unit * precise::sqrt(precise::divide(residual, float(points)))
                                                       : 0.0f;
@@ -412,8 +421,8 @@ kernel void nk_chamfers_packed_f16_apple10_kernel_(
     ulong const pair = ulong(group.y) * groups.x + group.x;
     if (pair >= arguments.rows * arguments.columns) return;
     ulong const row = pair / arguments.columns, column = pair % arguments.columns;
-    device uchar const *row_packed = nk_shapes_pack_metal_(a_table[row], arguments);
-    device uchar const *column_packed = nk_shapes_pack_metal_(b_table[column], arguments);
+    device uchar const *row_packed = nk_shapes_pack_metal_(a_table, row, nk_shapes_rows_metal_k, arguments);
+    device uchar const *column_packed = nk_shapes_pack_metal_(b_table, column, nk_shapes_columns_metal_k, arguments);
     device nk_shapes_packed_header_f32_metal_t const *row_header = nk_shapes_packed_header_f16_metal_(row_packed);
     device nk_shapes_packed_header_f32_metal_t const *column_header = nk_shapes_packed_header_f16_metal_(column_packed);
     uint const rows = row_header->points, columns = column_header->points;
@@ -450,8 +459,8 @@ kernel void nk_hausdorffs_packed_f16_apple10_kernel_(
     ulong const pair = ulong(group.y) * groups.x + group.x;
     if (pair >= arguments.rows * arguments.columns) return;
     ulong const row = pair / arguments.columns, column = pair % arguments.columns;
-    device uchar const *row_packed = nk_shapes_pack_metal_(a_table[row], arguments);
-    device uchar const *column_packed = nk_shapes_pack_metal_(b_table[column], arguments);
+    device uchar const *row_packed = nk_shapes_pack_metal_(a_table, row, nk_shapes_rows_metal_k, arguments);
+    device uchar const *column_packed = nk_shapes_pack_metal_(b_table, column, nk_shapes_columns_metal_k, arguments);
     device nk_shapes_packed_header_f32_metal_t const *row_header = nk_shapes_packed_header_f16_metal_(row_packed);
     device nk_shapes_packed_header_f32_metal_t const *column_header = nk_shapes_packed_header_f16_metal_(column_packed);
     uint const rows = row_header->points, columns = column_header->points;

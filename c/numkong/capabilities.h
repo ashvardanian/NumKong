@@ -622,8 +622,8 @@ typedef enum {
     /** Cloud packing that also divides each cloud by its RMS distance from the centroid. */
     nk_kernel_shapes_pack_normalized_k = '7',
 
-    /** Packed cloud read (points, centroid, frame, scale, spreads, largest radius). */
-    nk_kernel_shapes_packed_shape_k = '0',
+    /** Host read of packed cloud poses: points, centroid, frame, scale, spreads, largest radius. */
+    nk_kernel_shapes_packed_poses_k = '0',
 
     /** Packed cloud restoration into the input type, the inverse of packing. */
     nk_kernel_shapes_unpack_k = '1',
@@ -809,7 +809,7 @@ NUMKONG_CONSTEXPR char const *nk_kernel_name(nk_kernel_kind_t kind) {
     case nk_kernel_shapes_pack_size_k: return "shapes_pack_size";
     case nk_kernel_shapes_pack_k: return "shapes_pack";
     case nk_kernel_shapes_pack_normalized_k: return "shapes_pack_normalized";
-    case nk_kernel_shapes_packed_shape_k: return "shapes_packed_shape";
+    case nk_kernel_shapes_packed_poses_k: return "shapes_packed_poses";
     case nk_kernel_shapes_unpack_k: return "shapes_unpack";
     case nk_kernel_chamfers_packed_workspace_k: return "chamfers_packed_workspace";
     case nk_kernel_chamfers_packed_k: return "chamfers_packed";
@@ -918,7 +918,7 @@ NUMKONG_CONSTEXPR nk_kernel_kind_t nk_kernel_named(char const *name, nk_size_t l
     if (nk_same_literal_(name, length, "shapes_pack_size")) return nk_kernel_shapes_pack_size_k;
     if (nk_same_literal_(name, length, "shapes_pack")) return nk_kernel_shapes_pack_k;
     if (nk_same_literal_(name, length, "shapes_pack_normalized")) return nk_kernel_shapes_pack_normalized_k;
-    if (nk_same_literal_(name, length, "shapes_packed_shape")) return nk_kernel_shapes_packed_shape_k;
+    if (nk_same_literal_(name, length, "shapes_packed_poses")) return nk_kernel_shapes_packed_poses_k;
     if (nk_same_literal_(name, length, "shapes_unpack")) return nk_kernel_shapes_unpack_k;
     if (nk_same_literal_(name, length, "chamfers_packed_workspace")) return nk_kernel_chamfers_packed_workspace_k;
     if (nk_same_literal_(name, length, "chamfers_packed")) return nk_kernel_chamfers_packed_k;
@@ -1131,52 +1131,53 @@ typedef nk_dots_symmetric_workspace_punned_t nk_euclideans_symmetric_workspace_p
 typedef nk_status_t (*nk_maxsim_packed_punned_t)(void const *query_packed, void const *document_packed, void *result,
                                                  nk_stream_t stream);
 
-typedef nk_status_t (*nk_shapes_pack_size_punned_t)(nk_size_t points, nk_workspace_t *workspace);
+typedef nk_status_t (*nk_shapes_pack_size_punned_t)(nk_u32_t const *offsets, nk_size_t clouds,
+                                                    nk_workspace_t *workspace);
 
-typedef nk_status_t (*nk_shapes_pack_punned_t)(void const *points, nk_size_t count, void *packed, nk_stream_t stream);
+typedef nk_status_t (*nk_shapes_pack_punned_t)(void const *points, nk_u32_t const *offsets, nk_size_t clouds,
+                                               void *packed_host, void *packed_device, nk_size_t clouds_begin,
+                                               nk_size_t clouds_end, nk_stream_t stream);
 
-typedef nk_status_t (*nk_shapes_packed_shape_punned_t)(void const *packed, nk_size_t *points, void *centroid,
-                                                       void *frame, void *scale, void *spreads, void *max_radius,
-                                                       nk_stream_t stream);
+/** Pose reads are host reads, so they take no stream. */
+typedef nk_status_t (*nk_shapes_packed_poses_punned_t)(void const *packed_host, nk_size_t *points, void *centroids,
+                                                       void *frames, void *scales, void *spreads, void *max_radii,
+                                                       nk_size_t clouds_begin, nk_size_t clouds_end);
 
-typedef nk_status_t (*nk_shapes_unpack_punned_t)(void const *packed, void *points, nk_stream_t stream);
+typedef nk_status_t (*nk_shapes_unpack_punned_t)(void const *packed_host, void const *packed_device, nk_size_t index,
+                                                 void *points, nk_stream_t stream);
 
 /** The workspace records of the shape kinds, given the stream a GPU call will queue on. */
 typedef nk_status_t (*nk_shapes_packed_workspace_punned_t)(nk_size_t row_points, nk_size_t column_points,
                                                            nk_workspace_t *workspace, nk_stream_t stream);
 
-typedef nk_status_t (*nk_chamfers_packed_punned_t)(void const *const *a_packed, nk_size_t rows,
-                                                   void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
-                                                   nk_size_t column_points, void *results, nk_size_t results_stride,
-                                                   void *rotations, void const *limit, void *workspace,
-                                                   nk_size_t workspace_bytes, nk_stream_t stream);
+typedef nk_status_t (*nk_chamfers_packed_punned_t)(void const *a_host, void const *a_device, void const *b_host,
+                                                   void const *b_device, void *results, nk_size_t results_stride,
+                                                   nk_size_t rows_begin, nk_size_t rows_end, void *rotations,
+                                                   void const *limit, void *workspace, nk_size_t workspace_bytes,
+                                                   nk_stream_t stream);
 
-typedef nk_status_t (*nk_hausdorffs_packed_punned_t)(void const *const *a_packed, nk_size_t rows,
-                                                     void const *const *b_packed, nk_size_t columns,
-                                                     nk_size_t row_points, nk_size_t column_points, void *results,
-                                                     nk_size_t results_stride, void *rotations, void const *limit,
-                                                     nk_stream_t stream);
+typedef nk_status_t (*nk_hausdorffs_packed_punned_t)(void const *a_host, void const *a_device, void const *b_host,
+                                                     void const *b_device, void *results, nk_size_t results_stride,
+                                                     nk_size_t rows_begin, nk_size_t rows_end, void *rotations,
+                                                     void const *limit, nk_stream_t stream);
 
-typedef nk_status_t (*nk_rmsds_packed_punned_t)(void const *const *a_packed, nk_size_t rows,
-                                                void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
-                                                nk_size_t column_points, void *results, nk_size_t results_stride,
-                                                nk_stream_t stream);
+typedef nk_status_t (*nk_rmsds_packed_punned_t)(void const *a_host, void const *a_device, void const *b_host,
+                                                void const *b_device, void *results, nk_size_t results_stride,
+                                                nk_size_t rows_begin, nk_size_t rows_end, nk_stream_t stream);
 
-typedef nk_status_t (*nk_wassersteinprocrustes_packed_punned_t)(void const *const *a_packed, nk_size_t rows,
-                                                                void const *const *b_packed, nk_size_t columns,
-                                                                nk_size_t row_points, nk_size_t column_points,
-                                                                void *results, nk_size_t results_stride,
-                                                                void *rotations, void *workspace,
+typedef nk_status_t (*nk_wassersteinprocrustes_packed_punned_t)(void const *a_host, void const *a_device,
+                                                                void const *b_host, void const *b_device, void *results,
+                                                                nk_size_t results_stride, nk_size_t rows_begin,
+                                                                nk_size_t rows_end, void *rotations, void *workspace,
                                                                 nk_size_t workspace_bytes, nk_stream_t stream);
 
 typedef nk_wassersteinprocrustes_packed_punned_t nk_gromovwassersteins_packed_punned_t;
 
-typedef nk_status_t (*nk_warpingprocrustes_packed_punned_t)(void const *const *a_packed, nk_size_t rows,
-                                                            void const *const *b_packed, nk_size_t columns,
-                                                            nk_size_t row_points, nk_size_t column_points,
-                                                            void *results, nk_size_t results_stride, void *rotations,
-                                                            void *workspace, nk_size_t workspace_bytes,
-                                                            nk_stream_t stream);
+typedef nk_status_t (*nk_warpingprocrustes_packed_punned_t)(void const *a_host, void const *a_device,
+                                                            void const *b_host, void const *b_device, void *results,
+                                                            nk_size_t results_stride, nk_size_t rows_begin,
+                                                            nk_size_t rows_end, void *rotations, void *workspace,
+                                                            nk_size_t workspace_bytes, nk_stream_t stream);
 
 /** The workspace records of alignments and Warping-Procrustes, host arithmetic like pack sizes. */
 typedef nk_status_t (*nk_alignment_workspace_punned_t)(nk_size_t rows, nk_size_t columns, nk_workspace_t *workspace,

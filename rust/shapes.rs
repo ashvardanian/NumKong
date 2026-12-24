@@ -30,9 +30,8 @@
 //! [`ShapesPackedMatrix::unpack`] writes a cloud back in its original pose and scale.
 //!
 //! Each kind has an `_into_on` method, like [`ShapesPackedMatrix::chamfers_into_on`], which runs
-//! the capabilities of a [`Stream::scope`](crate::Stream::scope). Packs built with
-//! [`new_in`](ShapesPackedMatrix::new_in) and a [`UnifiedAllocator`](crate::UnifiedAllocator) hold
-//! their table and packs in one block a GPU reads as they stand, while the host still packs them.
+//! the capabilities of a [`Stream::scope`](crate::Stream::scope), reading packs built with
+//! [`new_on`](ShapesPackedMatrix::new_on) and a [`UnifiedAllocator`](crate::UnifiedAllocator).
 //!
 //! # Example
 //!
@@ -54,7 +53,7 @@
 //! Author: Ash Vardanian
 //! Date: March 8, 2026
 
-use core::{alloc::Layout, ffi::c_void, marker::PhantomData, ptr::null_mut};
+use core::{alloc::Layout, ffi::c_void, marker::PhantomData, ops::Range, ptr::null_mut};
 
 #[cfg(feature = "parallel")]
 use forkunion as fu;
@@ -72,140 +71,168 @@ use crate::capabilities::WorkerStatus;
 
 #[link(name = "numkong")]
 unsafe extern "C" {
+    fn nk_shapes_packed_shape(
+        packed_host: *const u8,
+        clouds: *mut nk_size_t,
+        largest_points: *mut nk_size_t,
+        points: *mut nk_size_t,
+    );
     fn nk_shapes_pack_size_f16_best(
-        points: nk_size_t,
+        offsets: *const u32,
+        clouds: nk_size_t,
         capabilities: nk_capability_t,
         workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_shapes_pack_size_f32_best(
-        points: nk_size_t,
+        offsets: *const u32,
+        clouds: nk_size_t,
         capabilities: nk_capability_t,
         workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_shapes_pack_f16_best(
         points: *const f16,
-        count: nk_size_t,
-        packed: *mut u8,
+        offsets: *const u32,
+        clouds: nk_size_t,
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds_begin: nk_size_t,
+        clouds_end: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_shapes_pack_f32_best(
         points: *const f32,
-        count: nk_size_t,
-        packed: *mut u8,
+        offsets: *const u32,
+        clouds: nk_size_t,
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds_begin: nk_size_t,
+        clouds_end: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_shapes_pack_normalized_f16_best(
         points: *const f16,
-        count: nk_size_t,
-        packed: *mut u8,
+        offsets: *const u32,
+        clouds: nk_size_t,
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds_begin: nk_size_t,
+        clouds_end: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_shapes_pack_normalized_f32_best(
         points: *const f32,
-        count: nk_size_t,
-        packed: *mut u8,
+        offsets: *const u32,
+        clouds: nk_size_t,
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds_begin: nk_size_t,
+        clouds_end: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
-    fn nk_shapes_packed_shape_f16_best(
-        packed: *const u8,
+    fn nk_shapes_packed_poses_f16_best(
+        packed_host: *const u8,
         points: *mut nk_size_t,
-        centroid: *mut f32,
-        frame: *mut f32,
-        scale: *mut f32,
+        centroids: *mut f32,
+        frames: *mut f32,
+        scales: *mut f32,
         spreads: *mut f32,
-        max_radius: *mut f32,
-        capabilities: nk_capability_t,
-        stream: *mut c_void,
+        max_radii: *mut f32,
+        clouds_begin: nk_size_t,
+        clouds_end: nk_size_t,
     ) -> nk_status_t;
-    fn nk_shapes_packed_shape_f32_best(
-        packed: *const u8,
+    fn nk_shapes_packed_poses_f32_best(
+        packed_host: *const u8,
         points: *mut nk_size_t,
-        centroid: *mut f64,
-        frame: *mut f64,
-        scale: *mut f64,
+        centroids: *mut f64,
+        frames: *mut f64,
+        scales: *mut f64,
         spreads: *mut f64,
-        max_radius: *mut f64,
-        capabilities: nk_capability_t,
-        stream: *mut c_void,
+        max_radii: *mut f64,
+        clouds_begin: nk_size_t,
+        clouds_end: nk_size_t,
     ) -> nk_status_t;
     fn nk_shapes_unpack_f16_best(
-        packed: *const u8,
+        packed_host: *const u8,
+        packed_device: *const u8,
+        index: nk_size_t,
         points: *mut f16,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_shapes_unpack_f32_best(
-        packed: *const u8,
+        packed_host: *const u8,
+        packed_device: *const u8,
+        index: nk_size_t,
         points: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
 
     fn nk_rmsds_packed_f16_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f32,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_rmsds_packed_f32_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_hausdorffs_packed_f16_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f32,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         limit: *const f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_hausdorffs_packed_f32_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         limit: *const f64,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_chamfers_packed_f16_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f32,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         limit: *const f32,
         workspace: *mut u8,
@@ -214,14 +241,14 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_chamfers_packed_f32_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         limit: *const f64,
         workspace: *mut u8,
@@ -288,14 +315,14 @@ unsafe extern "C" {
     ) -> nk_status_t;
 
     fn nk_wassersteinprocrustes_packed_f16_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f32,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: nk_size_t,
@@ -303,14 +330,14 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_wassersteinprocrustes_packed_f32_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: nk_size_t,
@@ -318,14 +345,14 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_gromovwassersteins_packed_f16_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f32,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: nk_size_t,
@@ -333,14 +360,14 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_gromovwassersteins_packed_f32_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: nk_size_t,
@@ -348,14 +375,14 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_warpingprocrustes_packed_f16_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f32,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: nk_size_t,
@@ -363,14 +390,14 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_warpingprocrustes_packed_f32_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: nk_size_t,
@@ -379,76 +406,87 @@ unsafe extern "C" {
     ) -> nk_status_t;
 
     fn nk_shapes_pack_size_f64_best(
-        points: nk_size_t,
+        offsets: *const u32,
+        clouds: nk_size_t,
         capabilities: nk_capability_t,
         workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_shapes_pack_f64_best(
         points: *const f64,
-        count: nk_size_t,
-        packed: *mut u8,
+        offsets: *const u32,
+        clouds: nk_size_t,
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds_begin: nk_size_t,
+        clouds_end: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_shapes_pack_normalized_f64_best(
         points: *const f64,
-        count: nk_size_t,
-        packed: *mut u8,
+        offsets: *const u32,
+        clouds: nk_size_t,
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds_begin: nk_size_t,
+        clouds_end: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
-    fn nk_shapes_packed_shape_f64_best(
-        packed: *const u8,
+    fn nk_shapes_packed_poses_f64_best(
+        packed_host: *const u8,
         points: *mut nk_size_t,
-        centroid: *mut f64,
-        frame: *mut f64,
-        scale: *mut f64,
+        centroids: *mut f64,
+        frames: *mut f64,
+        scales: *mut f64,
         spreads: *mut f64,
-        max_radius: *mut f64,
-        capabilities: nk_capability_t,
-        stream: *mut c_void,
+        max_radii: *mut f64,
+        clouds_begin: nk_size_t,
+        clouds_end: nk_size_t,
     ) -> nk_status_t;
     fn nk_shapes_unpack_f64_best(
-        packed: *const u8,
+        packed_host: *const u8,
+        packed_device: *const u8,
+        index: nk_size_t,
         points: *mut f64,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_rmsds_packed_f64_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_hausdorffs_packed_f64_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         limit: *const f64,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_chamfers_packed_f64_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         limit: *const f64,
         workspace: *mut u8,
@@ -471,14 +509,14 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_wassersteinprocrustes_packed_f64_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: nk_size_t,
@@ -493,14 +531,14 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_gromovwassersteins_packed_f64_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: nk_size_t,
@@ -515,14 +553,14 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_warpingprocrustes_packed_f64_best(
-        a_packed: *const *const u8,
-        rows: nk_size_t,
-        b_packed: *const *const u8,
-        columns: nk_size_t,
-        row_points: nk_size_t,
-        column_points: nk_size_t,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: nk_size_t,
@@ -551,66 +589,81 @@ pub trait Shapes: private::Sealed + StorageElement {
     /// Distance type and pose type: `f32` for `f16` clouds, `f64` for the others.
     type Distance: Copy + Default + Send + Sync;
 
-    /// Returns the bytes a pack of `points` points takes in the layout of `capabilities`.
-    fn shapes_pack_size(points: usize, capabilities: Capabilities) -> Result<usize, Error>;
-
-    /// Packs one cloud: centers it and rotates it onto its principal axes.
+    /// Returns the bytes of the host and device blocks of a pack of the clouds `offsets` bounds, in
+    /// the layout of `capabilities`.
     ///
     /// # Safety
-    /// - `packed` must have `shapes_pack_size(points.len(), capabilities)` writable bytes on an
-    ///   `nk_default_alignment_k` boundary
+    /// `offsets` must not be empty.
+    unsafe fn shapes_pack_size(offsets: &[u32], capabilities: Capabilities) -> Result<(usize, usize), Error>;
+
+    /// Packs the `clouds` range of the clouds `offsets` cuts `points` into: centers each and
+    /// rotates it onto its principal axes.
+    ///
+    /// # Safety
+    /// - `offsets` must end at `points.len()`
+    /// - `packed_host` and `packed_device` must have the writable bytes that
+    ///   [`Shapes::shapes_pack_size`] reports on an `nk_default_alignment_k` boundary, the host
+    ///   block in host memory
     /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
     ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn shapes_pack(
         points: &[[Self; 3]],
-        packed: *mut u8,
+        offsets: &[u32],
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds: Range<usize>,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error>;
 
-    /// Packs one cloud like [`Shapes::shapes_pack`], also dividing it by its RMS distance from the
+    /// Packs clouds like [`Shapes::shapes_pack`], also dividing each by its RMS distance from the
     /// centroid, which the pack keeps as its scale, or by 1 when the cloud has no spread.
     ///
     /// # Safety
     /// The contract of [`Shapes::shapes_pack`].
     unsafe fn shapes_pack_normalized(
         points: &[[Self; 3]],
-        packed: *mut u8,
+        offsets: &[u32],
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds: Range<usize>,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error>;
 
-    /// Reads the pose and bounds of a pack into every non-null output: its number of points, its
-    /// mean input point, the unit quaternion (x, y, z, w) rotating the centered cloud onto its
-    /// principal axes, what the rotated cloud was divided by, the descending eigenvalues of the
-    /// packed points' second moments, and the largest packed point norm.
+    /// Reads the poses and bounds of `clouds` from the host block alone into every non-null output,
+    /// one row per cloud: its point count, its mean input point, the unit quaternion (x, y, z, w)
+    /// rotating the centered cloud onto its principal axes, what the rotated cloud was divided by,
+    /// the descending eigenvalues of the second moments of its packed points, and its largest
+    /// packed point norm.
     ///
     /// # Safety
-    /// `packed` must point to a pack of `Self`, the non-null outputs must hold 1, 3, 4, 1, 3 and 1
-    /// writable values in that order, and `stream` must be null on the CPU or a live stream of the
-    /// group `capabilities` name.
+    /// `packed_host` must be the host block of a pack of `Self`, whose stream is done after a GPU
+    /// pack, and the non-null outputs must hold 1, 3, 4, 1, 3 and 1 writable values per cloud in
+    /// that order.
     #[allow(clippy::too_many_arguments)]
-    unsafe fn shapes_packed_shape(
-        packed: *const u8,
+    unsafe fn shapes_packed_poses(
+        packed_host: *const u8,
         points: *mut usize,
-        centroid: *mut Self::Distance,
-        frame: *mut Self::Distance,
-        scale: *mut Self::Distance,
+        centroids: *mut Self::Distance,
+        frames: *mut Self::Distance,
+        scales: *mut Self::Distance,
         spreads: *mut Self::Distance,
-        max_radius: *mut Self::Distance,
-        capabilities: Capabilities,
-        stream: *mut c_void,
+        max_radii: *mut Self::Distance,
+        clouds: Range<usize>,
     ) -> Result<(), Error>;
 
-    /// Writes the cloud of a pack back interleaved, in its original pose and scale, within one
+    /// Writes cloud `index` of a pack back interleaved, in its original pose and scale, within one
     /// rounding to `Self`.
     ///
     /// # Safety
-    /// `packed` must point to a pack of `Self`, `points` must hold as many writable points as it
-    /// packed, and `stream` must be null on the CPU or a live stream of the group `capabilities`
-    /// name, with everything alive until that stream joins.
+    /// `packed_host` and `packed_device` must be the blocks of a pack of `Self`, `points` must hold
+    /// as many writable points as that cloud, and `stream` must be null on the CPU or a live stream
+    /// of the group `capabilities` name, with everything alive until that stream joins.
     unsafe fn shapes_unpack(
-        packed: *const u8,
+        packed_host: *const u8,
+        packed_device: *const u8,
+        index: usize,
         points: *mut [Self; 3],
         capabilities: Capabilities,
         stream: *mut c_void,
@@ -619,23 +672,23 @@ pub trait Shapes: private::Sealed + StorageElement {
     /// The limit that scores every pair exactly.
     const UNBOUNDED: Self::Distance;
 
-    /// Superposed RMSDs between every row cloud and every column cloud of equally many points.
+    /// Superposed RMSDs between the `rows` of the row clouds and every column cloud of equally many
+    /// points, written where those rows sit in the full `results`.
     ///
     /// # Safety
-    /// - `a_packed` and `b_packed` must hold `rows` and `columns` pointers to packs of `Self`, of
-    ///   up to `row_points` and `column_points` points
-    /// - `results` must hold `rows` rows of `columns` distances, `results_stride` bytes apart
+    /// - `a_host`, `a_device`, `b_host` and `b_device` must be the blocks of two packs of `Self`
+    /// - `results` must hold a row of distances per row cloud and a column per column cloud,
+    ///   `results_stride` bytes apart
     /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
     ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn rmsds_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut Self::Distance,
         results_stride: usize,
+        rows: Range<usize>,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error>;
@@ -643,17 +696,16 @@ pub trait Shapes: private::Sealed + StorageElement {
     /// Hausdorff distances between every row cloud and every column cloud.
     ///
     /// # Safety
-    /// The contract of [`Shapes::rmsds_packed`], plus `rotations` must be null or hold
-    /// `rows × columns × 9` writable values.
+    /// The contract of [`Shapes::rmsds_packed`], plus `rotations` must be null or hold 9 writable
+    /// values per pair of row and column clouds.
     unsafe fn hausdorffs_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut Self::Distance,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         limit: Self::Distance,
         capabilities: Capabilities,
@@ -667,14 +719,13 @@ pub trait Shapes: private::Sealed + StorageElement {
     /// writable bytes, on the default alignment, a size the [`Workspace`] of
     /// [`Shapes::chamfers_packed_workspace`] accepts for the largest clouds.
     unsafe fn chamfers_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut Self::Distance,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         limit: Self::Distance,
         workspace: *mut u8,
@@ -701,14 +752,13 @@ pub trait Shapes: private::Sealed + StorageElement {
     /// The contract of [`Shapes::chamfers_packed`], plus `workspace` must have `workspace_bytes`
     /// writable bytes on an `nk_default_alignment_k` boundary.
     unsafe fn wassersteinprocrustes_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut Self::Distance,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: usize,
@@ -729,14 +779,13 @@ pub trait Shapes: private::Sealed + StorageElement {
     /// # Safety
     /// The contract of [`Shapes::wassersteinprocrustes_packed`].
     unsafe fn gromovwassersteins_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut Self::Distance,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: usize,
@@ -757,14 +806,13 @@ pub trait Shapes: private::Sealed + StorageElement {
     /// # Safety
     /// The contract of [`Shapes::wassersteinprocrustes_packed`].
     unsafe fn warpingprocrustes_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut Self::Distance,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: usize,
@@ -773,6 +821,10 @@ pub trait Shapes: private::Sealed + StorageElement {
     ) -> Result<(), Error>;
 }
 
+/// [`Shapes::shapes_pack`] or [`Shapes::shapes_pack_normalized`] of one dtype.
+type PackClouds<Scalar> =
+    unsafe fn(&[[Scalar; 3]], &[u32], *mut u8, *mut u8, Range<usize>, Capabilities, *mut c_void) -> Result<(), Error>;
+
 // endregion: Shapes trait
 
 // region: Shapes impls
@@ -780,34 +832,58 @@ pub trait Shapes: private::Sealed + StorageElement {
 impl Shapes for f16 {
     type Distance = f32;
 
-    fn shapes_pack_size(points: usize, capabilities: Capabilities) -> Result<usize, Error> {
+    unsafe fn shapes_pack_size(offsets: &[u32], capabilities: Capabilities) -> Result<(usize, usize), Error> {
         let mut workspace = Workspace::default();
-        unsafe { nk_shapes_pack_size_f16_best(points, capabilities.bits(), &mut workspace) }.check()?;
-        Ok(workspace.device.fastest_bytes)
+        unsafe {
+            nk_shapes_pack_size_f16_best(offsets.as_ptr(), offsets.len() - 1, capabilities.bits(), &mut workspace)
+        }
+        .check()?;
+        Ok((workspace.host.fastest_bytes, workspace.device.fastest_bytes))
     }
 
     unsafe fn shapes_pack(
         points: &[[Self; 3]],
-        packed: *mut u8,
+        offsets: &[u32],
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds: Range<usize>,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
-            nk_shapes_pack_f16_best(points.as_ptr().cast(), points.len(), packed, capabilities.bits(), stream).check()
+            nk_shapes_pack_f16_best(
+                points.as_ptr().cast(),
+                offsets.as_ptr(),
+                offsets.len() - 1,
+                packed_host,
+                packed_device,
+                clouds.start,
+                clouds.end,
+                capabilities.bits(),
+                stream,
+            )
+            .check()
         }
     }
 
     unsafe fn shapes_pack_normalized(
         points: &[[Self; 3]],
-        packed: *mut u8,
+        offsets: &[u32],
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds: Range<usize>,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_shapes_pack_normalized_f16_best(
                 points.as_ptr().cast(),
-                points.len(),
-                packed,
+                offsets.as_ptr(),
+                offsets.len() - 1,
+                packed_host,
+                packed_device,
+                clouds.start,
+                clouds.end,
                 capabilities.bits(),
                 stream,
             )
@@ -815,66 +891,69 @@ impl Shapes for f16 {
         }
     }
 
-    unsafe fn shapes_packed_shape(
-        packed: *const u8,
+    unsafe fn shapes_packed_poses(
+        packed_host: *const u8,
         points: *mut usize,
-        centroid: *mut f32,
-        frame: *mut f32,
-        scale: *mut f32,
+        centroids: *mut f32,
+        frames: *mut f32,
+        scales: *mut f32,
         spreads: *mut f32,
-        max_radius: *mut f32,
-        capabilities: Capabilities,
-        stream: *mut c_void,
+        max_radii: *mut f32,
+        clouds: Range<usize>,
     ) -> Result<(), Error> {
         unsafe {
-            nk_shapes_packed_shape_f16_best(
-                packed,
+            nk_shapes_packed_poses_f16_best(
+                packed_host,
                 points,
-                centroid,
-                frame,
-                scale,
+                centroids,
+                frames,
+                scales,
                 spreads,
-                max_radius,
-                capabilities.bits(),
-                stream,
+                max_radii,
+                clouds.start,
+                clouds.end,
             )
             .check()
         }
     }
 
     unsafe fn shapes_unpack(
-        packed: *const u8,
+        packed_host: *const u8,
+        packed_device: *const u8,
+        index: usize,
         points: *mut [Self; 3],
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
-        unsafe { nk_shapes_unpack_f16_best(packed, points.cast(), capabilities.bits(), stream).check() }
+        unsafe {
+            nk_shapes_unpack_f16_best(packed_host, packed_device, index, points.cast(), capabilities.bits(), stream)
+                .check()
+        }
     }
 
     const UNBOUNDED: f32 = f32::INFINITY;
 
     unsafe fn rmsds_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f32,
         results_stride: usize,
+        rows: Range<usize>,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_rmsds_packed_f16_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 capabilities.bits(),
                 stream,
             )
@@ -883,14 +962,13 @@ impl Shapes for f16 {
     }
 
     unsafe fn hausdorffs_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f32,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         limit: f32,
         capabilities: Capabilities,
@@ -898,14 +976,14 @@ impl Shapes for f16 {
     ) -> Result<(), Error> {
         unsafe {
             nk_hausdorffs_packed_f16_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 &limit,
                 capabilities.bits(),
@@ -931,14 +1009,13 @@ impl Shapes for f16 {
     }
 
     unsafe fn chamfers_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f32,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         limit: f32,
         workspace: *mut u8,
@@ -948,14 +1025,14 @@ impl Shapes for f16 {
     ) -> Result<(), Error> {
         unsafe {
             nk_chamfers_packed_f16_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 &limit,
                 workspace,
@@ -987,14 +1064,13 @@ impl Shapes for f16 {
     }
 
     unsafe fn wassersteinprocrustes_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f32,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: usize,
@@ -1003,14 +1079,14 @@ impl Shapes for f16 {
     ) -> Result<(), Error> {
         unsafe {
             nk_wassersteinprocrustes_packed_f16_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 workspace,
                 workspace_bytes,
@@ -1041,14 +1117,13 @@ impl Shapes for f16 {
     }
 
     unsafe fn gromovwassersteins_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f32,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: usize,
@@ -1057,14 +1132,14 @@ impl Shapes for f16 {
     ) -> Result<(), Error> {
         unsafe {
             nk_gromovwassersteins_packed_f16_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 workspace,
                 workspace_bytes,
@@ -1095,14 +1170,13 @@ impl Shapes for f16 {
     }
 
     unsafe fn warpingprocrustes_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f32,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: usize,
@@ -1111,14 +1185,14 @@ impl Shapes for f16 {
     ) -> Result<(), Error> {
         unsafe {
             nk_warpingprocrustes_packed_f16_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 workspace,
                 workspace_bytes,
@@ -1133,34 +1207,58 @@ impl Shapes for f16 {
 impl Shapes for f32 {
     type Distance = f64;
 
-    fn shapes_pack_size(points: usize, capabilities: Capabilities) -> Result<usize, Error> {
+    unsafe fn shapes_pack_size(offsets: &[u32], capabilities: Capabilities) -> Result<(usize, usize), Error> {
         let mut workspace = Workspace::default();
-        unsafe { nk_shapes_pack_size_f32_best(points, capabilities.bits(), &mut workspace) }.check()?;
-        Ok(workspace.device.fastest_bytes)
+        unsafe {
+            nk_shapes_pack_size_f32_best(offsets.as_ptr(), offsets.len() - 1, capabilities.bits(), &mut workspace)
+        }
+        .check()?;
+        Ok((workspace.host.fastest_bytes, workspace.device.fastest_bytes))
     }
 
     unsafe fn shapes_pack(
         points: &[[Self; 3]],
-        packed: *mut u8,
+        offsets: &[u32],
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds: Range<usize>,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
-            nk_shapes_pack_f32_best(points.as_ptr().cast(), points.len(), packed, capabilities.bits(), stream).check()
+            nk_shapes_pack_f32_best(
+                points.as_ptr().cast(),
+                offsets.as_ptr(),
+                offsets.len() - 1,
+                packed_host,
+                packed_device,
+                clouds.start,
+                clouds.end,
+                capabilities.bits(),
+                stream,
+            )
+            .check()
         }
     }
 
     unsafe fn shapes_pack_normalized(
         points: &[[Self; 3]],
-        packed: *mut u8,
+        offsets: &[u32],
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds: Range<usize>,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_shapes_pack_normalized_f32_best(
                 points.as_ptr().cast(),
-                points.len(),
-                packed,
+                offsets.as_ptr(),
+                offsets.len() - 1,
+                packed_host,
+                packed_device,
+                clouds.start,
+                clouds.end,
                 capabilities.bits(),
                 stream,
             )
@@ -1168,66 +1266,69 @@ impl Shapes for f32 {
         }
     }
 
-    unsafe fn shapes_packed_shape(
-        packed: *const u8,
+    unsafe fn shapes_packed_poses(
+        packed_host: *const u8,
         points: *mut usize,
-        centroid: *mut f64,
-        frame: *mut f64,
-        scale: *mut f64,
+        centroids: *mut f64,
+        frames: *mut f64,
+        scales: *mut f64,
         spreads: *mut f64,
-        max_radius: *mut f64,
-        capabilities: Capabilities,
-        stream: *mut c_void,
+        max_radii: *mut f64,
+        clouds: Range<usize>,
     ) -> Result<(), Error> {
         unsafe {
-            nk_shapes_packed_shape_f32_best(
-                packed,
+            nk_shapes_packed_poses_f32_best(
+                packed_host,
                 points,
-                centroid,
-                frame,
-                scale,
+                centroids,
+                frames,
+                scales,
                 spreads,
-                max_radius,
-                capabilities.bits(),
-                stream,
+                max_radii,
+                clouds.start,
+                clouds.end,
             )
             .check()
         }
     }
 
     unsafe fn shapes_unpack(
-        packed: *const u8,
+        packed_host: *const u8,
+        packed_device: *const u8,
+        index: usize,
         points: *mut [Self; 3],
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
-        unsafe { nk_shapes_unpack_f32_best(packed, points.cast(), capabilities.bits(), stream).check() }
+        unsafe {
+            nk_shapes_unpack_f32_best(packed_host, packed_device, index, points.cast(), capabilities.bits(), stream)
+                .check()
+        }
     }
 
     const UNBOUNDED: f64 = f64::INFINITY;
 
     unsafe fn rmsds_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: usize,
+        rows: Range<usize>,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_rmsds_packed_f32_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 capabilities.bits(),
                 stream,
             )
@@ -1236,14 +1337,13 @@ impl Shapes for f32 {
     }
 
     unsafe fn hausdorffs_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         limit: f64,
         capabilities: Capabilities,
@@ -1251,14 +1351,14 @@ impl Shapes for f32 {
     ) -> Result<(), Error> {
         unsafe {
             nk_hausdorffs_packed_f32_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 &limit,
                 capabilities.bits(),
@@ -1284,14 +1384,13 @@ impl Shapes for f32 {
     }
 
     unsafe fn chamfers_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         limit: f64,
         workspace: *mut u8,
@@ -1301,14 +1400,14 @@ impl Shapes for f32 {
     ) -> Result<(), Error> {
         unsafe {
             nk_chamfers_packed_f32_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 &limit,
                 workspace,
@@ -1340,14 +1439,13 @@ impl Shapes for f32 {
     }
 
     unsafe fn wassersteinprocrustes_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: usize,
@@ -1356,14 +1454,14 @@ impl Shapes for f32 {
     ) -> Result<(), Error> {
         unsafe {
             nk_wassersteinprocrustes_packed_f32_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 workspace,
                 workspace_bytes,
@@ -1394,14 +1492,13 @@ impl Shapes for f32 {
     }
 
     unsafe fn gromovwassersteins_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: usize,
@@ -1410,14 +1507,14 @@ impl Shapes for f32 {
     ) -> Result<(), Error> {
         unsafe {
             nk_gromovwassersteins_packed_f32_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 workspace,
                 workspace_bytes,
@@ -1448,14 +1545,13 @@ impl Shapes for f32 {
     }
 
     unsafe fn warpingprocrustes_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: usize,
@@ -1464,14 +1560,14 @@ impl Shapes for f32 {
     ) -> Result<(), Error> {
         unsafe {
             nk_warpingprocrustes_packed_f32_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 workspace,
                 workspace_bytes,
@@ -1486,34 +1582,58 @@ impl Shapes for f32 {
 impl Shapes for f64 {
     type Distance = f64;
 
-    fn shapes_pack_size(points: usize, capabilities: Capabilities) -> Result<usize, Error> {
+    unsafe fn shapes_pack_size(offsets: &[u32], capabilities: Capabilities) -> Result<(usize, usize), Error> {
         let mut workspace = Workspace::default();
-        unsafe { nk_shapes_pack_size_f64_best(points, capabilities.bits(), &mut workspace) }.check()?;
-        Ok(workspace.device.fastest_bytes)
+        unsafe {
+            nk_shapes_pack_size_f64_best(offsets.as_ptr(), offsets.len() - 1, capabilities.bits(), &mut workspace)
+        }
+        .check()?;
+        Ok((workspace.host.fastest_bytes, workspace.device.fastest_bytes))
     }
 
     unsafe fn shapes_pack(
         points: &[[Self; 3]],
-        packed: *mut u8,
+        offsets: &[u32],
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds: Range<usize>,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
-            nk_shapes_pack_f64_best(points.as_ptr().cast(), points.len(), packed, capabilities.bits(), stream).check()
+            nk_shapes_pack_f64_best(
+                points.as_ptr().cast(),
+                offsets.as_ptr(),
+                offsets.len() - 1,
+                packed_host,
+                packed_device,
+                clouds.start,
+                clouds.end,
+                capabilities.bits(),
+                stream,
+            )
+            .check()
         }
     }
 
     unsafe fn shapes_pack_normalized(
         points: &[[Self; 3]],
-        packed: *mut u8,
+        offsets: &[u32],
+        packed_host: *mut u8,
+        packed_device: *mut u8,
+        clouds: Range<usize>,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_shapes_pack_normalized_f64_best(
                 points.as_ptr().cast(),
-                points.len(),
-                packed,
+                offsets.as_ptr(),
+                offsets.len() - 1,
+                packed_host,
+                packed_device,
+                clouds.start,
+                clouds.end,
                 capabilities.bits(),
                 stream,
             )
@@ -1521,66 +1641,69 @@ impl Shapes for f64 {
         }
     }
 
-    unsafe fn shapes_packed_shape(
-        packed: *const u8,
+    unsafe fn shapes_packed_poses(
+        packed_host: *const u8,
         points: *mut usize,
-        centroid: *mut f64,
-        frame: *mut f64,
-        scale: *mut f64,
+        centroids: *mut f64,
+        frames: *mut f64,
+        scales: *mut f64,
         spreads: *mut f64,
-        max_radius: *mut f64,
-        capabilities: Capabilities,
-        stream: *mut c_void,
+        max_radii: *mut f64,
+        clouds: Range<usize>,
     ) -> Result<(), Error> {
         unsafe {
-            nk_shapes_packed_shape_f64_best(
-                packed,
+            nk_shapes_packed_poses_f64_best(
+                packed_host,
                 points,
-                centroid,
-                frame,
-                scale,
+                centroids,
+                frames,
+                scales,
                 spreads,
-                max_radius,
-                capabilities.bits(),
-                stream,
+                max_radii,
+                clouds.start,
+                clouds.end,
             )
             .check()
         }
     }
 
     unsafe fn shapes_unpack(
-        packed: *const u8,
+        packed_host: *const u8,
+        packed_device: *const u8,
+        index: usize,
         points: *mut [Self; 3],
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
-        unsafe { nk_shapes_unpack_f64_best(packed, points.cast(), capabilities.bits(), stream).check() }
+        unsafe {
+            nk_shapes_unpack_f64_best(packed_host, packed_device, index, points.cast(), capabilities.bits(), stream)
+                .check()
+        }
     }
 
     const UNBOUNDED: f64 = f64::INFINITY;
 
     unsafe fn rmsds_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: usize,
+        rows: Range<usize>,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_rmsds_packed_f64_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 capabilities.bits(),
                 stream,
             )
@@ -1589,14 +1712,13 @@ impl Shapes for f64 {
     }
 
     unsafe fn hausdorffs_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         limit: f64,
         capabilities: Capabilities,
@@ -1604,14 +1726,14 @@ impl Shapes for f64 {
     ) -> Result<(), Error> {
         unsafe {
             nk_hausdorffs_packed_f64_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 &limit,
                 capabilities.bits(),
@@ -1637,14 +1759,13 @@ impl Shapes for f64 {
     }
 
     unsafe fn chamfers_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         limit: f64,
         workspace: *mut u8,
@@ -1654,14 +1775,14 @@ impl Shapes for f64 {
     ) -> Result<(), Error> {
         unsafe {
             nk_chamfers_packed_f64_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 &limit,
                 workspace,
@@ -1693,14 +1814,13 @@ impl Shapes for f64 {
     }
 
     unsafe fn wassersteinprocrustes_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: usize,
@@ -1709,14 +1829,14 @@ impl Shapes for f64 {
     ) -> Result<(), Error> {
         unsafe {
             nk_wassersteinprocrustes_packed_f64_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 workspace,
                 workspace_bytes,
@@ -1747,14 +1867,13 @@ impl Shapes for f64 {
     }
 
     unsafe fn gromovwassersteins_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: usize,
@@ -1763,14 +1882,14 @@ impl Shapes for f64 {
     ) -> Result<(), Error> {
         unsafe {
             nk_gromovwassersteins_packed_f64_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 workspace,
                 workspace_bytes,
@@ -1801,14 +1920,13 @@ impl Shapes for f64 {
     }
 
     unsafe fn warpingprocrustes_packed(
-        a_packed: *const *const u8,
-        rows: usize,
-        b_packed: *const *const u8,
-        columns: usize,
-        row_points: usize,
-        column_points: usize,
+        a_host: *const u8,
+        a_device: *const u8,
+        b_host: *const u8,
+        b_device: *const u8,
         results: *mut f64,
         results_stride: usize,
+        rows: Range<usize>,
         rotations: *mut f32,
         workspace: *mut u8,
         workspace_bytes: usize,
@@ -1817,14 +1935,14 @@ impl Shapes for f64 {
     ) -> Result<(), Error> {
         unsafe {
             nk_warpingprocrustes_packed_f64_best(
-                a_packed,
-                rows,
-                b_packed,
-                columns,
-                row_points,
-                column_points,
+                a_host,
+                a_device,
+                b_host,
+                b_device,
                 results,
                 results_stride,
+                rows.start,
+                rows.end,
                 rotations,
                 workspace,
                 workspace_bytes,
@@ -1840,21 +1958,22 @@ impl Shapes for f64 {
 
 // region: ShapesPackedMatrix
 
-/// Point clouds packed one by one onto their principal axes, scored as rows against the columns
-/// of another set.
+/// Point clouds packed onto their principal axes, scored as rows against the columns of another
+/// set.
 ///
-/// One allocation holds the pointer table followed by the aligned cloud packs. The buffer's
-/// length counts the table bytes alone, excluding padding, while its capacity covers the
-/// entire allocation. The table points into that allocation, which stays fixed after packing.
+/// The host block holds the sizes and poses, which [`shape`](Self::shape) reads once the pack's
+/// stream joins, and the device block is what kernels read. Both come from `Alloc`, which the
+/// device of a GPU pack must reach, like a [`UnifiedAllocator`](crate::UnifiedAllocator).
 #[derive(Debug)]
 pub struct ShapesPackedMatrix<Scalar: Shapes, Alloc: Allocator = Global> {
-    buffer: PackedBuffer<Alloc>,
+    host: PackedBuffer<Alloc>,
+    device: PackedBuffer<Alloc>,
     _marker: PhantomData<Scalar>,
 }
 
 /// One packed cloud's pose and bounds, copied from its pack.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ShapesPackedShape<Distance> {
+pub struct ShapesPackedPose<Distance> {
     /// Points in the cloud.
     pub points: usize,
     /// Mean input point.
@@ -1870,16 +1989,20 @@ pub struct ShapesPackedShape<Distance> {
     pub max_radius: Distance,
 }
 
-// Safety: the pointers only reach into the buffer this value owns
+// Safety: both blocks are owned by this value and read through shared references only
 unsafe impl<Scalar: Shapes + Send, Alloc: Allocator + Send> Send for ShapesPackedMatrix<Scalar, Alloc> {}
 unsafe impl<Scalar: Shapes + Sync, Alloc: Allocator + Sync> Sync for ShapesPackedMatrix<Scalar, Alloc> {}
 
-impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
-    /// An empty set of packs owning no allocation, using a custom allocator.
+impl<Scalar: Shapes, Alloc: Allocator + Clone> ShapesPackedMatrix<Scalar, Alloc> {
+    /// An empty set of packs owning no allocation, using a custom allocator for both blocks.
     ///
     /// Fill it with [`pack_into`](Self::pack_into).
     pub fn empty_in(alloc: Alloc) -> Self {
-        Self { buffer: PackedBuffer::empty_in(alloc), _marker: PhantomData }
+        Self {
+            host: PackedBuffer::empty_in(alloc.clone()),
+            device: PackedBuffer::empty_in(alloc),
+            _marker: PhantomData,
+        }
     }
 
     /// Packs every cloud of `points`, as [`pack_into`](Self::pack_into) does, into a buffer
@@ -1899,8 +2022,8 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
     }
 
     /// Packs every cloud of `points` in the layout of the device of `stream`, as
-    /// [`pack_into_on`](Self::pack_into_on) does, into `alloc`, which must reach that device, like
-    /// a [`UnifiedAllocator`](crate::UnifiedAllocator) of `stream`.
+    /// [`pack_into_on`](Self::pack_into_on) does, into two blocks of `alloc`, which must reach that
+    /// device, like a [`UnifiedAllocator`](crate::UnifiedAllocator) of `stream`.
     pub fn new_on(points: &[[Scalar; 3]], offsets: &[u32], stream: &Stream, alloc: Alloc) -> Result<Self, Error> {
         let mut packed = Self::empty_in(alloc);
         packed.pack_into_on(points, offsets, stream)?;
@@ -1919,12 +2042,13 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         packed.pack_normalized_into_on(points, offsets, stream)?;
         Ok(packed)
     }
+}
 
-    /// Repacks every cloud of `points`, of any sizes, into this matrix's buffer, reusing the
-    /// allocation when it fits and reallocating through the stored allocator only when it must
-    /// grow. The clouds are concatenated, and cloud `i` spans the rows from `offsets[i]` to the
-    /// next offset, so `offsets` holds one more entry than there are clouds, rising from 0 to the
-    /// number of points; any other table fails with [`Error::DimensionMismatch`].
+impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
+    /// Repacks every cloud of `points`, of any sizes, into this matrix's blocks, reusing their
+    /// allocations when they fit and reallocating only when they must grow. The clouds are
+    /// concatenated, and cloud `i` spans the rows from `offsets[i]` to the next offset, so
+    /// `offsets` holds one more entry than there are clouds, rising from 0 to the number of points.
     pub fn pack_into(&mut self, points: &[[Scalar; 3]], offsets: &[u32]) -> Result<(), Error> {
         self.pack_into_on(points, offsets, &Stream::default(Capabilities::CPUS))
     }
@@ -1936,8 +2060,8 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
     }
 
     /// [`pack_into`](Self::pack_into) in the layout of the device of `stream`, queued there and
-    /// waited for. On a GPU, `points` and this matrix's buffer must be readable by both host and
-    /// device, like the blocks of a [`UnifiedAllocator`](crate::UnifiedAllocator).
+    /// waited for. On a GPU, `points` and both blocks must be reachable by the device, like the
+    /// blocks of a [`UnifiedAllocator`](crate::UnifiedAllocator).
     pub fn pack_into_on(&mut self, points: &[[Scalar; 3]], offsets: &[u32], stream: &Stream) -> Result<(), Error> {
         self.pack_on(points, offsets, stream, Scalar::shapes_pack)
     }
@@ -1958,99 +2082,73 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         points: &[[Scalar; 3]],
         offsets: &[u32],
         stream: &Stream,
-        pack_cloud: unsafe fn(&[[Scalar; 3]], *mut u8, Capabilities, *mut c_void) -> Result<(), Error>,
+        pack: PackClouds<Scalar>,
     ) -> Result<(), Error> {
-        self.reset_for_packs(offsets, points.len(), stream.capabilities())?;
-        let packed = stream.scope(|_| {
-            for (bounds, &pack) in offsets.windows(2).zip(self.packs()) {
-                let cloud = &points[bounds[0] as usize..bounds[1] as usize];
-                unsafe { pack_cloud(cloud, pack.cast_mut(), stream.capabilities(), stream.as_raw()) }?;
-            }
-            Ok(())
+        let clouds = self.reset_for_pack(points, offsets, stream.capabilities())?;
+        let (host, device) = (self.host.as_ptr().cast_mut(), self.device.as_ptr().cast_mut());
+        let packed = stream.scope(|_| unsafe {
+            pack(points, offsets, host, device, 0..clouds, stream.capabilities(), stream.as_raw())
         });
-        packed.inspect_err(|_| self.buffer.clear())
+        packed.inspect_err(|_| {
+            self.host.clear();
+            self.device.clear();
+        })
     }
 
-    /// Makes room for the pointers and the packs of the clouds `offsets` cuts `points` rows into,
-    /// in the layout of `capabilities`, every pointer aimed at its pack and every pack left for the
-    /// caller to fill.
-    fn reset_for_packs(&mut self, offsets: &[u32], points: usize, capabilities: Capabilities) -> Result<(), Error> {
-        let (Some(&first), Some(&last)) = (offsets.first(), offsets.last()) else {
-            return Err(Error::DimensionMismatch { expected: 1, got: 0 });
-        };
-        if first != 0 {
-            return Err(Error::DimensionMismatch { expected: 0, got: first as usize });
-        }
-        if last as usize != points {
-            return Err(Error::DimensionMismatch { expected: points, got: last as usize });
-        }
-        if let Some(bounds) = offsets.windows(2).find(|bounds| bounds[1] < bounds[0]) {
-            return Err(Error::DimensionMismatch { expected: bounds[0] as usize, got: bounds[1] as usize });
-        }
-        let pack_bytes = |bounds: &[u32]| {
-            Scalar::shapes_pack_size((bounds[1] - bounds[0]) as usize, capabilities)
-                .map(|bytes| bytes.next_multiple_of(DEFAULT_ALIGNMENT))
-        };
-        let pointers_bytes = (offsets.len() - 1) * core::mem::size_of::<*const u8>();
-        let mut total_bytes = pointers_bytes.next_multiple_of(DEFAULT_ALIGNMENT);
-        for bounds in offsets.windows(2) {
-            total_bytes = total_bytes.checked_add(pack_bytes(bounds)?).ok_or(Error::AllocationFailed)?;
-        }
-        self.buffer.reserve(total_bytes)?;
-        let base = self.buffer.reset_for_pack(pointers_bytes)?;
-        let mut offset = pointers_bytes.next_multiple_of(DEFAULT_ALIGNMENT);
-        for (index, bounds) in offsets.windows(2).enumerate() {
-            unsafe { base.cast::<*const u8>().add(index).write(base.add(offset)) };
-            offset += pack_bytes(bounds)?;
-        }
-        Ok(())
+    /// Sizes both blocks for the clouds `offsets` cuts `points` into, in the layout of
+    /// `capabilities`, and returns how many there are.
+    fn reset_for_pack(
+        &mut self,
+        points: &[[Scalar; 3]],
+        offsets: &[u32],
+        capabilities: Capabilities,
+    ) -> Result<usize, Error> {
+        let Some(&last) = offsets.last() else { return Err(Error::DimensionMismatch { expected: 1, got: 0 }) };
+        check_len(last as usize, points.len())?;
+        let (host_bytes, device_bytes) = unsafe { Scalar::shapes_pack_size(offsets, capabilities) }?;
+        self.device.reserve(device_bytes)?;
+        self.host.reserve(host_bytes)?;
+        self.device.reset_for_pack(device_bytes)?;
+        self.host.reset_for_pack(host_bytes)?;
+        Ok(offsets.len() - 1)
     }
 
-    /// Returns a reference to the allocator.
+    /// Returns a reference to the allocator of both blocks.
     pub fn allocator(&self) -> &Alloc {
-        self.buffer.allocator()
+        self.device.allocator()
     }
 
-    /// Number of packed clouds.
+    /// Number of packed clouds, read from the host block.
     pub fn clouds(&self) -> usize {
-        self.buffer.as_bytes().len() / core::mem::size_of::<*const u8>()
+        self.packed_clouds().0
     }
 
-    /// The most points any packed cloud holds, which sizes the workspace of every packed verb, as
-    /// the `row_points` or `column_points` of [`Shapes::chamfers_packed_workspace`]. Reads the
-    /// host-readable headers on the CPU.
-    pub fn largest_cloud_points(&self) -> Result<usize, Error> {
-        (0..self.clouds()).try_fold(0, |largest, index| Ok(largest.max(self.shape(index)?.points)))
-    }
-
-    /// Bytes one packed cloud of `points` points takes in the layout of `capabilities`, to size a
-    /// buffer without packing.
-    pub fn pack_size(points: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        Scalar::shapes_pack_size(points, capabilities)
-    }
-
-    /// The pointer to every pack, as the `nk_*_packed_*` shape kernels take them.
-    pub fn packs(&self) -> &[*const u8] {
-        match self.clouds() {
-            0 => &[],
-            clouds => unsafe { core::slice::from_raw_parts(self.buffer.as_ptr().cast::<*const u8>(), clouds) },
+    /// The clouds and the most points in any of them, read from the host block.
+    fn packed_clouds(&self) -> (usize, usize) {
+        let (mut clouds, mut largest_points) = (0, 0);
+        if let Ok(host) = self.host.packed() {
+            unsafe { nk_shapes_packed_shape(host, &mut clouds, &mut largest_points, null_mut()) };
         }
+        (clouds, largest_points)
     }
 
-    fn pack(&self, index: usize) -> Result<*const u8, Error> {
-        self.packs().get(index).copied().ok_or(Error::IndexOutOfBounds { index, size: self.clouds() })
+    /// The host block, for a raw [`Shapes`] call.
+    pub fn host(&self) -> *const u8 {
+        self.host.as_ptr()
     }
 
-    /// Reads the pose and bounds of CPU-packed cloud `index`.
-    pub fn shape(&self, index: usize) -> Result<ShapesPackedShape<Scalar::Distance>, Error> {
-        self.shape_on(index, &Stream::default(Capabilities::CPUS))
+    /// The device block in the allocator's address space, for a raw [`Shapes`] call.
+    pub fn device(&self) -> *const u8 {
+        self.device.as_ptr()
     }
 
-    /// Reads the pose and bounds of cloud `index` with the stream's capabilities, waiting for
-    /// device writes to the pack.
-    pub fn shape_on(&self, index: usize, stream: &Stream) -> Result<ShapesPackedShape<Scalar::Distance>, Error> {
+    /// Reads the pose and bounds of cloud `index` from the host block once the pack's stream joins.
+    pub fn pose(&self, index: usize) -> Result<ShapesPackedPose<Scalar::Distance>, Error> {
+        if index >= self.clouds() {
+            return Err(Error::IndexOutOfBounds { index, size: self.clouds() });
+        }
         let zero = Scalar::Distance::default();
-        let mut shape = ShapesPackedShape {
+        let mut pose = ShapesPackedPose {
             points: 0,
             centroid: [zero; 3],
             frame: [zero; 4],
@@ -2059,19 +2157,18 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
             max_radius: zero,
         };
         unsafe {
-            Scalar::shapes_packed_shape(
-                self.pack(index)?,
-                &mut shape.points,
-                shape.centroid.as_mut_ptr(),
-                shape.frame.as_mut_ptr(),
-                &mut shape.scale,
-                shape.spreads.as_mut_ptr(),
-                &mut shape.max_radius,
-                stream.capabilities(),
-                stream.as_raw(),
+            Scalar::shapes_packed_poses(
+                self.host.packed()?,
+                &mut pose.points,
+                pose.centroid.as_mut_ptr(),
+                pose.frame.as_mut_ptr(),
+                &mut pose.scale,
+                pose.spreads.as_mut_ptr(),
+                &mut pose.max_radius,
+                index..index + 1,
             )
         }?;
-        Ok(shape)
+        Ok(pose)
     }
 
     /// Writes CPU-packed cloud `index` into `out` as it was packed: interleaved, in its original
@@ -2079,8 +2176,72 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
     ///
     /// Returns `Err` if `index` is out of range or `out` does not hold the cloud's points.
     pub fn unpack(&self, index: usize, out: &mut [[Scalar; 3]]) -> Result<(), Error> {
-        check_len(self.shape(index)?.points, out.len())?;
-        unsafe { Scalar::shapes_unpack(self.pack(index)?, out.as_mut_ptr(), Capabilities::CPUS, null_mut()) }
+        check_len(self.pose(index)?.points, out.len())?;
+        unsafe {
+            Scalar::shapes_unpack(self.host(), self.device(), index, out.as_mut_ptr(), Capabilities::CPUS, null_mut())
+        }
+    }
+
+    /// The scratch [`chamfers_into_on`](Self::chamfers_into_on) accepts between these clouds and
+    /// `columns` on the device of `stream`, all zero when it never takes any.
+    pub fn chamfers_workspace<OtherAlloc: Allocator>(
+        &self,
+        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        stream: &Stream,
+    ) -> Result<Workspace, Error> {
+        Scalar::chamfers_packed_workspace(self.packed_clouds().1, columns.packed_clouds().1, stream)
+    }
+
+    /// The scratch [`wassersteinprocrustes_into_on`](Self::wassersteinprocrustes_into_on) accepts
+    /// between these clouds and `columns` on the device of `stream`.
+    pub fn wassersteinprocrustes_workspace<OtherAlloc: Allocator>(
+        &self,
+        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        stream: &Stream,
+    ) -> Result<Workspace, Error> {
+        Scalar::wassersteinprocrustes_packed_workspace(self.packed_clouds().1, columns.packed_clouds().1, stream)
+    }
+
+    /// The scratch [`gromovwassersteins_into_on`](Self::gromovwassersteins_into_on) accepts between
+    /// these clouds and `columns` on the device of `stream`.
+    pub fn gromovwassersteins_workspace<OtherAlloc: Allocator>(
+        &self,
+        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        stream: &Stream,
+    ) -> Result<Workspace, Error> {
+        Scalar::gromovwassersteins_packed_workspace(self.packed_clouds().1, columns.packed_clouds().1, stream)
+    }
+
+    /// The scratch [`warpingprocrustes_into_on`](Self::warpingprocrustes_into_on) accepts between
+    /// these chains and `columns` on the device of `stream`.
+    pub fn warpingprocrustes_workspace<OtherAlloc: Allocator>(
+        &self,
+        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        stream: &Stream,
+    ) -> Result<Workspace, Error> {
+        Scalar::warpingprocrustes_packed_workspace(self.packed_clouds().1, columns.packed_clouds().1, stream)
+    }
+
+    /// Checks that both sides hold packs and that `results` and `rotations` hold an entry per pair,
+    /// returning the bytes between rows of `results` and the rotations pointer, null without them.
+    fn check_outputs<OtherAlloc: Allocator>(
+        &self,
+        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &[Scalar::Distance],
+        rotations: Option<&mut [[f32; 9]]>,
+    ) -> Result<(usize, *mut f32), Error> {
+        self.host.packed()?;
+        columns.host.packed()?;
+        let pairs = self.clouds().saturating_mul(columns.clouds());
+        check_len(pairs, results.len())?;
+        let rotations = match rotations {
+            Some(rotations) => {
+                check_len(pairs, rotations.len())?;
+                rotations.as_mut_ptr().cast::<f32>()
+            }
+            None => null_mut(),
+        };
+        Ok((columns.clouds() * core::mem::size_of::<Scalar::Distance>(), rotations))
     }
 
     /// Superposed RMSDs from every cloud of `self` to every cloud of `columns`, each holding the
@@ -2090,21 +2251,7 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
         results: &mut [Scalar::Distance],
     ) -> Result<(), Error> {
-        let (results_stride, _) = check_outputs(self.clouds(), columns.clouds(), results, None)?;
-        unsafe {
-            Scalar::rmsds_packed(
-                self.packs().as_ptr(),
-                self.clouds(),
-                columns.packs().as_ptr(),
-                columns.clouds(),
-                self.largest_cloud_points()?,
-                columns.largest_cloud_points()?,
-                results.as_mut_ptr(),
-                results_stride,
-                Capabilities::CPUS,
-                null_mut(),
-            )
-        }
+        Stream::default(Capabilities::CPUS).scope(|scope| self.rmsds_into_on(columns, results, scope))
     }
 
     /// Hausdorff distances from every cloud of `self` to every cloud of `columns`, the best of the
@@ -2126,23 +2273,8 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         rotations: Option<&mut [[f32; 9]]>,
         limit: Scalar::Distance,
     ) -> Result<(), Error> {
-        let (results_stride, rotations) = check_outputs(self.clouds(), columns.clouds(), results, rotations)?;
-        unsafe {
-            Scalar::hausdorffs_packed(
-                self.packs().as_ptr(),
-                self.clouds(),
-                columns.packs().as_ptr(),
-                columns.clouds(),
-                self.largest_cloud_points()?,
-                columns.largest_cloud_points()?,
-                results.as_mut_ptr(),
-                results_stride,
-                rotations,
-                limit,
-                Capabilities::CPUS,
-                null_mut(),
-            )
-        }
+        Stream::default(Capabilities::CPUS)
+            .scope(|scope| self.hausdorffs_into_on(columns, results, rotations, limit, scope))
     }
 
     /// Chamfer distances from every cloud of `self` to every cloud of `columns`, the best of the 8
@@ -2155,28 +2287,10 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         rotations: Option<&mut [[f32; 9]]>,
         limit: Scalar::Distance,
     ) -> Result<(), Error> {
-        let (results_stride, rotations) = check_outputs(self.clouds(), columns.clouds(), results, rotations)?;
-        let (row_points, column_points) = (self.largest_cloud_points()?, columns.largest_cloud_points()?);
-        let workspace_bytes =
-            Scalar::chamfers_packed_workspace(row_points, column_points, &Stream::default(Capabilities::CPUS))?
-                .device.fastest_bytes;
-        with_workspace(self.allocator(), workspace_bytes, |workspace| unsafe {
-            Scalar::chamfers_packed(
-                self.packs().as_ptr(),
-                self.clouds(),
-                columns.packs().as_ptr(),
-                columns.clouds(),
-                row_points,
-                column_points,
-                results.as_mut_ptr(),
-                results_stride,
-                rotations,
-                limit,
-                workspace,
-                workspace_bytes,
-                Capabilities::CPUS,
-                null_mut(),
-            )
+        let cpu = Stream::default(Capabilities::CPUS);
+        let bytes = self.chamfers_workspace(columns, &cpu)?.device.fastest_bytes;
+        with_workspace_slice(self.allocator(), bytes, |workspace| {
+            cpu.scope(|scope| self.chamfers_into_on(columns, results, rotations, limit, workspace, scope))
         })
     }
 
@@ -2192,30 +2306,10 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         results: &mut [Scalar::Distance],
         rotations: Option<&mut [[f32; 9]]>,
     ) -> Result<(), Error> {
-        let (results_stride, rotations) = check_outputs(self.clouds(), columns.clouds(), results, rotations)?;
-        let (row_points, column_points) = (self.largest_cloud_points()?, columns.largest_cloud_points()?);
-        let workspace_bytes = Scalar::wassersteinprocrustes_packed_workspace(
-            row_points,
-            column_points,
-            &Stream::default(Capabilities::CPUS),
-        )?
-        .device.fastest_bytes;
-        with_workspace(self.allocator(), workspace_bytes, |workspace| unsafe {
-            Scalar::wassersteinprocrustes_packed(
-                self.packs().as_ptr(),
-                self.clouds(),
-                columns.packs().as_ptr(),
-                columns.clouds(),
-                row_points,
-                column_points,
-                results.as_mut_ptr(),
-                results_stride,
-                rotations,
-                workspace,
-                workspace_bytes,
-                Capabilities::CPUS,
-                null_mut(),
-            )
+        let cpu = Stream::default(Capabilities::CPUS);
+        let bytes = self.wassersteinprocrustes_workspace(columns, &cpu)?.device.fastest_bytes;
+        with_workspace_slice(self.allocator(), bytes, |workspace| {
+            cpu.scope(|scope| self.wassersteinprocrustes_into_on(columns, results, rotations, workspace, scope))
         })
     }
 
@@ -2231,30 +2325,10 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         results: &mut [Scalar::Distance],
         rotations: Option<&mut [[f32; 9]]>,
     ) -> Result<(), Error> {
-        let (results_stride, rotations) = check_outputs(self.clouds(), columns.clouds(), results, rotations)?;
-        let (row_points, column_points) = (self.largest_cloud_points()?, columns.largest_cloud_points()?);
-        let workspace_bytes = Scalar::gromovwassersteins_packed_workspace(
-            row_points,
-            column_points,
-            &Stream::default(Capabilities::CPUS),
-        )?
-        .device.fastest_bytes;
-        with_workspace(self.allocator(), workspace_bytes, |workspace| unsafe {
-            Scalar::gromovwassersteins_packed(
-                self.packs().as_ptr(),
-                self.clouds(),
-                columns.packs().as_ptr(),
-                columns.clouds(),
-                row_points,
-                column_points,
-                results.as_mut_ptr(),
-                results_stride,
-                rotations,
-                workspace,
-                workspace_bytes,
-                Capabilities::CPUS,
-                null_mut(),
-            )
+        let cpu = Stream::default(Capabilities::CPUS);
+        let bytes = self.gromovwassersteins_workspace(columns, &cpu)?.device.fastest_bytes;
+        with_workspace_slice(self.allocator(), bytes, |workspace| {
+            cpu.scope(|scope| self.gromovwassersteins_into_on(columns, results, rotations, workspace, scope))
         })
     }
 
@@ -2270,30 +2344,10 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         results: &mut [Scalar::Distance],
         rotations: Option<&mut [[f32; 9]]>,
     ) -> Result<(), Error> {
-        let (results_stride, rotations) = check_outputs(self.clouds(), columns.clouds(), results, rotations)?;
-        let (row_points, column_points) = (self.largest_cloud_points()?, columns.largest_cloud_points()?);
-        let workspace_bytes = Scalar::warpingprocrustes_packed_workspace(
-            row_points,
-            column_points,
-            &Stream::default(Capabilities::CPUS),
-        )?
-        .device.fastest_bytes;
-        with_workspace(self.allocator(), workspace_bytes, |workspace| unsafe {
-            Scalar::warpingprocrustes_packed(
-                self.packs().as_ptr(),
-                self.clouds(),
-                columns.packs().as_ptr(),
-                columns.clouds(),
-                row_points,
-                column_points,
-                results.as_mut_ptr(),
-                results_stride,
-                rotations,
-                workspace,
-                workspace_bytes,
-                Capabilities::CPUS,
-                null_mut(),
-            )
+        let cpu = Stream::default(Capabilities::CPUS);
+        let bytes = self.warpingprocrustes_workspace(columns, &cpu)?.device.fastest_bytes;
+        with_workspace_slice(self.allocator(), bytes, |workspace| {
+            cpu.scope(|scope| self.warpingprocrustes_into_on(columns, results, rotations, workspace, scope))
         })
     }
 
@@ -2308,18 +2362,17 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         results: &'scope mut [Scalar::Distance],
         scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error> {
-        let (results_stride, _) = check_outputs(self.clouds(), columns.clouds(), results, None)?;
+        let (results_stride, _) = self.check_outputs(columns, results, None)?;
         let stream = scope.stream();
         unsafe {
             Scalar::rmsds_packed(
-                self.packs().as_ptr(),
-                self.clouds(),
-                columns.packs().as_ptr(),
-                columns.clouds(),
-                self.largest_cloud_points()?,
-                columns.largest_cloud_points()?,
+                self.host(),
+                self.device(),
+                columns.host(),
+                columns.device(),
                 results.as_mut_ptr(),
                 results_stride,
+                0..self.clouds(),
                 stream.capabilities(),
                 stream.as_raw(),
             )
@@ -2336,18 +2389,17 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         limit: Scalar::Distance,
         scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error> {
-        let (results_stride, rotations) = check_outputs(self.clouds(), columns.clouds(), results, rotations)?;
+        let (results_stride, rotations) = self.check_outputs(columns, results, rotations)?;
         let stream = scope.stream();
         unsafe {
             Scalar::hausdorffs_packed(
-                self.packs().as_ptr(),
-                self.clouds(),
-                columns.packs().as_ptr(),
-                columns.clouds(),
-                self.largest_cloud_points()?,
-                columns.largest_cloud_points()?,
+                self.host(),
+                self.device(),
+                columns.host(),
+                columns.device(),
                 results.as_mut_ptr(),
                 results_stride,
+                0..self.clouds(),
                 rotations,
                 limit,
                 stream.capabilities(),
@@ -2368,18 +2420,17 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error> {
-        let (results_stride, rotations) = check_outputs(self.clouds(), columns.clouds(), results, rotations)?;
+        let (results_stride, rotations) = self.check_outputs(columns, results, rotations)?;
         let stream = scope.stream();
         unsafe {
             Scalar::chamfers_packed(
-                self.packs().as_ptr(),
-                self.clouds(),
-                columns.packs().as_ptr(),
-                columns.clouds(),
-                self.largest_cloud_points()?,
-                columns.largest_cloud_points()?,
+                self.host(),
+                self.device(),
+                columns.host(),
+                columns.device(),
                 results.as_mut_ptr(),
                 results_stride,
+                0..self.clouds(),
                 rotations,
                 limit,
                 workspace.as_mut_ptr(),
@@ -2402,18 +2453,17 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error> {
-        let (results_stride, rotations) = check_outputs(self.clouds(), columns.clouds(), results, rotations)?;
+        let (results_stride, rotations) = self.check_outputs(columns, results, rotations)?;
         let stream = scope.stream();
         unsafe {
             Scalar::wassersteinprocrustes_packed(
-                self.packs().as_ptr(),
-                self.clouds(),
-                columns.packs().as_ptr(),
-                columns.clouds(),
-                self.largest_cloud_points()?,
-                columns.largest_cloud_points()?,
+                self.host(),
+                self.device(),
+                columns.host(),
+                columns.device(),
                 results.as_mut_ptr(),
                 results_stride,
+                0..self.clouds(),
                 rotations,
                 workspace.as_mut_ptr(),
                 workspace.len(),
@@ -2434,18 +2484,17 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error> {
-        let (results_stride, rotations) = check_outputs(self.clouds(), columns.clouds(), results, rotations)?;
+        let (results_stride, rotations) = self.check_outputs(columns, results, rotations)?;
         let stream = scope.stream();
         unsafe {
             Scalar::gromovwassersteins_packed(
-                self.packs().as_ptr(),
-                self.clouds(),
-                columns.packs().as_ptr(),
-                columns.clouds(),
-                self.largest_cloud_points()?,
-                columns.largest_cloud_points()?,
+                self.host(),
+                self.device(),
+                columns.host(),
+                columns.device(),
                 results.as_mut_ptr(),
                 results_stride,
+                0..self.clouds(),
                 rotations,
                 workspace.as_mut_ptr(),
                 workspace.len(),
@@ -2466,18 +2515,17 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_>,
     ) -> Result<(), Error> {
-        let (results_stride, rotations) = check_outputs(self.clouds(), columns.clouds(), results, rotations)?;
+        let (results_stride, rotations) = self.check_outputs(columns, results, rotations)?;
         let stream = scope.stream();
         unsafe {
             Scalar::warpingprocrustes_packed(
-                self.packs().as_ptr(),
-                self.clouds(),
-                columns.packs().as_ptr(),
-                columns.clouds(),
-                self.largest_cloud_points()?,
-                columns.largest_cloud_points()?,
+                self.host(),
+                self.device(),
+                columns.host(),
+                columns.device(),
                 results.as_mut_ptr(),
                 results_stride,
+                0..self.clouds(),
                 rotations,
                 workspace.as_mut_ptr(),
                 workspace.len(),
@@ -2531,22 +2579,30 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         &mut self,
         points: &[[Scalar; 3]],
         offsets: &[u32],
-        pack_cloud: unsafe fn(&[[Scalar; 3]], *mut u8, Capabilities, *mut c_void) -> Result<(), Error>,
+        pack: PackClouds<Scalar>,
         pool: &mut fu::ThreadPool,
     ) -> Result<(), Error> {
-        self.reset_for_packs(offsets, points.len(), Capabilities::CPUS)?;
-        let packs = fu::SyncConstPtr::new(self.packs().as_ptr());
+        let clouds = self.reset_for_pack(points, offsets, Capabilities::CPUS)?;
+        let host = fu::SyncMutPtr::new(self.host.as_ptr().cast_mut());
+        let device = fu::SyncMutPtr::new(self.device.as_ptr().cast_mut());
         let failure = WorkerStatus::default();
         let failure = &failure;
-        failure.record_dispatch(fu::for_n_dynamic(pool, self.clouds(), move |cloud, _thread| {
+        // At least one task, so a pack of no clouds still writes its host block.
+        failure.record_dispatch(fu::for_slices(pool, clouds.max(1), move |tasks, _thread| {
+            if tasks.is_empty() {
+                return;
+            }
             if let Err(error) = crate::capabilities::configure_cpu_thread() {
                 failure.record(Err(error));
                 return;
             }
-            let points = &points[offsets[cloud] as usize..offsets[cloud + 1] as usize];
-            failure.record(unsafe { pack_cloud(points, packs.get(cloud).cast_mut(), Capabilities::CPUS, null_mut()) });
+            let (host, device, clouds) = (host.as_ptr(), device.as_ptr(), tasks.first..tasks.end().min(clouds));
+            failure.record(unsafe { pack(points, offsets, host, device, clouds, Capabilities::CPUS, null_mut()) });
         }));
-        failure.check().inspect_err(|_| self.buffer.clear())
+        failure.check().inspect_err(|_| {
+            self.host.clear();
+            self.device.clear();
+        })
     }
 
     /// [`rmsds_into`](Self::rmsds_into) with the row clouds split across `pool`.
@@ -2556,23 +2612,21 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         results: &mut [Scalar::Distance],
         pool: &mut fu::ThreadPool,
     ) -> Result<(), Error> {
-        let (row_points, column_points) = (self.largest_cloud_points()?, columns.largest_cloud_points()?);
         self.rows_parallel(
             columns,
             results,
             None,
             0,
             pool,
-            |row_packs, column_packs, count, results, results_stride, _, _| unsafe {
+            |[a_host, a_device, b_host, b_device], results, stride, row, _, _| unsafe {
                 Scalar::rmsds_packed(
-                    row_packs,
-                    1,
-                    column_packs,
-                    count,
-                    row_points,
-                    column_points,
+                    a_host,
+                    a_device,
+                    b_host,
+                    b_device,
                     results,
-                    results_stride,
+                    stride,
+                    row..row + 1,
                     Capabilities::CPUS,
                     null_mut(),
                 )
@@ -2589,23 +2643,21 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         limit: Scalar::Distance,
         pool: &mut fu::ThreadPool,
     ) -> Result<(), Error> {
-        let (row_points, column_points) = (self.largest_cloud_points()?, columns.largest_cloud_points()?);
         self.rows_parallel(
             columns,
             results,
             rotations,
             0,
             pool,
-            |row_packs, column_packs, count, results, results_stride, rotations, _| unsafe {
+            |[a_host, a_device, b_host, b_device], results, stride, row, rotations, _| unsafe {
                 Scalar::hausdorffs_packed(
-                    row_packs,
-                    1,
-                    column_packs,
-                    count,
-                    row_points,
-                    column_points,
+                    a_host,
+                    a_device,
+                    b_host,
+                    b_device,
                     results,
-                    results_stride,
+                    stride,
+                    row..row + 1,
                     rotations,
                     limit,
                     Capabilities::CPUS,
@@ -2624,26 +2676,23 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         limit: Scalar::Distance,
         pool: &mut fu::ThreadPool,
     ) -> Result<(), Error> {
-        let (row_points, column_points) = (self.largest_cloud_points()?, columns.largest_cloud_points()?);
         let workspace_bytes =
-            Scalar::chamfers_packed_workspace(row_points, column_points, &Stream::default(Capabilities::CPUS))?
-                .device.fastest_bytes;
+            self.chamfers_workspace(columns, &Stream::default(Capabilities::CPUS))?.device.fastest_bytes;
         self.rows_parallel(
             columns,
             results,
             rotations,
             workspace_bytes,
             pool,
-            |row_packs, column_packs, count, results, results_stride, rotations, workspace| unsafe {
+            |[a_host, a_device, b_host, b_device], results, stride, row, rotations, workspace| unsafe {
                 Scalar::chamfers_packed(
-                    row_packs,
-                    1,
-                    column_packs,
-                    count,
-                    row_points,
-                    column_points,
+                    a_host,
+                    a_device,
+                    b_host,
+                    b_device,
                     results,
-                    results_stride,
+                    stride,
+                    row..row + 1,
                     rotations,
                     limit,
                     workspace,
@@ -2664,29 +2713,23 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         rotations: Option<&mut [[f32; 9]]>,
         pool: &mut fu::ThreadPool,
     ) -> Result<(), Error> {
-        let (row_points, column_points) = (self.largest_cloud_points()?, columns.largest_cloud_points()?);
-        let workspace_bytes = Scalar::wassersteinprocrustes_packed_workspace(
-            row_points,
-            column_points,
-            &Stream::default(Capabilities::CPUS),
-        )?
-        .device.fastest_bytes;
+        let workspace_bytes =
+            self.wassersteinprocrustes_workspace(columns, &Stream::default(Capabilities::CPUS))?.device.fastest_bytes;
         self.rows_parallel(
             columns,
             results,
             rotations,
             workspace_bytes,
             pool,
-            |row_packs, column_packs, count, results, results_stride, rotations, workspace| unsafe {
+            |[a_host, a_device, b_host, b_device], results, stride, row, rotations, workspace| unsafe {
                 Scalar::wassersteinprocrustes_packed(
-                    row_packs,
-                    1,
-                    column_packs,
-                    count,
-                    row_points,
-                    column_points,
+                    a_host,
+                    a_device,
+                    b_host,
+                    b_device,
                     results,
-                    results_stride,
+                    stride,
+                    row..row + 1,
                     rotations,
                     workspace,
                     workspace_bytes,
@@ -2706,29 +2749,23 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         rotations: Option<&mut [[f32; 9]]>,
         pool: &mut fu::ThreadPool,
     ) -> Result<(), Error> {
-        let (row_points, column_points) = (self.largest_cloud_points()?, columns.largest_cloud_points()?);
-        let workspace_bytes = Scalar::gromovwassersteins_packed_workspace(
-            row_points,
-            column_points,
-            &Stream::default(Capabilities::CPUS),
-        )?
-        .device.fastest_bytes;
+        let workspace_bytes =
+            self.gromovwassersteins_workspace(columns, &Stream::default(Capabilities::CPUS))?.device.fastest_bytes;
         self.rows_parallel(
             columns,
             results,
             rotations,
             workspace_bytes,
             pool,
-            |row_packs, column_packs, count, results, results_stride, rotations, workspace| unsafe {
+            |[a_host, a_device, b_host, b_device], results, stride, row, rotations, workspace| unsafe {
                 Scalar::gromovwassersteins_packed(
-                    row_packs,
-                    1,
-                    column_packs,
-                    count,
-                    row_points,
-                    column_points,
+                    a_host,
+                    a_device,
+                    b_host,
+                    b_device,
                     results,
-                    results_stride,
+                    stride,
+                    row..row + 1,
                     rotations,
                     workspace,
                     workspace_bytes,
@@ -2748,29 +2785,23 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         rotations: Option<&mut [[f32; 9]]>,
         pool: &mut fu::ThreadPool,
     ) -> Result<(), Error> {
-        let (row_points, column_points) = (self.largest_cloud_points()?, columns.largest_cloud_points()?);
-        let workspace_bytes = Scalar::warpingprocrustes_packed_workspace(
-            row_points,
-            column_points,
-            &Stream::default(Capabilities::CPUS),
-        )?
-        .device.fastest_bytes;
+        let workspace_bytes =
+            self.warpingprocrustes_workspace(columns, &Stream::default(Capabilities::CPUS))?.device.fastest_bytes;
         self.rows_parallel(
             columns,
             results,
             rotations,
             workspace_bytes,
             pool,
-            |row_packs, column_packs, count, results, results_stride, rotations, workspace| unsafe {
+            |[a_host, a_device, b_host, b_device], results, stride, row, rotations, workspace| unsafe {
                 Scalar::warpingprocrustes_packed(
-                    row_packs,
-                    1,
-                    column_packs,
-                    count,
-                    row_points,
-                    column_points,
+                    a_host,
+                    a_device,
+                    b_host,
+                    b_device,
                     results,
-                    results_stride,
+                    stride,
+                    row..row + 1,
                     rotations,
                     workspace,
                     workspace_bytes,
@@ -2781,63 +2812,45 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         )
     }
 
-    /// Runs `kernel` on one row cloud of `self` against one tile of `columns` per task, sized so
-    /// one row fills the pool, each thread on its own `workspace_bytes` from `self`'s allocator.
-    fn rows_parallel<OtherAlloc: Allocator>(
+    /// Runs `kernel` on one row cloud of `self` against every cloud of `columns` per task, each
+    /// thread on its own `workspace_bytes` from `self`'s allocator. Every task passes both sides'
+    /// blocks and the full outputs, and only its row differs.
+    fn rows_parallel<OtherAlloc: Allocator, Kernel>(
         &self,
         columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
         results: &mut [Scalar::Distance],
         rotations: Option<&mut [[f32; 9]]>,
         workspace_bytes: usize,
         pool: &mut fu::ThreadPool,
-        kernel: impl Fn(
-            *const *const u8,
-            *const *const u8,
-            usize,
-            *mut Scalar::Distance,
-            usize,
-            *mut f32,
-            *mut u8,
-        ) -> Result<(), Error>
-        + Sync,
-    ) -> Result<(), Error> {
-        let (results_stride, rotations) = check_outputs(self.clouds(), columns.clouds(), results, rotations)?;
-        let (rows, column_count) = (self.clouds(), columns.clouds());
-        let row_packs = fu::SyncConstPtr::new(self.packs().as_ptr());
-        let column_packs = fu::SyncConstPtr::new(columns.packs().as_ptr());
+        kernel: Kernel,
+    ) -> Result<(), Error>
+    where
+        Kernel: Fn([*const u8; 4], *mut Scalar::Distance, usize, usize, *mut f32, *mut u8) -> Result<(), Error> + Sync,
+    {
+        let (results_stride, rotations) = self.check_outputs(columns, results, rotations)?;
+        let blocks = [self.host(), self.device(), columns.host(), columns.device()].map(fu::SyncConstPtr::new);
         let results = fu::SyncMutPtr::new(results.as_mut_ptr());
         let rotations = fu::SyncMutPtr::new(rotations);
         let workspace_stride = workspace_bytes.next_multiple_of(DEFAULT_ALIGNMENT);
         let threads = pool.threads_count().max(1);
-        let tile = column_count.div_ceil(threads).max(1);
-        let tiles_per_row = column_count.div_ceil(tile);
         with_workspace(self.allocator(), threads * workspace_stride, |workspace| {
             let workspace = fu::SyncMutPtr::new(workspace);
             let kernel = &kernel;
             let failure = WorkerStatus::default();
             let failure = &failure;
-            failure.record_dispatch(fu::for_n_dynamic(pool, rows * tiles_per_row, move |task, thread| {
+            failure.record_dispatch(fu::for_n_dynamic(pool, self.clouds(), move |row, worker| {
                 if let Err(error) = crate::capabilities::configure_cpu_thread() {
                     failure.record(Err(error));
                     return;
                 }
-                let (row, first) = (task / tiles_per_row, task % tiles_per_row * tile);
-                let count = tile.min(column_count - first);
-                let rotations_tile = match rotations.as_ptr().is_null() {
-                    true => null_mut(),
-                    false => unsafe { rotations.get((row * column_count + first) * 9) },
-                };
-                failure.record(unsafe {
-                    kernel(
-                        row_packs.as_ptr().add(row),
-                        column_packs.as_ptr().add(first),
-                        count,
-                        results.as_ptr().cast::<u8>().add(row * results_stride).cast::<Scalar::Distance>().add(first),
-                        results_stride,
-                        rotations_tile,
-                        workspace.get(thread.thread * workspace_stride),
-                    )
-                });
+                failure.record(kernel(
+                    blocks.map(|block| block.as_ptr()),
+                    results.as_ptr(),
+                    results_stride,
+                    row,
+                    rotations.as_ptr(),
+                    unsafe { workspace.get(worker.thread * workspace_stride) },
+                ));
             }));
             failure.check()
         })
@@ -2868,24 +2881,16 @@ impl<Scalar: Shapes + Sync> ShapesPackedMatrix<Scalar, Global> {
     }
 }
 
-/// Checks that `results` and `rotations` hold `rows × columns` entries, returning the bytes between
-/// rows of `results` and the rotations pointer, null without them.
-fn check_outputs<Distance>(
-    rows: usize,
-    columns: usize,
-    results: &[Distance],
-    rotations: Option<&mut [[f32; 9]]>,
-) -> Result<(usize, *mut f32), Error> {
-    let pairs = rows.saturating_mul(columns);
-    check_len(pairs, results.len())?;
-    let rotations = match rotations {
-        Some(rotations) => {
-            check_len(pairs, rotations.len())?;
-            rotations.as_mut_ptr().cast::<f32>()
-        }
-        None => null_mut(),
-    };
-    Ok((columns * core::mem::size_of::<Distance>(), rotations))
+/// Runs `kernel` on [`with_workspace`]'s scratch as a slice, empty when `bytes` is 0.
+fn with_workspace_slice<Alloc: Allocator>(
+    alloc: &Alloc,
+    bytes: usize,
+    kernel: impl FnOnce(&mut [u8]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    with_workspace(alloc, bytes, |workspace| match workspace.is_null() {
+        true => kernel(&mut []),
+        false => kernel(unsafe { core::slice::from_raw_parts_mut(workspace, bytes) }),
+    })
 }
 
 /// Runs `kernel` on a workspace of `bytes` from `alloc`, released when it returns, or on null if 0.
@@ -2972,7 +2977,7 @@ mod tests {
     {
         let shifted = convert_cloud::<Scalar>(&moved_cloud([10.0, -4.0, 2.5]));
         let packed = ShapesPackedMatrix::new(&shifted, &[0, 7, 7]).unwrap();
-        let (shape, empty) = (packed.shape(0).unwrap(), packed.shape(1).unwrap());
+        let (shape, empty) = (packed.pose(0).unwrap(), packed.pose(1).unwrap());
         assert_eq!((packed.clouds(), shape.points, empty.points), (2, 7, 0));
         let centroid = shape.centroid.map(NumberLike::to_f64);
         for axis in 0..3 {
@@ -2990,28 +2995,53 @@ mod tests {
             .sqrt();
         assert_close(shape.max_radius.to_f64(), farthest, tolerance, 0.0, "max radius");
         assert_close(empty.max_radius.to_f64(), 0.0, 0.0, 0.0, "empty cloud radius");
-        assert!(matches!(packed.shape(2), Err(Error::IndexOutOfBounds { index: 2, size: 2 })));
+        assert_eq!(packed.pose(2).err(), Some(Error::IndexOutOfBounds { index: 2, size: 2 }));
     }
 
     #[test]
     fn shapes_pack_reports_poses() {
         let empty = ShapesPackedMatrix::<f32>::new(&[], &[0]).unwrap();
         assert_eq!(empty.clouds(), 0);
-        assert!(empty.packs().is_empty());
         let mut single = ShapesPackedMatrix::new(&CLOUD, &[0, 7]).unwrap();
-        assert_eq!((single.clouds(), single.shape(0).unwrap().points), (1, CLOUD.len()));
+        assert_eq!((single.clouds(), single.pose(0).unwrap().points), (1, CLOUD.len()));
         // Repacking replaces every cloud in the buffer the matrix already owns
         single.pack_into(&CLOUD, &[0, 3, 7]).unwrap();
-        assert_eq!((single.clouds(), single.shape(1).unwrap().points), (2, 4));
+        assert_eq!((single.clouds(), single.pose(1).unwrap().points), (2, 4));
         // Offsets must hold one more entry than there are clouds, rising from 0 to the points
         let malformed: [&[u32]; 4] = [&[], &[1, 7], &[0, 6], &[0, 5, 3, 7]];
         for offsets in malformed {
             let refused = ShapesPackedMatrix::new(&CLOUD, offsets);
-            assert!(matches!(refused, Err(Error::DimensionMismatch { .. })), "{offsets:?} packed");
+            assert!(refused.is_err(), "{offsets:?} packed");
         }
         check_poses::<f64>(1e-5);
         check_poses::<f32>(1e-5);
         check_poses::<f16>(1e-2);
+    }
+
+    #[test]
+    fn shapes_pack_survives_second_reserve_failure() {
+        use core::{alloc::AllocError, cell::Cell, ptr::NonNull};
+
+        struct Limited(Cell<usize>);
+        unsafe impl Allocator for Limited {
+            fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+                self.0.set(self.0.get().checked_sub(1).ok_or(AllocError)?);
+                Global.allocate_zeroed(layout)
+            }
+            unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+                unsafe { Global.deallocate(ptr, layout) }
+            }
+        }
+
+        let allocations = Limited(Cell::new(3));
+        let mut packed = ShapesPackedMatrix::new_in(&CLOUD, &[0, 7], &allocations).unwrap();
+        let mut before = [[0.0; 3]; 7];
+        packed.unpack(0, &mut before).unwrap();
+        let refused = packed.pack_into(&CLOUD, &[0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(refused, Err(Error::AllocationFailed));
+        let mut after = [[0.0; 3]; 7];
+        packed.unpack(0, &mut after).unwrap();
+        assert_eq!(after, before);
     }
 
     /// Unpacking plain and normalized packs returns every input point within `tolerance`.
@@ -3072,7 +3102,7 @@ mod tests {
         assert_close(distances[0].to_f64(), 0.0, tolerance, 0.0, &format!("wassersteinprocrustes_into<{name}>"));
 
         // `CLOUD` was reversed, so row point `i` pairs with column point `6 - i`
-        let (row_centroid, column_centroid) = (rows.shape(0).unwrap().centroid, columns.shape(0).unwrap().centroid);
+        let (row_centroid, column_centroid) = (rows.pose(0).unwrap().centroid, columns.pose(0).unwrap().centroid);
         let rotation = rotations[0];
         for (index, point) in cloud.iter().enumerate() {
             let partner = moved[6 - index];
@@ -3118,11 +3148,11 @@ mod tests {
         };
         let rows = ShapesPackedMatrix::new_normalized(&CLOUD, &[0, 7]).unwrap();
         let columns = ShapesPackedMatrix::new_normalized(&grown, &[0, 7]).unwrap();
-        assert_close(rows.shape(0).unwrap().scale, radius(&CLOUD), 0.0, 1e-6, "scale");
-        assert_close(columns.shape(0).unwrap().scale, radius(&grown), 0.0, 1e-6, "grown scale");
+        assert_close(rows.pose(0).unwrap().scale, radius(&CLOUD), 0.0, 1e-6, "scale");
+        assert_close(columns.pose(0).unwrap().scale, radius(&grown), 0.0, 1e-6, "grown scale");
         let plain_rows = ShapesPackedMatrix::new(&CLOUD, &[0, 7]).unwrap();
         let plain_columns = ShapesPackedMatrix::new(&grown, &[0, 7]).unwrap();
-        assert_eq!(plain_rows.shape(0).unwrap().scale, 1.0);
+        assert_eq!(plain_rows.pose(0).unwrap().scale, 1.0);
         type Kind = fn(&ShapesPackedMatrix<f32>, &ShapesPackedMatrix<f32>, &mut [f64]) -> Result<(), Error>;
         let kinds: [Kind; 4] = [
             |a, b, results| a.chamfers_into(b, results, None, f64::INFINITY),
@@ -3137,7 +3167,7 @@ mod tests {
             kind(&plain_rows, &plain_columns, &mut plain).unwrap();
             assert!(normalized[0] <= tolerance, "a grown copy scores {} between normalized packs", normalized[0]);
             assert!(
-                plain[0] > tolerance * columns.shape(0).unwrap().scale,
+                plain[0] > tolerance * columns.pose(0).unwrap().scale,
                 "a grown copy scores {} between plain packs",
                 plain[0]
             );
@@ -3208,6 +3238,13 @@ mod tests {
         let (offsets, columns_offsets) = ([0, 5, 12, 12, 19, 24], [0, 7, 7, 14, 19]);
         let topology = fu::Topology::new().unwrap();
         let mut pool = fu::ThreadPool::spawn(&topology, 4).unwrap();
+        for parallel in [
+            ShapesPackedMatrix::<f32>::new_parallel(&[], &[0], &mut pool).unwrap(),
+            ShapesPackedMatrix::new_normalized_parallel(&[], &[0], &mut pool).unwrap(),
+        ] {
+            assert_eq!(parallel.packed_clouds(), (0, 0));
+            parallel.rmsds_into(&parallel, &mut []).unwrap();
+        }
         let (rows, columns) = (
             ShapesPackedMatrix::new(&points, &offsets).unwrap(),
             ShapesPackedMatrix::new_normalized(&points[5..], &columns_offsets).unwrap(),
@@ -3276,13 +3313,11 @@ mod tests {
         let (mut found, mut expected) = (Vec::new_in(allocator), [0.0_f64; 4]);
         found.resize(4, f64::NAN);
         let mut workspace = Vec::new_in(allocator);
-        let largest = packs.largest_cloud_points().unwrap();
-        assert_eq!((largest, packs.clouds()), (7, 2));
-        let chamfers_bytes = f32::chamfers_packed_workspace(largest, largest, &stream).unwrap().device.fastest_bytes;
-        let wasserstein_bytes =
-            f32::wassersteinprocrustes_packed_workspace(largest, largest, &stream).unwrap().device.fastest_bytes;
-        let gromov_bytes = f32::gromovwassersteins_packed_workspace(largest, largest, &stream).unwrap().device.fastest_bytes;
-        let warping_bytes = f32::warpingprocrustes_packed_workspace(largest, largest, &stream).unwrap().device.fastest_bytes;
+        assert_eq!(packs.clouds(), 2);
+        let chamfers_bytes = packs.chamfers_workspace(&packs, &stream).unwrap().device.fastest_bytes;
+        let wasserstein_bytes = packs.wassersteinprocrustes_workspace(&packs, &stream).unwrap().device.fastest_bytes;
+        let gromov_bytes = packs.gromovwassersteins_workspace(&packs, &stream).unwrap().device.fastest_bytes;
+        let warping_bytes = packs.warpingprocrustes_workspace(&packs, &stream).unwrap().device.fastest_bytes;
         workspace.resize(chamfers_bytes.max(wasserstein_bytes).max(gromov_bytes).max(warping_bytes), 0_u8);
 
         stream
@@ -3327,7 +3362,8 @@ mod tests {
         assert!(matches!(refused, Err(Error::ShapeMismatch { .. })));
     }
 
-    /// Without a device, a GPU's stream, memory and kernels all report it, and the verbs compile.
+    /// On a device, the owner packs on its stream into unified memory as the CPU does; without one,
+    /// a GPU's stream, memory and kernels all report it, and the verbs compile.
     #[test]
     fn shapes_verbs_report_a_missing_gpu() {
         for (count_devices, vendor) in [
@@ -3335,10 +3371,21 @@ mod tests {
             (Capabilities::count_devices_rocm, Capability::Rocm),
             (Capabilities::count_devices_metal, Capability::Metal),
         ] {
+            let gpu = Capabilities::from(vendor);
             if count_devices().unwrap() != 0 {
+                let stream = Stream::new(gpu, 0).unwrap();
+                let unified = UnifiedAllocator::new(&stream);
+                let mut points = Vec::new_in(unified);
+                // Metal packs f16 alone
+                let cloud = CLOUD.map(|point| point.map(f16::from_f32));
+                points.extend_from_slice(&cloud);
+                let packs = ShapesPackedMatrix::<f16, _>::new_on(&points, &[0, 7], &stream, unified).unwrap();
+                let expected = ShapesPackedMatrix::new(&cloud, &[0, 7]).unwrap().pose(0).unwrap();
+                let shape = packs.pose(0).unwrap();
+                assert_eq!(shape.points, expected.points);
+                assert!(shape.centroid.iter().zip(expected.centroid).all(|(a, b)| (a - b).abs() < 1e-3));
                 continue;
             }
-            let gpu = Capabilities::from(vendor);
             let missing_gpu = Err(Error::KernelFailed { status: Status::MissingGpu });
             assert_eq!(Stream::new(gpu, 0).map(|_| ()), missing_gpu);
             let stream = Stream::default(gpu);

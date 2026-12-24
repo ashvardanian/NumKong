@@ -181,6 +181,21 @@ NUMKONG_INLINE nk_status_t nk_read_cuda_(void *host, void const *device, nk_size
     return status == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
 }
 
+/** Queues a copy of @p bytes from @p source to @p target on @p stream, either end on the host or
+ *  the device, which the runtime tells apart by address. */
+NUMKONG_INLINE nk_status_t nk_memory_copy_cuda_(void *target, void const *source, nk_size_t bytes, nk_stream_t stream) {
+    if (!bytes) return nk_success_k;
+    if (!target || !source) return nk_device_memory_mismatch_k;
+    int caller = 0;
+    nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
+    if (entered != nk_success_k) return entered;
+    cudaError_t const status = cudaMemcpyAsync(target, source, bytes, cudaMemcpyDefault, (cudaStream_t)stream);
+    nk_device_leave_cuda_(caller);
+    return status == cudaSuccess             ? nk_success_k
+           : status == cudaErrorInvalidValue ? nk_device_memory_mismatch_k
+                                             : nk_device_code_mismatch_k;
+}
+
 /** Reads the 64-bit @p slot other host threads may write, ordering nothing else. */
 NUMKONG_INLINE nk_u64_t nk_load_relaxed_u64_cuda_(nk_u64_t const *slot) {
 #if defined(_MSC_VER)

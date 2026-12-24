@@ -13,7 +13,7 @@
 #define NUMKONG_TARGET_CUDA 0
 #undef NUMKONG_TARGET_ROCM
 #define NUMKONG_TARGET_ROCM 0
-#include "cross_device.hpp" // `device_packs`, `warp_pack_f16_cuda`
+#include "cross_device.hpp" // `device_packs`, `host_pack`
 
 #if NUMKONG_ARCH_CUDA_
 #include "numkong/shapes/cuda.cuh" // `nk_chamfer_warp_packed_f16_cuda_`, `nk_hausdorff_warp_packed_f16_cuda_`
@@ -35,10 +35,10 @@ using shapes_stream_t = hipStream_t;
 
 #if NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
 
-/** One cloud packed by every lane of one warp through @p pack_ . */
-template <typename raw_type_, auto pack_>
-__global__ void warp_pack_kernel_(raw_type_ const *points, nk_size_t count, void *packed) {
-    pack_(points, count, packed);
+/** The clouds of @p packs as kernels address them. */
+template <typename packs_type_>
+nk_shapes_packs_t packs_view_(packs_type_ const &packs) {
+    return {static_cast<nk_byte_t const *>(packs.device()), 0};
 }
 
 /** Each block's warp scores pair @c blockIdx.x through the warp walkers, the transport ones over
@@ -47,20 +47,21 @@ __global__ void warp_pack_kernel_(raw_type_ const *points, nk_size_t count, void
  *  Gromov-Wasserstein in that order. */
 template <typename distance_type_, auto chamfer_, auto hausdorff_, auto single_chamfer_, auto single_hausdorff_,
           auto procrustes_, auto gromov_>
-__global__ void walkers_kernel_(void const *const *a_packed, void const *const *b_packed, std::span<nk::byte_t> scratch,
+__global__ void walkers_kernel_(nk_shapes_packs_t a_packs, nk_shapes_packs_t b_packs, std::span<nk::byte_t> scratch,
                                 distance_type_ *scores) {
     unsigned const pair = blockIdx.x, lane = threadIdx.x;
     std::size_t const slot_bytes = scratch.size() / gridDim.x;
     nk::byte_t *own = scratch.data() + pair * slot_bytes;
     distance_type_ const limit = distance_type_(NUMKONG_F64_INF);
-    distance_type_ const chamfer = chamfer_(a_packed[pair], b_packed[pair], limit, lane);
-    distance_type_ const hausdorff = hausdorff_(a_packed[pair], b_packed[pair], limit, lane);
-    distance_type_ const procrustes = procrustes_(a_packed[pair], b_packed[pair], own, nullptr, 0, 1, lane);
-    distance_type_ const gromov = gromov_(a_packed[pair], b_packed[pair], own, nullptr, 0, 1, lane);
+    void const *a_packed = nk_shapes_pack_simt_(a_packs, pair), *b_packed = nk_shapes_pack_simt_(b_packs, pair);
+    distance_type_ const chamfer = chamfer_(a_packed, b_packed, limit, lane);
+    distance_type_ const hausdorff = hausdorff_(a_packed, b_packed, limit, lane);
+    distance_type_ const procrustes = procrustes_(a_packed, b_packed, own, nullptr, 0, 1, lane);
+    distance_type_ const gromov = gromov_(a_packed, b_packed, own, nullptr, 0, 1, lane);
     if (lane != 0) return;
     scores[pair * 6 + 0] = chamfer, scores[pair * 6 + 1] = hausdorff;
-    scores[pair * 6 + 2] = single_chamfer_(a_packed[pair], b_packed[pair], limit);
-    scores[pair * 6 + 3] = single_hausdorff_(a_packed[pair], b_packed[pair], limit);
+    scores[pair * 6 + 2] = single_chamfer_(a_packed, b_packed, limit);
+    scores[pair * 6 + 3] = single_hausdorff_(a_packed, b_packed, limit);
     scores[pair * 6 + 4] = procrustes, scores[pair * 6 + 5] = gromov;
 }
 
@@ -104,7 +105,7 @@ error_stats_t test_shapes_walkers() {
     auto results = make_vector<distance_t>(backend, std::size(pairs) * 6);
     nk::matrix_view<distance_t> const scores {results.values_data(), std::size(pairs), 6};
     if (!stats.expect_status(
-            walkers_(backend, a_packs.data(), b_packs.data(), std::size(pairs), results.raw_values_data())))
+            walkers_(backend, packs_view_(a_packs), packs_view_(b_packs), std::size(pairs), results.raw_values_data())))
         return stats;
     nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity();
     nk_f64_t const radius = shapes_packed_radius<scalar_type_>(a_packs[0]);
@@ -127,26 +128,13 @@ error_stats_t test_shapes_walkers() {
     return stats;
 }
 
-/** Stages @p count points in the memory of a backend of its own, as the packer gets none, packs
- *  them on one warp or wavefront through @p kernel , and waits for it. */
-template <typename backend_type_, typename raw_type_>
-static nk_status_t warp_pack_(void (*kernel)(raw_type_ const *, nk_size_t, void *), raw_type_ const *points,
-                              nk_size_t count, void *packed) noexcept {
-    backend_type_ backend = make_backend<backend_type_>();
-    auto staged = make_vector<nk::byte_t>(backend, (count * 3 + 1) * sizeof(raw_type_));
-    raw_type_ *staged_points = reinterpret_cast<raw_type_ *>(staged.data());
-    if (count) std::memcpy(staged_points, points, count * 3 * sizeof(raw_type_));
-    kernel<<<1, 32, 0, reinterpret_cast<shapes_stream_t>(backend.stream)>>>(staged_points, count, packed);
-    return backend.synchronize();
-}
-
 /** Launches @p kernel over @p pairs pairs on the stream of @p backend , one warp or wavefront each,
  *  over its own @p scratch_bytes of scratch, and waits for it. */
 template <typename distance_type_, typename backend_type_>
 static nk_status_t warp_walkers_(backend_type_ &backend,
-                                 void (*kernel)(void const *const *, void const *const *, std::span<nk::byte_t>,
+                                 void (*kernel)(nk_shapes_packs_t, nk_shapes_packs_t, std::span<nk::byte_t>,
                                                 distance_type_ *),
-                                 std::size_t scratch_bytes, void const *const *a_packed, void const *const *b_packed,
+                                 std::size_t scratch_bytes, nk_shapes_packs_t a_packed, nk_shapes_packs_t b_packed,
                                  std::size_t pairs, distance_type_ *scores) noexcept {
     auto scratch = make_vector<nk::byte_t>(backend, pairs * scratch_bytes);
     kernel<<<static_cast<unsigned>(pairs), 32, 0, reinterpret_cast<shapes_stream_t>(backend.stream)>>>(
@@ -157,15 +145,10 @@ static nk_status_t warp_walkers_(backend_type_ &backend,
 #endif // NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
 #if NUMKONG_ARCH_ROCM_
 
-nk_status_t warp_pack_f16_rocm(nk_f16_t const *points, nk_size_t count, void *packed, nk_stream_t) noexcept {
-    return warp_pack_<rocm_backend_t>(warp_pack_kernel_<nk_f16_t, nk_shapes_pack_f16_rocm_>, points, count, packed);
-}
+static constexpr auto walkers_pack_f16_rocm = host_pack<f16_t>;
+static constexpr auto walkers_pack_f32_rocm = host_pack<f32_t>;
 
-nk_status_t warp_pack_f32_rocm(nk_f32_t const *points, nk_size_t count, void *packed, nk_stream_t) noexcept {
-    return warp_pack_<rocm_backend_t>(warp_pack_kernel_<nk_f32_t, nk_shapes_pack_f32_rocm_>, points, count, packed);
-}
-
-nk_status_t walkers_f16_rocm(rocm_backend_t &backend, void const *const *a, void const *const *b, std::size_t pairs,
+nk_status_t walkers_f16_rocm(rocm_backend_t &backend, nk_shapes_packs_t a, nk_shapes_packs_t b, std::size_t pairs,
                              nk_f32_t *scores) noexcept {
     return warp_walkers_(
         backend,
@@ -175,7 +158,7 @@ nk_status_t walkers_f16_rocm(rocm_backend_t &backend, void const *const *a, void
         nk_gromovwassersteins_warp_scratch_bytes_f16_simt_(test_run.settings.shape_points), a, b, pairs, scores);
 }
 
-nk_status_t walkers_f32_rocm(rocm_backend_t &backend, void const *const *a, void const *const *b, std::size_t pairs,
+nk_status_t walkers_f32_rocm(rocm_backend_t &backend, nk_shapes_packs_t a, nk_shapes_packs_t b, std::size_t pairs,
                              nk_f64_t *scores) noexcept {
     return warp_walkers_(
         backend,
@@ -188,23 +171,18 @@ nk_status_t walkers_f32_rocm(rocm_backend_t &backend, void const *const *a, void
 void run_shapes_rocm_cases() {
     nk_capability_t const rocm = shapes_capability_k;
     run_kernel_case("test_shapes_walkers<f16_t, rocm_backend_t>",
-                    test_shapes_walkers<f16_t, rocm_backend_t, warp_pack_f16_rocm, walkers_f16_rocm>, rocm);
+                    test_shapes_walkers<f16_t, rocm_backend_t, walkers_pack_f16_rocm, walkers_f16_rocm>, rocm);
     run_kernel_case("test_shapes_walkers<f32_t, rocm_backend_t>",
-                    test_shapes_walkers<f32_t, rocm_backend_t, warp_pack_f32_rocm, walkers_f32_rocm>, rocm);
+                    test_shapes_walkers<f32_t, rocm_backend_t, walkers_pack_f32_rocm, walkers_f32_rocm>, rocm);
 }
 
 #endif // NUMKONG_ARCH_ROCM_
 #if NUMKONG_ARCH_CUDA_
 
-nk_status_t warp_pack_f16_cuda(nk_f16_t const *points, nk_size_t count, void *packed, nk_stream_t) noexcept {
-    return warp_pack_<cuda_backend_t>(warp_pack_kernel_<nk_f16_t, nk_shapes_pack_f16_cuda_>, points, count, packed);
-}
+static constexpr auto walkers_pack_f16_cuda = host_pack<f16_t>;
+static constexpr auto walkers_pack_f32_cuda = host_pack<f32_t>;
 
-nk_status_t warp_pack_f32_cuda(nk_f32_t const *points, nk_size_t count, void *packed, nk_stream_t) noexcept {
-    return warp_pack_<cuda_backend_t>(warp_pack_kernel_<nk_f32_t, nk_shapes_pack_f32_cuda_>, points, count, packed);
-}
-
-nk_status_t walkers_f16_cuda(cuda_backend_t &backend, void const *const *a, void const *const *b, std::size_t pairs,
+nk_status_t walkers_f16_cuda(cuda_backend_t &backend, nk_shapes_packs_t a, nk_shapes_packs_t b, std::size_t pairs,
                              nk_f32_t *scores) noexcept {
     return warp_walkers_(
         backend,
@@ -214,7 +192,7 @@ nk_status_t walkers_f16_cuda(cuda_backend_t &backend, void const *const *a, void
         nk_gromovwassersteins_warp_scratch_bytes_f16_simt_(test_run.settings.shape_points), a, b, pairs, scores);
 }
 
-nk_status_t walkers_f32_cuda(cuda_backend_t &backend, void const *const *a, void const *const *b, std::size_t pairs,
+nk_status_t walkers_f32_cuda(cuda_backend_t &backend, nk_shapes_packs_t a, nk_shapes_packs_t b, std::size_t pairs,
                              nk_f64_t *scores) noexcept {
     return warp_walkers_(
         backend,
@@ -227,9 +205,9 @@ nk_status_t walkers_f32_cuda(cuda_backend_t &backend, void const *const *a, void
 void run_shapes_cuda_cases() {
     nk_capability_t const cuda = shapes_capability_k;
     run_kernel_case("test_shapes_walkers<f16_t, cuda_backend_t>",
-                    test_shapes_walkers<f16_t, cuda_backend_t, warp_pack_f16_cuda, walkers_f16_cuda>, cuda);
+                    test_shapes_walkers<f16_t, cuda_backend_t, walkers_pack_f16_cuda, walkers_f16_cuda>, cuda);
     run_kernel_case("test_shapes_walkers<f32_t, cuda_backend_t>",
-                    test_shapes_walkers<f32_t, cuda_backend_t, warp_pack_f32_cuda, walkers_f32_cuda>, cuda);
+                    test_shapes_walkers<f32_t, cuda_backend_t, walkers_pack_f32_cuda, walkers_f32_cuda>, cuda);
 }
 
 #endif // NUMKONG_ARCH_CUDA_

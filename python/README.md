@@ -703,8 +703,9 @@ import numpy as np
 import numkong as nk
 
 molecules = [np.random.randn(atoms, 3) for atoms in (20, 31, 60)]
-rows = nk.shapes_pack(molecules)  # float64 input packs as float32
-columns = nk.shapes_pack(molecules[1:])
+points, offsets = np.concatenate(molecules), np.array([0, 20, 51, 111], dtype=np.uint32)
+rows = nk.shapes_pack(points, offsets)  # float64 input packs as float32
+columns = nk.shapes_pack(points[20:], offsets[1:] - 20)
 assert rows.shape == (3, 111) and columns.shape == (2, 91)  # clouds and total points
 
 rotations = np.empty((3, 2, 3, 3), dtype=np.float32)
@@ -712,12 +713,12 @@ distances = nk.wassersteinprocrustes_packed(rows, columns, rotations=rotations)
 assert np.asarray(distances).shape == (3, 2)
 assert np.asarray(distances)[1, 0] < 1e-6, "a molecule against itself"
 
-chamfers = nk.chamfers_packed(rows[:1], columns)  # slices are views over the same packs
+chamfers = nk.chamfers_packed(rows, columns, rows_begin=0, rows_end=1)  # other rows stay zero
 assert np.asarray(chamfers).dtype == np.float64
 assert np.allclose(np.asarray(rows.unpack(1)), molecules[1], atol=1e-5)  # the inverse of packing
 
-grown = nk.shapes_pack_normalized([molecules[0] * 3.7 + 1.0])  # divided by its RMS radius
-originals = nk.shapes_pack_normalized(molecules)
+grown = nk.shapes_pack_normalized(molecules[0] * 3.7 + 1.0, offsets[:2])  # divided by its RMS radius
+originals = nk.shapes_pack_normalized(points, offsets)
 assert np.asarray(nk.wassersteinprocrustes_packed(originals, grown))[0, 0] < 1e-5
 ```
 
@@ -727,32 +728,32 @@ The optional `rotations=` output is a writable C-contiguous `float32` buffer of 
 Between normalized packs, the rotation also scales by `scale_a / scale_b`, and each kind compares the packed coordinates, so mixing absolute and normalized packs in one call is the caller's choice.
 The pack layout is private, and the `centroids`, `frames`, `scales`, `spreads` and `max_radii` properties report every cloud's pose and bounds.
 `unpack(index)` returns one cloud as a `[points, 3]` tensor in the pack dtype and its original pose and scale, within one storage rounding.
-`nk.ShapesPackedMatrix.pack_size(points, dtype)` returns the bytes one pack takes.
 Chamfer and Hausdorff take `limit=`: distances up to it are exact, and a pair past it may stop early and report a lower bound that also lies past it.
 Chamfer, Wasserstein-Procrustes, Gromov-Wasserstein and Warping-Procrustes allocate their workspace inside the call, or take a writable `workspace=` of at least the `smallest_bytes` of the `nk.Workspace` that `nk.chamfers_packed_workspace(a, b, threads=threads)` returns, `fastest_bytes` at full speed, with its `wassersteinprocrustes`, `gromovwassersteins` and `warpingprocrustes` siblings.
 `nk.rmsds_packed(a, b)` scores clouds of equally many points, point i matching point i under the best rotation.
 Every kind takes `out=`, a writable C-contiguous `[rows, columns]` buffer of its output dtype.
 Float16 packs write `float32` and float32 packs write `float64`.
 To reuse storage across different batch sizes, take the required prefix of a flat buffer and then reshape it to the current result dimensions.
-Every kind takes `threads=`, splitting the cloud pairs into min(threads, rows × columns) windows with a workspace each, so one query against many clouds fills every worker, and both packing functions take it to split the clouds.
+Every kind takes `threads=`, splitting the rows into min(threads, rows) windows with a workspace each, and both packing functions take it to split the clouds.
+A few rows against many columns fill fewer workers, so pass the larger set as `a` and read the transposed result.
+Every kind takes `rows_begin=` and `rows_end=`, scoring only those rows of `a` into their rows of `out=` and leaving the others, so concurrent calls over disjoint row ranges of one `out=` are safe.
 
-Packs need no GPU kernel: the host gathers them, and `copy` places the table and every pack in one block of unified memory on the GPU the mask names.
+Packs need no GPU kernel: the host packs them, and `copy` places the device block in unified memory on the GPU the mask names.
 Every shape function then runs that mask in one launch on `stream=`, ignoring `threads=`, so it needs `out=` and, where the workspace size is not zero, a single window of `workspace=`.
 
 ```python
 gpu = nk.capabilities_enabled_cuda(0)
-packs = nk.shapes_pack(clouds, dtype="f16", threads=8).copy(capabilities=gpu)
+packs = nk.shapes_pack(points, offsets, dtype="f16", threads=8).copy(capabilities=gpu)
 distances = nk.from_dlpack(torch.empty((n, n), device="cuda"))
 nk.chamfers_packed(packs, packs, out=distances, limit=2.5, stream=stream)
 nk.synchronize(gpu, stream=stream)
 ```
 
-A slice of copied packs in steps would rebuild the table on the host, so it raises `BufferError` on the GPU until it is copied itself.
 Metal runs `float16` packs only, and writes only into blocks of its own allocator, so a plain NumPy `out=` raises `BufferError`:
 
 ```python
 gpu = nk.capabilities_enabled_metal(0)
-packs = nk.shapes_pack(clouds, dtype="f16").copy(gpu)
+packs = nk.shapes_pack(points, offsets, dtype="f16").copy(gpu)
 distances = nk.zeros((n, n), dtype="float32").copy(capabilities=gpu)
 nk.chamfers_packed(packs, packs, out=distances, limit=2.5)
 nk.synchronize(gpu)
@@ -972,7 +973,7 @@ Where `smallest_bytes` is nonzero, pass writable, C-contiguous scratch the devic
 On the CPU every query reports zeros and the keyword goes unused.
 On CUDA and ROCm their runtime also checks per call that the device reaches every operand, raising `BufferError` for the rest.
 The shape functions take any memory the device reaches, a Tensor or a buffer over managed or pinned memory, which the runtime checks per call, raising `BufferError` for the rest.
-Unified memory comes only from an explicit `copy`, as in `nk.shapes_pack(clouds).copy(capabilities=gpu)` and `nk.zeros(shape).copy(capabilities=gpu)`, which frees with the tensor and its views and refuses `resize()` and `reserve()`.
+Unified memory comes only from an explicit `copy`, as in `nk.shapes_pack(points, offsets).copy(capabilities=gpu)` and `nk.zeros(shape).copy(capabilities=gpu)`, which frees with the tensor and its views and refuses `resize()` and `reserve()`.
 `ScaledTensor.copy(capabilities=gpu)` copies its codes and block scales the same way.
 A GPU call queues one launch on `stream=`, an integer handle defaulting to 0, the legacy stream, and returns before it finishes, as PyTorch does, and `nk.synchronize(capabilities, stream=stream)` waits for it.
 `nk.stream_init_cuda(ordinal)` makes such a handle on any device by its ordinal, and `nk.stream_free_cuda(stream)` frees it once synchronized, with `rocm_` and `metal_` twins.

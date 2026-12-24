@@ -1613,46 +1613,76 @@ template <typename type_>
     return std::move(result.value);
 }
 
-/** A table of clouds packed by the exact kernel under test, including device warp packers. */
+/** One cloud of a pack, as the shape readers and unpackers take it. */
+struct shapes_cloud_t {
+    void const *host;
+    void const *device;
+    std::size_t index;
+};
+
+/** Clouds packed by the exact kernel under test into its two blocks, including device packers,
+ *  which write the poses into a host block of the same allocator. */
 template <typename scalar_type_, typename allocator_type_ = nk::aligned_allocator<nk::byte_t>>
 struct tier_clouds {
-    using table_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<void const *>;
-    nk::vector<void const *, table_allocator_t> table;
-    std::vector<nk::vector<nk::byte_t, allocator_type_>> buffers;
+    using points_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<scalar_type_>;
+    nk::vector<nk::byte_t, allocator_type_> host_block;
+    nk::vector<nk::byte_t, allocator_type_> device_block;
+
+    /** The points a device packer may still read from its stream. */
+    nk::vector<scalar_type_, points_allocator_t> points_block;
+    std::size_t clouds = 0;
     std::size_t largest = 0;
 
     template <typename pack_size_type_, typename pack_type_>
     static nk::expected<tier_clouds> make(std::span<std::span<scalar_type_ const> const> clouds, allocator_type_ alloc,
-                                          pack_size_type_ pack_size, pack_type_ pack) {
-        auto [pointers, table_status] = nk::vector<void const *, table_allocator_t>::uninitialized(
-            clouds.size(), table_allocator_t(alloc));
-        if (nk::failed(table_status)) return {{}, table_status};
-        tier_clouds result {std::move(pointers), {}, 0};
-        result.buffers.reserve(clouds.size());
-        for (std::span<scalar_type_ const> cloud : clouds) {
-            nk_size_t const points = cloud.size() / 3;
-            nk_workspace_t workspace {};
-            if (nk_status_t status = pack_size(points, &workspace); status != nk_success_k)
-                return {{}, static_cast<nk::status_t>(status)};
-            auto [buffer, buffer_status] = nk::vector<nk::byte_t, allocator_type_>::uninitialized(
-                workspace.device.fastest_bytes, alloc);
-            if (nk::failed(buffer_status)) return {{}, buffer_status};
-            typename scalar_type_::raw_t const *input = reinterpret_cast<typename scalar_type_::raw_t const *>(
-                cloud.data());
-            if (nk_status_t status = pack(input, points, buffer.data(), nullptr); status != nk_success_k)
-                return {{}, static_cast<nk::status_t>(status)};
-            result.table[result.buffers.size()] = buffer.data();
-            result.buffers.push_back(std::move(buffer));
-            result.largest = nk::max_of<std::size_t>(result.largest, points);
+                                          pack_size_type_ pack_size, pack_type_ pack, nk_stream_t stream = nullptr) {
+        std::vector<std::uint32_t> offsets(clouds.size() + 1, 0);
+        tier_clouds result;
+        result.clouds = clouds.size();
+        for (std::size_t cloud = 0; cloud != clouds.size(); ++cloud) {
+            offsets[cloud + 1] = offsets[cloud] + static_cast<std::uint32_t>(clouds[cloud].size() / 3);
+            result.largest = nk::max_of<std::size_t>(result.largest, clouds[cloud].size() / 3);
         }
+        auto [points, points_status] = nk::vector<scalar_type_, points_allocator_t>::uninitialized(
+            std::size_t(offsets.back()) * 3, points_allocator_t(alloc));
+        if (nk::failed(points_status)) return {{}, points_status};
+        for (std::size_t cloud = 0; cloud != clouds.size(); ++cloud)
+            std::copy(clouds[cloud].begin(), clouds[cloud].end(),
+                      points.values_data() + std::size_t(offsets[cloud]) * 3);
+        nk_workspace_t workspace {};
+        if (nk_status_t status = pack_size(offsets.data(), clouds.size(), &workspace); status != nk_success_k)
+            return {{}, static_cast<nk::status_t>(status)};
+        auto [host, host_status] = nk::vector<nk::byte_t, allocator_type_>::uninitialized(workspace.host.fastest_bytes,
+                                                                                          alloc);
+        if (nk::failed(host_status)) return {{}, host_status};
+        auto [device, device_status] = nk::vector<nk::byte_t, allocator_type_>::uninitialized(
+            workspace.device.fastest_bytes, alloc);
+        if (nk::failed(device_status)) return {{}, device_status};
+        typename scalar_type_::raw_t const *input = reinterpret_cast<typename scalar_type_::raw_t const *>(
+            points.values_data());
+        if (nk_status_t status = pack(input, offsets.data(), clouds.size(), host.data(), device.data(), 0,
+                                      clouds.size(), stream);
+            status != nk_success_k)
+            return {{}, static_cast<nk::status_t>(status)};
+        result.host_block = std::move(host), result.device_block = std::move(device);
+        result.points_block = std::move(points);
         return {std::move(result), nk::status_t::success_k};
     }
 
-    std::size_t size() const noexcept { return table.size(); }
+    std::size_t size() const noexcept { return clouds; }
     std::size_t largest_cloud_points() const noexcept { return largest; }
-    void const *const *data() const noexcept { return table.data(); }
-    void const *operator[](std::size_t index) const noexcept { return table[index]; }
+    void const *host() const noexcept { return host_block.data(); }
+    void const *device() const noexcept { return device_block.data(); }
+    shapes_cloud_t operator[](std::size_t index) const noexcept { return {host(), device(), index}; }
 };
+
+/** Calls a many-to-many shape @p kernel over all clouds of @p rows against all of @p columns. */
+template <typename kernel_type_, typename clouds_type_, typename results_type_, typename... tail_types_>
+nk_status_t shapes_verb(kernel_type_ kernel, clouds_type_ const &rows, clouds_type_ const &columns,
+                        results_type_ *results, std::size_t results_stride, tail_types_... tail) {
+    return kernel(rows.host(), rows.device(), columns.host(), columns.device(), results, results_stride, 0, rows.size(),
+                  tail...);
+}
 
 /** Shapes @p vector to @p count values, growing its storage only when a case needs more. */
 template <typename value_type_, typename allocator_type_>

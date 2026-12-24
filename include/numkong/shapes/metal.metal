@@ -15,9 +15,9 @@
  *
  *  The simdgroup bodies take packs by device address, so a kernel compiled with this source ahead
  *  of its own, like a graph walk scoring one query against many candidates, scores pairs as the
- *  many-to-many kernels do. Those kernels read the caller's tables of host addresses and translate
- *  each through the allocations the launcher resolved, as the host address of a shared buffer is
- *  never the address the GPU reads it at.
+ *  many-to-many kernels do. Those kernels find each pack through the head its device block opens
+ *  with, the byte offset of every cloud's pack from the block, from the first entry and the step
+ *  the launch record holds for each side.
  *
  *  Transport runs the serial network simplex on one simdgroup per flip, whose first lane re-hangs
  *  each pivot's cycle while all its lanes price arcs and move the pivot's subtree through the
@@ -27,9 +27,6 @@
 
 /** Byte boundary of a pack's points and of each of its axes, as @c nk_shapes_alignment_k. */
 constant uint nk_shapes_alignment_metal_k = 64;
-
-/** Most allocations the packs of one many-to-many launch may span. */
-constant uint nk_shapes_blocks_metal_k = 64;
 
 /** The opening of every pack of @c f16 points, laid out as @c nk_shapes_packed_header_f32_t. */
 struct nk_shapes_packed_header_f32_metal_t {
@@ -42,20 +39,29 @@ struct nk_shapes_packed_header_f32_metal_t {
     float quarter_scale;
 };
 
-/** One allocation the launcher resolved: the host bytes it spans and its GPU address. */
-struct nk_shapes_block_metal_t {
-    ulong host_begin, host_end, device_begin;
-};
+/** The side of a many-to-many launch a pack lies on. */
+enum nk_shapes_side_metal_t { nk_shapes_rows_metal_k, nk_shapes_columns_metal_k };
 
 /** The launch record of the many-to-many kernels, laid out as the launchers' record of the same
- *  name. */
+ *  name: the rows and columns it scores, the head entries of its first row and column clouds, and
+ *  the most points the transport kinds take on each side. */
 struct nk_shapes_arguments_metal_t {
     ulong rows, columns, results_stride;
-    uint blocks, rotations;
+    uint rotations;
     float limit;
     ulong pair_begin, pair_end, slot_bytes, head_bytes;
-    nk_shapes_block_metal_t block_list[nk_shapes_blocks_metal_k];
+    ulong a_begin, b_begin;
+    ulong row_points, column_points;
 };
+
+/** The pack of cloud @p index of the launch's @p side , in the device block @p packs that opens
+ *  with their byte offsets. */
+inline device uchar const *nk_shapes_pack_metal_(device ulong const *packs, ulong index, nk_shapes_side_metal_t side,
+                                                 constant nk_shapes_arguments_metal_t &arguments) {
+    bool const column = side == nk_shapes_columns_metal_k;
+    ulong const entry = (column ? arguments.b_begin : arguments.a_begin) + index;
+    return reinterpret_cast<device uchar const *>(packs) + packs[entry];
+}
 
 #pragma region Packs
 
@@ -71,17 +77,6 @@ inline device half const *nk_shapes_packed_axes_f16_metal_(device uchar const *p
     axis_stride = nk::round_up_to_multiple(points * 2, nk_shapes_alignment_metal_k) / 2;
     return (device half const *)(packed + nk::round_up_to_multiple((uint)sizeof(nk_shapes_packed_header_f32_metal_t),
                                                                    nk_shapes_alignment_metal_k));
-}
-
-/** The device address of the pack at host address @p host , through the allocations the launcher
- *  resolved, every pack lying in one of them. */
-inline device uchar const *nk_shapes_pack_metal_(ulong host, constant nk_shapes_arguments_metal_t &arguments) {
-    uint block = 0;
-    while (host - arguments.block_list[block].host_begin >=
-           arguments.block_list[block].host_end - arguments.block_list[block].host_begin)
-        ++block;
-    return reinterpret_cast<device uchar const *>(host - arguments.block_list[block].host_begin +
-                                                  arguments.block_list[block].device_begin);
 }
 
 /** The row-major rotation of the unit quaternion (x, y, z, w), as
@@ -420,8 +415,8 @@ kernel void nk_chamfers_packed_f16_metal_kernel_(
     ulong const pair = (ulong(group.y) * groups.x + group.x) * 4 + simdgroup;
     if (pair >= arguments.rows * arguments.columns) return;
     ulong const row = pair / arguments.columns, column = pair % arguments.columns;
-    device uchar const *row_packed = nk_shapes_pack_metal_(a_table[row], arguments);
-    device uchar const *column_packed = nk_shapes_pack_metal_(b_table[column], arguments);
+    device uchar const *row_packed = nk_shapes_pack_metal_(a_table, row, nk_shapes_rows_metal_k, arguments);
+    device uchar const *column_packed = nk_shapes_pack_metal_(b_table, column, nk_shapes_columns_metal_k, arguments);
     float flip_distances[8];
     nk_chamfer_flips_simdgroup_packed_f16_metal_(row_packed, column_packed, arguments.limit, lane, flip_distances);
     if (lane == 0)
@@ -438,8 +433,8 @@ kernel void nk_hausdorffs_packed_f16_metal_kernel_(
     ulong const pair = (ulong(group.y) * groups.x + group.x) * 4 + simdgroup;
     if (pair >= arguments.rows * arguments.columns) return;
     ulong const row = pair / arguments.columns, column = pair % arguments.columns;
-    device uchar const *row_packed = nk_shapes_pack_metal_(a_table[row], arguments);
-    device uchar const *column_packed = nk_shapes_pack_metal_(b_table[column], arguments);
+    device uchar const *row_packed = nk_shapes_pack_metal_(a_table, row, nk_shapes_rows_metal_k, arguments);
+    device uchar const *column_packed = nk_shapes_pack_metal_(b_table, column, nk_shapes_columns_metal_k, arguments);
     float flip_distances[8];
     nk_hausdorff_flips_simdgroup_packed_f16_metal_(row_packed, column_packed, arguments.limit, lane, flip_distances);
     if (lane == 0)
@@ -565,7 +560,9 @@ inline float nk_rmsds_folded_f32_metal_(thread float const *cross_covariance, fl
 inline float nk_rmsds_pair_f16_metal_(device uchar const *row_packed, device uchar const *column_packed, uint lane) {
 #pragma clang fp contract(off) reassociate(off)
     uint const count = nk_shapes_packed_header_f16_metal_(row_packed)->points;
-    if (!nk_shapes_packs_finite_f16_metal_(row_packed, column_packed)) return NAN;
+    if (!nk_shapes_packs_finite_f16_metal_(row_packed, column_packed) ||
+        count != nk_shapes_packed_header_f16_metal_(column_packed)->points)
+        return NAN;
     if (!count) return 0;
     // Both frames on the larger of their units, by exact powers of two
     float const a_unit = nk_shapes_unit_f16_metal_(row_packed), b_unit = nk_shapes_unit_f16_metal_(column_packed);
@@ -597,8 +594,9 @@ kernel void nk_rmsds_packed_f16_metal_kernel_(
     ulong const pair = (ulong(group.y) * groups.x + group.x) * 4 + simdgroup;
     if (pair >= arguments.rows * arguments.columns) return;
     ulong const row = pair / arguments.columns, column = pair % arguments.columns;
-    float const distance = nk_rmsds_pair_f16_metal_(nk_shapes_pack_metal_(a_table[row], arguments),
-                                                    nk_shapes_pack_metal_(b_table[column], arguments), lane);
+    float const distance = nk_rmsds_pair_f16_metal_(
+        nk_shapes_pack_metal_(a_table, row, nk_shapes_rows_metal_k, arguments),
+        nk_shapes_pack_metal_(b_table, column, nk_shapes_columns_metal_k, arguments), lane);
     device float *results_row = (device float *)(results + row * arguments.results_stride);
     if (lane == 0) results_row[column] = distance;
 }
@@ -1091,21 +1089,26 @@ struct nk_shapes_transport_pair_metal_t {
     ulong row, column, pair;
     uint rows, columns;
     bool swapped;
+    bool finite;
 };
 
-/** Opens pair @p pair of the launch, row-major from @c pair_begin , in canonical order. */
+/** Opens pair @p pair of the launch, row-major from @c pair_begin , in canonical order, finite when
+ *  both packs hold only finite points and neither is above its side's most points. */
 inline void nk_shapes_transport_pair_metal_(device ulong const *a_table, device ulong const *b_table,
                                             constant nk_shapes_arguments_metal_t &arguments, ulong pair,
                                             thread nk_shapes_transport_pair_metal_t &opened) {
     opened.pair = arguments.pair_begin + pair;
     opened.row = opened.pair / arguments.columns, opened.column = opened.pair % arguments.columns;
-    device uchar const *a_packed = nk_shapes_pack_metal_(a_table[opened.row], arguments);
-    device uchar const *b_packed = nk_shapes_pack_metal_(b_table[opened.column], arguments);
+    device uchar const *a_packed = nk_shapes_pack_metal_(a_table, opened.row, nk_shapes_rows_metal_k, arguments);
+    device uchar const *b_packed = nk_shapes_pack_metal_(b_table, opened.column, nk_shapes_columns_metal_k, arguments);
     opened.swapped = nk_shapes_column_first_f16_metal_(a_packed, b_packed);
     opened.row_packed = opened.swapped ? b_packed : a_packed;
     opened.column_packed = opened.swapped ? a_packed : b_packed;
     opened.rows = nk_shapes_packed_header_f16_metal_(opened.row_packed)->points;
     opened.columns = nk_shapes_packed_header_f16_metal_(opened.column_packed)->points;
+    opened.finite = nk_shapes_packs_finite_f16_metal_(a_packed, b_packed) &&
+                    nk_shapes_packed_header_f16_metal_(a_packed)->points <= arguments.row_points &&
+                    nk_shapes_packed_header_f16_metal_(b_packed)->points <= arguments.column_points;
 }
 
 /** Stores the cost and rotation of the @p index th of a pair's @p count flips or starts at
@@ -1144,7 +1147,7 @@ inline void nk_shapes_write_transport_metal_(device uchar *results, device float
                                              thread float const *inner) {
 #pragma clang fp contract(off) reassociate(off)
     // A non-finite coordinate propagates as NaN, and the distance moves off the row cloud's unit
-    bool const finite = nk_shapes_packs_finite_f16_metal_(opened.row_packed, opened.column_packed);
+    bool const finite = opened.finite;
     device float *results_row = (device float *)(results + opened.row * arguments.results_stride);
     results_row[opened.column] = finite ? distance * nk_shapes_unit_f16_metal_(opened.row_packed) : NAN;
     if (!arguments.rotations) return;
@@ -1152,7 +1155,7 @@ inline void nk_shapes_write_transport_metal_(device uchar *results, device float
     if (opened.rows && opened.columns)
         nk_shapes_rotation_f16_metal_(nk_shapes_packed_header_f16_metal_(opened.row_packed)->frame, inner,
                                       nk_shapes_packed_header_f16_metal_(opened.column_packed)->frame, pair_rotation);
-    device float *pair_output = rotations + opened.pair * 9;
+    device float *pair_output = rotations + (opened.row * arguments.columns + opened.column) * 9;
     for (uint cell = 0; cell != 9; ++cell)
         pair_output[cell] = finite ? pair_rotation[opened.swapped ? cell % 3 * 3 + cell / 3 : cell] : NAN;
 }
@@ -1243,7 +1246,7 @@ kernel void nk_wassersteinprocrustes_packed_f16_metal_kernel_(
         device uint *head = (device uint *)(workspace + (item >> 3) * arguments.head_bytes);
         device coherent(device) float *records = (device coherent(device) float *)(head + 2);
         // A non-finite pair's NaN cost compares with nothing, so no start reads an unwritten plan
-        bool const finite = nk_shapes_packs_finite_f16_metal_(opened.row_packed, opened.column_packed);
+        bool const finite = opened.finite;
         float cost = !finite ? NAN : opened.rows == opened.columns ? 0 : INFINITY;
         float rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
         if (finite && opened.rows && opened.columns) {
@@ -1672,7 +1675,7 @@ kernel void nk_gromovwassersteins_flips_packed_f16_metal_kernel_(
         uint const flip = uint(item & 7);
         device uint *head = (device uint *)(workspace + (item >> 3) * arguments.head_bytes);
         // A non-finite pair's NaN cost compares with nothing, so no start reads an unwritten plan
-        bool const finite = nk_shapes_packs_finite_f16_metal_(opened.row_packed, opened.column_packed);
+        bool const finite = opened.finite;
         float cost = !finite ? NAN : opened.rows == opened.columns ? 0 : INFINITY;
         float rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
         if (finite && opened.rows && opened.columns) {
@@ -1960,14 +1963,15 @@ kernel void nk_warpingprocrustes_packed_f16_metal_kernel_(
     device uchar *scratch = workspace + ulong(group) * warpingprocrustes.slot_bytes;
     for (ulong pair = group; pair < pairs; pair += groups) {
         ulong const row = pair / arguments.columns, column = pair % arguments.columns;
-        device uchar const *a_packed = nk_shapes_pack_metal_(a_table[row], arguments);
-        device uchar const *b_packed = nk_shapes_pack_metal_(b_table[column], arguments);
+        device uchar const *a_packed = nk_shapes_pack_metal_(a_table, row, nk_shapes_rows_metal_k, arguments);
+        device uchar const *b_packed = nk_shapes_pack_metal_(b_table, column, nk_shapes_columns_metal_k, arguments);
         bool const swapped = nk_shapes_column_first_f16_metal_(a_packed, b_packed);
         device uchar const *row_packed = swapped ? b_packed : a_packed, *column_packed = swapped ? a_packed : b_packed;
         ulong const rows = nk_shapes_packed_header_f16_metal_(row_packed)->points;
         ulong const columns = nk_shapes_packed_header_f16_metal_(column_packed)->points;
-        bool const finite = nk_shapes_packs_finite_f16_metal_(a_packed, b_packed) && rows <= points &&
-                            columns <= points;
+        bool const finite = nk_shapes_packs_finite_f16_metal_(a_packed, b_packed) &&
+                            nk_shapes_packed_header_f16_metal_(a_packed)->points <= arguments.row_points &&
+                            nk_shapes_packed_header_f16_metal_(b_packed)->points <= arguments.column_points;
         float inner[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
         float distance = rows == columns ? 0.0f : INFINITY;
         if (finite && rows && columns)
@@ -1982,7 +1986,7 @@ kernel void nk_warpingprocrustes_packed_f16_metal_kernel_(
             if (finite && rows && columns)
                 nk_shapes_rotation_f16_metal_(nk_shapes_packed_header_f16_metal_(row_packed)->frame, inner,
                                               nk_shapes_packed_header_f16_metal_(column_packed)->frame, pair_rotation);
-            device float *pair_output = rotations + pair * 9;
+            device float *pair_output = rotations + (row * arguments.columns + column) * 9;
             for (uint cell = 0; cell != 9; ++cell)
                 pair_output[cell] = finite ? pair_rotation[swapped ? cell % 3 * 3 + cell / 3 : cell] : NAN;
         }
@@ -1991,3 +1995,489 @@ kernel void nk_warpingprocrustes_packed_f16_metal_kernel_(
 }
 
 #pragma endregion Warping Procrustes
+
+/*  The pack of every cloud of a batch, one simdgroup per cloud, as @c nk_define_shapes_pack_simt_
+ *  packs one on a CUDA warp: the moments by xor shuffles, the frame on lane zero, and the points
+ *  split across all the lanes. */
+#pragma region Pack
+
+/** The launch record of a batch pack, laid out as the launcher's record of the same name: the
+ *  clouds of the head, the clouds to pack, the first point of the first of them, which the bound
+ *  points start at, the @c nk_shapes_pack_kind_metal_t of every pack, and the boundary each slot
+ *  ends on, as @c nk_default_alignment_k. */
+struct nk_shapes_pack_arguments_metal_t {
+    ulong clouds, clouds_begin, clouds_end, first_point;
+    uint normalized, alignment;
+};
+
+/** How a pack scales its points: by the least power of two keeping them finite, or by their RMS
+ *  distance from the centroid. */
+enum nk_shapes_pack_kind_metal_t { nk_shapes_pack_plain_metal_k, nk_shapes_pack_normalized_metal_k };
+
+/** The simdgroup's sum of every lane's @p value , the same in every lane, as each butterfly step
+ *  adds the same two values in either order. */
+inline float nk_shapes_simdgroup_sum_f32_metal_(float value) {
+#pragma clang fp contract(off) reassociate(off)
+    for (ushort offset = 16; offset; offset >>= 1) value += simd_shuffle_xor(value, offset);
+    return value;
+}
+
+/** The simdgroup's largest @p value , in every lane. */
+inline float nk_shapes_simdgroup_max_f32_metal_(float value) {
+    for (ushort offset = 16; offset; offset >>= 1) {
+        float const other = simd_shuffle_xor(value, offset);
+        value = other > value ? other : value;
+    }
+    return value;
+}
+
+inline void nk_cond_swap_f32_metal_(int condition, thread float &x, thread float &y) {
+    float const kept = x;
+    x = condition ? y : x, y = condition ? kept : y;
+}
+
+inline void nk_negating_swap_f32_metal_(int condition, thread float &x, thread float &y) {
+    float const negated = -x;
+    x = condition ? y : x, y = condition ? negated : y;
+}
+
+/** The Jacobi eigenanalysis of the 6 lower-triangle entries of @p matrix , stopping once its
+ *  off-diagonal converges, as @c nk_jacobi_eigenanalysis_f32_serial_ does. */
+inline void nk_shapes_eigenanalysis_f32_metal_(thread float *matrix, thread float *quaternion) {
+#pragma clang fp contract(off) reassociate(off)
+    quaternion[0] = 0, quaternion[1] = 0, quaternion[2] = 0, quaternion[3] = 1;
+    for (uint sweep = 0; sweep != 16; ++sweep) {
+        nk_jacobi_conjugation_f32_metal_(0, 1, 2, matrix, quaternion);
+        nk_jacobi_conjugation_f32_metal_(1, 2, 0, matrix, quaternion);
+        nk_jacobi_conjugation_f32_metal_(2, 0, 1, matrix, quaternion);
+        float const off_diagonal = matrix[1] * matrix[1] + matrix[3] * matrix[3] + matrix[4] * matrix[4];
+        float const diagonal = matrix[0] * matrix[0] + matrix[2] * matrix[2] + matrix[5] * matrix[5];
+        if (off_diagonal <= 0x1p-24f * 0x1p-24f * diagonal) break;
+    }
+    float const inverse_length = rsqrt(
+        nk_sum_two_products_f32_metal_(quaternion[0], quaternion[0], quaternion[1], quaternion[1]) +
+        nk_sum_two_products_f32_metal_(quaternion[2], quaternion[2], quaternion[3], quaternion[3]));
+    quaternion[0] *= inverse_length, quaternion[1] *= inverse_length;
+    quaternion[2] *= inverse_length, quaternion[3] *= inverse_length;
+}
+
+/** The eigenvector basis rows and ties, as @c nk_shapes_sorted_basis_f32_serial_ sorts them. */
+inline void nk_shapes_sorted_basis_f32_metal_(thread float const *spreads, thread float const *quaternion,
+                                              float tie_tolerance, thread float *basis, thread int &upper_tied,
+                                              thread int &lower_tied) {
+#pragma clang fp contract(off) reassociate(off)
+    float axes[9];
+    nk_quaternion_to_mat3x3_f32_metal_(quaternion, axes);
+    float eigenvalue_0 = spreads[0], eigenvalue_1 = spreads[2], eigenvalue_2 = spreads[5];
+    bool should_swap = eigenvalue_0 < eigenvalue_1;
+    for (uint row = 0; row != 3; ++row) nk_negating_swap_f32_metal_(should_swap, axes[row * 3 + 0], axes[row * 3 + 1]);
+    nk_cond_swap_f32_metal_(should_swap, eigenvalue_0, eigenvalue_1);
+    should_swap = eigenvalue_0 < eigenvalue_2;
+    for (uint row = 0; row != 3; ++row) nk_negating_swap_f32_metal_(should_swap, axes[row * 3 + 0], axes[row * 3 + 2]);
+    nk_cond_swap_f32_metal_(should_swap, eigenvalue_0, eigenvalue_2);
+    should_swap = eigenvalue_1 < eigenvalue_2;
+    for (uint row = 0; row != 3; ++row) nk_negating_swap_f32_metal_(should_swap, axes[row * 3 + 1], axes[row * 3 + 2]);
+    nk_cond_swap_f32_metal_(should_swap, eigenvalue_1, eigenvalue_2);
+    float const tie = tie_tolerance * eigenvalue_0;
+    upper_tied = eigenvalue_0 - eigenvalue_1 <= tie, lower_tied = eigenvalue_1 - eigenvalue_2 <= tie;
+    uint const first = upper_tied ? 0 : 1;
+    for (uint row = 0; row != 3; ++row)
+        for (uint cell = 0; cell != 3; ++cell) basis[row * 3 + cell] = axes[cell * 3 + (first + row) % 3];
+}
+
+/** The frame quaternion and its matrix, as @c nk_shapes_frame_f32_serial_ derives them. */
+inline void nk_shapes_frame_f32_metal_(thread float const *basis, int upper_tied, thread float *frame,
+                                       thread float *axes) {
+#pragma clang fp contract(off) reassociate(off)
+    uint const first = upper_tied ? 0 : 1;
+    for (uint row = 0; row != 3; ++row)
+        for (uint cell = 0; cell != 3; ++cell) axes[cell * 3 + (first + row) % 3] = basis[row * 3 + cell];
+    float const trace = axes[0] + axes[4] + axes[8];
+    float quaternion[4], divisor;
+    if (trace > 0) {
+        divisor = 2 * sqrt(trace + 1);
+        quaternion[0] = precise::divide(axes[7] - axes[5], divisor);
+        quaternion[1] = precise::divide(axes[2] - axes[6], divisor);
+        quaternion[2] = precise::divide(axes[3] - axes[1], divisor), quaternion[3] = divisor / 4;
+    }
+    else if (axes[0] > axes[4] && axes[0] > axes[8]) {
+        divisor = 2 * sqrt(1 + axes[0] - axes[4] - axes[8]);
+        quaternion[0] = divisor / 4, quaternion[1] = precise::divide(axes[1] + axes[3], divisor);
+        quaternion[2] = precise::divide(axes[2] + axes[6], divisor);
+        quaternion[3] = precise::divide(axes[7] - axes[5], divisor);
+    }
+    else if (axes[4] > axes[8]) {
+        divisor = 2 * sqrt(1 + axes[4] - axes[0] - axes[8]);
+        quaternion[0] = precise::divide(axes[1] + axes[3], divisor), quaternion[1] = divisor / 4;
+        quaternion[2] = precise::divide(axes[5] + axes[7], divisor);
+        quaternion[3] = precise::divide(axes[2] - axes[6], divisor);
+    }
+    else {
+        divisor = 2 * sqrt(1 + axes[8] - axes[0] - axes[4]);
+        quaternion[0] = precise::divide(axes[2] + axes[6], divisor);
+        quaternion[1] = precise::divide(axes[5] + axes[7], divisor);
+        quaternion[2] = divisor / 4, quaternion[3] = precise::divide(axes[3] - axes[1], divisor);
+    }
+    float const inverse_norm = rsqrt(
+        nk_sum_two_products_f32_metal_(quaternion[0], quaternion[0], quaternion[1], quaternion[1]) +
+        nk_sum_two_products_f32_metal_(quaternion[2], quaternion[2], quaternion[3], quaternion[3]));
+    frame[0] = -quaternion[0] * inverse_norm, frame[1] = -quaternion[1] * inverse_norm;
+    frame[2] = -quaternion[2] * inverse_norm, frame[3] = quaternion[3] * inverse_norm;
+    nk_quaternion_to_mat3x3_f32_metal_(frame, axes);
+}
+
+/** Point @p index of @p points minus @p centroid , both times @p prescale . */
+inline void nk_shapes_centered_f16_metal_(device half const *points, uint index, thread float const *centroid,
+                                          float prescale, thread float *centered) {
+#pragma clang fp contract(off) reassociate(off)
+    for (uint axis = 0; axis != 3; ++axis)
+        centered[axis] = float(points[index * 3 + axis]) * prescale - centroid[axis] * prescale;
+}
+
+/** The power of two, at most 1, bringing every centered coordinate under 8, read from the points
+ *  halved, as @c nk_shapes_settle_prescale_f16_serial_ finds it. */
+inline float nk_shapes_settle_prescale_f16_metal_(device half const *points, uint count, thread float const *centroid) {
+#pragma clang fp contract(off) reassociate(off)
+    float centered[3], largest = 0, prescale = 1;
+    for (uint index = 0; index != count; ++index) {
+        nk_shapes_centered_f16_metal_(points, index, centroid, 0.5f, centered);
+        for (uint axis = 0; axis != 3; ++axis)
+            largest = fabs(centered[axis]) > largest ? fabs(centered[axis]) : largest;
+    }
+    while (largest * prescale > 4) prescale *= 0.5f;
+    return prescale;
+}
+
+inline float nk_shapes_dot_f16_metal_(thread float const *left, thread float const *right) {
+#pragma clang fp contract(off) reassociate(off)
+    float sum = left[0] * right[0], product;
+    product = left[1] * right[1], sum += product;
+    product = left[2] * right[2], sum += product;
+    return sum;
+}
+
+/** The unit complex number at 1 / @p order of the angle of @p real + i @p imaginary , as
+ *  @c nk_shapes_unit_root_f16_serial_ halves its way there. */
+inline void nk_shapes_unit_root_f16_metal_(float real, float imaginary, int order, thread float *root) {
+#pragma clang fp contract(off) reassociate(off)
+    float root_real = 1, root_imaginary = 0, half_real, half_imaginary, product;
+    if (order == 1) {
+        root[0] = real, root[1] = imaginary;
+        return;
+    }
+    int remainder = 1;
+    for (int digit = 0; digit != 4 * 7; ++digit) {
+        if (real >= 0) half_real = sqrt((1 + real) / 2), half_imaginary = precise::divide(imaginary, 2 * half_real);
+        else
+            half_imaginary = (imaginary < 0 ? -1 : 1) * sqrt((1 - real) / 2),
+            half_real = precise::divide(imaginary, 2 * half_imaginary);
+        real = half_real, imaginary = half_imaginary, remainder *= 2;
+        if (remainder < order) continue;
+        remainder -= order;
+        half_real = root_real * real, product = root_imaginary * imaginary, half_real -= product;
+        root_imaginary *= real, product = root_real * imaginary, root_imaginary += product, root_real = half_real;
+    }
+    product = root_real * root_real, half_real = product, product = root_imaginary * root_imaginary;
+    half_real += product, half_real = rsqrt(half_real);
+    root[0] = root_real * half_real, root[1] = root_imaginary * half_real;
+}
+
+/** Turns basis rows a and b about row c by the first harmonic above the tolerance, as
+ *  @c nk_shapes_turn_plane_f16_serial_ does. */
+inline void nk_shapes_turn_plane_f16_metal_(device half const *points, uint count, thread float const *centroid,
+                                            thread float *basis) {
+#pragma clang fp contract(off) reassociate(off)
+    float const tie_tolerance = 0x1p-7f;
+    float centered[3], height, distance, product, cubes = 0, cube_magnitudes = 0;
+    float const prescale = nk_shapes_settle_prescale_f16_metal_(points, count, centroid);
+    for (uint index = 0; index != count; ++index) {
+        nk_shapes_centered_f16_metal_(points, index, centroid, prescale, centered);
+        height = nk_shapes_dot_f16_metal_(basis + 6, centered);
+        product = height * height, product *= height, cubes += product;
+        distance = sqrt(nk_shapes_dot_f16_metal_(centered, centered));
+        product = distance * distance, product *= distance, cube_magnitudes += product;
+    }
+    bool const oriented = fabs(cubes) > tie_tolerance * cube_magnitudes;
+    if (oriented && cubes < 0)
+        for (uint cell = 3; cell != 9; ++cell) basis[cell] = -basis[cell];
+    float harmonics[16][2], magnitudes[16];
+    for (uint entry = 0; entry != 16; ++entry) harmonics[entry][0] = 0, harmonics[entry][1] = 0, magnitudes[entry] = 0;
+    for (uint index = 0; index != count; ++index) {
+        nk_shapes_centered_f16_metal_(points, index, centroid, prescale, centered);
+        float const along = nk_shapes_dot_f16_metal_(basis, centered),
+                    across = nk_shapes_dot_f16_metal_(basis + 3, centered);
+        height = nk_shapes_dot_f16_metal_(basis + 6, centered);
+        distance = sqrt(nk_shapes_dot_f16_metal_(centered, centered));
+        float radius = along * along, power_real = 1, power_imaginary = 0, power_radius = 1;
+        float power_distance = distance, next;
+        product = across * across, radius += product, radius = sqrt(radius);
+        for (uint entry = 0; entry != 16; entry += 2) {
+            next = power_real * along, product = power_imaginary * across, next -= product;
+            power_imaginary *= along, product = power_real * across, power_imaginary += product;
+            power_real = next, power_radius *= radius, power_distance *= distance;
+            harmonics[entry][0] += power_real, harmonics[entry][1] += power_imaginary;
+            magnitudes[entry] += power_radius, magnitudes[entry + 1] += power_distance;
+            product = height * power_real, harmonics[entry + 1][0] += product;
+            product = height * power_imaginary, harmonics[entry + 1][1] += product;
+        }
+    }
+    int chosen = -1, settling = -1;
+    for (int entry = 0; entry != 16 && settling < 0; ++entry) {
+        bool const twin = entry & 1, odd = (entry / 2) % 2 == 0;
+        if (!oriented && (chosen < 0 ? twin && !odd : twin != ((chosen & 1) && odd))) continue;
+        if (chosen >= 0 && (entry / 2 + 1) % (chosen / 2 + 1) == 0) continue;
+        float strength = harmonics[entry][0] * harmonics[entry][0], threshold = tie_tolerance * magnitudes[entry];
+        product = harmonics[entry][1] * harmonics[entry][1], strength += product, threshold *= threshold;
+        if (!(strength > threshold)) continue;
+        if (chosen < 0) chosen = entry;
+        else settling = entry;
+    }
+    if (chosen < 0) return;
+    int const order = chosen / 2 + 1;
+    float root[2], turn[2], candidate[2], power[2], next, score, best_score = 0;
+    product = harmonics[chosen][0] * harmonics[chosen][0], next = product;
+    product = harmonics[chosen][1] * harmonics[chosen][1], next += product, next = rsqrt(next);
+    nk_shapes_unit_root_f16_metal_(harmonics[chosen][0] * next, harmonics[chosen][1] * next, order, root);
+    if (settling >= 0) {
+        nk_shapes_unit_root_f16_metal_(-1, 0, order, turn);
+        next = turn[0] * turn[0], product = turn[1] * turn[1], next -= product;
+        turn[1] *= turn[0], turn[1] *= 2, turn[0] = next;
+        candidate[0] = root[0], candidate[1] = root[1];
+        for (int choice = 0; choice != order; ++choice) {
+            power[0] = harmonics[settling][0], power[1] = harmonics[settling][1];
+            for (int step = 0; step != settling / 2 + 1; ++step) {
+                next = power[0] * candidate[0], product = power[1] * candidate[1], next += product;
+                power[1] *= candidate[0], product = power[0] * candidate[1], power[1] -= product, power[0] = next;
+            }
+            score = power[0];
+            if (choice == 0 || score > best_score) best_score = score, root[0] = candidate[0], root[1] = candidate[1];
+            next = candidate[0] * turn[0], product = candidate[1] * turn[1], next -= product;
+            candidate[1] *= turn[0], product = candidate[0] * turn[1], candidate[1] += product, candidate[0] = next;
+        }
+    }
+    for (uint axis = 0; axis != 3; ++axis) {
+        float const along = basis[axis], across = basis[3 + axis];
+        float turned = root[0] * along;
+        product = root[1] * across, turned += product, basis[axis] = turned;
+        turned = root[0] * across, product = root[1] * along, turned -= product, basis[3 + axis] = turned;
+    }
+}
+
+/** Points basis row c at the point maximizing Σ(x · u)³ or Σ(x · u)⁴, completes a proper basis and
+ *  turns the plane about c, as @c nk_shapes_pick_axis_f16_serial_ does. */
+inline void nk_shapes_pick_axis_f16_metal_(device half const *points, uint count, thread float const *centroid,
+                                           thread float *basis) {
+#pragma clang fp contract(off) reassociate(off)
+    float const tie_tolerance = 0x1p-7f;
+    float centered[3], candidate[3], product, cube_magnitudes = 0, best_cubes = 0, best_quartics = 0;
+    uint cubes_index = count, quartics_index = count;
+    float const prescale = nk_shapes_settle_prescale_f16_metal_(points, count, centroid);
+    for (uint candidate_index = 0; candidate_index != count; ++candidate_index) {
+        nk_shapes_centered_f16_metal_(points, candidate_index, centroid, prescale, candidate);
+        float const length_squared = nk_shapes_dot_f16_metal_(candidate, candidate), length = sqrt(length_squared);
+        product = length_squared * length, cube_magnitudes += product;
+        if (!(length_squared > 0)) continue;
+        float cubes = 0, quartics = 0;
+        for (uint index = 0; index != count; ++index) {
+            nk_shapes_centered_f16_metal_(points, index, centroid, prescale, centered);
+            float const projection = nk_shapes_dot_f16_metal_(centered, candidate), square = projection * projection;
+            product = square * projection, cubes += product, product = square * square, quartics += product;
+        }
+        product = length_squared * length, cubes = precise::divide(cubes, product);
+        product = length_squared * length_squared, quartics = precise::divide(quartics, product);
+        if (cubes > best_cubes) best_cubes = cubes, cubes_index = candidate_index;
+        if (quartics > best_quartics) best_quartics = quartics, quartics_index = candidate_index;
+    }
+    uint const chosen = best_cubes > tie_tolerance * cube_magnitudes ? cubes_index : quartics_index;
+    if (chosen == count) return;
+    float axis[3], least_alignment = 2, alignment, inverse;
+    nk_shapes_centered_f16_metal_(points, chosen, centroid, prescale, axis);
+    inverse = rsqrt(nk_shapes_dot_f16_metal_(axis, axis));
+    axis[0] *= inverse, axis[1] *= inverse, axis[2] *= inverse;
+    uint start = 0;
+    for (uint row = 0; row != 3; ++row) {
+        alignment = fabs(nk_shapes_dot_f16_metal_(basis + row * 3, axis));
+        if (alignment < least_alignment) least_alignment = alignment, start = row;
+    }
+    alignment = nk_shapes_dot_f16_metal_(basis + start * 3, axis);
+    for (uint cell = 0; cell != 3; ++cell)
+        product = alignment * axis[cell], candidate[cell] = basis[start * 3 + cell] - product;
+    inverse = rsqrt(nk_shapes_dot_f16_metal_(candidate, candidate));
+    for (uint cell = 0; cell != 3; ++cell) basis[cell] = candidate[cell] * inverse, basis[6 + cell] = axis[cell];
+    for (uint cell = 0; cell != 3; ++cell) {
+        uint const next = (cell + 1) % 3, after = (cell + 2) % 3;
+        float cross = axis[next] * basis[after];
+        product = axis[after] * basis[next], cross -= product, basis[3 + cell] = cross;
+    }
+    nk_shapes_turn_plane_f16_metal_(points, count, centroid, basis);
+}
+
+/** The header from the stored points' moments, as @c nk_shapes_close_pack_f32_serial_ closes it. */
+inline void nk_shapes_close_pack_f32_metal_(device nk_shapes_packed_header_f32_metal_t *header, uint count,
+                                            thread float const *centroid, thread float *moments, float max_radius) {
+    nk_cond_swap_f32_metal_(moments[0] < moments[2], moments[0], moments[2]);
+    nk_cond_swap_f32_metal_(moments[0] < moments[5], moments[0], moments[5]);
+    nk_cond_swap_f32_metal_(moments[2] < moments[5], moments[2], moments[5]);
+    header->points = count;
+    header->centroid[0] = centroid[0], header->centroid[1] = centroid[1], header->centroid[2] = centroid[2];
+    header->spreads[0] = moments[0], header->spreads[1] = moments[2], header->spreads[2] = moments[5];
+    header->max_radius = nk_alignments_finite_f32_metal_(moments[0] + moments[2] + moments[5]) ? max_radius : NAN;
+}
+
+/** The divisor of a normalized pack of RMS distance @p radius from the centroid, as
+ *  @c nk_shapes_normalized_scale_f32_serial_ keeps it. */
+inline float nk_shapes_normalized_scale_f32_metal_(float radius) {
+    uint bits = as_type<uint>(radius);
+    if (bits > 0x3F800000u && bits < 0x7F800000u && !(bits & 0x007FFFFFu)) ++bits;
+    return bits - 1 < 0x7F800000u ? as_type<float>(bits) : 1.0f;
+}
+
+/** Packs the @p count points at @p points into @p packed on a whole simdgroup, as
+ *  @c nk_shapes_pack_f16_simt_ does on a warp, dividing a normalized pack by its RMS distance from
+ *  the centroid instead of the least power of two keeping its points finite. */
+inline void nk_shapes_pack_f16_metal_(device half const *points, uint count, device uchar *packed,
+                                      nk_shapes_pack_kind_metal_t kind, uint lane) {
+#pragma clang fp contract(off) reassociate(off)
+    device nk_shapes_packed_header_f32_metal_t *header = (device nk_shapes_packed_header_f32_metal_t *)packed;
+    uint const header_bytes = nk::round_up_to_multiple((uint)sizeof(nk_shapes_packed_header_f32_metal_t),
+                                                       nk_shapes_alignment_metal_k);
+    uint const axis_stride = nk::round_up_to_multiple(count * 2, nk_shapes_alignment_metal_k) / 2;
+    device half *packed_x = (device half *)(packed + header_bytes);
+    device uint *header_words = (device uint *)packed;
+    if (lane == 0) {
+        for (uint word = 0; word != header_bytes / 4; ++word) header_words[word] = 0;
+        header->frame[3] = 1, header->scale = 1;
+    }
+    for (uint index = count + lane; index < axis_stride; index += 32)
+        for (uint axis = 0; axis != 3; ++axis) packed_x[axis * axis_stride + index] = 0;
+    if (!count) return;
+    float x, y, z, product, sums[3] = {0, 0, 0}, covariance[6] = {0, 0, 0, 0, 0, 0};
+    bool coincident = true;
+    float const first[3] = {float(points[0]), float(points[1]), float(points[2])};
+    for (uint index = lane; index < count; index += 32) {
+        x = float(points[index * 3 + 0]), y = float(points[index * 3 + 1]), z = float(points[index * 3 + 2]);
+        sums[0] += x, sums[1] += y, sums[2] += z;
+        coincident &= x == first[0] && y == first[1] && z == first[2];
+    }
+    for (uint entry = 0; entry != 3; ++entry) sums[entry] = nk_shapes_simdgroup_sum_f32_metal_(sums[entry]);
+    float const points_count = float(count);
+    float const centroid[3] = {precise::divide(sums[0], points_count), precise::divide(sums[1], points_count),
+                               precise::divide(sums[2], points_count)};
+    for (uint index = lane; index < count; index += 32) {
+        x = float(points[index * 3 + 0]), y = float(points[index * 3 + 1]), z = float(points[index * 3 + 2]);
+        x -= centroid[0], y -= centroid[1], z -= centroid[2];
+        product = x * x, covariance[0] += product, product = y * x, covariance[1] += product;
+        product = y * y, covariance[2] += product, product = z * x, covariance[3] += product;
+        product = z * y, covariance[4] += product, product = z * z, covariance[5] += product;
+    }
+    for (uint entry = 0; entry != 6; ++entry)
+        covariance[entry] = precise::divide(nk_shapes_simdgroup_sum_f32_metal_(covariance[entry]), points_count);
+    float const spread = covariance[0] + covariance[2] + covariance[5];
+    float frame[4] = {0, 0, 0, 1}, quaternion[4], basis[9], axes[9];
+    if (lane == 0) {
+        int upper_tied, lower_tied;
+        nk_shapes_eigenanalysis_f32_metal_(covariance, quaternion);
+        nk_shapes_sorted_basis_f32_metal_(covariance, quaternion, 0x1p-7f, basis, upper_tied, lower_tied);
+        if (upper_tied && lower_tied) nk_shapes_pick_axis_f16_metal_(points, count, centroid, basis);
+        else if (upper_tied || lower_tied) nk_shapes_turn_plane_f16_metal_(points, count, centroid, basis);
+        nk_shapes_frame_f32_metal_(basis, upper_tied, frame, axes);
+    }
+    for (uint component = 0; component != 4; ++component) frame[component] = simd_broadcast(frame[component], 0);
+    coincident = simd_all(coincident);
+    float rotated[3], moments[6], max_norm_squared = 0;
+    bool const normalized = kind == nk_shapes_pack_normalized_metal_k;
+    float scale = normalized && !coincident ? nk_shapes_normalized_scale_f32_metal_(sqrt(spread)) : 1;
+    // Points past the storage range pack again by the least power of two keeping them finite
+    for (uint attempt = 0; attempt != 2; ++attempt) {
+        nk_quaternion_to_mat3x3_f32_metal_(frame, axes);
+        for (uint cell = 0; cell != 9; ++cell) axes[cell] = precise::divide(axes[cell], scale);
+        for (uint entry = 0; entry != 6; ++entry) moments[entry] = 0;
+        max_norm_squared = 0;
+        for (uint index = lane; index < count; index += 32) {
+            x = float(points[index * 3 + 0]), y = float(points[index * 3 + 1]), z = float(points[index * 3 + 2]);
+            x -= centroid[0], y -= centroid[1], z -= centroid[2];
+            for (uint axis = 0; axis != 3; ++axis) {
+                rotated[axis] = axes[axis * 3 + 0] * x;
+                product = axes[axis * 3 + 1] * y, rotated[axis] += product;
+                product = axes[axis * 3 + 2] * z, rotated[axis] += product;
+                packed_x[axis * axis_stride + index] = half(rotated[axis]);
+                rotated[axis] = float(packed_x[axis * axis_stride + index]);
+            }
+            x = rotated[0], y = rotated[1], z = rotated[2];
+            float const xx = x * x, yy = y * y, zz = z * z, norm_squared = xx + yy + zz;
+            moments[0] += xx, moments[2] += yy, moments[5] += zz;
+            product = y * x, moments[1] += product, product = z * x, moments[3] += product;
+            product = z * y, moments[4] += product;
+            max_norm_squared = norm_squared > max_norm_squared ? norm_squared : max_norm_squared;
+        }
+        for (uint entry = 0; entry != 6; ++entry) moments[entry] = nk_shapes_simdgroup_sum_f32_metal_(moments[entry]);
+        max_norm_squared = nk_shapes_simdgroup_max_f32_metal_(max_norm_squared);
+        if (normalized || nk_alignments_finite_f32_metal_(max_norm_squared) || !nk_alignments_finite_f32_metal_(spread))
+            break;
+        float reach = 0;
+        for (uint index = lane; index < count; index += 32) {
+            x = float(points[index * 3 + 0]), y = float(points[index * 3 + 1]), z = float(points[index * 3 + 2]);
+            x -= centroid[0], y -= centroid[1], z -= centroid[2];
+            float const norm_squared = x * x + y * y + z * z;
+            reach = norm_squared > reach ? norm_squared : reach;
+        }
+        reach = nk_shapes_simdgroup_max_f32_metal_(reach);
+        while (sqrt(reach) > 0x1.ffp15f * scale) scale *= 2;
+    }
+    if (lane != 0) return;
+    header->scale = scale;
+    for (uint entry = 0; entry != 6; ++entry) moments[entry] = precise::divide(moments[entry], points_count);
+    nk_shapes_eigenanalysis_f32_metal_(moments, quaternion);
+    for (uint component = 0; component != 4; ++component) header->frame[component] = frame[component];
+    nk_shapes_close_pack_f32_metal_(header, count, centroid, moments, sqrt(max_norm_squared));
+}
+
+/** The slot of @p cloud in a device block of @p clouds , with its first point and count. */
+inline device uchar *nk_shapes_pack_slot_metal_(device uchar *packed_device, ulong clouds, ulong cloud,
+                                                thread uint &first, thread uint &count) {
+    device ulong const *table = (device ulong const *)packed_device;
+    device uint const *firsts = (device uint const *)(packed_device + clouds * sizeof(ulong));
+    first = firsts[cloud], count = firsts[cloud + 1] - firsts[cloud];
+    return packed_device + table[cloud];
+}
+
+/** Zeroes the bytes of a slot past its pack of @p count points, up to the slot's @p alignment . */
+inline void nk_shapes_pack_tail_metal_(device uchar *pack, uint count, uint alignment, uint lane) {
+    ulong const bytes = nk::round_up_to_multiple(ulong(sizeof(nk_shapes_packed_header_f32_metal_t)),
+                                                 ulong(nk_shapes_alignment_metal_k)) +
+                        3 * nk::round_up_to_multiple(ulong(count) * 2, ulong(nk_shapes_alignment_metal_k));
+    for (ulong byte = bytes + lane; byte < nk::round_up_to_multiple(bytes, ulong(alignment)); byte += 32)
+        pack[byte] = 0;
+}
+
+/** Packs each threadgroup's own cloud of the range on one simdgroup, where the head its device
+ *  block holds says, and zeroes its slot's tail. */
+kernel void nk_shapes_pack_f16_metal_kernel_(device half const *points [[buffer(0)]],
+                                             device uchar *packed_device [[buffer(1)]],
+                                             constant nk_shapes_pack_arguments_metal_t &arguments [[buffer(2)]],
+                                             uint2 group [[threadgroup_position_in_grid]],
+                                             uint2 groups [[threadgroups_per_grid]],
+                                             uint lane [[thread_index_in_simdgroup]]) {
+    ulong const cloud = arguments.clouds_begin + ulong(group.y) * groups.x + group.x;
+    if (cloud >= arguments.clouds_end) return;
+    uint first = 0, count = 0;
+    device uchar *pack = nk_shapes_pack_slot_metal_(packed_device, arguments.clouds, cloud, first, count);
+    nk_shapes_pack_f16_metal_(points + (ulong(first) - arguments.first_point) * 3, count, pack,
+                              nk_shapes_pack_kind_metal_t(arguments.normalized), lane);
+    nk_shapes_pack_tail_metal_(pack, count, arguments.alignment, lane);
+    if (lane != 0) return;
+    // Lane zero wrote the header, and keeps a copy among the poses past the head
+    ulong const head_bytes = nk::round_up_to_multiple(arguments.clouds * 8 + (arguments.clouds + 1) * 4,
+                                                      ulong(arguments.alignment));
+    device uint *pose = (device uint *)(packed_device + head_bytes +
+                                        cloud * sizeof(nk_shapes_packed_header_f32_metal_t));
+    device uint const *header_words = (device uint const *)pack;
+    for (uint word = 0; word != sizeof(nk_shapes_packed_header_f32_metal_t) / 4; ++word)
+        pose[word] = header_words[word];
+    if (cloud + 1 != arguments.clouds) return;
+    ulong const poses_bytes = arguments.clouds * sizeof(nk_shapes_packed_header_f32_metal_t);
+    for (ulong byte = poses_bytes; byte != nk::round_up_to_multiple(poses_bytes, ulong(arguments.alignment)); ++byte)
+        packed_device[head_bytes + byte] = 0;
+}
+
+#pragma endregion Pack

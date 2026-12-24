@@ -3025,9 +3025,9 @@ def maxsim(
 class ShapesPackedMatrix:
     """Point clouds packed by shapes_pack() or shapes_pack_normalized(), centered and rotated onto principal axes.
 
-    Indexing and slicing return views sharing the packs, which chamfers_packed() and its siblings
-    score as rows or columns. The pack layout is private: the properties report every cloud's pose
-    and bounds, and unpack() returns any cloud in its original pose.
+    chamfers_packed() and its siblings score them as rows or columns. The pack layout is private:
+    the properties report every cloud's pose and bounds, and unpack() returns any cloud in its
+    original pose.
     """
 
     @property
@@ -3077,14 +3077,7 @@ class ShapesPackedMatrix:
 
     @property
     def nbytes(self) -> int:
-        """Size of the packs in bytes."""
-        ...
-
-    @classmethod
-    def pack_size(
-        cls, points: int, /, dtype: Literal["f16", "float16", "f32", "float32", "f64", "float64"] | type[float16]
-    ) -> int:
-        """Return the bytes one packed cloud of the given points and dtype takes."""
+        """Size of the host and device blocks in bytes."""
         ...
 
     def unpack(self, index: int, /) -> Tensor:
@@ -3092,36 +3085,35 @@ class ShapesPackedMatrix:
         ...
 
     def copy(self, capabilities: Capability | int, *, stream: int | None = None) -> ShapesPackedMatrix:
-        """Gather the table and packs into one block of the unified memory of `capabilities`, for GPU shape functions."""
+        """Copy the device block into the unified memory of `capabilities`, for GPU shape functions."""
         ...
 
     def __len__(self) -> int:
         """Return the number of packed clouds."""
         ...
 
-    def __getitem__(self, key: int | slice, /) -> ShapesPackedMatrix:
-        """Return a view over one cloud or a slice of them, sharing the packs."""
-        ...
-
     def __repr__(self) -> str:
         """Return a string representation."""
         ...
 
-# Pack one [points,3] cloud, or a list or tuple of clouds of any sizes, for the shape distances.
+# Pack the clouds `offsets` cuts the [points,3] rows into, one more offset than clouds, from 0 up.
 def shapes_pack(
-    points: _BufferType | list[_BufferType] | tuple[_BufferType, ...],
+    points: _BufferType,
+    offsets: _BufferType,
     /,
     dtype: Literal["f16", "float16", "f32", "float32", "f64", "float64"] | type[float16] | None = None,
     *,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> ShapesPackedMatrix:
-    """Center every cloud and rotate it onto its principal axes, float16 input as float16, else float32."""
+    """Center every cloud and rotate it onto its principal axes on the host, float16 input as float16, else
+    float32. Packing takes no `stream=`, raising ValueError for one."""
     ...
 
 # Pack like shapes_pack(), dividing each cloud by its RMS radius, which `scales` keeps.
 def shapes_pack_normalized(
-    points: _BufferType | list[_BufferType] | tuple[_BufferType, ...],
+    points: _BufferType,
+    offsets: _BufferType,
     /,
     dtype: Literal["f16", "float16", "f32", "float32", "f64", "float64"] | type[float16] | None = None,
     *,
@@ -3141,6 +3133,8 @@ def rmsds_packed(
     /,
     *,
     out: _BufferType | None = None,
+    rows_begin: int = 0,
+    rows_end: int | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
@@ -3155,6 +3149,8 @@ def hausdorffs_packed(
     rotations: _BufferType | None = None,
     limit: float | None = None,
     out: _BufferType | None = None,
+    rows_begin: int = 0,
+    rows_end: int | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
@@ -3170,6 +3166,8 @@ def chamfers_packed(
     limit: float | None = None,
     workspace: _BufferType | None = None,
     out: _BufferType | None = None,
+    rows_begin: int = 0,
+    rows_end: int | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
@@ -3191,6 +3189,8 @@ def wassersteinprocrustes_packed(
     rotations: _BufferType | None = None,
     workspace: _BufferType | None = None,
     out: _BufferType | None = None,
+    rows_begin: int = 0,
+    rows_end: int | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
@@ -3212,6 +3212,8 @@ def gromovwassersteins_packed(
     rotations: _BufferType | None = None,
     workspace: _BufferType | None = None,
     out: _BufferType | None = None,
+    rows_begin: int = 0,
+    rows_end: int | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
@@ -3233,6 +3235,8 @@ def warpingprocrustes_packed(
     rotations: _BufferType | None = None,
     workspace: _BufferType | None = None,
     out: _BufferType | None = None,
+    rows_begin: int = 0,
+    rows_end: int | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:

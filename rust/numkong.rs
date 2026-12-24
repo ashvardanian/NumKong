@@ -186,7 +186,7 @@ pub use curved::{Bilinear, Mahalanobis};
 
 // Re-export many-to-many shape distances
 pub use alignments::{Alignments, Superposition};
-pub use shapes::{Shapes, ShapesPackedMatrix, ShapesPackedShape};
+pub use shapes::{Shapes, ShapesPackedMatrix, ShapesPackedPose};
 
 // Re-export geospatial
 pub use geospatial::{GeospatialPackedShape, HaversinesPackedMatrix, SqEuclideans3D, VincentysPackedMatrix};

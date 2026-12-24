@@ -375,14 +375,9 @@ NUMKONG_INLINE void nk_encode_dispatch_metal_(void *encoder, nk_metal_size_t gro
         encoder, sel_registerName("dispatchThreadgroups:threadsPerThreadgroup:"), groups, threads);
 }
 
-/** Dispatches @p groups threadgroups of @p threads each, then commits the call, so it starts
- *  running while the host moves on, as a CUDA launch does. */
-NUMKONG_INLINE nk_status_t nk_dispatch_metal_(nk_metal_call_t *call, nk_metal_size_t groups, nk_metal_size_t threads) {
-    nk_encode_dispatch_metal_(call->encoder, groups, threads);
-    nk_do_metal_(call->encoder, "endEncoding");
-    nk_do_metal_(call->encoder, "release");
-    call->encoder = NULL;
-
+/** Commits the commands of @p call, so they start running while the host moves on, as a CUDA
+ *  launch does. */
+NUMKONG_INLINE nk_status_t nk_commit_metal_(nk_metal_call_t *call) {
     // Committing under the lock keeps every stream's commands in their commit order
     nk_metal_context_t *const context = call->context;
     os_unfair_lock_lock(&context->lock);
@@ -406,6 +401,43 @@ NUMKONG_INLINE nk_status_t nk_dispatch_metal_(nk_metal_call_t *call, nk_metal_si
     os_unfair_lock_unlock(&context->lock);
     if (commands) call->commands = NULL;
     return nk_abort_metal_(call, commands ? nk_success_k : nk_bad_alloc_k);
+}
+
+/** Dispatches @p groups threadgroups of @p threads each, then commits the call. */
+NUMKONG_INLINE nk_status_t nk_dispatch_metal_(nk_metal_call_t *call, nk_metal_size_t groups, nk_metal_size_t threads) {
+    nk_encode_dispatch_metal_(call->encoder, groups, threads);
+    nk_do_metal_(call->encoder, "endEncoding");
+    nk_do_metal_(call->encoder, "release");
+    call->encoder = NULL;
+    return nk_commit_metal_(call);
+}
+
+/** Encodes into @p call a copy of @p bytes from @p host to @p device in unified memory, ahead of
+ *  what the call encodes next, as @c nk_memory_copy_cuda_ queues one on its stream. The bytes are
+ *  staged when encoded, so keeping @p host unchanged until the work is done, as on CUDA, is more
+ *  than enough. Offsets and @p bytes are multiples of 4, as Metal's buffer copies take them. */
+NUMKONG_INLINE nk_status_t nk_write_metal_(nk_metal_call_t *call, void *device, void const *host, nk_size_t bytes) {
+    if (!bytes) return nk_success_k;
+    nk_size_t offset = 0;
+    void *const target = nk_resolve_metal_(call, device, bytes, &offset);
+    if (!target) return nk_device_memory_mismatch_k;
+    if ((offset | bytes) & 3) return nk_misaligned_k;
+    void *const staging = ((void *(*)(void *, SEL, void const *, nk_size_t, nk_size_t))objc_msgSend)(
+        call->context->device, sel_registerName("newBufferWithBytes:length:options:"), host, bytes, 0);
+    if (!staging) return nk_bad_alloc_k;
+    nk_do_metal_(call->encoder, "endEncoding"), nk_do_metal_(call->encoder, "release");
+    void *const pool = objc_autoreleasePoolPush();
+    void *const blit = nk_get_metal_(call->commands, "blitCommandEncoder");
+    if (blit) {
+        ((void (*)(void *, SEL, void *, nk_size_t, void *, nk_size_t, nk_size_t))objc_msgSend)(
+            blit, sel_registerName("copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:"), staging, 0, target,
+            offset, bytes);
+        nk_do_metal_(blit, "endEncoding");
+    }
+    call->encoder = nk_get_metal_(nk_get_metal_(call->commands, "computeCommandEncoder"), "retain");
+    objc_autoreleasePoolPop(pool);
+    nk_do_metal_(staging, "release");
+    return blit && call->encoder ? nk_success_k : nk_device_code_mismatch_k;
 }
 
 /** The GPU cores of @p device from the IORegistry, or @c nk_cores_min_metal_k without a count. */
@@ -531,6 +563,34 @@ NUMKONG_INLINE nk_status_t nk_memory_free_unified_metal_(void *pointer, nk_size_
     for (nk_size_t index = 0; index != live; ++index)
         if (contexts + index != context && nk_free_in_metal_(contexts + index, pointer)) return nk_success_k;
     return context || live ? nk_device_memory_mismatch_k : nk_missing_gpu_k;
+}
+
+/** Commits on @p stream a blit of @p bytes from @p source to @p target, both inside blocks of this
+ *  device, behind the work committed there before. */
+NUMKONG_INLINE nk_status_t nk_memory_copy_metal_(void *target, void const *source, nk_size_t bytes,
+                                                 nk_stream_t stream) {
+    if (!bytes) return nk_success_k;
+    if (!target || !source) return nk_device_memory_mismatch_k;
+    nk_metal_call_t call;
+    nk_status_t const entered = nk_enter_metal_(stream, &call);
+    if (entered != nk_success_k) return entered;
+    nk_size_t target_offset = 0, source_offset = 0;
+    void *const target_buffer = nk_resolve_metal_(&call, target, bytes, &target_offset);
+    void *const source_buffer = nk_resolve_metal_(&call, source, bytes, &source_offset);
+    if (!target_buffer || !source_buffer) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
+    if ((target_offset | source_offset | bytes) & 3) return nk_abort_metal_(&call, nk_misaligned_k);
+    nk_do_metal_(call.encoder, "endEncoding"), nk_do_metal_(call.encoder, "release");
+    call.encoder = NULL;
+    void *const pool = objc_autoreleasePoolPush();
+    void *const blit = nk_get_metal_(call.commands, "blitCommandEncoder");
+    if (blit) {
+        ((void (*)(void *, SEL, void *, nk_size_t, void *, nk_size_t, nk_size_t))objc_msgSend)(
+            blit, sel_registerName("copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:"), source_buffer,
+            source_offset, target_buffer, target_offset, bytes);
+        nk_do_metal_(blit, "endEncoding");
+    }
+    objc_autoreleasePoolPop(pool);
+    return blit ? nk_commit_metal_(&call) : nk_abort_metal_(&call, nk_device_code_mismatch_k);
 }
 
 NUMKONG_INLINE void *nk_allocate_unified_metal_(nk_size_t bytes, void *handle, nk_stream_t stream) {

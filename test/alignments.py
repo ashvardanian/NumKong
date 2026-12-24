@@ -147,7 +147,7 @@ def test_warpingprocrustes_packed_vanishes_between_rigid_copies(dtype: str, np_r
     angle = 0.9
     turn = np.array([[math.cos(angle), -math.sin(angle), 0], [math.sin(angle), math.cos(angle), 0], [0, 0, 1]])
     chains = [curve, curve @ turn.T + [5.0, -1.0, 2.0], curve[:17], np.zeros((0, 3))]
-    packs = nk.shapes_pack(chains, dtype=dtype)
+    packs = nk.shapes_pack(np.concatenate(chains), np.cumsum([0, *map(len, chains)], dtype=np.uint32), dtype=dtype)
     rotations = np.zeros((4, 4, 3, 3), dtype=np.float32)
     distances = np.asarray(nk.warpingprocrustes_packed(packs, packs, rotations=rotations))
     bound = {"float64": 1e-9, "float32": 1e-4, "float16": 5e-2}[dtype] * 24

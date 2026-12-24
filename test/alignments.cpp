@@ -27,12 +27,9 @@ using superposition_kernel_t = nk_status_t (*)(raw_type_ const *, nk_size_t, raw
                                                nk_u32_t const *, nk_u32_t const *, nk_size_t, nk_f64_t *, nk_f64_t *,
                                                nk_f64_t *, nk_stream_t);
 using alignments_workspace_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *, nk_stream_t);
-template <typename raw_type_>
-using shapes_pack_kernel_t = nk_status_t (*)(raw_type_ const *, nk_size_t, void *, nk_stream_t);
-using shapes_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_workspace_t *);
 template <typename result_type_>
-using warpingprocrustes_kernel_t = nk_status_t (*)(void const *const *, nk_size_t, void const *const *, nk_size_t,
-                                                   nk_size_t, nk_size_t, result_type_ *, nk_size_t, nk_f32_t *, void *,
+using warpingprocrustes_kernel_t = nk_status_t (*)(void const *, void const *, void const *, void const *,
+                                                   result_type_ *, nk_size_t, nk_size_t, nk_size_t, nk_f32_t *, void *,
                                                    nk_size_t, nk_stream_t);
 
 /** A long double kept with its rounding error by TwoSum, so the references below stay exact past
@@ -545,40 +542,44 @@ error_stats_t test_superposition(superposition_kernel_t<typename scalar_type_::r
  *  zero or infinite for empty chains, and refuses short workspaces and oversized packs. */
 template <typename scalar_type_>
 error_stats_t test_warpingprocrustes_packed(
-    shapes_pack_size_kernel_t pack_size, shapes_pack_kernel_t<typename scalar_type_::raw_t> pack,
+    typename scalar_type_::shapes_pack_size_kernel_t pack_size, typename scalar_type_::shapes_pack_kernel_t pack,
     alignments_workspace_kernel_t workspace_kernel,
     warpingprocrustes_kernel_t<typename scalar_type_::shapes_distance_t::raw_t> warpingprocrustes) {
     using result_type_ = typename scalar_type_::shapes_distance_t::raw_t;
     error_stats_t stats(comparison_family_t::bounded_k);
+    stats.expect_true(warpingprocrustes(nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, nullptr, nullptr, 0,
+                                        reinterpret_cast<nk_stream_t>(&stats)) == nk_device_memory_mismatch_k,
+                      "a CPU Warping-Procrustes call took a stream");
     split_mix_generator_t generator(case_stream_key());
     std::uniform_real_distribution<nk_f64_t> angle(0, 6.283185307179586), noise(-0.5, 0.5);
     std::size_t const counts[4] = {24, 24, 17, 0};
     std::size_t const chains = 4, largest = 24;
-    nk_workspace_t pack_workspace {};
-    if (!stats.expect_status(pack_size(largest, &pack_workspace))) return stats;
-    pack_workspace.device.fastest_bytes =
-        nk::divide_round_up(pack_workspace.device.fastest_bytes, nk_default_alignment_k) * nk_default_alignment_k;
-    auto packs_memory = make_vector<nk::byte_t>(chains * pack_workspace.device.fastest_bytes);
-    std::vector<scalar_type_> point_values(largest * 3);
+    std::vector<std::vector<scalar_type_>> chain_points(chains);
     std::vector<nk_f64_t> curve_values(largest * 3);
-    nk::matrix_span<scalar_type_> points {point_values.data(), largest, 3};
     nk::matrix_span<nk_f64_t> curve {curve_values.data(), largest, 3};
     for (std::size_t index = 0; index != largest; ++index)
         curve[index, 0] = (nk_f64_t)index, curve[index, 1] = 3 * std::sin(index * 0.5) + noise(generator),
                      curve[index, 2] = 2 * std::cos(index * 0.3) + noise(generator);
-    void const *packs[chains];
     nk_f64_t const turn = angle(generator), cosine = std::cos(turn), sine = std::sin(turn);
     for (std::size_t chain = 0; chain != chains; ++chain) {
+        bool const rotate = chain == 1;
         for (std::size_t index = 0; index != counts[chain]; ++index) {
             auto const point = curve.row(index);
-            bool const rotate = chain == 1;
-            points[index, 0] = narrow<scalar_type_>(rotate ? cosine * point[0] - sine * point[1] + 5 : point[0]);
-            points[index, 1] = narrow<scalar_type_>(rotate ? sine * point[0] + cosine * point[1] - 1 : point[1]);
-            points[index, 2] = narrow<scalar_type_>(rotate ? point[2] + 2 : point[2]);
+            chain_points[chain].push_back(
+                narrow<scalar_type_>(rotate ? cosine * point[0] - sine * point[1] + 5 : point[0]));
+            chain_points[chain].push_back(
+                narrow<scalar_type_>(rotate ? sine * point[0] + cosine * point[1] - 1 : point[1]));
+            chain_points[chain].push_back(narrow<scalar_type_>(rotate ? point[2] + 2 : point[2]));
         }
-        packs[chain] = packs_memory.data() + chain * pack_workspace.device.fastest_bytes;
-        stats.expect_status(pack(points.raw_values_data(), counts[chain], (void *)packs[chain], nullptr));
     }
+    auto const pack_chains = [&] {
+        std::array<std::span<scalar_type_ const>, chains> spans;
+        for (std::size_t chain = 0; chain != chains; ++chain) spans[chain] = chain_points[chain];
+        auto packed = tier_clouds<scalar_type_>::make(spans, {}, pack_size, pack);
+        stats.expect_status(packed.status);
+        return std::move(packed.value);
+    };
+    auto packs = pack_chains();
     nk_workspace_t workspace;
     if (!stats.expect_status(workspace_kernel(largest, largest, &workspace, nullptr))) return stats;
     auto scratch = make_vector<nk::byte_t>(workspace.device.fastest_bytes);
@@ -586,9 +587,8 @@ error_stats_t test_warpingprocrustes_packed(
     nk_f32_t turns[chains * chains * 9];
     nk::matrix_view<result_type_> const results {scores, chains, chains};
     nk::tensor_view<nk_f32_t, 3> const rotations {turns, {chains, chains, 9}};
-    stats.expect_status(warpingprocrustes(packs, chains, packs, chains, largest, largest, scores,
-                                          chains * sizeof(result_type_), turns, scratch.data(), scratch.size_bytes(),
-                                          nullptr));
+    stats.expect_status(shapes_verb(warpingprocrustes, packs, packs, scores, chains * sizeof(result_type_), turns,
+                                    scratch.data(), scratch.size_bytes(), nullptr));
     nk_f64_t const spread = 24;
     nk_f64_t const bound = std::sqrt(nk_warpingprocrustes_error_bound(scalar_type_::dtype(), 2 * largest).magnitude) *
                            spread;
@@ -606,19 +606,13 @@ error_stats_t test_warpingprocrustes_packed(
     nk_f64_t const rotation_bound = nk::max_of<nk_f64_t>(bound / spread, nk_accumulation_error_bound(nk_f32_k));
     stats.accumulate_bounded(f64_t(rotations[0, 1, 0]), cosine, rotation_bound);
     stats.accumulate_bounded(f64_t(rotations[0, 1, 1]), sine, rotation_bound);
-    stats.expect_true(
-        warpingprocrustes(packs, chains, packs, chains, largest, largest, scores, chains * sizeof(result_type_), turns,
-                          scratch.data(), scratch.size_bytes() - 1, nullptr) == nk_unexpected_dimensions_k,
-        "a short workspace was accepted");
-    stats.expect_true(
-        warpingprocrustes(packs, chains, packs, chains, 16, largest, scores, chains * sizeof(result_type_), turns,
-                          scratch.data(), scratch.size_bytes(), nullptr) == nk_unexpected_dimensions_k,
-        "a pack above its side's largest was accepted");
-    points[1, 2] = narrow<scalar_type_>(NAN);
-    stats.expect_status(pack(points.raw_values_data(), counts[2], (void *)packs[2], nullptr));
-    stats.expect_status(warpingprocrustes(packs, chains, packs, chains, largest, largest, scores,
-                                          chains * sizeof(result_type_), turns, scratch.data(), scratch.size_bytes(),
-                                          nullptr));
+    stats.expect_true(shapes_verb(warpingprocrustes, packs, packs, scores, chains * sizeof(result_type_), turns,
+                                  scratch.data(), scratch.size_bytes() - 1, nullptr) == nk_unexpected_dimensions_k,
+                      "a short workspace was accepted");
+    chain_points[2][1 * 3 + 2] = narrow<scalar_type_>(NAN);
+    packs = pack_chains();
+    stats.expect_status(shapes_verb(warpingprocrustes, packs, packs, scores, chains * sizeof(result_type_), turns,
+                                    scratch.data(), scratch.size_bytes(), nullptr));
     stats.expect_true(std::isnan((nk_f64_t)results[0, 2]) && std::isnan(rotations[0, 2, 0]),
                       "a NaN chain gave a number");
     return stats;

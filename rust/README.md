@@ -708,8 +708,7 @@ assert!(score.is_finite());
 `ShapesPackedMatrix` packs point clouds of any sizes once each, centered and rotated onto their principal axes.
 The clouds arrive end to end as `[T; 3]` points, cut by `offsets`, which holds one more entry than there are clouds, rising from 0 to the number of points.
 `pack_into` and `pack_normalized_into` repack into the buffer a matrix already owns, reallocating only when it must grow.
-The pointer table and aligned packs occupy one allocation.
-`clouds()` counts table entries, excluding alignment padding, and `shape(i)?` reads the header of cloud `i`.
+A matrix owns a host block, from which `clouds()` and `shape(i)?` read the sizes and the pose of cloud `i` once the pack's stream joins, and a device block that [kernels read](../include/numkong/shapes/README.md#packing).
 Its methods score every cloud of one set against every cloud of another into caller-provided slices.
 Distances are `f32` for `f16` clouds and `f64` for the others, and the optional rotations are row-major `[f32; 9]` matrices taking each column cloud onto each row cloud.
 On equal sizes, Wasserstein-Procrustes is at most the Kabsch RMSD of a known correspondence, and equals it when that correspondence is an optimal plan.
@@ -730,7 +729,7 @@ rows.wassersteinprocrustes_into(&columns, &mut distances, Some(&mut rotations)).
 assert!(distances[0] < 1e-6);
 
 rows.chamfers_into(&columns, &mut distances, None, f64::INFINITY).unwrap();
-assert_eq!((columns.clouds(), columns.shape(1).unwrap().points), (2, 3));
+assert_eq!((columns.clouds(), columns.pose(1).unwrap().points), (2, 3));
 
 let mut unpacked = [[0.0_f32; 3]; 3];
 columns.unpack(1, &mut unpacked).unwrap(); // the inverse of packing, within one rounding
@@ -740,11 +739,11 @@ let grown = tetrahedron.map(|point| point.map(|value| value * 3.7 + 1.0));
 let similar = ShapesPackedMatrix::new_normalized(&grown, &[0, 4]).unwrap();
 let normalized = ShapesPackedMatrix::new_normalized(&tetrahedron, &[0, 4]).unwrap();
 normalized.wassersteinprocrustes_into(&similar, &mut distances[..1], None).unwrap();
-assert!(distances[0] < 1e-6 && similar.shape(0).unwrap().scale > 3.0 * normalized.shape(0).unwrap().scale);
+assert!(distances[0] < 1e-6 && similar.pose(0).unwrap().scale > 3.0 * normalized.pose(0).unwrap().scale);
 ```
 
 `ShapesPackedMatrix::new_normalized` also divides every cloud by its RMS distance from the centroid, kept as the `scale` of `shape(i)?`, so every kind ignores size as well as pose.
-The pack layout is private, and the `points`, `centroid`, `frame`, `spreads` and `max_radius` of `shape(i)?` report the rest of each cloud's pose and bounds, read on a stream's device with `shape_on(i, &stream)?`.
+The pack layout is private, and the `points`, `centroid`, `frame`, `spreads` and `max_radius` of `shape(i)?` report the rest of each cloud's pose and bounds.
 `unpack(i, &mut points)` writes cloud `i` back interleaved, in its original pose and scale, within one rounding to the cloud type.
 Between normalized packs, the rotation also scales by `scale_a / scale_b`, and each kind compares the packed coordinates, so mixing absolute and normalized packs in one call is the caller's choice.
 
@@ -752,7 +751,7 @@ Between normalized packs, the rotation also scales by `scale_a / scale_b`, and e
 The transport kinds, `wassersteinprocrustes_into` and `gromovwassersteins_into`, and `warpingprocrustes_into` allocate their workspace through the row set's allocator for the call.
 
 Every kind has a safe `_into_on` verb, which runs the capabilities of a `Stream::scope` and keeps every borrow until the stream joins.
-`new_in` with a `UnifiedAllocator` writes the table and the packs into one block, which a GPU reads as it stands, as the host packs and every capability reads every pack.
+`new_in` with a `UnifiedAllocator` packs on the host into a device block the GPU reads as it stands, as every capability reads every pack, and `new_on` packs on the device of a stream.
 The scoped methods use caller-provided `results` and `workspace` buffers and return `Status::DeviceMemoryMismatch` if the device cannot reach them.
 
 ```rust
@@ -764,8 +763,7 @@ let packs = ShapesPackedMatrix::<f16, _>::new_in(&points, &offsets, unified)?;
 
 let (mut results, mut workspace) = (Vec::new_in(unified), Vec::new_in(unified));
 results.resize(packs.clouds() * packs.clouds(), 0.0_f32);
-let largest = packs.largest_cloud_points()?; // what every packed verb's workspace is sized for
-workspace.resize(f16::chamfers_packed_workspace(largest, largest, &stream)?.device.fastest_bytes, 0_u8);
+workspace.resize(packs.chamfers_workspace(&packs, &stream)?.device.fastest_bytes, 0_u8);
 stream.scope(|scope| packs.chamfers_into_on(&packs, &mut results, None, limit, &mut workspace, scope))?;
 ```
 
@@ -879,6 +877,7 @@ assert_eq!(gram.shape(), &[4096, 4096]);
 
 Packing splits the same way: `DotsPackedMatrix::new_parallel` by columns, `AttentionPackedMatrix::new_parallel` by segments and heads, and `ShapesPackedMatrix::new_parallel` by clouds.
 `ShapesPackedMatrix::chamfers_parallel_into` and its siblings split the row clouds, each thread solving in its own workspace, and `SqEuclideans3D::sqeuclideans3d_parallel` splits the row points.
+Each shapes call takes a range of row clouds against every column cloud, so concurrent calls over disjoint row ranges of one result matrix are safe.
 
 Rayon or a manual thread pool can still work if the rest of your application already depends on them.
 

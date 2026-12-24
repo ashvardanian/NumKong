@@ -207,7 +207,7 @@ static error_stats_t test_find_kernel() {
         nk_kernel_shapes_pack_size_k,
         nk_kernel_shapes_pack_k,
         nk_kernel_shapes_pack_normalized_k,
-        nk_kernel_shapes_packed_shape_k,
+        nk_kernel_shapes_packed_poses_k,
         nk_kernel_shapes_unpack_k,
         nk_kernel_chamfers_packed_workspace_k,
         nk_kernel_chamfers_packed_k,

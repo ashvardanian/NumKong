@@ -321,9 +321,9 @@ That cuts the pair count almost in half before any micro-kernel details matter.
 
 ## Shape Distances
 
-The `nk::shapes_packed_matrix` owner keeps the pointer table and its aligned cloud packs in one host-readable allocation.
-The [C shape kernels](../c/README.md#many-to-many-shape-distances) accept a point bound per side, which the C++ verbs obtain from the clouds through their shared CPU layout.
-Call `nk::shapes_packed_shape(packs, index)` to inspect a cloud or `packs.largest_cloud_points()` to size a workspace, checking the status of either call.
+The `nk::shapes_packed_matrix` owner packs every cloud in one call of the [C shape kernels](../c/README.md#many-to-many-shape-distances), and owns the host and device block they fill.
+The C verbs take a range of row clouds against every column cloud, so concurrent calls over disjoint row ranges of one result matrix are safe.
+Call `nk::shapes_packed_poses(packs, index)` to inspect a cloud once the pack's stream is done, checking its status, and `nk::shapes_packed_shape(packs).largest_points` to size a workspace.
 Use `nk::shapes_pack_normalized` to normalize each cloud during packing.
 
 ```cpp

@@ -1440,10 +1440,7 @@ NUMKONG_INLINE void nk_shapes_pack_f32_neon_(nk_f32_t const *points, nk_size_t c
 }
 
 #if NUMKONG_FAMILY_SHAPES
-NUMKONG_API nk_status_t nk_shapes_pack_f16_neon(nk_f16_t const *points, nk_size_t count, void *packed,
-                                                nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
+NUMKONG_INLINE nk_status_t nk_shapes_pack_cloud_f16_neon_(nk_f16_t const *points, nk_size_t count, void *packed) {
     if (!nk_shapes_pack_fits_f16_(count)) return nk_unexpected_dimensions_k;
     nk_f32_t centroid[3], covariance[6];
     nk_shapes_moments_f16_neon_(points, count, centroid, covariance);
@@ -1453,10 +1450,8 @@ NUMKONG_API nk_status_t nk_shapes_pack_f16_neon(nk_f16_t const *points, nk_size_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_neon(nk_f16_t const *points, nk_size_t count, void *packed,
-                                                           nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
+NUMKONG_INLINE nk_status_t nk_shapes_pack_normalized_cloud_f16_neon_(nk_f16_t const *points, nk_size_t count,
+                                                                     void *packed) {
     if (!nk_shapes_pack_fits_f16_(count)) return nk_unexpected_dimensions_k;
     nk_f32_t centroid[3], covariance[6];
     nk_f32_t const radius = nk_shapes_moments_f16_neon_(points, count, centroid, covariance);
@@ -1465,10 +1460,7 @@ NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_neon(nk_f16_t const *point
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_shapes_pack_f32_neon(nk_f32_t const *points, nk_size_t count, void *packed,
-                                                nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
+NUMKONG_INLINE nk_status_t nk_shapes_pack_cloud_f32_neon_(nk_f32_t const *points, nk_size_t count, void *packed) {
     nk_f64_t centroid[3], covariance[6];
     nk_shapes_moments_f32_neon_(points, count, centroid, covariance);
     nk_shapes_pack_f32_neon_(points, count, centroid, covariance, 1, packed);
@@ -1477,10 +1469,8 @@ NUMKONG_API nk_status_t nk_shapes_pack_f32_neon(nk_f32_t const *points, nk_size_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_shapes_pack_normalized_f32_neon(nk_f32_t const *points, nk_size_t count, void *packed,
-                                                           nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
+NUMKONG_INLINE nk_status_t nk_shapes_pack_normalized_cloud_f32_neon_(nk_f32_t const *points, nk_size_t count,
+                                                                     void *packed) {
     nk_f64_t centroid[3], covariance[6];
     nk_f64_t const radius = nk_shapes_moments_f32_neon_(points, count, centroid, covariance);
     nk_shapes_pack_f32_neon_(points, count, centroid, covariance, nk_shapes_normalized_scale_f64_serial_(radius),
@@ -1488,17 +1478,7 @@ NUMKONG_API nk_status_t nk_shapes_pack_normalized_f32_neon(nk_f32_t const *point
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_shapes_pack_size_f64_neon(nk_size_t points, nk_workspace_t *workspace) {
-    nk_size_t bytes = 0;
-    if (!NUMKONG_DTYPE_F64) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
-    bytes = nk_shapes_packed_bytes_f64_serial_(points);
-    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
-}
-
-NUMKONG_API nk_status_t nk_shapes_pack_f64_neon(nk_f64_t const *points, nk_size_t count, void *packed,
-                                                nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
+NUMKONG_INLINE nk_status_t nk_shapes_pack_cloud_f64_neon_(nk_f64_t const *points, nk_size_t count, void *packed) {
     nk_f64_t centroid[3], covariance[6];
     nk_shapes_moments_f64_serial_(points, count, centroid, covariance);
     nk_shapes_pack_f64_serial_(points, count, centroid, covariance, 1, packed);
@@ -1507,10 +1487,8 @@ NUMKONG_API nk_status_t nk_shapes_pack_f64_neon(nk_f64_t const *points, nk_size_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_shapes_pack_normalized_f64_neon(nk_f64_t const *points, nk_size_t count, void *packed,
-                                                           nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
+NUMKONG_INLINE nk_status_t nk_shapes_pack_normalized_cloud_f64_neon_(nk_f64_t const *points, nk_size_t count,
+                                                                     void *packed) {
     nk_f64_t centroid[3], covariance[6];
     nk_f64_t const radius = nk_shapes_moments_f64_serial_(points, count, centroid, covariance);
     nk_shapes_pack_f64_serial_(points, count, centroid, covariance, nk_shapes_normalized_scale_f64_serial_(radius),
@@ -1518,143 +1496,329 @@ NUMKONG_API nk_status_t nk_shapes_pack_normalized_f64_neon(nk_f64_t const *point
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_chamfers_packed_f16_neon(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns,
-                                                    nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
-                                                    nk_size_t results_stride, nk_f32_t *rotations,
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_neon(nk_u32_t const *offsets, nk_size_t clouds,
+                                                     nk_workspace_t *workspace) {
+    nk_size_t host_bytes = 0, device_bytes = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    nk_status_t const status = nk_shapes_pack_sizes_f64_serial_(offsets, clouds, &host_bytes, &device_bytes);
+    if (status != nk_success_k) return status;
+    workspace->host.fastest_bytes = workspace->host.smallest_bytes = host_bytes;
+    workspace->device.fastest_bytes = workspace->device.smallest_bytes = device_bytes;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_f64_neon(nk_f64_t const *points, nk_u32_t const *offsets, nk_size_t clouds,
+                                                void *packed_host, void *packed_device, nk_size_t clouds_begin,
+                                                nk_size_t clouds_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    nk_status_t status = nk_shapes_pack_open_f64_serial_(offsets, clouds, packed_host, packed_device, &clouds_begin,
+                                                         &clouds_end, stream);
+    for (nk_size_t cloud = clouds_begin; status == nk_success_k && cloud != clouds_end; ++cloud)
+        status = nk_shapes_pack_cloud_f64_neon_(points + (nk_size_t)offsets[cloud] * 3,
+                                                offsets[cloud + 1] - offsets[cloud],
+                                                nk_shapes_pack_slot_serial_(packed_host, packed_device, cloud));
+    if (status == nk_success_k)
+        nk_shapes_keep_poses_f64_serial_(packed_host, packed_device, clouds, clouds_begin, clouds_end);
+    return status;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_normalized_f64_neon(nk_f64_t const *points, nk_u32_t const *offsets,
+                                                           nk_size_t clouds, void *packed_host, void *packed_device,
+                                                           nk_size_t clouds_begin, nk_size_t clouds_end,
+                                                           nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    nk_status_t status = nk_shapes_pack_open_f64_serial_(offsets, clouds, packed_host, packed_device, &clouds_begin,
+                                                         &clouds_end, stream);
+    for (nk_size_t cloud = clouds_begin; status == nk_success_k && cloud != clouds_end; ++cloud)
+        status = nk_shapes_pack_normalized_cloud_f64_neon_(
+            points + (nk_size_t)offsets[cloud] * 3, offsets[cloud + 1] - offsets[cloud],
+            nk_shapes_pack_slot_serial_(packed_host, packed_device, cloud));
+    if (status == nk_success_k)
+        nk_shapes_keep_poses_f64_serial_(packed_host, packed_device, clouds, clouds_begin, clouds_end);
+    return status;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_size_f32_neon(nk_u32_t const *offsets, nk_size_t clouds,
+                                                     nk_workspace_t *workspace) {
+    nk_size_t host_bytes = 0, device_bytes = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    nk_status_t const status = nk_shapes_pack_sizes_f32_serial_(offsets, clouds, &host_bytes, &device_bytes);
+    if (status != nk_success_k) return status;
+    workspace->host.fastest_bytes = workspace->host.smallest_bytes = host_bytes;
+    workspace->device.fastest_bytes = workspace->device.smallest_bytes = device_bytes;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_f32_neon(nk_f32_t const *points, nk_u32_t const *offsets, nk_size_t clouds,
+                                                void *packed_host, void *packed_device, nk_size_t clouds_begin,
+                                                nk_size_t clouds_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    nk_status_t status = nk_shapes_pack_open_f32_serial_(offsets, clouds, packed_host, packed_device, &clouds_begin,
+                                                         &clouds_end, stream);
+    for (nk_size_t cloud = clouds_begin; status == nk_success_k && cloud != clouds_end; ++cloud)
+        status = nk_shapes_pack_cloud_f32_neon_(points + (nk_size_t)offsets[cloud] * 3,
+                                                offsets[cloud + 1] - offsets[cloud],
+                                                nk_shapes_pack_slot_serial_(packed_host, packed_device, cloud));
+    if (status == nk_success_k)
+        nk_shapes_keep_poses_f32_serial_(packed_host, packed_device, clouds, clouds_begin, clouds_end);
+    return status;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_normalized_f32_neon(nk_f32_t const *points, nk_u32_t const *offsets,
+                                                           nk_size_t clouds, void *packed_host, void *packed_device,
+                                                           nk_size_t clouds_begin, nk_size_t clouds_end,
+                                                           nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    nk_status_t status = nk_shapes_pack_open_f32_serial_(offsets, clouds, packed_host, packed_device, &clouds_begin,
+                                                         &clouds_end, stream);
+    for (nk_size_t cloud = clouds_begin; status == nk_success_k && cloud != clouds_end; ++cloud)
+        status = nk_shapes_pack_normalized_cloud_f32_neon_(
+            points + (nk_size_t)offsets[cloud] * 3, offsets[cloud + 1] - offsets[cloud],
+            nk_shapes_pack_slot_serial_(packed_host, packed_device, cloud));
+    if (status == nk_success_k)
+        nk_shapes_keep_poses_f32_serial_(packed_host, packed_device, clouds, clouds_begin, clouds_end);
+    return status;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_size_f16_neon(nk_u32_t const *offsets, nk_size_t clouds,
+                                                     nk_workspace_t *workspace) {
+    nk_size_t host_bytes = 0, device_bytes = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_status_t const status = nk_shapes_pack_sizes_f16_serial_(offsets, clouds, &host_bytes, &device_bytes);
+    if (status != nk_success_k) return status;
+    workspace->host.fastest_bytes = workspace->host.smallest_bytes = host_bytes;
+    workspace->device.fastest_bytes = workspace->device.smallest_bytes = device_bytes;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_f16_neon(nk_f16_t const *points, nk_u32_t const *offsets, nk_size_t clouds,
+                                                void *packed_host, void *packed_device, nk_size_t clouds_begin,
+                                                nk_size_t clouds_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_status_t status = nk_shapes_pack_open_f16_serial_(offsets, clouds, packed_host, packed_device, &clouds_begin,
+                                                         &clouds_end, stream);
+    for (nk_size_t cloud = clouds_begin; status == nk_success_k && cloud != clouds_end; ++cloud)
+        status = nk_shapes_pack_cloud_f16_neon_(points + (nk_size_t)offsets[cloud] * 3,
+                                                offsets[cloud + 1] - offsets[cloud],
+                                                nk_shapes_pack_slot_serial_(packed_host, packed_device, cloud));
+    if (status == nk_success_k)
+        nk_shapes_keep_poses_f16_serial_(packed_host, packed_device, clouds, clouds_begin, clouds_end);
+    return status;
+}
+
+NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_neon(nk_f16_t const *points, nk_u32_t const *offsets,
+                                                           nk_size_t clouds, void *packed_host, void *packed_device,
+                                                           nk_size_t clouds_begin, nk_size_t clouds_end,
+                                                           nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_status_t status = nk_shapes_pack_open_f16_serial_(offsets, clouds, packed_host, packed_device, &clouds_begin,
+                                                         &clouds_end, stream);
+    for (nk_size_t cloud = clouds_begin; status == nk_success_k && cloud != clouds_end; ++cloud)
+        status = nk_shapes_pack_normalized_cloud_f16_neon_(
+            points + (nk_size_t)offsets[cloud] * 3, offsets[cloud + 1] - offsets[cloud],
+            nk_shapes_pack_slot_serial_(packed_host, packed_device, cloud));
+    if (status == nk_success_k)
+        nk_shapes_keep_poses_f16_serial_(packed_host, packed_device, clouds, clouds_begin, clouds_end);
+    return status;
+}
+
+NUMKONG_API nk_status_t nk_chamfers_packed_f16_neon(void const *a_host, void const *a_device, void const *b_host,
+                                                    void const *b_device, nk_f32_t *results, nk_size_t results_stride,
+                                                    nk_size_t rows_begin, nk_size_t rows_end, nk_f32_t *rotations,
                                                     nk_f32_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_status_t const accepted = nk_chamfers_workspace_validate_f16_(a_packed, rows, b_packed, columns, row_points,
                                                                      column_points, workspace, workspace_bytes);
     if (accepted != nk_success_k) return accepted;
     nk_f32_t const pair_limit = *limit;
     nk_f32_t chamfers[8];
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             nk_shapes_mutual_f16_t views;
-            nk_status_t const status = nk_shapes_mutual_begin_f16_serial_(a_packed[row], b_packed[column], workspace,
-                                                                          workspace_bytes, chamfers, &views);
+            nk_status_t const status = nk_shapes_mutual_begin_f16_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                                          nk_shapes_pack_serial_(b_packed, column),
+                                                                          workspace, workspace_bytes, chamfers, &views);
             if (status != nk_success_k) return status;
-            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+            if (!nk_shapes_packs_finite_f32_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                    nk_shapes_pack_serial_(b_packed, column), results_row + column,
+                                                    rotation))
                 continue;
             if (views.outer_count) nk_shapes_chamfer_flips_f16_neon_(&views, pair_limit, chamfers);
-            nk_shapes_best_flip_f32_serial_(chamfers, a_packed[row], b_packed[column], results_row + column, rotation);
+            nk_shapes_best_flip_f32_serial_(chamfers, nk_shapes_pack_serial_(a_packed, row),
+                                            nk_shapes_pack_serial_(b_packed, column), results_row + column, rotation);
         }
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_neon(void const *const *a_packed, nk_size_t rows,
-                                                      void const *const *b_packed, nk_size_t columns,
-                                                      nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
-                                                      nk_size_t results_stride, nk_f32_t *rotations,
+NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_neon(void const *a_host, void const *a_device, void const *b_host,
+                                                      void const *b_device, nk_f32_t *results, nk_size_t results_stride,
+                                                      nk_size_t rows_begin, nk_size_t rows_end, nk_f32_t *rotations,
                                                       nk_f32_t const *limit, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!rows || !columns) return nk_success_k;
-    if (!nk_shapes_points_in_range_u32_(a_packed, rows, 0, row_points) ||
-        !nk_shapes_points_in_range_u32_(b_packed, columns, 0, column_points))
-        return nk_unexpected_dimensions_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_f32_t const pair_limit = *limit;
     nk_f32_t hausdorffs[8];
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
-            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+            if (!nk_shapes_packs_finite_f32_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                    nk_shapes_pack_serial_(b_packed, column), results_row + column,
+                                                    rotation))
                 continue;
-            nk_shapes_hausdorff_flips_f16_neon_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
-            nk_shapes_best_flip_f32_serial_(hausdorffs, a_packed[row], b_packed[column], results_row + column,
-                                            rotation);
+            nk_shapes_hausdorff_flips_f16_neon_(nk_shapes_pack_serial_(a_packed, row),
+                                                nk_shapes_pack_serial_(b_packed, column), pair_limit, hausdorffs);
+            nk_shapes_best_flip_f32_serial_(hausdorffs, nk_shapes_pack_serial_(a_packed, row),
+                                            nk_shapes_pack_serial_(b_packed, column), results_row + column, rotation);
         }
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_chamfers_packed_f32_neon(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns,
-                                                    nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
-                                                    nk_size_t results_stride, nk_f32_t *rotations,
+NUMKONG_API nk_status_t nk_chamfers_packed_f32_neon(void const *a_host, void const *a_device, void const *b_host,
+                                                    void const *b_device, nk_f64_t *results, nk_size_t results_stride,
+                                                    nk_size_t rows_begin, nk_size_t rows_end, nk_f32_t *rotations,
                                                     nk_f64_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_status_t const accepted = nk_chamfers_workspace_validate_f32_(a_packed, rows, b_packed, columns, row_points,
                                                                      column_points, workspace, workspace_bytes);
     if (accepted != nk_success_k) return accepted;
     nk_f64_t const pair_limit = *limit;
     nk_f64_t chamfers[8];
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             nk_shapes_mutual_f32_t views;
-            nk_status_t const status = nk_shapes_mutual_begin_f32_serial_(a_packed[row], b_packed[column], workspace,
-                                                                          workspace_bytes, chamfers, &views);
+            nk_status_t const status = nk_shapes_mutual_begin_f32_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                                          nk_shapes_pack_serial_(b_packed, column),
+                                                                          workspace, workspace_bytes, chamfers, &views);
             if (status != nk_success_k) return status;
-            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+            if (!nk_shapes_packs_finite_f64_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                    nk_shapes_pack_serial_(b_packed, column), results_row + column,
+                                                    rotation))
                 continue;
             if (views.outer_count) nk_shapes_chamfer_flips_f32_neon_(&views, pair_limit, chamfers);
-            nk_shapes_best_flip_f64_serial_(chamfers, a_packed[row], b_packed[column], results_row + column, rotation);
+            nk_shapes_best_flip_f64_serial_(chamfers, nk_shapes_pack_serial_(a_packed, row),
+                                            nk_shapes_pack_serial_(b_packed, column), results_row + column, rotation);
         }
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_neon(void const *const *a_packed, nk_size_t rows,
-                                                      void const *const *b_packed, nk_size_t columns,
-                                                      nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
-                                                      nk_size_t results_stride, nk_f32_t *rotations,
+NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_neon(void const *a_host, void const *a_device, void const *b_host,
+                                                      void const *b_device, nk_f64_t *results, nk_size_t results_stride,
+                                                      nk_size_t rows_begin, nk_size_t rows_end, nk_f32_t *rotations,
                                                       nk_f64_t const *limit, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!rows || !columns) return nk_success_k;
-    if (!nk_shapes_points_in_range_u64_(a_packed, rows, 0, row_points) ||
-        !nk_shapes_points_in_range_u64_(b_packed, columns, 0, column_points))
-        return nk_unexpected_dimensions_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_f64_t const pair_limit = *limit;
     nk_f64_t hausdorffs[8];
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
-            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+            if (!nk_shapes_packs_finite_f64_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                    nk_shapes_pack_serial_(b_packed, column), results_row + column,
+                                                    rotation))
                 continue;
-            nk_shapes_hausdorff_flips_f32_neon_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
-            nk_shapes_best_flip_f64_serial_(hausdorffs, a_packed[row], b_packed[column], results_row + column,
-                                            rotation);
+            nk_shapes_hausdorff_flips_f32_neon_(nk_shapes_pack_serial_(a_packed, row),
+                                                nk_shapes_pack_serial_(b_packed, column), pair_limit, hausdorffs);
+            nk_shapes_best_flip_f64_serial_(hausdorffs, nk_shapes_pack_serial_(a_packed, row),
+                                            nk_shapes_pack_serial_(b_packed, column), results_row + column, rotation);
         }
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_neon(void const *const *a_packed, nk_size_t rows,
-                                                                 void const *const *b_packed, nk_size_t columns,
-                                                                 nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_neon(void const *a_host, void const *a_device,
+                                                                 void const *b_host, void const *b_device,
                                                                  nk_f32_t *results, nk_size_t results_stride,
+                                                                 nk_size_t rows_begin, nk_size_t rows_end,
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_shapes_workspace_f16_serial_t views;
     nk_status_t const status = nk_shapes_transport_views_f16_serial_(
         a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 0, &views);
     if (status != nk_success_k) return status;
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
-            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+            if (!nk_shapes_packs_finite_f32_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                    nk_shapes_pack_serial_(b_packed, column), results_row + column,
+                                                    rotation))
                 continue;
             nk_shapes_pair_f16_serial_t pair;
-            if (nk_shapes_pair_open_f16_serial_(&pair, a_packed[row], b_packed[column], &views))
+            if (nk_shapes_pair_open_f16_serial_(&pair, nk_shapes_pack_serial_(a_packed, row),
+                                                nk_shapes_pack_serial_(b_packed, column), &views))
                 results_row[column] = pair.unit * nk_sqrt_f32_serial_(nk_shapes_wasserstein_procrustes_f16_neon_(
                                                       &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F32_INF;
@@ -1664,27 +1828,40 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_neon(void const *con
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_neon(void const *const *a_packed, nk_size_t rows,
-                                                              void const *const *b_packed, nk_size_t columns,
-                                                              nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_neon(void const *a_host, void const *a_device,
+                                                              void const *b_host, void const *b_device,
                                                               nk_f32_t *results, nk_size_t results_stride,
+                                                              nk_size_t rows_begin, nk_size_t rows_end,
                                                               nk_f32_t *rotations, void *workspace,
                                                               nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_shapes_workspace_f16_serial_t views;
     nk_status_t const status = nk_shapes_transport_views_f16_serial_(
         a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 1, &views);
     if (status != nk_success_k) return status;
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
-            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+            if (!nk_shapes_packs_finite_f32_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                    nk_shapes_pack_serial_(b_packed, column), results_row + column,
+                                                    rotation))
                 continue;
             nk_shapes_pair_f16_serial_t pair;
-            if (nk_shapes_pair_open_f16_serial_(&pair, a_packed[row], b_packed[column], &views)) {
+            if (nk_shapes_pair_open_f16_serial_(&pair, nk_shapes_pack_serial_(a_packed, row),
+                                                nk_shapes_pack_serial_(b_packed, column), &views)) {
                 nk_f32_t const loss = nk_shapes_gromov_wasserstein_f16_neon_(
                     &views, pair.rows, pair.columns, pair.tolerance,
                     ((nk_shapes_packed_header_f32_t const *)pair.row_packed)->max_radius * pair.factors[0],
@@ -1699,27 +1876,40 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_neon(void const *const 
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_neon(void const *const *a_packed, nk_size_t rows,
-                                                                 void const *const *b_packed, nk_size_t columns,
-                                                                 nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_neon(void const *a_host, void const *a_device,
+                                                                 void const *b_host, void const *b_device,
                                                                  nk_f64_t *results, nk_size_t results_stride,
+                                                                 nk_size_t rows_begin, nk_size_t rows_end,
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
     nk_status_t const status = nk_shapes_transport_views_f64_serial_(
         a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 0, &views);
     if (status != nk_success_k) return status;
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
-            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+            if (!nk_shapes_packs_finite_f64_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                    nk_shapes_pack_serial_(b_packed, column), results_row + column,
+                                                    rotation))
                 continue;
             nk_shapes_pair_f64_serial_t pair;
-            if (nk_shapes_pair_open_f32_serial_(&pair, a_packed[row], b_packed[column], &views))
+            if (nk_shapes_pair_open_f32_serial_(&pair, nk_shapes_pack_serial_(a_packed, row),
+                                                nk_shapes_pack_serial_(b_packed, column), &views))
                 results_row[column] = pair.unit * nk_sqrt_f64_serial_(nk_shapes_wasserstein_procrustes_f32_neon_(
                                                       &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F64_INF;
@@ -1729,33 +1919,48 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_neon(void const *con
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_neon(void const *const *a_packed, nk_size_t rows,
-                                                              void const *const *b_packed, nk_size_t columns,
-                                                              nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_neon(void const *a_host, void const *a_device,
+                                                              void const *b_host, void const *b_device,
                                                               nk_f64_t *results, nk_size_t results_stride,
+                                                              nk_size_t rows_begin, nk_size_t rows_end,
                                                               nk_f32_t *rotations, void *workspace,
                                                               nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
     nk_status_t const status = nk_shapes_transport_views_f64_serial_(
         a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 1, &views);
     if (status != nk_success_k) return status;
     nk_f64_t *cached_distances = views.matrices + 3 * views.matrix_stride;
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
-        nk_size_t const cached_points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed[row])->points;
+        nk_size_t const cached_points =
+            (nk_size_t)((nk_shapes_packed_header_f64_t const *)nk_shapes_pack_serial_(a_packed, row))->points;
         nk_f64_t *pair_distances = cached_distances + cached_points * cached_points;
         nk_f64_t cached_factor = 1;
-        nk_shapes_widen_f32_serial_(a_packed[row], views.row_points, views.points_stride, cached_factor);
+        nk_shapes_widen_f32_serial_(nk_shapes_pack_serial_(a_packed, row), views.row_points, views.points_stride,
+                                    cached_factor);
         nk_shapes_distances_f64_serial_(views.row_points, cached_points, views.points_stride, cached_distances);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
-            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+            if (!nk_shapes_packs_finite_f64_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                    nk_shapes_pack_serial_(b_packed, column), results_row + column,
+                                                    rotation))
                 continue;
             nk_shapes_pair_f64_serial_t pair;
-            int const opened = nk_shapes_pair_open_f32_serial_(&pair, a_packed[row], b_packed[column], &views);
+            int const opened = nk_shapes_pair_open_f32_serial_(&pair, nk_shapes_pack_serial_(a_packed, row),
+                                                               nk_shapes_pack_serial_(b_packed, column), &views);
             // The cached matrix is this row's cloud at its factor, on whichever side it is solved
             if (opened && pair.factors[pair.swapped] != cached_factor)
                 nk_shapes_distances_f64_serial_(pair.swapped ? views.column_points : views.row_points, cached_points,
@@ -1928,86 +2133,101 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_neon_(void const *row_packed, void con
     return unit * nk_sqrt_f64_neon_(nk_dot_stable_sum_f64x2_neon_(sum_f64x2, compensation_f64x2) / (nk_f64_t)count);
 }
 
-NUMKONG_API nk_status_t nk_rmsds_packed_f64_neon(void const *const *a_packed, nk_size_t rows,
-                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
-                                                 nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
-                                                 nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_rmsds_packed_f64_neon(void const *a_host, void const *a_device, void const *b_host,
+                                                 void const *b_device, nk_f64_t *results, nk_size_t results_stride,
+                                                 nk_size_t rows_begin, nk_size_t rows_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (!nk_rmsds_points_fit_u64_(a_packed, rows, b_packed, columns, row_points, column_points))
         return nk_unexpected_dimensions_k;
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column)
-            results_row[column] = nk_rmsds_pair_f64_neon_(a_packed[row], b_packed[column]);
+            results_row[column] = nk_rmsds_pair_f64_neon_(nk_shapes_pack_serial_(a_packed, row),
+                                                          nk_shapes_pack_serial_(b_packed, column));
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_rmsds_packed_f32_neon(void const *const *a_packed, nk_size_t rows,
-                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
-                                                 nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
-                                                 nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_rmsds_packed_f32_neon(void const *a_host, void const *a_device, void const *b_host,
+                                                 void const *b_device, nk_f64_t *results, nk_size_t results_stride,
+                                                 nk_size_t rows_begin, nk_size_t rows_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (!nk_rmsds_points_fit_u64_(a_packed, rows, b_packed, columns, row_points, column_points))
         return nk_unexpected_dimensions_k;
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column)
-            results_row[column] = nk_rmsds_pair_f32_neon_(a_packed[row], b_packed[column]);
+            results_row[column] = nk_rmsds_pair_f32_neon_(nk_shapes_pack_serial_(a_packed, row),
+                                                          nk_shapes_pack_serial_(b_packed, column));
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_rmsds_packed_f16_neon(void const *const *a_packed, nk_size_t rows,
-                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
-                                                 nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride,
-                                                 nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_rmsds_packed_f16_neon(void const *a_host, void const *a_device, void const *b_host,
+                                                 void const *b_device, nk_f32_t *results, nk_size_t results_stride,
+                                                 nk_size_t rows_begin, nk_size_t rows_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!rows || !columns) return nk_success_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (!nk_rmsds_points_fit_u32_(a_packed, rows, b_packed, columns, row_points, column_points))
         return nk_unexpected_dimensions_k;
     nk_f32_t row_norms[nk_rmsds_tile_frames_k], column_norms[nk_rmsds_tile_frames_k];
-    for (nk_size_t row_begin = 0; row_begin < rows; row_begin += nk_rmsds_tile_frames_k) {
-        nk_size_t const row_end = row_begin + nk_rmsds_tile_frames_k < rows ? row_begin + nk_rmsds_tile_frames_k : rows;
+    for (nk_size_t row_begin = rows_begin; row_begin < rows_end; row_begin += nk_rmsds_tile_frames_k) {
+        nk_size_t const row_end = row_begin + nk_rmsds_tile_frames_k < rows_end ? row_begin + nk_rmsds_tile_frames_k
+                                                                                : rows_end;
         for (nk_size_t row = row_begin; row != row_end; ++row)
-            row_norms[row - row_begin] = nk_rmsds_norm_f16_neon_(a_packed[row]);
+            row_norms[row - row_begin] = nk_rmsds_norm_f16_neon_(nk_shapes_pack_serial_(a_packed, row));
         for (nk_size_t column_begin = 0; column_begin < columns; column_begin += nk_rmsds_tile_frames_k) {
             nk_size_t const column_end = column_begin + nk_rmsds_tile_frames_k < columns
                                              ? column_begin + nk_rmsds_tile_frames_k
                                              : columns;
             for (nk_size_t column = column_begin; column != column_end; ++column)
-                column_norms[column - column_begin] = nk_rmsds_norm_f16_neon_(b_packed[column]);
+                column_norms[column - column_begin] = nk_rmsds_norm_f16_neon_(nk_shapes_pack_serial_(b_packed, column));
             nk_size_t const tile_columns = column_end - column_begin;
             for (nk_size_t cell = 0; cell != (row_end - row_begin) * tile_columns; ++cell) {
                 nk_size_t const row = row_begin + cell / tile_columns, column = column_begin + cell % tile_columns;
                 nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
                 results_row[column] = nk_rmsds_pair_f16_neon_(
-                    a_packed[row], b_packed[column], row_norms[row - row_begin], column_norms[column - column_begin]);
+                    nk_shapes_pack_serial_(a_packed, row), nk_shapes_pack_serial_(b_packed, column),
+                    row_norms[row - row_begin], column_norms[column - column_begin]);
             }
         }
     }
     return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_shapes_pack_size_f16_neon(nk_size_t points, nk_workspace_t *workspace) {
-    nk_size_t bytes = 0;
-    if (!NUMKONG_DTYPE_F16) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
-    if (!nk_shapes_pack_fits_f16_(points))
-        return nk_workspace_fill_pack_(workspace, &bytes, nk_unexpected_dimensions_k);
-    bytes = nk_shapes_packed_bytes_f16_serial_(points);
-    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
-}
-
-NUMKONG_API nk_status_t nk_shapes_pack_size_f32_neon(nk_size_t points, nk_workspace_t *workspace) {
-    nk_size_t bytes = 0;
-    if (!NUMKONG_DTYPE_F32) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
-    bytes = nk_shapes_packed_bytes_f32_serial_(points);
-    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_neon(nk_size_t row_points, nk_size_t column_points,
@@ -2177,25 +2397,36 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_neon(nk_size_t
     return nk_warpingprocrustes_workspace_f32_serial_(row_points, column_points, workspace);
 }
 
-NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_neon(void const *const *a_packed, nk_size_t rows,
-                                                             void const *const *b_packed, nk_size_t columns,
-                                                             nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_neon(void const *a_host, void const *a_device,
+                                                             void const *b_host, void const *b_device,
                                                              nk_f64_t *results, nk_size_t results_stride,
+                                                             nk_size_t rows_begin, nk_size_t rows_end,
                                                              nk_f32_t *rotations, void *workspace,
                                                              nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_unused_(stream);
-    if (!rows || !columns) return nk_success_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_warpingprocrustes_views_f64_serial_t views;
     nk_status_t const status = nk_warpingprocrustes_open_f64_serial_(a_packed, rows, b_packed, columns, row_points,
                                                                      column_points, workspace, workspace_bytes, &views);
     if (status != nk_success_k) return status;
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             nk_warpingprocrustes_pair_f64_serial_t pair;
-            if (!nk_warpingprocrustes_pair_open_f64_serial_(a_packed[row], b_packed[column], &views,
+            if (!nk_warpingprocrustes_pair_open_f64_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                            nk_shapes_pack_serial_(b_packed, column), &views,
                                                             results_row + column, rotation, &pair))
                 continue;
             nk_warpingprocrustes_search_f64_neon_(&views, &pair);
@@ -2205,25 +2436,36 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_neon(void const *const *
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_neon(void const *const *a_packed, nk_size_t rows,
-                                                             void const *const *b_packed, nk_size_t columns,
-                                                             nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_neon(void const *a_host, void const *a_device,
+                                                             void const *b_host, void const *b_device,
                                                              nk_f64_t *results, nk_size_t results_stride,
+                                                             nk_size_t rows_begin, nk_size_t rows_end,
                                                              nk_f32_t *rotations, void *workspace,
                                                              nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_unused_(stream);
-    if (!rows || !columns) return nk_success_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_warpingprocrustes_views_f64_serial_t views;
     nk_status_t const status = nk_warpingprocrustes_open_f64_serial_(a_packed, rows, b_packed, columns, row_points,
                                                                      column_points, workspace, workspace_bytes, &views);
     if (status != nk_success_k) return status;
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             nk_warpingprocrustes_pair_f64_serial_t pair;
-            if (!nk_warpingprocrustes_pair_open_f32_serial_(a_packed[row], b_packed[column], &views,
+            if (!nk_warpingprocrustes_pair_open_f32_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                            nk_shapes_pack_serial_(b_packed, column), &views,
                                                             results_row + column, rotation, &pair))
                 continue;
             nk_warpingprocrustes_search_f64_neon_(&views, &pair);
@@ -2233,25 +2475,36 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_neon(void const *const *
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_neon(void const *const *a_packed, nk_size_t rows,
-                                                             void const *const *b_packed, nk_size_t columns,
-                                                             nk_size_t row_points, nk_size_t column_points,
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_neon(void const *a_host, void const *a_device,
+                                                             void const *b_host, void const *b_device,
                                                              nk_f32_t *results, nk_size_t results_stride,
+                                                             nk_size_t rows_begin, nk_size_t rows_end,
                                                              nk_f32_t *rotations, void *workspace,
                                                              nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_unused_(stream);
-    if (!rows || !columns) return nk_success_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_warpingprocrustes_views_f32_serial_t views;
     nk_status_t const status = nk_warpingprocrustes_open_f32_serial_(a_packed, rows, b_packed, columns, row_points,
                                                                      column_points, workspace, workspace_bytes, &views);
     if (status != nk_success_k) return status;
-    for (nk_size_t row = 0; row != rows; ++row) {
+    for (nk_size_t row = rows_begin; row != rows_end; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             nk_warpingprocrustes_pair_f32_serial_t pair;
-            if (!nk_warpingprocrustes_pair_open_f16_serial_(a_packed[row], b_packed[column], &views,
+            if (!nk_warpingprocrustes_pair_open_f16_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                            nk_shapes_pack_serial_(b_packed, column), &views,
                                                             results_row + column, rotation, &pair))
                 continue;
             nk_warpingprocrustes_search_f32_neon_(&views, &pair);

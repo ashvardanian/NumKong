@@ -94,7 +94,7 @@ NUMKONG_API nk_status_t nk_find_kernel_punned(nk_kernel_kind_t kind, nk_dtype_t 
     case nk_kernel_shapes_pack_size_k:
     case nk_kernel_shapes_pack_k:
     case nk_kernel_shapes_pack_normalized_k:
-    case nk_kernel_shapes_packed_shape_k:
+    case nk_kernel_shapes_packed_poses_k:
     case nk_kernel_shapes_unpack_k:
     case nk_kernel_chamfers_packed_workspace_k:
     case nk_kernel_chamfers_packed_k:

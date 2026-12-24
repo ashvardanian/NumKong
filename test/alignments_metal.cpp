@@ -243,17 +243,19 @@ error_stats_t test_warpingprocrustes_metal() {
     stats.expect_status(nk_warpingprocrustes_packed_workspace_f16_metal(largest, largest, &workspace, backend.stream));
     auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
     auto results = make_vector<f32_t>(backend, chains * chains);
-    backend.call(nk_warpingprocrustes_packed_f16_metal, packs.data(), chains, packs.data(), chains, largest, largest,
-                 results.raw_values_data(), chains * sizeof(nk_f32_t), nullptr, scratch.data(), scratch.size_bytes());
+    stats.expect_status(shapes_verb(nk_warpingprocrustes_packed_f16_metal, packs, packs, results.raw_values_data(),
+                                    chains * sizeof(nk_f32_t), static_cast<nk_f32_t *>(nullptr),
+                                    static_cast<void *>(scratch.data()), scratch.size_bytes(), backend.stream));
     if (!stats.expect_status(backend.synchronize())) return stats;
     nk_workspace_t serial_workspace;
     stats.expect_status(
         cpu_best<nk_warpingprocrustes_packed_workspace_f16_best>(largest, largest, &serial_workspace, nullptr));
     auto serial_scratch = make_vector<nk::byte_t>(serial_workspace.device.fastest_bytes);
     std::vector<nk_f32_t> expected(chains * chains);
-    stats.expect_status(cpu_best<nk_warpingprocrustes_packed_f16_best>(
-        packs.data(), chains, packs.data(), chains, largest, largest, expected.data(), chains * sizeof(nk_f32_t),
-        nullptr, serial_scratch.data(), serial_scratch.size_bytes(), nullptr));
+    stats.expect_status(shapes_verb(cpu_best<nk_warpingprocrustes_packed_f16_best>, packs, packs, expected.data(),
+                                    chains * sizeof(nk_f32_t), static_cast<nk_f32_t *>(nullptr),
+                                    static_cast<void *>(serial_scratch.data()), serial_scratch.size_bytes(),
+                                    static_cast<nk_stream_t>(nullptr)));
     nk_f64_t const spread = 16 * largest;
     nk_f64_t const bound = std::sqrt(alignments_metal_gamma(2 * largest)) * spread;
     for (std::size_t cell = 0; cell != chains * chains; ++cell)

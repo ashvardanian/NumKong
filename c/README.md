@@ -360,48 +360,43 @@ Set intersection itself is often the workload.
 ## Many-to-Many Shape Distances
 
 Shape kernels compare 3D point clouds of any size, with no correspondence between points: Chamfer, Hausdorff, Wasserstein-Procrustes, and Gromov-Wasserstein.
-Each cloud is packed once, centered and rotated onto its principal axes, and every kernel scores a list of row packs against a list of column packs.
-Packs are built one cloud at a time, so a caller passes whatever packs it holds as an array of pointers and its count per side, then the most points among each side's packs, the same two sizes the workspace query takes.
+Each cloud is packed once, centered and rotated onto its principal axes, and every kernel scores a range of row clouds of one pack against every column cloud of another.
+The clouds arrive back to back, cut by `offsets`, and one call packs any range of them, so threads split the packing by clouds.
+The pack fills two blocks its caller allocates: the host one holds the sizes and poses, which a GPU pack writes behind its launch, and the device one is what [kernels read](../include/numkong/shapes/README.md#packing).
+Concurrent calls over disjoint row ranges of one result matrix are safe.
 
 ```c
-nk_f32_t const query[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};          // 4 points
-nk_f32_t const candidate[] = {0, 0, 0, 0, 2, 0, 0, 0, 2, 2, 0, 0, 1, 1, 1}; // 5 points
+nk_f32_t const points[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1,           // query: points 0-3
+                           0, 0, 0, 0, 2, 0, 0, 0, 2, 2, 0, 0, 1, 1, 1}; // candidate: points 4-8
+nk_u32_t const offsets[] = {0, 4, 9};
 nk_size_t const alignment = nk_default_alignment_k; // `aligned_alloc` sizes are whole multiples of it
-nk_workspace_t query_workspace, candidate_workspace;
-nk_shapes_pack_size_f32_best(4, capabilities, &query_workspace);
-nk_shapes_pack_size_f32_best(5, capabilities, &candidate_workspace);
-nk_size_t const query_bytes = query_workspace.device.fastest_bytes, candidate_bytes = candidate_workspace.device.fastest_bytes;
-void *query_packed = aligned_alloc(alignment, (query_bytes + alignment - 1) / alignment * alignment);
-void *candidate_packed = aligned_alloc(alignment, (candidate_bytes + alignment - 1) / alignment * alignment);
-nk_shapes_pack_f32_best(query, 4, query_packed, capabilities, NULL);
-nk_shapes_pack_f32_best(candidate, 5, candidate_packed, capabilities, NULL);
+nk_workspace_t pack_workspace;
+nk_shapes_pack_size_f32_best(offsets, 2, capabilities, &pack_workspace);
+nk_size_t const host_bytes = pack_workspace.host.fastest_bytes, device_bytes = pack_workspace.device.fastest_bytes;
+void *host = aligned_alloc(alignment, (host_bytes + alignment - 1) / alignment * alignment); // plain host memory
+void *device = aligned_alloc(alignment, (device_bytes + alignment - 1) / alignment * alignment);
+nk_shapes_pack_f32_best(points, offsets, 2, host, device, 0, 2, capabilities, NULL); // threads may split the clouds
 
-void const *query_packs[] = {query_packed}, *candidate_packs[] = {candidate_packed};
-nk_f64_t chamfer = 0, procrustes = 0;
-nk_f32_t rotation[9]; // takes the candidate onto the query, through the centroids in the headers
-nk_workspace_t chamfer_workspace = {0};
-nk_chamfers_packed_workspace_f32_best(4, 5, &chamfer_workspace, capabilities, NULL);
-nk_size_t const chamfer_bytes = chamfer_workspace.device.fastest_bytes;
-void *chamfer_scratch = aligned_alloc(alignment, (chamfer_bytes + alignment - 1) / alignment * alignment);
-nk_f64_t const unlimited = INFINITY;
-nk_chamfers_packed_f32_best(query_packs, 1, candidate_packs, 1, 4, 5, &chamfer, sizeof(nk_f64_t), rotation, &unlimited,
-                            chamfer_scratch, chamfer_bytes, capabilities, NULL);
+nk_size_t largest_points = 0;
+nk_shapes_packed_shape(host, NULL, &largest_points, NULL); // 5, read from the host block alone
 
+nk_f64_t chamfers[2] = {0, 0}; // the query against itself and the candidate
+nk_f32_t rotations[18];        // take each column cloud onto the query, through the centroids
 nk_workspace_t workspace = {0};
-nk_wassersteinprocrustes_packed_workspace_f32_best(4, 5, &workspace, capabilities, NULL);
+nk_chamfers_packed_workspace_f32_best(largest_points, largest_points, &workspace, capabilities, NULL);
 nk_size_t const workspace_bytes = workspace.device.fastest_bytes;
 void *scratch = aligned_alloc(alignment, (workspace_bytes + alignment - 1) / alignment * alignment);
-nk_wassersteinprocrustes_packed_f32_best(query_packs, 1, candidate_packs, 1, 4, 5, &procrustes, sizeof(nk_f64_t), NULL,
-                                         scratch, workspace_bytes, capabilities, NULL);
+nk_f64_t const unlimited = INFINITY;
+nk_chamfers_packed_f32_best(host, device, host, device, chamfers, 2 * sizeof(nk_f64_t), 0, 1, rotations, &unlimited,
+                            scratch, workspace_bytes, capabilities, NULL); // row clouds 0 up to 1
 
-nk_f64_t query_radius = 0, candidate_radius = 0; // |query_radius - candidate_radius| bounds Hausdorff from below
-nk_shapes_packed_shape_f32_best(query_packed, NULL, NULL, NULL, NULL, NULL, &query_radius, capabilities, NULL);
-nk_shapes_packed_shape_f32_best(candidate_packed, NULL, NULL, NULL, NULL, NULL, &candidate_radius, capabilities, NULL);
+nk_f64_t radii[2] = {0, 0}; // |radii[0] - radii[1]| bounds Hausdorff from below
+nk_shapes_packed_poses_f32_best(host, NULL, NULL, NULL, NULL, NULL, radii, 0, 2);
 nk_f32_t restored[15]; // the candidate again, within one rounding into `f32`
-nk_shapes_unpack_f32_best(candidate_packed, restored, capabilities, NULL);
+nk_shapes_unpack_f32_best(host, device, 1, restored, capabilities, NULL);
 ```
 
-A pack is opaque: `nk_shapes_packed_shape_*` reads its points, centroid, principal frame as a quaternion, scale, descending spreads, and largest radius, and `nk_shapes_unpack_*` restores its cloud.
+A pack is opaque: `nk_shapes_packed_shape` reads its sizes and `nk_shapes_packed_poses_*` the points, centroid, principal frame as a quaternion, scale, descending spreads, and largest radius of a range of clouds, both from the host block alone, and `nk_shapes_unpack_*` restores a cloud.
 The spreads and radius bound Wasserstein-Procrustes and Hausdorff from below for free, the way vector norms bound dot products.
 Gromov-Wasserstein and Wasserstein-Procrustes take a caller's workspace, since a transport plan depends on both clouds and fits in neither pack.
 
@@ -409,7 +404,7 @@ Gromov-Wasserstein and Wasserstein-Procrustes take a caller's workspace, since a
 Each kind compares the packed coordinates, so mixing absolute and normalized packs in one call is the caller's choice.
 Between normalized packs, a rotation takes column cloud `b` onto row cloud `a` as aᵢ ≈ (scale_a / scale_b) × R × (bⱼ − b̄) + ā.
 
-In C++, [`nk::shapes_packed_matrix`](../cpp/README.md#many-to-many-shape-distances) owns many packs in one allocation.
+In C++, [`nk::shapes_packed_matrix`](../cpp/README.md#many-to-many-shape-distances) owns both blocks.
 
 ## Chain Alignments
 

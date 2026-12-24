@@ -55,42 +55,74 @@ NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_apple10(nk_size_t row_p
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_chamfers_packed_f16_apple10(void const *const *a_packed, nk_size_t rows,
-                                                       void const *const *b_packed, nk_size_t columns,
-                                                       nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
-                                                       nk_size_t results_stride, nk_f32_t *rotations,
-                                                       nk_f32_t const *limit, void *workspace,
-                                                       nk_size_t workspace_bytes, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_chamfers_packed_f16_apple10(void const *a_host, void const *a_device, void const *b_host,
+                                                       void const *b_device, nk_f32_t *results,
+                                                       nk_size_t results_stride, nk_size_t rows_begin,
+                                                       nk_size_t rows_end, nk_f32_t *rotations, nk_f32_t const *limit,
+                                                       void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    return nk_shapes_launch_metal_(nk_shapes_source_apple10_, NUMKONG_METAL_LANGUAGE_4_0_,
-                                   "nk_chamfers_packed_f16_apple10_kernel_", NUMKONG_NULL, rows * columns,
-                                   NUMKONG_SIZE_MAX, a_packed, rows, b_packed, columns, results, results_stride,
-                                   rotations, *limit, NUMKONG_NULL, 0, 0, 0, stream);
+    return nk_shapes_launch_metal_(
+        nk_shapes_source_apple10_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_chamfers_packed_f16_apple10_kernel_", NUMKONG_NULL,
+        (rows_end - rows_begin) * columns, nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed,
+        rows_end - rows_begin, columns, (nk_f32_t *)((nk_byte_t *)results + rows_begin * results_stride),
+        results_stride, rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points,
+        *limit, NUMKONG_NULL, 0, 0, 0, stream);
 }
 
-NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_apple10(void const *const *a_packed, nk_size_t rows,
-                                                         void const *const *b_packed, nk_size_t columns,
-                                                         nk_size_t row_points, nk_size_t column_points,
-                                                         nk_f32_t *results, nk_size_t results_stride,
-                                                         nk_f32_t *rotations, nk_f32_t const *limit,
+NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_apple10(void const *a_host, void const *a_device, void const *b_host,
+                                                         void const *b_device, nk_f32_t *results,
+                                                         nk_size_t results_stride, nk_size_t rows_begin,
+                                                         nk_size_t rows_end, nk_f32_t *rotations, nk_f32_t const *limit,
                                                          nk_stream_t stream) {
-    return nk_shapes_launch_metal_(nk_shapes_source_apple10_, NUMKONG_METAL_LANGUAGE_4_0_,
-                                   "nk_hausdorffs_packed_f16_apple10_kernel_", NUMKONG_NULL, rows * columns,
-                                   NUMKONG_SIZE_MAX, a_packed, rows, b_packed, columns, results, results_stride,
-                                   rotations, *limit, NUMKONG_NULL, 0, 0, 0, stream);
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    return nk_shapes_launch_metal_(
+        nk_shapes_source_apple10_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_hausdorffs_packed_f16_apple10_kernel_",
+        NUMKONG_NULL, (rows_end - rows_begin) * columns, nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed,
+        rows_end - rows_begin, columns, (nk_f32_t *)((nk_byte_t *)results + rows_begin * results_stride),
+        results_stride, rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points,
+        *limit, NUMKONG_NULL, 0, 0, 0, stream);
 }
 
-NUMKONG_API nk_status_t nk_rmsds_packed_f16_apple10(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns,
-                                                    nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
-                                                    nk_size_t results_stride, nk_stream_t stream) {
-    if (!rows || !columns) return nk_success_k;
-    nk_size_t const tiles = nk_size_divide_round_up_(rows, nk_rmsds_frames_apple10_k) *
+NUMKONG_API nk_status_t nk_rmsds_packed_f16_apple10(void const *a_host, void const *a_device, void const *b_host,
+                                                    void const *b_device, nk_f32_t *results, nk_size_t results_stride,
+                                                    nk_size_t rows_begin, nk_size_t rows_end, nk_stream_t stream) {
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    nk_size_t const row_points = (nk_size_t)a_side->largest_points;
+    nk_size_t const column_points = (nk_size_t)b_side->largest_points;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
+    nk_size_t const tiles = nk_size_divide_round_up_(rows_end - rows_begin, nk_rmsds_frames_apple10_k) *
                             nk_size_divide_round_up_(columns, nk_rmsds_frames_apple10_k);
     return nk_shapes_launch_metal_(
         nk_shapes_source_apple10_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_rmsds_packed_f16_apple10_kernel_", NUMKONG_NULL,
-        tiles, ((nk_shapes_packed_header_f32_t const *)a_packed[0])->points, a_packed, rows, b_packed, columns, results,
-        results_stride, NUMKONG_NULL, NUMKONG_F32_INF, NUMKONG_NULL, 0, 0, 0, stream);
+        tiles, nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed, rows_end - rows_begin, columns,
+        (nk_f32_t *)((nk_byte_t *)results + rows_begin * results_stride), results_stride, NUMKONG_NULL, row_points,
+        column_points, NUMKONG_F32_INF, NUMKONG_NULL, 0, 0, 0, stream);
 }
 #endif
 #endif // NUMKONG_FAMILY_SHAPES

@@ -5,9 +5,9 @@
  *  @brief Many-to-many shape distances for NumKong Python bindings.
  *
  *  This module owns:
- *  - @c ShapesPackedMatrix: point clouds packed onto their principal axes, views over them, and
- *    @c copy, which gathers them into the unified memory a GPU reads.
- *  - @c shapes_pack: packs one cloud, or a sequence of clouds of any sizes, into it.
+ *  - @c ShapesPackedMatrix: point clouds packed onto their principal axes, and @c copy, which
+ *    copies the device block into the unified memory a GPU reads.
+ *  - @c shapes_pack: packs the clouds an offsets array cuts a points matrix into.
  *  - @c shapes_pack_normalized: packs them the same way, each divided by its RMS radius.
  *  - @c rmsds_packed and its hausdorffs, chamfers, wassersteinprocrustes, gromovwassersteins and
  *    warpingprocrustes siblings: the distance between every row cloud and every column cloud.
@@ -23,81 +23,50 @@
 #include "parallel.h" // `nk_parallel_for_tiles`
 #include "tensor.h"   // `Tensor`, `Tensor_new`
 
-#include "numkong/shapes.h" // `nk_shapes_packed_shape_f64_best`
+#include "numkong/shapes.h" // `nk_shapes_packed_poses_f64_best`
 
-/** Reads the pose and bounds of pack @p index into every non-null output, f32 for f16 packs and f64
- *  for the others. */
-static nk_status_t shapes_packed_shape(ShapesPackedMatrix const *packed, nk_size_t index, nk_size_t *points,
-                                       void *centroid, void *frame, void *scale, void *spreads, void *max_radius) {
-    void const *pack = packed->packs[index];
-    return packed->dtype == nk_f64_k   ? nk_shapes_packed_shape_f64_best(pack, points, centroid, frame, scale, spreads,
-                                                                         max_radius, nk_cap_cpus_k, NULL)
-           : packed->dtype == nk_f16_k ? nk_shapes_packed_shape_f16_best(pack, points, centroid, frame, scale, spreads,
-                                                                         max_radius, nk_cap_cpus_k, NULL)
-                                       : nk_shapes_packed_shape_f32_best(pack, points, centroid, frame, scale, spreads,
-                                                                         max_radius, nk_cap_cpus_k, NULL);
+/** Reads the points, poses and bounds of clouds @p clouds_begin up to @p clouds_end into every
+ *  non-null output, f32 for f16 packs and f64 for the others. */
+static nk_status_t shapes_packed_poses(ShapesPackedMatrix const *packed, nk_size_t *points, void *centroids,
+                                       void *frames, void *scales, void *spreads, void *max_radii,
+                                       nk_size_t clouds_begin, nk_size_t clouds_end) {
+    void const *host = packed->host;
+    return packed->dtype == nk_f64_k ? nk_shapes_packed_poses_f64_best(host, points, centroids, frames, scales, spreads,
+                                                                       max_radii, clouds_begin, clouds_end)
+           : packed->dtype == nk_f16_k ? nk_shapes_packed_poses_f16_best(host, points, centroids, frames, scales,
+                                                                         spreads, max_radii, clouds_begin, clouds_end)
+                                       : nk_shapes_packed_poses_f32_best(host, points, centroids, frames, scales,
+                                                                         spreads, max_radii, clouds_begin, clouds_end);
 }
 
-static nk_status_t shapes_packed_points(ShapesPackedMatrix const *packed, nk_size_t index, nk_size_t *points) {
-    return shapes_packed_shape(packed, index, points, NULL, NULL, NULL, NULL, NULL);
+/** The clouds @p packed holds, read from its host block. */
+static nk_size_t shapes_packed_clouds(ShapesPackedMatrix const *packed) {
+    nk_size_t clouds;
+    nk_shapes_packed_shape(packed->host, &clouds, NULL, NULL);
+    return clouds;
 }
 
-static int shapes_packed_counts(ShapesPackedMatrix const *packed, nk_size_t *total, nk_size_t *largest) {
-    nk_size_t sum = 0, maximum = 0;
-    for (nk_size_t index = 0; index != packed->clouds; ++index) {
-        nk_size_t points;
-        if (!check_status(shapes_packed_points(packed, index, &points))) return 0;
-        sum += points;
-        if (points > maximum) maximum = points;
-    }
-    if (total) *total = sum;
-    if (largest) *largest = maximum;
-    return 1;
+/** The device block, the whole Tensor in @c storage. */
+static void *shapes_device(ShapesPackedMatrix const *packed) { return ((Tensor *)packed->storage)->data; }
+
+/** The bytes of the device block. */
+static Py_ssize_t shapes_device_bytes(ShapesPackedMatrix const *packed) {
+    return ((Tensor *)packed->storage)->shape[0];
 }
 
 static PyObject *ShapesPackedMatrix_get_nbytes(PyObject *self, void *closure) {
     nk_unused_(closure);
-    ShapesPackedMatrix const *packed = (ShapesPackedMatrix *)self;
-    nk_shapes_pack_size_punned_t size_fn = NULL;
-    nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_shapes_pack_size_k, packed->dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&size_fn,
-                          &cap);
-    if (!size_fn || !cap) {
-        PyErr_SetString(MissingKernelError, "No shapes pack_size kernel");
-        return NULL;
-    }
-    nk_size_t total = 0;
-    for (nk_size_t index = 0; index != packed->clouds; ++index) {
-        nk_workspace_t workspace;
-        nk_size_t points;
-        if (!check_status(shapes_packed_points(packed, index, &points)) || !check_status(size_fn(points, &workspace)))
-            return NULL;
-        total += workspace.device.fastest_bytes;
-    }
-    return PyLong_FromSize_t(total);
-}
-
-/** A view over @p count packs of @p source, every @p step from @p start, sharing its buffer. A view
- *  in steps holds its own host table, which a GPU cannot read; the rest share the source's. */
-static PyObject *shapes_packed_view(ShapesPackedMatrix *source, Py_ssize_t start, Py_ssize_t step, Py_ssize_t count) {
-    Py_ssize_t const table_bytes = step == 1 ? 0 : count * (Py_ssize_t)sizeof(void const *);
-    ShapesPackedMatrix *view = PyObject_NewVar(ShapesPackedMatrix, ShapesPackedMatrixType, table_bytes);
-    if (!view) return NULL;
-    view->dtype = source->dtype;
-    view->clouds = (nk_size_t)count;
-    view->storage = Py_NewRef((PyObject *)source);
-    view->packs = step == 1 ? source->packs + start : view->table;
-    for (Py_ssize_t index = 0; step != 1 && index != count; ++index)
-        view->table[index] = source->packs[start + index * step];
-    return (PyObject *)view;
+    return PyLong_FromSsize_t(Py_SIZE((PyObject *)self) - (nk_default_alignment_k - 1) +
+                              shapes_device_bytes((ShapesPackedMatrix *)self));
 }
 
 /** Reads @p key as a position in @p packed, counting negative ones from the end. */
 static int shapes_packed_index(ShapesPackedMatrix const *packed, PyObject *key, nk_size_t *index) {
+    Py_ssize_t const clouds = (Py_ssize_t)shapes_packed_clouds(packed);
     Py_ssize_t position = PyNumber_AsSsize_t(key, PyExc_IndexError);
     if (position == -1 && PyErr_Occurred()) return 0;
-    if (position < 0) position += (Py_ssize_t)packed->clouds;
-    if (position < 0 || position >= (Py_ssize_t)packed->clouds) {
+    if (position < 0) position += clouds;
+    if (position < 0 || position >= clouds) {
         PyErr_SetString(PyExc_IndexError, "ShapesPackedMatrix index out of range");
         return 0;
     }
@@ -113,44 +82,31 @@ static void ShapesPackedMatrix_dealloc(PyObject *self) {
 
 static PyObject *ShapesPackedMatrix_repr(PyObject *self) {
     ShapesPackedMatrix *packed = (ShapesPackedMatrix *)self;
-    return PyUnicode_FromFormat("<ShapesPackedMatrix clouds=%zu dtype='%s'>", (size_t)packed->clouds,
+    return PyUnicode_FromFormat("<ShapesPackedMatrix clouds=%zu dtype='%s'>", (size_t)shapes_packed_clouds(packed),
                                 nk_dtype_python_name(packed->dtype));
 }
 
-static Py_ssize_t ShapesPackedMatrix_length(PyObject *self) { return (Py_ssize_t)((ShapesPackedMatrix *)self)->clouds; }
-
-static PyObject *ShapesPackedMatrix_subscript(PyObject *self, PyObject *key) {
-    ShapesPackedMatrix *packed = (ShapesPackedMatrix *)self;
-    if (PySlice_Check(key)) {
-        Py_ssize_t start, stop, step;
-        if (PySlice_Unpack(key, &start, &stop, &step) < 0) return NULL;
-        Py_ssize_t const count = PySlice_AdjustIndices((Py_ssize_t)packed->clouds, &start, &stop, step);
-        return shapes_packed_view(packed, start, step, count);
-    }
-    nk_size_t index;
-    if (!shapes_packed_index(packed, key, &index)) return NULL;
-    return shapes_packed_view(packed, (Py_ssize_t)index, 1, 1);
+static Py_ssize_t ShapesPackedMatrix_length(PyObject *self) {
+    return (Py_ssize_t)shapes_packed_clouds((ShapesPackedMatrix *)self);
 }
 
 static PyObject *ShapesPackedMatrix_get_clouds(PyObject *self, void *closure) {
     nk_unused_(closure);
-    return PyLong_FromSize_t(((ShapesPackedMatrix *)self)->clouds);
+    return PyLong_FromSize_t(shapes_packed_clouds((ShapesPackedMatrix *)self));
 }
 
 static PyObject *ShapesPackedMatrix_get_points(PyObject *self, void *closure) {
     nk_unused_(closure);
     nk_size_t points;
-    if (!shapes_packed_counts((ShapesPackedMatrix *)self, &points, NULL)) return NULL;
+    nk_shapes_packed_shape(((ShapesPackedMatrix *)self)->host, NULL, NULL, &points);
     return PyLong_FromSize_t(points);
 }
 
 static PyObject *ShapesPackedMatrix_get_shape(PyObject *self, void *closure) {
     nk_unused_(closure);
-    ShapesPackedMatrix *packed = (ShapesPackedMatrix *)self;
-    nk_size_t points;
-    if (!shapes_packed_counts(packed, &points, NULL)) return NULL;
-    PyObject *clouds_integer = PyLong_FromSsize_t((Py_ssize_t)packed->clouds);
-    PyObject *points_integer = PyLong_FromSsize_t((Py_ssize_t)points);
+    nk_size_t clouds, points;
+    nk_shapes_packed_shape(((ShapesPackedMatrix *)self)->host, &clouds, NULL, &points);
+    PyObject *clouds_integer = PyLong_FromSize_t(clouds), *points_integer = PyLong_FromSize_t(points);
     PyObject *shape = clouds_integer && points_integer ? PyTuple_Pack(2, clouds_integer, points_integer) : NULL;
     Py_XDECREF(clouds_integer);
     Py_XDECREF(points_integer);
@@ -163,7 +119,7 @@ static PyObject *ShapesPackedMatrix_get_dtype(PyObject *self, void *closure) {
 }
 
 /** The pose and bounds exposed one row per pack, or one value per pack for the scales and radii,
- *  in the order @c nk_shapes_packed_shape_f16_best takes them. */
+ *  in the order @c nk_shapes_packed_poses_f16_best takes them. */
 typedef enum {
     shapes_centroids_k,
     shapes_frames_k,
@@ -177,21 +133,19 @@ static PyObject *shapes_packed_tensor(ShapesPackedMatrix const *packed, shapes_p
     int const scalar = field == shapes_scales_k || field == shapes_max_radii_k;
     nk_dtype_t const field_dtype = packed->dtype == nk_f16_k ? nk_f32_k : nk_f64_k;
     Py_ssize_t const width = field == shapes_frames_k ? 4 : scalar ? 1 : 3;
-    size_t const row_bytes = (size_t)width * nk_dtype_bytes_per_value(field_dtype);
-    Py_ssize_t const shape[2] = {(Py_ssize_t)packed->clouds, width};
+    nk_size_t const clouds = shapes_packed_clouds(packed);
+    Py_ssize_t const shape[2] = {(Py_ssize_t)clouds, width};
     Tensor *values = Tensor_new(field_dtype, scalar ? 1 : 2, shape);
     if (!values) return NULL;
-    for (nk_size_t index = 0; index != packed->clouds; ++index) {
-        void *outputs[5] = {NULL, NULL, NULL, NULL, NULL};
-        outputs[field] = values->data + index * row_bytes;
-        nk_status_t const status = shapes_packed_shape(packed, index, NULL, outputs[0], outputs[1], outputs[2],
-                                                       outputs[3], outputs[4]);
-        if (!check_status(status)) {
-            Py_DECREF(values);
-            return NULL;
-        }
-    }
-    return (PyObject *)values;
+    // An empty Tensor holds no data pointer for the reader to write through
+    if (!clouds) return (PyObject *)values;
+    void *outputs[5] = {NULL, NULL, NULL, NULL, NULL};
+    outputs[field] = values->data;
+    nk_status_t const status = shapes_packed_poses(packed, NULL, outputs[0], outputs[1], outputs[2], outputs[3],
+                                                   outputs[4], 0, clouds);
+    if (check_status(status)) return (PyObject *)values;
+    Py_DECREF(values);
+    return NULL;
 }
 
 static PyObject *ShapesPackedMatrix_get_centroids(PyObject *self, void *closure) {
@@ -236,87 +190,40 @@ static PyGetSetDef ShapesPackedMatrix_getset[] = {
     {NULL, NULL, NULL, NULL, NULL},
 };
 
-static PyObject *ShapesPackedMatrix_pack_size(PyObject *cls, PyObject *const *args, Py_ssize_t nargs,
-                                              PyObject *kwnames) {
-    nk_unused_(cls);
-
-    PyObject *dtype_argument = nargs == 2 ? args[1] : NULL;
-    Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
-    if (nargs < 1 || nargs > 2 || nargs + nkw > 2) {
-        PyErr_SetString(PyExc_TypeError, "pack_size(points, /, dtype)");
-        return NULL;
-    }
-    for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GetItem(kwnames, i);
-        if (PyUnicode_CompareWithASCIIString(name, "dtype") == 0) {
-            if (dtype_argument) {
-                PyErr_SetString(PyExc_TypeError, "pack_size() got multiple values for argument 'dtype'");
-                return NULL;
-            }
-            dtype_argument = args[nargs + i];
-        }
-        else {
-            PyErr_Format(PyExc_TypeError, "pack_size() got unexpected keyword argument '%S'", name);
-            return NULL;
-        }
-    }
-    if (!dtype_argument) {
-        PyErr_SetString(PyExc_TypeError, "pack_size() requires 'dtype' argument");
-        return NULL;
-    }
-
-    nk_size_t const points = (nk_size_t)PyLong_AsSize_t(args[0]);
-    if (points == (nk_size_t)-1 && PyErr_Occurred()) return NULL;
-    nk_dtype_t const dtype = py_object_to_nk_dtype(dtype_argument);
-    if (dtype == nk_dtype_unknown_k) return NULL;
-
-    nk_shapes_pack_size_punned_t size_fn = NULL;
-    nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_shapes_pack_size_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&size_fn, &cap);
-    if (!size_fn || !cap) {
-        PyErr_Format(MissingKernelError, "No shapes pack_size kernel for dtype '%s'",
-                     nk_dtype_to_pybuffer_typestr(dtype));
-        return NULL;
-    }
-    nk_workspace_t workspace;
-    if (!check_status(size_fn(points, &workspace))) return NULL;
-    return PyLong_FromSize_t(workspace.device.fastest_bytes);
-}
-
 static PyObject *ShapesPackedMatrix_unpack(PyObject *self, PyObject *key) {
     ShapesPackedMatrix *packed = (ShapesPackedMatrix *)self;
     nk_size_t index;
     if (!shapes_packed_index(packed, key, &index)) return NULL;
     nk_size_t points;
-    if (!check_status(shapes_packed_points(packed, index, &points))) return NULL;
+    if (!check_status(shapes_packed_poses(packed, &points, NULL, NULL, NULL, NULL, NULL, index, index + 1)))
+        return NULL;
     Py_ssize_t const shape[2] = {(Py_ssize_t)points, 3};
     Tensor *cloud = Tensor_new(packed->dtype, 2, shape);
     if (!cloud) return NULL;
-    void const *pack = packed->packs[index];
+    void const *host = packed->host, *device = shapes_device(packed);
     nk_status_t status = nk_success_k;
     // An empty Tensor holds no data pointer for the kernel to write through
     if (shape[0])
         status = packed->dtype == nk_f64_k
-                     ? nk_shapes_unpack_f64_best(pack, (nk_f64_t *)cloud->data, nk_cap_cpus_k, NULL)
+                     ? nk_shapes_unpack_f64_best(host, device, index, (nk_f64_t *)cloud->data, nk_cap_cpus_k, NULL)
                  : packed->dtype == nk_f16_k
-                     ? nk_shapes_unpack_f16_best(pack, (nk_f16_t *)cloud->data, nk_cap_cpus_k, NULL)
-                     : nk_shapes_unpack_f32_best(pack, (nk_f32_t *)cloud->data, nk_cap_cpus_k, NULL);
+                     ? nk_shapes_unpack_f16_best(host, device, index, (nk_f16_t *)cloud->data, nk_cap_cpus_k, NULL)
+                     : nk_shapes_unpack_f32_best(host, device, index, (nk_f32_t *)cloud->data, nk_cap_cpus_k, NULL);
     if (check_status(status)) return (PyObject *)cloud;
     Py_DECREF(cloud);
     return NULL;
 }
 
-static char const doc_ShapesPackedMatrix_copy[] =                                                //
-    "copy(capabilities, *, stream=None) -> ShapesPackedMatrix\n\n"                               //
-    "Gather the table and the packs into one block of the unified memory of `capabilities`,\n"   //
-    "which shape functions of those capabilities read in place and the host reads as usual.\n"   //
-    "Slices in steps copy too. The block lives until the copy and its views are gone, so keep\n" //
-    "them past nk.synchronize().\n\n"                                                            //
-    "Args:\n"                                                                                    //
-    "  capabilities (int): A producer's mask, like nk.capabilities_enabled_cuda(0).\n"           //
-    "  stream (int, optional): A stream of that vendor, naming the device the block is made\n"   //
-    "    on, or None for the default.\n\n"                                                       //
-    "Returns:\n"                                                                                 //
+static char const doc_ShapesPackedMatrix_copy[] =                                              //
+    "copy(capabilities, *, stream=None) -> ShapesPackedMatrix\n\n"                             //
+    "Copy the device block into the unified memory of `capabilities`, which shape\n"           //
+    "functions of those capabilities read in place, and the host block beside it. The\n"       //
+    "block lives until the copy is gone, so keep it past nk.synchronize().\n\n"                //
+    "Args:\n"                                                                                  //
+    "  capabilities (int): A producer's mask, like nk.capabilities_enabled_cuda(0).\n"         //
+    "  stream (int, optional): A stream of that vendor, naming the device the block is made\n" //
+    "    on, or None for the default.\n\n"                                                     //
+    "Returns:\n"                                                                               //
     "  ShapesPackedMatrix: The same clouds, owning that block.";
 
 static PyObject *ShapesPackedMatrix_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -345,62 +252,25 @@ static PyObject *ShapesPackedMatrix_copy(PyObject *self, PyObject *const *args, 
     }
     if (!parse_capabilities_keyword(capabilities_object, &capabilities)) return NULL;
 
-    nk_shapes_pack_size_punned_t size_fn = NULL;
-    nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_shapes_pack_size_k, source->dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&size_fn,
-                          &cap);
-    if (!size_fn || !cap) {
-        PyErr_Format(MissingKernelError, "No shapes pack_size kernel for dtype '%s'",
-                     nk_dtype_to_pybuffer_typestr(source->dtype));
-        return NULL;
-    }
-    nk_size_t const table_bytes = nk_size_round_up_to_multiple_(source->clouds * sizeof(void const *),
-                                                                nk_default_alignment_k);
-    nk_size_t block_bytes = table_bytes;
-    for (nk_size_t index = 0; index != source->clouds; ++index) {
-        nk_workspace_t workspace;
-        nk_size_t points;
-        if (!check_status(shapes_packed_points(source, index, &points)) || !check_status(size_fn(points, &workspace)))
-            return NULL;
-        block_bytes += nk_size_round_up_to_multiple_(workspace.device.fastest_bytes, nk_default_alignment_k);
-    }
-
-    Py_ssize_t const storage_bytes = (Py_ssize_t)block_bytes;
-    Tensor *storage = Tensor_new_unified(nk_u8_k, 1, &storage_bytes, capabilities, stream);
+    Py_ssize_t const device_bytes = shapes_device_bytes(source);
+    Tensor *storage = Tensor_new_unified(nk_u8_k, 1, &device_bytes, capabilities, stream);
     if (!storage) return NULL;
-    ShapesPackedMatrix *copy = PyObject_NewVar(ShapesPackedMatrix, ShapesPackedMatrixType, 0);
+    ShapesPackedMatrix *copy = PyObject_NewVar(ShapesPackedMatrix, ShapesPackedMatrixType, Py_SIZE((PyObject *)source));
     if (!copy) {
         Py_DECREF(storage);
         return NULL;
     }
     copy->dtype = source->dtype;
-    copy->clouds = source->clouds;
     copy->storage = (PyObject *)storage;
-    copy->packs = (void const **)storage->data;
-
-    nk_status_t status = nk_success_k;
-    PyThreadState *save = PyEval_SaveThread();
-    nk_byte_t *pack = storage->data + table_bytes;
-    for (nk_size_t index = 0; index != source->clouds; ++index) {
-        nk_workspace_t workspace;
-        nk_size_t points;
-        status = shapes_packed_points(source, index, &points);
-        if (status != nk_success_k) break;
-        status = size_fn(points, &workspace);
-        if (status != nk_success_k) break;
-        memcpy(pack, source->packs[index], workspace.device.fastest_bytes);
-        copy->packs[index] = pack;
-        pack += nk_size_round_up_to_multiple_(workspace.device.fastest_bytes, nk_default_alignment_k);
-    }
-    PyEval_RestoreThread(save);
-    if (check_status(status)) return (PyObject *)copy;
-    Py_DECREF(copy);
-    return NULL;
+    copy->host = (nk_byte_t *)nk_size_round_up_to_multiple_((nk_size_t)copy->bytes, nk_default_alignment_k);
+    memcpy(copy->host, source->host, (size_t)Py_SIZE((PyObject *)source) - (nk_default_alignment_k - 1));
+    Py_BEGIN_ALLOW_THREADS;
+    memcpy(storage->data, shapes_device(source), (size_t)device_bytes);
+    Py_END_ALLOW_THREADS;
+    return (PyObject *)copy;
 }
 
 static PyMethodDef ShapesPackedMatrix_methods[] = {
-    {"pack_size", (PyCFunction)ShapesPackedMatrix_pack_size, METH_CLASS | METH_FASTCALL | METH_KEYWORDS,
-     "Return the bytes one packed cloud of the given points and dtype takes."},
     {"copy", (PyCFunction)ShapesPackedMatrix_copy, METH_FASTCALL | METH_KEYWORDS, doc_ShapesPackedMatrix_copy},
     {"unpack", ShapesPackedMatrix_unpack, METH_O,
      "Return one cloud as [points,3] in the pack dtype and its original pose and scale, within one storage rounding."},
@@ -410,15 +280,13 @@ static PyMethodDef ShapesPackedMatrix_methods[] = {
 PyTypeObject *ShapesPackedMatrixType;
 
 static PyType_Slot ShapesPackedMatrix_slots[] = {
-    {Py_tp_doc,
-     (void *)"Point clouds packed onto their principal axes; indexing and slicing return views sharing the packs"},
+    {Py_tp_doc, (void *)"Point clouds packed onto their principal axes, in a host block and a device block"},
     {Py_tp_dealloc, (void *)ShapesPackedMatrix_dealloc},
     {Py_tp_getset, ShapesPackedMatrix_getset},
     {Py_tp_methods, ShapesPackedMatrix_methods},
     {Py_tp_repr, (void *)ShapesPackedMatrix_repr},
     {Py_sq_length, (void *)ShapesPackedMatrix_length},
     {Py_mp_length, (void *)ShapesPackedMatrix_length},
-    {Py_mp_subscript, (void *)ShapesPackedMatrix_subscript},
     {0, NULL},
 };
 
@@ -430,15 +298,17 @@ PyType_Spec ShapesPackedMatrix_spec = {
     .slots = ShapesPackedMatrix_slots,
 };
 
-/** Acquires @p cloud as a @b [points,3] buffer of a known dtype, or sets a Python error. */
-static int shapes_cloud_buffer(PyObject *cloud, Py_buffer *buffer, nk_buffer_backing_t *backing, nk_dtype_t *dtype) {
-    if (!nk_get_buffer(cloud, buffer, PyBUF_STRIDES | PyBUF_FORMAT, backing)) {
-        PyErr_SetString(PyExc_TypeError, "points must support buffer protocol or __array_interface__");
+/** Acquires @p object as a buffer of @p rank, with 3 columns when @p rank is 2, of a known dtype,
+ *  or sets a Python error naming it @p name. */
+static int shapes_input_buffer(PyObject *object, int rank, char const *name, Py_buffer *buffer,
+                               nk_buffer_backing_t *backing, nk_dtype_t *dtype) {
+    if (!nk_get_buffer(object, buffer, PyBUF_STRIDES | PyBUF_FORMAT, backing)) {
+        PyErr_Format(PyExc_TypeError, "%s must support buffer protocol or __array_interface__", name);
         return 0;
     }
     *dtype = resolve_nk_dtype_in_py_buffer(buffer);
-    if (buffer->ndim != 2 || buffer->shape[1] != 3)
-        PyErr_SetString(PyExc_ValueError, "points must be a [points,3] matrix or a list of them");
+    if (buffer->ndim != rank || (rank == 2 && buffer->shape[1] != 3))
+        PyErr_Format(PyExc_ValueError, "%s must be a %s", name, rank == 2 ? "[points,3] matrix" : "vector");
     else if (*dtype == nk_dtype_unknown_k)
         PyErr_Format(PyExc_TypeError, "Unsupported buffer format '%s'", buffer->format);
     else return 1;
@@ -446,30 +316,34 @@ static int shapes_cloud_buffer(PyObject *cloud, Py_buffer *buffer, nk_buffer_bac
     return 0;
 }
 
-/** One cloud of a pack: its acquired buffer, its points as the kernel reads them, and its pack. */
-typedef struct shapes_pack_source_t {
-    Py_buffer buffer;
-    nk_byte_t *points;
-    nk_size_t count;
-    int owns_points;
-    void *pack;
-} shapes_pack_source_t;
+/** The windows a call cuts @p tasks rows or clouds into, as there are no more windows than
+ *  workers. */
+static nk_size_t shapes_windows(nk_size_t threads, nk_size_t tasks) {
+    if (threads == 0) threads = nk_parallel_concurrency();
+    return threads < tasks ? threads : tasks;
+}
 
-/** Every cloud of a pack, one per tile, named as in @c nk_shapes_pack_*. */
+/** A pack split into windows of clouds, named as in @c nk_shapes_pack_*. */
 typedef struct shapes_pack_task_t {
     nk_shapes_pack_punned_t kernel;
-    shapes_pack_source_t const *sources;
+    void const *points;
+    nk_u32_t const *offsets;
+    nk_size_t clouds;
+    void *host;
+    void *device;
+    nk_size_t windows;
     nk_stream_t stream;
 } shapes_pack_task_t;
 
 static nk_status_t shapes_pack_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
     nk_unused_(worker_index);
     shapes_pack_task_t const *task = (shapes_pack_task_t const *)context;
-    shapes_pack_source_t const *source = &task->sources[tile_index];
-    return task->kernel(source->points, source->count, source->pack, task->stream);
+    nk_size_t const begin = tile_index * task->clouds / task->windows;
+    nk_size_t const end = (tile_index + 1) * task->clouds / task->windows;
+    return task->kernel(task->points, task->offsets, task->clouds, task->host, task->device, begin, end, task->stream);
 }
 
-/** Packs one cloud or a sequence of them with the packing kernel of @p pack_kind. */
+/** Packs the clouds @p offsets cuts the points into with the packing kernel of @p pack_kind. */
 static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames,
                                     nk_kernel_kind_t pack_kind) {
     char const *name = nk_kernel_name(pack_kind);
@@ -478,17 +352,17 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
 
-    if (nargs < 1 || nargs > 2) {
-        PyErr_Format(PyExc_TypeError, "%s() requires 1-2 arguments: points, dtype=None", name);
+    if (nargs < 2 || nargs > 3) {
+        PyErr_Format(PyExc_TypeError, "%s() requires 2-3 arguments: points, offsets, dtype=None", name);
         return NULL;
     }
-    if (nargs == 2) dtype_argument = args[1];
+    if (nargs == 3) dtype_argument = args[2];
 
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
         PyObject *key = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(key, "dtype") == 0) {
-            if (nargs == 2) {
+            if (nargs == 3) {
                 PyErr_Format(PyExc_TypeError, "%s() got multiple values for argument 'dtype'", name);
                 return NULL;
             }
@@ -501,6 +375,10 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
         }
         else if (!parse_dispatch_keyword(key, args[nargs + i], &capabilities, &stream)) return NULL;
     }
+    if (stream) {
+        PyErr_Format(PyExc_ValueError, "%s() packs on the host and takes no stream", name);
+        return NULL;
+    }
     capabilities &= nk_cap_cpus_k;
     if (dtype_argument == Py_None) dtype_argument = NULL;
 
@@ -511,128 +389,125 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
         return NULL;
     }
 
-    // A tuple snapshot and buffers held to the end keep the clouds fixed while the GIL is released
-    int const many = PyList_Check(args[0]) || PyTuple_Check(args[0]);
-    PyObject *sequence = many ? PySequence_Tuple(args[0]) : NULL;
-    if (many && !sequence) return NULL;
-    Py_ssize_t const count = sequence ? PyTuple_Size(sequence) : 1;
+    // Buffers held to the end keep the inputs fixed while the GIL is released
+    Py_buffer points_buffer, offsets_buffer;
+    nk_buffer_backing_t points_backing, offsets_backing;
+    nk_dtype_t points_dtype, offsets_dtype;
+    if (!shapes_input_buffer(args[0], 2, "points", &points_buffer, &points_backing, &points_dtype)) return NULL;
+    if (!shapes_input_buffer(args[1], 1, "offsets", &offsets_buffer, &offsets_backing, &offsets_dtype)) {
+        PyBuffer_Release(&points_buffer);
+        return NULL;
+    }
+    if (dtype == nk_dtype_unknown_k) dtype = points_dtype == nk_f16_k ? nk_f16_k : nk_f32_k;
+    if (offsets_dtype != nk_u32_k || !offsets_buffer.shape[0]) {
+        PyErr_SetString(PyExc_ValueError, "offsets must be uint32, one more entry than there are clouds");
+        PyBuffer_Release(&points_buffer);
+        PyBuffer_Release(&offsets_buffer);
+        return NULL;
+    }
 
     ShapesPackedMatrix *packed = NULL;
-    nk_shapes_pack_size_punned_t size_fn = NULL;
-    nk_shapes_pack_punned_t pack_fn = NULL;
-    nk_capability_t cap = nk_cap_serial_k;
-    nk_buffer_backing_t backing;
-    nk_dtype_t source_dtype;
-    Py_ssize_t acquired = 0;
-    shapes_pack_source_t *sources = PyMem_Calloc((size_t)count, sizeof(shapes_pack_source_t));
-    if (!sources) {
-        PyErr_NoMemory();
+    Tensor *storage = NULL;
+    int owns_points = 0, owns_offsets = 0;
+    nk_size_t const count = (nk_size_t)points_buffer.shape[0], clouds = (nk_size_t)offsets_buffer.shape[0] - 1;
+    nk_byte_t *points = ensure_contiguous_buffer(points_buffer.buf, points_dtype, dtype, 2, points_buffer.shape,
+                                                 points_buffer.strides, count * 3, &owns_points);
+    nk_u32_t *offsets = (nk_u32_t *)ensure_contiguous_buffer(offsets_buffer.buf, offsets_dtype, nk_u32_k, 1,
+                                                             offsets_buffer.shape, offsets_buffer.strides, clouds + 1,
+                                                             &owns_offsets);
+    if (PyErr_Occurred()) goto cleanup;
+    // The kernels read as many points as the last offset names
+    if (offsets[clouds] != count) {
+        PyErr_Format(PyExc_ValueError, "offsets must end at the %zu points", (size_t)count);
         goto cleanup;
     }
 
-    // The first pass sizes the buffer, and the first cloud picks the dtype unless `dtype=` did
-    nk_size_t total_bytes = 0;
-    for (Py_ssize_t index = 0; index != count; ++index) {
-        shapes_pack_source_t *source = &sources[index];
-        PyObject *cloud = sequence ? PyTuple_GetItem(sequence, index) : args[0];
-        if (!shapes_cloud_buffer(cloud, &source->buffer, &backing, &source_dtype)) goto cleanup;
-        acquired = index + 1;
-        source->count = (nk_size_t)source->buffer.shape[0];
-        if (dtype == nk_dtype_unknown_k) dtype = source_dtype == nk_f16_k ? nk_f16_k : nk_f32_k;
-        if (!size_fn) {
-            nk_find_kernel_punned(nk_kernel_shapes_pack_size_k, dtype, capabilities, (nk_kernel_punned_t *)&size_fn,
-                                  &cap);
-            if (size_fn && cap)
-                nk_find_kernel_punned(pack_kind, dtype, capabilities, (nk_kernel_punned_t *)&pack_fn, &cap);
-            if (!size_fn || !pack_fn || !cap) {
-                PyErr_Format(MissingKernelError, "No %s kernel for dtype '%s'", name,
-                             nk_dtype_to_pybuffer_typestr(dtype));
-                goto cleanup;
-            }
-        }
-        nk_workspace_t workspace;
-        if (!check_status(size_fn(source->count, &workspace))) goto cleanup;
-        total_bytes += nk_size_round_up_to_multiple_(workspace.device.fastest_bytes, nk_default_alignment_k);
-        source->points = ensure_contiguous_buffer(source->buffer.buf, source_dtype, dtype, 2, source->buffer.shape,
-                                                  source->buffer.strides, source->count * 3, &source->owns_points);
-        if (!source->points) goto cleanup;
+    nk_shapes_pack_size_punned_t size_fn = NULL;
+    nk_shapes_pack_punned_t pack_fn = NULL;
+    nk_capability_t cap = nk_cap_serial_k;
+    nk_find_kernel_punned(nk_kernel_shapes_pack_size_k, dtype, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
+    if (size_fn && cap) nk_find_kernel_punned(pack_kind, dtype, capabilities, (nk_kernel_punned_t *)&pack_fn, &cap);
+    if (!size_fn || !pack_fn || !cap) {
+        PyErr_Format(MissingKernelError, "No %s kernel for dtype '%s'", name, nk_dtype_to_pybuffer_typestr(dtype));
+        goto cleanup;
     }
-    if (dtype == nk_dtype_unknown_k) dtype = nk_f32_k;
-
-    nk_size_t const pointers_bytes = (nk_size_t)count * sizeof(void const *);
+    nk_workspace_t workspace;
+    if (!check_status(size_fn(offsets, clouds, &workspace))) goto cleanup;
+    Py_ssize_t const storage_bytes = (Py_ssize_t)workspace.device.fastest_bytes;
+    storage = Tensor_new_unified(nk_u8_k, 1, &storage_bytes, nk_cap_cpus_k, NULL);
+    if (!storage) goto cleanup;
     packed = PyObject_NewVar(ShapesPackedMatrix, ShapesPackedMatrixType,
-                             (Py_ssize_t)(pointers_bytes + nk_default_alignment_k - 1 + total_bytes));
+                             (Py_ssize_t)(workspace.host.fastest_bytes + nk_default_alignment_k - 1));
     if (!packed) goto cleanup;
+    packed->host = (nk_byte_t *)nk_size_round_up_to_multiple_((nk_size_t)packed->bytes, nk_default_alignment_k);
     packed->dtype = dtype;
-    packed->clouds = (nk_size_t)count;
-    packed->storage = NULL;
-    packed->packs = packed->table;
+    packed->storage = (PyObject *)storage;
+    storage = NULL;
 
-    nk_byte_t *pack = (nk_byte_t *)packed->table + pointers_bytes;
-    pack += (nk_default_alignment_k - (uintptr_t)pack % nk_default_alignment_k) % nk_default_alignment_k;
-    for (Py_ssize_t index = 0; index != count; ++index) {
-        nk_workspace_t workspace;
-        size_fn(sources[index].count, &workspace);
-        packed->table[index] = sources[index].pack = pack;
-        pack += nk_size_round_up_to_multiple_(workspace.device.fastest_bytes, nk_default_alignment_k);
-    }
-    shapes_pack_task_t const task = {.kernel = pack_fn, .sources = sources, .stream = stream};
+    // At least one window, so a pack of no clouds still writes its host block
+    nk_size_t const windows = clouds ? shapes_windows(threads, clouds) : 1;
+    shapes_pack_task_t const task = {.kernel = pack_fn,
+                                     .points = points,
+                                     .offsets = offsets,
+                                     .clouds = clouds,
+                                     .host = packed->host,
+                                     .device = shapes_device(packed),
+                                     .windows = windows,
+                                     .stream = stream};
     PyThreadState *save = PyEval_SaveThread();
-    nk_status_t const status = nk_parallel_for_tiles((nk_size_t)count, threads, shapes_pack_tile_, (void *)&task);
+    nk_status_t const status = nk_parallel_for_tiles(windows, threads, shapes_pack_tile_, (void *)&task);
     PyEval_RestoreThread(save);
     if (!check_status(status)) Py_CLEAR(packed);
 
 cleanup:
-    for (Py_ssize_t index = 0; index != acquired; ++index) {
-        if (sources[index].owns_points) PyMem_Free(sources[index].points);
-        PyBuffer_Release(&sources[index].buffer);
-    }
-    PyMem_Free(sources);
-    Py_XDECREF(sequence);
+    Py_XDECREF((PyObject *)storage);
+    if (owns_points) PyMem_Free(points);
+    if (owns_offsets) PyMem_Free(offsets);
+    PyBuffer_Release(&points_buffer);
+    PyBuffer_Release(&offsets_buffer);
     return (PyObject *)packed;
 }
 
-char const doc_shapes_pack[] =                                                         //
-    "shapes_pack(points, /, dtype=None, *, threads=1) -> ShapesPackedMatrix\n\n"       //
-    "Pack 3D point clouds for the many-to-many shape distances.\n\n"                   //
-    "Each cloud is packed on its own: centered on its centroid and rotated onto its\n" //
-    "principal axes, so a pack is in the same layout on every machine.\n\n"            //
-    "Args:\n"                                                                          //
-    "  points (array_like or list): One cloud of shape [points,3], or a list or\n"     //
-    "    tuple of clouds of any sizes.\n"                                              //
-    "  dtype (string, optional): Packing dtype, 'float16', 'float32' or 'float64'.\n"  //
-    "    Default: float16 for a float16 first cloud, float32 otherwise.\n"             //
-    "  threads (int, optional): Worker threads, defaulting to 1.\n\n"                  //
-    "Returns:\n"                                                                       //
-    "  ShapesPackedMatrix: The packed clouds, for hausdorffs_packed(),\n"              //
-    "    chamfers_packed(), wassersteinprocrustes_packed(),\n"                         //
-    "    gromovwassersteins_packed() and warpingprocrustes_packed().\n\n"              //
-    "Signature:\n"                                                                     //
-    "  >>> def shapes_pack(points, /, dtype=None, *, threads=1) -> ShapesPackedMatrix: ...";
+char const doc_shapes_pack[] =                                                            //
+    "shapes_pack(points, offsets, /, dtype=None, *, threads=1) -> ShapesPackedMatrix\n\n" //
+    "Pack 3D point clouds for the many-to-many shape distances.\n\n"                      //
+    "Each cloud is packed on its own: centered on its centroid and rotated onto its\n"    //
+    "principal axes, so a pack is in the same layout on every machine.\n\n"               //
+    "Args:\n"                                                                             //
+    "  points (array_like): Every cloud back to back, of shape [points,3].\n"             //
+    "  offsets (array_like): The first row of each cloud, one more entry than there\n"    //
+    "    are clouds, rising from 0 to the number of points.\n"                            //
+    "  dtype (string, optional): Packing dtype, 'float16', 'float32' or 'float64'.\n"     //
+    "    Default: float16 for float16 points, float32 otherwise.\n"                       //
+    "  threads (int, optional): Worker threads, defaulting to 1.\n\n"                     //
+    "Returns:\n"                                                                          //
+    "  ShapesPackedMatrix: The packed clouds, for hausdorffs_packed(),\n"                 //
+    "    chamfers_packed(), wassersteinprocrustes_packed(),\n"                            //
+    "    gromovwassersteins_packed() and warpingprocrustes_packed().\n\n"                 //
+    "Signature:\n"                                                                        //
+    "  >>> def shapes_pack(points, offsets, /, dtype=None, *,\n"                          //
+    "  ...                 threads=1) -> ShapesPackedMatrix: ...";
 
 PyObject *api_shapes_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
     return shapes_pack_common(args, nargs, kwnames, nk_kernel_shapes_pack_k);
 }
 
-char const doc_shapes_pack_normalized[] =                                                   //
-    "shapes_pack_normalized(points, /, dtype=None, *, threads=1) -> ShapesPackedMatrix\n\n" //
-    "Pack 3D point clouds like shapes_pack(), each also divided by its RMS distance\n"      //
-    "from the centroid, which the `scales` property keeps, so every kind compares\n"        //
-    "shapes regardless of size. A cloud with no spread keeps a scale of 1. Between\n"       //
-    "normalized packs, each rotation takes column cloud b onto row cloud a as:\n\n"         //
-    "    aᵢ ≈ (scale_a / scale_b) × R × (bⱼ − b̄) + ā\n\n"                                   //
-    "Args:\n"                                                                               //
-    "  points (array_like or list): One cloud of shape [points,3], or a list or\n"          //
-    "    tuple of clouds of any sizes.\n"                                                   //
-    "  dtype (string, optional): Packing dtype, 'float16', 'float32' or 'float64'.\n"       //
-    "    Default: float16 for a float16 first cloud, float32 otherwise.\n"                  //
-    "  threads (int, optional): Worker threads, defaulting to 1.\n\n"                       //
-    "Returns:\n"                                                                            //
-    "  ShapesPackedMatrix: The packed clouds, for the same functions as\n"                  //
-    "    shapes_pack().\n\n"                                                                //
-    "Signature:\n"                                                                          //
-    "  >>> def shapes_pack_normalized(points, /, dtype=None, *, threads=1) -> ShapesPackedMatrix: ...";
+char const doc_shapes_pack_normalized[] =                                                            //
+    "shapes_pack_normalized(points, offsets, /, dtype=None, *, threads=1) -> ShapesPackedMatrix\n\n" //
+    "Pack 3D point clouds like shapes_pack(), each also divided by its RMS distance\n"               //
+    "from the centroid, which the `scales` property keeps, so every kind compares\n"                 //
+    "shapes regardless of size. A cloud with no spread keeps a scale of 1. Between\n"                //
+    "normalized packs, each rotation takes column cloud b onto row cloud a as:\n\n"                  //
+    "    aᵢ ≈ (scale_a / scale_b) × R × (bⱼ − b̄) + ā\n\n"                                            //
+    "Args:\n"                                                                                        //
+    "  points, offsets, dtype, threads: As in shapes_pack().\n\n"                                    //
+    "Returns:\n"                                                                                     //
+    "  ShapesPackedMatrix: The packed clouds, for the same functions as\n"                           //
+    "    shapes_pack().\n\n"                                                                         //
+    "Signature:\n"                                                                                   //
+    "  >>> def shapes_pack_normalized(points, offsets, /, dtype=None, *,\n"                          //
+    "  ...                            threads=1) -> ShapesPackedMatrix: ...";
 
 PyObject *api_shapes_pack_normalized(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -657,12 +532,6 @@ static int shapes_output_buffer(PyObject *object, nk_dtype_t dtype, int rank, Py
     return 0;
 }
 
-/** The windows a call cuts @p pairs cloud pairs into, as there are no more windows than workers. */
-static nk_size_t shapes_windows(nk_size_t threads, nk_size_t pairs) {
-    if (threads == 0) threads = nk_parallel_concurrency();
-    return threads < pairs ? threads : pairs;
-}
-
 static int shapes_workspace_record(nk_kernel_kind_t workspace_kind, nk_dtype_t dtype, nk_size_t row_points,
                                    nk_size_t column_points, nk_capability_t capabilities, nk_stream_t stream,
                                    nk_workspace_t *workspace) {
@@ -677,20 +546,18 @@ static int shapes_workspace_record(nk_kernel_kind_t workspace_kind, nk_dtype_t d
     return check_status(workspace_fn(row_points, column_points, workspace, stream));
 }
 
-/** A many-to-many shape call cut into windows of cloud pairs, named as in @c nk_*_packed_*: window
- *  @c w scores the row-major pairs from w × pairs ÷ windows up to (w + 1) × pairs ÷ windows, so one
- *  row against many columns still fills every worker, in its own @c workspace_stride bytes of
- *  @c workspace, all within @c limit where the kind takes one. */
+/** A many-to-many shape call cut into windows of rows, named as in @c nk_*_packed_*: window @c w
+ *  scores the rows from rows_begin + w × rows ÷ windows up to rows_begin + (w + 1) × rows ÷ windows
+ *  against every column, in its own @c workspace_stride bytes of @c workspace, within any @c limit
+ *  its kind takes. */
 typedef struct shapes_packed_task_t {
     nk_kernel_punned_t kernel;
     nk_kernel_kind_t kind;
     nk_scalar_buffer_t limit;
-    void const *const *a_packed;
+    ShapesPackedMatrix const *a;
+    ShapesPackedMatrix const *b;
+    nk_size_t rows_begin;
     nk_size_t rows;
-    void const *const *b_packed;
-    nk_size_t columns;
-    nk_size_t row_points;
-    nk_size_t column_points;
     nk_byte_t *results;
     nk_size_t results_stride;
     nk_f32_t *rotations;
@@ -701,46 +568,28 @@ typedef struct shapes_packed_task_t {
     nk_stream_t stream;
 } shapes_packed_task_t;
 
-/** Scores @p rows row clouds from @p row against @p columns column clouds from @p first. */
-static nk_status_t shapes_packed_block_(shapes_packed_task_t const *task, nk_size_t row, nk_size_t rows,
-                                        nk_size_t first, nk_size_t columns, void *workspace) {
-    void const *const *a_packed = task->a_packed + row, *const *b_packed = task->b_packed + first;
-    nk_size_t const row_points = task->row_points, column_points = task->column_points;
-    nk_byte_t *results = task->results + row * task->results_stride + first * (task->results_stride / task->columns);
-    nk_f32_t *rotations = task->rotations ? task->rotations + (row * task->columns + first) * 9 : NULL;
-    if (task->kind == nk_kernel_rmsds_packed_k)
-        return ((nk_rmsds_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, row_points, column_points,
-                                                        results, task->results_stride, task->stream);
-    if (task->kind == nk_kernel_hausdorffs_packed_k)
-        return ((nk_hausdorffs_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, row_points,
-                                                             column_points, results, task->results_stride, rotations,
-                                                             &task->limit, task->stream);
-    if (task->kind == nk_kernel_chamfers_packed_k)
-        return ((nk_chamfers_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, row_points, column_points,
-                                                           results, task->results_stride, rotations, &task->limit,
-                                                           workspace, task->workspace_bytes, task->stream);
-    return ((nk_wassersteinprocrustes_packed_punned_t)task->kernel)(
-        a_packed, rows, b_packed, columns, row_points, column_points, results, task->results_stride, rotations,
-        workspace, task->workspace_bytes, task->stream);
-}
-
 static nk_status_t shapes_packed_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
     nk_unused_(worker_index);
     shapes_packed_task_t const *task = (shapes_packed_task_t const *)context;
-    nk_size_t const pairs = task->rows * task->columns;
-    nk_size_t pair = tile_index * pairs / task->windows;
-    nk_size_t const pairs_end = (tile_index + 1) * pairs / task->windows;
+    void const *a_host = task->a->host, *a_device = shapes_device(task->a);
+    void const *b_host = task->b->host, *b_device = shapes_device(task->b);
+    nk_size_t const begin = task->rows_begin + tile_index * task->rows / task->windows,
+                    end = task->rows_begin + (tile_index + 1) * task->rows / task->windows;
+    nk_size_t const stride = task->results_stride;
     void *workspace = task->workspace + tile_index * task->workspace_stride;
-    // A partial first row, then the full rows in one call, then a partial last row
-    while (pair < pairs_end) {
-        nk_size_t const row = pair / task->columns, first = pair % task->columns;
-        nk_size_t rows = 1, columns = nk_min_of_two(task->columns - first, pairs_end - pair);
-        if (!first && pairs_end - pair >= task->columns) rows = (pairs_end - pair) / task->columns;
-        nk_status_t const status = shapes_packed_block_(task, row, rows, first, columns, workspace);
-        if (status != nk_success_k) return status;
-        pair += rows * columns;
-    }
-    return nk_success_k;
+    if (task->kind == nk_kernel_rmsds_packed_k)
+        return ((nk_rmsds_packed_punned_t)task->kernel)(a_host, a_device, b_host, b_device, task->results, stride,
+                                                        begin, end, task->stream);
+    if (task->kind == nk_kernel_hausdorffs_packed_k)
+        return ((nk_hausdorffs_packed_punned_t)task->kernel)(a_host, a_device, b_host, b_device, task->results, stride,
+                                                             begin, end, task->rotations, &task->limit, task->stream);
+    if (task->kind == nk_kernel_chamfers_packed_k)
+        return ((nk_chamfers_packed_punned_t)task->kernel)(a_host, a_device, b_host, b_device, task->results, stride,
+                                                           begin, end, task->rotations, &task->limit, workspace,
+                                                           task->workspace_bytes, task->stream);
+    return ((nk_wassersteinprocrustes_packed_punned_t)task->kernel)(a_host, a_device, b_host, b_device, task->results,
+                                                                    stride, begin, end, task->rotations, workspace,
+                                                                    task->workspace_bytes, task->stream);
 }
 
 /** Scores every row cloud against every column cloud with the many-to-many kernel of @p kind, in a
@@ -763,6 +612,7 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
     int const takes_workspace = workspace_kind != nk_kernel_unknown_k;
     int const takes_rotations = kind != nk_kernel_rmsds_packed_k;
     PyObject *rotations_object = NULL, *limit_object = NULL, *workspace_object = NULL, *out_object = NULL;
+    PyObject *rows_begin_object = NULL, *rows_end_object = NULL;
     nk_size_t threads = 1;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
@@ -780,6 +630,12 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
         }
         else if (PyUnicode_CompareWithASCIIString(key, "out") == 0) {
             if (args[nargs + i] != Py_None) out_object = args[nargs + i];
+        }
+        else if (PyUnicode_CompareWithASCIIString(key, "rows_begin") == 0) {
+            if (args[nargs + i] != Py_None) rows_begin_object = args[nargs + i];
+        }
+        else if (PyUnicode_CompareWithASCIIString(key, "rows_end") == 0) {
+            if (args[nargs + i] != Py_None) rows_end_object = args[nargs + i];
         }
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
             Py_ssize_t t = PyLong_AsSsize_t(args[nargs + i]);
@@ -811,8 +667,18 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
     nk_f64_t const requested_limit = limit_object ? PyFloat_AsDouble(limit_object) : NUMKONG_F64_INF;
     if (limit_object && PyErr_Occurred()) return NULL;
 
-    nk_size_t row_points, column_points;
-    if (!shapes_packed_counts(a, NULL, &row_points) || !shapes_packed_counts(b, NULL, &column_points)) return NULL;
+    nk_size_t rows, columns, row_points, column_points;
+    nk_shapes_packed_shape(a->host, &rows, &row_points, NULL);
+    nk_shapes_packed_shape(b->host, &columns, &column_points, NULL);
+    Py_ssize_t const rows_begin = rows_begin_object ? PyLong_AsSsize_t(rows_begin_object) : 0;
+    if (rows_begin == -1 && PyErr_Occurred()) return NULL;
+    Py_ssize_t const rows_end = rows_end_object ? PyLong_AsSsize_t(rows_end_object) : (Py_ssize_t)rows;
+    if (rows_end == -1 && PyErr_Occurred()) return NULL;
+    if (rows_begin < 0 || rows_begin > rows_end || rows_end > (Py_ssize_t)rows) {
+        PyErr_Format(PyExc_IndexError, "%s needs 0 <= rows_begin <= rows_end <= %zu", name, (size_t)rows);
+        return NULL;
+    }
+    nk_size_t const ranged = (nk_size_t)(rows_end - rows_begin);
     nk_workspace_t workspace = {0};
     if (takes_workspace &&
         !shapes_workspace_record(workspace_kind, a->dtype, row_points, column_points, capabilities, stream, &workspace))
@@ -822,7 +688,7 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
         return NULL;
     }
 
-    Py_ssize_t const shape[4] = {(Py_ssize_t)a->clouds, (Py_ssize_t)b->clouds, 3, 3};
+    Py_ssize_t const shape[4] = {(Py_ssize_t)rows, (Py_ssize_t)columns, 3, 3};
     Py_buffer rotations, out;
     nk_buffer_backing_t rotations_backing, out_backing;
     rotations.obj = out.obj = NULL;
@@ -837,30 +703,29 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
         goto cleanup;
     if (!out_object) distances = Tensor_new(out_dtype, 2, shape);
     if (!out_object && !distances) goto cleanup;
+    if (distances && ranged != rows) memset(distances->data, 0, rows * columns * nk_dtype_bytes_per_value(out_dtype));
 
     // Each window solves in its own workspace, so there are no more windows than workers, and a
     // GPU parallelizes every pair itself in one launch rather than the thread pool
-    nk_size_t const windows = on_gpu ? 1 : shapes_windows(threads, a->clouds * b->clouds);
+    nk_size_t const windows = on_gpu ? 1 : shapes_windows(threads, ranged);
     if (!nk_py_workspace_open(&scratch, workspace_object,
                               nk_py_workspace_span(workspace.device.smallest_bytes, windows), capabilities))
         goto cleanup;
 
     // An empty Tensor holds no data pointer for the kernel to write through
-    if (a->clouds && b->clouds) {
+    if (ranged && columns) {
         nk_scalar_buffer_t limit;
         if (out_dtype == nk_f32_k) limit.f32 = (nk_f32_t)requested_limit;
         else limit.f64 = requested_limit;
         shapes_packed_task_t task = {.kernel = kernel,
                                      .kind = kind,
                                      .limit = limit,
-                                     .a_packed = a->packs,
-                                     .rows = a->clouds,
-                                     .b_packed = b->packs,
-                                     .columns = b->clouds,
-                                     .row_points = row_points,
-                                     .column_points = column_points,
+                                     .a = a,
+                                     .b = b,
+                                     .rows_begin = (nk_size_t)rows_begin,
+                                     .rows = ranged,
                                      .results = out_object ? out.buf : distances->data,
-                                     .results_stride = b->clouds * nk_dtype_bytes_per_value(out_dtype),
+                                     .results_stride = columns * nk_dtype_bytes_per_value(out_dtype),
                                      .rotations = rotations_object ? rotations.buf : NULL,
                                      .windows = windows,
                                      .stream = stream};
@@ -886,7 +751,7 @@ cleanup:
 }
 
 /** Answers the @c Workspace a @c workspace= takes between the clouds of two packed sets, across the
- *  min(threads, rows × columns) aligned windows @c threads= cuts the cloud pairs into. */
+ *  min(threads, rows) aligned windows @c threads= cuts the rows into. */
 static PyObject *shapes_packed_workspace_common(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames,
                                                 nk_kernel_kind_t workspace_kind) {
     if (nargs != 2) {
@@ -918,23 +783,24 @@ static PyObject *shapes_packed_workspace_common(PyObject *const *args, Py_ssize_
                      nk_dtype_to_pybuffer_typestr(b->dtype));
         return NULL;
     }
-    nk_size_t row_points, column_points;
-    if (!shapes_packed_counts(a, NULL, &row_points) || !shapes_packed_counts(b, NULL, &column_points)) return NULL;
+    nk_size_t rows, row_points, column_points;
+    nk_shapes_packed_shape(a->host, &rows, &row_points, NULL);
+    nk_shapes_packed_shape(b->host, NULL, &column_points, NULL);
     nk_workspace_t workspace;
     if (!shapes_workspace_record(workspace_kind, a->dtype, row_points, column_points, capabilities, stream, &workspace))
         return NULL;
-    nk_size_t const windows = capabilities & nk_cap_gpus_k ? 1 : shapes_windows(threads, a->clouds * b->clouds);
+    nk_size_t const windows = capabilities & nk_cap_gpus_k ? 1 : shapes_windows(threads, rows);
     return workspace_from_record(&workspace, windows);
 }
 
-char const doc_chamfers_packed_workspace[] =                                                  //
-    "chamfers_packed_workspace(a, b, /, *, threads=1) -> Workspace\n\n"                       //
-    "The workspace= that chamfers_packed(a, b, threads=threads) takes, sized for the\n"       //
-    "largest clouds of a and b, as a Workspace of fastest_bytes, smallest_bytes and\n"        //
-    "bytes_per_slot, any buffer alignment included, and Workspace(0, 0, 0) when it takes\n"   //
-    "none. capabilities= sizes it for that mask, defaulting to the CPUs, and a GPU, which\n"   //
-    "runs one launch, ignores threads=.\n\n"                                                  //
-    "Signature:\n"                                                                            //
+char const doc_chamfers_packed_workspace[] =                                                 //
+    "chamfers_packed_workspace(a, b, /, *, threads=1) -> Workspace\n\n"                      //
+    "The workspace= that chamfers_packed(a, b, threads=threads) takes, sized for the\n"      //
+    "largest clouds of a and b, as a Workspace of fastest_bytes, smallest_bytes and\n"       //
+    "bytes_per_slot, any buffer alignment included, and Workspace(0, 0, 0) when it takes\n"  //
+    "none. capabilities= sizes it for that mask, defaulting to the CPUs, and a GPU, which\n" //
+    "runs one launch, ignores threads=.\n\n"                                                 //
+    "Signature:\n"                                                                           //
     "  >>> def chamfers_packed_workspace(a, b, /, *, threads=1) -> Workspace: ...";
 
 PyObject *api_chamfers_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -981,28 +847,31 @@ PyObject *api_warpingprocrustes_packed_workspace(PyObject *self, PyObject *const
     return shapes_packed_workspace_common(args, nargs, kwnames, nk_kernel_warpingprocrustes_packed_workspace_k);
 }
 
-char const doc_rmsds_packed[] =                                                             //
-    "rmsds_packed(a, b, /, *, out=None, threads=1) -> Tensor\n\n"                           //
-    "Superposed RMSDs between every cloud of a and every cloud of b, point i matching\n"    //
-    "point i under the best rotation. Every pack must hold the same number of points.\n\n"  //
-    "Args:\n"                                                                               //
-    "  a (ShapesPackedMatrix): Row clouds.\n"                                               //
-    "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"                  //
-    "  out (array_like, optional): Writable C-contiguous [rows,columns] buffer of the\n"    //
-    "    output dtype, returned in place of a new Tensor.\n"                                //
-    "  threads (int, optional): Worker threads, defaulting to 1.\n"                         //
-    "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0.\n\n"     //
-    "With capabilities=gpu, packs from a.copy(capabilities=gpu) run on that GPU in one\n"   //
-    "launch, ignoring threads=. There out= is required, and the outputs are\n"              //
-    "Tensor.copy(capabilities=gpu), DLPack GPU Tensors or buffers over managed or pinned\n" //
-    "memory; Metal takes only the first, and float16 packs only. The runtime checks each\n" //
-    "per call, raising BufferError for memory the device cannot reach, which includes\n"    //
-    "slices of those packs in steps until they are copied.\n\n"                             //
-    "Returns:\n"                                                                            //
-    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"       //
-    "    for the others.\n\n"                                                               //
-    "Signature:\n"                                                                          //
-    "  >>> def rmsds_packed(a, b, /, *, out=None, threads=1) -> Tensor: ...";
+char const doc_rmsds_packed[] =                                                                //
+    "rmsds_packed(a, b, /, *, out=None, rows_begin=0, rows_end=None, threads=1) -> Tensor\n\n" //
+    "Superposed RMSDs between every cloud of a and every cloud of b, point i matching\n"       //
+    "point i under the best rotation. Every pack must hold the same number of points.\n\n"     //
+    "Args:\n"                                                                                  //
+    "  a (ShapesPackedMatrix): Row clouds.\n"                                                  //
+    "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"                     //
+    "  out (array_like, optional): Writable C-contiguous [rows,columns] buffer of the\n"       //
+    "    output dtype, returned in place of a new Tensor.\n"                                   //
+    "  rows_begin (int, optional): First row cloud to score, defaulting to 0.\n"               //
+    "  rows_end (int, optional): Row cloud to stop before, defaulting to every row. The\n"     //
+    "    rows outside the range keep what out= held, or zeros in a new Tensor.\n"              //
+    "  threads (int, optional): Worker threads, defaulting to 1.\n"                            //
+    "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0.\n\n"        //
+    "With capabilities=gpu, packs from a.copy(capabilities=gpu) run on that GPU in one\n"      //
+    "launch, ignoring threads=. There out= is required, and the outputs are\n"                 //
+    "Tensor.copy(capabilities=gpu), DLPack GPU Tensors or buffers over managed or pinned\n"    //
+    "memory; Metal takes only the first, and float16 packs only. The runtime checks each\n"    //
+    "per call, raising BufferError for memory the device cannot reach.\n\n"                    //
+    "Returns:\n"                                                                               //
+    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"          //
+    "    for the others.\n\n"                                                                  //
+    "Signature:\n"                                                                             //
+    "  >>> def rmsds_packed(a, b, /, *, out=None, rows_begin=0, rows_end=None,\n"              //
+    "  ...                  threads=1) -> Tensor: ...";
 
 PyObject *api_rmsds_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -1011,7 +880,7 @@ PyObject *api_rmsds_packed(PyObject *self, PyObject *const *args, Py_ssize_t nar
 
 char const doc_hausdorffs_packed[] =                                                      //
     "hausdorffs_packed(a, b, /, *, rotations=None, limit=None, out=None, "                //
-    "threads=1) -> Tensor\n\n"                                                            //
+    "rows_begin=0, rows_end=None, threads=1) -> Tensor\n\n"                               //
     "Hausdorff distances between every cloud of a and every cloud of b.\n\n"              //
     "Each is max(maxᵢ minⱼ ‖aᵢ − S·bⱼ‖, maxⱼ minᵢ ‖aᵢ − S·bⱼ‖), the best of the 8\n"      //
     "sign flips S of the principal axes, zero between two empty clouds and infinite\n"    //
@@ -1026,12 +895,14 @@ char const doc_hausdorffs_packed[] =                                            
     "    early and report a lower bound that also lies past it, with that bound's flip\n" //
     "    in rotations. None scores every pair exactly.\n"                                 //
     "  out (array_like, optional): As in rmsds_packed().\n"                               //
+    "  rows_begin, rows_end (int, optional): As in rmsds_packed().\n"                     //
     "  threads (int, optional): As in rmsds_packed().\n\n"                                //
     "Returns:\n"                                                                          //
     "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"     //
     "    for the others.\n\n"                                                             //
     "Signature:\n"                                                                        //
     "  >>> def hausdorffs_packed(a, b, /, *, rotations=None, limit=None, out=None,\n"     //
+    "  ...                       rows_begin=0, rows_end=None,\n"                          //
     "  ...                       threads=1) -> Tensor: ...";
 
 PyObject *api_hausdorffs_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1041,7 +912,7 @@ PyObject *api_hausdorffs_packed(PyObject *self, PyObject *const *args, Py_ssize_
 
 char const doc_chamfers_packed[] =                                                                //
     "chamfers_packed(a, b, /, *, rotations=None, limit=None, workspace=None, out=None, "          //
-    "threads=1) -> Tensor\n\n"                                                                    //
+    "rows_begin=0, rows_end=None, threads=1) -> Tensor\n\n"                                       //
     "Chamfer distances between every cloud of a and every cloud of b.\n\n"                        //
     "Each is ½ × (meanᵢ minⱼ ‖aᵢ − S·bⱼ‖ + meanⱼ minᵢ ‖aᵢ − S·bⱼ‖), the best of the 8\n"          //
     "sign flips S of the principal axes, with the empty-cloud convention of\n"                    //
@@ -1056,13 +927,15 @@ char const doc_chamfers_packed[] =                                              
     "    the call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"   //
     "    allocates `fastest_bytes` itself, and on a GPU waits on the device to free it.\n"        //
     "  out (array_like, optional): As in rmsds_packed().\n"                                       //
+    "  rows_begin, rows_end (int, optional): As in rmsds_packed().\n"                             //
     "  threads (int, optional): As in rmsds_packed().\n\n"                                        //
     "Returns:\n"                                                                                  //
     "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"             //
     "    for the others.\n\n"                                                                     //
     "Signature:\n"                                                                                //
     "  >>> def chamfers_packed(a, b, /, *, rotations=None, limit=None, workspace=None,\n"         //
-    "  ...                     out=None, threads=1) -> Tensor: ...";
+    "  ...                     out=None, rows_begin=0, rows_end=None,\n"                          //
+    "  ...                     threads=1) -> Tensor: ...";
 
 PyObject *api_chamfers_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -1072,7 +945,7 @@ PyObject *api_chamfers_packed(PyObject *self, PyObject *const *args, Py_ssize_t 
 
 char const doc_wassersteinprocrustes_packed[] =                                                   //
     "wassersteinprocrustes_packed(a, b, /, *, rotations=None, workspace=None, "                   //
-    "out=None, threads=1) -> Tensor\n\n"                                                          //
+    "out=None, rows_begin=0, rows_end=None, threads=1) -> Tensor\n\n"                             //
     "Wasserstein-Procrustes distances between every cloud of a and every cloud of b.\n\n"         //
     "Each is the root mean squared distance of the exact optimal transport plan\n"                //
     "between uniform weights, after the rotation or reflection minimizing it,\n"                  //
@@ -1090,13 +963,15 @@ char const doc_wassersteinprocrustes_packed[] =                                 
     "    returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits on\n"  //
     "    the device to free it.\n"                                                                //
     "  out (array_like, optional): As in rmsds_packed().\n"                                       //
+    "  rows_begin, rows_end (int, optional): As in rmsds_packed().\n"                             //
     "  threads (int, optional): As in rmsds_packed().\n\n"                                        //
     "Returns:\n"                                                                                  //
     "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"             //
     "    for the others.\n\n"                                                                     //
     "Signature:\n"                                                                                //
     "  >>> def wassersteinprocrustes_packed(a, b, /, *, rotations=None, workspace=None,\n"        //
-    "  ...     out=None, threads=1) -> Tensor: ...";
+    "  ...     out=None, rows_begin=0, rows_end=None,\n"                                          //
+    "  ...     threads=1) -> Tensor: ...";
 
 PyObject *api_wassersteinprocrustes_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -1106,7 +981,7 @@ PyObject *api_wassersteinprocrustes_packed(PyObject *self, PyObject *const *args
 
 char const doc_gromovwassersteins_packed[] =                                                      //
     "gromovwassersteins_packed(a, b, /, *, rotations=None, workspace=None, "                      //
-    "out=None, threads=1) -> Tensor\n\n"                                                          //
+    "out=None, rows_begin=0, rows_end=None, threads=1) -> Tensor\n\n"                             //
     "Gromov-Wasserstein distances between every cloud of a and every cloud of b.\n\n"             //
     "Each compares the two clouds' own distance matrices under the best transport\n"              //
     "plan a fixed budget of Frank-Wolfe steps finds from the Wasserstein-Procrustes\n"            //
@@ -1124,13 +999,15 @@ char const doc_gromovwassersteins_packed[] =                                    
     "    returns; without it the call allocates `fastest_bytes` itself, and on a GPU waits on\n"  //
     "    the device to free it.\n"                                                                //
     "  out (array_like, optional): As in rmsds_packed().\n"                                       //
+    "  rows_begin, rows_end (int, optional): As in rmsds_packed().\n"                             //
     "  threads (int, optional): As in rmsds_packed().\n\n"                                        //
     "Returns:\n"                                                                                  //
     "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"             //
     "    for the others.\n\n"                                                                     //
     "Signature:\n"                                                                                //
     "  >>> def gromovwassersteins_packed(a, b, /, *, rotations=None, workspace=None,\n"           //
-    "  ...     out=None, threads=1) -> Tensor: ...";
+    "  ...     out=None, rows_begin=0, rows_end=None,\n"                                          //
+    "  ...     threads=1) -> Tensor: ...";
 
 PyObject *api_gromovwassersteins_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -1140,7 +1017,7 @@ PyObject *api_gromovwassersteins_packed(PyObject *self, PyObject *const *args, P
 
 char const doc_warpingprocrustes_packed[] =                                                        //
     "warpingprocrustes_packed(a, b, /, *, rotations=None, workspace=None, "                        //
-    "out=None, threads=1) -> Tensor\n\n"                                                           //
+    "out=None, rows_begin=0, rows_end=None, threads=1) -> Tensor\n\n"                              //
     "Warping-Procrustes distances between every chain of a and every chain of b.\n\n"              //
     "Each pair, taken in its canonical order so the result is symmetric, starts from\n"            //
     "the 4 proper axis flips of the packed frames, and each start runs 3 rounds of an\n"           //
@@ -1156,13 +1033,15 @@ char const doc_warpingprocrustes_packed[] =                                     
     "    With it the call allocates nothing and, on a GPU, enqueues and returns; without it the\n" //
     "    call allocates `fastest_bytes` itself, and on a GPU waits on the device to free it.\n"    //
     "  out (array_like, optional): As in rmsds_packed().\n"                                        //
+    "  rows_begin, rows_end (int, optional): As in rmsds_packed().\n"                              //
     "  threads (int, optional): As in rmsds_packed().\n\n"                                         //
     "Returns:\n"                                                                                   //
     "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"              //
     "    for the others.\n\n"                                                                      //
     "Signature:\n"                                                                                 //
     "  >>> def warpingprocrustes_packed(a, b, /, *, rotations=None, workspace=None,\n"             //
-    "  ...     out=None, threads=1) -> Tensor: ...";
+    "  ...     out=None, rows_begin=0, rows_end=None,\n"                                           //
+    "  ...     threads=1) -> Tensor: ...";
 
 PyObject *api_warpingprocrustes_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);

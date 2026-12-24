@@ -16,28 +16,21 @@
 extern "C" {
 #endif
 
-/** Point clouds packed one by one onto their principal axes, or a view over some of them.
- *  The table gives the number of clouds. Each pack records its own point count, so sizing
- *  a transport workspace for a slice considers only the clouds included in that slice. */
+/** Point clouds packed onto their principal axes. */
 typedef struct ShapesPackedMatrix {
     PyObject_VAR_HEAD
 
     /** Input dtype of every pack, f16, f32 or f64. */
     nk_dtype_t dtype;
 
-    /** Number of packed clouds, the pointers in @ref packs. */
-    nk_size_t clouds;
-
-    /** The matrix a view borrows its packs from, the unified Tensor @c copy gathered the table and
-     *  packs into, or NULL when @ref table holds them. */
+    /** The Tensor holding the device block, which kernels read. */
     PyObject *storage;
 
-    /** One pointer per pack, as the kernels take them: @ref table, the head of the Tensor in
-     *  @ref storage, or a run of the table of the matrix in @ref storage. */
-    void const **packs;
+    /** The host block of sizes and poses, on an @c nk_default_alignment_k boundary in @c bytes. */
+    nk_byte_t *host;
 
-    /** The table of a heap matrix, then its packs, or of a view in steps. */
-    void const *table[];
+    /** The object's variable size, one byte short of an alignment past the host block. */
+    nk_byte_t bytes[];
 } ShapesPackedMatrix;
 
 extern PyTypeObject *ShapesPackedMatrixType;

@@ -30,9 +30,9 @@
 
 #include "numkong/attention/blackwell.cuh" // `nk_f32x2_blackwell_`, `nk_f32x2_mul_blackwell_`, `_add_`
 #include "numkong/dots/blackwell.cuh"      // `nk_tmem_fence_after_blackwell_`
-#include "numkong/shapes/cuda.cuh" // `nk_shapes_accessible_cuda_`, `nk_rmsds_folded_f32_cuda_`
-#include "numkong/shapes/serial.h" // `nk_shapes_packed_header_f32_t`, `nk_shapes_alignment_k`
-#include "numkong/shapes/simt.cuh" // `nk_hausdorff_bound_packed_f16_simt_`
+#include "numkong/shapes/cuda.cuh"         // `nk_shapes_accessible_cuda_`, `nk_rmsds_folded_f32_cuda_`
+#include "numkong/shapes/serial.h"         // `nk_shapes_packed_header_f32_t`, `nk_shapes_alignment_k`
+#include "numkong/shapes/simt.cuh"         // `nk_hausdorff_bound_packed_f16_simt_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -75,18 +75,18 @@ typedef struct {
 
 /** One RMSD launch: the packs, the output, and the tiles every block walks. */
 typedef struct {
-    void const *const *a_packed;
-    void const *const *b_packed;
-    nk_f32_t *results;
+    nk_shapes_packs_t a_packed;
+    nk_shapes_packs_t b_packed;
+    void *results;
     nk_size_t rows, columns, results_stride;
     nk_size_t column_tiles, tiles;
 } nk_rmsds_schedule_blackwell_t;
 
 /** One Chamfer or Hausdorff launch: the packs, the outputs, and the pairs every warp walks. */
 typedef struct {
-    void const *const *a_packed;
-    void const *const *b_packed;
-    nk_f32_t *results;
+    nk_shapes_packs_t a_packed;
+    nk_shapes_packs_t b_packed;
+    void *results;
     nk_f32_t *rotations;
     nk_size_t rows, columns, results_stride;
     nk_f32_t limit;
@@ -180,9 +180,9 @@ NUMKONG_DEVICE void nk_rmsds_gather_f16_blackwell_(nk_rmsds_schedule_blackwell_t
         unsigned const frame = threadIdx.x & 31;
         nk_size_t const index = (rows_side ? row_begin : column_begin) + frame;
         int const inside = index < (rows_side ? schedule->rows : schedule->columns);
-        unsigned char const *pack = inside ? (unsigned char const *)(rows_side ? schedule->a_packed
-                                                                               : schedule->b_packed)[index]
-                                           : (unsigned char const *)NUMKONG_NULL;
+        nk_byte_t const *pack = inside ? (nk_byte_t const *)nk_shapes_pack_simt_(
+                                             rows_side ? schedule->a_packed : schedule->b_packed, index)
+                                       : (nk_byte_t const *)NUMKONG_NULL;
         int const matching = inside && ((nk_shapes_packed_header_f32_t const *)pack)->points == points;
         nk_f32_t const mark = inside && !matching ? __uint_as_float(0x7FC00000u) : 0;
         if (rows_side) shared->row_packs[frame] = matching ? pack : NUMKONG_NULL, shared->row_norms[frame] = mark;
@@ -389,14 +389,16 @@ NUMKONG_DEVICE void nk_shapes_write_best_flip_blackwell_(nk_shapes_schedule_blac
     for (unsigned flip = 1; flip != nk_shapes_flips_blackwell_k; ++flip)
         if (flip_distances[flip] < flip_distances[best_flip]) best_flip = flip;
     // A non-finite coordinate propagates as NaN, whatever its passes found
-    int const finite = nk_shapes_packs_finite_f16_simt_(schedule->a_packed[row], schedule->b_packed[column]);
+    int const finite = nk_shapes_packs_finite_f16_simt_(nk_shapes_pack_simt_(schedule->a_packed, row),
+                                                        nk_shapes_pack_simt_(schedule->b_packed, column));
     ((nk_f32_t *)((nk_byte_t *)schedule->results + row * schedule->results_stride))[column] =
         finite ? flip_distances[best_flip] : nk_f32_nan_();
     if (!schedule->rotations) return;
     nk_f32_t *rotation = schedule->rotations + (row * schedule->columns + column) * 9;
-    nk_shapes_packed_header_f32_t const *row_header = (nk_shapes_packed_header_f32_t const *)schedule->a_packed[row];
-    nk_shapes_packed_header_f32_t const *column_header =
-        (nk_shapes_packed_header_f32_t const *)schedule->b_packed[column];
+    nk_shapes_packed_header_f32_t const *row_header = (nk_shapes_packed_header_f32_t const *)nk_shapes_pack_simt_(
+        schedule->a_packed, row);
+    nk_shapes_packed_header_f32_t const *column_header = (nk_shapes_packed_header_f32_t const *)nk_shapes_pack_simt_(
+        schedule->b_packed, column);
     int const clouds = row_header->points && column_header->points;
     nk_f32_t row_axes[9], column_axes[9];
     nk_quaternion_to_mat3x3_f32_blackwell_(row_header->frame, row_axes);
@@ -574,7 +576,8 @@ static __global__ void __launch_bounds__(nk_shapes_threads_blackwell_k, 1)
     nk_rmsds_shared_blackwell_t *shared = (nk_rmsds_shared_blackwell_t *)nk_shared_aligned_ampere_(
         nk_rmsds_dynamic_shared_blackwell_, 1024);
     nk_u32_t const tensor_memory = nk_rmsds_initialize_blackwell_(shared);
-    nk_size_t const points = ((nk_shapes_packed_header_f32_t const *)schedule.a_packed[0])->points;
+    nk_size_t const points =
+        ((nk_shapes_packed_header_f32_t const *)nk_shapes_pack_simt_(schedule.a_packed, 0))->points;
     nk_size_t const axis_stride = nk_size_round_up_to_multiple_(points * sizeof(nk_f16_t), nk_shapes_alignment_k) /
                                   sizeof(nk_f16_t);
     nk_size_t slabs_issued = 0;
@@ -589,20 +592,30 @@ static __global__ void __launch_bounds__(nk_shapes_threads_blackwell_k, 1)
     if (threadIdx.x < 32) nk_tmem_dealloc_blackwell_(tensor_memory, nk_rmsds_tensor_columns_blackwell_k);
 }
 
-NUMKONG_API nk_status_t nk_rmsds_packed_f16_blackwell(void const *const *a_packed, nk_size_t rows,
-                                                      void const *const *b_packed, nk_size_t columns,
-                                                      nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
-                                                      nk_size_t results_stride, nk_stream_t stream) {
-    if (!rows || !columns) return nk_success_k;
+NUMKONG_API nk_status_t nk_rmsds_packed_f16_blackwell(void const *a_host, void const *a_device, void const *b_host,
+                                                      void const *b_device, nk_f32_t *results, nk_size_t results_stride,
+                                                      nk_size_t rows_begin, nk_size_t rows_end, nk_stream_t stream) {
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f32_t) - 1)) return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_cuda_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f32_t), NUMKONG_NULL, NUMKONG_NULL, 0, stream);
-    if (reached != nk_success_k) return reached;
     nk_rmsds_schedule_blackwell_t schedule;
-    schedule.a_packed = a_packed, schedule.b_packed = b_packed, schedule.results = results;
-    schedule.rows = rows, schedule.columns = columns, schedule.results_stride = results_stride;
-    schedule.column_tiles = nk_size_divide_round_up_(columns, nk_rmsds_frames_blackwell_k);
-    schedule.tiles = nk_size_divide_round_up_(rows, nk_rmsds_frames_blackwell_k) * schedule.column_tiles;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin);
+    schedule.b_packed = b_packed, schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns;
+    schedule.results_stride = results_stride;
+    nk_status_t const reached = nk_shapes_accessible_cuda_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, results_stride, sizeof(nk_f32_t),
+                                                           NUMKONG_NULL, NUMKONG_NULL, 0, stream);
+    if (reached != nk_success_k) return reached;
+    schedule.column_tiles = nk_size_divide_round_up_(schedule.columns, nk_rmsds_frames_blackwell_k);
+    schedule.tiles = nk_size_divide_round_up_(schedule.rows, nk_rmsds_frames_blackwell_k) * schedule.column_tiles;
     nk_size_t const shared_bytes = sizeof(nk_rmsds_shared_blackwell_t) + 1024;
     return nk_launch_resident_cuda_((void const *)nk_rmsds_packed_f16_blackwell_kernel_, nk_shapes_threads_blackwell_k,
                                     shared_bytes, schedule.tiles, &schedule, stream);
@@ -619,7 +632,8 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_blackwell_k, 1)
     nk_f32_t flip_distances[nk_shapes_flips_blackwell_k];
     for (nk_size_t pair = blockIdx.x; pair < schedule.rows * schedule.columns; pair += gridDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
-        nk_chamfer_flips_warp_packed_f16_blackwell_(schedule.a_packed[row], schedule.b_packed[column], schedule.limit,
+        nk_chamfer_flips_warp_packed_f16_blackwell_(nk_shapes_pack_simt_(schedule.a_packed, row),
+                                                    nk_shapes_pack_simt_(schedule.b_packed, column), schedule.limit,
                                                     threadIdx.x, flip_distances);
         if (threadIdx.x == 0) nk_shapes_write_best_flip_blackwell_(&schedule, row, column, flip_distances);
     }
@@ -630,7 +644,8 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_blackwell_k, 1)
     nk_f32_t flip_distances[nk_shapes_flips_blackwell_k];
     for (nk_size_t pair = blockIdx.x; pair < schedule.rows * schedule.columns; pair += gridDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
-        nk_hausdorff_flips_warp_packed_f16_blackwell_(schedule.a_packed[row], schedule.b_packed[column], schedule.limit,
+        nk_hausdorff_flips_warp_packed_f16_blackwell_(nk_shapes_pack_simt_(schedule.a_packed, row),
+                                                      nk_shapes_pack_simt_(schedule.b_packed, column), schedule.limit,
                                                       threadIdx.x, flip_distances);
         if (threadIdx.x == 0) nk_shapes_write_best_flip_blackwell_(&schedule, row, column, flip_distances);
     }
@@ -643,43 +658,65 @@ NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_blackwell(nk_size_t row
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_chamfers_packed_f16_blackwell(void const *const *a_packed, nk_size_t rows,
-                                                         void const *const *b_packed, nk_size_t columns,
-                                                         nk_size_t row_points, nk_size_t column_points,
-                                                         nk_f32_t *results, nk_size_t results_stride,
-                                                         nk_f32_t *rotations, nk_f32_t const *limit, void *workspace,
-                                                         nk_size_t workspace_bytes, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_chamfers_packed_f16_blackwell(void const *a_host, void const *a_device, void const *b_host,
+                                                         void const *b_device, nk_f32_t *results,
+                                                         nk_size_t results_stride, nk_size_t rows_begin,
+                                                         nk_size_t rows_end, nk_f32_t *rotations, nk_f32_t const *limit,
+                                                         void *workspace, nk_size_t workspace_bytes,
+                                                         nk_stream_t stream) {
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    if (!rows || !columns) return nk_success_k;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride | (nk_size_t)rotations) & (sizeof(nk_f32_t) - 1)) return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_cuda_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f32_t), rotations, NUMKONG_NULL, 0, stream);
-    if (reached != nk_success_k) return reached;
     nk_shapes_schedule_blackwell_t schedule;
-    schedule.a_packed = a_packed, schedule.b_packed = b_packed, schedule.results = results;
-    schedule.rotations = rotations, schedule.rows = rows, schedule.columns = columns;
-    schedule.results_stride = results_stride, schedule.limit = *limit;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    schedule.limit = *limit;
+    nk_status_t const reached = nk_shapes_accessible_cuda_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f32_t),
+                                                           schedule.rotations, NUMKONG_NULL, 0, stream);
+    if (reached != nk_success_k) return reached;
     return nk_launch_resident_cuda_((void const *)nk_chamfers_packed_f16_blackwell_kernel_, nk_shapes_lanes_blackwell_k,
-                                    0, rows * columns, &schedule, stream);
+                                    0, schedule.rows * schedule.columns, &schedule, stream);
 }
 
-NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_blackwell(void const *const *a_packed, nk_size_t rows,
-                                                           void const *const *b_packed, nk_size_t columns,
-                                                           nk_size_t row_points, nk_size_t column_points,
-                                                           nk_f32_t *results, nk_size_t results_stride,
-                                                           nk_f32_t *rotations, nk_f32_t const *limit,
-                                                           nk_stream_t stream) {
-    if (!rows || !columns) return nk_success_k;
+NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_blackwell(void const *a_host, void const *a_device, void const *b_host,
+                                                           void const *b_device, nk_f32_t *results,
+                                                           nk_size_t results_stride, nk_size_t rows_begin,
+                                                           nk_size_t rows_end, nk_f32_t *rotations,
+                                                           nk_f32_t const *limit, nk_stream_t stream) {
+    nk_shapes_packed_host_t const *const a_side = (nk_shapes_packed_host_t const *)a_host;
+    nk_shapes_packed_host_t const *const b_side = (nk_shapes_packed_host_t const *)b_host;
+    nk_shapes_packs_t const a_packed = nk_shapes_packs_serial_(a_device);
+    nk_shapes_packs_t const b_packed = nk_shapes_packs_serial_(b_device);
+    nk_size_t const rows = (nk_size_t)a_side->clouds;
+    nk_size_t const columns = (nk_size_t)b_side->clouds;
+    if (rows_end > rows) rows_end = rows;
+    if (rows_begin > rows_end) rows_begin = rows_end;
+    if (rows_begin == rows_end || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride | (nk_size_t)rotations) & (sizeof(nk_f32_t) - 1)) return nk_misaligned_k;
-    nk_status_t const reached = nk_shapes_accessible_cuda_(a_packed, rows, b_packed, columns, results, results_stride,
-                                                           sizeof(nk_f32_t), rotations, NUMKONG_NULL, 0, stream);
-    if (reached != nk_success_k) return reached;
     nk_shapes_schedule_blackwell_t schedule;
-    schedule.a_packed = a_packed, schedule.b_packed = b_packed, schedule.results = results;
-    schedule.rotations = rotations, schedule.rows = rows, schedule.columns = columns;
-    schedule.results_stride = results_stride, schedule.limit = *limit;
+    schedule.a_packed = nk_shapes_packs_from_simt_(a_packed, rows_begin), schedule.b_packed = b_packed;
+    schedule.results = (nk_byte_t *)results + rows_begin * results_stride;
+    schedule.rotations = rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL;
+    schedule.rows = rows_end - rows_begin, schedule.columns = columns, schedule.results_stride = results_stride;
+    schedule.limit = *limit;
+    nk_status_t const reached = nk_shapes_accessible_cuda_(a_host, a_device, b_host, b_device, schedule.results,
+                                                           schedule.rows, schedule.results_stride, sizeof(nk_f32_t),
+                                                           schedule.rotations, NUMKONG_NULL, 0, stream);
+    if (reached != nk_success_k) return reached;
     return nk_launch_resident_cuda_((void const *)nk_hausdorffs_packed_f16_blackwell_kernel_,
-                                    nk_shapes_lanes_blackwell_k, 0, rows * columns, &schedule, stream);
+                                    nk_shapes_lanes_blackwell_k, 0, schedule.rows * schedule.columns, &schedule,
+                                    stream);
 }
 #endif
 

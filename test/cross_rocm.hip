@@ -427,41 +427,53 @@ void run_cross_rocm_cases() {
                     nk_clearances_packed_f32_rocm);
     run_kernel_case(
         "nk_wassersteinprocrustes_packed_f32_rocm",
-        test_transport_packed<f32_t, nk_kernel_wassersteinprocrustes_packed_k, rocm_backend_t, warp_pack_f32_rocm>,
+        test_transport_packed<f32_t, nk_kernel_wassersteinprocrustes_packed_k, rocm_backend_t, device_pack_f32_rocm>,
         rocm, nk_wassersteinprocrustes_packed_workspace_f32_rocm, nk_wassersteinprocrustes_packed_f32_rocm);
     run_kernel_case(
         "nk_wassersteinprocrustes_packed_f16_rocm",
-        test_transport_packed<f16_t, nk_kernel_wassersteinprocrustes_packed_k, rocm_backend_t, warp_pack_f16_rocm>,
+        test_transport_packed<f16_t, nk_kernel_wassersteinprocrustes_packed_k, rocm_backend_t, device_pack_f16_rocm>,
         rocm, nk_wassersteinprocrustes_packed_workspace_f16_rocm, nk_wassersteinprocrustes_packed_f16_rocm);
     run_kernel_case("test_transport_concurrent<f32_t, rocm_backend_t>(nk_wassersteinprocrustes_packed_f32_rocm)",
                     test_transport_concurrent<f32_t, rocm_backend_t>, rocm,
                     nk_wassersteinprocrustes_packed_workspace_f32_rocm, nk_wassersteinprocrustes_packed_f32_rocm);
     run_kernel_case(
         "nk_gromovwassersteins_packed_f32_rocm",
-        test_transport_packed<f32_t, nk_kernel_gromovwassersteins_packed_k, rocm_backend_t, warp_pack_f32_rocm>, rocm,
+        test_transport_packed<f32_t, nk_kernel_gromovwassersteins_packed_k, rocm_backend_t, device_pack_f32_rocm>, rocm,
         nk_gromovwassersteins_packed_workspace_f32_rocm, nk_gromovwassersteins_packed_f32_rocm);
     run_kernel_case(
         "nk_gromovwassersteins_packed_f16_rocm",
-        test_transport_packed<f16_t, nk_kernel_gromovwassersteins_packed_k, rocm_backend_t, warp_pack_f16_rocm>, rocm,
+        test_transport_packed<f16_t, nk_kernel_gromovwassersteins_packed_k, rocm_backend_t, device_pack_f16_rocm>, rocm,
         nk_gromovwassersteins_packed_workspace_f16_rocm, nk_gromovwassersteins_packed_f16_rocm);
-    run_kernel_case("nk_rmsds_packed_f16_rocm", test_rmsds_packed<f16_t, rocm_backend_t, warp_pack_f16_rocm>, rocm,
+    run_kernel_case("nk_rmsds_packed_f16_rocm", test_rmsds_packed<f16_t, rocm_backend_t, device_pack_f16_rocm>, rocm,
                     nk_rmsds_packed_f16_rocm);
     run_kernel_case("nk_hausdorffs_packed_f16_rocm",
-                    test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, rocm_backend_t, warp_pack_f16_rocm>, rocm,
+                    test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, rocm_backend_t, device_pack_f16_rocm>, rocm,
                     nk_hausdorffs_packed_f16_rocm);
     run_kernel_case("nk_chamfers_packed_f16_rocm",
-                    test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, rocm_backend_t, warp_pack_f16_rocm>, rocm,
+                    test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, rocm_backend_t, device_pack_f16_rocm>, rocm,
                     nk_chamfers_packed_f16_rocm);
-    run_kernel_case("nk_rmsds_packed_f32_rocm", test_rmsds_packed<f32_t, rocm_backend_t, warp_pack_f32_rocm>, rocm,
+    run_kernel_case("nk_rmsds_packed_f32_rocm", test_rmsds_packed<f32_t, rocm_backend_t, device_pack_f32_rocm>, rocm,
                     nk_rmsds_packed_f32_rocm);
     run_kernel_case("nk_hausdorffs_packed_f32_rocm",
-                    test_shapes_flips<f32_t, nk_kernel_hausdorffs_packed_k, rocm_backend_t, warp_pack_f32_rocm>, rocm,
+                    test_shapes_flips<f32_t, nk_kernel_hausdorffs_packed_k, rocm_backend_t, device_pack_f32_rocm>, rocm,
                     nk_hausdorffs_packed_f32_rocm);
     run_kernel_case("nk_chamfers_packed_f32_rocm",
-                    test_shapes_flips<f32_t, nk_kernel_chamfers_packed_k, rocm_backend_t, warp_pack_f32_rocm>, rocm,
+                    test_shapes_flips<f32_t, nk_kernel_chamfers_packed_k, rocm_backend_t, device_pack_f32_rocm>, rocm,
                     nk_chamfers_packed_f32_rocm);
     run_kernel_case("nk_rmsds_packed_f64_rocm", test_rmsds_packed<f64_t, rocm_backend_t>, rocm,
                     nk_rmsds_packed_f64_rocm);
+    run_kernel_case("nk_shapes_pack_f64_rocm", test_shapes_pack_device<f64_t, rocm_backend_t>, rocm,
+                    nk_shapes_pack_size_f64_rocm, nk_shapes_pack_f64_rocm, nk_shapes_pack_normalized_f64_rocm);
+    run_kernel_case("nk_shapes_pack_f32_rocm", test_shapes_pack_device<f32_t, rocm_backend_t>, rocm,
+                    nk_shapes_pack_size_f32_rocm, nk_shapes_pack_f32_rocm, nk_shapes_pack_normalized_f32_rocm);
+    run_kernel_case("nk_shapes_pack_f16_rocm", test_shapes_pack_device<f16_t, rocm_backend_t>, rocm,
+                    nk_shapes_pack_size_f16_rocm, nk_shapes_pack_f16_rocm, nk_shapes_pack_normalized_f16_rocm);
+    run_kernel_case("test_shapes_rows<f32_t, rocm_backend_t>(nk_hausdorffs_packed_f32_rocm)",
+                    test_shapes_rows<f32_t, nk_kernel_hausdorffs_packed_k, rocm_backend_t>, rocm, nullptr,
+                    nk_hausdorffs_packed_f32_rocm);
+    run_kernel_case("test_shapes_rows<f32_t, rocm_backend_t>(nk_wassersteinprocrustes_packed_f32_rocm)",
+                    test_shapes_rows<f32_t, nk_kernel_wassersteinprocrustes_packed_k, rocm_backend_t>, rocm,
+                    nk_wassersteinprocrustes_packed_workspace_f32_rocm, nk_wassersteinprocrustes_packed_f32_rocm);
     run_kernel_case("nk_alignment_f64_rocm", test_alignments_device<f64_t, rocm_backend_t>, rocm,
                     nk_alignment_workspace_f64_rocm, nk_alignment_f64_rocm, nk_warping_f64_rocm);
     run_kernel_case("nk_alignment_f32_rocm", test_alignments_device<f32_t, rocm_backend_t>, rocm,

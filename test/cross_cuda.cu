@@ -10,7 +10,7 @@
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
 #include "backend_cuda.hpp" // `expect_device_success`
-#include "cross_device.hpp" // `warp_pack_f16_cuda`
+#include "cross_device.hpp" // `device_pack_f16_cuda`
 #include "geospatial.hpp"   // `test_geodesics_packed`, `test_terrain_packed`
 
 #if NUMKONG_ARCH_CUDA_
@@ -471,6 +471,53 @@ error_stats_t test_attention_warmed_calls(pack_size_kernel_type_ packed_size_fn,
     return stats;
 }
 
+/** The device pack, and the RMSD, Hausdorff and Wasserstein-Procrustes verbs over its blocks,
+ *  each through @ref expect_warmed_calls_clean on managed points, device blocks and outputs, and
+ *  on a managed workspace sized for their clouds. */
+error_stats_t test_shapes_warmed_calls() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    auto backend = make_backend<cuda_backend_t>();
+    split_mix_generator_t generator(case_stream_key());
+    std::size_t const points = test_run.settings.shape_points, clouds = 16;
+    auto coordinates = make_vector<f32_t>(backend, clouds * points * 3);
+    fill_random(generator, coordinates);
+    std::vector<std::uint32_t> const offsets = back_to_back_offsets(clouds, points);
+    nk_workspace_t pack_workspace {}, workspace {};
+    if (!stats.expect_status(nk_shapes_pack_size_f32_cuda(offsets.data(), clouds, &pack_workspace))) return stats;
+    backend.call(nk_wassersteinprocrustes_packed_workspace_f32_cuda, nk_size_t(points), nk_size_t(points), &workspace);
+    if (!stats.expect_status(backend.synchronize())) return stats;
+    // The verbs read the host block on the host, so it is pinned rather than managed
+    nk::byte_t *pinned = nullptr;
+    if (!stats.expect_true(cudaMallocHost(&pinned, pack_workspace.host.fastest_bytes) == cudaSuccess,
+                           "cudaMallocHost failed"))
+        return stats;
+    std::unique_ptr<nk::byte_t, cudaError_t (*)(void *)> const host(pinned, cudaFreeHost);
+    auto device = make_vector<nk::byte_t>(backend, pack_workspace.device.fastest_bytes),
+         scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
+    auto distances = make_vector<f64_t>(backend, clouds * clouds);
+    auto rotations = make_vector<f32_t>(backend, clouds * clouds * 9);
+    nk_f64_t const limit = std::numeric_limits<nk_f64_t>::infinity();
+    std::size_t const stride = clouds * sizeof(nk_f64_t);
+    expect_warmed_calls_clean(stats, backend, "pack", [&] {
+        backend.call(nk_shapes_pack_f32_cuda, coordinates.raw_values_data(), offsets.data(), clouds, host.get(),
+                     device.data(), std::size_t(0), clouds);
+    });
+    expect_warmed_calls_clean(stats, backend, "rmsds", [&] {
+        backend.call(nk_rmsds_packed_f32_cuda, host.get(), device.data(), host.get(), device.data(),
+                     distances.raw_values_data(), stride, std::size_t(0), clouds);
+    });
+    expect_warmed_calls_clean(stats, backend, "hausdorffs", [&] {
+        backend.call(nk_hausdorffs_packed_f32_cuda, host.get(), device.data(), host.get(), device.data(),
+                     distances.raw_values_data(), stride, std::size_t(0), clouds, rotations.raw_values_data(), &limit);
+    });
+    expect_warmed_calls_clean(stats, backend, "wassersteinprocrustes", [&] {
+        backend.call(nk_wassersteinprocrustes_packed_f32_cuda, host.get(), device.data(), host.get(), device.data(),
+                     distances.raw_values_data(), stride, std::size_t(0), clouds, rotations.raw_values_data(),
+                     static_cast<void *>(scratch.data()), workspace.device.fastest_bytes);
+    });
+    return stats;
+}
+
 void run_cross_cuda_cases() {
     auto const cuda = nk_cap_cuda_k;
     run_kernel_case("test_dots_warmed_calls<bf16_t>(nk_dots_packed_bf16_cuda)", test_dots_warmed_calls<bf16_t>, cuda,
@@ -890,41 +937,55 @@ void run_cross_cuda_cases() {
                     nk_attention_rope_e4m3_cuda);
     run_kernel_case(
         "nk_wassersteinprocrustes_packed_f32_cuda",
-        test_transport_packed<f32_t, nk_kernel_wassersteinprocrustes_packed_k, cuda_backend_t, warp_pack_f32_cuda>,
+        test_transport_packed<f32_t, nk_kernel_wassersteinprocrustes_packed_k, cuda_backend_t, device_pack_f32_cuda>,
         cuda, nk_wassersteinprocrustes_packed_workspace_f32_cuda, nk_wassersteinprocrustes_packed_f32_cuda);
     run_kernel_case(
         "nk_wassersteinprocrustes_packed_f16_cuda",
-        test_transport_packed<f16_t, nk_kernel_wassersteinprocrustes_packed_k, cuda_backend_t, warp_pack_f16_cuda>,
+        test_transport_packed<f16_t, nk_kernel_wassersteinprocrustes_packed_k, cuda_backend_t, device_pack_f16_cuda>,
         cuda, nk_wassersteinprocrustes_packed_workspace_f16_cuda, nk_wassersteinprocrustes_packed_f16_cuda);
     run_kernel_case("test_transport_concurrent<f32_t, cuda_backend_t>(nk_wassersteinprocrustes_packed_f32_cuda)",
                     test_transport_concurrent<f32_t, cuda_backend_t>, cuda,
                     nk_wassersteinprocrustes_packed_workspace_f32_cuda, nk_wassersteinprocrustes_packed_f32_cuda);
     run_kernel_case(
         "nk_gromovwassersteins_packed_f32_cuda",
-        test_transport_packed<f32_t, nk_kernel_gromovwassersteins_packed_k, cuda_backend_t, warp_pack_f32_cuda>, cuda,
+        test_transport_packed<f32_t, nk_kernel_gromovwassersteins_packed_k, cuda_backend_t, device_pack_f32_cuda>, cuda,
         nk_gromovwassersteins_packed_workspace_f32_cuda, nk_gromovwassersteins_packed_f32_cuda);
     run_kernel_case(
         "nk_gromovwassersteins_packed_f16_cuda",
-        test_transport_packed<f16_t, nk_kernel_gromovwassersteins_packed_k, cuda_backend_t, warp_pack_f16_cuda>, cuda,
+        test_transport_packed<f16_t, nk_kernel_gromovwassersteins_packed_k, cuda_backend_t, device_pack_f16_cuda>, cuda,
         nk_gromovwassersteins_packed_workspace_f16_cuda, nk_gromovwassersteins_packed_f16_cuda);
-    run_kernel_case("nk_rmsds_packed_f16_cuda", test_rmsds_packed<f16_t, cuda_backend_t, warp_pack_f16_cuda>, cuda,
+    run_kernel_case("nk_rmsds_packed_f16_cuda", test_rmsds_packed<f16_t, cuda_backend_t, device_pack_f16_cuda>, cuda,
                     nk_rmsds_packed_f16_cuda);
     run_kernel_case("nk_hausdorffs_packed_f16_cuda",
-                    test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t, warp_pack_f16_cuda>, cuda,
+                    test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t, device_pack_f16_cuda>, cuda,
                     nk_hausdorffs_packed_f16_cuda);
     run_kernel_case("nk_chamfers_packed_f16_cuda",
-                    test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, cuda_backend_t, warp_pack_f16_cuda>, cuda,
+                    test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, cuda_backend_t, device_pack_f16_cuda>, cuda,
                     nk_chamfers_packed_f16_cuda);
-    run_kernel_case("nk_rmsds_packed_f32_cuda", test_rmsds_packed<f32_t, cuda_backend_t, warp_pack_f32_cuda>, cuda,
+    run_kernel_case("nk_rmsds_packed_f32_cuda", test_rmsds_packed<f32_t, cuda_backend_t, device_pack_f32_cuda>, cuda,
                     nk_rmsds_packed_f32_cuda);
     run_kernel_case("nk_hausdorffs_packed_f32_cuda",
-                    test_shapes_flips<f32_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t, warp_pack_f32_cuda>, cuda,
+                    test_shapes_flips<f32_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t, device_pack_f32_cuda>, cuda,
                     nk_hausdorffs_packed_f32_cuda);
     run_kernel_case("nk_chamfers_packed_f32_cuda",
-                    test_shapes_flips<f32_t, nk_kernel_chamfers_packed_k, cuda_backend_t, warp_pack_f32_cuda>, cuda,
+                    test_shapes_flips<f32_t, nk_kernel_chamfers_packed_k, cuda_backend_t, device_pack_f32_cuda>, cuda,
                     nk_chamfers_packed_f32_cuda);
     run_kernel_case("nk_rmsds_packed_f64_cuda", test_rmsds_packed<f64_t, cuda_backend_t>, cuda,
                     nk_rmsds_packed_f64_cuda);
+    run_kernel_case("test_shapes_warmed_calls(nk_wassersteinprocrustes_packed_f32_cuda)", test_shapes_warmed_calls,
+                    cuda);
+    run_kernel_case("nk_shapes_pack_f64_cuda", test_shapes_pack_device<f64_t, cuda_backend_t>, cuda,
+                    nk_shapes_pack_size_f64_cuda, nk_shapes_pack_f64_cuda, nk_shapes_pack_normalized_f64_cuda);
+    run_kernel_case("nk_shapes_pack_f32_cuda", test_shapes_pack_device<f32_t, cuda_backend_t>, cuda,
+                    nk_shapes_pack_size_f32_cuda, nk_shapes_pack_f32_cuda, nk_shapes_pack_normalized_f32_cuda);
+    run_kernel_case("nk_shapes_pack_f16_cuda", test_shapes_pack_device<f16_t, cuda_backend_t>, cuda,
+                    nk_shapes_pack_size_f16_cuda, nk_shapes_pack_f16_cuda, nk_shapes_pack_normalized_f16_cuda);
+    run_kernel_case("test_shapes_rows<f32_t, cuda_backend_t>(nk_hausdorffs_packed_f32_cuda)",
+                    test_shapes_rows<f32_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t>, cuda, nullptr,
+                    nk_hausdorffs_packed_f32_cuda);
+    run_kernel_case("test_shapes_rows<f32_t, cuda_backend_t>(nk_wassersteinprocrustes_packed_f32_cuda)",
+                    test_shapes_rows<f32_t, nk_kernel_wassersteinprocrustes_packed_k, cuda_backend_t>, cuda,
+                    nk_wassersteinprocrustes_packed_workspace_f32_cuda, nk_wassersteinprocrustes_packed_f32_cuda);
     run_kernel_case("nk_alignment_f64_cuda", test_alignments_device<f64_t, cuda_backend_t>, cuda,
                     nk_alignment_workspace_f64_cuda, nk_alignment_f64_cuda, nk_warping_f64_cuda);
     run_kernel_case("nk_alignment_f32_cuda", test_alignments_device<f32_t, cuda_backend_t>, cuda,
@@ -2044,13 +2105,13 @@ void run_cross_cuda_cases() {
                     nk_attention_pack_size_bf16_blackwell, nk_attention_pack_bf16_blackwell,
                     with_workspace(nk_attention_packed_gradients_bf16_blackwell,
                                    nk_attention_packed_gradients_workspace_bf16_blackwell));
-    run_kernel_case("nk_rmsds_packed_f16_blackwell", test_rmsds_packed<f16_t, cuda_backend_t, warp_pack_f16_cuda>,
+    run_kernel_case("nk_rmsds_packed_f16_blackwell", test_rmsds_packed<f16_t, cuda_backend_t, device_pack_f16_cuda>,
                     blackwell, nk_rmsds_packed_f16_blackwell);
     run_kernel_case("nk_chamfers_packed_f16_blackwell",
-                    test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, cuda_backend_t, warp_pack_f16_cuda>,
+                    test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, cuda_backend_t, device_pack_f16_cuda>,
                     blackwell, nk_chamfers_packed_f16_blackwell);
     run_kernel_case("nk_hausdorffs_packed_f16_blackwell",
-                    test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t, warp_pack_f16_cuda>,
+                    test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t, device_pack_f16_cuda>,
                     blackwell, nk_hausdorffs_packed_f16_blackwell);
 #endif // NUMKONG_TARGET_BLACKWELL
 
