@@ -1631,10 +1631,11 @@ struct tier_clouds {
         result.buffers.reserve(clouds.size());
         for (std::span<scalar_type_ const> cloud : clouds) {
             nk_size_t const points = cloud.size() / 3;
-            nk_size_t bytes = 0;
-            if (nk_status_t status = pack_size(points, &bytes); status != nk_success_k)
+            nk_workspace_t workspace {};
+            if (nk_status_t status = pack_size(points, &workspace); status != nk_success_k)
                 return {{}, static_cast<nk::status_t>(status)};
-            auto [buffer, buffer_status] = nk::vector<nk::byte_t, allocator_type_>::uninitialized(bytes, alloc);
+            auto [buffer, buffer_status] = nk::vector<nk::byte_t, allocator_type_>::uninitialized(
+                workspace.device.fastest_bytes, alloc);
             if (nk::failed(buffer_status)) return {{}, buffer_status};
             typename scalar_type_::raw_t const *input = reinterpret_cast<typename scalar_type_::raw_t const *>(
                 cloud.data());
@@ -2132,11 +2133,11 @@ inline bool raised_invalid_flag() noexcept {
 template <typename launch_type_, typename check_type_>
 bool expect_workspace_sizes(error_stats_t &stats, nk_workspace_t workspace, std::span<nk::byte_t> scratch,
                             launch_type_ launch, check_type_ check) noexcept {
-    if (!stats.expect_true(workspace.smallest_bytes <= workspace.fastest_bytes,
+    if (!stats.expect_true(workspace.device.smallest_bytes <= workspace.device.fastest_bytes,
                            "smallest workspace exceeds fastest workspace"))
         return false;
-    if (workspace.fastest_bytes && !stats.expect_true(scratch.size() > workspace.fastest_bytes,
-                                                      "workspace lacks the extra byte for the upper bound test"))
+    if (workspace.device.fastest_bytes && !stats.expect_true(scratch.size() > workspace.device.fastest_bytes,
+                                                             "workspace lacks the extra byte for the upper bound test"))
         return false;
     auto const launch_with = [&](std::size_t bytes) {
         return launch(bytes ? scratch.first(bytes) : std::span<nk::byte_t> {});
@@ -2149,18 +2150,19 @@ bool expect_workspace_sizes(error_stats_t &stats, nk_workspace_t workspace, std:
         check();
         return true;
     };
-    std::size_t const span = workspace.fastest_bytes - workspace.smallest_bytes;
-    if (workspace.smallest_bytes != 0) // just below the least it accepts
-        expect_refused(workspace.smallest_bytes - 1);
-    if (span > 1 && workspace.bytes_per_slot == 0) expect_refused(workspace.fastest_bytes - 1);
-    if (!expect_runs(workspace.smallest_bytes)) return false;
-    if (workspace.bytes_per_slot) {
-        if (span > workspace.bytes_per_slot && !expect_runs(workspace.smallest_bytes + workspace.bytes_per_slot))
+    std::size_t const span = workspace.device.fastest_bytes - workspace.device.smallest_bytes;
+    if (workspace.device.smallest_bytes != 0) // just below the least it accepts
+        expect_refused(workspace.device.smallest_bytes - 1);
+    if (span > 1 && workspace.device.bytes_per_slot == 0) expect_refused(workspace.device.fastest_bytes - 1);
+    if (!expect_runs(workspace.device.smallest_bytes)) return false;
+    if (workspace.device.bytes_per_slot) {
+        if (span > workspace.device.bytes_per_slot &&
+            !expect_runs(workspace.device.smallest_bytes + workspace.device.bytes_per_slot))
             return false;
-        if (span > 1 && !expect_runs(workspace.fastest_bytes - 1)) return false;
+        if (span > 1 && !expect_runs(workspace.device.fastest_bytes - 1)) return false;
     }
-    if (span != 0 && !expect_runs(workspace.fastest_bytes)) return false;
-    return workspace.fastest_bytes == 0 || expect_runs(workspace.fastest_bytes + 1);
+    if (span != 0 && !expect_runs(workspace.device.fastest_bytes)) return false;
+    return workspace.device.fastest_bytes == 0 || expect_runs(workspace.device.fastest_bytes + 1);
 }
 
 /** The band an alignment case restricts its rows to. */

@@ -120,9 +120,9 @@ nk_status_t warp_pack_f32_rocm(nk_f32_t const *points, nk_size_t count, void *pa
 template <typename scalar_type_, auto pack_, typename backend_type_>
 nk::expected<tier_clouds<scalar_type_, typename backend_type_::template allocator<nk::byte_t>>> device_packs(
     backend_type_ const &backend, std::vector<std::span<scalar_type_ const>> const &clouds) {
-    auto const pack_size = [](nk_size_t points, nk_size_t *bytes) noexcept {
+    auto const pack_size = [](nk_size_t points, nk_workspace_t *workspace) noexcept {
         auto const [size, status] = nk::shapes_pack_size<scalar_type_>(points);
-        *bytes = size;
+        nk_workspace_fill_device_(workspace, size, size, 0);
         return static_cast<nk_status_t>(status);
     };
     return tier_clouds<scalar_type_, typename backend_type_::template allocator<nk::byte_t>>::make(
@@ -280,11 +280,11 @@ void check_alignments_device_case(error_stats_t &stats, backend_type_ &backend, 
     using raw_t = typename scalar_type_::raw_t;
     std::uniform_real_distribution<nk_f64_t> uniform(-1, 1);
     std::size_t const largest = 96;
-    nk_workspace_t record;
-    if (!stats.expect_status(workspace_query(largest, largest, &record, backend.stream))) return;
+    nk_workspace_t workspace;
+    if (!stats.expect_status(workspace_query(largest, largest, &workspace, backend.stream))) return;
     bool const warping = test_case.routine == alignments_device_routine_t::warping_k;
-    auto const [oracle_record, oracle_status] = warping ? nk::warping_workspace<scalar_type_>(largest, largest)
-                                                        : nk::alignment_workspace<scalar_type_>(largest, largest);
+    auto const [oracle_workspace, oracle_status] = warping ? nk::warping_workspace<scalar_type_>(largest, largest)
+                                                           : nk::alignment_workspace<scalar_type_>(largest, largest);
     if (!stats.expect_status(oracle_status)) return;
     auto matrix = make_vector<scalar_type_>(backend, largest * largest);
     auto begins = make_vector<nk::u32_t>(backend, largest), ends = make_vector<nk::u32_t>(backend, largest);
@@ -292,9 +292,9 @@ void check_alignments_device_case(error_stats_t &stats, backend_type_ &backend, 
          path_columns = make_vector<nk::u32_t>(backend, 2 * largest);
     auto counts = make_vector<nk::u64_t>(backend, 1);
     auto results = make_vector<f64_t>(backend, 1);
-    auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+    auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
     std::vector<nk_u32_t> oracle_rows(2 * largest), oracle_columns(2 * largest);
-    auto oracle_workspace = make_vector<nk::byte_t>(oracle_record.fastest_bytes);
+    auto oracle_scratch = make_vector<nk::byte_t>(oracle_workspace.device.fastest_bytes);
     raw_t *cells = matrix.raw_values_data();
     nk_u32_t *band_begins = begins.raw_values_data();
     nk_u32_t *band_ends = ends.raw_values_data();
@@ -323,11 +323,11 @@ void check_alignments_device_case(error_stats_t &stats, backend_type_ &backend, 
     nk_u32_t const *device_ends = banded ? band_ends : nullptr;
     if (warping)
         backend.call(warp, cells, rows, columns, columns * sizeof(raw_t), device_begins, device_ends, rows_out,
-                     columns_out, rows + columns, count_out, result_out, workspace.data(), workspace.size_bytes());
+                     columns_out, rows + columns, count_out, result_out, scratch.data(), scratch.size_bytes());
     else
         backend.call(alignment, cells, rows, columns, columns * sizeof(raw_t), device_begins, device_ends, gap_open,
-                     gap_extend, rows_out, columns_out, rows + columns, count_out, result_out, workspace.data(),
-                     workspace.size_bytes());
+                     gap_extend, rows_out, columns_out, rows + columns, count_out, result_out, scratch.data(),
+                     scratch.size_bytes());
     if (!stats.expect_status(backend.synchronize())) return;
     if (invalid) {
         stats.expect_true(std::isnan(*result_out) && *count_out == 0, "an invalid band on a device gave a number");
@@ -340,12 +340,11 @@ void check_alignments_device_case(error_stats_t &stats, backend_type_ &backend, 
         oracle_path_columns {oracle_columns.data(), rows + columns};
     nk_size_t oracle_count = 0;
     f64_t oracle_result;
-    nk::status_t const status = warping
-                                    ? nk::warping(similarities, oracle_begins, oracle_ends, oracle_path_rows,
-                                                  oracle_path_columns, oracle_count, oracle_result, oracle_workspace)
-                                    : nk::alignment(similarities, oracle_begins, oracle_ends, f64_t(gap_open),
-                                                    f64_t(gap_extend), oracle_path_rows, oracle_path_columns,
-                                                    oracle_count, oracle_result, oracle_workspace);
+    nk::status_t const status = warping ? nk::warping(similarities, oracle_begins, oracle_ends, oracle_path_rows,
+                                                      oracle_path_columns, oracle_count, oracle_result, oracle_scratch)
+                                        : nk::alignment(similarities, oracle_begins, oracle_ends, f64_t(gap_open),
+                                                        f64_t(gap_extend), oracle_path_rows, oracle_path_columns,
+                                                        oracle_count, oracle_result, oracle_scratch);
     if (!stats.expect_status(status)) return;
     stats.error_bound = nk_alignments_error_bound(scalar_type_::dtype(), rows, columns);
     stats.accumulate(f64_t(*result_out), tracked<f64_t>(oracle_result, (nk_f64_t)magnitude));
@@ -360,21 +359,21 @@ template <typename scalar_type_, typename backend_type_>
 void check_alignments_device_nan(error_stats_t &stats, backend_type_ &backend, auto workspace_query, auto warp) {
     using raw_t = typename scalar_type_::raw_t;
     std::size_t const largest = 2;
-    nk_workspace_t record;
-    if (!stats.expect_status(workspace_query(largest, largest, &record, backend.stream))) return;
+    nk_workspace_t workspace;
+    if (!stats.expect_status(workspace_query(largest, largest, &workspace, backend.stream))) return;
     auto matrix = make_vector<scalar_type_>(backend, largest * largest);
     auto path_rows = make_vector<nk::u32_t>(backend, 2 * largest),
          path_columns = make_vector<nk::u32_t>(backend, 2 * largest);
     auto counts = make_vector<nk::u64_t>(backend, 1);
     auto results = make_vector<f64_t>(backend, 1);
-    auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+    auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
     raw_t *cells = matrix.raw_values_data();
     nk_size_t *count_out = reinterpret_cast<nk_size_t *>(counts.raw_values_data());
     nk_f64_t *result_out = results.raw_values_data();
     for (std::size_t cell = 0; cell != 4; ++cell) cells[cell] = (raw_t)1;
     cells[0] = (raw_t)NAN;
     backend.call(warp, cells, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.raw_values_data(),
-                 path_columns.raw_values_data(), 4, count_out, result_out, workspace.data(), workspace.size_bytes());
+                 path_columns.raw_values_data(), 4, count_out, result_out, scratch.data(), scratch.size_bytes());
     if (stats.expect_status(backend.synchronize()))
         stats.expect_true(std::isnan(*result_out) && *count_out == 0, "a NaN cell on a device gave a number");
 }
@@ -493,12 +492,12 @@ error_stats_t test_superposition_device(auto superposition) {
 template <auto workspace_query_, auto kernel_>
 inline constexpr auto warpingprocrustes_batched =
     [](auto &backend, void const *const *packs, std::size_t chains, std::size_t largest, auto *results) noexcept {
-        nk_workspace_t record;
-        nk_status_t const status = workspace_query_(largest, largest, &record, backend.stream);
+        nk_workspace_t workspace;
+        nk_status_t const status = workspace_query_(largest, largest, &workspace, backend.stream);
         if (status != nk_success_k) return status;
-        auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
         backend.call(kernel_, packs, chains, packs, chains, largest, largest, results, chains * sizeof(*results),
-                     nullptr, workspace.data(), workspace.size_bytes());
+                     nullptr, scratch.data(), scratch.size_bytes());
         return backend.synchronize();
     };
 
@@ -532,13 +531,14 @@ error_stats_t test_warpingprocrustes_device(auto score) {
     if (!stats.expect_status(nk::shapes_pack(nk::matrix_view<scalar_type_>(points),
                                              nk::vector_view<std::uint32_t> {offsets, chains + 1}, oracle_packs)))
         return stats;
-    auto const [oracle_record, oracle_status] = nk::warpingprocrustes_packed_workspace<scalar_type_>(largest, largest);
+    auto const [oracle_workspace, oracle_status] = nk::warpingprocrustes_packed_workspace<scalar_type_>(largest,
+                                                                                                        largest);
     if (!stats.expect_status(oracle_status)) return stats;
-    auto oracle_workspace = make_vector<nk::byte_t>(oracle_record.fastest_bytes);
+    auto oracle_scratch = make_vector<nk::byte_t>(oracle_workspace.device.fastest_bytes);
     std::vector<distance_t> expected(chains * chains);
     if (!stats.expect_status(nk::warpingprocrustes_packed(oracle_packs, oracle_packs,
                                                           nk::matrix_span<distance_t> {expected.data(), chains, chains},
-                                                          nk::tensor_span<f32_t, 4> {}, oracle_workspace)))
+                                                          nk::tensor_span<f32_t, 4> {}, oracle_scratch)))
         return stats;
     nk_f64_t const spread = 16 * largest;
     nk_f64_t const bound = std::sqrt(nk_warpingprocrustes_error_bound(scalar_type_::dtype(), 2 * largest).magnitude) *
@@ -794,16 +794,17 @@ error_stats_t test_transport_packed(workspace_query_type_ workspace_query, kerne
     auto backend = make_backend<backend_type_>();
     split_mix_generator_t generator(case_stream_key());
     std::size_t const points = test_run.settings.shape_points, rows = 5, columns = 7, largest = points + 3;
-    nk_workspace_t record {};
-    backend.call(workspace_query, nk_size_t(points), NUMKONG_SIZE_MAX, &record);
+    nk_workspace_t workspace {};
+    backend.call(workspace_query, nk_size_t(points), NUMKONG_SIZE_MAX, &workspace);
     stats.expect_true(backend.synchronize() == nk_unexpected_dimensions_k, "a cloud past every size was sized");
-    backend.call(workspace_query, nk_size_t(largest), nk_size_t(largest), &record);
+    backend.call(workspace_query, nk_size_t(largest), nk_size_t(largest), &workspace);
     if (!stats.expect_status(backend.synchronize())) return stats;
-    nk_size_t const bytes = record.fastest_bytes;
+    nk_size_t const bytes = workspace.device.fastest_bytes;
     // Room for the record's sizes past its fastest: 5 slots, or 5 bytes for a fixed size
-    auto storage = make_vector<nk::byte_t>(backend, bytes + 5 * nk::max_of<nk_size_t>(record.bytes_per_slot, 1));
-    std::span<nk::byte_t> const workspace = storage;
-    auto const fastest = workspace.first(bytes);
+    auto storage = make_vector<nk::byte_t>(backend,
+                                           bytes + 5 * nk::max_of<nk_size_t>(workspace.device.bytes_per_slot, 1));
+    std::span<nk::byte_t> const scratch = storage;
+    auto const fastest = scratch.first(bytes);
     auto results = make_vector<distance_t>(backend, rows * columns);
     auto sized_results = make_vector<distance_t>(backend, rows * columns);
     auto sized_rotations = make_vector<f32_t>(backend, rows * columns * 9);
@@ -841,20 +842,20 @@ error_stats_t test_transport_packed(workspace_query_type_ workspace_query, kerne
                              sized_rotations.raw_values_data(), static_cast<void *>(scratch.data()), scratch.size());
                 return backend.synchronize();
             };
-            nk_size_t const step = nk::max_of<nk_size_t>(record.bytes_per_slot, 1);
+            nk_size_t const step = nk::max_of<nk_size_t>(workspace.device.bytes_per_slot, 1);
             auto const rerun_bound = [&](std::size_t pair) {
                 return shapes_distance_bound<scalar_type_, kind_>(
                     points, largest, shapes_packed_radius<scalar_type_>(row_packs[pair / columns]),
                     shapes_packed_radius<scalar_type_>(column_packs[pair % columns]), to_double(results[pair]), 0);
             };
-            for (nk_size_t const sized :
-                 {record.smallest_bytes, record.smallest_bytes + step, record.smallest_bytes + 5 * step})
-                if (stats.expect_status(run(workspace.first(sized))))
+            for (nk_size_t const sized : {workspace.device.smallest_bytes, workspace.device.smallest_bytes + step,
+                                          workspace.device.smallest_bytes + 5 * step})
+                if (stats.expect_status(run(scratch.first(sized))))
                     for (std::size_t pair = 0; pair != rows * columns; ++pair)
                         stats.accumulate_bounded(sized_results[pair], results[pair], rerun_bound(pair));
-            stats.expect_true(run(workspace.first(record.smallest_bytes - 1)) == nk_unexpected_dimensions_k,
+            stats.expect_true(run(scratch.first(workspace.device.smallest_bytes - 1)) == nk_unexpected_dimensions_k,
                               "a workspace below the record's least was accepted");
-            stats.expect_true(run(workspace.subspan(1, record.smallest_bytes)) == nk_misaligned_k,
+            stats.expect_true(run(scratch.subspan(1, workspace.device.smallest_bytes)) == nk_misaligned_k,
                               "a misaligned workspace passed");
             // Columns past their own bound stay within the rows', which only a per-side check sees
             backend.call(kernel, row_packs.data(), rows, column_packs.data(), columns, largest, points,
@@ -883,20 +884,20 @@ error_stats_t test_transport_packed(workspace_query_type_ workspace_query, kerne
             stats.expect_status(shapes_transport_reference<scalar_type_, kind_>(row_references, column_references,
                                                                                 {expected.data(), rows, columns}));
         else {
-            auto const [host_record,
+            auto const [host_workspace,
                         host_status] = procrustes_k
                                            ? nk::wassersteinprocrustes_packed_workspace<scalar_type_>(points, largest)
                                            : nk::gromovwassersteins_packed_workspace<scalar_type_>(points, largest);
             stats.expect_status(host_status);
-            auto host_workspace = make_vector<nk::byte_t>(host_record.fastest_bytes);
+            auto host_scratch = make_vector<nk::byte_t>(host_workspace.device.fastest_bytes);
             auto host_results = make_vector<distance_t>(rows * columns);
             nk::matrix_span<distance_t> const host_scores {host_results.data(), rows, columns};
             if constexpr (procrustes_k)
                 stats.expect_status(
-                    nk::wassersteinprocrustes_packed(row_packs, column_packs, host_scores, {}, host_workspace));
+                    nk::wassersteinprocrustes_packed(row_packs, column_packs, host_scores, {}, host_scratch));
             else
                 stats.expect_status(
-                    nk::gromovwassersteins_packed(row_packs, column_packs, host_scores, {}, host_workspace));
+                    nk::gromovwassersteins_packed(row_packs, column_packs, host_scores, {}, host_scratch));
             for (std::size_t cell = 0; cell != rows * columns; ++cell)
                 expected[cell] = reference_t(to_double(host_results[cell]));
         }
@@ -942,13 +943,13 @@ error_stats_t test_transport_packed(workspace_query_type_ workspace_query, kerne
         std::uint32_t const empty_offsets[] = {0, 0, 0, 0};
         auto const empty_packs = host_packed_clouds<scalar_type_>(backend, {origin, 0, 3}, empty_offsets, stats);
         if (empty_packs.empty()) return stats;
-        nk_workspace_t empty_record {};
-        backend.call(workspace_query, nk_size_t(0), nk_size_t(0), &empty_record);
+        nk_workspace_t empty_workspace {};
+        backend.call(workspace_query, nk_size_t(0), nk_size_t(0), &empty_workspace);
         if (stats.expect_status(backend.synchronize())) {
             backend.call(kernel, empty_packs.data(), nk_size_t(3), empty_packs.data(), nk_size_t(3), nk_size_t(0),
                          nk_size_t(0), results.raw_values_data(), 3 * sizeof(raw_distance_t),
-                         rotations.raw_values_data(), static_cast<void *>(workspace.data()),
-                         empty_record.fastest_bytes);
+                         rotations.raw_values_data(), static_cast<void *>(scratch.data()),
+                         empty_workspace.device.fastest_bytes);
             if (stats.expect_status(backend.synchronize()))
                 for (std::size_t pair = 0; pair != 9; ++pair) stats.accumulate_bounded(results[pair], 0.0, 0.0);
         }
@@ -1022,17 +1023,17 @@ error_stats_t test_transport_concurrent(workspace_query_type_ workspace_query, k
                                                                     rows, points, coordinates, lane_stats[lane]);
         auto const column_packs = device_transport_packs<scalar_type_>(backend, generator, transport_layout_t::random_k,
                                                                        columns, points, coordinates, lane_stats[lane]);
-        nk_workspace_t record {};
-        backend.call(workspace_query, nk_size_t(bounds[lane]), nk_size_t(bounds[lane]), &record);
+        nk_workspace_t workspace {};
+        backend.call(workspace_query, nk_size_t(bounds[lane]), nk_size_t(bounds[lane]), &workspace);
         nk_status_t status = backend.synchronize();
-        auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
         auto results = make_vector<distance_t>(backend, rows * columns);
         auto rotations = make_vector<f32_t>(backend, rows * columns * 9);
         if (start) start->arrive_and_wait();
         for (std::size_t round = 0; round != (start ? rounds : 1); ++round)
             backend.call(kernel, row_packs.data(), rows, column_packs.data(), columns, bounds[lane], bounds[lane],
                          results.raw_values_data(), columns * sizeof(raw_distance_t), rotations.raw_values_data(),
-                         static_cast<void *>(workspace.raw_values_data()), record.fastest_bytes);
+                         static_cast<void *>(scratch.raw_values_data()), workspace.device.fastest_bytes);
         if (status == nk_success_k) status = backend.synchronize();
         for (std::size_t pair = 0; pair != rows * columns; ++pair) scores.push_back(results[pair]);
         statuses[lane] = status;
@@ -1066,23 +1067,25 @@ struct device_best {
     }
 };
 
-/** Runs @p launch with no workspace and twice with the one @p record reports, over the @p rows by
- *  @p columns of @p results cleared to NaN before each run, expecting finite whole results from
+/** Runs @p launch with no scratch and twice with the bytes @p workspace asks for, over the @p rows
+ *  by @p columns of @p results cleared to NaN before each run, expecting finite whole results from
  *  row @p rows_begin on inside @p band , the cut ones within twice the family bound @p bound_of
  *  gives for a cell and its whole result, since both sides may err by it, the repeat bitwise
  *  equal, and every cell outside left NaN. */
 template <typename backend_type_, typename launch_type_, typename results_type_, typename bound_type_>
-void expect_cuts_match_whole(error_stats_t &stats, backend_type_ &backend, nk_workspace_t const &record,
+void expect_cuts_match_whole(error_stats_t &stats, backend_type_ &backend, nk_workspace_t const &workspace,
                              launch_type_ &&launch, results_type_ &results, std::size_t rows, std::size_t columns,
                              bound_type_ &&bound_of, std::size_t rows_begin = 0,
                              nk_diagonal_band_t band = {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX}) {
-    if (!stats.expect_true(record.fastest_bytes != 0, "a shape deep enough to cut asked for no workspace")) return;
+    if (!stats.expect_true(workspace.device.fastest_bytes != 0, "a shape deep enough to cut asked for no workspace"))
+        return;
     std::size_t const cells = rows * columns;
-    auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+    auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
     std::vector<f32_t> runs[3];
     for (std::size_t run = 0; run != 3; ++run) {
         std::fill_n(results.data(), cells, f32_t::quiet_nan());
-        launch(run ? static_cast<void *>(workspace.raw_values_data()) : nullptr, run ? record.fastest_bytes : 0);
+        launch(run ? static_cast<void *>(scratch.raw_values_data()) : nullptr,
+               run ? workspace.device.fastest_bytes : 0);
         if (!stats.expect_status(backend.synchronize())) return;
         runs[run].assign(results.data(), results.data() + cells);
     }
@@ -1129,27 +1132,27 @@ error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
         };
     };
     auto const packed = [&](error_stats_t &checks, auto workspace_query, auto multiply, auto &own, auto &output,
-                            std::size_t n, std::size_t k, nk_workspace_t &record) {
+                            std::size_t n, std::size_t k, nk_workspace_t &workspace) {
         nk_size_t const packed_bytes = pack_size_bytes(checks, device_best<nk_dots_pack_size_bf16_best> {capabilities},
                                                        n, k);
         auto pack = make_vector<nk::byte_t>(own, packed_bytes);
         own.call(device_best<nk_dots_pack_bf16_best> {capabilities}, b.raw_values_data(), n, k, k * sizeof(nk_bf16_t),
                  pack.raw_values_data(), nk_size_t(0), n);
-        own.call(workspace_query, nk_size_t(rows), n, k, &record);
-        return [&, n, k, multiply, pack = std::move(pack)](void *workspace, nk_size_t bytes) {
+        own.call(workspace_query, nk_size_t(rows), n, k, &workspace);
+        return [&, n, k, multiply, pack = std::move(pack)](void *scratch, nk_size_t bytes) {
             own.call(multiply, a.raw_values_data(), static_cast<void const *>(pack.raw_values_data()),
                      output.raw_values_data(), nk_size_t(rows), n, k, k * sizeof(nk_bf16_t), n * sizeof(nk_f32_t),
-                     workspace, bytes);
+                     scratch, bytes);
         };
     };
     {
         stats.row = "BF16 packed dots";
-        nk_workspace_t record {};
+        nk_workspace_t workspace {};
         auto const launch = packed(stats, device_best<nk_dots_packed_workspace_bf16_best> {capabilities},
                                    device_best<nk_dots_packed_bf16_best> {capabilities}, backend, results, columns,
-                                   depth, record);
+                                   depth, workspace);
         if (stats.expect_status(backend.synchronize()))
-            expect_cuts_match_whole(stats, backend, record, launch, results, rows, columns,
+            expect_cuts_match_whole(stats, backend, workspace, launch, results, rows, columns,
                                     [&](std::size_t cell, nk_f64_t whole) {
                                         // A cell's own terms bound it under one lost piece
                                         nk_f64_t terms = 0;
@@ -1161,13 +1164,13 @@ error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
     }
     {
         stats.row = "BF16 packed euclideans";
-        nk_workspace_t record {};
+        nk_workspace_t workspace {};
         auto const launch = packed(stats, device_best<nk_euclideans_packed_workspace_bf16_best> {capabilities},
                                    device_best<nk_euclideans_packed_bf16_best> {capabilities}, backend, results,
-                                   columns / 2, deep, record);
+                                   columns / 2, deep, workspace);
         if (stats.expect_status(backend.synchronize()))
             expect_cuts_match_whole(
-                stats, backend, record, launch, results, rows, columns / 2, [&](std::size_t, nk_f64_t whole) {
+                stats, backend, workspace, launch, results, rows, columns / 2, [&](std::size_t, nk_f64_t whole) {
                     nk_error_bound_t const sums = nk_spatial_sum_error_bound(nk_bf16_k, deep);
                     nk_f64_t const unit = nk_accumulation_error_bound(nk_euclidean_output_dtype(nk_bf16_k));
                     nk_f64_t const squares = deep * (largest_a * largest_a + largest_b * largest_b);
@@ -1177,16 +1180,16 @@ error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
     }
     {
         stats.row = "BF16 angular Gram past a tile row";
-        nk_workspace_t record {};
+        nk_workspace_t workspace {};
         backend.call(device_best<nk_angulars_symmetric_workspace_bf16_best> {capabilities}, nk_size_t(vectors),
-                     nk_size_t(8192), nk_size_t(first_row), nk_size_t(vectors), &record);
-        auto const launch = [&](void *workspace, nk_size_t bytes) {
+                     nk_size_t(8192), nk_size_t(first_row), nk_size_t(vectors), &workspace);
+        auto const launch = [&](void *scratch, nk_size_t bytes) {
             backend.call(device_best<nk_angulars_symmetric_bf16_best> {capabilities}, a.raw_values_data(),
                          nk_size_t(vectors), nk_size_t(8192), 8192 * sizeof(nk_bf16_t), results.raw_values_data(),
-                         vectors * sizeof(nk_f32_t), nk_size_t(first_row), nk_size_t(vectors), workspace, bytes);
+                         vectors * sizeof(nk_f32_t), nk_size_t(first_row), nk_size_t(vectors), scratch, bytes);
         };
         if (stats.expect_status(backend.synchronize()))
-            expect_cuts_match_whole(stats, backend, record, launch, results, vectors, vectors,
+            expect_cuts_match_whole(stats, backend, workspace, launch, results, vectors, vectors,
                                     [](std::size_t, nk_f64_t whole) {
                                         nk_error_bound_t const unit = nk_angular_error_bound(nk_bf16_k, 8192);
                                         return unit.relative * std::fabs(whole) + unit.magnitude;
@@ -1209,24 +1212,23 @@ error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
         }
         nk_mxfp4_cref_t const operand {reinterpret_cast<nk_e2m1x2_t const *>(codes.raw_values_data()),
                                        reinterpret_cast<nk_ue8m0_t const *>(scales.raw_values_data())};
-        nk_size_t packed_bytes = 0;
-        nk_workspace_t record {};
+        nk_workspace_t pack_workspace {}, workspace {};
         stats.expect_status(device_best<nk_dots_pack_size_mxfp4_best> {capabilities}(
-            nk_size_t(2), nk_size_t(codes_depth), &packed_bytes));
-        auto pack = make_vector<nk::byte_t>(backend, packed_bytes);
+            nk_size_t(2), nk_size_t(codes_depth), &pack_workspace));
+        auto pack = make_vector<nk::byte_t>(backend, pack_workspace.device.fastest_bytes);
         backend.call(device_best<nk_dots_pack_mxfp4_best> {capabilities}, &operand, nk_size_t(2),
                      nk_size_t(codes_depth), nk_size_t(row_bytes), pack.raw_values_data(), nk_size_t(0), nk_size_t(2));
         backend.call(device_best<nk_dots_packed_workspace_mxfp4_best> {capabilities}, nk_size_t(2), nk_size_t(2),
-                     nk_size_t(codes_depth), &record);
+                     nk_size_t(codes_depth), &workspace);
         if (!stats.expect_status(backend.synchronize()) ||
-            !stats.expect_true(record.fastest_bytes != 0, "the MXFP4 cancellation case must cut"))
+            !stats.expect_true(workspace.device.fastest_bytes != 0, "the MXFP4 cancellation case must cut"))
             return stats;
-        auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
         std::fill_n(results.data(), 4, f32_t::quiet_nan());
         backend.call(device_best<nk_dots_packed_mxfp4_best> {capabilities}, &operand,
                      static_cast<void const *>(pack.raw_values_data()), results.raw_values_data(), nk_size_t(2),
                      nk_size_t(2), nk_size_t(codes_depth), nk_size_t(row_bytes), 2 * sizeof(nk_f32_t),
-                     static_cast<void *>(workspace.raw_values_data()), record.fastest_bytes);
+                     static_cast<void *>(scratch.raw_values_data()), workspace.device.fastest_bytes);
         if (stats.expect_status(backend.synchronize())) {
             nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity();
             stats.accumulate_bounded(results[0], infinity, 0);
@@ -1248,7 +1250,7 @@ error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
         };
         if (stats.expect_status(backend.synchronize()))
             // E2M1 codes reach 6 and no scale here passes 1, so no term passes 36
-            expect_cuts_match_whole(stats, backend, record, launch, results, 2, 2,
+            expect_cuts_match_whole(stats, backend, workspace, launch, results, 2, 2,
                                     dot_bound(nk_dot_error_bound(nk_mxfp4_k, codes_depth), codes_depth * 36.0));
     }
     {
@@ -1272,16 +1274,16 @@ error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
         auto pack = make_vector<nk::byte_t>(
             backend, pack_size_bytes(stats, device_best<nk_dots_pack_size_mxfp6e3m2_best> {capabilities},
                                      nk_size_t(count), nk_size_t(codes_depth)));
-        nk_workspace_t record {};
+        nk_workspace_t workspace {};
         backend.call(device_best<nk_dots_pack_mxfp6e3m2_best> {capabilities}, &operand, nk_size_t(count),
                      nk_size_t(codes_depth), nk_size_t(codes_depth), pack.raw_values_data(), nk_size_t(0),
                      nk_size_t(count));
         backend.call(device_best<nk_dots_packed_workspace_mxfp6e3m2_best> {capabilities}, nk_size_t(count),
-                     nk_size_t(count), nk_size_t(codes_depth), &record);
+                     nk_size_t(count), nk_size_t(codes_depth), &workspace);
         if (!stats.expect_status(backend.synchronize()) ||
-            !stats.expect_true(record.fastest_bytes != 0, "the MXFP6 restoration case must cut"))
+            !stats.expect_true(workspace.device.fastest_bytes != 0, "the MXFP6 restoration case must cut"))
             return stats;
-        auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
         nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity();
         nk_f64_t const nan = std::numeric_limits<nk_f64_t>::quiet_NaN();
         nk_f64_t const expected[count][count] = {{infinity, 0, nan}, {0, infinity, nan}, {nan, nan, nan}};
@@ -1290,8 +1292,8 @@ error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
             backend.call(device_best<nk_dots_packed_mxfp6e3m2_best> {capabilities}, &operand,
                          static_cast<void const *>(pack.raw_values_data()), results.raw_values_data(), nk_size_t(count),
                          nk_size_t(count), nk_size_t(codes_depth), nk_size_t(codes_depth), count * sizeof(nk_f32_t),
-                         cut ? static_cast<void *>(workspace.raw_values_data()) : nullptr,
-                         cut ? record.fastest_bytes : 0);
+                         cut ? static_cast<void *>(scratch.raw_values_data()) : nullptr,
+                         cut ? workspace.device.fastest_bytes : 0);
             if (!stats.expect_status(backend.synchronize())) return stats;
             for (std::size_t row = 0; row != count; ++row)
                 for (std::size_t column = 0; column != count; ++column)
@@ -1320,17 +1322,18 @@ error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
             if (kind >= 5)
                 b[at + early] = narrow<bf16_t>(sign * 0x1p127), b[at + last] = narrow<bf16_t>(sign * 0x1p127);
         }
-        nk_workspace_t record {};
+        nk_workspace_t workspace {};
         auto const launch = packed(stats, device_best<nk_dots_packed_workspace_bf16_best> {capabilities},
                                    device_best<nk_dots_packed_bf16_best> {capabilities}, backend, results, columns,
-                                   depth, record);
+                                   depth, workspace);
         if (!stats.expect_status(backend.synchronize()) ||
-            !stats.expect_true(record.fastest_bytes != 0, "the BF16 special-values case must cut"))
+            !stats.expect_true(workspace.device.fastest_bytes != 0, "the BF16 special-values case must cut"))
             return stats;
-        auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
         for (int const cut : {1, 0}) {
             std::fill_n(results.data(), rows * columns, narrow<f32_t>(1.0));
-            launch(cut ? static_cast<void *>(workspace.raw_values_data()) : nullptr, cut ? record.fastest_bytes : 0);
+            launch(cut ? static_cast<void *>(scratch.raw_values_data()) : nullptr,
+                   cut ? workspace.device.fastest_bytes : 0);
             if (!stats.expect_status(backend.synchronize())) return stats;
             for (std::size_t row = 0; row != rows; ++row)
                 for (std::size_t column = 0; column != columns; ++column)
@@ -1344,16 +1347,16 @@ error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
         std::size_t const long_depth = 8192;
         std::fill_n(a.data(), rows * long_depth, narrow<bf16_t>(1.0)), std::fill_n(a.data(), long_depth, bf16_t {});
         std::fill_n(b.data(), 2 * long_depth, narrow<bf16_t>(0x1p-70));
-        nk_workspace_t record {};
+        nk_workspace_t workspace {};
         auto const launch = packed(stats, device_best<nk_angulars_packed_workspace_bf16_best> {capabilities},
                                    device_best<nk_angulars_packed_bf16_best> {capabilities}, backend, results, 2,
-                                   long_depth, record);
+                                   long_depth, workspace);
         if (!stats.expect_status(backend.synchronize()) ||
-            !stats.expect_true(record.fastest_bytes != 0, "the subnormal norm case must cut"))
+            !stats.expect_true(workspace.device.fastest_bytes != 0, "the subnormal norm case must cut"))
             return stats;
-        auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
         std::fill_n(results.data(), rows * 2, f32_t::quiet_nan());
-        launch(static_cast<void *>(workspace.raw_values_data()), record.fastest_bytes);
+        launch(static_cast<void *>(scratch.raw_values_data()), workspace.device.fastest_bytes);
         if (!stats.expect_status(backend.synchronize())) return stats;
         for (std::size_t cell = 0; cell != rows * 2; ++cell)
             stats.accumulate_bounded(results[cell], cell < 2 ? 1.0 : 0.0, 1e-3);
@@ -1378,15 +1381,15 @@ error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
         auto pack = make_vector<nk::byte_t>(
             backend, pack_size_bytes(stats, device_best<nk_dots_pack_size_nvfp4_best> {capabilities}, nk_size_t(2),
                                      nk_size_t(codes_depth)));
-        nk_workspace_t record {};
+        nk_workspace_t workspace {};
         backend.call(device_best<nk_dots_pack_nvfp4_best> {capabilities}, &database, nk_size_t(2),
                      nk_size_t(codes_depth), nk_size_t(row_bytes), pack.raw_values_data(), nk_size_t(0), nk_size_t(2));
         backend.call(device_best<nk_dots_packed_workspace_nvfp4_best> {capabilities}, nk_size_t(1), nk_size_t(2),
-                     nk_size_t(codes_depth), &record);
+                     nk_size_t(codes_depth), &workspace);
         if (!stats.expect_status(backend.synchronize()) ||
-            !stats.expect_true(record.fastest_bytes != 0, "the NVFP4 infinite factor case must cut"))
+            !stats.expect_true(workspace.device.fastest_bytes != 0, "the NVFP4 infinite factor case must cut"))
             return stats;
-        auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
         nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity();
         for (nk_f64_t const a_scale : {0x1p100, infinity}) {
             tensor_scales[0] = narrow<f32_t>(a_scale);
@@ -1395,8 +1398,8 @@ error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
                 backend.call(device_best<nk_dots_packed_nvfp4_best> {capabilities}, &queries,
                              static_cast<void const *>(pack.raw_values_data()), results.raw_values_data(), nk_size_t(1),
                              nk_size_t(2), nk_size_t(codes_depth), nk_size_t(row_bytes), 2 * sizeof(nk_f32_t),
-                             cut ? static_cast<void *>(workspace.raw_values_data()) : nullptr,
-                             cut ? record.fastest_bytes : 0);
+                             cut ? static_cast<void *>(scratch.raw_values_data()) : nullptr,
+                             cut ? workspace.device.fastest_bytes : 0);
                 if (!stats.expect_status(backend.synchronize())) return stats;
                 stats.accumulate_bounded(results[0], infinity, 0), stats.accumulate_bounded(results[1], -infinity, 0);
             }
@@ -1415,16 +1418,16 @@ error_stats_t test_dots_cut_pieces(nk_capability_t capabilities) {
             auto own = make_backend<backend_type_>();
             std::size_t const n = index ? columns : columns / 2, k = index ? depth : 2 * depth;
             auto lane_results = make_vector<f32_t>(own, rows * n);
-            nk_workspace_t record {};
+            nk_workspace_t workspace {};
             auto const launch = packed(
                 lane_stats[index], device_best<nk_dots_packed_workspace_bf16_best> {capabilities},
-                device_best<nk_dots_packed_bf16_best> {capabilities}, own, lane_results, n, k, record);
+                device_best<nk_dots_packed_bf16_best> {capabilities}, own, lane_results, n, k, workspace);
             nk_status_t status = own.synchronize();
-            lane_stats[index].expect_true(record.fastest_bytes != 0, "a concurrent lane must cut");
-            auto workspace = make_vector<nk::byte_t>(own, record.fastest_bytes);
+            lane_stats[index].expect_true(workspace.device.fastest_bytes != 0, "a concurrent lane must cut");
+            auto scratch = make_vector<nk::byte_t>(own, workspace.device.fastest_bytes);
             if (latch) latch->arrive_and_wait();
             for (std::size_t round = 0; round != (latch ? rounds : 1); ++round)
-                launch(static_cast<void *>(workspace.raw_values_data()), record.fastest_bytes);
+                launch(static_cast<void *>(scratch.raw_values_data()), workspace.device.fastest_bytes);
             if (status == nk_success_k) status = own.synchronize();
             output.assign(lane_results.data(), lane_results.data() + rows * n);
             statuses[index] = status;
@@ -1468,12 +1471,12 @@ error_stats_t test_symmetric_row_tiles(dots_type_ dots, angulars_type_ angulars,
                 for (std::size_t step = 0; step != depth; ++step)
                     squares[row] += values[row * depth + step] * values[row * depth + step];
             auto const check = [&](auto verb, int metric) {
-                nk_workspace_t const record = workspace_of(stats, backend, verb, count, depth, rows_begin, count);
-                auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes + 1);
+                nk_workspace_t const workspace = workspace_of(stats, backend, verb, count, depth, rows_begin, count);
+                auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes + 1);
                 std::fill_n(results.data(), count * count, scalar_type_::dot_result_t::quiet_nan());
                 backend.call(kernel_of(verb), vectors.raw_values_data(), count, depth, stride,
                              results.raw_values_data(), count * sizeof(typename scalar_type_::dot_result_t), rows_begin,
-                             count, static_cast<void *>(workspace.raw_values_data()), record.fastest_bytes);
+                             count, static_cast<void *>(scratch.raw_values_data()), workspace.device.fastest_bytes);
                 if (!stats.expect_status(backend.synchronize())) return;
                 for (std::size_t row = rows_begin; row != count; ++row)
                     for (std::size_t column = row; column != count; ++column) {

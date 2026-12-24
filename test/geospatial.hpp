@@ -437,10 +437,12 @@ void check_geodesics_case(error_stats_t &stats, backend_type_ &backend, pack_siz
         b_lat[index] = latitudes[index * 5 % 6], b_lon[index] = longitudes[(index + index / 6) % 6];
     if (values == geodesics_values_t::poles_k) a_lat[0] = pi / 2, b_lat[0] = -pi / 2, a_lon[0] = b_lon[0] = 0.0;
 
-    nk_size_t a_bytes = 0, b_bytes = 0;
-    if (!stats.expect_status(pack_size(rows, &a_bytes)) || !stats.expect_status(pack_size(columns, &b_bytes))) return;
-    auto a_packed = make_vector<nk::byte_t>(backend, a_bytes);
-    auto b_packed = make_vector<nk::byte_t>(backend, b_bytes);
+    nk_workspace_t a_workspace {};
+    nk_workspace_t b_workspace {};
+    if (!stats.expect_status(pack_size(rows, &a_workspace)) || !stats.expect_status(pack_size(columns, &b_workspace)))
+        return;
+    auto a_packed = make_vector<nk::byte_t>(backend, a_workspace.device.fastest_bytes);
+    auto b_packed = make_vector<nk::byte_t>(backend, b_workspace.device.fastest_bytes);
     auto results = make_vector<scalar_t>(backend, rows * columns);
     backend.call(pack, a_latitudes.raw_values_data(), a_longitudes.raw_values_data(), rows,
                  static_cast<void *>(a_packed.raw_values_data()));
@@ -479,9 +481,9 @@ error_stats_t test_geodesics_packed(pack_size_type_ pack_size, pack_type_ pack, 
                                                                : nk_vincentys_error_bound(scalar_type_::dtype()));
     auto backend = make_backend<backend_type_>();
     check_host_contract(backend, [&] {
-        nk_size_t bytes = 0;
-        if (!stats.expect_status(pack_size(2, &bytes))) return;
-        auto packed = make_vector<nk::byte_t>(backend, bytes);
+        nk_workspace_t workspace {};
+        if (!stats.expect_status(pack_size(2, &workspace))) return;
+        auto packed = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
         raw_t const coordinates[2] {};
         raw_t results[4] {};
         backend.call(pack, coordinates, coordinates, nk_size_t(2), static_cast<void *>(packed.raw_values_data()));
@@ -623,9 +625,9 @@ void check_terrain_case(error_stats_t &stats, backend_type_ &backend, pack_size_
         target_values.operator[](target, 1) = viewpoint_values.operator[](target, 1);
     }
 
-    nk_size_t bytes = 0;
-    if (!stats.expect_status(pack_size(rows, columns, &bytes))) return;
-    auto packed = make_vector<nk::byte_t>(backend, bytes);
+    nk_workspace_t workspace {};
+    if (!stats.expect_status(pack_size(rows, columns, &workspace))) return;
+    auto packed = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
     auto point_heights = make_vector<scalar_t>(backend, points_count);
     auto clearances = make_vector<scalar_t>(backend, passes * cells);
     void const *pack = packed.raw_values_data();
@@ -675,9 +677,9 @@ void check_terrain_sea(error_stats_t &stats, backend_type_ &backend, pack_size_t
     raw_t const infinity = std::numeric_limits<raw_t>::infinity();
     std::size_t const sea_columns = 501;
     auto sea = make_vector<scalar_t>(backend, sea_columns);
-    nk_size_t sea_bytes = 0;
-    if (!stats.expect_status(pack_size(1, sea_columns, &sea_bytes))) return;
-    auto sea_packed = make_vector<nk::byte_t>(backend, sea_bytes);
+    nk_workspace_t sea_workspace {};
+    if (!stats.expect_status(pack_size(1, sea_columns, &sea_workspace))) return;
+    auto sea_packed = make_vector<nk::byte_t>(backend, sea_workspace.device.fastest_bytes);
     auto sea_points = make_vector<scalar_t>(backend, 13);
     auto sea_results = make_vector<scalar_t>(backend, 2);
     raw_t *sea_heights = sea.raw_values_data(), *sea_values = sea_points.raw_values_data();

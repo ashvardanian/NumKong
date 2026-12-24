@@ -27,12 +27,14 @@ void measure_maxsim_packed(                                                     
     using result_t = typename input_t::maxsim_result_t;
 
     nk_size_t stride = depth * sizeof(raw_input_t);
-    nk_size_t query_packed_bytes = 0, document_packed_bytes = 0;
-    if (!succeeded(loop, packed_size_fn(query_count, depth, &query_packed_bytes)) ||
-        !succeeded(loop, packed_size_fn(document_count, depth, &document_packed_bytes)))
+    nk_workspace_t query_workspace {};
+    nk_workspace_t document_workspace {};
+    if (!succeeded(loop, packed_size_fn(query_count, depth, &query_workspace)) ||
+        !succeeded(loop, packed_size_fn(document_count, depth, &document_workspace)))
         return;
 
-    bytes_t const per_set {query_count * stride + document_count * stride + query_packed_bytes + document_packed_bytes};
+    bytes_t const per_set {query_count * stride + document_count * stride + query_workspace.device.fastest_bytes +
+                           document_workspace.device.fastest_bytes};
     std::size_t const sets_count = input_sets_count(per_set);
 
     struct maxsim_set_t {
@@ -44,8 +46,8 @@ void measure_maxsim_packed(                                                     
     for (auto &s : sets) {
         s.queries = make_vector<input_t>(query_count * depth);
         s.documents = make_vector<input_t>(document_count * depth);
-        s.query_packed.resize(query_packed_bytes);
-        s.document_packed.resize(document_packed_bytes);
+        s.query_packed.resize(query_workspace.device.fastest_bytes);
+        s.document_packed.resize(document_workspace.device.fastest_bytes);
         nk::fill_uniform(generator, s.queries);
         nk::fill_uniform(generator, s.documents);
         if (!succeeded(loop, pack_fn(s.queries.raw_values_data(), query_count, depth, stride, s.query_packed.data(),

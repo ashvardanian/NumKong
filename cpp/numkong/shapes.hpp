@@ -46,9 +46,9 @@ template <a_shapes_dtype value_type_>
 expected<std::size_t> shapes_pack_size(std::size_t points,
                                        nk_capability_t capabilities = default_capabilities()) noexcept {
     auto const call = [&](auto kernel) {
-        nk_size_t bytes = 0;
-        status_t const status = static_cast<status_t>(kernel(points, capabilities, &bytes));
-        return expected<std::size_t> {static_cast<std::size_t>(bytes), status};
+        nk_workspace_t workspace {};
+        status_t const status = static_cast<status_t>(kernel(points, capabilities, &workspace));
+        return expected<std::size_t> {static_cast<std::size_t>(workspace.device.fastest_bytes), status};
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_shapes_pack_size_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_shapes_pack_size_f32_best);

@@ -94,7 +94,7 @@ bool workspace_size_bytes(loop_t &loop, backend_type_ &backend, nk_size_t &bytes
                           arguments_types_... arguments) noexcept {
     nk_workspace_t workspace {};
     if (!succeeded(loop, backend.call(scratch.workspace, arguments..., &workspace))) return false;
-    bytes = workspace.fastest_bytes;
+    bytes = workspace.device.fastest_bytes;
     return true;
 }
 
@@ -352,8 +352,10 @@ void measure_packed(loop_t &loop, bench_settings_t const &env, backend_type_ bac
     if (!succeeded(loop, a_scales.initialize(backend, rows, a_stride)) ||
         !succeeded(loop, b_scales.initialize(backend, columns, row_bytes)))
         return;
-    nk_size_t packed_bytes = 0, scratch_bytes = 0;
-    if (!succeeded(loop, packed_size_fn(columns, depth, &packed_bytes))) return;
+    nk_size_t scratch_bytes = 0;
+    nk_workspace_t workspace {};
+    if (!succeeded(loop, packed_size_fn(columns, depth, &workspace))) return;
+    nk_size_t const packed_bytes = workspace.device.fastest_bytes;
     if (!workspace_size_bytes(loop, backend, scratch_bytes, kernel, rows, columns, depth)) return;
     auto const [b_uploaded, b_uploaded_status] = upload(backend, b.data(), b.numel());
     if (!nk::succeeded(b_uploaded_status)) return loop.skip(nk::status_name(b_uploaded_status));
@@ -752,21 +754,23 @@ void measure_attention(loop_t &loop, bench_settings_t const &env, backend_type_ 
     if (!nk::succeeded(directory_status)) return loop.skip(nk::status_name(directory_status));
     if (keys_uploaded.empty() || values_uploaded.empty() || directory.empty())
         return loop.skip("input allocation failed");
-    nk_size_t packed_bytes = 0;
-    if (!succeeded(loop, packed_size_fn(shape.key_value_head_count, shape.depth, shape.keys, 1, &packed_bytes))) return;
+    nk_workspace_t pack_workspace {};
+    if (!succeeded(loop, packed_size_fn(shape.key_value_head_count, shape.depth, shape.keys, 1, &pack_workspace)))
+        return;
+    nk_size_t const packed_bytes = pack_workspace.device.fastest_bytes;
     std::size_t workspace_bytes = 0;
     if constexpr (!std::is_same_v<backend_type_, host_backend_t>) {
-        auto const [scratch, scratch_status] =
+        auto const [workspace, workspace_status] =
             nk::attention_packed_workspace<typename nk::type_for<input_dtype_>::type>(
                 shape.head_count, shape.key_value_head_count, shape.depth, shape.queries,
                 attention_keys_before(visibility_), attention_keys_after(visibility_), backend.capabilities,
                 backend.memory.stream);
-        if (!succeeded(loop, static_cast<nk_status_t>(scratch_status))) return;
-        workspace_bytes = scratch.fastest_bytes;
+        if (!succeeded(loop, static_cast<nk_status_t>(workspace_status))) return;
+        workspace_bytes = workspace.device.fastest_bytes;
     }
     // One workspace serves every set, as the calls run in the order of one stream
-    auto workspace = set_t::bytes_t::uninitialized(workspace_bytes, allocator_of<std::byte>(backend)).value;
-    if (workspace_bytes && workspace.empty()) return loop.skip("workspace allocation failed");
+    auto [scratch, scratch_status] = set_t::bytes_t::uninitialized(workspace_bytes, allocator_of<std::byte>(backend));
+    if (nk::failed(scratch_status)) return loop.skip("scratch allocation failed");
     std::size_t const output_count = shape.queries * shape.head_count * shape.depth;
     std::vector<set_t> sets(
         backend.input_sets(bytes_t {queries.size_bytes() + packed_bytes + output_count * sizeof(nk_f32_t)}));
@@ -790,7 +794,7 @@ void measure_attention(loop_t &loop, bench_settings_t const &env, backend_type_ 
         return attend<visibility_, input_t>(backend, attention_fn, shape, directory.raw_values_data(),
                                             query_scales.operand(set.queries.raw_values_data()),
                                             set.packed.raw_values_data(), set.output.raw_values_data(), nullptr,
-                                            workspace.raw_values_data(), workspace_bytes);
+                                            scratch.raw_values_data(), workspace_bytes);
     });
     if (timed) report_attention(loop, visibility_, shape);
 }
@@ -867,21 +871,23 @@ void measure_attention_gradients(loop_t &loop, bench_settings_t const &env, back
     if (!nk::succeeded(directory_status)) return loop.skip(nk::status_name(directory_status));
     if (keys_uploaded.empty() || values_uploaded.empty() || directory.empty())
         return loop.skip("input allocation failed");
-    nk_size_t packed_bytes = 0;
-    if (!succeeded(loop, packed_size_fn(shape.key_value_head_count, shape.depth, shape.keys, 1, &packed_bytes))) return;
+    nk_workspace_t pack_workspace {};
+    if (!succeeded(loop, packed_size_fn(shape.key_value_head_count, shape.depth, shape.keys, 1, &pack_workspace)))
+        return;
+    nk_size_t const packed_bytes = pack_workspace.device.fastest_bytes;
     std::size_t workspace_bytes = 0;
     if constexpr (!std::is_same_v<backend_type_, host_backend_t>) {
-        auto const [scratch, scratch_status] =
+        auto const [workspace, workspace_status] =
             nk::attention_packed_gradients_workspace<typename nk::type_for<input_dtype_>::type>(
                 shape.head_count, shape.key_value_head_count, shape.depth, shape.queries,
                 attention_keys_before(visibility_), attention_keys_after(visibility_), backend.capabilities,
                 backend.memory.stream);
-        if (!succeeded(loop, static_cast<nk_status_t>(scratch_status))) return;
-        workspace_bytes = scratch.fastest_bytes;
+        if (!succeeded(loop, static_cast<nk_status_t>(workspace_status))) return;
+        workspace_bytes = workspace.device.fastest_bytes;
     }
     // One workspace serves every set, as the calls run in the order of one stream
-    auto workspace = set_t::bytes_t::uninitialized(workspace_bytes, allocator_of<std::byte>(backend)).value;
-    if (workspace_bytes && workspace.empty()) return loop.skip("workspace allocation failed");
+    auto [scratch, scratch_status] = set_t::bytes_t::uninitialized(workspace_bytes, allocator_of<std::byte>(backend));
+    if (nk::failed(scratch_status)) return loop.skip("scratch allocation failed");
     std::size_t const output_count = shape.queries * shape.head_count * shape.depth;
     std::size_t const key_value_count = shape.keys * shape.key_value_head_count * shape.depth;
     std::size_t const float_count = 3 * output_count + shape.queries * shape.head_count + 2 * key_value_count;
@@ -933,7 +939,7 @@ void measure_attention_gradients(loop_t &loop, bench_settings_t const &env, back
                             set.output_gradient.raw_values_data(), output_stride, set.log_sum_exp.raw_values_data(),
                             set.query_gradient.raw_values_data(), output_stride, set.key_gradient.raw_values_data(),
                             set.value_gradient.raw_values_data(), gradient_stride, std::size_t(0),
-                            shape.key_value_head_count, workspace.raw_values_data(), workspace_bytes);
+                            shape.key_value_head_count, scratch.raw_values_data(), workspace_bytes);
     });
     if (timed) report_attention(loop, visibility_, shape, 10.0);
 }
@@ -1394,10 +1400,9 @@ void measure_shapes_packed(loop_t &loop, bench_settings_t const &env, backend_ty
     std::size_t const sets_count = backend.input_sets(bytes_t {set_bytes});
 
     packs_t packs = packs_t::uninitialized(sets_count * set_bytes, allocator_of<std::byte>(backend)).value;
-    packs_t workspace = packs_t::uninitialized(workspace_bytes, allocator_of<std::byte>(backend)).value;
+    auto [scratch, scratch_status] = packs_t::uninitialized(workspace_bytes, allocator_of<std::byte>(backend));
     outputs_t results = outputs_t::uninitialized(tile.rows * tile.columns, allocator_of<distance_t>(backend)).value;
-    if (packs.empty() || results.empty() || (workspace_bytes != 0 && workspace.empty()))
-        return loop.skip("allocation failed");
+    if (packs.empty() || results.empty() || nk::failed(scratch_status)) return loop.skip("allocation failed");
 
     nk::vector<std::byte> staged = make_vector<std::byte>(set_bytes);
     nk::vector<input_t> cloud = make_vector<input_t>(nk::max_of(tile.row_points, tile.column_points) * 3);
@@ -1429,7 +1434,7 @@ void measure_shapes_packed(loop_t &loop, bench_settings_t const &env, backend_ty
                                                                          table_offset);
         return call_shapes_packed<input_t>(backend, kernel_of(kernel), table, tile.rows, table + tile.rows,
                                            tile.columns, tile.row_points, tile.column_points, results.raw_values_data(),
-                                           workspace.raw_values_data(), workspace_bytes);
+                                           scratch.raw_values_data(), workspace_bytes);
     });
     if (timed) loop.rate("distances", static_cast<double>(tile.rows * tile.columns));
 }

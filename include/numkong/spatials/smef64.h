@@ -128,7 +128,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_workspace_f32_smef64(nk_size_t rows, 
                                                                 nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -136,7 +136,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_workspace_f32_smef64(nk_size_t rows
                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -145,7 +145,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_workspace_f32_smef64(nk_size_t vec
                                                                    nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -154,7 +154,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_f32_smef64(nk_size_t v
                                                                      nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -384,7 +384,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_workspace_f64_smef64(nk_size_t rows, 
                                                                 nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -392,7 +392,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_workspace_f64_smef64(nk_size_t rows
                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -401,7 +401,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_workspace_f64_smef64(nk_size_t vec
                                                                    nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -410,7 +410,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_f64_smef64(nk_size_t v
                                                                      nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 

@@ -58,7 +58,7 @@ unsafe extern "C" {
         token_count: nk_size_t,
         segment_count: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_attention_pack_bf16_best(
         heads: nk_size_t,
@@ -159,7 +159,7 @@ unsafe extern "C" {
         token_count: nk_size_t,
         segment_count: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_attention_pack_f16_best(
         heads: nk_size_t,
@@ -221,7 +221,7 @@ unsafe extern "C" {
         token_count: nk_size_t,
         segment_count: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_attention_pack_e4m3_best(
         heads: nk_size_t,
@@ -283,7 +283,7 @@ unsafe extern "C" {
         token_count: nk_size_t,
         segment_count: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_attention_pack_i8_best(
         heads: nk_size_t,
@@ -601,12 +601,19 @@ impl Attention for bf16 {
         segment_count: usize,
         capabilities: Capabilities,
     ) -> Result<usize, Error> {
-        let mut bytes = 0;
+        let mut workspace = Workspace::default();
         unsafe {
-            nk_attention_pack_size_bf16_best(heads, depth, token_count, segment_count, capabilities.bits(), &mut bytes)
+            nk_attention_pack_size_bf16_best(
+                heads,
+                depth,
+                token_count,
+                segment_count,
+                capabilities.bits(),
+                &mut workspace,
+            )
         }
         .check()?;
-        Ok(bytes)
+        Ok(workspace.device.fastest_bytes)
     }
 
     unsafe fn attention_packed_shape<'pack>(
@@ -873,12 +880,19 @@ impl Attention for f16 {
         segment_count: usize,
         capabilities: Capabilities,
     ) -> Result<usize, Error> {
-        let mut bytes = 0;
+        let mut workspace = Workspace::default();
         unsafe {
-            nk_attention_pack_size_f16_best(heads, depth, token_count, segment_count, capabilities.bits(), &mut bytes)
+            nk_attention_pack_size_f16_best(
+                heads,
+                depth,
+                token_count,
+                segment_count,
+                capabilities.bits(),
+                &mut workspace,
+            )
         }
         .check()?;
-        Ok(bytes)
+        Ok(workspace.device.fastest_bytes)
     }
 
     unsafe fn attention_packed_shape<'pack>(
@@ -1032,12 +1046,19 @@ impl Attention for e4m3 {
         segment_count: usize,
         capabilities: Capabilities,
     ) -> Result<usize, Error> {
-        let mut bytes = 0;
+        let mut workspace = Workspace::default();
         unsafe {
-            nk_attention_pack_size_e4m3_best(heads, depth, token_count, segment_count, capabilities.bits(), &mut bytes)
+            nk_attention_pack_size_e4m3_best(
+                heads,
+                depth,
+                token_count,
+                segment_count,
+                capabilities.bits(),
+                &mut workspace,
+            )
         }
         .check()?;
-        Ok(bytes)
+        Ok(workspace.device.fastest_bytes)
     }
 
     unsafe fn attention_packed_shape<'pack>(
@@ -1191,12 +1212,19 @@ impl Attention for i8 {
         segment_count: usize,
         capabilities: Capabilities,
     ) -> Result<usize, Error> {
-        let mut bytes = 0;
+        let mut workspace = Workspace::default();
         unsafe {
-            nk_attention_pack_size_i8_best(heads, depth, token_count, segment_count, capabilities.bits(), &mut bytes)
+            nk_attention_pack_size_i8_best(
+                heads,
+                depth,
+                token_count,
+                segment_count,
+                capabilities.bits(),
+                &mut workspace,
+            )
         }
         .check()?;
-        Ok(bytes)
+        Ok(workspace.device.fastest_bytes)
     }
 
     unsafe fn attention_packed_shape<'pack>(
@@ -2602,7 +2630,7 @@ mod tests {
             &Stream::default(Capabilities::CPUS),
         )
         .unwrap()
-        .fastest_bytes;
+        .device.fastest_bytes;
         let output_gradient = vec![1f32; tokens * depth];
         let mut gradients =
             [vec![f32::NAN; tokens * depth], vec![f32::NAN; tokens * depth], vec![f32::NAN; tokens * depth]];

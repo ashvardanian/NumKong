@@ -237,10 +237,12 @@ NUMKONG_INLINE void nk_maxsim_zero_sapphireamx_(void *packed, nk_size_t bytes) {
 
 #if NUMKONG_TARGET_SAPPHIREAMX
 #if NUMKONG_FAMILY_MAXSIM
-NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_sapphireamx(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    *bytes = nk_maxsim_packed_bytes_f32_sapphireamx_(vector_count, depth);
-    return nk_success_k;
+NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_sapphireamx(nk_size_t vector_count, nk_size_t depth,
+                                                            nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F32) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = nk_maxsim_packed_bytes_f32_sapphireamx_(vector_count, depth);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_sapphireamx(void const *packed, nk_size_t *vectors, nk_size_t *depth,
@@ -600,10 +602,12 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_sapphireamx( //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_sapphireamx(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    *bytes = nk_maxsim_packed_bytes_f16_sapphireamx_(vector_count, depth);
-    return nk_success_k;
+NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_sapphireamx(nk_size_t vector_count, nk_size_t depth,
+                                                            nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F16) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = nk_maxsim_packed_bytes_f16_sapphireamx_(vector_count, depth);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_sapphireamx(void const *packed, nk_size_t *vectors, nk_size_t *depth,
@@ -691,10 +695,11 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_sapphireamx( //
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_sapphireamx(nk_size_t vector_count, nk_size_t depth,
-                                                             nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    *bytes = nk_maxsim_packed_bytes_bf16_sapphireamx_(vector_count, depth);
-    return nk_success_k;
+                                                             nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_BF16) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = nk_maxsim_packed_bytes_bf16_sapphireamx_(vector_count, depth);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_sapphireamx(void const *packed, nk_size_t *vectors,

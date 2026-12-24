@@ -1224,13 +1224,14 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
 
 /** Generates the host-side size of a pack: header, directory, and both planes of every
  *  segment and head. */
-#define nk_define_attention_pack_size_simt_(input_type_name, isa_suffix)                                      \
-    NUMKONG_API nk_status_t nk_attention_pack_size_##input_type_name##_##isa_suffix(                          \
-        nk_size_t key_value_head_count, nk_size_t depth, nk_size_t token_count, nk_size_t segment_count,      \
-        nk_size_t *bytes) {                                                                                   \
-        *bytes = nk_attention_pack_size_simt_(key_value_head_count, token_count, segment_count,               \
-                                              nk_attention_row_bytes_simt_(nk_##input_type_name##_k, depth)); \
-        return nk_success_k;                                                                                  \
+#define nk_define_attention_pack_size_simt_(input_type_name, isa_suffix)                                     \
+    NUMKONG_API nk_status_t nk_attention_pack_size_##input_type_name##_##isa_suffix(                         \
+        nk_size_t key_value_head_count, nk_size_t depth, nk_size_t token_count, nk_size_t segment_count,     \
+        nk_workspace_t *workspace) {                                                                         \
+        nk_size_t bytes = 0;                                                                                 \
+        bytes = nk_attention_pack_size_simt_(key_value_head_count, token_count, segment_count,               \
+                                             nk_attention_row_bytes_simt_(nk_##input_type_name##_k, depth)); \
+        return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);                                     \
     }
 
 /**
@@ -1277,7 +1278,7 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
         nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream) {                  \
         nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),    \
             nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);                                       \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
+        nk_workspace_fill_device_(workspace, 0, 0, 0);                                                                 \
         return nk_success_k;                                                                                           \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_attention_packed_##input_type##_##isa_suffix(                                           \
@@ -1341,7 +1342,7 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
         nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream) {                 \
         nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),   \
             nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);                                      \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                   \
+        nk_workspace_fill_device_(workspace, 0, 0, 0);                                                                \
         return nk_success_k;                                                                                          \
     }                                                                                                                 \
     NUMKONG_API nk_status_t nk_attention_packed_##input_type##_##isa_suffix(                                          \

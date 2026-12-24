@@ -67,12 +67,12 @@ func NewHaversinesPackedMatrixF64(latitudes, longitudes []float64) (HaversinesPa
 	if len(latitudes) == 0 || len(latitudes) != len(longitudes) {
 		return HaversinesPackedMatrix{}, statusError(C.nk_unexpected_dimensions_k)
 	}
-	var size C.nk_size_t
+	var workspace C.nk_workspace_t
 	if err := statusError(C.nk_haversines_pack_size_f64_best(
-		C.nk_size_t(len(latitudes)), C.nk_cap_cpus_k, &size)); err != nil {
+		C.nk_size_t(len(latitudes)), C.nk_cap_cpus_k, &workspace)); err != nil {
 		return HaversinesPackedMatrix{}, err
 	}
-	data := alignedBytes(size)
+	data := alignedBytes(workspace.device.fastest_bytes)
 	if err := statusError(C.nk_haversines_pack_f64_best(
 		(*C.nk_f64_t)(&latitudes[0]), (*C.nk_f64_t)(&longitudes[0]), C.nk_size_t(len(latitudes)),
 		unsafe.Pointer(&data[0]), C.nk_cap_cpus_k, nil)); err != nil {
@@ -87,12 +87,12 @@ func NewVincentysPackedMatrixF64(latitudes, longitudes []float64) (VincentysPack
 	if len(latitudes) == 0 || len(latitudes) != len(longitudes) {
 		return VincentysPackedMatrix{}, statusError(C.nk_unexpected_dimensions_k)
 	}
-	var size C.nk_size_t
+	var workspace C.nk_workspace_t
 	if err := statusError(C.nk_vincentys_pack_size_f64_best(
-		C.nk_size_t(len(latitudes)), C.nk_cap_cpus_k, &size)); err != nil {
+		C.nk_size_t(len(latitudes)), C.nk_cap_cpus_k, &workspace)); err != nil {
 		return VincentysPackedMatrix{}, err
 	}
-	data := alignedBytes(size)
+	data := alignedBytes(workspace.device.fastest_bytes)
 	if err := statusError(C.nk_vincentys_pack_f64_best(
 		(*C.nk_f64_t)(&latitudes[0]), (*C.nk_f64_t)(&longitudes[0]), C.nk_size_t(len(latitudes)),
 		unsafe.Pointer(&data[0]), C.nk_cap_cpus_k, nil)); err != nil {

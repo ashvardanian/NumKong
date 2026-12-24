@@ -982,7 +982,7 @@ typedef nk_status_t (*nk_sqeuclideans3d_punned_t)(void const *a, nk_size_t rows,
                                                   void *results, nk_size_t results_stride, nk_stream_t stream);
 
 /** Pack sizes are host arithmetic, so they take no stream. */
-typedef nk_status_t (*nk_geospatial_pack_size_punned_t)(nk_size_t points, nk_size_t *bytes);
+typedef nk_status_t (*nk_geospatial_pack_size_punned_t)(nk_size_t points, nk_workspace_t *workspace);
 
 typedef nk_status_t (*nk_geospatial_pack_punned_t)(void const *latitudes, void const *longitudes, nk_size_t count,
                                                    void *packed, nk_stream_t stream);
@@ -993,7 +993,7 @@ typedef nk_status_t (*nk_geospatial_packed_punned_t)(void const *a_packed, nk_si
                                                      nk_size_t columns, void *results, nk_size_t results_stride,
                                                      nk_stream_t stream);
 
-typedef nk_status_t (*nk_terrain_pack_size_punned_t)(nk_size_t rows, nk_size_t columns, nk_size_t *bytes);
+typedef nk_status_t (*nk_terrain_pack_size_punned_t)(nk_size_t rows, nk_size_t columns, nk_workspace_t *workspace);
 
 typedef nk_status_t (*nk_terrain_pack_punned_t)(void const *heights, nk_size_t rows, nk_size_t columns,
                                                 nk_size_t heights_stride, nk_f64_t row_metres, nk_f64_t column_metres,
@@ -1060,7 +1060,7 @@ typedef nk_status_t (*nk_each_crossentropy_punned_t)(void const *logits, nk_u32_
                                                      nk_stream_t stream);
 
 /** Pack sizes are host arithmetic, so they take no stream. */
-typedef nk_status_t (*nk_dots_pack_size_punned_t)(nk_size_t columns, nk_size_t depth, nk_size_t *bytes);
+typedef nk_status_t (*nk_dots_pack_size_punned_t)(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace);
 
 typedef nk_status_t (*nk_dots_packed_shape_punned_t)(void const *packed, nk_size_t *columns, nk_size_t *depth,
                                                      nk_stream_t stream);
@@ -1131,7 +1131,7 @@ typedef nk_dots_symmetric_workspace_punned_t nk_euclideans_symmetric_workspace_p
 typedef nk_status_t (*nk_maxsim_packed_punned_t)(void const *query_packed, void const *document_packed, void *result,
                                                  nk_stream_t stream);
 
-typedef nk_status_t (*nk_shapes_pack_size_punned_t)(nk_size_t points, nk_size_t *bytes);
+typedef nk_status_t (*nk_shapes_pack_size_punned_t)(nk_size_t points, nk_workspace_t *workspace);
 
 typedef nk_status_t (*nk_shapes_pack_punned_t)(void const *points, nk_size_t count, void *packed, nk_stream_t stream);
 
@@ -1211,7 +1211,7 @@ typedef nk_status_t (*nk_attention_packed_shape_punned_t)(void const *packed, nk
 /** Pack sizes are host arithmetic, so they take no stream. */
 typedef nk_status_t (*nk_attention_pack_size_punned_t)(nk_size_t key_value_head_count, nk_size_t depth,
                                                        nk_size_t token_count, nk_size_t segment_count,
-                                                       nk_size_t *bytes);
+                                                       nk_workspace_t *workspace);
 
 typedef nk_status_t (*nk_attention_pack_punned_t)(nk_size_t key_value_head_count, nk_size_t depth,
                                                   nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,

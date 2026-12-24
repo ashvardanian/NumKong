@@ -269,9 +269,9 @@ Outputs are in meters.
 nk_f64_t latitudes[] = {0.7101605100, 0.8988567821}, longitudes[] = {-1.2923203180, -0.0021746802};
 
 // A pack is built once per point set, on an `nk_default_alignment_k` boundary
-nk_size_t bytes = 0;
-nk_vincentys_pack_size_f64_best(2, capabilities, &bytes);
-void *vincentys_pack = aligned_alloc(nk_default_alignment_k, bytes);
+nk_workspace_t workspace;
+nk_vincentys_pack_size_f64_best(2, capabilities, &workspace);
+void *vincentys_pack = aligned_alloc(nk_default_alignment_k, workspace.device.fastest_bytes);
 nk_vincentys_pack_f64_best(latitudes, longitudes, 2, vincentys_pack, capabilities, NULL);
 
 // Every row against every column, so the diagonal is zero
@@ -279,8 +279,8 @@ nk_f64_t distances[2][2];
 nk_vincentys_packed_f64_best(vincentys_pack, 2, vincentys_pack, 2, &distances[0][0], 2 * sizeof(nk_f64_t), capabilities,
                              NULL); // distances[0][1] ≈ 5,589,857 m on WGS-84
 
-nk_haversines_pack_size_f64_best(2, capabilities, &bytes);
-void *haversines_pack = aligned_alloc(nk_default_alignment_k, bytes);
+nk_haversines_pack_size_f64_best(2, capabilities, &workspace);
+void *haversines_pack = aligned_alloc(nk_default_alignment_k, workspace.device.fastest_bytes);
 nk_haversines_pack_f64_best(latitudes, longitudes, 2, haversines_pack, capabilities, NULL);
 nk_haversines_packed_f64_best(haversines_pack, 2, haversines_pack, 2, &distances[0][0], 2 * sizeof(nk_f64_t),
                               capabilities, NULL); // distances[0][1] ≈ 5,574,848 m on the mean sphere, 15 km less
@@ -311,15 +311,14 @@ It is the right tool when the right-hand side is reused many times.
 ```c
 nk_f32_t a[2 * 4], b[3 * 4]; // two rows against three columns, both of depth 4
 nk_f64_t c[2 * 3];           // widened f32 → f64 output
-nk_size_t pack_bytes = 0;
-nk_workspace_t scratch = {0};
-nk_dots_pack_size_f32_best(3, 4, capabilities, &pack_bytes);
-void *b_packed = malloc(pack_bytes);
+nk_workspace_t pack_workspace, workspace;
+nk_dots_pack_size_f32_best(3, 4, capabilities, &pack_workspace);
+void *b_packed = malloc(pack_workspace.device.fastest_bytes);
 nk_dots_pack_f32_best(b, 3, 4, 4 * sizeof(nk_f32_t), b_packed, 0, 3, capabilities, NULL);
-nk_dots_packed_workspace_f32_best(2, 3, 4, &scratch, capabilities, NULL);
-void *workspace = scratch.fastest_bytes ? malloc(scratch.fastest_bytes) : NULL;
-nk_dots_packed_f32_best(a, b_packed, c, 2, 3, 4, 4 * sizeof(nk_f32_t), 3 * sizeof(nk_f64_t), workspace,
-                        scratch.fastest_bytes, capabilities, NULL);
+nk_dots_packed_workspace_f32_best(2, 3, 4, &workspace, capabilities, NULL);
+void *scratch = workspace.device.fastest_bytes ? malloc(workspace.device.fastest_bytes) : NULL;
+nk_dots_packed_f32_best(a, b_packed, c, 2, 3, 4, 4 * sizeof(nk_f32_t), 3 * sizeof(nk_f64_t), scratch,
+                        workspace.device.fastest_bytes, capabilities, NULL);
 ```
 
 This is GEMM-like in the workload shape and in its arguments, `2, 3, 4` being M, N and K once each, though not in the strict BLAS API.
@@ -368,9 +367,10 @@ Packs are built one cloud at a time, so a caller passes whatever packs it holds 
 nk_f32_t const query[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};          // 4 points
 nk_f32_t const candidate[] = {0, 0, 0, 0, 2, 0, 0, 0, 2, 2, 0, 0, 1, 1, 1}; // 5 points
 nk_size_t const alignment = nk_default_alignment_k; // `aligned_alloc` sizes are whole multiples of it
-nk_size_t query_bytes = 0, candidate_bytes = 0;
-nk_shapes_pack_size_f32_best(4, capabilities, &query_bytes);
-nk_shapes_pack_size_f32_best(5, capabilities, &candidate_bytes);
+nk_workspace_t query_workspace, candidate_workspace;
+nk_shapes_pack_size_f32_best(4, capabilities, &query_workspace);
+nk_shapes_pack_size_f32_best(5, capabilities, &candidate_workspace);
+nk_size_t const query_bytes = query_workspace.device.fastest_bytes, candidate_bytes = candidate_workspace.device.fastest_bytes;
 void *query_packed = aligned_alloc(alignment, (query_bytes + alignment - 1) / alignment * alignment);
 void *candidate_packed = aligned_alloc(alignment, (candidate_bytes + alignment - 1) / alignment * alignment);
 nk_shapes_pack_f32_best(query, 4, query_packed, capabilities, NULL);
@@ -379,20 +379,20 @@ nk_shapes_pack_f32_best(candidate, 5, candidate_packed, capabilities, NULL);
 void const *query_packs[] = {query_packed}, *candidate_packs[] = {candidate_packed};
 nk_f64_t chamfer = 0, procrustes = 0;
 nk_f32_t rotation[9]; // takes the candidate onto the query, through the centroids in the headers
-nk_workspace_t chamfer_scratch = {0};
-nk_chamfers_packed_workspace_f32_best(4, 5, &chamfer_scratch, capabilities, NULL);
-nk_size_t const chamfer_bytes = chamfer_scratch.fastest_bytes;
-void *chamfer_workspace = aligned_alloc(alignment, (chamfer_bytes + alignment - 1) / alignment * alignment);
+nk_workspace_t chamfer_workspace = {0};
+nk_chamfers_packed_workspace_f32_best(4, 5, &chamfer_workspace, capabilities, NULL);
+nk_size_t const chamfer_bytes = chamfer_workspace.device.fastest_bytes;
+void *chamfer_scratch = aligned_alloc(alignment, (chamfer_bytes + alignment - 1) / alignment * alignment);
 nk_f64_t const unlimited = INFINITY;
 nk_chamfers_packed_f32_best(query_packs, 1, candidate_packs, 1, 4, 5, &chamfer, sizeof(nk_f64_t), rotation, &unlimited,
-                            chamfer_workspace, chamfer_bytes, capabilities, NULL);
+                            chamfer_scratch, chamfer_bytes, capabilities, NULL);
 
-nk_workspace_t scratch = {0};
-nk_wassersteinprocrustes_packed_workspace_f32_best(4, 5, &scratch, capabilities, NULL);
-nk_size_t const workspace_bytes = scratch.fastest_bytes;
-void *workspace = aligned_alloc(alignment, (workspace_bytes + alignment - 1) / alignment * alignment);
+nk_workspace_t workspace = {0};
+nk_wassersteinprocrustes_packed_workspace_f32_best(4, 5, &workspace, capabilities, NULL);
+nk_size_t const workspace_bytes = workspace.device.fastest_bytes;
+void *scratch = aligned_alloc(alignment, (workspace_bytes + alignment - 1) / alignment * alignment);
 nk_wassersteinprocrustes_packed_f32_best(query_packs, 1, candidate_packs, 1, 4, 5, &procrustes, sizeof(nk_f64_t), NULL,
-                                         workspace, workspace_bytes, capabilities, NULL);
+                                         scratch, workspace_bytes, capabilities, NULL);
 
 nk_f64_t query_radius = 0, candidate_radius = 0; // |query_radius - candidate_radius| bounds Hausdorff from below
 nk_shapes_packed_shape_f32_best(query_packed, NULL, NULL, NULL, NULL, NULL, &query_radius, capabilities, NULL);
@@ -420,15 +420,15 @@ Every call is one-to-one over `f64` or `f32` inputs, and the two dynamic program
 ```c
 nk_f64_t const similarities[] = {2, -1, -1, -1, 2, -1, -1, -1, 2}; // 3 rows of 3 columns
 nk_size_t const alignment = nk_default_alignment_k;
-nk_workspace_t scratch = {0};
-nk_alignment_workspace_f64_best(3, 3, &scratch, capabilities, NULL);
-nk_size_t const workspace_bytes = scratch.fastest_bytes;
-void *workspace = aligned_alloc(alignment, (workspace_bytes + alignment - 1) / alignment * alignment);
+nk_workspace_t workspace = {0};
+nk_alignment_workspace_f64_best(3, 3, &workspace, capabilities, NULL);
+nk_size_t const workspace_bytes = workspace.device.fastest_bytes;
+void *scratch = aligned_alloc(alignment, (workspace_bytes + alignment - 1) / alignment * alignment);
 nk_u32_t path_rows[6], path_columns[6]; // room for rows + columns pairs
 nk_size_t path_count = 0;
 nk_f64_t score = 0;
 nk_alignment_f64_best(similarities, 3, 3, 3 * sizeof(nk_f64_t), NULL, NULL, 1.0, 0.5, path_rows, path_columns, 6,
-                      &path_count, &score, workspace, workspace_bytes, capabilities, NULL);
+                      &path_count, &score, scratch, workspace_bytes, capabilities, NULL);
 
 nk_f64_t const moving[] = {0, 0, 0, 1, 0, 0, 1, 1, 0}, target[] = {0, 0, 1, 0, 1, 1, -1, 1, 1}; // 3 points each
 nk_f64_t rotation[9], translation[3], rmsd = 0; // target ≈ rotation × moving + translation
@@ -507,18 +507,19 @@ Only the capability queries take an ordinal; the stream names the device for eve
 `nk_memory_allocate_unified_best` and `nk_memory_free_unified_best` hand out and return memory the host and that device both address, and `nk_stream_synchronize_best` waits for the stream.
 Batched kernels that may need scratch, like the packed and symmetric families and attention, take a `workspace, workspace_bytes` pair before the capabilities and never allocate.
 The `*_workspace_*` twin of the packed and symmetric families, of attention and of the shape kinds fills an `nk_workspace_t` for the given shape and the device of the stream the call will queue on.
-The call accepts `smallest_bytes`, any size from `fastest_bytes` up, and, when `bytes_per_slot` is not zero, every size between them, running one more unit of work at once per `bytes_per_slot` above `smallest_bytes`.
+The record holds a `host` and a `device` shape, as StringZilla's does, and a workspace query fills only `device`, since no verb takes host scratch; every `*_pack_size_*` fills the same record with its pack's one device block.
+Each shape accepts `smallest_bytes`, any size from `fastest_bytes` up, and, when `bytes_per_slot` is not zero, every size between them, running one more unit of work at once per `bytes_per_slot` above `smallest_bytes`.
 Allocating `fastest_bytes` runs at full speed, and a zero `smallest_bytes` means a slower path runs without scratch.
 
 ```c
 nk_size_t devices = 0;
-nk_workspace_t scratch = {0};
+nk_workspace_t workspace = {0};
 nk_capability_t gpu = 0;
 if (nk_count_devices_cuda(&devices) == nk_success_k && nk_capabilities_enabled_cuda(0, &gpu) == nk_success_k) {
-    nk_dots_packed_workspace_f64_best(rows, columns, depth, &scratch, gpu, cuda_stream);
-    void *workspace = NULL;
-    nk_memory_allocate_unified_best(scratch.fastest_bytes, &workspace, gpu, cuda_stream);
-    nk_dots_packed_f64_best(a, b_packed, c, rows, columns, depth, a_stride, c_stride, workspace, scratch.fastest_bytes,
+    nk_dots_packed_workspace_f64_best(rows, columns, depth, &workspace, gpu, cuda_stream);
+    void *scratch = NULL;
+    nk_memory_allocate_unified_best(workspace.device.fastest_bytes, &scratch, gpu, cuda_stream);
+    nk_dots_packed_f64_best(a, b_packed, c, rows, columns, depth, a_stride, c_stride, scratch, workspace.device.fastest_bytes,
                             gpu, cuda_stream);
     nk_stream_synchronize_best(gpu, cuda_stream);
 }

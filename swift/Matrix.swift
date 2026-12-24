@@ -653,9 +653,9 @@ extension Float64: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float64
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
-        try _nkCheck(nk_dots_pack_size_f64_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+        var workspace = nk_workspace_t()
+        try _nkCheck(nk_dots_pack_size_f64_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -755,9 +755,9 @@ extension Float32: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float64
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
-        try _nkCheck(nk_dots_pack_size_f32_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+        var workspace = nk_workspace_t()
+        try _nkCheck(nk_dots_pack_size_f32_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -857,9 +857,9 @@ extension BFloat16: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
-        try _nkCheck(nk_dots_pack_size_bf16_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+        var workspace = nk_workspace_t()
+        try _nkCheck(nk_dots_pack_size_bf16_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -967,9 +967,9 @@ extension Float16: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
-        try _nkCheck(nk_dots_pack_size_f16_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+        var workspace = nk_workspace_t()
+        try _nkCheck(nk_dots_pack_size_f16_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -1115,16 +1115,16 @@ extension BFloat16: NumKongDotsGradientsMatrixElement {
             nk_dots_packed_gradients_workspace_bf16_best(
                 nk_size_t(rows), nk_size_t(columns), nk_size_t(depth), &workspace, Capabilities.cpus.native, nil))
         let scratch =
-            workspace.fastest_bytes == 0
+            workspace.device.fastest_bytes == 0
             ? nil
             : UnsafeMutableRawPointer.allocate(
-                byteCount: Int(workspace.fastest_bytes), alignment: Int(nk_default_alignment_k))
+                byteCount: Int(workspace.device.fastest_bytes), alignment: Int(nk_default_alignment_k))
         defer { scratch?.deallocate() }
         try _nkCheck(
             nk_dots_packed_gradients_bf16_best(
                 cGradient, cPtr, bGradient, nk_size_t(rows), nk_size_t(columns), nk_size_t(depth),
                 nk_size_t(cGradientStride), nk_size_t(aStride), nk_size_t(bGradientStride), scratch,
-                workspace.fastest_bytes, Capabilities.cpus.native, nil))
+                workspace.device.fastest_bytes, Capabilities.cpus.native, nil))
     }
 }
 
@@ -1159,16 +1159,16 @@ extension Float16: NumKongDotsGradientsMatrixElement {
             nk_dots_packed_gradients_workspace_f16_best(
                 nk_size_t(rows), nk_size_t(columns), nk_size_t(depth), &workspace, Capabilities.cpus.native, nil))
         let scratch =
-            workspace.fastest_bytes == 0
+            workspace.device.fastest_bytes == 0
             ? nil
             : UnsafeMutableRawPointer.allocate(
-                byteCount: Int(workspace.fastest_bytes), alignment: Int(nk_default_alignment_k))
+                byteCount: Int(workspace.device.fastest_bytes), alignment: Int(nk_default_alignment_k))
         defer { scratch?.deallocate() }
         try _nkCheck(
             nk_dots_packed_gradients_f16_best(
                 cGradient, cPtr, bGradient, nk_size_t(rows), nk_size_t(columns), nk_size_t(depth),
                 nk_size_t(cGradientStride), nk_size_t(aStride), nk_size_t(bGradientStride), scratch,
-                workspace.fastest_bytes, Capabilities.cpus.native, nil))
+                workspace.device.fastest_bytes, Capabilities.cpus.native, nil))
     }
 }
 #endif
@@ -1179,9 +1179,9 @@ extension E5M2: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
-        try _nkCheck(nk_dots_pack_size_e5m2_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+        var workspace = nk_workspace_t()
+        try _nkCheck(nk_dots_pack_size_e5m2_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -1288,9 +1288,9 @@ extension E4M3: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
-        try _nkCheck(nk_dots_pack_size_e4m3_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+        var workspace = nk_workspace_t()
+        try _nkCheck(nk_dots_pack_size_e4m3_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -1397,9 +1397,9 @@ extension E3M2: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
-        try _nkCheck(nk_dots_pack_size_e3m2_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+        var workspace = nk_workspace_t()
+        try _nkCheck(nk_dots_pack_size_e3m2_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -1506,9 +1506,9 @@ extension E2M3: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
-        try _nkCheck(nk_dots_pack_size_e2m3_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+        var workspace = nk_workspace_t()
+        try _nkCheck(nk_dots_pack_size_e2m3_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -1615,11 +1615,11 @@ extension E2M1x2: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
+        var workspace = nk_workspace_t()
         try _nkCheck(
             nk_dots_pack_size_e2m1_best(
-                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_e2m1_k)), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_e2m1_k)), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -1736,9 +1736,9 @@ extension Int8: NumKongDotsMatrixElement {
     public typealias DotsOutput = Int32
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
-        try _nkCheck(nk_dots_pack_size_i8_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+        var workspace = nk_workspace_t()
+        try _nkCheck(nk_dots_pack_size_i8_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -1838,11 +1838,11 @@ extension I4x2: NumKongDotsMatrixElement {
     public typealias DotsOutput = Int32
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
+        var workspace = nk_workspace_t()
         try _nkCheck(
             nk_dots_pack_size_i4_best(
-                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_i4_k)), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_i4_k)), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -1955,9 +1955,9 @@ extension UInt8: NumKongDotsMatrixElement {
     public typealias DotsOutput = UInt32
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
-        try _nkCheck(nk_dots_pack_size_u8_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+        var workspace = nk_workspace_t()
+        try _nkCheck(nk_dots_pack_size_u8_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -2057,11 +2057,11 @@ extension U4x2: NumKongDotsMatrixElement {
     public typealias DotsOutput = UInt32
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
+        var workspace = nk_workspace_t()
         try _nkCheck(
             nk_dots_pack_size_u4_best(
-                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_u4_k)), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_u4_k)), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
@@ -2174,11 +2174,11 @@ extension U1x8: NumKongDotsMatrixElement {
     public typealias DotsOutput = UInt32
 
     public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
-        var bytes: nk_size_t = 0
+        var workspace = nk_workspace_t()
         try _nkCheck(
             nk_dots_pack_size_u1_best(
-                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_u1_k)), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_u1_k)), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)

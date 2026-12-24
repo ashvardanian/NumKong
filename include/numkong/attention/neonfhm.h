@@ -445,15 +445,16 @@ NUMKONG_INLINE void nk_attention_backward_nvfp4_neonfhm_(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_f16_neonfhm(nk_size_t key_value_head_count, nk_size_t depth,
                                                            nk_size_t token_count, nk_size_t segment_count,
-                                                           nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+                                                           nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F16) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
     // Planes keep the raw F16 encoding, past the NEON depths in serial F32
-    *bytes = depth > nk_attention_max_depth_neonfhm_k
-                 ? nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1,
-                                            depth * sizeof(nk_f32_t))
-                 : nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1,
-                                            nk_size_round_up_to_multiple_(depth, 8) * sizeof(nk_f16_t));
-    return nk_success_k;
+    bytes = depth > nk_attention_max_depth_neonfhm_k
+                ? nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1,
+                                           depth * sizeof(nk_f32_t))
+                : nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1,
+                                           nk_size_round_up_to_multiple_(depth, 8) * sizeof(nk_f16_t));
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_f16_neonfhm(void const *key_value_packed,
@@ -553,7 +554,7 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_f16_neonfhm(nk_size_t head
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
         nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -655,15 +656,16 @@ NUMKONG_API nk_status_t nk_attention_packed_f16_neonfhm(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_neonfhm(nk_size_t key_value_head_count, nk_size_t depth,
                                                             nk_size_t token_count, nk_size_t segment_count,
-                                                            nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+                                                            nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_E4M3) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
     // Planes store the exact F16 widening of the E4M3 inputs, past the NEON depths in serial F32
-    *bytes = depth > nk_attention_max_depth_neonfhm_k
-                 ? nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1,
-                                            depth * sizeof(nk_f32_t))
-                 : nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1,
-                                            nk_size_round_up_to_multiple_(depth, 8) * sizeof(nk_f16_t));
-    return nk_success_k;
+    bytes = depth > nk_attention_max_depth_neonfhm_k
+                ? nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1,
+                                           depth * sizeof(nk_f32_t))
+                : nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1,
+                                           nk_size_round_up_to_multiple_(depth, 8) * sizeof(nk_f16_t));
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_neonfhm(void const *key_value_packed,
@@ -763,7 +765,7 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_neonfhm(nk_size_t hea
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
         nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -865,11 +867,12 @@ NUMKONG_API nk_status_t nk_attention_packed_e4m3_neonfhm(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_nvfp4_neonfhm(nk_size_t key_value_head_count, nk_size_t depth,
                                                              nk_size_t token_count, nk_size_t segment_count,
-                                                             nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
+                                                             nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_NVFP4) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
     // Rows as stored, codes then block scales, at every depth
-    *bytes = nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1, depth / 2 + depth / 16);
-    return nk_success_k;
+    bytes = nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1, depth / 2 + depth / 16);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_nvfp4_neonfhm(void const *key_value_packed,
@@ -924,7 +927,7 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_nvfp4_neonfhm(nk_size_t he
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
         nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -1067,7 +1070,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_nvfp4_neonfhm(
     nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(query_token_count), nk_unused_(keys_before),
         nk_unused_(keys_after), nk_unused_(stream);
     nk_size_t const rows_bytes = nk_attention_backward_bytes_nvfp4_neonfhm_(depth);
-    workspace->fastest_bytes = rows_bytes, workspace->smallest_bytes = rows_bytes, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, rows_bytes, rows_bytes, 0);
     return nk_success_k;
 }
 

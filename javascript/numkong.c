@@ -476,11 +476,11 @@ static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
         return NULL;
     }
 
-    nk_size_t byte_count = 0;
-    if (!check_status(env, size_fn((nk_size_t)columns, (nk_size_t)depth, &byte_count))) return NULL;
+    nk_workspace_t workspace;
+    if (!check_status(env, size_fn((nk_size_t)columns, (nk_size_t)depth, &workspace))) return NULL;
 
     napi_value result;
-    if (napi_create_double(env, (double)byte_count, &result) != napi_ok) return NULL;
+    if (napi_create_double(env, (double)workspace.device.fastest_bytes, &result) != napi_ok) return NULL;
     return result;
 }
 
@@ -519,13 +519,13 @@ static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk
         napi_throw_error(env, missing_kernel_code, "dots_pack_size not available for this dtype");
         return NULL;
     }
-    nk_size_t packed_byte_count = 0;
-    if (!check_status(env, size_fn((nk_size_t)columns, (nk_size_t)depth, &packed_byte_count))) return NULL;
+    nk_workspace_t workspace;
+    if (!check_status(env, size_fn((nk_size_t)columns, (nk_size_t)depth, &workspace))) return NULL;
 
     // Allocate V8-managed ArrayBuffer for packed data
     void *packed_data = NULL;
     napi_value arraybuffer;
-    if (napi_create_arraybuffer(env, packed_byte_count, &packed_data, &arraybuffer) != napi_ok) {
+    if (napi_create_arraybuffer(env, workspace.device.fastest_bytes, &packed_data, &arraybuffer) != napi_ok) {
         napi_throw_error(env, NULL, "Failed to allocate packed buffer");
         return NULL;
     }
@@ -733,7 +733,7 @@ static napi_value api_dots_packed_gradients(napi_env env, napi_callback_info inf
         napi_throw_error(env, missing_kernel_code, "dotsPackedGradients not available for this dtype");
         return NULL;
     }
-    nk_workspace_t b_workspace = {0, 0, 0};
+    nk_workspace_t b_workspace = {0};
     nk_status_t status = b_workspace_kernel(rows, columns, depth, &b_workspace, NULL);
     if (status != nk_success_k) {
         check_status(env, status);
@@ -742,10 +742,9 @@ static napi_value api_dots_packed_gradients(napi_env env, napi_callback_info inf
 
     nk_size_t const narrowed_stride = (nk_size_t)columns * nk_dtype_bits(dtype) / NUMKONG_BITS_PER_BYTE;
     nk_byte_t *const narrowed = malloc(rows * narrowed_stride + 1);
-    nk_byte_t *const b_workspace_allocation = b_workspace.fastest_bytes
-                                                  ? malloc(b_workspace.fastest_bytes + nk_default_alignment_k - 1)
-                                                  : NULL;
-    if (!narrowed || (b_workspace.fastest_bytes && !b_workspace_allocation)) {
+    nk_byte_t *const b_workspace_allocation =
+        b_workspace.device.fastest_bytes ? malloc(b_workspace.device.fastest_bytes + nk_default_alignment_k - 1) : NULL;
+    if (!narrowed || (b_workspace.device.fastest_bytes && !b_workspace_allocation)) {
         free(narrowed), free(b_workspace_allocation);
         napi_throw_error(env, NULL, "Failed to allocate the narrowed gradient of C or the workspace of B's");
         return NULL;
@@ -762,7 +761,7 @@ static napi_value api_dots_packed_gradients(napi_env env, napi_callback_info inf
                           a_gradient_stride, NULL, 0, NULL);
     if (status == nk_success_k)
         status = b_kernel(c_gradient_data, a_data, b_gradient_data, rows, columns, depth, c_gradient_stride, a_stride,
-                          b_gradient_stride, b_workspace_data, b_workspace.fastest_bytes, NULL);
+                          b_gradient_stride, b_workspace_data, b_workspace.device.fastest_bytes, NULL);
     free(narrowed), free(b_workspace_allocation);
     check_status(env, status);
     return NULL;

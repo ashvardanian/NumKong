@@ -43,7 +43,7 @@
 use core::{ffi::c_void, marker::PhantomData, ptr::null_mut};
 
 use crate::{
-    capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Capabilities, StatusCode, Workspace, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Allocator, Error, Global, PackedBuffer, TensorRef},
     types::{StorageElement, bf16, f16},
 };
@@ -56,7 +56,7 @@ unsafe extern "C" {
         vectors: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_maxsim_pack_f32_best(
         data: *const f32,
@@ -79,7 +79,7 @@ unsafe extern "C" {
         vectors: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_maxsim_pack_f16_best(
         data: *const f16,
@@ -102,7 +102,7 @@ unsafe extern "C" {
         vectors: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_maxsim_pack_bf16_best(
         data: *const bf16,
@@ -196,9 +196,9 @@ impl MaxSim for f32 {
     type Score = f64;
 
     fn maxsim_pack_size(vectors: usize, depth: usize) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_maxsim_pack_size_f32_best(vectors, depth, Capabilities::CPUS.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_maxsim_pack_size_f32_best(vectors, depth, Capabilities::CPUS.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
 
     unsafe fn maxsim_packed_shape(packed: *const u8) -> Result<MaxSimPackedShape, Error> {
@@ -231,9 +231,9 @@ impl MaxSim for f16 {
     type Score = f32;
 
     fn maxsim_pack_size(vectors: usize, depth: usize) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_maxsim_pack_size_f16_best(vectors, depth, Capabilities::CPUS.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_maxsim_pack_size_f16_best(vectors, depth, Capabilities::CPUS.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
 
     unsafe fn maxsim_packed_shape(packed: *const u8) -> Result<MaxSimPackedShape, Error> {
@@ -266,9 +266,9 @@ impl MaxSim for bf16 {
     type Score = f32;
 
     fn maxsim_pack_size(vectors: usize, depth: usize) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_maxsim_pack_size_bf16_best(vectors, depth, Capabilities::CPUS.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_maxsim_pack_size_bf16_best(vectors, depth, Capabilities::CPUS.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
 
     unsafe fn maxsim_packed_shape(packed: *const u8) -> Result<MaxSimPackedShape, Error> {

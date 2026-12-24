@@ -765,7 +765,7 @@ let packs = ShapesPackedMatrix::<f16, _>::new_in(&points, &offsets, unified)?;
 let (mut results, mut workspace) = (Vec::new_in(unified), Vec::new_in(unified));
 results.resize(packs.clouds() * packs.clouds(), 0.0_f32);
 let largest = packs.largest_cloud_points()?; // what every packed verb's workspace is sized for
-workspace.resize(f16::chamfers_packed_workspace(largest, largest, &stream)?.fastest_bytes, 0_u8);
+workspace.resize(f16::chamfers_packed_workspace(largest, largest, &stream)?.device.fastest_bytes, 0_u8);
 stream.scope(|scope| packs.chamfers_into_on(&packs, &mut results, None, limit, &mut workspace, scope))?;
 ```
 

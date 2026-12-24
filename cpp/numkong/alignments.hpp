@@ -7,10 +7,10 @@
  *  Every wrapper dispatches to the best C kernel of the capabilities it is given.
  *
  *  @code{.cpp}
- *  auto [record, status] = nk::warping_workspace<nk::f64_t>(rows, columns);
+ *  auto [workspace, status] = nk::warping_workspace<nk::f64_t>(rows, columns);
  *  nk::f64_t result;
  *  nk_size_t count = 0;
- *  status = nk::warping(costs, {}, {}, path_rows, path_columns, count, result, workspace);
+ *  status = nk::warping(costs, {}, {}, path_rows, path_columns, count, result, scratch);
  *  @endcode
  */
 #ifndef NUMKONG_ALIGNMENTS_HPP

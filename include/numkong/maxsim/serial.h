@@ -588,10 +588,12 @@ NUMKONG_INLINE nk_status_t nk_maxsim_packed_validate_(void const *query_packed, 
 #pragma GCC optimize("no-tree-vectorize", "no-tree-slp-vectorize", "no-ipa-cp-clone", "no-inline")
 #endif
 
-NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_serial(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    *bytes = nk_maxsim_pack_size_serial_(vector_count, depth, sizeof(nk_bf16_t), 1);
-    return nk_success_k;
+NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_serial(nk_size_t vector_count, nk_size_t depth,
+                                                        nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_BF16) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = nk_maxsim_pack_size_serial_(vector_count, depth, sizeof(nk_bf16_t), 1);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_serial(void const *packed, nk_size_t *vectors, nk_size_t *depth,
@@ -601,10 +603,12 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_serial(void const *packed, n
     return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
-NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_serial(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    *bytes = nk_maxsim_pack_size_serial_(vector_count, depth, sizeof(nk_f32_t), 1);
-    return nk_success_k;
+NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_serial(nk_size_t vector_count, nk_size_t depth,
+                                                       nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F32) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = nk_maxsim_pack_size_serial_(vector_count, depth, sizeof(nk_f32_t), 1);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_serial(void const *packed, nk_size_t *vectors, nk_size_t *depth,
@@ -662,10 +666,12 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_serial( //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_serial(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    *bytes = nk_maxsim_pack_size_serial_(vector_count, depth, sizeof(nk_f16_t), 1);
-    return nk_success_k;
+NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_serial(nk_size_t vector_count, nk_size_t depth,
+                                                       nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F16) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = nk_maxsim_pack_size_serial_(vector_count, depth, sizeof(nk_f16_t), 1);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_serial(void const *packed, nk_size_t *vectors, nk_size_t *depth,

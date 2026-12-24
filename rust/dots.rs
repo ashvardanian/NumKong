@@ -36,7 +36,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_f32_best(
         packed: *const u8,
@@ -75,7 +75,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_f64_best(
         packed: *const u8,
@@ -114,7 +114,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_f16_best(
         packed: *const u8,
@@ -153,7 +153,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_bf16_best(
         packed: *const u8,
@@ -192,7 +192,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_i8_best(
         packed: *const u8,
@@ -231,7 +231,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_u8_best(
         packed: *const u8,
@@ -270,7 +270,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_e4m3_best(
         packed: *const u8,
@@ -309,7 +309,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_e5m2_best(
         packed: *const u8,
@@ -348,7 +348,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_e2m3_best(
         packed: *const u8,
@@ -387,7 +387,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_e2m1_best(
         packed: *const u8,
@@ -426,7 +426,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_e3m2_best(
         packed: *const u8,
@@ -465,7 +465,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_u4_best(
         packed: *const u8,
@@ -504,7 +504,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_i4_best(
         packed: *const u8,
@@ -727,7 +727,7 @@ unsafe extern "C" {
         columns: nk_size_t,
         depth: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_dots_packed_shape_u1_best(
         packed: *const u8,
@@ -1034,9 +1034,9 @@ impl Dots for f32 {
     type Accumulator = f64;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_f32_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_f32_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -1144,9 +1144,9 @@ impl Dots for f64 {
     type Accumulator = f64;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_f64_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_f64_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -1265,9 +1265,9 @@ impl Dots for f16 {
     type Accumulator = f32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_f16_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_f16_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -1386,9 +1386,9 @@ impl Dots for bf16 {
     type Accumulator = f32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_bf16_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_bf16_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -1496,9 +1496,9 @@ impl Dots for i8 {
     type Accumulator = i32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_i8_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_i8_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -1606,9 +1606,9 @@ impl Dots for u8 {
     type Accumulator = u32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_u8_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_u8_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -1716,9 +1716,9 @@ impl Dots for e4m3 {
     type Accumulator = f32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_e4m3_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_e4m3_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -1826,9 +1826,9 @@ impl Dots for e5m2 {
     type Accumulator = f32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_e5m2_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_e5m2_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -1936,9 +1936,9 @@ impl Dots for e2m3 {
     type Accumulator = f32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_e2m3_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_e2m3_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -2046,9 +2046,9 @@ impl Dots for e2m1x2 {
     type Accumulator = f32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_e2m1_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_e2m1_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -2156,9 +2156,9 @@ impl Dots for e3m2 {
     type Accumulator = f32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_e3m2_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_e3m2_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -2266,9 +2266,9 @@ impl Dots for u4x2 {
     type Accumulator = u32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_u4_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_u4_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -2376,9 +2376,9 @@ impl Dots for i4x2 {
     type Accumulator = i32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_i4_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_i4_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -2486,9 +2486,9 @@ impl Dots for u1x8 {
     type Accumulator = u32;
 
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_dots_pack_size_u1_best(columns, depth, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_dots_pack_size_u1_best(columns, depth, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
         packed: *const u8,
@@ -3490,7 +3490,7 @@ pub trait DotsPackedGradientsOps<Scalar: DotsGradients, const MAX_RANK: usize>: 
         let (rows, columns, depth) = validate_gradients(self, c_gradient, b_gradient)?;
         let workspace_bytes =
             Scalar::dots_packed_gradients_workspace(rows, columns, depth, &Stream::default(Capabilities::CPUS))?
-                .fastest_bytes;
+                .device.fastest_bytes;
         with_workspace(self.allocator(), workspace_bytes, |workspace| unsafe {
             Scalar::dots_packed_gradients(
                 c_gradient.as_ptr(),

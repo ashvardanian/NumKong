@@ -203,7 +203,7 @@ pub use cast::{
 };
 
 // Re-export capabilities
-pub use capabilities::{Capabilities, Capability, Scope, Status, Stream, UnifiedAllocator, Workspace};
+pub use capabilities::{Capabilities, Capability, Scope, Status, Stream, UnifiedAllocator, Workspace, WorkspaceShape};
 
 // Re-export tensor types
 pub use tensor::{

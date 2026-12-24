@@ -161,10 +161,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_bf16_capabilities(void) 
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_bf16_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_size_t *bytes) {
+                                                    nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_bf16_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_f16_capabilities(void) {
@@ -312,10 +314,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_f16_capabilities(void) {
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_f16_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                   nk_size_t *bytes) {
+                                                   nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_f16_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_e4m3_capabilities(void) {
@@ -468,10 +472,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e4m3_capabilities(void) 
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_e4m3_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_size_t *bytes) {
+                                                    nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_e4m3_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_e5m2_capabilities(void) {
@@ -629,10 +635,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e5m2_capabilities(void) 
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_e5m2_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_size_t *bytes) {
+                                                    nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_e5m2_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_e2m3_capabilities(void) {
@@ -795,10 +803,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e2m3_capabilities(void) 
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_e2m3_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_size_t *bytes) {
+                                                    nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_e2m3_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_e2m1_capabilities(void) {
@@ -961,10 +971,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e2m1_capabilities(void) 
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_e2m1_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_size_t *bytes) {
+                                                    nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_e2m1_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_nvfp4_capabilities(void) {
@@ -1118,10 +1130,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_nvfp4_capabilities(void)
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_nvfp4_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                     nk_size_t *bytes) {
+                                                     nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_nvfp4_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_mxfp4_capabilities(void) {
@@ -1891,36 +1905,46 @@ static nk_capability_kernels_t const *nk_dots_pack_size_mxfp8e5m2_capabilities(v
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_mxfp4_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                     nk_size_t *bytes) {
+                                                     nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_mxfp4_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 NUMKONG_API nk_status_t nk_dots_pack_size_mxfp8e4m3_best(nk_size_t columns, nk_size_t depth,
-                                                         nk_capability_t capabilities, nk_size_t *bytes) {
+                                                         nk_capability_t capabilities, nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_mxfp8e4m3_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_mxfp6e2m3_best(nk_size_t columns, nk_size_t depth,
-                                                         nk_capability_t capabilities, nk_size_t *bytes) {
+                                                         nk_capability_t capabilities, nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_mxfp6e2m3_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_mxfp6e3m2_best(nk_size_t columns, nk_size_t depth,
-                                                         nk_capability_t capabilities, nk_size_t *bytes) {
+                                                         nk_capability_t capabilities, nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_mxfp6e3m2_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 NUMKONG_API nk_status_t nk_dots_pack_size_mxfp8e5m2_best(nk_size_t columns, nk_size_t depth,
-                                                         nk_capability_t capabilities, nk_size_t *bytes) {
+                                                         nk_capability_t capabilities, nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_mxfp8e5m2_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_e3m2_capabilities(void) {
@@ -2064,10 +2088,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e3m2_capabilities(void) 
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_e3m2_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_size_t *bytes) {
+                                                    nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_e3m2_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_f32_capabilities(void) {
@@ -2154,10 +2180,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_f32_capabilities(void) {
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_f32_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                   nk_size_t *bytes) {
+                                                   nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_f32_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_f64_capabilities(void) {
@@ -2239,10 +2267,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_f64_capabilities(void) {
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_f64_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                   nk_size_t *bytes) {
+                                                   nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_f64_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_i8_capabilities(void) {
@@ -2393,10 +2423,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_i8_capabilities(void) {
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_i8_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_size_t *bytes) {
+                                                  nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_i8_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_u8_capabilities(void) {
@@ -2547,10 +2579,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_u8_capabilities(void) {
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_u8_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_size_t *bytes) {
+                                                  nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_u8_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_i4_capabilities(void) {
@@ -2665,10 +2699,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_i4_capabilities(void) {
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_i4_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_size_t *bytes) {
+                                                  nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_i4_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_u4_capabilities(void) {
@@ -2783,10 +2819,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_u4_capabilities(void) {
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_u4_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_size_t *bytes) {
+                                                  nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_u4_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_pack_size_u1_capabilities(void) {
@@ -2842,10 +2880,12 @@ static nk_capability_kernels_t const *nk_dots_pack_size_u1_capabilities(void) {
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_size_u1_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_size_t *bytes) {
+                                                  nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_dots_pack_size_u1_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_dots_packed_shape_bf16_capabilities(void) {

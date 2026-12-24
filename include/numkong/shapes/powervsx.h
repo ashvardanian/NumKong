@@ -1539,10 +1539,11 @@ NUMKONG_API nk_status_t nk_shapes_pack_normalized_f32_powervsx(nk_f32_t const *p
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_shapes_pack_size_f64_powervsx(nk_size_t points, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    *bytes = nk_shapes_packed_bytes_f64_serial_(points);
-    return nk_success_k;
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_powervsx(nk_size_t points, nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F64) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = nk_shapes_packed_bytes_f64_serial_(points);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_f64_powervsx(nk_f64_t const *points, nk_size_t count, void *packed,
@@ -2052,34 +2053,39 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_powervsx(void const *const *a_packed
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_shapes_pack_size_f16_powervsx(nk_size_t points, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    if (!nk_shapes_pack_fits_f16_(points)) return nk_unexpected_dimensions_k;
-    *bytes = nk_shapes_packed_bytes_f16_serial_(points);
-    return nk_success_k;
+NUMKONG_API nk_status_t nk_shapes_pack_size_f16_powervsx(nk_size_t points, nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F16) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    if (!nk_shapes_pack_fits_f16_(points))
+        return nk_workspace_fill_pack_(workspace, &bytes, nk_unexpected_dimensions_k);
+    bytes = nk_shapes_packed_bytes_f16_serial_(points);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
-NUMKONG_API nk_status_t nk_shapes_pack_size_f32_powervsx(nk_size_t points, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    *bytes = nk_shapes_packed_bytes_f32_serial_(points);
-    return nk_success_k;
+NUMKONG_API nk_status_t nk_shapes_pack_size_f32_powervsx(nk_size_t points, nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F32) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = nk_shapes_packed_bytes_f32_serial_(points);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_powervsx(nk_size_t row_points, nk_size_t column_points,
                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(stream);
-    workspace->fastest_bytes = nk_chamfers_workspace_bytes_f16_serial_(row_points, column_points);
-    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
+    workspace->device.fastest_bytes = nk_chamfers_workspace_bytes_f16_serial_(row_points, column_points);
+    workspace->device.smallest_bytes = workspace->device.fastest_bytes, workspace->device.bytes_per_slot = 0;
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f32_powervsx(nk_size_t row_points, nk_size_t column_points,
                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(stream);
-    workspace->fastest_bytes = nk_chamfers_workspace_bytes_f32_serial_(row_points, column_points);
-    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
+    workspace->device.fastest_bytes = nk_chamfers_workspace_bytes_f32_serial_(row_points, column_points);
+    workspace->device.smallest_bytes = workspace->device.fastest_bytes, workspace->device.bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -2087,10 +2093,11 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_powervsx(n
                                                                                nk_size_t column_points,
                                                                                nk_workspace_t *workspace,
                                                                                nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(stream);
-    workspace->fastest_bytes = nk_wassersteinprocrustes_workspace_bytes_f16_serial_(row_points, column_points);
-    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
+    workspace->device.fastest_bytes = nk_wassersteinprocrustes_workspace_bytes_f16_serial_(row_points, column_points);
+    workspace->device.smallest_bytes = workspace->device.fastest_bytes, workspace->device.bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -2098,10 +2105,11 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f32_powervsx(n
                                                                                nk_size_t column_points,
                                                                                nk_workspace_t *workspace,
                                                                                nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(stream);
-    workspace->fastest_bytes = nk_wassersteinprocrustes_workspace_bytes_f32_serial_(row_points, column_points);
-    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
+    workspace->device.fastest_bytes = nk_wassersteinprocrustes_workspace_bytes_f32_serial_(row_points, column_points);
+    workspace->device.smallest_bytes = workspace->device.fastest_bytes, workspace->device.bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -2109,10 +2117,11 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f16_powervsx(nk_s
                                                                             nk_size_t column_points,
                                                                             nk_workspace_t *workspace,
                                                                             nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(stream);
-    workspace->fastest_bytes = nk_gromovwassersteins_workspace_bytes_f16_serial_(row_points, column_points);
-    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
+    workspace->device.fastest_bytes = nk_gromovwassersteins_workspace_bytes_f16_serial_(row_points, column_points);
+    workspace->device.smallest_bytes = workspace->device.fastest_bytes, workspace->device.bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -2120,10 +2129,11 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_powervsx(nk_s
                                                                             nk_size_t column_points,
                                                                             nk_workspace_t *workspace,
                                                                             nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(stream);
-    workspace->fastest_bytes = nk_gromovwassersteins_workspace_bytes_f32_serial_(row_points, column_points);
-    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
+    workspace->device.fastest_bytes = nk_gromovwassersteins_workspace_bytes_f32_serial_(row_points, column_points);
+    workspace->device.smallest_bytes = workspace->device.fastest_bytes, workspace->device.bytes_per_slot = 0;
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_SHAPES

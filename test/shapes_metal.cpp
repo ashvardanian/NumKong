@@ -24,13 +24,13 @@ error_stats_t test_transport_packed_metal() {
     auto backend = make_backend<metal_backend_t>();
     split_mix_generator_t generator(case_stream_key());
     std::size_t const points = test_run.settings.shape_points, rows = 5, columns = 7, largest = points + 3;
-    nk_workspace_t record;
+    nk_workspace_t workspace;
     if (!stats.expect_status(procrustes_k ? nk_wassersteinprocrustes_packed_workspace_f16_best(
-                                                largest, largest, &record, capabilities, backend.stream)
+                                                largest, largest, &workspace, capabilities, backend.stream)
                                           : nk_gromovwassersteins_packed_workspace_f16_best(
-                                                largest, largest, &record, capabilities, backend.stream)))
+                                                largest, largest, &workspace, capabilities, backend.stream)))
         return stats;
-    auto workspace = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+    auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
     auto results = make_vector<f32_t>(backend, 2 * rows * columns);
     auto rotations = make_vector<f32_t>(backend, 2 * rows * columns * 9);
     nk_f32_t *distances = results.raw_values_data(), *swapped_distances = distances + rows * columns;
@@ -52,15 +52,15 @@ error_stats_t test_transport_packed_metal() {
                                                          row_coordinates, stats);
     auto const column_packs = device_transport_packs<f16_t>(backend, generator, transport_layout_t::random_k, columns,
                                                             largest, column_coordinates, stats);
-    std::span<nk::byte_t> const memory = workspace;
+    std::span<nk::byte_t> const memory = scratch;
     stats.expect_true(launch(row_packs, rows, column_packs, columns, distances, turns,
-                             memory.first(record.smallest_bytes - 1)) == nk_unexpected_dimensions_k,
+                             memory.first(workspace.device.smallest_bytes - 1)) == nk_unexpected_dimensions_k,
                       "a workspace a byte below the record's least passed");
-    stats.expect_status(
-        launch(row_packs, rows, column_packs, columns, distances, turns, memory.first(record.smallest_bytes)));
+    stats.expect_status(launch(row_packs, rows, column_packs, columns, distances, turns,
+                               memory.first(workspace.device.smallest_bytes)));
     for (nk_size_t const slots : {1, 5}) {
-        nk_size_t const memory_bytes = nk::min_of(record.fastest_bytes,
-                                                  record.smallest_bytes + slots * record.bytes_per_slot);
+        nk_size_t const memory_bytes = nk::min_of(
+            workspace.device.fastest_bytes, workspace.device.smallest_bytes + slots * workspace.device.bytes_per_slot);
         stats.expect_status(launch(column_packs, columns, row_packs, rows, swapped_distances, swapped_turns,
                                    memory.first(memory_bytes)));
         if (!stats.expect_status(backend.synchronize())) return stats;

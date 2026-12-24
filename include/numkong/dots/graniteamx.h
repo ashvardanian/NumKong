@@ -867,10 +867,13 @@ NUMKONG_INLINE void nk_dots_packed_tile_e5m2_graniteamx_(nk_e5m2_t const *a, voi
 
 #if NUMKONG_TARGET_GRANITEAMX
 #if NUMKONG_FAMILY_DOTS
-NUMKONG_API nk_status_t nk_dots_pack_size_f16_graniteamx(nk_size_t column_count, nk_size_t depth, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    return nk_dots_pack_layout_sapphireamx_(column_count, depth, sizeof(nk_f16_t), sizeof(nk_f32_t), NUMKONG_NULL,
-                                            bytes);
+NUMKONG_API nk_status_t nk_dots_pack_size_f16_graniteamx(nk_size_t column_count, nk_size_t depth,
+                                                         nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F16) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    return nk_workspace_fill_pack_(workspace, &bytes,
+                                   nk_dots_pack_layout_sapphireamx_(column_count, depth, sizeof(nk_f16_t),
+                                                                    sizeof(nk_f32_t), NUMKONG_NULL, &bytes));
 }
 
 NUMKONG_API nk_status_t nk_dots_packed_shape_f16_graniteamx(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
@@ -976,7 +979,7 @@ NUMKONG_API nk_status_t nk_dots_packed_workspace_f16_graniteamx(nk_size_t rows, 
                                                                 nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -1071,7 +1074,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_workspace_f16_graniteamx(nk_size_t vec
                                                                    nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -1100,10 +1103,13 @@ NUMKONG_API nk_status_t nk_dots_symmetric_f16_graniteamx(             //
 #pragma region E5M2 Source Widened to FP16 Tiles
 
 #if NUMKONG_FAMILY_DOTS
-NUMKONG_API nk_status_t nk_dots_pack_size_e5m2_graniteamx(nk_size_t column_count, nk_size_t depth, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    return nk_dots_pack_layout_sapphireamx_(column_count, depth, sizeof(nk_f16_t), sizeof(nk_f32_t), NUMKONG_NULL,
-                                            bytes);
+NUMKONG_API nk_status_t nk_dots_pack_size_e5m2_graniteamx(nk_size_t column_count, nk_size_t depth,
+                                                          nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_E5M2) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    return nk_workspace_fill_pack_(workspace, &bytes,
+                                   nk_dots_pack_layout_sapphireamx_(column_count, depth, sizeof(nk_f16_t),
+                                                                    sizeof(nk_f32_t), NUMKONG_NULL, &bytes));
 }
 
 NUMKONG_API nk_status_t nk_dots_packed_shape_e5m2_graniteamx(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
@@ -1199,7 +1205,7 @@ NUMKONG_API nk_status_t nk_dots_packed_workspace_e5m2_graniteamx(nk_size_t rows,
                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -1294,7 +1300,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_workspace_e5m2_graniteamx(nk_size_t ve
                                                                     nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 

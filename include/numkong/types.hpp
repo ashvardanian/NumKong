@@ -365,7 +365,7 @@ struct f32_t {
     using curved_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, nk_f64_t *,
                                             nk_stream_t);
     using probability_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f64_t *, nk_stream_t);
-    using shapes_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t *);
+    using shapes_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_workspace_t *);
     using shapes_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, void *, nk_stream_t);
     using shapes_packed_shape_kernel_t = nk_status_t (*)(void const *, nk_size_t *, nk_f64_t *, nk_f64_t *, nk_f64_t *,
                                                          nk_f64_t *, nk_f64_t *, nk_stream_t);
@@ -404,7 +404,7 @@ struct f32_t {
                                                    nk_size_t *, nk_stream_t);
     using rmsnorm_kernel_t = nk_status_t (*)(raw_t const *, nk_f32_t const *, raw_t *, nk_size_t, nk_size_t, nk_size_t,
                                              nk_size_t, nk_size_t, nk_f32_t, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_f64_t *, nk_size_t, nk_size_t,
@@ -671,7 +671,7 @@ struct f64_t {
                                                     nk_stream_t);
     using reduce_minmax_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, raw_t *, nk_size_t *, raw_t *,
                                                    nk_size_t *, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_f64_t *, nk_size_t, nk_size_t,
@@ -687,7 +687,7 @@ struct f64_t {
     using angulars_symmetric_kernel_t = dots_symmetric_kernel_t;
     using euclideans_symmetric_kernel_t = dots_symmetric_kernel_t;
     using maxsim_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_stream_t);
-    using shapes_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t *);
+    using shapes_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_workspace_t *);
     using shapes_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, void *, nk_stream_t);
     using shapes_packed_shape_kernel_t = nk_status_t (*)(void const *, nk_size_t *, nk_f64_t *, nk_f64_t *, nk_f64_t *,
                                                          nk_f64_t *, nk_f64_t *, nk_stream_t);
@@ -1442,7 +1442,7 @@ struct f16_t {
     using curved_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, nk_f32_t *,
                                             nk_stream_t);
     using probability_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
-    using shapes_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t *);
+    using shapes_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_workspace_t *);
     using shapes_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, void *, nk_stream_t);
     using shapes_packed_shape_kernel_t = nk_status_t (*)(void const *, nk_size_t *, nk_f32_t *, nk_f32_t *, nk_f32_t *,
                                                          nk_f32_t *, nk_f32_t *, nk_stream_t);
@@ -1473,7 +1473,7 @@ struct f16_t {
                                                     nk_stream_t);
     using reduce_minmax_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, raw_t *, nk_size_t *, raw_t *,
                                                    nk_size_t *, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_f32_t *, nk_size_t, nk_size_t,
@@ -1636,7 +1636,7 @@ struct bf16_t {
                                                    nk_size_t *, nk_stream_t);
     using rmsnorm_kernel_t = nk_status_t (*)(raw_t const *, nk_f32_t const *, raw_t *, nk_size_t, nk_size_t, nk_size_t,
                                              nk_size_t, nk_size_t, nk_f32_t, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_f32_t *, nk_size_t, nk_size_t,
@@ -1653,7 +1653,7 @@ struct bf16_t {
     using euclideans_symmetric_kernel_t = dots_symmetric_kernel_t;
     using maxsim_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_stream_t);
     using maxsim_packed_kernel_t = nk_status_t (*)(void const *, void const *, nk_f32_t *, nk_stream_t);
-    using attention_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t, nk_size_t, nk_size_t *);
+    using attention_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t, nk_size_t, nk_workspace_t *);
     using attention_pack_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_size_t,
                                                     nk_u32_t const *, nk_u32_t const *, nk_size_t, nk_size_t, nk_size_t,
                                                     void *, nk_size_t, nk_size_t, nk_stream_t);
@@ -1940,7 +1940,7 @@ struct e4m3_t {
                                                    nk_size_t *, nk_stream_t);
     using rmsnorm_kernel_t = nk_status_t (*)(raw_t const *, nk_f32_t const *, raw_t *, nk_size_t, nk_size_t, nk_size_t,
                                              nk_size_t, nk_size_t, nk_f32_t, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_f32_t *, nk_size_t, nk_size_t,
@@ -1956,7 +1956,7 @@ struct e4m3_t {
     using angulars_symmetric_kernel_t = dots_symmetric_kernel_t;
     using euclideans_symmetric_kernel_t = dots_symmetric_kernel_t;
     using maxsim_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_stream_t);
-    using attention_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t, nk_size_t, nk_size_t *);
+    using attention_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t, nk_size_t, nk_workspace_t *);
     using attention_pack_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_size_t,
                                                     nk_u32_t const *, nk_u32_t const *, nk_size_t, nk_size_t, nk_size_t,
                                                     void *, nk_size_t, nk_size_t, nk_stream_t);
@@ -2101,7 +2101,7 @@ struct e5m2_t {
                                                     nk_stream_t);
     using reduce_minmax_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, raw_t *, nk_size_t *, raw_t *,
                                                    nk_size_t *, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_f32_t *, nk_size_t, nk_size_t,
@@ -2259,7 +2259,7 @@ struct e2m3_t {
                                                     nk_stream_t);
     using reduce_minmax_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, raw_t *, nk_size_t *, raw_t *,
                                                    nk_size_t *, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_f32_t *, nk_size_t, nk_size_t,
@@ -2414,7 +2414,7 @@ struct e3m2_t {
                                                     nk_stream_t);
     using reduce_minmax_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, raw_t *, nk_size_t *, raw_t *,
                                                    nk_size_t *, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_f32_t *, nk_size_t, nk_size_t,
@@ -3697,7 +3697,7 @@ struct i8_t {
                                                     nk_stream_t);
     using reduce_minmax_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, raw_t *, nk_size_t *, raw_t *,
                                                    nk_size_t *, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_i32_t *, nk_size_t, nk_size_t,
@@ -3717,7 +3717,7 @@ struct i8_t {
     using euclideans_symmetric_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, nk_f32_t *,
                                                           nk_size_t, nk_size_t, nk_size_t, nk_stream_t);
     using maxsim_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_stream_t);
-    using attention_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t, nk_size_t, nk_size_t *);
+    using attention_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t, nk_size_t, nk_workspace_t *);
     using attention_pack_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_size_t,
                                                     nk_u32_t const *, nk_u32_t const *, nk_size_t, nk_size_t, nk_size_t,
                                                     void *, nk_size_t, nk_size_t, nk_stream_t);
@@ -3882,7 +3882,7 @@ struct u8_t {
                                                     nk_stream_t);
     using reduce_minmax_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, raw_t *, nk_size_t *, raw_t *,
                                                    nk_size_t *, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_u32_t *, nk_size_t, nk_size_t,
@@ -5222,7 +5222,7 @@ struct u1x8_t {
                                                     nk_stream_t);
     using reduce_minmax_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_u8_t *, nk_size_t *,
                                                    nk_u8_t *, nk_size_t *, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_u32_t *, nk_size_t, nk_size_t,
@@ -5234,7 +5234,7 @@ struct u1x8_t {
     using dots_symmetric_workspace_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t, nk_size_t,
                                                               nk_workspace_t *, nk_stream_t);
     using maxsim_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_stream_t);
-    using hammings_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using hammings_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using hammings_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                    nk_size_t, nk_stream_t);
     using hammings_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_u32_t *, nk_size_t, nk_size_t,
@@ -5246,7 +5246,7 @@ struct u1x8_t {
                                                         nk_stream_t);
     using hammings_symmetric_workspace_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t, nk_size_t,
                                                                   nk_workspace_t *, nk_stream_t);
-    using jaccards_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using jaccards_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using jaccards_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                    nk_size_t, nk_stream_t);
     using jaccards_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_f32_t *, nk_size_t, nk_size_t,
@@ -5353,7 +5353,7 @@ struct i4x2_t {
                                                     nk_stream_t);
     using reduce_minmax_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_i8_t *, nk_size_t *,
                                                    nk_i8_t *, nk_size_t *, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_i32_t *, nk_size_t, nk_size_t,
@@ -5478,7 +5478,7 @@ struct u4x2_t {
                                                     nk_stream_t);
     using reduce_minmax_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_u8_t *, nk_size_t *,
                                                    nk_u8_t *, nk_size_t *, nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_u32_t *, nk_size_t, nk_size_t,
@@ -5592,7 +5592,7 @@ struct e2m1x2_t {
     using sqeuclidean_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
     using reduce_moments_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
                                                     nk_stream_t);
-    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_size_t *);
+    using dots_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *);
     using dots_pack_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t,
                                                nk_size_t, nk_stream_t);
     using dots_packed_kernel_t = nk_status_t (*)(raw_t const *, void const *, nk_f32_t *, nk_size_t, nk_size_t,

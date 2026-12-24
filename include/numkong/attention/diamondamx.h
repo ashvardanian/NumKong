@@ -637,14 +637,15 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_diamondamx_(                       
 
 NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_diamondamx(nk_size_t key_value_head_count, nk_size_t depth,
                                                                nk_size_t token_count, nk_size_t segment_count,
-                                                               nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    *bytes = depth > nk_attention_max_depth_diamondamx_k
-                 ? nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1,
-                                            depth * sizeof(nk_f32_t))
-                 : nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 64,
-                                            nk_size_round_up_to_multiple_(depth, 64));
-    return nk_success_k;
+                                                               nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_E4M3) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = depth > nk_attention_max_depth_diamondamx_k
+                ? nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 1,
+                                           depth * sizeof(nk_f32_t))
+                : nk_attention_pack_bound_(key_value_head_count, token_count, segment_count, 64,
+                                           nk_size_round_up_to_multiple_(depth, 64));
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_diamondamx(void const *key_value_packed,
@@ -708,7 +709,7 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_diamondamx(nk_size_t 
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
         nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 

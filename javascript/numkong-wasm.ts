@@ -676,8 +676,15 @@ export function dotsPackedSize(columns: number, depth: number, dtype: DType): nu
   if (!fn || typeof fn !== 'function') {
     throw missingKernelError(`Function ${fnName} not available in WASM module`);
   }
-  checkStatus(fn(toWasmWord(columns), toWasmWord(depth), cpus, toWasmWord(resultPtr)));
-  return readWasmWord(resultPtr);
+  // The record holds a host and a device shape of three words each
+  const packSizePtr = Module._malloc(6 * wasmWordBytes);
+  if (!packSizePtr) throw new RangeError('Unable to allocate the pack size record');
+  try {
+    checkStatus(fn(toWasmWord(columns), toWasmWord(depth), cpus, toWasmWord(packSizePtr)));
+    return readWasmWord(packSizePtr + 3 * wasmWordBytes);
+  } finally {
+    Module._free(packSizePtr);
+  }
 }
 
 /** Reads a packed matrix's __[columns,depth]__ back from its self-describing header. */
@@ -891,8 +898,8 @@ export function dotsPackedGradients(a: Matrix, bTransposed: WasmDotsPackedMatrix
   const narrowedPtr = Module._malloc(rows * narrowedStride);
   const aGradientPtr = Module._malloc(rows * outputRowBytes);
   const bGradientPtr = Module._malloc(columns * outputRowBytes);
-  // An `nk_workspace_t` of three `nk_size_t`, its first the bytes to allocate.
-  const workspaceRecordPtr = Module._malloc(3 * wasmWordBytes);
+  // An `nk_workspace_t` of a host and a device shape, three `nk_size_t` each.
+  const workspaceRecordPtr = Module._malloc(6 * wasmWordBytes);
   let workspaceAllocationPtr = 0;
   try {
     for (let row = 0; row < rows; ++row)
@@ -911,7 +918,7 @@ export function dotsPackedGradients(a: Matrix, bTransposed: WasmDotsPackedMatrix
     checkStatus(workspaceFn(
       toWasmWord(rows), toWasmWord(columns), toWasmWord(depth), toWasmWord(workspaceRecordPtr), cpus, toWasmWord(0),
     ));
-    const workspaceBytes = readWasmWord(workspaceRecordPtr), workspaceAlignment = 64;
+    const workspaceBytes = readWasmWord(workspaceRecordPtr + 3 * wasmWordBytes), workspaceAlignment = 64;
     if (workspaceBytes) workspaceAllocationPtr = Module._malloc(workspaceBytes + workspaceAlignment - 1);
     const workspacePtr = workspaceBytes ? Math.ceil(workspaceAllocationPtr / workspaceAlignment) * workspaceAlignment : 0;
     checkStatus(gradientsFn(

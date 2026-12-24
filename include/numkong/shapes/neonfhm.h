@@ -420,10 +420,11 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_neonfhm(void const *const *a_packed,
 
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_neonfhm(nk_size_t row_points, nk_size_t column_points,
                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(stream);
-    workspace->fastest_bytes = nk_chamfers_workspace_bytes_f16_serial_(row_points, column_points);
-    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
+    workspace->device.fastest_bytes = nk_chamfers_workspace_bytes_f16_serial_(row_points, column_points);
+    workspace->device.smallest_bytes = workspace->device.fastest_bytes, workspace->device.bytes_per_slot = 0;
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_SHAPES

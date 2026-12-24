@@ -75,12 +75,12 @@ unsafe extern "C" {
     fn nk_shapes_pack_size_f16_best(
         points: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_shapes_pack_size_f32_best(
         points: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_shapes_pack_f16_best(
         points: *const f16,
@@ -381,7 +381,7 @@ unsafe extern "C" {
     fn nk_shapes_pack_size_f64_best(
         points: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_shapes_pack_f64_best(
         points: *const f64,
@@ -781,9 +781,9 @@ impl Shapes for f16 {
     type Distance = f32;
 
     fn shapes_pack_size(points: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_shapes_pack_size_f16_best(points, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_shapes_pack_size_f16_best(points, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
 
     unsafe fn shapes_pack(
@@ -1134,9 +1134,9 @@ impl Shapes for f32 {
     type Distance = f64;
 
     fn shapes_pack_size(points: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_shapes_pack_size_f32_best(points, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_shapes_pack_size_f32_best(points, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
 
     unsafe fn shapes_pack(
@@ -1487,9 +1487,9 @@ impl Shapes for f64 {
     type Distance = f64;
 
     fn shapes_pack_size(points: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_shapes_pack_size_f64_best(points, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_shapes_pack_size_f64_best(points, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
 
     unsafe fn shapes_pack(
@@ -2159,7 +2159,7 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         let (row_points, column_points) = (self.largest_cloud_points()?, columns.largest_cloud_points()?);
         let workspace_bytes =
             Scalar::chamfers_packed_workspace(row_points, column_points, &Stream::default(Capabilities::CPUS))?
-                .fastest_bytes;
+                .device.fastest_bytes;
         with_workspace(self.allocator(), workspace_bytes, |workspace| unsafe {
             Scalar::chamfers_packed(
                 self.packs().as_ptr(),
@@ -2199,7 +2199,7 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
             column_points,
             &Stream::default(Capabilities::CPUS),
         )?
-        .fastest_bytes;
+        .device.fastest_bytes;
         with_workspace(self.allocator(), workspace_bytes, |workspace| unsafe {
             Scalar::wassersteinprocrustes_packed(
                 self.packs().as_ptr(),
@@ -2238,7 +2238,7 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
             column_points,
             &Stream::default(Capabilities::CPUS),
         )?
-        .fastest_bytes;
+        .device.fastest_bytes;
         with_workspace(self.allocator(), workspace_bytes, |workspace| unsafe {
             Scalar::gromovwassersteins_packed(
                 self.packs().as_ptr(),
@@ -2277,7 +2277,7 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
             column_points,
             &Stream::default(Capabilities::CPUS),
         )?
-        .fastest_bytes;
+        .device.fastest_bytes;
         with_workspace(self.allocator(), workspace_bytes, |workspace| unsafe {
             Scalar::warpingprocrustes_packed(
                 self.packs().as_ptr(),
@@ -2627,7 +2627,7 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         let (row_points, column_points) = (self.largest_cloud_points()?, columns.largest_cloud_points()?);
         let workspace_bytes =
             Scalar::chamfers_packed_workspace(row_points, column_points, &Stream::default(Capabilities::CPUS))?
-                .fastest_bytes;
+                .device.fastest_bytes;
         self.rows_parallel(
             columns,
             results,
@@ -2670,7 +2670,7 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
             column_points,
             &Stream::default(Capabilities::CPUS),
         )?
-        .fastest_bytes;
+        .device.fastest_bytes;
         self.rows_parallel(
             columns,
             results,
@@ -2712,7 +2712,7 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
             column_points,
             &Stream::default(Capabilities::CPUS),
         )?
-        .fastest_bytes;
+        .device.fastest_bytes;
         self.rows_parallel(
             columns,
             results,
@@ -2754,7 +2754,7 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
             column_points,
             &Stream::default(Capabilities::CPUS),
         )?
-        .fastest_bytes;
+        .device.fastest_bytes;
         self.rows_parallel(
             columns,
             results,
@@ -3278,11 +3278,11 @@ mod tests {
         let mut workspace = Vec::new_in(allocator);
         let largest = packs.largest_cloud_points().unwrap();
         assert_eq!((largest, packs.clouds()), (7, 2));
-        let chamfers_bytes = f32::chamfers_packed_workspace(largest, largest, &stream).unwrap().fastest_bytes;
+        let chamfers_bytes = f32::chamfers_packed_workspace(largest, largest, &stream).unwrap().device.fastest_bytes;
         let wasserstein_bytes =
-            f32::wassersteinprocrustes_packed_workspace(largest, largest, &stream).unwrap().fastest_bytes;
-        let gromov_bytes = f32::gromovwassersteins_packed_workspace(largest, largest, &stream).unwrap().fastest_bytes;
-        let warping_bytes = f32::warpingprocrustes_packed_workspace(largest, largest, &stream).unwrap().fastest_bytes;
+            f32::wassersteinprocrustes_packed_workspace(largest, largest, &stream).unwrap().device.fastest_bytes;
+        let gromov_bytes = f32::gromovwassersteins_packed_workspace(largest, largest, &stream).unwrap().device.fastest_bytes;
+        let warping_bytes = f32::warpingprocrustes_packed_workspace(largest, largest, &stream).unwrap().device.fastest_bytes;
         workspace.resize(chamfers_bytes.max(wasserstein_bytes).max(gromov_bytes).max(warping_bytes), 0_u8);
 
         stream

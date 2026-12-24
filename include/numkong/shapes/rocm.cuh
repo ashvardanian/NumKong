@@ -673,14 +673,16 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f32_rocm(nk_si
                                                                            nk_size_t column_points,
                                                                            nk_workspace_t *workspace,
                                                                            nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
     if (largest > nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1)) return nk_unexpected_dimensions_k;
     nk_size_t const points = largest ? largest : 1;
     nk_unused_(stream);
-    workspace->fastest_bytes = nk_shapes_workspace_bytes_simt_(nk_shapes_pair_slots_simt_k, points, sizeof(nk_f64_t));
-    workspace->smallest_bytes = nk_shapes_workspace_bytes_simt_(1, points, sizeof(nk_f64_t));
-    workspace->bytes_per_slot = workspace->smallest_bytes -
-                                nk_shapes_workspace_bytes_simt_(0, points, sizeof(nk_f64_t));
+    workspace->device.fastest_bytes = nk_shapes_workspace_bytes_simt_(nk_shapes_pair_slots_simt_k, points,
+                                                                      sizeof(nk_f64_t));
+    workspace->device.smallest_bytes = nk_shapes_workspace_bytes_simt_(1, points, sizeof(nk_f64_t));
+    workspace->device.bytes_per_slot = workspace->device.smallest_bytes -
+                                       nk_shapes_workspace_bytes_simt_(0, points, sizeof(nk_f64_t));
     return nk_success_k;
 }
 #endif
@@ -690,14 +692,16 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_rocm(nk_si
                                                                            nk_size_t column_points,
                                                                            nk_workspace_t *workspace,
                                                                            nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
     if (largest > nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1)) return nk_unexpected_dimensions_k;
     nk_size_t const points = largest ? largest : 1;
     nk_unused_(stream);
-    workspace->fastest_bytes = nk_shapes_workspace_bytes_simt_(nk_shapes_pair_slots_simt_k, points, sizeof(nk_f32_t));
-    workspace->smallest_bytes = nk_shapes_workspace_bytes_simt_(1, points, sizeof(nk_f32_t));
-    workspace->bytes_per_slot = workspace->smallest_bytes -
-                                nk_shapes_workspace_bytes_simt_(0, points, sizeof(nk_f32_t));
+    workspace->device.fastest_bytes = nk_shapes_workspace_bytes_simt_(nk_shapes_pair_slots_simt_k, points,
+                                                                      sizeof(nk_f32_t));
+    workspace->device.smallest_bytes = nk_shapes_workspace_bytes_simt_(1, points, sizeof(nk_f32_t));
+    workspace->device.bytes_per_slot = workspace->device.smallest_bytes -
+                                       nk_shapes_workspace_bytes_simt_(0, points, sizeof(nk_f32_t));
     return nk_success_k;
 }
 #endif
@@ -972,18 +976,20 @@ NUMKONG_INLINE nk_status_t nk_gromov_launch_rocm_(void const *flips_kernel, void
 #if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_rocm(nk_size_t row_points, nk_size_t column_points,
                                                                         nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
     if (largest > nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1)) return nk_unexpected_dimensions_k;
     nk_size_t const points = largest ? largest : 1;
     nk_unused_(stream);
-    workspace->fastest_bytes = nk_gromov_workspace_bytes_simt_(nk_gromov_slots_simt_(points), points, sizeof(nk_f64_t));
+    workspace->device.fastest_bytes = nk_gromov_workspace_bytes_simt_(nk_gromov_slots_simt_(points), points,
+                                                                      sizeof(nk_f64_t));
     // Clouds a block solves whole take a warp's scratch each, larger ones a slot beside the teams
     int const whole = points <= nk_shapes_small_cloud_rocm_k;
-    workspace->bytes_per_slot = whole ? nk_size_round_up_to_multiple_(
-                                            nk_gromovwassersteins_warp_scratch_bytes_f32_simt_(points), 256)
-                                      : nk_gromov_slot_bytes_simt_(points);
-    workspace->smallest_bytes = whole ? workspace->bytes_per_slot
-                                      : nk_gromov_workspace_bytes_simt_(1, points, sizeof(nk_f64_t));
+    workspace->device.bytes_per_slot = whole ? nk_size_round_up_to_multiple_(
+                                                   nk_gromovwassersteins_warp_scratch_bytes_f32_simt_(points), 256)
+                                             : nk_gromov_slot_bytes_simt_(points);
+    workspace->device.smallest_bytes = whole ? workspace->device.bytes_per_slot
+                                             : nk_gromov_workspace_bytes_simt_(1, points, sizeof(nk_f64_t));
     return nk_success_k;
 }
 #endif
@@ -991,18 +997,20 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_rocm(nk_size_
 #if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f16_rocm(nk_size_t row_points, nk_size_t column_points,
                                                                         nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
     if (largest > nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1)) return nk_unexpected_dimensions_k;
     nk_size_t const points = largest ? largest : 1;
     nk_unused_(stream);
-    workspace->fastest_bytes = nk_gromov_workspace_bytes_simt_(nk_gromov_slots_simt_(points), points, sizeof(nk_f32_t));
+    workspace->device.fastest_bytes = nk_gromov_workspace_bytes_simt_(nk_gromov_slots_simt_(points), points,
+                                                                      sizeof(nk_f32_t));
     // Clouds a block solves whole take a warp's scratch each, larger ones a slot beside the teams
     int const whole = points <= nk_shapes_small_cloud_rocm_k;
-    workspace->bytes_per_slot = whole ? nk_size_round_up_to_multiple_(
-                                            nk_gromovwassersteins_warp_scratch_bytes_f16_simt_(points), 256)
-                                      : nk_gromov_slot_bytes_simt_(points);
-    workspace->smallest_bytes = whole ? workspace->bytes_per_slot
-                                      : nk_gromov_workspace_bytes_simt_(1, points, sizeof(nk_f32_t));
+    workspace->device.bytes_per_slot = whole ? nk_size_round_up_to_multiple_(
+                                                   nk_gromovwassersteins_warp_scratch_bytes_f16_simt_(points), 256)
+                                             : nk_gromov_slot_bytes_simt_(points);
+    workspace->device.smallest_bytes = whole ? workspace->device.bytes_per_slot
+                                             : nk_gromov_workspace_bytes_simt_(1, points, sizeof(nk_f32_t));
     return nk_success_k;
 }
 #endif
@@ -1117,7 +1125,7 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f32_rocm(nk_size_t row_points, nk_size_t column_points,
                                                               nk_workspace_t *workspace, nk_stream_t stream) {
     nk_unused_(row_points), nk_unused_(column_points), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 #endif
@@ -1126,7 +1134,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f32_rocm(nk_size_t row_poin
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_rocm(nk_size_t row_points, nk_size_t column_points,
                                                               nk_workspace_t *workspace, nk_stream_t stream) {
     nk_unused_(row_points), nk_unused_(column_points), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 #endif
@@ -1341,14 +1349,15 @@ NUMKONG_INLINE nk_size_t nk_warpingprocrustes_slot_bytes_rocm_(nk_size_t points)
 
 NUMKONG_INLINE nk_status_t nk_warpingprocrustes_packed_workspace_rocm_(nk_size_t row_points, nk_size_t column_points,
                                                                        nk_workspace_t *workspace) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     nk_size_t const points = row_points > column_points ? row_points : column_points;
     if ((nk_u64_t)points >> 32) return nk_unexpected_dimensions_k;
     nk_size_t const slot = nk_warpingprocrustes_slot_bytes_rocm_(points);
     nk_size_t fastest_bytes;
     if (!nk_size_mul_checked_(slot, nk_warpingprocrustes_fast_slots_rocm_k, &fastest_bytes))
         return nk_unexpected_dimensions_k;
-    workspace->fastest_bytes = fastest_bytes, workspace->smallest_bytes = slot;
-    workspace->bytes_per_slot = slot;
+    workspace->device.fastest_bytes = fastest_bytes, workspace->device.smallest_bytes = slot;
+    workspace->device.bytes_per_slot = slot;
     return nk_success_k;
 }
 

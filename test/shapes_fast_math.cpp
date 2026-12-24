@@ -28,9 +28,9 @@ template <typename scalar_type_>
 void const *pack_points(typename scalar_type_::raw_t const *cloud, std::size_t points, nk::vector<nk::byte_t> &storage,
                         typename scalar_type_::shapes_pack_size_kernel_t pack_size,
                         typename scalar_type_::shapes_pack_kernel_t pack) {
-    nk_size_t bytes = 0;
-    if (pack_size(points, &bytes) != nk_success_k) return nullptr;
-    resize_vector(storage, bytes);
+    nk_workspace_t workspace {};
+    if (pack_size(points, &workspace) != nk_success_k) return nullptr;
+    resize_vector(storage, workspace.device.fastest_bytes);
     void *packed = storage.raw_values_data();
     return pack(cloud, points, packed, nullptr) == nk_success_k ? packed : nullptr;
 }
@@ -163,7 +163,7 @@ error_stats_t test_coincident_fast_math(f16_t::shapes_pack_size_kernel_t pack_si
     if (!stats.expect_true(row && column, "a coincident cloud did not pack")) return stats;
     nk_workspace_t workspace {};
     if (!stats.expect_status(workspace_query(2, 3, &workspace, nullptr))) return stats;
-    resize_vector(scratch, workspace.fastest_bytes);
+    resize_vector(scratch, workspace.device.fastest_bytes);
     nk_f32_t distance = std::numeric_limits<nk_f32_t>::quiet_NaN();
     stats.expect_status(transport(&row, 1, &column, 1, 2, 3, &distance, sizeof(distance), nullptr, scratch.data(),
                                   scratch.size_bytes(), nullptr));

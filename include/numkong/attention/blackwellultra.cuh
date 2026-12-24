@@ -168,12 +168,13 @@ nk_define_attention_baseline_cuda_(nvfp4, blackwellultra, nvfp4)
 #if NUMKONG_DTYPE_I8
 NUMKONG_API nk_status_t nk_attention_pack_size_i8_blackwellultra(nk_size_t key_value_head_count, nk_size_t depth,
                                                                  nk_size_t token_count, nk_size_t segment_count,
-                                                                 nk_size_t *bytes) {
-    *bytes = nk_attention_pack_size_simt_(
+                                                                 nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    bytes = nk_attention_pack_size_simt_(
         key_value_head_count, token_count, segment_count,
         nk_size_round_up_to_multiple_(depth * nk_attention_pack_element_bytes_i8_blackwell_(depth),
                                       nk_attention_step_bytes_k));
-    return nk_success_k;
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 nk_define_attention_packed_shape_cuda_(i8, blackwellultra)
 

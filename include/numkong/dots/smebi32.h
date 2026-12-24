@@ -335,8 +335,10 @@ NUMKONG_OUTLINED void nk_dots_packed_tile_u1_smebi32_( //
 
 #if NUMKONG_TARGET_SMEBI32
 #if NUMKONG_FAMILY_DOTS
-NUMKONG_API nk_status_t nk_dots_pack_size_u1_smebi32(nk_size_t columns, nk_size_t depth_bits, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+NUMKONG_API nk_status_t nk_dots_pack_size_u1_smebi32(nk_size_t columns, nk_size_t depth_bits,
+                                                     nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_U1) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
     nk_size_t const tile_dim = nk_tile_dim_smebi32_();        // 16 rows per tile
     nk_size_t const depth_tile_size = nk_tile_dim_smebi32_(); // 16 u32 per depth tile = 512 bits
 
@@ -349,8 +351,8 @@ NUMKONG_API nk_status_t nk_dots_pack_size_u1_smebi32(nk_size_t columns, nk_size_
     size += row_tile_count * depth_tile_count * tile_elements * sizeof(nk_u32_t);
     size += columns * sizeof(nk_u32_t); // per-row population counts
 
-    *bytes = size;
-    return nk_success_k;
+    bytes = size;
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_dots_packed_shape_u1_smebi32(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
@@ -406,7 +408,7 @@ NUMKONG_API nk_status_t nk_dots_packed_workspace_u1_smebi32(nk_size_t rows, nk_s
                                                             nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -690,7 +692,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_workspace_u1_smebi32(nk_size_t vector_
                                                                nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 

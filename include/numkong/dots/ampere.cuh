@@ -4304,11 +4304,12 @@ NUMKONG_INLINE nk_status_t nk_cross_packed_f64_ampere_(nk_cross_metric_t metric,
 NUMKONG_INLINE nk_status_t nk_cross_workspace_packed_f64_ampere_(nk_size_t rows, nk_size_t column_count,
                                                                  nk_size_t depth, nk_workspace_t *workspace,
                                                                  nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     nk_unused_(stream);
     nk_size_t residues_bytes, rows_bytes, scratch_bytes;
-    workspace->fastest_bytes = nk_cross_workspace_f64_ampere_(0, 0, rows, column_count, depth, &residues_bytes,
-                                                              &rows_bytes, &scratch_bytes);
-    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
+    workspace->device.fastest_bytes = nk_cross_workspace_f64_ampere_(0, 0, rows, column_count, depth, &residues_bytes,
+                                                                     &rows_bytes, &scratch_bytes);
+    workspace->device.smallest_bytes = workspace->device.fastest_bytes, workspace->device.bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -4317,12 +4318,13 @@ NUMKONG_INLINE nk_status_t nk_cross_workspace_packed_f64_ampere_(nk_size_t rows,
 NUMKONG_INLINE nk_status_t nk_cross_workspace_symmetric_f64_ampere_(nk_size_t vector_count, nk_size_t depth,
                                                                     nk_size_t rows_begin, nk_size_t rows_end,
                                                                     nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     nk_unused_(stream);
     nk_size_t residues_bytes, rows_bytes, scratch_bytes;
-    workspace->fastest_bytes = nk_cross_workspace_f64_ampere_(1, rows_begin, nk_min_of_two(rows_end, vector_count),
-                                                              vector_count, depth, &residues_bytes, &rows_bytes,
-                                                              &scratch_bytes);
-    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
+    workspace->device.fastest_bytes = nk_cross_workspace_f64_ampere_(
+        1, rows_begin, nk_min_of_two(rows_end, vector_count), vector_count, depth, &residues_bytes, &rows_bytes,
+        &scratch_bytes);
+    workspace->device.smallest_bytes = workspace->device.fastest_bytes, workspace->device.bytes_per_slot = 0;
     return nk_success_k;
 }
 

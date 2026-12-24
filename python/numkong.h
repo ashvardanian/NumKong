@@ -241,9 +241,9 @@ int nk_get_writable_buffer(PyObject *object, Py_buffer *buffer, nk_buffer_backin
 /** The bytes that hold @p slots aligned slots of @p bytes wherever a buffer starts, saturating. */
 nk_size_t nk_py_workspace_span(nk_size_t bytes, nk_size_t slots);
 
-/** The <tt>numkong.Workspace</tt> a <tt>workspace=</tt> of @p slots aligned slots of @p record spans,
+/** The <tt>numkong.Workspace</tt> a <tt>workspace=</tt> of @p slots aligned @p workspace slots spans,
  *  or NULL with a Python exception set. */
-PyObject *workspace_from_record(nk_workspace_t const *record, nk_size_t slots);
+PyObject *workspace_from_record(nk_workspace_t const *workspace, nk_size_t slots);
 
 /** A call's scratch: its <tt>workspace=</tt> view, or the block it allocated, cut into aligned slots. */
 typedef struct {
@@ -258,18 +258,17 @@ typedef struct {
 
 /** Takes @p object, or nothing for NULL, as a buffer of at least @p needed bytes the devices of
  *  @p capabilities reach; with the GIL, 0 raises. */
-int nk_py_workspace_open(nk_py_workspace_t *workspace, PyObject *object, nk_size_t needed,
-                         nk_capability_t capabilities);
+int nk_py_workspace_open(nk_py_workspace_t *scratch, PyObject *object, nk_size_t needed, nk_capability_t capabilities);
 
-/** Cuts @p slots slots of @p record from the opened buffer, or allocates them; without the GIL. */
-nk_status_t nk_py_workspace_begin(nk_py_workspace_t *workspace, nk_workspace_t record, nk_size_t slots,
+/** Cuts @p slots of @p workspace from the opened buffer, or allocates them, without the GIL. */
+nk_status_t nk_py_workspace_begin(nk_py_workspace_t *scratch, nk_workspace_t workspace, nk_size_t slots,
                                   nk_capability_t capabilities, nk_stream_t stream);
 
 /** Frees what @c nk_py_workspace_begin allocated, in @p stream order; without the GIL. */
-nk_status_t nk_py_workspace_end(nk_py_workspace_t *workspace, nk_stream_t stream);
+nk_status_t nk_py_workspace_end(nk_py_workspace_t *scratch, nk_stream_t stream);
 
 /** Releases the view @c nk_py_workspace_open took; holds the GIL. */
-void nk_py_workspace_close(nk_py_workspace_t *workspace);
+void nk_py_workspace_close(nk_py_workspace_t *scratch);
 
 /**
  *  @brief Re-express the last axis of a packed-dtype buffer in logical dimensions.

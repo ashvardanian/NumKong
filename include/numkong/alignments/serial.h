@@ -828,7 +828,7 @@ NUMKONG_INLINE nk_status_t nk_alignments_workspace_serial_(nk_size_t rows, nk_si
     if (((nk_u64_t)rows >> 32) || ((nk_u64_t)columns >> 32)) return nk_unexpected_dimensions_k;
     nk_size_t const bytes = nk_alignments_grid_bytes_f64_serial_(rows, columns);
     if (!bytes) return nk_unexpected_dimensions_k;
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, bytes, bytes, 0);
     return nk_success_k;
 }
 

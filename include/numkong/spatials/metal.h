@@ -47,9 +47,10 @@ extern "C" {
         nk_cross_##dtype##_operand_t const *a, void const *packed, nk_f32_t *c, nk_size_t rows, nk_size_t columns,     \
         nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,           \
         nk_stream_t stream) {                                                                                          \
-        nk_size_t bytes;                                                                                               \
-        nk_status_t const status = nk_dots_pack_size_##dtype##_##isa(columns, depth, &bytes);                          \
+        nk_workspace_t pack_workspace;                                                                                 \
+        nk_status_t const status = nk_dots_pack_size_##dtype##_##isa(columns, depth, &pack_workspace);                 \
         if (status != nk_success_k) return status;                                                                     \
+        nk_size_t const bytes = pack_workspace.device.fastest_bytes;                                                   \
         if ((nk_size_t)packed & 15) return nk_misaligned_k;                                                            \
         if (bytes > NUMKONG_SIZE_MAX - (nk_size_t)packed) return nk_unexpected_dimensions_k;                           \
         nk_size_t const row_bytes = nk_cross_padded_values_serial_(depth, depth_width, per_value,                      \

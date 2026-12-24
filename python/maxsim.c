@@ -127,9 +127,9 @@ static PyObject *MaxSimPackedMatrix_pack_size(PyObject *cls, PyObject *const *ar
         return NULL;
     }
 
-    nk_size_t bytes = 0;
-    if (!check_status(size_fn(vectors, depth, &bytes))) return NULL;
-    return PyLong_FromSize_t(bytes);
+    nk_workspace_t workspace;
+    if (!check_status(size_fn(vectors, depth, &workspace))) return NULL;
+    return PyLong_FromSize_t(workspace.device.fastest_bytes);
 }
 
 static PyMethodDef MaxSimPackedMatrix_methods[] = {
@@ -274,13 +274,14 @@ PyObject *api_maxsim_pack(PyObject *self, PyObject *const *args, Py_ssize_t narg
                      nk_dtype_to_pybuffer_typestr(target_dtype));
         return NULL;
     }
-    nk_size_t packed_size = 0;
-    if (!check_status(size_fn(vectors, depth, &packed_size))) {
+    nk_workspace_t workspace;
+    if (!check_status(size_fn(vectors, depth, &workspace))) {
         PyBuffer_Release(&b_buffer);
         return NULL;
     }
 
-    MaxSimPackedMatrix *packed = PyObject_NewVar(MaxSimPackedMatrix, MaxSimPackedMatrixType, packed_size);
+    MaxSimPackedMatrix *packed = PyObject_NewVar(MaxSimPackedMatrix, MaxSimPackedMatrixType,
+                                                 workspace.device.fastest_bytes);
     if (!packed) {
         PyBuffer_Release(&b_buffer);
         PyErr_NoMemory();
@@ -545,19 +546,22 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
             goto cleanup;
         }
 
-        nk_size_t q_pack_size = 0, d_pack_size = 0;
-        if (!check_status(size_fn(query_count, query_depth, &q_pack_size)) ||
-            !check_status(size_fn(document_count, document_depth, &d_pack_size)))
+        nk_workspace_t query_workspace;
+        nk_workspace_t document_workspace;
+        if (!check_status(size_fn(query_count, query_depth, &query_workspace)) ||
+            !check_status(size_fn(document_count, document_depth, &document_workspace)))
             goto cleanup;
 
-        query_packed = PyObject_NewVar(MaxSimPackedMatrix, MaxSimPackedMatrixType, q_pack_size);
+        query_packed = PyObject_NewVar(MaxSimPackedMatrix, MaxSimPackedMatrixType,
+                                       query_workspace.device.fastest_bytes);
         if (!query_packed) {
             PyErr_NoMemory();
             goto cleanup;
         }
         query_packed->dtype = target_dtype;
 
-        document_packed = PyObject_NewVar(MaxSimPackedMatrix, MaxSimPackedMatrixType, d_pack_size);
+        document_packed = PyObject_NewVar(MaxSimPackedMatrix, MaxSimPackedMatrixType,
+                                          document_workspace.device.fastest_bytes);
         if (!document_packed) {
             PyErr_NoMemory();
             goto cleanup;

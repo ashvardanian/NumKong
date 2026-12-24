@@ -52,7 +52,7 @@ static PyObject *DotsPackedMatrix_get_shape(PyObject *self, void *closure) {
 }
 
 static int dots_pack_size(nk_dtype_t dtype, nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                          nk_size_t *bytes) {
+                          nk_workspace_t *workspace) {
     nk_dots_pack_size_punned_t size_fn = NULL;
     nk_capability_t cap = nk_cap_serial_k;
     nk_find_kernel_punned(nk_kernel_dots_pack_size_k, dtype, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
@@ -60,7 +60,7 @@ static int dots_pack_size(nk_dtype_t dtype, nk_size_t columns, nk_size_t depth, 
         PyErr_Format(MissingKernelError, "No pack_size kernel for dtype '%s'", nk_dtype_to_pybuffer_typestr(dtype));
         return 0;
     }
-    return check_status(size_fn(columns, depth, bytes));
+    return check_status(size_fn(columns, depth, workspace));
 }
 
 static PyObject *DotsPackedMatrix_pack_size(PyObject *cls, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -114,9 +114,9 @@ static PyObject *DotsPackedMatrix_pack_size(PyObject *cls, PyObject *const *args
     Py_ssize_t const depth_shape[1] = {(Py_ssize_t)depth};
     if (!validate_packed_dimensions(dtype, 1, depth_shape)) return NULL;
 
-    nk_size_t bytes = 0;
-    if (!dots_pack_size(dtype, columns, depth, capabilities, &bytes)) return NULL;
-    return PyLong_FromSize_t(bytes);
+    nk_workspace_t workspace;
+    if (!dots_pack_size(dtype, columns, depth, capabilities, &workspace)) return NULL;
+    return PyLong_FromSize_t(workspace.device.fastest_bytes);
 }
 
 static PyGetSetDef DotsPackedMatrix_getset[] = {
@@ -534,13 +534,13 @@ static PyObject *api_packed_common( //
         if (on_gpu)
             nk_find_kernel_punned(spec->packed_workspace_kind, packed->dtype, capabilities,
                                   (nk_kernel_punned_t *)&query, &query_capability);
-        nk_workspace_t record = {0, 0, 0};
-        if ((query && !check_status(query(slice_height, columns, depth, &record, stream))) ||
-            !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(record.smallest_bytes, 1),
+        nk_workspace_t workspace = {0};
+        if ((query && !check_status(query(slice_height, columns, depth, &workspace, stream))) ||
+            !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(workspace.device.smallest_bytes, 1),
                                   capabilities))
             goto cleanup;
         PyThreadState *save = PyEval_SaveThread();
-        nk_status_t status = nk_py_workspace_begin(&scratch, record, 1, capabilities, stream);
+        nk_status_t status = nk_py_workspace_begin(&scratch, workspace, 1, capabilities, stream);
         nk_dots_packed_task_t const task = {.kernel = kernel,
                                             .a = a_ptr,
                                             .b_packed = PackedBuffer_data(packed),
@@ -695,15 +695,15 @@ static PyObject *api_symmetric_common( //
         if (on_gpu)
             nk_find_kernel_punned(spec->symmetric_workspace_kind, dtype, capabilities, (nk_kernel_punned_t *)&query,
                                   &query_capability);
-        nk_workspace_t record = {0, 0, 0};
-        if ((query && !check_status(query(vector_count, depth, window_begin, window_end, &record, stream))) ||
-            !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(record.smallest_bytes, 1),
+        nk_workspace_t workspace = {0};
+        if ((query && !check_status(query(vector_count, depth, window_begin, window_end, &workspace, stream))) ||
+            !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(workspace.device.smallest_bytes, 1),
                                   capabilities)) {
             if (owns_result) Py_DECREF(result);
             goto cleanup;
         }
         PyThreadState *save = PyEval_SaveThread();
-        nk_status_t status = nk_py_workspace_begin(&scratch, record, 1, capabilities, stream);
+        nk_status_t status = nk_py_workspace_begin(&scratch, workspace, 1, capabilities, stream);
         nk_dots_symmetric_task_t const task = {.kernel = kernel,
                                                .vectors = vec_buf.buf,
                                                .vector_count = vector_count,
@@ -806,7 +806,7 @@ static PyObject *packed_workspace_common( //
                      nk_dtype_to_pybuffer_typestr(packed->dtype));
         return NULL;
     }
-    nk_workspace_t workspace = {0, 0, 0};
+    nk_workspace_t workspace = {0};
     nk_size_t columns, packed_depth;
     if (columns_object && columns_object != Py_None) {
         columns = PyLong_AsSize_t(columns_object);
@@ -897,7 +897,7 @@ static PyObject *symmetric_workspace_common( //
                      nk_dtype_to_pybuffer_typestr(dtype));
         return NULL;
     }
-    nk_workspace_t workspace = {0, 0, 0};
+    nk_workspace_t workspace = {0};
     if (!check_status(query(vector_count, depth, window_begin, window_end, &workspace, stream))) return NULL;
     return workspace_from_record(&workspace, 1);
 }
@@ -1052,8 +1052,8 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
         return NULL;
     }
 
-    nk_size_t packed_size = 0;
-    if (!dots_pack_size(target_dtype, columns, depth, capabilities, &packed_size)) {
+    nk_workspace_t workspace;
+    if (!dots_pack_size(target_dtype, columns, depth, capabilities, &workspace)) {
         PyBuffer_Release(&b_buffer);
         return NULL;
     }
@@ -1063,15 +1063,16 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
         size_t out_bytes = nk_dtype_bytes_per_value(out->dtype);
         for (size_t i = 0; i < out->rank; i++)
             out_bytes *= (size_t)storage_extent(out->dtype, out->rank, out->shape, i);
-        if (!strides_are_c_contiguous(out->dtype, out->rank, out->shape, out->strides) || out_bytes < packed_size) {
+        if (!strides_are_c_contiguous(out->dtype, out->rank, out->shape, out->strides) ||
+            out_bytes < workspace.device.fastest_bytes) {
             PyBuffer_Release(&b_buffer);
             PyErr_Format(PyExc_ValueError, "out must be a C-contiguous Tensor of at least %zu bytes",
-                         (size_t)packed_size);
+                         (size_t)workspace.device.fastest_bytes);
             return NULL;
         }
     }
 
-    PackedBuffer *packed = PackedBuffer_new(DotsPackedMatrixType, target_dtype, packed_size, out);
+    PackedBuffer *packed = PackedBuffer_new(DotsPackedMatrixType, target_dtype, workspace.device.fastest_bytes, out);
     if (!packed) {
         PyBuffer_Release(&b_buffer);
         return NULL;
@@ -1293,9 +1294,11 @@ static int dots_gradients_out_(PyObject *given, nk_size_t rows, nk_size_t column
 }
 
 /** Picks the largest dB tiles that still give each of @p workers one, as each sums every row, and
- *  reports the @p slots workers that run at once, each in a slot of the largest tile's @p slice. */
-static int dots_gradients_plan_(dots_gradients_task_t *task, nk_size_t workers, nk_workspace_t *slice,
+ *  reports the @p slots workers that run at once, each in a slot sized for the largest tile by the
+ *  @p slice_workspace it fills. */
+static int dots_gradients_plan_(dots_gradients_task_t *task, nk_size_t workers, nk_workspace_t *slice_workspace,
                                 nk_size_t *slots) {
+    nk_workspace_fill_device_(slice_workspace, 0, 0, 0);
     nk_size_t const shapes = sizeof(dots_gradients_b_shapes_) / sizeof(dots_gradients_b_shapes_[0]);
     for (nk_size_t shape = 0; shape != shapes; ++shape) {
         task->b_tile_columns = dots_gradients_b_shapes_[shape][0];
@@ -1305,12 +1308,12 @@ static int dots_gradients_plan_(dots_gradients_task_t *task, nk_size_t workers, 
         if (task->b_tiles >= workers) break;
     }
     *slots = nk_min_of_two(workers, task->b_tiles + nk_size_divide_round_up_(task->rows, NUMKONG_PARALLEL_PACKED_TILE));
-    *slice = (nk_workspace_t) {0, 0, 0};
     if (!check_status(task->b_workspace_kernel(task->rows, nk_min_of_two(task->b_tile_columns, task->columns),
-                                               nk_min_of_two(task->b_tile_depth, task->depth), slice, NULL)))
+                                               nk_min_of_two(task->b_tile_depth, task->depth), slice_workspace, NULL)))
         return 0;
     // Edge tiles share the slot size, which only the largest tile's fastest size fits for all
-    slice->smallest_bytes = slice->fastest_bytes, slice->bytes_per_slot = 0;
+    slice_workspace->device.smallest_bytes = slice_workspace->device.fastest_bytes,
+    slice_workspace->device.bytes_per_slot = 0;
     return 1;
 }
 
@@ -1442,11 +1445,11 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
     }
     nk_size_t const workers = threads ? threads : nk_parallel_concurrency();
     nk_size_t const a_tiles = nk_size_divide_round_up_(task.rows, NUMKONG_PARALLEL_PACKED_TILE);
-    nk_workspace_t b_slice;
+    nk_workspace_t b_slice_workspace;
     nk_size_t b_slots;
-    if (!dots_gradients_plan_(&task, workers, &b_slice, &b_slots) ||
-        !nk_py_workspace_open(&scratch, workspace_given, nk_py_workspace_span(b_slice.smallest_bytes, b_slots),
-                              capabilities))
+    if (!dots_gradients_plan_(&task, workers, &b_slice_workspace, &b_slots) ||
+        !nk_py_workspace_open(&scratch, workspace_given,
+                              nk_py_workspace_span(b_slice_workspace.device.smallest_bytes, b_slots), capabilities))
         goto cleanup;
     nk_size_t const narrowed_stride = task.columns * nk_dtype_bytes_per_value(task.dtype);
     if (a_tiles && narrowed_stride > dots_gradients_narrowed_bytes_k) {
@@ -1464,7 +1467,7 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
     }
     {
         PyThreadState *save = PyEval_SaveThread();
-        nk_status_t status = nk_py_workspace_begin(&scratch, b_slice, b_slots, capabilities, NULL);
+        nk_status_t status = nk_py_workspace_begin(&scratch, b_slice_workspace, b_slots, capabilities, NULL);
         task.b_workspace = scratch.data, task.b_workspace_bytes = scratch.slot_bytes;
         if (status == nk_success_k)
             status = nk_parallel_for_tiles(task.b_tiles + a_tiles, workers, dots_gradients_tile_, &task);
@@ -1542,10 +1545,11 @@ PyObject *api_dots_packed_gradients_workspace(PyObject *self, PyObject *const *a
                      nk_dtype_python_name(task.dtype));
         return NULL;
     }
-    nk_workspace_t slice;
+    nk_workspace_t slice_workspace;
     nk_size_t slots;
-    if (!dots_gradients_plan_(&task, threads ? threads : nk_parallel_concurrency(), &slice, &slots)) return NULL;
-    return workspace_from_record(&slice, slots);
+    if (!dots_gradients_plan_(&task, threads ? threads : nk_parallel_concurrency(), &slice_workspace, &slots))
+        return NULL;
+    return workspace_from_record(&slice_workspace, slots);
 }
 
 char const doc_hammings_pack[] =                                                                        //

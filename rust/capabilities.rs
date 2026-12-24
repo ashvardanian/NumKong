@@ -631,18 +631,28 @@ pub(crate) fn configure_cpu_thread() -> Result<(), Error> {
     Capabilities::enabled_cpu().configure_thread_cpu()
 }
 
-/// The scratch a verb accepts: `smallest_bytes`, any size from `fastest_bytes` up, and, when
-/// `bytes_per_slot` is not 0, every size between them. Allocating `fastest_bytes` runs at full
-/// speed.
+/// The sizes one block of scratch or pack accepts: `smallest_bytes`, any size from `fastest_bytes`
+/// up, and, when `bytes_per_slot` is not 0, every size between them. Allocating `fastest_bytes`
+/// runs at full speed.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorkspaceShape {
+    /// The default to allocate; 0 when the call never takes this block.
+    pub fastest_bytes: usize,
+    /// The least accepted; 0 when a slower path runs without it.
+    pub smallest_bytes: usize,
+    /// Bytes per additional unit of concurrent work, or 0 for fixed sizes.
+    pub bytes_per_slot: usize,
+}
+
+/// The scratch or pack a verb sizes, one shape per side of its stream.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Workspace {
-    /// The default to allocate; 0 when the call never takes scratch.
-    pub fastest_bytes: usize,
-    /// The least accepted; 0 when a slower path runs without scratch.
-    pub smallest_bytes: usize,
-    /// Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes.
-    pub bytes_per_slot: usize,
+    /// Pages the calling thread reads and writes without waiting for the stream.
+    pub host: WorkspaceShape,
+    /// Memory where the stream computes: host pages on the CPU, device memory on a GPU.
+    pub device: WorkspaceShape,
 }
 
 /// One GPU vendor's stream producer and the release of what it made.

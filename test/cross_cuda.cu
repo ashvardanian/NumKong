@@ -171,7 +171,7 @@ error_stats_t test_dots_packs_in_stream_order(pack_size_kernel_type_ packed_size
         backend_vector<scalar_t, cuda_backend_t> a, b;
         operand_scales<scalar_type_, cuda_backend_t> a_scales, b_scales;
         backend_vector<result_t, cuda_backend_t> output, expected;
-        backend_vector<nk::byte_t, cuda_backend_t> workspace;
+        backend_vector<nk::byte_t, cuda_backend_t> scratch;
     };
     error_stats_t stats(comparison_family_t::exact_k);
     auto backend = make_backend<cuda_backend_t>();
@@ -191,7 +191,7 @@ error_stats_t test_dots_packs_in_stream_order(pack_size_kernel_type_ packed_size
         operands.push_back({rows, columns, depth, stride, std::move(a), std::move(b), std::move(a_scales),
                             std::move(b_scales), make_vector<result_t>(backend, rows * columns),
                             make_vector<result_t>(backend, rows * columns),
-                            make_vector<nk::byte_t>(backend, workspace.fastest_bytes)});
+                            make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes)});
     }
     auto const pack = [&](operands_t &operand, std::span<nk::byte_t> packed) {
         backend.call(pack_fn, operand.b_scales.operand(operand.b.raw_values_data()), operand.columns, operand.depth,
@@ -200,8 +200,8 @@ error_stats_t test_dots_packs_in_stream_order(pack_size_kernel_type_ packed_size
     auto const multiply = [&](operands_t &operand, std::span<nk::byte_t const> packed) {
         backend.call(kernel_of(dots_fn), operand.a_scales.operand(operand.a.raw_values_data()), packed.data(),
                      operand.output.raw_values_data(), operand.rows, operand.columns, operand.depth, operand.stride,
-                     operand.columns * sizeof(result_t), operand.workspace.raw_values_data(),
-                     operand.workspace.size_bytes());
+                     operand.columns * sizeof(result_t), operand.scratch.raw_values_data(),
+                     operand.scratch.size_bytes());
     };
     auto storage = make_vector<nk::byte_t>(backend, packed_bytes);
     for (operands_t &operand : operands) {
@@ -228,7 +228,7 @@ error_stats_t test_dots_packs_in_stream_order(pack_size_kernel_type_ packed_size
     operands_t &deep = operands.front();
     auto second = make_backend<cuda_backend_t>();
     auto second_output = make_vector<result_t>(second, deep.rows * deep.columns);
-    auto second_workspace = make_vector<nk::byte_t>(second, deep.workspace.size_bytes());
+    auto second_scratch = make_vector<nk::byte_t>(second, deep.scratch.size_bytes());
     cudaStream_t const first_stream = reinterpret_cast<cudaStream_t>(backend.stream),
                        second_stream = reinterpret_cast<cudaStream_t>(second.stream);
     cudaEvent_t packed = nullptr, multiplied = nullptr;
@@ -241,7 +241,7 @@ error_stats_t test_dots_packs_in_stream_order(pack_size_kernel_type_ packed_size
         multiply(deep, storage);
         second.call(kernel_of(dots_fn), deep.a_scales.operand(deep.a.raw_values_data()), storage.data(),
                     second_output.raw_values_data(), deep.rows, deep.columns, deep.depth, deep.stride,
-                    deep.columns * sizeof(result_t), second_workspace.raw_values_data(), second_workspace.size_bytes());
+                    deep.columns * sizeof(result_t), second_scratch.raw_values_data(), second_scratch.size_bytes());
         expect_device_success(cudaEventRecord(multiplied, second_stream));
         expect_device_success(cudaStreamWaitEvent(first_stream, multiplied));
         if (stats.expect_status(backend.synchronize()) && stats.expect_status(second.synchronize()))
@@ -360,9 +360,9 @@ error_stats_t test_dots_warmed_calls(pack_size_kernel_type_ packed_size_fn, pack
     nk_workspace_t const dots_workspace = workspace_of(stats, backend, dots_fn, rows, columns, depth),
                          symmetric_workspace = workspace_of(stats, backend, symmetric_fn, columns, depth, 0, columns),
                          angulars_workspace = workspace_of(stats, backend, angulars_fn, rows, columns, depth);
-    auto dots_scratch = make_vector<nk::byte_t>(backend, dots_workspace.fastest_bytes),
-         symmetric_scratch = make_vector<nk::byte_t>(backend, symmetric_workspace.fastest_bytes),
-         angulars_scratch = make_vector<nk::byte_t>(backend, angulars_workspace.fastest_bytes);
+    auto dots_scratch = make_vector<nk::byte_t>(backend, dots_workspace.device.fastest_bytes),
+         symmetric_scratch = make_vector<nk::byte_t>(backend, symmetric_workspace.device.fastest_bytes),
+         angulars_scratch = make_vector<nk::byte_t>(backend, angulars_workspace.device.fastest_bytes);
 
     expect_warmed_calls_clean(stats, backend, "pack", [&] {
         backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, stride, packed.raw_values_data(),
@@ -371,17 +371,17 @@ error_stats_t test_dots_warmed_calls(pack_size_kernel_type_ packed_size_fn, pack
     expect_warmed_calls_clean(stats, backend, "packed", [&] {
         backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), packed.raw_values_data(),
                      products.raw_values_data(), rows, columns, depth, stride, columns * sizeof(result_t),
-                     dots_scratch.raw_values_data(), dots_workspace.fastest_bytes);
+                     dots_scratch.raw_values_data(), dots_workspace.device.fastest_bytes);
     });
     expect_warmed_calls_clean(stats, backend, "symmetric", [&] {
         backend.call(kernel_of(symmetric_fn), b_scales.operand(b.raw_values_data()), columns, depth, stride,
                      gram.raw_values_data(), columns * sizeof(result_t), 0, columns,
-                     symmetric_scratch.raw_values_data(), symmetric_workspace.fastest_bytes);
+                     symmetric_scratch.raw_values_data(), symmetric_workspace.device.fastest_bytes);
     });
     expect_warmed_calls_clean(stats, backend, "angulars", [&] {
         backend.call(kernel_of(angulars_fn), a_scales.operand(a.raw_values_data()), packed.raw_values_data(),
                      angulars.raw_values_data(), rows, columns, depth, stride, columns * sizeof(angular_result_t),
-                     angulars_scratch.raw_values_data(), angulars_workspace.fastest_bytes);
+                     angulars_scratch.raw_values_data(), angulars_workspace.device.fastest_bytes);
     });
     return stats;
 }
@@ -430,7 +430,7 @@ error_stats_t test_attention_warmed_calls(pack_size_kernel_type_ packed_size_fn,
     nk_workspace_t const workspace = workspace_of(stats, backend, attention_fn, layout.head_count,
                                                   layout.key_value_head_count, layout.depth, query_tokens,
                                                   attention_all_keys_k, attention_all_keys_k);
-    auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes);
+    auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
 
     expect_warmed_calls_clean(stats, backend, "attention pack", [&] {
         backend.call(pack_fn, layout.key_value_head_count, layout.depth, segments.key_offsets.values_data(),
@@ -443,13 +443,13 @@ error_stats_t test_attention_warmed_calls(pack_size_kernel_type_ packed_size_fn,
                      segments.query_offsets.values_data(), query_tokens, layout.scale, attention_all_keys_k,
                      attention_all_keys_k, query_scales.operand(queries.raw_values_data()), query_stride,
                      packed.raw_values_data(), output.raw_values_data(), output_stride, log_sum_exp.raw_values_data(),
-                     std::size_t(0), NUMKONG_SIZE_MAX, scratch.raw_values_data(), workspace.fastest_bytes);
+                     std::size_t(0), NUMKONG_SIZE_MAX, scratch.raw_values_data(), workspace.device.fastest_bytes);
     });
     auto const expect_gradients_clean = [&](auto gradients_fn) {
-        nk_workspace_t const record = workspace_of(stats, backend, gradients_fn, layout.head_count,
-                                                   layout.key_value_head_count, layout.depth, query_tokens,
-                                                   attention_all_keys_k, attention_all_keys_k);
-        auto gradients_scratch = make_vector<nk::byte_t>(backend, record.fastest_bytes);
+        nk_workspace_t const gradients_workspace = workspace_of(stats, backend, gradients_fn, layout.head_count,
+                                                                layout.key_value_head_count, layout.depth, query_tokens,
+                                                                attention_all_keys_k, attention_all_keys_k);
+        auto gradients_scratch = make_vector<nk::byte_t>(backend, gradients_workspace.device.fastest_bytes);
         expect_warmed_calls_clean(stats, backend, "attention gradients", [&] {
             backend.call(kernel_of(gradients_fn), layout.head_count, layout.key_value_head_count, layout.depth,
                          segments.query_offsets.values_data(), query_tokens, layout.scale, attention_all_keys_k,
@@ -457,7 +457,8 @@ error_stats_t test_attention_warmed_calls(pack_size_kernel_type_ packed_size_fn,
                          packed.raw_values_data(), output.raw_values_data(), output_gradient.raw_values_data(),
                          output_stride, log_sum_exp.raw_values_data(), query_gradient.raw_values_data(), output_stride,
                          key_gradient.raw_values_data(), value_gradient.raw_values_data(), gradient_stride,
-                         std::size_t(0), NUMKONG_SIZE_MAX, gradients_scratch.raw_values_data(), record.fastest_bytes);
+                         std::size_t(0), NUMKONG_SIZE_MAX, gradients_scratch.raw_values_data(),
+                         gradients_workspace.device.fastest_bytes);
         });
     };
     (expect_gradients_clean(gradients_fns), ...);

@@ -67,7 +67,7 @@ void run_transport_cuda(bench_settings_t const &env, std::string const &name, cu
 /** Times a CUDA geodesic kernel over @p rows and @p columns points drawn anywhere on Earth, packed
  *  on the device by the CUDA routine of the same family. */
 void measure_geodesics_cuda(loop_t &loop, bench_settings_t const &env, cuda_backend_t backend,
-                            nk_status_t (*pack_size)(nk_size_t, nk_size_t *),
+                            nk_status_t (*pack_size)(nk_size_t, nk_workspace_t *),
                             nk_status_t (*pack)(nk_f64_t const *, nk_f64_t const *, nk_size_t, void *, nk_stream_t),
                             nk_status_t (*kernel)(void const *, nk_size_t, void const *, nk_size_t, nk_f64_t *,
                                                   nk_size_t, nk_stream_t),
@@ -77,14 +77,15 @@ void measure_geodesics_cuda(loop_t &loop, bench_settings_t const &env, cuda_back
     std::vector<nk_f64_t> latitudes(points), longitudes(points);
     if (auto status = nk::fill_coordinates(generator, std::span(latitudes), std::span(longitudes)); nk::failed(status))
         return loop.skip(nk::status_name(status));
-    nk_size_t a_bytes = 0, b_bytes = 0;
-    if (!succeeded(loop, pack_size(rows, &a_bytes)) || !succeeded(loop, pack_size(columns, &b_bytes))) return;
+    nk_workspace_t a_workspace {};
+    nk_workspace_t b_workspace {};
+    if (!succeeded(loop, pack_size(rows, &a_workspace)) || !succeeded(loop, pack_size(columns, &b_workspace))) return;
     auto coordinates = nk::vector<nk::f64_t, cuda_backend_t::allocator<nk::f64_t>>::uninitialized(
         2 * points, allocator_of<nk::f64_t>(backend));
     auto a_packed = nk::vector<std::byte, cuda_backend_t::allocator<std::byte>>::uninitialized(
-        a_bytes, allocator_of<std::byte>(backend));
+        a_workspace.device.fastest_bytes, allocator_of<std::byte>(backend));
     auto b_packed = nk::vector<std::byte, cuda_backend_t::allocator<std::byte>>::uninitialized(
-        b_bytes, allocator_of<std::byte>(backend));
+        b_workspace.device.fastest_bytes, allocator_of<std::byte>(backend));
     auto results = nk::vector<nk::f64_t, cuda_backend_t::allocator<nk::f64_t>>::uninitialized(
         rows * columns, allocator_of<nk::f64_t>(backend));
     if (nk::failed(coordinates.status) || nk::failed(a_packed.status) || nk::failed(b_packed.status) ||
@@ -129,12 +130,12 @@ void measure_clearances_cuda(loop_t &loop, bench_settings_t const &env, cuda_bac
         points[point * 3] = float(column), points[point * 3 + 1] = float(row);
         points[point * 3 + 2] = heights[row * cells + column] + 2.0f;
     }
-    nk_size_t bytes = 0;
-    if (!succeeded(loop, nk_terrain_pack_size_f32_cuda(cells, cells, &bytes))) return;
+    nk_workspace_t workspace {};
+    if (!succeeded(loop, nk_terrain_pack_size_f32_cuda(cells, cells, &workspace))) return;
     auto values = nk::vector<nk::f32_t, cuda_backend_t::allocator<nk::f32_t>>::uninitialized(
         heights.size() + points.size(), allocator_of<nk::f32_t>(backend));
     auto packed = nk::vector<std::byte, cuda_backend_t::allocator<std::byte>>::uninitialized(
-        bytes, allocator_of<std::byte>(backend));
+        workspace.device.fastest_bytes, allocator_of<std::byte>(backend));
     auto results = nk::vector<nk::f32_t, cuda_backend_t::allocator<nk::f32_t>>::uninitialized(
         rows * columns, allocator_of<nk::f32_t>(backend));
     if (nk::failed(values.status) || nk::failed(packed.status) || nk::failed(results.status))
@@ -930,8 +931,10 @@ template <nk_dtype_t input_dtype_, typename output_type_, typename kernel_type_>
 void run_unpacked(bench_settings_t const &env, std::string const &name, expected_metric_t compute_expected,
                   kernel_type_ kernel, cuda_backend_t const &backend) {
     using input_t = typename nk::type_for<input_dtype_>::type;
-    auto const packed_size = [](std::size_t columns, std::size_t depth, nk_size_t *bytes) {
-        *bytes = columns * nk::divide_round_up(depth, nk::dimensions_per_value<input_t>()) * sizeof(input_t);
+    auto const packed_size = [](std::size_t columns, std::size_t depth, nk_workspace_t *workspace) {
+        nk_size_t const bytes = columns * nk::divide_round_up(depth, nk::dimensions_per_value<input_t>()) *
+                                sizeof(input_t);
+        nk_workspace_fill_device_(workspace, bytes, bytes, 0);
         return nk_success_k;
     };
     auto const copy = [](auto b, std::size_t columns, std::size_t, std::size_t row_bytes, void *packed, std::size_t,
@@ -1461,8 +1464,9 @@ void run_attention_row_with_cudnn(bench_settings_t const &env, std::string const
     if (cudnnStatus_t const status = plan->build(input_dtype_, visibility_, shape, backend))
         return print_skipped(env, attention_row_name(name, visibility_, shape), cudnnGetErrorString(status));
     auto const packed_size = [](std::size_t key_value_heads, std::size_t depth, std::size_t token_count, std::size_t,
-                                nk_size_t *bytes) {
-        *bytes = 2 * token_count * key_value_heads * depth * nk_dtype_bits(input_dtype_) / 8;
+                                nk_workspace_t *workspace) {
+        nk_size_t const bytes = 2 * token_count * key_value_heads * depth * nk_dtype_bits(input_dtype_) / 8;
+        nk_workspace_fill_device_(workspace, bytes, bytes, 0);
         return nk_success_k;
     };
     auto const pack = [key_bytes = plan->key_bytes](std::size_t, std::size_t, nk_u32_t const *, nk_u32_t const *,

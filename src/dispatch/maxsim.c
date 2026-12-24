@@ -60,10 +60,12 @@ static nk_capability_kernels_t const *nk_maxsim_pack_size_bf16_capabilities(void
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                      nk_size_t *bytes) {
+                                                      nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_maxsim_pack_size_bf16_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_maxsim_pack_size_f32_capabilities(void) {
@@ -119,10 +121,12 @@ static nk_capability_kernels_t const *nk_maxsim_pack_size_f32_capabilities(void)
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                     nk_size_t *bytes) {
+                                                     nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_maxsim_pack_size_f32_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_maxsim_pack_size_f16_capabilities(void) {
@@ -178,10 +182,12 @@ static nk_capability_kernels_t const *nk_maxsim_pack_size_f16_capabilities(void)
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                     nk_size_t *bytes) {
+                                                     nk_workspace_t *workspace) {
     nk_capability_kernels_t const *lists = nk_maxsim_pack_size_f16_capabilities();
     nk_dots_pack_size_punned_t const kernel = (nk_dots_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(columns, depth, bytes) : nk_kernel_miss_(lists);
+    if (kernel) return kernel(columns, depth, workspace);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_maxsim_packed_shape_bf16_capabilities(void) {

@@ -4491,6 +4491,7 @@ NUMKONG_INLINE nk_status_t nk_cross_workspace_blackwell_(void const *kernel, uns
                                                          nk_size_t rows_end, nk_size_t column_count, int symmetric,
                                                          nk_size_t depth_bytes, nk_stream_t stream,
                                                          nk_workspace_t *workspace) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     int const paired = pair_columns && metric == nk_cross_metric_dot_k;
     nk_size_t const tile_rows = (nk_size_t)nk_cross_rows_blackwell_k << paired;
     nk_size_t const tile_columns = paired ? pair_columns : nk_cross_columns_blackwell_k;
@@ -4501,9 +4502,11 @@ NUMKONG_INLINE nk_status_t nk_cross_workspace_blackwell_(void const *kernel, uns
                                                         partial_bytes, rows_begin, rows_end, column_count, symmetric,
                                                         nk_size_divide_round_up_(depth_bytes, box_bytes), stream,
                                                         &tiles, &blocks, &whole_tiles, &spread_blocks, &group_rows);
-    workspace->bytes_per_slot = spread_blocks ? 2 * nk_cross_slot_bytes_simt_(tile_rows, tile_columns, partial_bytes)
-                                              : 0;
-    workspace->fastest_bytes = spread_blocks * workspace->bytes_per_slot, workspace->smallest_bytes = 0;
+    workspace->device.bytes_per_slot = spread_blocks
+                                           ? 2 * nk_cross_slot_bytes_simt_(tile_rows, tile_columns, partial_bytes)
+                                           : 0;
+    workspace->device.fastest_bytes = spread_blocks * workspace->device.bytes_per_slot,
+    workspace->device.smallest_bytes = 0;
     return status;
 }
 
@@ -4580,8 +4583,9 @@ NUMKONG_INLINE nk_status_t nk_cross_workspace_blackwell_(void const *kernel, uns
         nk_cross_operand_t const a = nk_cross_operand_serial_(nk_##input_type_name##_k, a_operand, a_stride);          \
         nk_cross_operand_t const b = {b_rows, scales_stride ? b_rows + column_count * row_bytes : NUMKONG_NULL,        \
                                       scales_stride, &header->tensor_scale};                                           \
-        nk_size_t packed_bytes = 0;                                                                                    \
-        nk_status_t status = nk_dots_pack_size_##input_type_name##_##isa_suffix(column_count, depth, &packed_bytes);   \
+        nk_workspace_t pack_workspace;                                                                                 \
+        nk_status_t status = nk_dots_pack_size_##input_type_name##_##isa_suffix(column_count, depth, &pack_workspace); \
+        nk_size_t const packed_bytes = pack_workspace.device.fastest_bytes;                                            \
         if (status == nk_success_k)                                                                                    \
             status = nk_cross_accessible_cuda_(                                                                        \
                 &a, rows, a_stride, depth_bytes, nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth),       \

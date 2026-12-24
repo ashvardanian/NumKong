@@ -542,10 +542,10 @@ static nk_status_t cdist_batch_packed(                                          
     nk_find_kernel_punned(packed_kind, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
     if (!kernel || !cap) return nk_missing_kernel_k;
 
-    nk_size_t packed_size = 0;
-    nk_status_t status = size_fn(columns, depth, &packed_size);
+    nk_workspace_t workspace;
+    nk_status_t status = size_fn(columns, depth, &workspace);
     if (status != nk_success_k) return status;
-    void *b_packed = malloc(packed_size);
+    void *b_packed = malloc(workspace.device.fastest_bytes);
     if (!b_packed) return nk_bad_alloc_k;
 
     nk_dots_pack_task_t const pack_task = {.kernel = pack_fn,

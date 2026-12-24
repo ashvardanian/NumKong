@@ -29,7 +29,7 @@ using superposition_kernel_t = nk_status_t (*)(raw_type_ const *, nk_size_t, raw
 using alignments_workspace_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t, nk_workspace_t *, nk_stream_t);
 template <typename raw_type_>
 using shapes_pack_kernel_t = nk_status_t (*)(raw_type_ const *, nk_size_t, void *, nk_stream_t);
-using shapes_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_size_t *);
+using shapes_pack_size_kernel_t = nk_status_t (*)(nk_size_t, nk_workspace_t *);
 template <typename result_type_>
 using warpingprocrustes_kernel_t = nk_status_t (*)(void const *const *, nk_size_t, void const *const *, nk_size_t,
                                                    nk_size_t, nk_size_t, result_type_ *, nk_size_t, nk_f32_t *, void *,
@@ -240,9 +240,9 @@ void check_alignments_case(error_stats_t &stats, alignments_workspace_kernel_t w
     using reference_t = reference_for<scalar_type_>;
     std::uniform_real_distribution<nk_f64_t> uniform(-1, 1);
     std::size_t const largest = 24;
-    nk_workspace_t record;
-    if (!stats.expect_status(workspace_kernel(largest, largest, &record, nullptr))) return;
-    auto workspace = make_vector<nk::byte_t>(record.fastest_bytes);
+    nk_workspace_t workspace;
+    if (!stats.expect_status(workspace_kernel(largest, largest, &workspace, nullptr))) return;
+    auto scratch = make_vector<nk::byte_t>(workspace.device.fastest_bytes);
     std::vector<raw_t> matrix(largest * largest);
     std::vector<long double> wide_storage(largest * largest);
     std::vector<nk_u32_t> begins(largest), ends(largest), path_rows(2 * largest), path_columns(2 * largest);
@@ -279,8 +279,7 @@ void check_alignments_case(error_stats_t &stats, alignments_workspace_kernel_t w
                           "an affine gap with equal penalties left the linear one");
     if (!stats.expect_status(alignment(matrix.data(), rows, columns, columns * sizeof(raw_t), starts.data(),
                                        stops.data(), gap_open, gap_extend, path_rows.data(), path_columns.data(),
-                                       rows + columns, &count, &result, workspace.data(), workspace.size_bytes(),
-                                       nullptr)))
+                                       rows + columns, &count, &result, scratch.data(), scratch.size_bytes(), nullptr)))
         return;
     stats.accumulate(f64_t(result),
                      tracked<reference_t>(reference_t(static_cast<double>(score)), static_cast<double>(magnitude)));
@@ -296,7 +295,7 @@ void check_alignments_case(error_stats_t &stats, alignments_workspace_kernel_t w
     result = 0;
     if (!stats.expect_status(warping(matrix.data(), rows, columns, columns * sizeof(raw_t), starts.data(), stops.data(),
                                      path_rows.data(), path_columns.data(), rows + columns, &count, &result,
-                                     workspace.data(), workspace.size_bytes(), nullptr)))
+                                     scratch.data(), scratch.size_bytes(), nullptr)))
         return;
     stats.accumulate(f64_t(result),
                      tracked<reference_t>(reference_t(static_cast<double>(cost)), static_cast<double>(magnitude)));
@@ -313,9 +312,9 @@ void check_alignments_contracts(error_stats_t &stats, alignments_workspace_kerne
                                 warping_kernel_t<typename scalar_type_::raw_t> warping) {
     using raw_t = typename scalar_type_::raw_t;
     std::size_t const largest = 24;
-    nk_workspace_t record;
-    if (!stats.expect_status(workspace_kernel(largest, largest, &record, nullptr))) return;
-    auto workspace = make_vector<nk::byte_t>(record.fastest_bytes);
+    nk_workspace_t workspace;
+    if (!stats.expect_status(workspace_kernel(largest, largest, &workspace, nullptr))) return;
+    auto scratch = make_vector<nk::byte_t>(workspace.device.fastest_bytes);
     std::vector<nk_u32_t> path_rows(2 * largest), path_columns(2 * largest);
     nk_f64_t const gap = 0.375;
     nk_size_t count = 7;
@@ -324,44 +323,44 @@ void check_alignments_contracts(error_stats_t &stats, alignments_workspace_kerne
     // A short path, or a band past the columns, is refused before anything runs
     stats.expect_true(
         warping(specials, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.data(), path_columns.data(), 3, &count,
-                &result, workspace.data(), workspace.size_bytes(), nullptr) == nk_unexpected_dimensions_k,
+                &result, scratch.data(), scratch.size_bytes(), nullptr) == nk_unexpected_dimensions_k,
         "a short path was accepted");
     nk_u32_t const wide_begins[2] = {0, 0}, wide_ends[2] = {2, 3};
     stats.expect_true(alignment(specials, 2, 2, 2 * sizeof(raw_t), wide_begins, wide_ends, gap, gap, path_rows.data(),
-                                path_columns.data(), 4, &count, &result, workspace.data(), workspace.size_bytes(),
+                                path_columns.data(), 4, &count, &result, scratch.data(), scratch.size_bytes(),
                                 nullptr) == nk_unexpected_dimensions_k,
                       "a band past the columns was accepted");
     stats.expect_true(
         warping(specials, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.data(), path_columns.data(), 4, &count,
-                &result, workspace.data(), 0, nullptr) == nk_unexpected_dimensions_k,
+                &result, scratch.data(), 0, nullptr) == nk_unexpected_dimensions_k,
         "a short workspace was accepted");
     // Empty sides: warping is infinite and an alignment scores zero, both without a path
     stats.expect_status(warping(specials, 0, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.data(),
-                                path_columns.data(), 4, &count, &result, workspace.data(), workspace.size_bytes(),
+                                path_columns.data(), 4, &count, &result, scratch.data(), scratch.size_bytes(),
                                 nullptr));
     stats.expect_true(result == INFINITY && count == 0, "an empty warping was finite");
     stats.expect_status(alignment(specials, 2, 0, 0, nullptr, nullptr, gap, gap, path_rows.data(), path_columns.data(),
-                                  4, &count, &result, workspace.data(), workspace.size_bytes(), nullptr));
+                                  4, &count, &result, scratch.data(), scratch.size_bytes(), nullptr));
     stats.expect_true(result == 0 && count == 0, "an empty alignment scored");
     // NaN wins over every case, an infinite cost stays infinite, and subnormals keep their sums
     specials[3] = (raw_t)NAN;
     stats.expect_status(alignment(specials, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, gap, gap, path_rows.data(),
-                                  path_columns.data(), 4, &count, &result, workspace.data(), workspace.size_bytes(),
+                                  path_columns.data(), 4, &count, &result, scratch.data(), scratch.size_bytes(),
                                   nullptr));
     stats.expect_true(std::isnan(result) && count == 0, "a NaN cell gave an alignment score");
     stats.expect_status(warping(specials, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.data(),
-                                path_columns.data(), 4, &count, &result, workspace.data(), workspace.size_bytes(),
+                                path_columns.data(), 4, &count, &result, scratch.data(), scratch.size_bytes(),
                                 nullptr));
     stats.expect_true(std::isnan(result) && count == 0, "a NaN cell gave a warping cost");
     specials[3] = (raw_t)INFINITY;
     stats.expect_status(warping(specials, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.data(),
-                                path_columns.data(), 4, &count, &result, workspace.data(), workspace.size_bytes(),
+                                path_columns.data(), 4, &count, &result, scratch.data(), scratch.size_bytes(),
                                 nullptr));
     stats.expect_true(result == INFINITY && count == 0, "an infinite last cost gave a finite warp");
     raw_t const tiny = std::numeric_limits<raw_t>::denorm_min();
     raw_t const subnormals[4] = {tiny, 0, 0, tiny};
     stats.expect_status(warping(subnormals, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, path_rows.data(),
-                                path_columns.data(), 4, &count, &result, workspace.data(), workspace.size_bytes(),
+                                path_columns.data(), 4, &count, &result, scratch.data(), scratch.size_bytes(),
                                 nullptr));
     stats.expect_true(result == 2 * (nk_f64_t)tiny && count == 2, "subnormal costs lost their sum");
 }
@@ -555,10 +554,11 @@ error_stats_t test_warpingprocrustes_packed(
     std::uniform_real_distribution<nk_f64_t> angle(0, 6.283185307179586), noise(-0.5, 0.5);
     std::size_t const counts[4] = {24, 24, 17, 0};
     std::size_t const chains = 4, largest = 24;
-    nk_size_t pack_bytes = 0;
-    if (!stats.expect_status(pack_size(largest, &pack_bytes))) return stats;
-    pack_bytes = nk::divide_round_up(pack_bytes, nk_default_alignment_k) * nk_default_alignment_k;
-    auto packs_memory = make_vector<nk::byte_t>(chains * pack_bytes);
+    nk_workspace_t pack_workspace {};
+    if (!stats.expect_status(pack_size(largest, &pack_workspace))) return stats;
+    pack_workspace.device.fastest_bytes =
+        nk::divide_round_up(pack_workspace.device.fastest_bytes, nk_default_alignment_k) * nk_default_alignment_k;
+    auto packs_memory = make_vector<nk::byte_t>(chains * pack_workspace.device.fastest_bytes);
     std::vector<scalar_type_> point_values(largest * 3);
     std::vector<nk_f64_t> curve_values(largest * 3);
     nk::matrix_span<scalar_type_> points {point_values.data(), largest, 3};
@@ -576,19 +576,19 @@ error_stats_t test_warpingprocrustes_packed(
             points[index, 1] = narrow<scalar_type_>(rotate ? sine * point[0] + cosine * point[1] - 1 : point[1]);
             points[index, 2] = narrow<scalar_type_>(rotate ? point[2] + 2 : point[2]);
         }
-        packs[chain] = packs_memory.data() + chain * pack_bytes;
+        packs[chain] = packs_memory.data() + chain * pack_workspace.device.fastest_bytes;
         stats.expect_status(pack(points.raw_values_data(), counts[chain], (void *)packs[chain], nullptr));
     }
-    nk_workspace_t record;
-    if (!stats.expect_status(workspace_kernel(largest, largest, &record, nullptr))) return stats;
-    auto workspace = make_vector<nk::byte_t>(record.fastest_bytes);
+    nk_workspace_t workspace;
+    if (!stats.expect_status(workspace_kernel(largest, largest, &workspace, nullptr))) return stats;
+    auto scratch = make_vector<nk::byte_t>(workspace.device.fastest_bytes);
     result_type_ scores[chains * chains];
     nk_f32_t turns[chains * chains * 9];
     nk::matrix_view<result_type_> const results {scores, chains, chains};
     nk::tensor_view<nk_f32_t, 3> const rotations {turns, {chains, chains, 9}};
     stats.expect_status(warpingprocrustes(packs, chains, packs, chains, largest, largest, scores,
-                                          chains * sizeof(result_type_), turns, workspace.data(),
-                                          workspace.size_bytes(), nullptr));
+                                          chains * sizeof(result_type_), turns, scratch.data(), scratch.size_bytes(),
+                                          nullptr));
     nk_f64_t const spread = 24;
     nk_f64_t const bound = std::sqrt(nk_warpingprocrustes_error_bound(scalar_type_::dtype(), 2 * largest).magnitude) *
                            spread;
@@ -608,17 +608,17 @@ error_stats_t test_warpingprocrustes_packed(
     stats.accumulate_bounded(f64_t(rotations[0, 1, 1]), sine, rotation_bound);
     stats.expect_true(
         warpingprocrustes(packs, chains, packs, chains, largest, largest, scores, chains * sizeof(result_type_), turns,
-                          workspace.data(), workspace.size_bytes() - 1, nullptr) == nk_unexpected_dimensions_k,
+                          scratch.data(), scratch.size_bytes() - 1, nullptr) == nk_unexpected_dimensions_k,
         "a short workspace was accepted");
     stats.expect_true(
         warpingprocrustes(packs, chains, packs, chains, 16, largest, scores, chains * sizeof(result_type_), turns,
-                          workspace.data(), workspace.size_bytes(), nullptr) == nk_unexpected_dimensions_k,
+                          scratch.data(), scratch.size_bytes(), nullptr) == nk_unexpected_dimensions_k,
         "a pack above its side's largest was accepted");
     points[1, 2] = narrow<scalar_type_>(NAN);
     stats.expect_status(pack(points.raw_values_data(), counts[2], (void *)packs[2], nullptr));
     stats.expect_status(warpingprocrustes(packs, chains, packs, chains, largest, largest, scores,
-                                          chains * sizeof(result_type_), turns, workspace.data(),
-                                          workspace.size_bytes(), nullptr));
+                                          chains * sizeof(result_type_), turns, scratch.data(), scratch.size_bytes(),
+                                          nullptr));
     stats.expect_true(std::isnan((nk_f64_t)results[0, 2]) && std::isnan(rotations[0, 2, 0]),
                       "a NaN chain gave a number");
     return stats;

@@ -131,24 +131,24 @@ func newDotsPackedMatrix(dtype C.nk_dtype_t, b unsafe.Pointer, length, columns, 
 	}
 	n, k := C.nk_size_t(columns), C.nk_size_t(depth)
 	stride := k * C.nk_size_t(C.nk_dtype_bits(dtype)) / 8
-	var size C.nk_size_t
+	var workspace C.nk_workspace_t
 	status := C.nk_status_t(C.nk_pack_mismatch_k)
 	switch dtype {
 	case C.nk_f64_k:
-		status = C.nk_dots_pack_size_f64_best(n, k, C.nk_cap_cpus_k, &size)
+		status = C.nk_dots_pack_size_f64_best(n, k, C.nk_cap_cpus_k, &workspace)
 	case C.nk_f32_k:
-		status = C.nk_dots_pack_size_f32_best(n, k, C.nk_cap_cpus_k, &size)
+		status = C.nk_dots_pack_size_f32_best(n, k, C.nk_cap_cpus_k, &workspace)
 	case C.nk_i8_k:
-		status = C.nk_dots_pack_size_i8_best(n, k, C.nk_cap_cpus_k, &size)
+		status = C.nk_dots_pack_size_i8_best(n, k, C.nk_cap_cpus_k, &workspace)
 	case C.nk_u8_k:
-		status = C.nk_dots_pack_size_u8_best(n, k, C.nk_cap_cpus_k, &size)
+		status = C.nk_dots_pack_size_u8_best(n, k, C.nk_cap_cpus_k, &workspace)
 	case C.nk_u1_k:
-		status = C.nk_dots_pack_size_u1_best(n, k, C.nk_cap_cpus_k, &size)
+		status = C.nk_dots_pack_size_u1_best(n, k, C.nk_cap_cpus_k, &workspace)
 	}
 	if err := statusError(status); err != nil {
 		return DotsPackedMatrix{}, err
 	}
-	data := make([]byte, size)
+	data := make([]byte, workspace.device.fastest_bytes)
 	packed := unsafe.Pointer(&data[0])
 	switch dtype {
 	case C.nk_f64_k:
@@ -192,20 +192,20 @@ func newDotsPackedMatrixTransposed(dtype C.nk_dtype_t, b unsafe.Pointer, length,
 	}
 	n, k := C.nk_size_t(columns), C.nk_size_t(depth)
 	stride := n * C.nk_size_t(C.nk_dtype_bits(dtype)/8)
-	var size C.nk_size_t
+	var workspace C.nk_workspace_t
 	status := C.nk_status_t(C.nk_pack_mismatch_k)
 	switch dtype {
 	case C.nk_f32_k:
-		status = C.nk_dots_pack_size_f32_best(n, k, C.nk_cap_cpus_k, &size)
+		status = C.nk_dots_pack_size_f32_best(n, k, C.nk_cap_cpus_k, &workspace)
 	case C.nk_bf16_k:
-		status = C.nk_dots_pack_size_bf16_best(n, k, C.nk_cap_cpus_k, &size)
+		status = C.nk_dots_pack_size_bf16_best(n, k, C.nk_cap_cpus_k, &workspace)
 	case C.nk_f16_k:
-		status = C.nk_dots_pack_size_f16_best(n, k, C.nk_cap_cpus_k, &size)
+		status = C.nk_dots_pack_size_f16_best(n, k, C.nk_cap_cpus_k, &workspace)
 	}
 	if err := statusError(status); err != nil {
 		return DotsPackedMatrix{}, err
 	}
-	data := make([]byte, size)
+	data := make([]byte, workspace.device.fastest_bytes)
 	packed := unsafe.Pointer(&data[0])
 	switch dtype {
 	case C.nk_f32_k:
@@ -337,11 +337,11 @@ func dotsPackedGradients(dtype C.nk_dtype_t, a unsafe.Pointer, length int, bTran
 			nil)); err != nil {
 			return err
 		}
-		if workspace.fastest_bytes != 0 {
-			scratch = unsafe.Pointer(&alignedBytes(workspace.fastest_bytes)[0])
+		if workspace.device.fastest_bytes != 0 {
+			scratch = unsafe.Pointer(&alignedBytes(workspace.device.fastest_bytes)[0])
 		}
 		return statusError(C.nk_dots_packed_gradients_bf16_best(cGradientValues, (*C.nk_bf16_t)(a), bGradientValues,
-			m, n, k, n*4, k*2, k*4, scratch, workspace.fastest_bytes, C.nk_cap_cpus_k, nil))
+			m, n, k, n*4, k*2, k*4, scratch, workspace.device.fastest_bytes, C.nk_cap_cpus_k, nil))
 	case C.nk_f16_k:
 		if err := statusError(C.nk_dots_packed_f16_best((*C.nk_f16_t)(narrowedValues), packed, aGradientValues, m,
 			k, n, n*2, k*4, nil, 0, C.nk_cap_cpus_k, nil)); err != nil {
@@ -351,11 +351,11 @@ func dotsPackedGradients(dtype C.nk_dtype_t, a unsafe.Pointer, length int, bTran
 			nil)); err != nil {
 			return err
 		}
-		if workspace.fastest_bytes != 0 {
-			scratch = unsafe.Pointer(&alignedBytes(workspace.fastest_bytes)[0])
+		if workspace.device.fastest_bytes != 0 {
+			scratch = unsafe.Pointer(&alignedBytes(workspace.device.fastest_bytes)[0])
 		}
 		return statusError(C.nk_dots_packed_gradients_f16_best(cGradientValues, (*C.nk_f16_t)(a), bGradientValues,
-			m, n, k, n*4, k*2, k*4, scratch, workspace.fastest_bytes, C.nk_cap_cpus_k, nil))
+			m, n, k, n*4, k*2, k*4, scratch, workspace.device.fastest_bytes, C.nk_cap_cpus_k, nil))
 	}
 	return statusError(C.nk_pack_mismatch_k)
 }

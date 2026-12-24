@@ -158,18 +158,21 @@ extern "C" {
  *  @brief Returns the bytes a pack of @p points takes.
  *  @param[in] points The number of 3D points.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
- *  @param[out] bytes The size of the pack.
+ *  @param[out] workspace The pack's size, as its device block.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  *  - @c nk_unexpected_dimensions_k An @c f16 pack would count more points than 32 bits hold, or
  *    take more bytes than @c nk_size_t holds.
  */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f64_best(nk_size_t points, nk_capability_t capabilities, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_best(nk_size_t points, nk_capability_t capabilities,
+                                                     nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f32_best(nk_size_t points, nk_capability_t capabilities, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f32_best(nk_size_t points, nk_capability_t capabilities,
+                                                     nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f16_best(nk_size_t points, nk_capability_t capabilities, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f16_best(nk_size_t points, nk_capability_t capabilities,
+                                                     nk_workspace_t *workspace);
 
 /**
  *  @brief Packs one cloud: centers it, rotates it onto its principal axes, and keeps its constants.
@@ -646,9 +649,9 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_best(
     nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream);
 
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f16_serial(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f16_serial(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f32_serial(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f32_serial(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f16_serial(nk_f16_t const *points, nk_size_t count, void *packed,
                                                   nk_stream_t stream);
@@ -676,7 +679,7 @@ NUMKONG_API nk_status_t nk_shapes_unpack_f16_to_f32_serial(void const *packed, n
 /** @copydoc nk_shapes_unpack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_unpack_f32_serial(void const *packed, nk_f32_t *points, nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f64_serial(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_serial(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f64_serial(nk_f64_t const *points, nk_size_t count, void *packed,
                                                   nk_stream_t stream);
@@ -858,17 +861,17 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_serial(void const *cons
 NUMKONG_API nk_status_t nk_shapes_pack_f16_haswell(nk_f16_t const *points, nk_size_t count, void *packed,
                                                    nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f16_haswell(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f16_haswell(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f32_haswell(nk_f32_t const *points, nk_size_t count, void *packed,
                                                    nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f32_haswell(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f32_haswell(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f64_haswell(nk_f64_t const *points, nk_size_t count, void *packed,
                                                    nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f64_haswell(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_haswell(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_normalized_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_haswell(nk_f16_t const *points, nk_size_t count, void *packed,
                                                               nk_stream_t stream);
@@ -1057,17 +1060,17 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f64_skylake(nk_si
 NUMKONG_API nk_status_t nk_shapes_pack_f16_skylake(nk_f16_t const *points, nk_size_t count, void *packed,
                                                    nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f16_skylake(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f16_skylake(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f32_skylake(nk_f32_t const *points, nk_size_t count, void *packed,
                                                    nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f32_skylake(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f32_skylake(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f64_skylake(nk_f64_t const *points, nk_size_t count, void *packed,
                                                    nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f64_skylake(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_skylake(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_normalized_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_skylake(nk_f16_t const *points, nk_size_t count, void *packed,
                                                               nk_stream_t stream);
@@ -1215,17 +1218,17 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_skylake(nk_si
 NUMKONG_API nk_status_t nk_shapes_pack_f16_v128relaxed(nk_f16_t const *points, nk_size_t count, void *packed,
                                                        nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f16_v128relaxed(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f16_v128relaxed(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f32_v128relaxed(nk_f32_t const *points, nk_size_t count, void *packed,
                                                        nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f32_v128relaxed(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f32_v128relaxed(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f64_v128relaxed(nk_f64_t const *points, nk_size_t count, void *packed,
                                                        nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f64_v128relaxed(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_v128relaxed(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_normalized_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_v128relaxed(nk_f16_t const *points, nk_size_t count, void *packed,
                                                                   nk_stream_t stream);
@@ -1379,17 +1382,17 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_v128relaxed(n
 NUMKONG_API nk_status_t nk_shapes_pack_f16_neon(nk_f16_t const *points, nk_size_t count, void *packed,
                                                 nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f16_neon(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f16_neon(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f32_neon(nk_f32_t const *points, nk_size_t count, void *packed,
                                                 nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f32_neon(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f32_neon(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f64_neon(nk_f64_t const *points, nk_size_t count, void *packed,
                                                 nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f64_neon(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_neon(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_normalized_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_neon(nk_f16_t const *points, nk_size_t count, void *packed,
                                                            nk_stream_t stream);
@@ -1553,17 +1556,17 @@ NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_neonfhm(nk_size_t row_p
 NUMKONG_API nk_status_t nk_shapes_pack_f16_rvv(nk_f16_t const *points, nk_size_t count, void *packed,
                                                nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f16_rvv(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f16_rvv(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f32_rvv(nk_f32_t const *points, nk_size_t count, void *packed,
                                                nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f32_rvv(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f32_rvv(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f64_rvv(nk_f64_t const *points, nk_size_t count, void *packed,
                                                nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f64_rvv(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_rvv(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_normalized_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_rvv(nk_f16_t const *points, nk_size_t count, void *packed,
                                                           nk_stream_t stream);
@@ -1698,17 +1701,17 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_rvv(nk_size_t
 NUMKONG_API nk_status_t nk_shapes_pack_f16_powervsx(nk_f16_t const *points, nk_size_t count, void *packed,
                                                     nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f16_powervsx(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f16_powervsx(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f32_powervsx(nk_f32_t const *points, nk_size_t count, void *packed,
                                                     nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f32_powervsx(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f32_powervsx(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_f64_powervsx(nk_f64_t const *points, nk_size_t count, void *packed,
                                                     nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_shapes_pack_size_f64_powervsx(nk_size_t points, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_powervsx(nk_size_t points, nk_workspace_t *workspace);
 /** @copydoc nk_shapes_pack_normalized_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_powervsx(nk_f16_t const *points, nk_size_t count, void *packed,
                                                                nk_stream_t stream);
@@ -2359,14 +2362,18 @@ NUMKONG_API nk_status_t nk_shapes_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
 extern "C" {
 #endif
 
-NUMKONG_API nk_status_t nk_shapes_pack_size_f16_best(nk_size_t points, nk_capability_t capabilities, nk_size_t *bytes) {
-    nk_unused_(points), nk_unused_(capabilities), nk_unused_(bytes);
-    return nk_missing_library_k;
+NUMKONG_API nk_status_t nk_shapes_pack_size_f16_best(nk_size_t points, nk_capability_t capabilities,
+                                                     nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    nk_unused_(points), nk_unused_(capabilities), nk_unused_(workspace);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
 }
 
-NUMKONG_API nk_status_t nk_shapes_pack_size_f32_best(nk_size_t points, nk_capability_t capabilities, nk_size_t *bytes) {
-    nk_unused_(points), nk_unused_(capabilities), nk_unused_(bytes);
-    return nk_missing_library_k;
+NUMKONG_API nk_status_t nk_shapes_pack_size_f32_best(nk_size_t points, nk_capability_t capabilities,
+                                                     nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    nk_unused_(points), nk_unused_(capabilities), nk_unused_(workspace);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_f16_best(nk_f16_t const *points, nk_size_t count, void *packed,
@@ -2557,9 +2564,11 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_best(
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_shapes_pack_size_f64_best(nk_size_t points, nk_capability_t capabilities, nk_size_t *bytes) {
-    nk_unused_(points), nk_unused_(capabilities), nk_unused_(bytes);
-    return nk_missing_library_k;
+NUMKONG_API nk_status_t nk_shapes_pack_size_f64_best(nk_size_t points, nk_capability_t capabilities,
+                                                     nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    nk_unused_(points), nk_unused_(capabilities), nk_unused_(workspace);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_f64_best(nk_f64_t const *points, nk_size_t count, void *packed,

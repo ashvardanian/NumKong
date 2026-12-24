@@ -83,9 +83,9 @@ static PyObject *GeospatialPackedMatrix_pack_size(PyObject *cls, PyObject *const
         PyErr_Format(MissingKernelError, "No %s kernel for this machine", nk_kernel_name(size_kind));
         return NULL;
     }
-    nk_size_t bytes = 0;
-    if (!check_status(size_fn(points, &bytes))) return NULL;
-    return PyLong_FromSize_t(bytes);
+    nk_workspace_t workspace;
+    if (!check_status(size_fn(points, &workspace))) return NULL;
+    return PyLong_FromSize_t(workspace.device.fastest_bytes);
 }
 
 static char const doc_GeospatialPackedMatrix_copy[] =                                            //
@@ -253,12 +253,12 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     nk_byte_t *latitudes_data = NULL, *longitudes_data = NULL;
     int latitudes_free = 0, longitudes_free = 0;
     nk_size_t const count = (nk_size_t)latitudes.shape[0];
-    nk_size_t bytes = 0;
+    nk_workspace_t workspace;
     if (longitudes.shape[0] != latitudes.shape[0]) {
         PyErr_SetString(PyExc_ValueError, "latitudes and longitudes must have the same length");
         goto cleanup;
     }
-    if (!check_status(size_fn(count, &bytes))) goto cleanup;
+    if (!check_status(size_fn(count, &workspace))) goto cleanup;
     // Casts and strided gathers stage in host memory a GPU cannot read
     if (on_gpu && (latitudes_dtype != nk_f64_k || longitudes_dtype != nk_f64_k ||
                    (count > 1 && (latitudes.strides[0] != sizeof(nk_f64_t) || longitudes.strides[0] != sizeof(nk_f64_t))))) {
@@ -272,10 +272,10 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
                                                longitudes.strides, count, &longitudes_free);
     if (!longitudes_data) goto cleanup;
 
-    Py_ssize_t const storage_bytes = (Py_ssize_t)bytes;
+    Py_ssize_t const storage_bytes = (Py_ssize_t)workspace.device.fastest_bytes;
     Tensor *storage = on_gpu ? Tensor_new_unified(nk_u8_k, 1, &storage_bytes, capabilities, stream) : NULL;
     if (on_gpu && !storage) goto cleanup;
-    packed = PackedBuffer_new(type, nk_f64_k, bytes, storage);
+    packed = PackedBuffer_new(type, nk_f64_k, workspace.device.fastest_bytes, storage);
     Py_XDECREF((PyObject *)storage);
     if (!packed) goto cleanup;
     PyThreadState *save = PyEval_SaveThread();

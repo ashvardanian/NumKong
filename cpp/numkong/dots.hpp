@@ -39,9 +39,9 @@ template <a_numeric_dtype value_type_>
 expected<std::size_t> dots_pack_size(std::size_t columns, std::size_t depth,
                                      nk_capability_t capabilities = default_capabilities()) noexcept {
     auto const call = [columns, depth, capabilities](auto kernel) {
-        nk_size_t bytes = 0;
-        status_t const status = static_cast<status_t>(kernel(columns, depth, capabilities, &bytes));
-        return expected<std::size_t> {static_cast<std::size_t>(bytes), status};
+        nk_workspace_t workspace {};
+        status_t const status = static_cast<status_t>(kernel(columns, depth, capabilities, &workspace));
+        return expected<std::size_t> {static_cast<std::size_t>(workspace.device.fastest_bytes), status};
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_dots_pack_size_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_dots_pack_size_f32_best);
@@ -102,9 +102,9 @@ constexpr bool dots_rows_supported_(a_dots_matrix_of_<value_type_> auto const &i
  *  if (nk::failed(b_status)) return b_status;
  *  nk::dots_packed_matrix<nk::f32_t> packed;
  *  if (auto status = nk::dots_pack(b, packed); nk::failed(status)) return status;
- *  auto [needs, needs_status] = nk::dots_packed_workspace<nk::f32_t>(a.extent(0), b.extent(0), b.extent(1));
- *  if (nk::failed(needs_status)) return needs_status;
- *  auto [scratch, scratch_status] = nk::vector<nk::byte_t>::uninitialized(needs.fastest_bytes);
+ *  auto [workspace, workspace_status] = nk::dots_packed_workspace<nk::f32_t>(a.extent(0), b.extent(0), b.extent(1));
+ *  if (nk::failed(workspace_status)) return workspace_status;
+ *  auto [scratch, scratch_status] = nk::vector<nk::byte_t>::uninitialized(workspace.device.fastest_bytes);
  *  if (nk::failed(scratch_status)) return scratch_status;
  *  return nk::dots_packed(a, packed, c.span(), scratch);
  *  @endcode

@@ -319,7 +319,7 @@ NUMKONG_INLINE nk_status_t nk_cross_workspace_metal_(char const *source, nk_size
                                                      nk_size_t slab_bytes, nk_size_t block_size, nk_size_t rows_begin,
                                                      nk_size_t rows_end, nk_size_t column_count, nk_size_t depth,
                                                      int symmetric, nk_stream_t stream, nk_workspace_t *workspace) {
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     if (!slab_bytes) return nk_success_k;
     nk_metal_context_t *const context = nk_context_metal_(stream);
     if (!context) return nk_missing_gpu_k;
@@ -330,8 +330,8 @@ NUMKONG_INLINE nk_status_t nk_cross_workspace_metal_(char const *source, nk_size
     nk_status_t const status = nk_cross_schedule_metal_(
         context, pipeline, threads, side, slab_bytes, partial_bytes, rows_begin, rows_end, column_count, symmetric,
         nk_size_divide_round_up_(depth, slab_dimensions), &tiles, &blocks, &whole_tiles, &spread_blocks, &group_rows);
-    workspace->bytes_per_slot = spread_blocks ? 2 * nk_cross_slot_bytes_metal_(side, side, partial_bytes) : 0;
-    workspace->fastest_bytes = spread_blocks * workspace->bytes_per_slot;
+    workspace->device.bytes_per_slot = spread_blocks ? 2 * nk_cross_slot_bytes_metal_(side, side, partial_bytes) : 0;
+    workspace->device.fastest_bytes = spread_blocks * workspace->device.bytes_per_slot;
     return status;
 }
 
@@ -482,12 +482,15 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
  *  entries, whose pieces cut the depth in slabs of @p slab_width , each launched from the source
  *  of that capability. */
 #define nk_define_cross_metal_(dtype, isa, raw_type, result_type, norm_type, depth_width, slab_width, per_value)       \
-    NUMKONG_API nk_status_t nk_dots_pack_size_##dtype##_##isa(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {  \
-        if (!nk_cross_whole_blocks_serial_(nk_##dtype##_k, depth)) return nk_unexpected_dimensions_k;                  \
-        *bytes = nk_cross_pack_size_metal_(columns, depth, depth_width, sizeof(nk_##raw_type##_t),                     \
-                                           sizeof(nk_##norm_type##_t), per_value,                                      \
-                                           nk_cross_scales_stride_serial_(nk_##dtype##_k, depth));                     \
-        return *bytes ? nk_success_k : nk_unexpected_dimensions_k;                                                     \
+    NUMKONG_API nk_status_t nk_dots_pack_size_##dtype##_##isa(nk_size_t columns, nk_size_t depth,                      \
+                                                              nk_workspace_t *workspace) {                             \
+        nk_size_t bytes = 0;                                                                                           \
+        if (!nk_cross_whole_blocks_serial_(nk_##dtype##_k, depth))                                                     \
+            return nk_workspace_fill_pack_(workspace, &bytes, nk_unexpected_dimensions_k);                             \
+        bytes = nk_cross_pack_size_metal_(columns, depth, depth_width, sizeof(nk_##raw_type##_t),                      \
+                                          sizeof(nk_##norm_type##_t), per_value,                                       \
+                                          nk_cross_scales_stride_serial_(nk_##dtype##_k, depth));                      \
+        return nk_workspace_fill_pack_(workspace, &bytes, bytes ? nk_success_k : nk_unexpected_dimensions_k);          \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_dots_packed_shape_##dtype##_##isa(void const *b, nk_size_t *columns, nk_size_t *depth,  \
                                                                  nk_stream_t stream) {                                 \
@@ -516,9 +519,10 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
         nk_cross_##dtype##_operand_t const *a, void const *packed, nk_##result_type##_t *c, nk_size_t rows,            \
         nk_size_t columns, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride, void *workspace,                   \
         nk_size_t workspace_bytes, nk_stream_t stream) {                                                               \
-        nk_size_t bytes;                                                                                               \
-        nk_status_t const status = nk_dots_pack_size_##dtype##_##isa(columns, depth, &bytes);                          \
+        nk_workspace_t pack_workspace;                                                                                 \
+        nk_status_t const status = nk_dots_pack_size_##dtype##_##isa(columns, depth, &pack_workspace);                 \
         if (status != nk_success_k) return status;                                                                     \
+        nk_size_t const bytes = pack_workspace.device.fastest_bytes;                                                   \
         if ((nk_size_t)packed & 15) return nk_misaligned_k;                                                            \
         if (bytes > NUMKONG_SIZE_MAX - (nk_size_t)packed) return nk_unexpected_dimensions_k;                           \
         nk_size_t const row_bytes = nk_cross_padded_values_serial_(depth, depth_width, per_value,                      \

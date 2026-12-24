@@ -62,9 +62,16 @@ enum class attention_weights_t : unsigned {
 template <typename packed_size_kernel_type_, typename... arguments_types_>
 std::size_t pack_size_bytes(error_stats_t &stats, packed_size_kernel_type_ packed_size_fn,
                             arguments_types_... arguments) noexcept {
-    nk_size_t bytes = 0;
-    stats.expect_status(packed_size_fn(arguments..., &bytes));
-    return bytes;
+    nk_workspace_t workspace {{NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX},
+                              {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX}};
+    if (!stats.expect_status(packed_size_fn(arguments..., &workspace))) return 0;
+    stats.expect_true(
+        workspace.host.fastest_bytes == 0 && workspace.host.smallest_bytes == 0 && workspace.host.bytes_per_slot == 0,
+        "a pack size asked for host memory");
+    stats.expect_true(
+        workspace.device.smallest_bytes == workspace.device.fastest_bytes && workspace.device.bytes_per_slot == 0,
+        "a pack size reported more than one fixed device block");
+    return workspace.device.fastest_bytes;
 }
 
 /** Packs @p b, multiplies @p a by it into @p c, its rows @p c_pitch bytes apart, and waits for
@@ -96,13 +103,17 @@ template <typename backend_type_, typename kernel_type_, typename workspace_kern
 nk_workspace_t workspace_of(error_stats_t &stats, backend_type_ &&backend,
                             scratch_kernel<kernel_type_, workspace_kernel_type_> scratch,
                             arguments_types_... arguments) noexcept {
-    nk_workspace_t workspace {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX};
+    nk_workspace_t workspace {{NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX},
+                              {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX}};
     backend.call(scratch.workspace, arguments..., &workspace);
     if (!stats.expect_status(backend.synchronize())) return {};
-    if (!stats.expect_true(workspace.fastest_bytes != NUMKONG_SIZE_MAX &&
-                               workspace.smallest_bytes != NUMKONG_SIZE_MAX &&
-                               workspace.bytes_per_slot != NUMKONG_SIZE_MAX,
-                           "workspace query left a field unwritten"))
+    if (!stats.expect_true(workspace.device.fastest_bytes != NUMKONG_SIZE_MAX &&
+                               workspace.device.smallest_bytes != NUMKONG_SIZE_MAX &&
+                               workspace.device.bytes_per_slot != NUMKONG_SIZE_MAX,
+                           "workspace query left a field unwritten") ||
+        !stats.expect_true(workspace.host.fastest_bytes == 0 && workspace.host.smallest_bytes == 0 &&
+                               workspace.host.bytes_per_slot == 0,
+                           "workspace query asked for host scratch"))
         return {};
     return workspace;
 }
@@ -1460,11 +1471,11 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
             b {operands.row(1), 1, depth, row_bytes};
         auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, 1, depth));
         nk_workspace_t const workspace = workspace_of(stats, backend, dots_fn, 1, 1, depth);
-        auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes + 1);
+        auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes + 1);
         auto result = make_vector<result_t>(backend, 1);
         backend.call(pack_fn, &b.cref(), 1, depth, row_bytes, packed.raw_values_data(), 0, 1);
         backend.call(kernel_of(dots_fn), &a.cref(), packed.raw_values_data(), result.raw_values_data(), 1, 1, depth,
-                     row_bytes, sizeof(result_t), scratch.raw_values_data(), workspace.fastest_bytes);
+                     row_bytes, sizeof(result_t), scratch.raw_values_data(), workspace.device.fastest_bytes);
         if (!stats.expect_status(backend.synchronize())) return;
         std::vector<reference_t> expected(1);
         dots_reference(a, b, nk::matrix_span<reference_t> {expected.data(), 1, 1});
@@ -1627,7 +1638,8 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
     auto b_packed = make_vector<nk::byte_t>(backend, packed_bytes),
          b_windows = make_vector<nk::byte_t>(backend, packed_bytes);
     nk_workspace_t const workspace = workspace_of(stats, backend, dots_fn, rows, columns, depth);
-    auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+    auto scratch = make_vector<nk::byte_t>(backend,
+                                           workspace.device.fastest_bytes + (workspace.device.fastest_bytes != 0));
 
     fill_random(generator, a), fill_random(generator, b);
     if constexpr (std::numeric_limits<scalar_t>::max_exponent >= f64_t::max_exponent()) {
@@ -1699,14 +1711,14 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
         auto const rejects = [&](std::size_t n, std::size_t k) {
             backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
                          c.raw_values_data(), rows, n, k, a_stride, c_stride, scratch.raw_values_data(),
-                         workspace.fastest_bytes);
+                         workspace.device.fastest_bytes);
             return backend.synchronize() == nk_unexpected_dimensions_k;
         };
         stats.expect_true(rejects(columns + 1, depth), "packed dots accepted a different column count");
         stats.expect_true(rejects(columns, depth + 1), "packed dots accepted a different depth");
         stats.expect_true(kernel_of(dots_fn)(a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
                                              c.raw_values_data(), rows, columns, depth, a_stride, c_stride,
-                                             scratch.raw_values_data(), workspace.fastest_bytes,
+                                             scratch.raw_values_data(), workspace.device.fastest_bytes,
                                              reinterpret_cast<nk_stream_t>(&stats)) == nk_device_memory_mismatch_k,
                           "a CPU packed call took a stream");
     });
@@ -1717,7 +1729,7 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
     check_host_contract(backend, [&] {
         backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_windows.raw_values_data(),
                      c.raw_values_data(), rows, columns, depth, a_stride, c_stride, scratch.raw_values_data(),
-                     workspace.fastest_bytes);
+                     workspace.device.fastest_bytes);
         stats.expect_true(backend.synchronize() == nk_pack_mismatch_k, "packed read a header of no capability");
     });
     if constexpr (sizeof...(transposed_kernel_types_) != 0)
@@ -1901,10 +1913,10 @@ void check_dots_gradients_case(error_stats_t &stats, backend_type_ &backend, gra
     auto const upstream = strided_matrix(c_gradient.data(), rows, columns, c_values);
     auto const results = strided_matrix(b_gradient.data(), columns, depth, b_values);
     nk_workspace_t const workspace = workspace_of(stats, backend, gradients_fn, rows, columns, depth);
-    auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes);
+    auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
     backend.call(kernel_of(gradients_fn), upstream.raw_values_data(), inputs.raw_values_data(),
                  results.raw_values_data(), rows, columns, depth, upstream.stride_bytes(0), inputs.stride_bytes(0),
-                 results.stride_bytes(0), scratch.raw_values_data(), workspace.fastest_bytes);
+                 results.stride_bytes(0), scratch.raw_values_data(), workspace.device.fastest_bytes);
     if (!stats.expect_status(backend.synchronize())) return;
     expect_padding_untouched(stats, b_gradient, columns, depth * sizeof(gradient_t), results.stride_bytes(0));
     for (std::size_t column = 0; column < columns; ++column)
@@ -1953,9 +1965,9 @@ error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
                                std::size_t columns, std::size_t depth, std::size_t c_gradient_stride,
                                std::size_t a_stride, std::size_t b_gradient_stride) {
         nk_workspace_t const workspace = workspace_of(stats, backend, gradients_fn, rows, columns, depth);
-        auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes);
+        auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes);
         backend.call(kernel_of(gradients_fn), c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride,
-                     a_stride, b_gradient_stride, scratch.raw_values_data(), workspace.fastest_bytes);
+                     a_stride, b_gradient_stride, scratch.raw_values_data(), workspace.device.fastest_bytes);
         return backend.synchronize();
     };
     double const infinity = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
@@ -2114,7 +2126,8 @@ void check_dots_symmetric_case(error_stats_t &stats, backend_type_ &backend, sym
 
     nk_workspace_t const workspace = workspace_of(stats, backend, symmetric_fn, count, depth, rows_begin,
                                                   test_case.rows_end);
-    auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+    auto scratch = make_vector<nk::byte_t>(backend,
+                                           workspace.device.fastest_bytes + (workspace.device.fastest_bytes != 0));
     std::vector<reference_t> c_reference(count * count);
     dots_symmetric_reference(scales.view(a.values_data(), count, depth, stride),
                              nk::matrix_span<reference_t> {c_reference.data(), count, count}, rows_begin, rows_end);
@@ -2326,10 +2339,10 @@ void check_sets_packed_case(error_stats_t &stats, pack_size_kernel_type_ packed_
                                      {c_reference.data(), rows, columns});
 
     nk_workspace_t const workspace = workspace_of(stats, host_backend_t {}, sets_fn, rows, columns, depth);
-    auto scratch = make_vector<nk::byte_t>(workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+    auto scratch = make_vector<nk::byte_t>(workspace.device.fastest_bytes + (workspace.device.fastest_bytes != 0));
     stats.expect_true(kernel_of(sets_fn)(a.raw_values_data(), b_packed.raw_values_data(), c.raw_values_data(), rows,
                                          columns + 1, depth, stride, c_stride, scratch.raw_values_data(),
-                                         workspace.fastest_bytes, nullptr) == nk_unexpected_dimensions_k,
+                                         workspace.device.fastest_bytes, nullptr) == nk_unexpected_dimensions_k,
                       "packed distances accepted a different column count");
     auto const launch = [&](std::span<nk::byte_t> buffer) {
         fill_canary(c);
@@ -2391,7 +2404,7 @@ void check_sets_symmetric_case(error_stats_t &stats, symmetric_kernel_type_ symm
                                      {c_reference.data(), count, count});
 
     nk_workspace_t const workspace = workspace_of(stats, host_backend_t {}, symmetric_fn, count, depth, 0, count);
-    auto scratch = make_vector<nk::byte_t>(workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+    auto scratch = make_vector<nk::byte_t>(workspace.device.fastest_bytes + (workspace.device.fastest_bytes != 0));
     auto const launch = [&](std::span<nk::byte_t> buffer) {
         fill_canary(c);
         return kernel_of(symmetric_fn)(a.raw_values_data(), count, depth, stride, c.raw_values_data(), c_stride, 0,
@@ -2761,7 +2774,8 @@ void check_spatials_packed_case(error_stats_t &stats, backend_type_ &backend, pa
                  columns / 2, columns);
     if (!stats.expect_status(backend.synchronize())) return;
     nk_workspace_t const workspace = workspace_of(stats, backend, spatials_fn, rows, columns, depth);
-    auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+    auto scratch = make_vector<nk::byte_t>(backend,
+                                           workspace.device.fastest_bytes + (workspace.device.fastest_bytes != 0));
     auto dots_expected = make_vector<reference_t>(rows * columns);
     auto a_squared_norms = make_vector<reference_t>(rows), b_squared_norms = make_vector<reference_t>(columns);
     auto const a_rows = a_scales.view(a.values_data(), rows, depth, stride);
@@ -2774,7 +2788,7 @@ void check_spatials_packed_case(error_stats_t &stats, backend_type_ &backend, pa
     check_host_contract(backend, [&] {
         backend.call(kernel_of(spatials_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
                      c.raw_values_data(), rows, columns + 1, depth, stride, columns * sizeof(result_t),
-                     scratch.raw_values_data(), workspace.fastest_bytes);
+                     scratch.raw_values_data(), workspace.device.fastest_bytes);
         stats.expect_true(backend.synchronize() == nk_unexpected_dimensions_k,
                           "packed distances accepted a different column count");
     });
@@ -2861,7 +2875,8 @@ void check_spatials_symmetric_case(error_stats_t &stats, backend_type_ &backend,
         if (depth >= 2 * format.block_size) fill_cancelling_blocks<scalar_type_>(a, scales, count, stride_values, 1);
 
     nk_workspace_t const workspace = workspace_of(stats, backend, symmetric_fn, count, depth, 0, count);
-    auto scratch = make_vector<nk::byte_t>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+    auto scratch = make_vector<nk::byte_t>(backend,
+                                           workspace.device.fastest_bytes + (workspace.device.fastest_bytes != 0));
     auto dots_expected = make_vector<reference_t>(count * count);
     dots_symmetric_reference(scales.view(a.values_data(), count, depth, stride),
                              nk::matrix_span<reference_t> {dots_expected.data(), count, count}, 0, count);
@@ -3243,11 +3258,11 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
          windowed_output = make_vector<result_t>(backend, query_tokens * layout.query_width());
     auto log_sum_exp = make_vector<result_t>(backend, query_tokens * layout.head_count),
          windowed_log_sum_exp = make_vector<result_t>(backend, query_tokens * layout.head_count);
-    nk_workspace_t const workspace_record = workspace_of(stats, backend, attention_fn, layout.head_count,
-                                                         layout.key_value_head_count, layout.depth, query_tokens,
-                                                         test_case.keys_before, test_case.keys_after);
-    auto workspace = make_vector<nk::byte_t>(backend,
-                                             workspace_record.fastest_bytes + (workspace_record.fastest_bytes != 0));
+    nk_workspace_t const workspace = workspace_of(stats, backend, attention_fn, layout.head_count,
+                                                  layout.key_value_head_count, layout.depth, query_tokens,
+                                                  test_case.keys_before, test_case.keys_after);
+    auto scratch = make_vector<nk::byte_t>(backend,
+                                           workspace.device.fastest_bytes + (workspace.device.fastest_bytes != 0));
 
     pack_attention_in_two_windows(backend, pack_fn, keys, values, key_scales, value_scales, segments, layout,
                                   key_value_packed);
@@ -3280,7 +3295,7 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
     };
     check_host_contract(backend, [&] {
         attend(output, log_sum_exp, query_tokens + 1, 0, NUMKONG_SIZE_MAX,
-               {workspace.data(), workspace_record.fastest_bytes});
+               {scratch.data(), workspace.device.fastest_bytes});
         stats.expect_true(backend.synchronize() == nk_unexpected_dimensions_k,
                           "attention accepted a query count its offsets do not end at");
     });
@@ -3300,7 +3315,7 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
         expect_log_sum_exp(stats, log_sum_exp, reference.log_sum_exp, weights_error, errors_view);
         expect_log_sum_exp(stats, windowed_log_sum_exp, reference.log_sum_exp, weights_error, errors_view);
     };
-    [[maybe_unused]] bool const accepted = expect_workspace_sizes(stats, workspace_record, workspace, launch, check);
+    [[maybe_unused]] bool const accepted = expect_workspace_sizes(stats, workspace, scratch, launch, check);
 }
 
 /** Ragged attention over @c attention_cases against the F64 forward of
@@ -3744,11 +3759,11 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
     auto key_value_packed = make_vector<nk::byte_t>(
         backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
                                  segments.count()));
-    nk_workspace_t const workspace_record = workspace_of(stats, backend, gradients_fn, layout.head_count,
-                                                         layout.key_value_head_count, layout.depth, query_tokens,
-                                                         test_case.keys_before, test_case.keys_after);
-    auto workspace = make_vector<nk::byte_t>(backend,
-                                             workspace_record.fastest_bytes + (workspace_record.fastest_bytes != 0));
+    nk_workspace_t const workspace = workspace_of(stats, backend, gradients_fn, layout.head_count,
+                                                  layout.key_value_head_count, layout.depth, query_tokens,
+                                                  test_case.keys_before, test_case.keys_after);
+    auto scratch = make_vector<nk::byte_t>(backend,
+                                           workspace.device.fastest_bytes + (workspace.device.fastest_bytes != 0));
 
     pack_attention_in_two_windows(backend, pack_fn, keys, values, key_scales, value_scales, segments, layout,
                                   key_value_packed);
@@ -3822,7 +3837,7 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
                 for (std::size_t head = 0; head != layout.key_value_head_count; head++)
                     expect_own_row(segments.key_offsets[4] + key, head);
     };
-    [[maybe_unused]] bool const accepted = expect_workspace_sizes(stats, workspace_record, workspace, launch, check);
+    [[maybe_unused]] bool const accepted = expect_workspace_sizes(stats, workspace, scratch, launch, check);
 }
 
 /** Attention gradients against @c reference_attention_gradients, fed that reference's own output

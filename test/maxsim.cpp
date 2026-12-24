@@ -132,11 +132,12 @@ void check_maxsim_case(error_stats_t &stats, pack_size_kernel_type_ packed_size_
     }
 
     std::size_t const stride = depth * sizeof(typename scalar_t::raw_t);
-    nk_size_t query_pack_size = 0, document_pack_size = 0;
-    stats.expect_status(packed_size_fn(query_count, depth, &query_pack_size));
-    stats.expect_status(packed_size_fn(document_count, depth, &document_pack_size));
-    auto query_packed = make_vector<nk::byte_t>(query_pack_size);
-    auto document_packed = make_vector<nk::byte_t>(document_pack_size);
+    nk_workspace_t query_workspace {};
+    nk_workspace_t document_workspace {};
+    stats.expect_status(packed_size_fn(query_count, depth, &query_workspace));
+    stats.expect_status(packed_size_fn(document_count, depth, &document_workspace));
+    auto query_packed = make_vector<nk::byte_t>(query_workspace.device.fastest_bytes);
+    auto document_packed = make_vector<nk::byte_t>(document_workspace.device.fastest_bytes);
     stats.expect_status(
         pack_fn(queries.raw_values_data(), query_count, depth, stride, query_packed.raw_values_data(), nullptr));
     stats.expect_status(pack_fn(documents.raw_values_data(), document_count, depth, stride,
@@ -151,9 +152,9 @@ void check_maxsim_case(error_stats_t &stats, pack_size_kernel_type_ packed_size_
 
     result_t result;
     if (depth > 1) {
-        nk_size_t shallow_pack_size = 0;
-        stats.expect_status(packed_size_fn(document_count, depth - 1, &shallow_pack_size));
-        auto shallow_packed = make_vector<nk::byte_t>(shallow_pack_size);
+        nk_workspace_t shallow_workspace {};
+        stats.expect_status(packed_size_fn(document_count, depth - 1, &shallow_workspace));
+        auto shallow_packed = make_vector<nk::byte_t>(shallow_workspace.device.fastest_bytes);
         stats.expect_status(pack_fn(documents.raw_values_data(), document_count, depth - 1, stride,
                                     shallow_packed.raw_values_data(), nullptr));
         stats.expect_true(maxsim_fn(query_packed.raw_values_data(), shallow_packed.raw_values_data(), &result.raw_,

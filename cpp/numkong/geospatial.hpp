@@ -69,9 +69,9 @@ struct terrain_packed_shape_t {
  */
 inline expected<std::size_t> haversines_pack_size(std::size_t points,
                                                   nk_capability_t capabilities = default_capabilities()) noexcept {
-    nk_size_t bytes = 0;
-    nk_status_t const status = nk_haversines_pack_size_f64_best(points, capabilities, &bytes);
-    return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
+    nk_workspace_t workspace {};
+    nk_status_t const status = nk_haversines_pack_size_f64_best(points, capabilities, &workspace);
+    return {static_cast<std::size_t>(workspace.device.fastest_bytes), static_cast<status_t>(status)};
 }
 
 /**
@@ -185,9 +185,9 @@ status_t haversines_packed(haversines_packed_matrix<a_allocator_type_> const &a,
 /** Returns the bytes a Vincenty pack of @p points takes, as @c haversines_pack_size does. */
 inline expected<std::size_t> vincentys_pack_size(std::size_t points,
                                                  nk_capability_t capabilities = default_capabilities()) noexcept {
-    nk_size_t bytes = 0;
-    nk_status_t const status = nk_vincentys_pack_size_f64_best(points, capabilities, &bytes);
-    return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
+    nk_workspace_t workspace {};
+    nk_status_t const status = nk_vincentys_pack_size_f64_best(points, capabilities, &workspace);
+    return {static_cast<std::size_t>(workspace.device.fastest_bytes), static_cast<status_t>(status)};
 }
 
 /**
@@ -308,9 +308,9 @@ status_t vincentys_packed(vincentys_packed_matrix<a_allocator_type_> const &a,
  */
 inline expected<std::size_t> terrain_pack_size(std::size_t rows, std::size_t columns,
                                                nk_capability_t capabilities = default_capabilities()) noexcept {
-    nk_size_t bytes = 0;
-    nk_status_t const status = nk_terrain_pack_size_f32_best(rows, columns, capabilities, &bytes);
-    return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
+    nk_workspace_t workspace {};
+    nk_status_t const status = nk_terrain_pack_size_f32_best(rows, columns, capabilities, &workspace);
+    return {static_cast<std::size_t>(workspace.device.fastest_bytes), static_cast<status_t>(status)};
 }
 
 /**

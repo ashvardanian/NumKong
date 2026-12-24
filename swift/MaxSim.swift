@@ -84,10 +84,10 @@ extension Float32: NumKongMaxSimElement {
     public typealias MaxSimOutput = Float64
 
     public static func _nkMaxsimPackSize(_ vectors: Int, _ depth: Int) throws -> Int {
-        var bytes: nk_size_t = 0
+        var workspace = nk_workspace_t()
         try _nkCheck(
-            nk_maxsim_pack_size_f32_best(nk_size_t(vectors), nk_size_t(depth), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+            nk_maxsim_pack_size_f32_best(nk_size_t(vectors), nk_size_t(depth), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkMaxsimPackedShape(_ packed: UnsafeRawPointer, _ vectors: inout Int, _ depth: inout Int)
@@ -125,10 +125,10 @@ extension BFloat16: NumKongMaxSimElement {
     public typealias MaxSimOutput = Float32
 
     public static func _nkMaxsimPackSize(_ vectors: Int, _ depth: Int) throws -> Int {
-        var bytes: nk_size_t = 0
+        var workspace = nk_workspace_t()
         try _nkCheck(
-            nk_maxsim_pack_size_bf16_best(nk_size_t(vectors), nk_size_t(depth), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+            nk_maxsim_pack_size_bf16_best(nk_size_t(vectors), nk_size_t(depth), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkMaxsimPackedShape(_ packed: UnsafeRawPointer, _ vectors: inout Int, _ depth: inout Int)
@@ -168,10 +168,10 @@ extension Float16: NumKongMaxSimElement {
     public typealias MaxSimOutput = Float32
 
     public static func _nkMaxsimPackSize(_ vectors: Int, _ depth: Int) throws -> Int {
-        var bytes: nk_size_t = 0
+        var workspace = nk_workspace_t()
         try _nkCheck(
-            nk_maxsim_pack_size_f16_best(nk_size_t(vectors), nk_size_t(depth), Capabilities.cpus.native, &bytes))
-        return Int(bytes)
+            nk_maxsim_pack_size_f16_best(nk_size_t(vectors), nk_size_t(depth), Capabilities.cpus.native, &workspace))
+        return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkMaxsimPackedShape(_ packed: UnsafeRawPointer, _ vectors: inout Int, _ depth: inout Int)

@@ -339,16 +339,18 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_v128relaxed(nk_f64_t const *a, nk_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_haversines_pack_size_f64_v128relaxed(nk_size_t points, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    *bytes = nk_geodesics_pack_bytes_f64_serial_(points);
-    return nk_success_k;
+NUMKONG_API nk_status_t nk_haversines_pack_size_f64_v128relaxed(nk_size_t points, nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F64) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = nk_geodesics_pack_bytes_f64_serial_(points);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
-NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_v128relaxed(nk_size_t points, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    *bytes = nk_geodesics_pack_bytes_f64_serial_(points);
-    return nk_success_k;
+NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_v128relaxed(nk_size_t points, nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F64) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = nk_geodesics_pack_bytes_f64_serial_(points);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_haversines_pack_f64_v128relaxed(nk_f64_t const *latitudes, nk_f64_t const *longitudes,

@@ -876,6 +876,11 @@ So most of the kernel code encodes the inner register representation into the sy
 For the `<name>` part, prefer full words over abbreviations: `accumulator` instead of `acc`, `sum` instead of `s`, `low` & `high` instead of `lo` & `hi`.
 Regardless of the intrinsic name used to produce a value, the variable name should reflect its relation to surrounding code.
 
+The sizes and the memory of a call's workspace are different things, so they take different names:
+
+- `workspace` is an `nk_workspace_t` a size query fills, or `query_workspace` and `document_workspace` where two meet.
+- `scratch` is the memory allocated from it, which a kernel takes as its `workspace` argument.
+
 > A good example is naming upcasted register halves.
 > With `svunpklo` & `svunpkhi` in SVE, `vget_low` & `vget_high` in NEON, or `_mm256_extractf128` in x86, the values are contiguous halves of the register — so we call them `low` and `high`:
 

@@ -3299,16 +3299,17 @@ NUMKONG_DEVICE void nk_cross_fold_slices_u32_simt_(nk_diagonal_band_t band, nk_c
  */
 #define nk_define_cross_pack_size_simt_(input_type_name, isa_suffix, packed_value_type, norm_value_type,             \
                                         depth_simd_dimensions, dimensions_per_value)                                 \
-    NUMKONG_API nk_status_t nk_dots_pack_size_##input_type_name##_##isa_suffix(nk_size_t column_count,               \
-                                                                               nk_size_t depth, nk_size_t *bytes) {  \
+    NUMKONG_API nk_status_t nk_dots_pack_size_##input_type_name##_##isa_suffix(                                      \
+        nk_size_t column_count, nk_size_t depth, nk_workspace_t *workspace) {                                        \
+        nk_size_t bytes = 0;                                                                                         \
         nk_assert_(depth % dimensions_per_value == 0);                                                               \
         nk_size_t const row_bytes = nk_cross_padded_values_simt_(depth, depth_simd_dimensions, dimensions_per_value, \
                                                                  sizeof(nk_##packed_value_type##_t)) *               \
                                     sizeof(nk_##packed_value_type##_t);                                              \
-        *bytes = sizeof(nk_cross_packed_buffer_header_t) +                                                           \
-                 column_count * (row_bytes + nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth) +       \
-                                 sizeof(nk_##norm_value_type##_t));                                                  \
-        return nk_success_k;                                                                                         \
+        bytes = sizeof(nk_cross_packed_buffer_header_t) +                                                            \
+                column_count * (row_bytes + nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth) +        \
+                                sizeof(nk_##norm_value_type##_t));                                                   \
+        return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);                                             \
     }
 
 /**
@@ -3334,9 +3335,10 @@ NUMKONG_DEVICE void nk_cross_fold_slices_u32_simt_(nk_diagonal_band_t band, nk_c
         nk_size_t const value_bytes = sizeof(nk_##input_type_name##_t);                                                \
         if ((nk_size_t)b_packed & 15) return nk_misaligned_k;                                                          \
         nk_size_t row_values = nk_cross_padded_values_simt_(depth, depth_simd_dimensions, 1, value_bytes);             \
-        nk_size_t packed_bytes = 0;                                                                                    \
+        nk_workspace_t workspace;                                                                                      \
         nk_cross_operand_t const source = {b, NUMKONG_NULL, 0, NUMKONG_NULL};                                          \
-        nk_status_t status = nk_dots_pack_size_##input_type_name##_##isa_suffix(column_count, depth, &packed_bytes);   \
+        nk_status_t status = nk_dots_pack_size_##input_type_name##_##isa_suffix(column_count, depth, &workspace);      \
+        nk_size_t const packed_bytes = workspace.device.fastest_bytes;                                                 \
         if (status == nk_success_k)                                                                                    \
             status = nk_cross_accessible_##vendor##_(&source, depth, b_stride, columns_end * value_bytes, 0, b_packed, \
                                                      packed_bytes, NUMKONG_NULL, 0, 0, 0, NUMKONG_NULL, 0, stream);    \

@@ -40,9 +40,10 @@ public final class HaversinesPackedMatrix: @unchecked Sendable {
             throw fail(.unexpectedDimensions, "latitudes and longitudes must hold the same positive count")
         }
         let capabilities = Capabilities.cpus.native
-        var bytes: nk_size_t = 0
-        try _nkCheck(nk_haversines_pack_size_f64_best(nk_size_t(latitudes.count), capabilities, &bytes))
-        self.init(storage: .allocate(byteCount: Int(bytes), alignment: Int(nk_default_alignment_k)))
+        var workspace = nk_workspace_t()
+        try _nkCheck(nk_haversines_pack_size_f64_best(nk_size_t(latitudes.count), capabilities, &workspace))
+        let bytes = Int(workspace.device.fastest_bytes)
+        self.init(storage: .allocate(byteCount: bytes, alignment: Int(nk_default_alignment_k)))
         try latitudes.withUnsafeBufferPointer { latitudes in
             try longitudes.withUnsafeBufferPointer { longitudes in
                 try _nkCheck(
@@ -108,9 +109,10 @@ public final class VincentysPackedMatrix: @unchecked Sendable {
             throw fail(.unexpectedDimensions, "latitudes and longitudes must hold the same positive count")
         }
         let capabilities = Capabilities.cpus.native
-        var bytes: nk_size_t = 0
-        try _nkCheck(nk_vincentys_pack_size_f64_best(nk_size_t(latitudes.count), capabilities, &bytes))
-        self.init(storage: .allocate(byteCount: Int(bytes), alignment: Int(nk_default_alignment_k)))
+        var workspace = nk_workspace_t()
+        try _nkCheck(nk_vincentys_pack_size_f64_best(nk_size_t(latitudes.count), capabilities, &workspace))
+        let bytes = Int(workspace.device.fastest_bytes)
+        self.init(storage: .allocate(byteCount: bytes, alignment: Int(nk_default_alignment_k)))
         try latitudes.withUnsafeBufferPointer { latitudes in
             try longitudes.withUnsafeBufferPointer { longitudes in
                 try _nkCheck(

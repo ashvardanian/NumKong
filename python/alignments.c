@@ -110,9 +110,10 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
         PyErr_Format(MissingKernelError, "No %s kernel for dtype '%s'", name, nk_dtype_to_pybuffer_typestr(dtype));
         goto cleanup;
     }
-    nk_workspace_t record;
-    if (!check_status(((nk_alignment_workspace_punned_t)workspace_kernel)(rows, columns, &record, stream)) ||
-        !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(record.smallest_bytes, 1), capabilities))
+    nk_workspace_t workspace;
+    if (!check_status(((nk_alignment_workspace_punned_t)workspace_kernel)(rows, columns, &workspace, stream)) ||
+        !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(workspace.device.smallest_bytes, 1),
+                              capabilities))
         goto cleanup;
     nk_u32_t *path_rows, *path_columns;
     nk_size_t capacity = rows + columns, count = 0, *count_pointer = &count;
@@ -137,7 +138,7 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
         path_rows = (nk_u32_t *)rows_path->data, path_columns = (nk_u32_t *)columns_path->data;
     }
     PyThreadState *save = PyEval_SaveThread();
-    nk_status_t status = nk_py_workspace_begin(&scratch, record, 1, capabilities, stream);
+    nk_status_t status = nk_py_workspace_begin(&scratch, workspace, 1, capabilities, stream);
     if (status == nk_success_k && kind == nk_kernel_alignment_k)
         status = ((nk_alignment_punned_t)kernel)(matrix.buf, rows, columns, stride, NULL, NULL, gap_open, gap_extend,
                                                  path_rows, path_columns, capacity, count_pointer, result_pointer,
@@ -349,7 +350,7 @@ PyObject *api_alignment_workspace(PyObject *self, PyObject *const *args, Py_ssiz
     if (!kernel)
         return PyErr_Format(MissingKernelError, "No alignment_workspace kernel for dtype '%s'",
                             nk_dtype_python_name(dtype));
-    nk_workspace_t record;
-    if (!check_status(((nk_alignment_workspace_punned_t)kernel)(rows, columns, &record, stream))) return NULL;
-    return workspace_from_record(&record, 1);
+    nk_workspace_t workspace;
+    if (!check_status(((nk_alignment_workspace_punned_t)kernel)(rows, columns, &workspace, stream))) return NULL;
+    return workspace_from_record(&workspace, 1);
 }

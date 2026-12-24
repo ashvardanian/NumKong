@@ -2040,21 +2040,49 @@ typedef struct nk_allocator_t {
     void *handle;
 } nk_allocator_t;
 
-/** The scratch a call can use. It accepts @c smallest_bytes, any size from @c fastest_bytes up,
- *  and, when @c bytes_per_slot is not zero, every size between them, running one more unit of
- *  work at once per @c bytes_per_slot above @c smallest_bytes. Allocating @c fastest_bytes runs
- *  at full speed. */
-typedef struct nk_workspace_t {
+/** The sizes one block of scratch or pack accepts: @c smallest_bytes , any size from
+ *  @c fastest_bytes up, and, when @c bytes_per_slot is not zero, every size between them, running
+ *  one more unit of work at once per @c bytes_per_slot above @c smallest_bytes . Allocating
+ *  @c fastest_bytes runs at full speed. */
+typedef struct nk_workspace_shape_t {
 
-    /** The default to allocate; 0 when the call never takes scratch. */
+    /** The default to allocate; 0 when the call never takes this block. */
     nk_size_t fastest_bytes;
 
-    /** The least accepted; 0 when a slower path runs without scratch. */
+    /** The least accepted; 0 when a slower path runs without it. */
     nk_size_t smallest_bytes;
 
-    /** Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes. */
+    /** Bytes per additional unit of concurrent work, or 0 for fixed sizes. */
     nk_size_t bytes_per_slot;
+} nk_workspace_shape_t;
+
+/** The scratch or pack a call sizes, one shape per side of its stream. */
+typedef struct nk_workspace_t {
+
+    /** Pages the calling thread reads and writes without waiting for the stream. */
+    nk_workspace_shape_t host;
+
+    /** Memory where the stream computes: host pages on the CPU, device memory on a GPU. */
+    nk_workspace_shape_t device;
 } nk_workspace_t;
+
+/** Fills @p workspace with a 0 @c host part and the given @c device part. */
+NUMKONG_INLINE void nk_workspace_fill_device_(nk_workspace_t *workspace, nk_size_t fastest_bytes,
+                                              nk_size_t smallest_bytes, nk_size_t bytes_per_slot) {
+    nk_workspace_shape_t const none = {0, 0, 0};
+    workspace->host = none;
+    workspace->device.fastest_bytes = fastest_bytes, workspace->device.smallest_bytes = smallest_bytes;
+    workspace->device.bytes_per_slot = bytes_per_slot;
+}
+
+/** Fills @p workspace with one device block of @p *bytes when @p status reports success, else with
+ *  no block, and returns @p status , so a pack size reads its count after the call writing it. */
+NUMKONG_INLINE nk_status_t nk_workspace_fill_pack_(nk_workspace_t *workspace, nk_size_t const *bytes,
+                                                   nk_status_t status) {
+    nk_size_t const size = status == nk_success_k ? *bytes : 0;
+    nk_workspace_fill_device_(workspace, size, size, 0);
+    return status;
+}
 
 /** The cells of a rows × columns grid a kernel visits, by their distance from the diagonal: column
  *  c of row r is visible when r − subdiagonals ≤ c ≤ r + superdiagonals, each side unbounded at

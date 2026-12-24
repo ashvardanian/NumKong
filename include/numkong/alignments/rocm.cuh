@@ -540,7 +540,7 @@ NUMKONG_API nk_status_t nk_alignment_workspace_f64_rocm(nk_size_t rows, nk_size_
     nk_unused_(stream);
     if (((nk_u64_t)rows >> 32) || ((nk_u64_t)columns >> 32)) return nk_unexpected_dimensions_k;
     nk_size_t const bytes = nk_alignments_workspace_bytes_simt_(rows, columns);
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, bytes, bytes, 0);
     return nk_success_k;
 }
 
@@ -549,7 +549,7 @@ NUMKONG_API nk_status_t nk_warping_workspace_f64_rocm(nk_size_t rows, nk_size_t 
     nk_unused_(stream);
     if (((nk_u64_t)rows >> 32) || ((nk_u64_t)columns >> 32)) return nk_unexpected_dimensions_k;
     nk_size_t const bytes = nk_alignments_workspace_bytes_simt_(rows, columns);
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, bytes, bytes, 0);
     return nk_success_k;
 }
 
@@ -589,7 +589,7 @@ NUMKONG_API nk_status_t nk_alignment_workspace_f32_rocm(nk_size_t rows, nk_size_
     nk_unused_(stream);
     if (((nk_u64_t)rows >> 32) || ((nk_u64_t)columns >> 32)) return nk_unexpected_dimensions_k;
     nk_size_t const bytes = nk_alignments_workspace_bytes_simt_(rows, columns);
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, bytes, bytes, 0);
     return nk_success_k;
 }
 
@@ -598,7 +598,7 @@ NUMKONG_API nk_status_t nk_warping_workspace_f32_rocm(nk_size_t rows, nk_size_t 
     nk_unused_(stream);
     if (((nk_u64_t)rows >> 32) || ((nk_u64_t)columns >> 32)) return nk_unexpected_dimensions_k;
     nk_size_t const bytes = nk_alignments_workspace_bytes_simt_(rows, columns);
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, bytes, bytes, 0);
     return nk_success_k;
 }
 

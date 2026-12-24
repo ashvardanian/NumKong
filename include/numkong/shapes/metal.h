@@ -302,7 +302,7 @@ NUMKONG_INLINE nk_size_t nk_warpingprocrustes_simdgroup_scratch_bytes_f16_metal_
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_metal(nk_size_t row_points, nk_size_t column_points,
                                                                nk_workspace_t *workspace, nk_stream_t stream) {
     nk_unused_(row_points), nk_unused_(column_points), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -346,20 +346,23 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_metal(nk_s
                                                                             nk_size_t column_points,
                                                                             nk_workspace_t *workspace,
                                                                             nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     nk_unused_(stream);
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
     // Packs count their points in 32 bits, so no cloud reaches past that
     if (largest > NUMKONG_U32_MAX) return nk_unexpected_dimensions_k;
     nk_size_t const slot_bytes = nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_(largest ? largest : 1);
     nk_size_t const pair_bytes = nk_shapes_head_bytes_metal_(0) + 8 * slot_bytes;
-    workspace->fastest_bytes = nk_shapes_slots_metal_k * pair_bytes;
-    workspace->smallest_bytes = nk_shapes_head_bytes_metal_(0) + slot_bytes, workspace->bytes_per_slot = pair_bytes;
+    workspace->device.fastest_bytes = nk_shapes_slots_metal_k * pair_bytes;
+    workspace->device.smallest_bytes = nk_shapes_head_bytes_metal_(0) + slot_bytes,
+    workspace->device.bytes_per_slot = pair_bytes;
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f16_metal(nk_size_t row_points, nk_size_t column_points,
                                                                          nk_workspace_t *workspace,
                                                                          nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     nk_unused_(stream);
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
     nk_size_t const points = largest ? largest : 1;
@@ -372,8 +375,8 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f16_metal(nk_size
     nk_size_t const least_pairs = nk_shapes_least_slots_metal_k / 8;
     nk_size_t pairs = nk_gromov_budget_metal_k / pair_bytes;
     pairs = pairs < least_pairs ? least_pairs : pairs;
-    workspace->fastest_bytes = (pairs < nk_shapes_slots_metal_k ? pairs : nk_shapes_slots_metal_k) * pair_bytes;
-    workspace->smallest_bytes = head_bytes + slot_bytes, workspace->bytes_per_slot = pair_bytes;
+    workspace->device.fastest_bytes = (pairs < nk_shapes_slots_metal_k ? pairs : nk_shapes_slots_metal_k) * pair_bytes;
+    workspace->device.smallest_bytes = head_bytes + slot_bytes, workspace->device.bytes_per_slot = pair_bytes;
     return nk_success_k;
 }
 
@@ -417,6 +420,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_metal(void const *const
 
 NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_metal(nk_size_t row_points, nk_size_t column_points,
                                                                         nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     nk_unused_(stream);
     nk_size_t const points = row_points > column_points ? row_points : column_points;
     if ((nk_u64_t)points >> 32) return nk_unexpected_dimensions_k;
@@ -424,8 +428,8 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_metal(nk_size_
     nk_size_t fastest_bytes;
     if (!nk_size_mul_checked_(slot, nk_warpingprocrustes_fast_slots_metal_k, &fastest_bytes))
         return nk_unexpected_dimensions_k;
-    workspace->fastest_bytes = fastest_bytes, workspace->smallest_bytes = slot;
-    workspace->bytes_per_slot = slot;
+    workspace->device.fastest_bytes = fastest_bytes, workspace->device.smallest_bytes = slot;
+    workspace->device.bytes_per_slot = slot;
     return nk_success_k;
 }
 

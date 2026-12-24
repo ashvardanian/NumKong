@@ -51,10 +51,10 @@ expected<std::size_t> attention_pack_size(std::size_t key_value_head_count, std:
                                           std::size_t segment_count,
                                           nk_capability_t capabilities = default_capabilities()) noexcept {
     auto const call = [key_value_head_count, depth, token_count, segment_count, capabilities](auto kernel) {
-        nk_size_t bytes = 0;
+        nk_workspace_t workspace {};
         status_t const status = static_cast<status_t>(
-            kernel(key_value_head_count, depth, token_count, segment_count, capabilities, &bytes));
-        return expected<std::size_t> {static_cast<std::size_t>(bytes), status};
+            kernel(key_value_head_count, depth, token_count, segment_count, capabilities, &workspace));
+        return expected<std::size_t> {static_cast<std::size_t>(workspace.device.fastest_bytes), status};
     };
     if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_attention_pack_size_bf16_best);
     else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_attention_pack_size_f16_best);

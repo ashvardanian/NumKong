@@ -893,36 +893,37 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
  *  @param[in] dimensions_per_value Logical dimensions per single input_type_name value.
  *  @param[in] scale_bytes Bytes one packed block scale takes, 1 for raw scale bytes.
  */
-#define nk_define_cross_pack_size_(api_name, input_type_name, isa_suffix, input_value_type, packed_value_type,    \
-                                   norm_value_type, depth_simd_dimensions, dimensions_per_value, scale_bytes)     \
-    NUMKONG_API nk_status_t nk_##api_name##_pack_size_##input_type_name##_##isa_suffix(                           \
-        nk_size_t column_count, nk_size_t depth, nk_size_t *bytes) {                                              \
-        nk_assert_(depth % dimensions_per_value == 0);                                                            \
-        /* depth_simd_dimensions is also in logical dimensions */                                                 \
-                                                                                                                  \
-        /* Pad depth in dimensions */                                                                             \
-        nk_size_t depth_dimensions_padded = nk_size_round_up_to_multiple_(depth, depth_simd_dimensions);          \
-                                                                                                                  \
-        /* Convert dimensions to storage values */                                                                \
-        nk_size_t depth_values_padded = depth_dimensions_padded / dimensions_per_value;                           \
-                                                                                                                  \
-        /* Calculate stride in bytes for power-of-2 check */                                                      \
-        nk_size_t const stride = depth_values_padded * sizeof(nk_##packed_value_type##_t);                        \
-                                                                                                                  \
-        /* Break power-of-2 strides for cache associativity */                                                    \
-        if ((stride & (stride - 1)) == 0 && stride > 0) {                                                         \
-            /* Add one SIMD step worth of storage values */                                                       \
-            depth_values_padded += depth_simd_dimensions / dimensions_per_value;                                  \
-        }                                                                                                         \
-                                                                                                                  \
-        /* Return total buffer size (packed data + block scales + per-column norms) */                            \
-        *bytes = sizeof(nk_cross_packed_buffer_header_t) +                                                        \
-                 column_count * depth_values_padded * sizeof(nk_##packed_value_type##_t) +                        \
-                 column_count * nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth) * (scale_bytes) + \
-                 column_count * (nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size             \
-                                     ? sizeof(nk_cross_line_t)                                                    \
-                                     : sizeof(nk_##norm_value_type##_t));                                         \
-        return nk_success_k;                                                                                      \
+#define nk_define_cross_pack_size_(api_name, input_type_name, isa_suffix, input_value_type, packed_value_type,   \
+                                   norm_value_type, depth_simd_dimensions, dimensions_per_value, scale_bytes)    \
+    NUMKONG_API nk_status_t nk_##api_name##_pack_size_##input_type_name##_##isa_suffix(                          \
+        nk_size_t column_count, nk_size_t depth, nk_workspace_t *workspace) {                                    \
+        nk_size_t bytes = 0;                                                                                     \
+        nk_assert_(depth % dimensions_per_value == 0);                                                           \
+        /* depth_simd_dimensions is also in logical dimensions */                                                \
+                                                                                                                 \
+        /* Pad depth in dimensions */                                                                            \
+        nk_size_t depth_dimensions_padded = nk_size_round_up_to_multiple_(depth, depth_simd_dimensions);         \
+                                                                                                                 \
+        /* Convert dimensions to storage values */                                                               \
+        nk_size_t depth_values_padded = depth_dimensions_padded / dimensions_per_value;                          \
+                                                                                                                 \
+        /* Calculate stride in bytes for power-of-2 check */                                                     \
+        nk_size_t const stride = depth_values_padded * sizeof(nk_##packed_value_type##_t);                       \
+                                                                                                                 \
+        /* Break power-of-2 strides for cache associativity */                                                   \
+        if ((stride & (stride - 1)) == 0 && stride > 0) {                                                        \
+            /* Add one SIMD step worth of storage values */                                                      \
+            depth_values_padded += depth_simd_dimensions / dimensions_per_value;                                 \
+        }                                                                                                        \
+                                                                                                                 \
+        /* Return total buffer size (packed data + block scales + per-column norms) */                           \
+        bytes = sizeof(nk_cross_packed_buffer_header_t) +                                                        \
+                column_count * depth_values_padded * sizeof(nk_##packed_value_type##_t) +                        \
+                column_count * nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth) * (scale_bytes) + \
+                column_count * (nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size             \
+                                    ? sizeof(nk_cross_line_t)                                                    \
+                                    : sizeof(nk_##norm_value_type##_t));                                         \
+        return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);                                         \
     }
 
 /**
@@ -1100,21 +1101,22 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
  *  <tt>[header 64B] [packed data] [norms, norm_type] [column sums, sum_type]</tt>. Norms come first, so
  *  nk_define_cross_normalized_packed_ reads them at the same offset.
  */
-#define nk_define_cross_compensated_pack_size_(api_name, input_type_name, isa_suffix, input_value_type,            \
-                                               packed_value_type, sum_value_type, norm_value_type,                 \
-                                               depth_simd_dimensions, dimensions_per_value)                        \
-    NUMKONG_API nk_status_t nk_##api_name##_pack_size_##input_type_name##_##isa_suffix(                            \
-        nk_size_t column_count, nk_size_t depth, nk_size_t *bytes) {                                               \
-        nk_size_t depth_dimensions_padded = nk_size_round_up_to_multiple_(depth, depth_simd_dimensions);           \
-        nk_size_t depth_values_padded = depth_dimensions_padded / dimensions_per_value;                            \
-        nk_size_t const stride = depth_values_padded * sizeof(nk_##packed_value_type##_t);                         \
-        if ((stride & (stride - 1)) == 0 && stride > 0) {                                                          \
-            depth_values_padded += depth_simd_dimensions / dimensions_per_value;                                   \
-        }                                                                                                          \
-        *bytes = sizeof(nk_cross_packed_buffer_header_t) +                                                         \
-                 column_count * depth_values_padded * sizeof(nk_##packed_value_type##_t) +                         \
-                 column_count * sizeof(nk_##norm_value_type##_t) + column_count * sizeof(nk_##sum_value_type##_t); \
-        return nk_success_k;                                                                                       \
+#define nk_define_cross_compensated_pack_size_(api_name, input_type_name, isa_suffix, input_value_type,           \
+                                               packed_value_type, sum_value_type, norm_value_type,                \
+                                               depth_simd_dimensions, dimensions_per_value)                       \
+    NUMKONG_API nk_status_t nk_##api_name##_pack_size_##input_type_name##_##isa_suffix(                           \
+        nk_size_t column_count, nk_size_t depth, nk_workspace_t *workspace) {                                     \
+        nk_size_t bytes = 0;                                                                                      \
+        nk_size_t depth_dimensions_padded = nk_size_round_up_to_multiple_(depth, depth_simd_dimensions);          \
+        nk_size_t depth_values_padded = depth_dimensions_padded / dimensions_per_value;                           \
+        nk_size_t const stride = depth_values_padded * sizeof(nk_##packed_value_type##_t);                        \
+        if ((stride & (stride - 1)) == 0 && stride > 0) {                                                         \
+            depth_values_padded += depth_simd_dimensions / dimensions_per_value;                                  \
+        }                                                                                                         \
+        bytes = sizeof(nk_cross_packed_buffer_header_t) +                                                         \
+                column_count * depth_values_padded * sizeof(nk_##packed_value_type##_t) +                         \
+                column_count * sizeof(nk_##norm_value_type##_t) + column_count * sizeof(nk_##sum_value_type##_t); \
+        return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);                                          \
     }
 
 /**
@@ -1863,7 +1865,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
     NUMKONG_API nk_status_t nk_##api_name##_packed_workspace_##input_type_name##_##isa_suffix(                        \
         nk_size_t rows, nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {          \
         nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);                                 \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                   \
+        nk_workspace_fill_device_(workspace, 0, 0, 0);                                                                \
         return nk_success_k;                                                                                          \
     }                                                                                                                 \
     NUMKONG_API nk_status_t nk_##api_name##_packed_##input_type_name##_##isa_suffix(                                  \
@@ -2231,7 +2233,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
     NUMKONG_API nk_status_t nk_##api_name##_packed_workspace_##input_type_name##_##isa_suffix(                        \
         nk_size_t rows, nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {          \
         nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);                                 \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                   \
+        nk_workspace_fill_device_(workspace, 0, 0, 0);                                                                \
         return nk_success_k;                                                                                          \
     }                                                                                                                 \
     NUMKONG_API nk_status_t nk_##api_name##_packed_##input_type_name##_##isa_suffix(                                  \
@@ -2714,7 +2716,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
         nk_stream_t stream) {                                                                                          \
         nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream); \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
+        nk_workspace_fill_device_(workspace, 0, 0, 0);                                                                 \
         return nk_success_k;                                                                                           \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##api_name##_symmetric_##input_type_name##_##isa_suffix(                                \
@@ -3280,7 +3282,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
         nk_stream_t stream) {                                                                                          \
         nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream); \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
+        nk_workspace_fill_device_(workspace, 0, 0, 0);                                                                 \
         return nk_success_k;                                                                                           \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##api_name##_symmetric_##input_type_name##_##isa_suffix(                                \
@@ -3612,11 +3614,13 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
     /* One-byte packs run fastest with every column's scales staged once per call */                                  \
     NUMKONG_API nk_status_t nk_##api_name##_packed_workspace_##input_type_name##_##isa_suffix(                        \
         nk_size_t rows, nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {          \
+        nk_workspace_fill_device_(workspace, 0, 0, 0);                                                                \
         nk_unused_(rows), nk_unused_(stream);                                                                         \
         nk_size_t const blocks = nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth);                     \
-        workspace->fastest_bytes = (scale_bytes) == 1 ? columns * nk_size_round_up_to_multiple_(blocks * 5, 4) + 4    \
-                                                      : 0;                                                            \
-        workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                                                 \
+        workspace->device.fastest_bytes = (scale_bytes) == 1                                                          \
+                                              ? columns * nk_size_round_up_to_multiple_(blocks * 5, 4) + 4            \
+                                              : 0;                                                                    \
+        workspace->device.smallest_bytes = 0, workspace->device.bytes_per_slot = 0;                                   \
         return nk_success_k;                                                                                          \
     }                                                                                                                 \
     NUMKONG_API nk_status_t nk_##api_name##_packed_##input_type_name##_##isa_suffix(                                  \
@@ -3690,12 +3694,13 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
     NUMKONG_API nk_status_t nk_##api_name##_symmetric_workspace_##input_type_name##_##isa_suffix(                      \
         nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
         nk_stream_t stream) {                                                                                          \
+        nk_workspace_fill_device_(workspace, 0, 0, 0);                                                                 \
         nk_unused_(rows_end), nk_unused_(stream);                                                                      \
         nk_size_t const table_vectors = vector_count - nk_min_of_two(rows_begin, vector_count);                        \
         nk_size_t const blocks = depth / nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size;         \
         nk_size_t const table_blocks = nk_size_round_up_to_multiple_(blocks, 16) + 16;                                 \
-        workspace->fastest_bytes = (scale_bytes) == 1 ? table_vectors * table_blocks * 4 + 4 : 0;                      \
-        workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                                                  \
+        workspace->device.fastest_bytes = (scale_bytes) == 1 ? table_vectors * table_blocks * 4 + 4 : 0;               \
+        workspace->device.smallest_bytes = 0, workspace->device.bytes_per_slot = 0;                                    \
         return nk_success_k;                                                                                           \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##api_name##_symmetric_##input_type_name##_##isa_suffix(                                \
@@ -4682,7 +4687,7 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_serial(nk_size_t
                                                                        nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -4728,7 +4733,7 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_serial(nk_size_t 
                                                                       nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
 }
 
@@ -4793,7 +4798,7 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gr
     NUMKONG_API nk_status_t nk_##metric_name##s_packed_workspace_##input_type_name##_##isa_suffix(                  \
         nk_size_t rows, nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {        \
         nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);                               \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                 \
+        nk_workspace_fill_device_(workspace, 0, 0, 0);                                                              \
         return nk_success_k;                                                                                        \
     }                                                                                                               \
     NUMKONG_API nk_status_t nk_##metric_name##s_packed_##input_type_name##_##isa_suffix(                            \
@@ -4870,7 +4875,7 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gr
         nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
         nk_stream_t stream) {                                                                                          \
         nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream); \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
+        nk_workspace_fill_device_(workspace, 0, 0, 0);                                                                 \
         return nk_success_k;                                                                                           \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric_name##s_symmetric_##input_type_name##_##isa_suffix(                            \

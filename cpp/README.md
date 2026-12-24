@@ -261,9 +261,9 @@ if (auto status = nk::dots_pack(b, packed); nk::failed(status)) return status;
 
 auto [c, c_status] = nk::matrix<nk::f32_t::dot_result_t>::zeros({a.extent(0), b.extent(0)});
 if (nk::failed(c_status)) return c_status;
-auto [needs, needs_status] = nk::dots_packed_workspace<nk::f32_t>(a.extent(0), b.extent(0), b.extent(1));
-if (nk::failed(needs_status)) return needs_status;
-auto [scratch, scratch_status] = nk::vector<nk::byte_t>::uninitialized(needs.fastest_bytes);
+auto [workspace, workspace_status] = nk::dots_packed_workspace<nk::f32_t>(a.extent(0), b.extent(0), b.extent(1));
+if (nk::failed(workspace_status)) return workspace_status;
+auto [scratch, scratch_status] = nk::vector<nk::byte_t>::uninitialized(workspace.device.fastest_bytes);
 if (nk::failed(scratch_status)) return scratch_status;
 auto status = nk::dots_packed(a, packed, c.span(), scratch);
 ```
@@ -288,9 +288,9 @@ nk::dots_packed_matrix<nk::bf16_t> w_transposed; // for the gradient of A
 if (auto status = nk::dots_pack(w.as_matrix().transpose(), w_transposed); nk::failed(status)) return status;
 auto [w_gradient, w_gradient_status] = nk::matrix<nk::f32_t>::zeros({w.extent(0), w.extent(1)});
 if (nk::failed(w_gradient_status)) return w_gradient_status;
-auto [needs, needs_status] = nk::dots_packed_gradients_workspace<nk::bf16_t>(a.extent(0), w.extent(0), w.extent(1));
-if (nk::failed(needs_status)) return needs_status;
-auto [scratch, scratch_status] = nk::vector<nk::byte_t>::uninitialized(needs.fastest_bytes);
+auto [workspace, workspace_status] = nk::dots_packed_gradients_workspace<nk::bf16_t>(a.extent(0), w.extent(0), w.extent(1));
+if (nk::failed(workspace_status)) return workspace_status;
+auto [scratch, scratch_status] = nk::vector<nk::byte_t>::uninitialized(workspace.device.fastest_bytes);
 if (nk::failed(scratch_status)) return scratch_status;
 auto status = nk::dots_packed_gradients(c_gradient, a, w_gradient.span(), scratch);
 ```
@@ -348,14 +348,14 @@ Match its dimensions to the point counts of the two packs before a GPU launch.
 
 ```cpp
 nk::f64_t const costs[] = {0, 1, 1, 0}; // 2 rows of 2 columns
-auto [record, status] = nk::warping_workspace<nk::f64_t>(2, 2);
+auto [workspace, status] = nk::warping_workspace<nk::f64_t>(2, 2);
 if (nk::failed(status)) return status;
-std::vector<nk::byte_t, nk::aligned_allocator<nk::byte_t>> workspace(record.fastest_bytes);
+std::vector<nk::byte_t, nk::aligned_allocator<nk::byte_t>> workspace(workspace.device.fastest_bytes);
 nk_u32_t path_rows[4], path_columns[4];
 nk_size_t count = 0;
 nk::f64_t cost;
 status = nk::warping(nk::matrix_view<nk::f64_t>(costs, 2, 2), {}, {}, {path_rows, 4u},
-                     {path_columns, 4u}, count, cost, workspace);
+                     {path_columns, 4u}, count, cost, scratch);
 ```
 
 `nk::superposition` takes the path's rows and columns as its pairs and writes the rotation, the translation and the RMSD taking one chain onto the other.

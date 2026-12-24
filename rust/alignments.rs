@@ -256,10 +256,10 @@ pub trait Alignments: private::Sealed {
     /// The workspace bytes [`Alignments::alignment`] and [`Alignments::warping`] take on the device
     /// of `stream`, and their `_on` twins on that stream.
     fn workspace_bytes(rows: usize, columns: usize, stream: &Stream) -> Result<usize, Error> {
-        let mut record = Workspace::default();
-        unsafe { Self::WORKSPACE(rows, columns, &mut record, stream.capabilities().bits(), stream.as_raw()) }
+        let mut workspace = Workspace::default();
+        unsafe { Self::WORKSPACE(rows, columns, &mut workspace, stream.capabilities().bits(), stream.as_raw()) }
             .check()?;
-        Ok(record.fastest_bytes)
+        Ok(workspace.device.fastest_bytes)
     }
 
     /// Aligns the rows and columns of `similarities` with gaps costing `gap_open` for their first

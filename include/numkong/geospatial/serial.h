@@ -278,16 +278,18 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_serial(nk_f64_t const *a, nk_size_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_haversines_pack_size_f64_serial(nk_size_t points, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    *bytes = nk_geodesics_pack_bytes_f64_serial_(points);
-    return nk_success_k;
+NUMKONG_API nk_status_t nk_haversines_pack_size_f64_serial(nk_size_t points, nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F64) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = nk_geodesics_pack_bytes_f64_serial_(points);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
-NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_serial(nk_size_t points, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    *bytes = nk_geodesics_pack_bytes_f64_serial_(points);
-    return nk_success_k;
+NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_serial(nk_size_t points, nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F64) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    bytes = nk_geodesics_pack_bytes_f64_serial_(points);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_haversines_pack_f64_serial(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
@@ -443,15 +445,16 @@ NUMKONG_API nk_status_t nk_vincentys_packed_f64_serial(void const *a_packed, nk_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_terrain_pack_size_f32_serial(nk_size_t rows, nk_size_t columns, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+NUMKONG_API nk_status_t nk_terrain_pack_size_f32_serial(nk_size_t rows, nk_size_t columns, nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F32) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
     nk_size_t total = nk_default_alignment_k;
     nk_size_t const levels = nk_terrain_levels_f32_serial_(rows, columns);
     for (nk_size_t level = 1; level <= levels; ++level)
         total += nk_terrain_level_blocks_f32_serial_(rows, level) *
                  nk_terrain_level_blocks_f32_serial_(columns, level) * sizeof(nk_f32_t);
-    *bytes = total;
-    return nk_success_k;
+    bytes = total;
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_terrain_pack_f32_serial(nk_f32_t const *heights, nk_size_t rows, nk_size_t columns,

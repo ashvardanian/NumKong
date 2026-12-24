@@ -45,9 +45,9 @@ tier_clouds<scalar_type_> pack_clouds(nk::vector<scalar_type_> const (&clouds)[c
 /** The pack size query through the public dispatch, shaped like a capability's, for a capability
  *  whose kernels read packs it writes none of. */
 template <typename scalar_type_>
-inline constexpr auto dispatched_pack_size = [](nk_size_t points, nk_size_t *bytes) noexcept {
+inline constexpr auto dispatched_pack_size = [](nk_size_t points, nk_workspace_t *workspace) noexcept {
     auto const [size, status] = nk::shapes_pack_size<scalar_type_>(points);
-    *bytes = size;
+    nk_workspace_fill_device_(workspace, size, size, 0);
     return static_cast<nk_status_t>(status);
 };
 
@@ -301,11 +301,15 @@ void expect_shape_pack_extremes(typename scalar_type_::shapes_pack_size_kernel_t
     // or as many as an nk_size_t holds, are refused before reading the points or writing the pack
     if constexpr (scalar_t::mantissa_bits() < f32_t::mantissa_bits()) {
         nk_size_t const count = static_cast<nk_size_t>(nk::min_of<nk_u64_t>(nk_u64_t {1} << 32, NUMKONG_SIZE_MAX));
-        nk_size_t bytes = 0;
+        nk_workspace_t workspace {{NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX},
+                                  {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX}};
         raw_t const point[3] = {};
         nk::byte_t untouched[64];
         std::memset(untouched, 0xA5, sizeof(untouched));
-        stats.expect_true(pack_size(count, &bytes) == nk_unexpected_dimensions_k && bytes == 0,
+        stats.expect_true(pack_size(count, &workspace) == nk_unexpected_dimensions_k &&
+                              workspace.host.fastest_bytes == 0 && workspace.host.smallest_bytes == 0 &&
+                              workspace.host.bytes_per_slot == 0 && workspace.device.fastest_bytes == 0 &&
+                              workspace.device.smallest_bytes == 0 && workspace.device.bytes_per_slot == 0,
                           "an oversized f16 pack was sized");
         bool refused = pack(point, count, untouched, nullptr) == nk_unexpected_dimensions_k;
         for (nk::byte_t value : untouched) refused &= value == 0xA5;
@@ -445,13 +449,13 @@ void check_shapes_pack_case(error_stats_t &stats, typename scalar_type_::shapes_
 
     nk::vector<scalar_t> cloud;
     random_cloud<scalar_t>(generator, n, test_case.place == shapes_place_t::far_k ? 64 : 0, cloud);
-    nk_size_t bytes = 0;
-    stats.expect_status(pack_size(n, &bytes));
+    nk_workspace_t workspace {};
+    stats.expect_status(pack_size(n, &workspace));
     auto const [serial_bytes, size_status] = nk::shapes_pack_size<scalar_t>(n, nk::default_capabilities());
-    stats.expect_true(nk::succeeded(size_status) && bytes == serial_bytes,
+    stats.expect_true(nk::succeeded(size_status) && workspace.device.fastest_bytes == serial_bytes,
                       "the pack size differs from the serial kernel's");
-    auto packed = make_vector<nk::byte_t>(bytes);
-    std::memset(packed.raw_values_data(), 0xFF, bytes);
+    auto packed = make_vector<nk::byte_t>(workspace.device.fastest_bytes);
+    std::memset(packed.raw_values_data(), 0xFF, workspace.device.fastest_bytes);
     if (!stats.expect_status(pack(cloud.raw_values_data(), n, packed.raw_values_data(), nullptr))) return;
     shapes_reference_cloud_<reference_t> const oracle = shapes_pack_reference<scalar_t, kind_>({cloud.data(), n, 3});
     nk_size_t count = 0;
@@ -537,10 +541,10 @@ error_stats_t test_shapes_pack(typename scalar_type_::shapes_pack_size_kernel_t 
     std::size_t const n = test_run.settings.shape_points;
 
     {
-        nk_size_t bytes = 0;
-        stats.expect_status(pack_size(0, &bytes));
-        auto packed = make_vector<nk::byte_t>(bytes);
-        std::memset(packed.raw_values_data(), 0xFF, bytes);
+        nk_workspace_t workspace {};
+        stats.expect_status(pack_size(0, &workspace));
+        auto packed = make_vector<nk::byte_t>(workspace.device.fastest_bytes);
+        std::memset(packed.raw_values_data(), 0xFF, workspace.device.fastest_bytes);
         stats.expect_status(pack(nullptr, 0, packed.raw_values_data(), nullptr));
         nk_size_t count = 0;
         raw_constant_t centroid[3], frame[4], scale, spreads[3], max_radius;
@@ -1204,14 +1208,14 @@ error_stats_t test_chamfers_packed(pack_size_type_ pack_size, pack_type_ pack, p
     auto const score = [&](void const *const *rows, std::size_t rows_count, void const *const *columns,
                            std::size_t columns_count, raw_distance_t *results, nk_f32_t *rotations,
                            raw_distance_t limit, std::size_t row_points, std::size_t column_points) {
-        nk_workspace_t record;
-        if (nk_status_t const status = workspace_query(row_points, column_points, &record, nullptr);
+        nk_workspace_t workspace;
+        if (nk_status_t const status = workspace_query(row_points, column_points, &workspace, nullptr);
             status != nk_success_k)
             return status;
-        auto workspace = make_vector<nk::byte_t>(nk::max_of<nk_size_t>(record.fastest_bytes, 1));
+        auto scratch = make_vector<nk::byte_t>(nk::max_of<nk_size_t>(workspace.device.fastest_bytes, 1));
         return kernel(rows, rows_count, columns, columns_count, row_points, column_points, results,
-                      columns_count * sizeof(raw_distance_t), rotations, &limit, workspace.data(), record.fastest_bytes,
-                      nullptr);
+                      columns_count * sizeof(raw_distance_t), rotations, &limit, scratch.data(),
+                      workspace.device.fastest_bytes, nullptr);
     };
     error_stats_t stats = test_shapes_packed<scalar_type_, chamfers_k>(pack_size, pack, pack_normalized, score);
 
@@ -1222,13 +1226,13 @@ error_stats_t test_chamfers_packed(pack_size_type_ pack_size, pack_type_ pack, p
     random_cloud<scalar_type_>(generator, test_run.settings.shape_points / 2 + 2, 0, column_clouds[0]);
     auto const rows = pack_clouds(row_clouds, pack_size, pack, stats);
     auto const columns = pack_clouds(column_clouds, pack_size, pack, stats);
-    nk_workspace_t record;
+    nk_workspace_t workspace;
     if (!stats.expect_status(
-            workspace_query(rows.largest_cloud_points(), columns.largest_cloud_points(), &record, nullptr)))
+            workspace_query(rows.largest_cloud_points(), columns.largest_cloud_points(), &workspace, nullptr)))
         return stats;
-    auto storage = make_vector<nk::byte_t>(record.fastest_bytes + nk_default_alignment_k);
-    std::span<nk::byte_t> const workspace = storage;
-    auto const fastest_memory = workspace.first(record.fastest_bytes);
+    auto storage = make_vector<nk::byte_t>(workspace.device.fastest_bytes + nk_default_alignment_k);
+    std::span<nk::byte_t> const scratch = storage;
+    auto const fastest_memory = scratch.first(workspace.device.fastest_bytes);
     raw_distance_t const limit = distance_t::positive_infinity().raw_;
     raw_distance_t result, fastest;
     nk_f32_t rotation[9];
@@ -1241,9 +1245,9 @@ error_stats_t test_chamfers_packed(pack_size_type_ pack_size, pack_type_ pack, p
     nk_f64_t const rerun_bound = shapes_distance_bound<scalar_type_, chamfers_k>(
         rows.largest_cloud_points(), columns.largest_cloud_points(), shapes_packed_radius<scalar_type_>(rows[0]),
         shapes_packed_radius<scalar_type_>(columns[0]), fastest, 0);
-    expect_workspace_sizes(stats, record, workspace, launch,
+    expect_workspace_sizes(stats, workspace, scratch, launch,
                            [&] { stats.accumulate_bounded(distance_t::from_raw(result), fastest, rerun_bound); });
-    stats.expect_true(launch(workspace.subspan(8, record.fastest_bytes)) == nk_misaligned_k,
+    stats.expect_true(launch(scratch.subspan(8, workspace.device.fastest_bytes)) == nk_misaligned_k,
                       "a misaligned workspace was not refused");
     // The host reads every pack, so one above its side's largest is refused
     stats.expect_true(kernel(rows.data(), 1, columns.data(), 1, rows.largest_cloud_points() - 1,
@@ -1271,13 +1275,13 @@ error_stats_t test_shapes_packed_workspace(pack_size_type_ pack_size, pack_type_
     };
     auto const call = [&](tier_clouds<scalar_type_> const &rows, tier_clouds<scalar_type_> const &columns,
                           raw_distance_t *results, nk_f32_t *rotations) {
-        nk_workspace_t record;
+        nk_workspace_t workspace;
         if (nk_status_t const status = workspace_query(rows.largest_cloud_points(), columns.largest_cloud_points(),
-                                                       &record, nullptr);
+                                                       &workspace, nullptr);
             status != nk_success_k)
             return status;
-        auto workspace = make_vector<nk::byte_t>(nk::max_of<nk_size_t>(record.fastest_bytes, 1));
-        return call_with(rows, columns, results, rotations, {workspace.data(), record.fastest_bytes});
+        auto scratch = make_vector<nk::byte_t>(nk::max_of<nk_size_t>(workspace.device.fastest_bytes, 1));
+        return call_with(rows, columns, results, rotations, {scratch.data(), workspace.device.fastest_bytes});
     };
     error_stats_t stats = test_shapes_kind<scalar_t, kind_>(pack_size, pack, pack_normalized, call);
 
@@ -1288,13 +1292,13 @@ error_stats_t test_shapes_packed_workspace(pack_size_type_ pack_size, pack_type_
     random_cloud<scalar_t>(generator, test_run.settings.shape_points / 2 + 2, 0, column_clouds[0]);
     auto const rows = pack_clouds(row_clouds, pack_size, pack, stats);
     auto const columns = pack_clouds(column_clouds, pack_size, pack, stats);
-    nk_workspace_t record;
+    nk_workspace_t workspace;
     if (!stats.expect_status(
-            workspace_query(rows.largest_cloud_points(), columns.largest_cloud_points(), &record, nullptr)))
+            workspace_query(rows.largest_cloud_points(), columns.largest_cloud_points(), &workspace, nullptr)))
         return stats;
-    auto storage = make_vector<nk::byte_t>(record.fastest_bytes + nk_default_alignment_k);
-    std::span<nk::byte_t> const workspace = storage;
-    auto const fastest_memory = workspace.first(record.fastest_bytes);
+    auto storage = make_vector<nk::byte_t>(workspace.device.fastest_bytes + nk_default_alignment_k);
+    std::span<nk::byte_t> const scratch = storage;
+    auto const fastest_memory = scratch.first(workspace.device.fastest_bytes);
     raw_distance_t result, fastest;
     nk_f32_t rotation[9];
     auto const launch = [&](std::span<nk::byte_t> memory) {
@@ -1305,9 +1309,9 @@ error_stats_t test_shapes_packed_workspace(pack_size_type_ pack_size, pack_type_
     nk_f64_t const rerun_bound = shapes_distance_bound<scalar_type_, kind_>(
         rows.largest_cloud_points(), columns.largest_cloud_points(), shapes_packed_radius<scalar_type_>(rows[0]),
         shapes_packed_radius<scalar_type_>(columns[0]), fastest, 0);
-    expect_workspace_sizes(stats, record, workspace, launch,
+    expect_workspace_sizes(stats, workspace, scratch, launch,
                            [&] { stats.accumulate_bounded(distance_t::from_raw(result), fastest, rerun_bound); });
-    stats.expect_true(launch(workspace.subspan(8, record.fastest_bytes)) == nk_misaligned_k,
+    stats.expect_true(launch(scratch.subspan(8, workspace.device.fastest_bytes)) == nk_misaligned_k,
                       "a misaligned workspace was not refused");
     // The host reads every pack, so one above its side's largest is refused
     stats.expect_true(kernel(rows.data(), 1, columns.data(), 1, rows.largest_cloud_points() - 1,
@@ -1317,12 +1321,12 @@ error_stats_t test_shapes_packed_workspace(pack_size_type_ pack_size, pack_type_
     // A grid of empty clouds scores zero on the workspace sized for them
     nk::vector<scalar_t> empty_clouds[2];
     auto const empties = pack_clouds(empty_clouds, pack_size, pack, stats);
-    nk_workspace_t empty_record;
-    if (!stats.expect_status(workspace_query(0, 0, &empty_record, nullptr))) return stats;
+    nk_workspace_t empty_workspace;
+    if (!stats.expect_status(workspace_query(0, 0, &empty_workspace, nullptr))) return stats;
     raw_distance_t empty_results[4] = {-1, -1, -1, -1};
     nk_f32_t empty_rotations[36];
-    if (stats.expect_status(
-            call_with(empties, empties, empty_results, empty_rotations, workspace.first(empty_record.fastest_bytes))))
+    if (stats.expect_status(call_with(empties, empties, empty_results, empty_rotations,
+                                      scratch.first(empty_workspace.device.fastest_bytes))))
         for (raw_distance_t const empty : empty_results)
             stats.accumulate_bounded(distance_t::from_raw(empty), 0.0, 0.0);
     return stats;
@@ -1410,13 +1414,13 @@ error_stats_t test_shapes_kabsch(pack_size_type_ pack_size, pack_type_ pack, wor
         nk_f64_t const noise = nk::min_of(std::ldexp(1.0, -7), closest_pair_distance(first) / 32);
         moved_cloud(generator, clouds[0], 1, 4, noise, clouds[1]);
         auto const packs = pack_clouds(clouds, pack_size, pack, stats);
-        nk_workspace_t record;
-        if (!stats.expect_status(workspace_query(n, n, &record, nullptr))) return stats;
-        auto workspace = make_vector<nk::byte_t>(record.fastest_bytes);
+        nk_workspace_t workspace;
+        if (!stats.expect_status(workspace_query(n, n, &workspace, nullptr))) return stats;
+        auto scratch = make_vector<nk::byte_t>(workspace.device.fastest_bytes);
         typename distance_t::raw_t result;
         nk_f32_t rotation[9];
         if (!stats.expect_status(kernel(packs.data(), 1, packs.data() + 1, 1, n, n, &result, sizeof(result), rotation,
-                                        workspace.data(), workspace.size_bytes(), nullptr)))
+                                        scratch.data(), scratch.size_bytes(), nullptr)))
             continue;
 
         reference_t reference_rotation[9];

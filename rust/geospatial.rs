@@ -53,7 +53,7 @@ use core::{ffi::c_void, ptr::null_mut};
 use forkunion as fu;
 
 use crate::{
-    capabilities::{Capabilities, Scope, StatusCode, Stream, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Capabilities, Scope, StatusCode, Stream, Workspace, nk_capability_t, nk_size_t, nk_status_t},
     dots::validate_matrix_output,
     tensor::{Allocator, Error, Global, PackedBuffer, TensorMut, check_len},
 };
@@ -89,12 +89,12 @@ unsafe extern "C" {
     fn nk_haversines_pack_size_f64_best(
         points: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_vincentys_pack_size_f64_best(
         points: nk_size_t,
         capabilities: nk_capability_t,
-        bytes: *mut nk_size_t,
+        workspace: *mut Workspace,
     ) -> nk_status_t;
     fn nk_haversines_pack_f64_best(
         latitudes: *const f64,
@@ -344,9 +344,9 @@ impl<Alloc: Allocator> HaversinesPackedMatrix<Alloc> {
     /// Bytes one pack of `points` points takes in the layout of `capabilities`, to size a buffer
     /// without packing.
     pub fn pack_size(points: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_haversines_pack_size_f64_best(points, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_haversines_pack_size_f64_best(points, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
 
     /// Great-circle distances in meters from every point of `self` to every point of `columns`,
@@ -531,9 +531,9 @@ impl<Alloc: Allocator> VincentysPackedMatrix<Alloc> {
     /// Bytes one pack of `points` points takes in the layout of `capabilities`, to size a buffer
     /// without packing.
     pub fn pack_size(points: usize, capabilities: Capabilities) -> Result<usize, Error> {
-        let mut bytes = 0;
-        unsafe { nk_vincentys_pack_size_f64_best(points, capabilities.bits(), &mut bytes) }.check()?;
-        Ok(bytes)
+        let mut workspace = Workspace::default();
+        unsafe { nk_vincentys_pack_size_f64_best(points, capabilities.bits(), &mut workspace) }.check()?;
+        Ok(workspace.device.fastest_bytes)
     }
 
     /// Geodesic distances in meters from every point of `self` to every point of `columns`,

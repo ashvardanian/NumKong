@@ -215,9 +215,9 @@ static PyObject *AttentionPackedMatrix_pack_size(PyObject *cls, PyObject *const 
         PyErr_Format(MissingKernelError, "No attention pack_size kernel for dtype '%s'", nk_dtype_python_name(dtype));
         return NULL;
     }
-    nk_size_t bytes = 0;
-    if (!check_status(size_fn(sizes[0], sizes[1], sizes[2], sizes[3], &bytes))) return NULL;
-    return PyLong_FromSize_t(bytes);
+    nk_workspace_t workspace;
+    if (!check_status(size_fn(sizes[0], sizes[1], sizes[2], sizes[3], &workspace))) return NULL;
+    return PyLong_FromSize_t(workspace.device.fastest_bytes);
 }
 
 static PyGetSetDef AttentionPackedMatrix_getset[] = {
@@ -494,22 +494,23 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
         goto cleanup;
     }
 
-    nk_size_t packed_bytes = 0;
+    nk_workspace_t workspace;
     // A pack spans every slot's rows, spare ones included, while `tokens` counts only the keys
     nk_size_t const slot_rows = key_offsets[segment_count] - key_offsets[0];
-    if (!check_status(size_fn(heads, depth, slot_rows, segment_count, &packed_bytes))) goto cleanup;
+    if (!check_status(size_fn(heads, depth, slot_rows, segment_count, &workspace))) goto cleanup;
     Tensor *out = (Tensor *)out_object;
     if (out) {
         size_t out_bytes = nk_dtype_bytes_per_value(out->dtype);
         for (size_t axis = 0; axis < out->rank; axis++)
             out_bytes *= (size_t)storage_extent(out->dtype, out->rank, out->shape, axis);
-        if (!strides_are_c_contiguous(out->dtype, out->rank, out->shape, out->strides) || out_bytes < packed_bytes) {
+        if (!strides_are_c_contiguous(out->dtype, out->rank, out->shape, out->strides) ||
+            out_bytes < workspace.device.fastest_bytes) {
             PyErr_Format(PyExc_ValueError, "out must be a C-contiguous Tensor of at least %zu bytes",
-                         (size_t)packed_bytes);
+                         (size_t)workspace.device.fastest_bytes);
             goto cleanup;
         }
     }
-    packed = PackedBuffer_new(AttentionPackedMatrixType, dtype, packed_bytes, out);
+    packed = PackedBuffer_new(AttentionPackedMatrixType, dtype, workspace.device.fastest_bytes, out);
     if (!packed) goto cleanup;
 
     {
@@ -789,16 +790,16 @@ static int attention_parse_keys_(PyObject *value, nk_size_t *keys) {
     return !(*keys == (nk_size_t)-1 && PyErr_Occurred());
 }
 
-/** Fills @p record with the workspace of @p kind for @p arguments, zero where none is taken. */
+/** Fills @p workspace with the workspace of @p kind for @p arguments, zero where none is taken. */
 static int attention_workspace_record_(nk_kernel_kind_t kind, nk_dtype_t dtype, nk_capability_t capabilities,
-                                       attention_arguments_t const *arguments, nk_workspace_t *record) {
+                                       attention_arguments_t const *arguments, nk_workspace_t *workspace) {
     nk_attention_packed_workspace_punned_t query = NULL;
     nk_capability_t capability = 0;
-    *record = (nk_workspace_t) {0, 0, 0};
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
     nk_find_kernel_punned(kind, dtype, capabilities, (nk_kernel_punned_t *)&query, &capability);
     return !query || check_status(query(arguments->head_count, arguments->key_value_head_count, arguments->depth,
                                         arguments->query_token_count, arguments->keys_before, arguments->keys_after,
-                                        record, arguments->stream));
+                                        workspace, arguments->stream));
 }
 
 PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -877,12 +878,13 @@ PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t
         return attention_buffers_release_(&buffers);
     }
     if (threads == 0) threads = nk_parallel_concurrency();
-    nk_workspace_t record;
+    nk_workspace_t workspace;
     nk_py_workspace_t scratch;
     if (!attention_workspace_record_(nk_kernel_attention_packed_workspace_k, packed->dtype, capabilities,
-                                     &task.arguments, &record) ||
+                                     &task.arguments, &workspace) ||
         !nk_py_workspace_open(&scratch, workspace_object,
-                              nk_py_workspace_span(record.smallest_bytes, on_gpu ? 1 : threads), capabilities))
+                              nk_py_workspace_span(workspace.device.smallest_bytes, on_gpu ? 1 : threads),
+                              capabilities))
         return attention_buffers_release_(&buffers);
     nk_u32_t const *query_offsets = task.arguments.query_offsets;
     task.tasks_begin = query_offsets[0] * task.arguments.head_count;
@@ -892,7 +894,7 @@ PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t
     // An empty grid still runs one window, so the kernel validates the offsets
     if (!on_gpu && task.window_count > task.task_count) task.window_count = task.task_count ? task.task_count : 1;
     PyThreadState *save = PyEval_SaveThread();
-    nk_status_t status = nk_py_workspace_begin(&scratch, record, on_gpu ? 1 : threads, capabilities, stream);
+    nk_status_t status = nk_py_workspace_begin(&scratch, workspace, on_gpu ? 1 : threads, capabilities, stream);
     task.arguments.workspace = scratch.data, task.arguments.workspace_bytes = scratch.slot_bytes;
     if (status == nk_success_k)
         status = on_gpu ? attention_tile_(0, 0, &task)
@@ -1095,11 +1097,11 @@ PyObject *api_attention_packed_gradients(PyObject *self, PyObject *const *args, 
     task.key_gradient = (nk_f32_t *)key_gradient->data;
     task.value_gradient = (nk_f32_t *)value_gradient->data;
     task.key_value_gradient_stride = key_row_values * sizeof(nk_f32_t);
-    nk_workspace_t record;
+    nk_workspace_t workspace;
     nk_size_t const slots = on_gpu ? 1 : threads ? threads : nk_parallel_concurrency();
     if (!attention_workspace_record_(nk_kernel_attention_packed_gradients_workspace_k, packed->dtype, capabilities,
-                                     &task.arguments, &record) ||
-        !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(record.smallest_bytes, slots),
+                                     &task.arguments, &workspace) ||
+        !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(workspace.device.smallest_bytes, slots),
                               capabilities))
         goto release;
 
@@ -1107,7 +1109,7 @@ PyObject *api_attention_packed_gradients(PyObject *self, PyObject *const *args, 
     nk_size_t const task_count = task.arguments.segment_count * task.arguments.key_value_head_count;
     task.tasks_per_tile = on_gpu ? task_count : 1;
     PyThreadState *save = PyEval_SaveThread();
-    nk_status_t status = nk_py_workspace_begin(&scratch, record, slots, capabilities, stream);
+    nk_status_t status = nk_py_workspace_begin(&scratch, workspace, slots, capabilities, stream);
     task.arguments.workspace = scratch.data, task.arguments.workspace_bytes = scratch.slot_bytes;
     if (status == nk_success_k)
         status = on_gpu ? attention_gradients_tile_(0, 0, &task)
@@ -1190,9 +1192,9 @@ static PyObject *attention_workspace_common_(char const *name, nk_kernel_kind_t 
         return NULL;
     arguments.query_token_count = tokens;
     PyBuffer_Release(&query_offsets);
-    nk_workspace_t record;
-    if (!attention_workspace_record_(kind, packed->dtype, capabilities, &arguments, &record)) return NULL;
-    return workspace_from_record(&record, gpu ? 1 : threads ? threads : nk_parallel_concurrency());
+    nk_workspace_t workspace;
+    if (!attention_workspace_record_(kind, packed->dtype, capabilities, &arguments, &workspace)) return NULL;
+    return workspace_from_record(&workspace, gpu ? 1 : threads ? threads : nk_parallel_concurrency());
 }
 
 char const doc_attention_packed_workspace[] =                                                        //

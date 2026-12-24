@@ -1092,11 +1092,13 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sme( //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_sme(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_sme(nk_size_t vector_count, nk_size_t depth,
+                                                     nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_BF16) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
     //
-    *bytes = nk_dots_pack_size_b16_sme_(vector_count, depth);
-    return nk_success_k;
+    bytes = nk_dots_pack_size_b16_sme_(vector_count, depth);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_sme(void const *packed, nk_size_t *vectors, nk_size_t *depth,
@@ -1106,11 +1108,13 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_sme(void const *packed, nk_s
     return nk_maxsim_packed_shape_(packed, vectors, depth);
 }
 
-NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_sme(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_sme(nk_size_t vector_count, nk_size_t depth,
+                                                    nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F16) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
     //
-    *bytes = nk_dots_pack_size_b16_sme_(vector_count, depth);
-    return nk_success_k;
+    bytes = nk_dots_pack_size_b16_sme_(vector_count, depth);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_sme(void const *packed, nk_size_t *vectors, nk_size_t *depth,
@@ -1157,11 +1161,13 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sme( //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_sme(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_sme(nk_size_t vector_count, nk_size_t depth,
+                                                    nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_F32) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
     //
-    *bytes = nk_maxsim_pack_bytes_f32_sme_(vector_count, depth);
-    return nk_success_k;
+    bytes = nk_maxsim_pack_bytes_f32_sme_(vector_count, depth);
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_sme(void const *packed, nk_size_t *vectors, nk_size_t *depth,

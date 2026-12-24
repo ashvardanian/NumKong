@@ -48,12 +48,12 @@ func NewMaxSimPackedMatrixF32(vectorsData []float32, vectorsCount, depth int) (M
 		checkRows(C.nk_f32_k, vectorsCount, depth, 0, len(vectorsData), 0) != nil {
 		return MaxSimPackedMatrix{}, statusError(C.nk_unexpected_dimensions_k)
 	}
-	var size C.nk_size_t
+	var workspace C.nk_workspace_t
 	if err := statusError(C.nk_maxsim_pack_size_f32_best(
-		C.nk_size_t(vectorsCount), C.nk_size_t(depth), C.nk_cap_cpus_k, &size)); err != nil {
+		C.nk_size_t(vectorsCount), C.nk_size_t(depth), C.nk_cap_cpus_k, &workspace)); err != nil {
 		return MaxSimPackedMatrix{}, err
 	}
-	data := make([]byte, size)
+	data := make([]byte, workspace.device.fastest_bytes)
 	if err := statusError(C.nk_maxsim_pack_f32_best(
 		(*C.nk_f32_t)(&vectorsData[0]),
 		C.nk_size_t(vectorsCount), C.nk_size_t(depth),
