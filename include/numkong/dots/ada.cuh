@@ -2,7 +2,8 @@
  *  @file include/numkong/dots/ada.cuh
  *  @author Ash Vardanian
  *  @date September 26, 2026
- *  @brief Float6 relabelling for NVIDIA Ada, compute capability 8.9, and every GPU since.
+ *  @brief Float8 matrix instructions and Float6 relabelling for NVIDIA Ada, compute capability 8.9,
+ *      and every GPU since.
  *
  *  The Float6 relabelling into Float8 that the Hopper, Blackwell and BlackwellRTX capabilities
  *  reuse, next to the <tt>cvt.*e4m3x2</tt> helpers of <tt>cast/ada.cuh</tt>. Ada runs no matrix kernels of its
@@ -20,6 +21,26 @@
 #if defined(__cplusplus)
 extern "C" {
 #endif
+
+#pragma region Instructions
+
+NUMKONG_DEVICE void nk_mma_e5m2_ada_(nk_fui32_t accumulator[4], nk_u32_t const a[4], nk_u32_t b_first,
+                                     nk_u32_t b_second) {
+    asm volatile("mma.sync.aligned.m16n8k32.row.col.f32.e5m2.e5m2.f32 " //
+                 "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};\n"
+                 : "+f"(accumulator[0].f), "+f"(accumulator[1].f), "+f"(accumulator[2].f), "+f"(accumulator[3].f)
+                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b_first), "r"(b_second));
+}
+
+NUMKONG_DEVICE void nk_mma_e4m3_ada_(nk_fui32_t accumulator[4], nk_u32_t const a[4], nk_u32_t b_first,
+                                     nk_u32_t b_second) {
+    asm volatile("mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 " //
+                 "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};\n"
+                 : "+f"(accumulator[0].f), "+f"(accumulator[1].f), "+f"(accumulator[2].f), "+f"(accumulator[3].f)
+                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b_first), "r"(b_second));
+}
+
+#pragma endregion Instructions
 
 #pragma region Conversions
 

@@ -310,6 +310,14 @@ NUMKONG_DEVICE void nk_mma_u8i8_ampere_(nk_fui32_t accumulator[4], nk_u32_t cons
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b_first), "r"(b_second));
 }
 
+NUMKONG_DEVICE void nk_mma_u1_ampere_(nk_fui32_t accumulator[4], nk_u32_t const a[4], nk_u32_t b_first,
+                                      nk_u32_t b_second) {
+    asm volatile("mma.sync.aligned.m16n8k256.row.col.s32.b1.b1.s32.and.popc " //
+                 "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};\n"
+                 : "+r"(accumulator[0].u), "+r"(accumulator[1].u), "+r"(accumulator[2].u), "+r"(accumulator[3].u)
+                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b_first), "r"(b_second));
+}
+
 /** Adds an 8 × 4 by 4 × 8 F64 product into @p accumulator as one IEEE FMA chain per output, in
  *  depth order from the accumulator, exactly as four scalar FMAs would. */
 NUMKONG_DEVICE void nk_mma_f64_ampere_(nk_f64_t accumulator[2], nk_f64_t a, nk_f64_t b) {

@@ -2743,6 +2743,11 @@ NUMKONG_API nk_status_t nk_each_swiglu_f32_cuda(nk_f32_t const *gate, nk_f32_t c
                                                 nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
                                                 nk_size_t y_stride, nk_f32_t gate_scale, nk_f32_t output_scale,
                                                 nk_stream_t stream);
+/** @copydoc nk_each_swiglu_f16_best */
+NUMKONG_API nk_status_t nk_each_swiglu_f16_cuda(nk_f16_t const *gate, nk_f16_t const *up, nk_f16_t *y, nk_size_t rows,
+                                                nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+                                                nk_size_t y_stride, nk_f32_t gate_scale, nk_f32_t output_scale,
+                                                nk_stream_t stream);
 /** @copydoc nk_each_swiglu_bf16_best */
 NUMKONG_API nk_status_t nk_each_swiglu_bf16_cuda(nk_bf16_t const *gate, nk_bf16_t const *up, nk_bf16_t *y,
                                                  nk_size_t rows, nk_size_t columns, nk_size_t gate_stride,
@@ -2755,6 +2760,10 @@ NUMKONG_API nk_status_t nk_each_swiglu_e4m3_cuda(nk_e4m3_t const *gate, nk_e4m3_
                                                  nk_f32_t output_scale, nk_stream_t stream);
 /** @copydoc nk_each_rmsnorm_f32_best */
 NUMKONG_API nk_status_t nk_each_rmsnorm_f32_cuda(nk_f32_t const *x, nk_f32_t const *gamma, nk_f32_t *y, nk_size_t rows,
+                                                 nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
+                                                 nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_f16_cuda(nk_f16_t const *x, nk_f32_t const *gamma, nk_f16_t *y, nk_size_t rows,
                                                  nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
                                                  nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream);
 /** @copydoc nk_each_rmsnorm_f32_best */
@@ -2881,16 +2890,30 @@ NUMKONG_API nk_status_t nk_each_rmscast_bf16_ampere(nk_f32_t const *x, nk_f32_t 
 /** @copydoc nk_each_sum_e4m3_best */
 NUMKONG_API nk_status_t nk_each_sum_e4m3_ada(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
                                              nk_stream_t stream);
+/** @copydoc nk_each_sum_e5m2_best */
+NUMKONG_API nk_status_t nk_each_sum_e5m2_ada(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
+                                             nk_stream_t stream);
 /** @copydoc nk_each_scale_e4m3_best */
 NUMKONG_API nk_status_t nk_each_scale_e4m3_ada(nk_e4m3_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                nk_f32_t const *beta, nk_e4m3_t *result, nk_stream_t stream);
+/** @copydoc nk_each_scale_e5m2_best */
+NUMKONG_API nk_status_t nk_each_scale_e5m2_ada(nk_e5m2_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                               nk_f32_t const *beta, nk_e5m2_t *result, nk_stream_t stream);
 /** @copydoc nk_each_blend_e4m3_best */
 NUMKONG_API nk_status_t nk_each_blend_e4m3_ada(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n,
                                                nk_f32_t const *alpha, nk_f32_t const *beta, nk_e4m3_t *result,
                                                nk_stream_t stream);
+/** @copydoc nk_each_blend_e5m2_best */
+NUMKONG_API nk_status_t nk_each_blend_e5m2_ada(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n,
+                                               nk_f32_t const *alpha, nk_f32_t const *beta, nk_e5m2_t *result,
+                                               nk_stream_t stream);
 /** @copydoc nk_each_fma_e4m3_best */
 NUMKONG_API nk_status_t nk_each_fma_e4m3_ada(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_e4m3_t const *c, nk_size_t n,
                                              nk_f32_t const *alpha, nk_f32_t const *beta, nk_e4m3_t *result,
+                                             nk_stream_t stream);
+/** @copydoc nk_each_fma_e5m2_best */
+NUMKONG_API nk_status_t nk_each_fma_e5m2_ada(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_e5m2_t const *c, nk_size_t n,
+                                             nk_f32_t const *alpha, nk_f32_t const *beta, nk_e5m2_t *result,
                                              nk_stream_t stream);
 /** @copydoc nk_each_swiglu_e4m3_best */
 NUMKONG_API nk_status_t nk_each_swiglu_e4m3_ada(nk_e4m3_t const *gate, nk_e4m3_t const *up, nk_e4m3_t *y,
@@ -3159,6 +3182,11 @@ NUMKONG_API nk_status_t nk_each_swiglu_f32_rocm(nk_f32_t const *gate, nk_f32_t c
                                                 nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
                                                 nk_size_t y_stride, nk_f32_t gate_scale, nk_f32_t output_scale,
                                                 nk_stream_t stream);
+/** @copydoc nk_each_swiglu_f16_best */
+NUMKONG_API nk_status_t nk_each_swiglu_f16_rocm(nk_f16_t const *gate, nk_f16_t const *up, nk_f16_t *y, nk_size_t rows,
+                                                nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+                                                nk_size_t y_stride, nk_f32_t gate_scale, nk_f32_t output_scale,
+                                                nk_stream_t stream);
 /** @copydoc nk_each_swiglu_bf16_best */
 NUMKONG_API nk_status_t nk_each_swiglu_bf16_rocm(nk_bf16_t const *gate, nk_bf16_t const *up, nk_bf16_t *y,
                                                  nk_size_t rows, nk_size_t columns, nk_size_t gate_stride,
@@ -3171,6 +3199,10 @@ NUMKONG_API nk_status_t nk_each_swiglu_e4m3_rocm(nk_e4m3_t const *gate, nk_e4m3_
                                                  nk_f32_t output_scale, nk_stream_t stream);
 /** @copydoc nk_each_rmsnorm_f32_best */
 NUMKONG_API nk_status_t nk_each_rmsnorm_f32_rocm(nk_f32_t const *x, nk_f32_t const *gamma, nk_f32_t *y, nk_size_t rows,
+                                                 nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
+                                                 nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_f16_rocm(nk_f16_t const *x, nk_f32_t const *gamma, nk_f16_t *y, nk_size_t rows,
                                                  nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
                                                  nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream);
 /** @copydoc nk_each_rmsnorm_f32_best */

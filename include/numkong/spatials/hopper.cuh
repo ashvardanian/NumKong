@@ -52,6 +52,39 @@ nk_define_cross_cuda_(euclidean, f16, hopper, f16_hopper, f16, f16, f32, /*depth
 
 #pragma endregion F16
 
+#pragma region E5M2
+
+#if NUMKONG_DTYPE_E5M2
+nk_define_cross_cuda_(angular, e5m2, hopper, e5m2_hopper, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+nk_define_cross_cuda_(euclidean, e5m2, hopper, e5m2_hopper, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+
+#pragma endregion E5M2
+
+#pragma region E4M3
+
+#if NUMKONG_DTYPE_E4M3
+nk_define_cross_cuda_(angular, e4m3, hopper, e4m3_hopper, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+nk_define_cross_cuda_(euclidean, e4m3, hopper, e4m3_hopper, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+
+#pragma endregion E4M3
+
+#pragma region E3M2
+
+#if NUMKONG_DTYPE_E3M2
+nk_define_cross_cuda_(angular, e3m2, hopper, e3m2_hopper, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+nk_define_cross_cuda_(euclidean, e3m2, hopper, e3m2_hopper, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+
+#pragma endregion E3M2
+
 #pragma region E2M3
 
 #if NUMKONG_DTYPE_E2M3

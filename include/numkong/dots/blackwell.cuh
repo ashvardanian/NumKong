@@ -532,6 +532,16 @@ NUMKONG_DEVICE void nk_mma_f8f6f4_blackwell_(nk_u32_t accumulator, nk_u64_t a, n
                  : "memory");
 }
 
+/** A 128-row step reading A from tensor memory at @p a, 32 depths per 8 columns. */
+NUMKONG_DEVICE void nk_mma_f8f6f4_tmem_blackwell_(nk_u32_t accumulator, nk_u32_t a, nk_u64_t b, nk_u32_t instruction,
+                                                  nk_u32_t accumulate) {
+    asm volatile("{\n.reg .pred accumulate;\n"      //
+                 "setp.ne.b32 accumulate, %4, 0;\n" //
+                 "tcgen05.mma.cta_group::1.kind::f8f6f4 [%0], [%1], %2, %3, accumulate;\n}\n" ::"r"(accumulator),
+                 "r"(a), "l"(b), "r"(instruction), "r"(accumulate)
+                 : "memory");
+}
+
 /* Writes 32 consecutive columns of this thread's lane, without waiting. */
 NUMKONG_DEVICE void nk_tmem_store_x32_blackwell_(nk_u32_t address, nk_u32_t const values[32]) {
     asm volatile("tcgen05.st.sync.aligned.32x32b.x32.b32 [%0], "                                             //

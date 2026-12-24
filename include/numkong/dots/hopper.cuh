@@ -13,9 +13,9 @@
  *  XOR-swizzled rows are exactly the 64-byte-swizzle K-major layout the tensor cores read, so both
  *  operands stay in shared memory and each slab is two @c m64n128 steps per warpgroup. Once a slab
  *  lands, E2M3, E2M1, I4 and U4 widen in place into 8-bit integers, each thread rewriting one
- *  staged row. Float8 and E3M2 stay on Ampere's kernels, as Hopper's FP8 MMA keeps only 13 fraction
- *  bits of each 32-deep block. The pack pads rows to 16 bytes like the Ampere one, but keeps every
- *  code as it is, E2M3 too, since the widening happens in shared memory.
+ *  staged row. Float8 and E3M2 widen into F16, half a row at a time, as Hopper's FP8 MMA keeps only
+ *  13 fraction bits of each 32-deep block. The pack pads rows to 16 bytes like the Ampere one, but
+ *  keeps every code as it is, E2M3 too, since the widening happens in shared memory.
  */
 #ifndef NUMKONG_DOTS_HOPPER_CUH
 #define NUMKONG_DOTS_HOPPER_CUH
@@ -48,6 +48,18 @@ enum {
     nk_cross_tile_f16_hopper_k = nk_cross_tile_hopper_k,
     nk_cross_shared_bytes_f16_hopper_k = 0,
     nk_cross_slab_bytes_f16_hopper_k = nk_cross_slab_bytes_ampere_k,
+    nk_cross_threads_e5m2_hopper_k = nk_cross_threads_hopper_k,
+    nk_cross_tile_e5m2_hopper_k = nk_cross_tile_hopper_k,
+    nk_cross_shared_bytes_e5m2_hopper_k = 0,
+    nk_cross_slab_bytes_e5m2_hopper_k = nk_cross_slab_bytes_ampere_k,
+    nk_cross_threads_e4m3_hopper_k = nk_cross_threads_hopper_k,
+    nk_cross_tile_e4m3_hopper_k = nk_cross_tile_hopper_k,
+    nk_cross_shared_bytes_e4m3_hopper_k = 0,
+    nk_cross_slab_bytes_e4m3_hopper_k = nk_cross_slab_bytes_ampere_k,
+    nk_cross_threads_e3m2_hopper_k = nk_cross_threads_hopper_k,
+    nk_cross_tile_e3m2_hopper_k = nk_cross_tile_hopper_k,
+    nk_cross_shared_bytes_e3m2_hopper_k = 0,
+    nk_cross_slab_bytes_e3m2_hopper_k = nk_cross_slab_bytes_ampere_k,
     nk_cross_threads_e2m3_hopper_k = nk_cross_threads_hopper_k,
     nk_cross_tile_e2m3_hopper_k = nk_cross_tile_hopper_k,
     nk_cross_shared_bytes_e2m3_hopper_k = 0,
@@ -475,6 +487,95 @@ NUMKONG_DEVICE void nk_dots_f16_multiply_hopper_(nk_fui32_t accumulators[64], un
     nk_cross_issue_slab_f16_hopper_(accumulators, stage);
 }
 
+/** E5M2 as F16, exact on the F16 MMA, widened in place half a row at a time. */
+NUMKONG_DEVICE void nk_dots_e5m2_multiply_hopper_(nk_fui32_t accumulators[64], nk_byte_t *stage) {
+    uint4 raw[4];
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk)
+        raw[chunk] = *(uint4 const *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                                nk_cross_slab_bytes_ampere_k));
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half) {
+        // The second half waits for every warp's first steps before it rewrites the stage.
+        if (half) {
+            nk_wgmma_wait_hopper_();
+            __syncthreads();
+        }
+#pragma unroll 4
+        for (unsigned chunk = 0; chunk != 4; ++chunk) {
+            uint4 const codes = raw[half * 2 + chunk / 2];
+            uint4 widened;
+            nk_e5m2x4_to_f16x4_ampere_(chunk & 1 ? codes.z : codes.x, &widened.x, &widened.y);
+            nk_e5m2x4_to_f16x4_ampere_(chunk & 1 ? codes.w : codes.y, &widened.z, &widened.w);
+            *(uint4 *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                 nk_cross_slab_bytes_ampere_k)) = widened;
+        }
+        nk_fence_proxy_async_hopper_();
+        __syncthreads();
+        nk_cross_issue_slab_f16_hopper_(accumulators, stage);
+    }
+}
+
+/** E4M3 as F16 times 2⁻⁸, exact on the F16 MMA, widened in place half a row at a time, so the
+ *  products come out times 2⁻¹⁶. */
+NUMKONG_DEVICE void nk_dots_e4m3_multiply_hopper_(nk_fui32_t accumulators[64], nk_byte_t *stage) {
+    uint4 raw[4];
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk)
+        raw[chunk] = *(uint4 const *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                                nk_cross_slab_bytes_ampere_k));
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half) {
+        // The second half waits for every warp's first steps before it rewrites the stage.
+        if (half) {
+            nk_wgmma_wait_hopper_();
+            __syncthreads();
+        }
+#pragma unroll 4
+        for (unsigned chunk = 0; chunk != 4; ++chunk) {
+            uint4 const codes = raw[half * 2 + chunk / 2];
+            uint4 widened;
+            nk_e4m3x4_to_f16x4_ampere_(chunk & 1 ? codes.z : codes.x, &widened.x, &widened.y);
+            nk_e4m3x4_to_f16x4_ampere_(chunk & 1 ? codes.w : codes.y, &widened.z, &widened.w);
+            *(uint4 *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                 nk_cross_slab_bytes_ampere_k)) = widened;
+        }
+        nk_fence_proxy_async_hopper_();
+        __syncthreads();
+        nk_cross_issue_slab_f16_hopper_(accumulators, stage);
+    }
+}
+
+/** E3M2 as F16 times 2⁻¹², exact on the F16 MMA, widened in place half a row at a time, so the
+ *  products come out times 2⁻²⁴. */
+NUMKONG_DEVICE void nk_dots_e3m2_multiply_hopper_(nk_fui32_t accumulators[64], nk_byte_t *stage) {
+    uint4 raw[4];
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk)
+        raw[chunk] = *(uint4 const *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                                nk_cross_slab_bytes_ampere_k));
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half) {
+        // The second half waits for every warp's first steps before it rewrites the stage.
+        if (half) {
+            nk_wgmma_wait_hopper_();
+            __syncthreads();
+        }
+#pragma unroll 4
+        for (unsigned chunk = 0; chunk != 4; ++chunk) {
+            uint4 const codes = raw[half * 2 + chunk / 2];
+            uint4 widened;
+            nk_e3m2x4_to_f16x4_ampere_(chunk & 1 ? codes.z : codes.x, &widened.x, &widened.y);
+            nk_e3m2x4_to_f16x4_ampere_(chunk & 1 ? codes.w : codes.y, &widened.z, &widened.w);
+            *(uint4 *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                 nk_cross_slab_bytes_ampere_k)) = widened;
+        }
+        nk_fence_proxy_async_hopper_();
+        __syncthreads();
+        nk_cross_issue_slab_f16_hopper_(accumulators, stage);
+    }
+}
+
 /** E2M3 as i8 times 8, exact on the integer MMA, so the products come out times 64. */
 NUMKONG_DEVICE void nk_dots_e2m3_multiply_hopper_(nk_fui32_t accumulators[64], unsigned char *stage) {
     nk_cross_widen_e2m3_hopper_(stage);
@@ -772,6 +873,222 @@ NUMKONG_DEVICE void nk_cross_tile_f16_hopper_(nk_cross_metric_t metric, nk_diago
         // The previous tile's last reads of the ring retire before this tile's prologue refills it.
         __syncthreads();
         if (!nk_cross_tile_mainloop_f16_hopper_(&shared, metric, band, arguments, piece, accumulators, &position) ||
+            !piece.closes)
+            continue;
+        nk_size_t const first_row = position.first_row, first_column = position.first_column;
+        nk_fui32_t norm_value = nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, position.row_norm.f,
+                                                             position.norm_scale);
+        nk_byte_t *slot = nk_cross_piece_slot_simt_(
+            arguments, &piece, blockIdx.x,
+            nk_cross_slot_bytes_simt_(nk_cross_tile_ampere_k, nk_cross_tile_ampere_k, sizeof(nk_u32_t)));
+        if (slot) {
+            nk_cross_tile_store_slot_hopper_(slot, accumulators, nk_cross_epilogue_f32_k, position.output_scale,
+                                             norm_value);
+            continue;
+        }
+        nk_cross_tile_store_hopper_(&shared, accumulators, nk_cross_epilogue_f32_k, position.output_scale,
+                                    nk_cross_norm_f32_k, metric, band, first_row, first_column, squares, norm_value,
+                                    arguments);
+    }
+}
+
+/** Walks @p piece of a E5M2 tile into @p accumulators and this thread's running norm, of A row t or
+ *  of B row t − 128, kept as the row norm of @p position , clearing both when the piece opens its
+ *  tile. @return Whether the piece lies inside @p band . */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_e5m2_hopper_(nk_cross_shared_ampere_t *shared, nk_cross_metric_t metric,
+                                                       nk_diagonal_band_t band,
+                                                       nk_cross_tile_arguments_t const *arguments,
+                                                       nk_cross_piece_t piece, nk_fui32_t accumulators[64],
+                                                       nk_cross_tile_position_t *position) {
+    int const copies = threadIdx.x < nk_cross_threads_ampere_k;
+    int const squares = metric != nk_cross_metric_dot_k && (copies || nk_cross_symmetric_simt_(band));
+    nk_size_t const first_row = piece.first_row, first_column = piece.first_column;
+    position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
+    position->norm_scale = 1.0f;
+    if (piece.opens) {
+        nk_cross_accumulators_clear_hopper_(accumulators);
+        position->row_norm.f = 0;
+    }
+    nk_size_t const first_slab = piece.walk_first, end_slab = piece.walk_end;
+    nk_cross_prologue_hopper_(shared, arguments, first_row, first_column, first_slab, end_slab, copies);
+
+    unsigned read_stage = 0, write_stage = nk_cross_stages_ampere_k - 1;
+    for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
+        nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
+        nk_fence_proxy_async_hopper_();
+        // This stage's copies are in, and every warp is done with the stage refilled below.
+        __syncthreads();
+        nk_byte_t *stage = shared->stages[read_stage][0];
+        if (squares) nk_cross_stage_norm_e5m2_ampere_(stage, &position->row_norm.f);
+        nk_dots_e5m2_multiply_hopper_(accumulators, stage);
+        nk_cross_prefetch_hopper_(shared, arguments, first_row, first_column, slab, end_slab, write_stage, copies);
+        nk_wgmma_wait_hopper_();
+        nk_wgmma_fence_operands_hopper_(accumulators, 64, nk_cross_epilogue_f32_k);
+        read_stage = read_stage + 1 == nk_cross_stages_ampere_k ? 0 : read_stage + 1;
+        write_stage = write_stage + 1 == nk_cross_stages_ampere_k ? 0 : write_stage + 1;
+    }
+    return 1;
+}
+
+NUMKONG_DEVICE void nk_cross_tile_e5m2_hopper_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                               nk_cross_tile_arguments_t const *arguments) {
+    // A 512-byte boundary starts every stage, as the 64-byte swizzle's zero base offset requires.
+    __shared__ __align__(1024) nk_cross_shared_ampere_t shared;
+
+    int const squares = metric != nk_cross_metric_dot_k &&
+                        (threadIdx.x < nk_cross_threads_ampere_k || nk_cross_symmetric_simt_(band));
+    nk_fui32_t accumulators[64];
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
+        // The previous tile's last reads of the ring retire before this tile's prologue refills it.
+        __syncthreads();
+        if (!nk_cross_tile_mainloop_e5m2_hopper_(&shared, metric, band, arguments, piece, accumulators, &position) ||
+            !piece.closes)
+            continue;
+        nk_size_t const first_row = position.first_row, first_column = position.first_column;
+        nk_fui32_t norm_value = nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, position.row_norm.f,
+                                                             position.norm_scale);
+        nk_byte_t *slot = nk_cross_piece_slot_simt_(
+            arguments, &piece, blockIdx.x,
+            nk_cross_slot_bytes_simt_(nk_cross_tile_ampere_k, nk_cross_tile_ampere_k, sizeof(nk_u32_t)));
+        if (slot) {
+            nk_cross_tile_store_slot_hopper_(slot, accumulators, nk_cross_epilogue_f32_k, position.output_scale,
+                                             norm_value);
+            continue;
+        }
+        nk_cross_tile_store_hopper_(&shared, accumulators, nk_cross_epilogue_f32_k, position.output_scale,
+                                    nk_cross_norm_f32_k, metric, band, first_row, first_column, squares, norm_value,
+                                    arguments);
+    }
+}
+
+/** Walks @p piece of a E4M3 tile into @p accumulators and this thread's running norm, of A row t or
+ *  of B row t − 128, kept as the row norm of @p position , clearing both when the piece opens its
+ *  tile. @return Whether the piece lies inside @p band . */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_e4m3_hopper_(nk_cross_shared_ampere_t *shared, nk_cross_metric_t metric,
+                                                       nk_diagonal_band_t band,
+                                                       nk_cross_tile_arguments_t const *arguments,
+                                                       nk_cross_piece_t piece, nk_fui32_t accumulators[64],
+                                                       nk_cross_tile_position_t *position) {
+    int const copies = threadIdx.x < nk_cross_threads_ampere_k;
+    int const squares = metric != nk_cross_metric_dot_k && (copies || nk_cross_symmetric_simt_(band));
+    nk_size_t const first_row = piece.first_row, first_column = piece.first_column;
+    position->first_row = first_row, position->first_column = first_column, position->output_scale = 65536.0f,
+    position->norm_scale = 65536.0f;
+    if (piece.opens) {
+        nk_cross_accumulators_clear_hopper_(accumulators);
+        position->row_norm.f = 0;
+    }
+    nk_size_t const first_slab = piece.walk_first, end_slab = piece.walk_end;
+    nk_cross_prologue_hopper_(shared, arguments, first_row, first_column, first_slab, end_slab, copies);
+
+    unsigned read_stage = 0, write_stage = nk_cross_stages_ampere_k - 1;
+    for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
+        nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
+        nk_fence_proxy_async_hopper_();
+        // This stage's copies are in, and every warp is done with the stage refilled below.
+        __syncthreads();
+        nk_byte_t *stage = shared->stages[read_stage][0];
+        if (squares) nk_cross_stage_norm_e4m3_ampere_(stage, &position->row_norm.f);
+        nk_dots_e4m3_multiply_hopper_(accumulators, stage);
+        nk_cross_prefetch_hopper_(shared, arguments, first_row, first_column, slab, end_slab, write_stage, copies);
+        nk_wgmma_wait_hopper_();
+        nk_wgmma_fence_operands_hopper_(accumulators, 64, nk_cross_epilogue_f32_k);
+        read_stage = read_stage + 1 == nk_cross_stages_ampere_k ? 0 : read_stage + 1;
+        write_stage = write_stage + 1 == nk_cross_stages_ampere_k ? 0 : write_stage + 1;
+    }
+    return 1;
+}
+
+NUMKONG_DEVICE void nk_cross_tile_e4m3_hopper_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                               nk_cross_tile_arguments_t const *arguments) {
+    // A 512-byte boundary starts every stage, as the 64-byte swizzle's zero base offset requires.
+    __shared__ __align__(1024) nk_cross_shared_ampere_t shared;
+
+    int const squares = metric != nk_cross_metric_dot_k &&
+                        (threadIdx.x < nk_cross_threads_ampere_k || nk_cross_symmetric_simt_(band));
+    nk_fui32_t accumulators[64];
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
+        // The previous tile's last reads of the ring retire before this tile's prologue refills it.
+        __syncthreads();
+        if (!nk_cross_tile_mainloop_e4m3_hopper_(&shared, metric, band, arguments, piece, accumulators, &position) ||
+            !piece.closes)
+            continue;
+        nk_size_t const first_row = position.first_row, first_column = position.first_column;
+        nk_fui32_t norm_value = nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, position.row_norm.f,
+                                                             position.norm_scale);
+        nk_byte_t *slot = nk_cross_piece_slot_simt_(
+            arguments, &piece, blockIdx.x,
+            nk_cross_slot_bytes_simt_(nk_cross_tile_ampere_k, nk_cross_tile_ampere_k, sizeof(nk_u32_t)));
+        if (slot) {
+            nk_cross_tile_store_slot_hopper_(slot, accumulators, nk_cross_epilogue_f32_k, position.output_scale,
+                                             norm_value);
+            continue;
+        }
+        nk_cross_tile_store_hopper_(&shared, accumulators, nk_cross_epilogue_f32_k, position.output_scale,
+                                    nk_cross_norm_f32_k, metric, band, first_row, first_column, squares, norm_value,
+                                    arguments);
+    }
+}
+
+/** Walks @p piece of a E3M2 tile into @p accumulators and this thread's running norm, of A row t or
+ *  of B row t − 128, kept as the row norm of @p position , clearing both when the piece opens its
+ *  tile. @return Whether the piece lies inside @p band . */
+NUMKONG_DEVICE int nk_cross_tile_mainloop_e3m2_hopper_(nk_cross_shared_ampere_t *shared, nk_cross_metric_t metric,
+                                                       nk_diagonal_band_t band,
+                                                       nk_cross_tile_arguments_t const *arguments,
+                                                       nk_cross_piece_t piece, nk_fui32_t accumulators[64],
+                                                       nk_cross_tile_position_t *position) {
+    int const copies = threadIdx.x < nk_cross_threads_ampere_k;
+    int const squares = metric != nk_cross_metric_dot_k && (copies || nk_cross_symmetric_simt_(band));
+    nk_size_t const first_row = piece.first_row, first_column = piece.first_column;
+    position->first_row = first_row, position->first_column = first_column, position->output_scale = 16777216.0f,
+    position->norm_scale = 16777216.0f;
+    if (piece.opens) {
+        nk_cross_accumulators_clear_hopper_(accumulators);
+        position->row_norm.f = 0;
+    }
+    nk_size_t const first_slab = piece.walk_first, end_slab = piece.walk_end;
+    nk_cross_prologue_hopper_(shared, arguments, first_row, first_column, first_slab, end_slab, copies);
+
+    unsigned read_stage = 0, write_stage = nk_cross_stages_ampere_k - 1;
+    for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
+        nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
+        nk_fence_proxy_async_hopper_();
+        // This stage's copies are in, and every warp is done with the stage refilled below.
+        __syncthreads();
+        nk_byte_t *stage = shared->stages[read_stage][0];
+        if (squares) nk_cross_stage_norm_e3m2_ampere_(stage, &position->row_norm.f);
+        nk_dots_e3m2_multiply_hopper_(accumulators, stage);
+        nk_cross_prefetch_hopper_(shared, arguments, first_row, first_column, slab, end_slab, write_stage, copies);
+        nk_wgmma_wait_hopper_();
+        nk_wgmma_fence_operands_hopper_(accumulators, 64, nk_cross_epilogue_f32_k);
+        read_stage = read_stage + 1 == nk_cross_stages_ampere_k ? 0 : read_stage + 1;
+        write_stage = write_stage + 1 == nk_cross_stages_ampere_k ? 0 : write_stage + 1;
+    }
+    return 1;
+}
+
+NUMKONG_DEVICE void nk_cross_tile_e3m2_hopper_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                               nk_cross_tile_arguments_t const *arguments) {
+    // A 512-byte boundary starts every stage, as the 64-byte swizzle's zero base offset requires.
+    __shared__ __align__(1024) nk_cross_shared_ampere_t shared;
+
+    int const squares = metric != nk_cross_metric_dot_k &&
+                        (threadIdx.x < nk_cross_threads_ampere_k || nk_cross_symmetric_simt_(band));
+    nk_fui32_t accumulators[64];
+    nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
+
+    nk_cross_piece_t piece;
+    for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
+        // The previous tile's last reads of the ring retire before this tile's prologue refills it.
+        __syncthreads();
+        if (!nk_cross_tile_mainloop_e3m2_hopper_(&shared, metric, band, arguments, piece, accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -2202,6 +2519,39 @@ nk_define_cross_cuda_(dot, f16, hopper, f16_hopper, f16, f16, f32, /*depth_simd_
 #endif
 
 #pragma endregion F16
+
+#pragma region E5M2
+
+#if NUMKONG_DTYPE_E5M2
+nk_define_cross_pack_cuda_(e5m2, hopper, e5m2, e5m2, nk_load_b8_simt_, /*norm_value_type=*/f32,
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_cuda_(dot, e5m2, hopper, e5m2_hopper, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+
+#pragma endregion E5M2
+
+#pragma region E4M3
+
+#if NUMKONG_DTYPE_E4M3
+nk_define_cross_pack_cuda_(e4m3, hopper, e4m3, e4m3, nk_load_b8_simt_, /*norm_value_type=*/f32,
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_cuda_(dot, e4m3, hopper, e4m3_hopper, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+
+#pragma endregion E4M3
+
+#pragma region E3M2
+
+#if NUMKONG_DTYPE_E3M2
+nk_define_cross_pack_cuda_(e3m2, hopper, e3m2, e3m2, nk_load_b8_simt_, /*norm_value_type=*/f32,
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_cuda_(dot, e3m2, hopper, e3m2_hopper, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+
+#pragma endregion E3M2
 
 #pragma region E2M3
 

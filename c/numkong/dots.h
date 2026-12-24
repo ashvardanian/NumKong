@@ -9122,6 +9122,84 @@ NUMKONG_API nk_status_t nk_dots_symmetric_f16_hopper(nk_f16_t const *vectors, nk
                                                      nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
                                                      nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
                                                      nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_dots_pack_size_e5m2_best */
+NUMKONG_API nk_status_t nk_dots_pack_size_e5m2_hopper(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace);
+/** @copydoc nk_dots_packed_shape_e5m2_best */
+NUMKONG_API nk_status_t nk_dots_packed_shape_e5m2_hopper(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
+                                                         nk_stream_t stream);
+/** @copydoc nk_dots_pack_e5m2_best */
+NUMKONG_API nk_status_t nk_dots_pack_e5m2_hopper(nk_e5m2_t const *b, nk_size_t columns, nk_size_t depth,
+                                                 nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                 nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_workspace_e5m2_hopper(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                             nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_dots_packed_e5m2_best */
+NUMKONG_API nk_status_t nk_dots_packed_e5m2_hopper(nk_e5m2_t const *a, void const *b_packed, nk_f32_t *c,
+                                                   nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                   nk_size_t a_stride, nk_size_t c_stride, void *workspace,
+                                                   nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_dots_symmetric_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_e5m2_hopper(nk_size_t vector_count, nk_size_t depth,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_dots_symmetric_e5m2_best */
+NUMKONG_API nk_status_t nk_dots_symmetric_e5m2_hopper(nk_e5m2_t const *vectors, nk_size_t vector_count, nk_size_t depth,
+                                                      nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
+                                                      nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
+                                                      nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_dots_pack_size_e4m3_best */
+NUMKONG_API nk_status_t nk_dots_pack_size_e4m3_hopper(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace);
+/** @copydoc nk_dots_packed_shape_e4m3_best */
+NUMKONG_API nk_status_t nk_dots_packed_shape_e4m3_hopper(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
+                                                         nk_stream_t stream);
+/** @copydoc nk_dots_pack_e4m3_best */
+NUMKONG_API nk_status_t nk_dots_pack_e4m3_hopper(nk_e4m3_t const *b, nk_size_t columns, nk_size_t depth,
+                                                 nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                 nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_workspace_e4m3_hopper(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                             nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_dots_packed_e4m3_best */
+NUMKONG_API nk_status_t nk_dots_packed_e4m3_hopper(nk_e4m3_t const *a, void const *b_packed, nk_f32_t *c,
+                                                   nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                   nk_size_t a_stride, nk_size_t c_stride, void *workspace,
+                                                   nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_dots_symmetric_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_e4m3_hopper(nk_size_t vector_count, nk_size_t depth,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_dots_symmetric_e4m3_best */
+NUMKONG_API nk_status_t nk_dots_symmetric_e4m3_hopper(nk_e4m3_t const *vectors, nk_size_t vector_count, nk_size_t depth,
+                                                      nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
+                                                      nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
+                                                      nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_dots_pack_size_e3m2_best */
+NUMKONG_API nk_status_t nk_dots_pack_size_e3m2_hopper(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace);
+/** @copydoc nk_dots_packed_shape_e3m2_best */
+NUMKONG_API nk_status_t nk_dots_packed_shape_e3m2_hopper(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
+                                                         nk_stream_t stream);
+/** @copydoc nk_dots_pack_e3m2_best */
+NUMKONG_API nk_status_t nk_dots_pack_e3m2_hopper(nk_e3m2_t const *b, nk_size_t columns, nk_size_t depth,
+                                                 nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                 nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_workspace_e3m2_hopper(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                             nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_dots_packed_e3m2_best */
+NUMKONG_API nk_status_t nk_dots_packed_e3m2_hopper(nk_e3m2_t const *a, void const *b_packed, nk_f32_t *c,
+                                                   nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                   nk_size_t a_stride, nk_size_t c_stride, void *workspace,
+                                                   nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_dots_symmetric_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_e3m2_hopper(nk_size_t vector_count, nk_size_t depth,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_dots_symmetric_e3m2_best */
+NUMKONG_API nk_status_t nk_dots_symmetric_e3m2_hopper(nk_e3m2_t const *vectors, nk_size_t vector_count, nk_size_t depth,
+                                                      nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
+                                                      nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
+                                                      nk_size_t workspace_bytes, nk_stream_t stream);
 /** @copydoc nk_dots_pack_size_e2m3_best */
 NUMKONG_API nk_status_t nk_dots_pack_size_e2m3_hopper(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace);
 /** @copydoc nk_dots_packed_shape_e2m3_best */

@@ -274,16 +274,6 @@ NUMKONG_CONSTEXPR unsigned nk_attention_shared_bytes_blackwell_(unsigned element
 
 #pragma region Instructions
 
-/** A 128-row step reading A from tensor memory at @p a, 32 depths per 8 columns. */
-NUMKONG_DEVICE void nk_mma_f8f6f4_tmem_blackwell_(nk_u32_t accumulator, nk_u32_t a, nk_u64_t b, nk_u32_t instruction,
-                                                  nk_u32_t accumulate) {
-    asm volatile("{\n.reg .pred accumulate;\n"      //
-                 "setp.ne.b32 accumulate, %4, 0;\n" //
-                 "tcgen05.mma.cta_group::1.kind::f8f6f4 [%0], [%1], %2, %3, accumulate;\n}\n" ::"r"(accumulator),
-                 "r"(a), "l"(b), "r"(instruction), "r"(accumulate)
-                 : "memory");
-}
-
 /* The largest of 32 consecutive F32 columns of this thread's lane, or their smallest when
  *  @p smallest, reduced once loaded. */
 NUMKONG_DEVICE nk_f32_t nk_tmem_load_extreme_x32_blackwell_(nk_u32_t address, int smallest) {

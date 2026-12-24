@@ -19,6 +19,7 @@ void run_each_rocm_cases() {
     auto const rocm = nk_cap_rocm_k;
     run_kernel_case("nk_each_swiglu_f32_rocm", test_swiglu<f32_t, rocm_backend_t>, rocm, nk_each_swiglu_f32_rocm,
                     swiglu_f32_extremes);
+    run_kernel_case("nk_each_swiglu_f16_rocm", test_swiglu<f16_t, rocm_backend_t>, rocm, nk_each_swiglu_f16_rocm);
     run_kernel_case("nk_each_swiglu_bf16_rocm", test_swiglu<bf16_t, rocm_backend_t>, rocm, nk_each_swiglu_bf16_rocm);
     run_kernel_case("nk_each_swiglu_e4m3_rocm", test_swiglu<e4m3_t, rocm_backend_t>, rocm, nk_each_swiglu_e4m3_rocm);
     run_kernel_case("nk_each_sum_f32_rocm", test_sum<f32_t, rocm_backend_t>, rocm, nk_each_sum_f32_rocm);
@@ -94,6 +95,7 @@ void run_each_rocm_cases() {
     run_kernel_case("nk_each_fma_f32c_rocm", test_fma<f32c_t, rocm_backend_t>, rocm, nk_each_fma_f32c_rocm);
     run_kernel_case("nk_each_fma_f64c_rocm", test_fma<f64c_t, rocm_backend_t>, rocm, nk_each_fma_f64c_rocm);
     run_kernel_case("nk_each_rmsnorm_f32_rocm", test_rmsnorm<f32_t, rocm_backend_t>, rocm, nk_each_rmsnorm_f32_rocm);
+    run_kernel_case("nk_each_rmsnorm_f16_rocm", test_rmsnorm<f16_t, rocm_backend_t>, rocm, nk_each_rmsnorm_f16_rocm);
     run_kernel_case("nk_each_rmsnorm_bf16_rocm", test_rmsnorm<bf16_t, rocm_backend_t>, rocm, nk_each_rmsnorm_bf16_rocm);
     run_kernel_case("nk_each_rmsnorm_e4m3_rocm", test_rmsnorm<e4m3_t, rocm_backend_t>, rocm, nk_each_rmsnorm_e4m3_rocm);
     run_kernel_case("nk_each_rmscast_bf16_rocm", test_rmsnorm<bf16_t, rocm_backend_t, f32_t>, rocm,

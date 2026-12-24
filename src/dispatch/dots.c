@@ -382,13 +382,14 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e4m3_capabilities(void) 
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -397,6 +398,9 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e4m3_capabilities(void) 
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_size_e4m3_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_size_e4m3_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_size_e4m3_blackwell,
@@ -459,7 +463,8 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e4m3_capabilities(void) 
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -544,13 +549,14 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e5m2_capabilities(void) 
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -559,6 +565,9 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e5m2_capabilities(void) 
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_size_e5m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_size_e5m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_size_e5m2_blackwell,
@@ -622,7 +631,8 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e5m2_capabilities(void) 
              nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -1999,13 +2009,14 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e3m2_capabilities(void) 
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -2014,6 +2025,9 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e3m2_capabilities(void) 
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_size_e3m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_size_e3m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_size_e3m2_blackwell,
@@ -2075,7 +2089,8 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e3m2_capabilities(void) 
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -3260,13 +3275,14 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e4m3_capabilities(voi
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -3275,6 +3291,9 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e4m3_capabilities(voi
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_shape_e4m3_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_shape_e4m3_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
@@ -3338,7 +3357,8 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e4m3_capabilities(voi
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -3421,13 +3441,14 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e5m2_capabilities(voi
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -3436,6 +3457,9 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e5m2_capabilities(voi
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_shape_e5m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_shape_e5m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
@@ -3500,7 +3524,8 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e5m2_capabilities(voi
              nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -4875,13 +4900,14 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e3m2_capabilities(voi
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -4890,6 +4916,9 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e3m2_capabilities(voi
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_shape_e3m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_shape_e3m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
@@ -4952,7 +4981,8 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e3m2_capabilities(voi
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -6125,13 +6155,14 @@ static nk_capability_kernels_t const *nk_dots_pack_e4m3_capabilities(void) {
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -6140,6 +6171,9 @@ static nk_capability_kernels_t const *nk_dots_pack_e4m3_capabilities(void) {
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_e4m3_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_e4m3_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_e4m3_blackwell,
@@ -6201,7 +6235,8 @@ static nk_capability_kernels_t const *nk_dots_pack_e4m3_capabilities(void) {
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -6287,13 +6322,14 @@ static nk_capability_kernels_t const *nk_dots_pack_e5m2_capabilities(void) {
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -6302,6 +6338,9 @@ static nk_capability_kernels_t const *nk_dots_pack_e5m2_capabilities(void) {
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_e5m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_e5m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_e5m2_blackwell,
@@ -6364,7 +6403,8 @@ static nk_capability_kernels_t const *nk_dots_pack_e5m2_capabilities(void) {
              nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -7730,13 +7770,14 @@ static nk_capability_kernels_t const *nk_dots_pack_e3m2_capabilities(void) {
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -7745,6 +7786,9 @@ static nk_capability_kernels_t const *nk_dots_pack_e3m2_capabilities(void) {
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_e3m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_e3m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_pack_e3m2_blackwell,
@@ -7805,7 +7849,8 @@ static nk_capability_kernels_t const *nk_dots_pack_e3m2_capabilities(void) {
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -8996,13 +9041,14 @@ static nk_capability_kernels_t const *nk_dots_packed_e4m3_capabilities(void) {
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -9011,6 +9057,9 @@ static nk_capability_kernels_t const *nk_dots_packed_e4m3_capabilities(void) {
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_e4m3_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_e4m3_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_e4m3_blackwell,
@@ -9073,7 +9122,8 @@ static nk_capability_kernels_t const *nk_dots_packed_e4m3_capabilities(void) {
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -9159,13 +9209,14 @@ static nk_capability_kernels_t const *nk_dots_packed_e5m2_capabilities(void) {
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -9174,6 +9225,9 @@ static nk_capability_kernels_t const *nk_dots_packed_e5m2_capabilities(void) {
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_e5m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_e5m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_e5m2_blackwell,
@@ -9237,7 +9291,8 @@ static nk_capability_kernels_t const *nk_dots_packed_e5m2_capabilities(void) {
              nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -10613,13 +10668,14 @@ static nk_capability_kernels_t const *nk_dots_packed_e3m2_capabilities(void) {
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -10628,6 +10684,9 @@ static nk_capability_kernels_t const *nk_dots_packed_e3m2_capabilities(void) {
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_e3m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_e3m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_e3m2_blackwell,
@@ -10689,7 +10748,8 @@ static nk_capability_kernels_t const *nk_dots_packed_e3m2_capabilities(void) {
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -11891,13 +11951,14 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e4m3_capabilities(void) 
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -11906,6 +11967,9 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e4m3_capabilities(void) 
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_symmetric_e4m3_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_symmetric_e4m3_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_symmetric_e4m3_blackwell,
@@ -11968,7 +12032,8 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e4m3_capabilities(void) 
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -12056,13 +12121,14 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e5m2_capabilities(void) 
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -12071,6 +12137,9 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e5m2_capabilities(void) 
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_symmetric_e5m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_symmetric_e5m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_symmetric_e5m2_blackwell,
@@ -12134,7 +12203,8 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e5m2_capabilities(void) 
              nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -13538,13 +13608,14 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e3m2_capabilities(void) 
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -13553,6 +13624,9 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e3m2_capabilities(void) 
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_symmetric_e3m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_symmetric_e3m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_symmetric_e3m2_blackwell,
@@ -13614,7 +13688,8 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e3m2_capabilities(void) 
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -14839,13 +14914,14 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e4m3_capabilities
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -14854,6 +14930,9 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e4m3_capabilities
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_workspace_e4m3_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_workspace_e4m3_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
@@ -14918,7 +14997,8 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e4m3_capabilities
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -15007,13 +15087,14 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e5m2_capabilities
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -15022,6 +15103,9 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e5m2_capabilities
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_workspace_e5m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_workspace_e5m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
@@ -15087,7 +15171,8 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e5m2_capabilities
              nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -16544,13 +16629,14 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e3m2_capabilities
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -16559,6 +16645,9 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e3m2_capabilities
 #endif
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_workspace_e3m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_dots_packed_workspace_e3m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
@@ -16622,7 +16711,8 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e3m2_capabilities
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -17853,13 +17943,14 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e4m3_capabilit
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -17869,6 +17960,10 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e4m3_capabilit
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL
                                             : (nk_kernel_punned_t)&nk_dots_symmetric_workspace_e4m3_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL
+                                            : (nk_kernel_punned_t)&nk_dots_symmetric_workspace_e4m3_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
@@ -17935,7 +18030,8 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e4m3_capabilit
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -18026,13 +18122,14 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e5m2_capabilit
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -18042,6 +18139,10 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e5m2_capabilit
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL
                                             : (nk_kernel_punned_t)&nk_dots_symmetric_workspace_e5m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL
+                                            : (nk_kernel_punned_t)&nk_dots_symmetric_workspace_e5m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
@@ -18109,7 +18210,8 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e5m2_capabilit
              nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
@@ -19616,13 +19718,14 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e3m2_capabilit
 #endif
     };
     enum {
-        cuda_best_k = !kept_k                       ? nk_cap_end_index_k
-                      : NUMKONG_MULTIVERSIONED      ? 0
-                      : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
-                      : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
-                      : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
-                      : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
-                                                    : 0,
+        cuda_best_k = !kept_k         ? nk_cap_end_index_k
+        : NUMKONG_MULTIVERSIONED      ? 0
+        : NUMKONG_TARGET_BLACKWELLRTX ? nk_cap_blackwellrtx_index_k
+        : NUMKONG_TARGET_BLACKWELL    ? nk_cap_blackwell_index_k
+        : NUMKONG_TARGET_HOPPER       ? nk_cap_hopper_index_k
+        : NUMKONG_TARGET_AMPERE       ? nk_cap_ampere_index_k
+        : NUMKONG_TARGET_CUDA         ? nk_cap_cuda_index_k
+                                      : 0,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
@@ -19632,6 +19735,10 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e3m2_capabilit
 #if NUMKONG_TARGET_AMPERE
         cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL
                                             : (nk_kernel_punned_t)&nk_dots_symmetric_workspace_e3m2_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL
+                                            : (nk_kernel_punned_t)&nk_dots_symmetric_workspace_e3m2_hopper,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
@@ -19697,7 +19804,8 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e3m2_capabilit
              nk_cap_loongsonasx_k * NUMKONG_TARGET_LOONGSONASX | nk_cap_powermma_k * NUMKONG_TARGET_POWERMMA,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
-             nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL | nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX,
          cuda},
         {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
              nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,

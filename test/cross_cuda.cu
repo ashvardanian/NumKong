@@ -1344,6 +1344,30 @@ void run_cross_cuda_cases() {
                     nk_dots_pack_f16_hopper, nk_dots_packed_f16_hopper, nk_dots_symmetric_f16_hopper);
     run_kernel_case("nk_dots_symmetric_f16_hopper", test_dots_symmetric<f16_t, cuda_backend_t>, hopper,
                     with_workspace(nk_dots_symmetric_f16_hopper, nk_dots_symmetric_workspace_f16_hopper));
+    run_kernel_case("nk_dots_packed_e5m2_hopper", test_dots_packed<e5m2_t, cuda_backend_t>, hopper,
+                    nk_dots_pack_size_e5m2_hopper, nk_dots_packed_shape_e5m2_hopper, nk_dots_pack_e5m2_hopper,
+                    with_workspace(nk_dots_packed_e5m2_hopper, nk_dots_packed_workspace_e5m2_hopper));
+    run_kernel_case("test_dots_launch_contract<e5m2_t, cuda_backend_t>(nk_dots_packed_e5m2_hopper)",
+                    test_dots_launch_contract<e5m2_t, cuda_backend_t>, hopper, nk_dots_pack_size_e5m2_hopper,
+                    nk_dots_pack_e5m2_hopper, nk_dots_packed_e5m2_hopper, nk_dots_symmetric_e5m2_hopper);
+    run_kernel_case("nk_dots_symmetric_e5m2_hopper", test_dots_symmetric<e5m2_t, cuda_backend_t>, hopper,
+                    with_workspace(nk_dots_symmetric_e5m2_hopper, nk_dots_symmetric_workspace_e5m2_hopper));
+    run_kernel_case("nk_dots_packed_e4m3_hopper", test_dots_packed<e4m3_t, cuda_backend_t>, hopper,
+                    nk_dots_pack_size_e4m3_hopper, nk_dots_packed_shape_e4m3_hopper, nk_dots_pack_e4m3_hopper,
+                    with_workspace(nk_dots_packed_e4m3_hopper, nk_dots_packed_workspace_e4m3_hopper));
+    run_kernel_case("test_dots_launch_contract<e4m3_t, cuda_backend_t>(nk_dots_packed_e4m3_hopper)",
+                    test_dots_launch_contract<e4m3_t, cuda_backend_t>, hopper, nk_dots_pack_size_e4m3_hopper,
+                    nk_dots_pack_e4m3_hopper, nk_dots_packed_e4m3_hopper, nk_dots_symmetric_e4m3_hopper);
+    run_kernel_case("nk_dots_symmetric_e4m3_hopper", test_dots_symmetric<e4m3_t, cuda_backend_t>, hopper,
+                    with_workspace(nk_dots_symmetric_e4m3_hopper, nk_dots_symmetric_workspace_e4m3_hopper));
+    run_kernel_case("nk_dots_packed_e3m2_hopper", test_dots_packed<e3m2_t, cuda_backend_t>, hopper,
+                    nk_dots_pack_size_e3m2_hopper, nk_dots_packed_shape_e3m2_hopper, nk_dots_pack_e3m2_hopper,
+                    with_workspace(nk_dots_packed_e3m2_hopper, nk_dots_packed_workspace_e3m2_hopper));
+    run_kernel_case("test_dots_launch_contract<e3m2_t, cuda_backend_t>(nk_dots_packed_e3m2_hopper)",
+                    test_dots_launch_contract<e3m2_t, cuda_backend_t>, hopper, nk_dots_pack_size_e3m2_hopper,
+                    nk_dots_pack_e3m2_hopper, nk_dots_packed_e3m2_hopper, nk_dots_symmetric_e3m2_hopper);
+    run_kernel_case("nk_dots_symmetric_e3m2_hopper", test_dots_symmetric<e3m2_t, cuda_backend_t>, hopper,
+                    with_workspace(nk_dots_symmetric_e3m2_hopper, nk_dots_symmetric_workspace_e3m2_hopper));
     run_kernel_case("nk_dots_packed_e2m3_hopper", test_dots_packed<e2m3_t, cuda_backend_t>, hopper,
                     nk_dots_pack_size_e2m3_hopper, nk_dots_packed_shape_e2m3_hopper, nk_dots_pack_e2m3_hopper,
                     with_workspace(nk_dots_packed_e2m3_hopper, nk_dots_packed_workspace_e2m3_hopper));
@@ -1464,6 +1488,36 @@ void run_cross_cuda_cases() {
                     with_workspace(nk_euclideans_packed_f16_hopper, nk_euclideans_packed_workspace_f16_hopper));
     run_kernel_case("nk_euclideans_symmetric_f16_hopper", test_euclideans_symmetric<f16_t, cuda_backend_t>, hopper,
                     with_workspace(nk_euclideans_symmetric_f16_hopper, nk_euclideans_symmetric_workspace_f16_hopper));
+    run_kernel_case("nk_angulars_packed_e5m2_hopper", test_angulars_packed<e5m2_t, cuda_backend_t>, hopper,
+                    nk_dots_pack_size_e5m2_hopper, nk_dots_pack_e5m2_hopper,
+                    with_workspace(nk_angulars_packed_e5m2_hopper, nk_angulars_packed_workspace_e5m2_hopper));
+    run_kernel_case("nk_angulars_symmetric_e5m2_hopper", test_angulars_symmetric<e5m2_t, cuda_backend_t>, hopper,
+                    with_workspace(nk_angulars_symmetric_e5m2_hopper, nk_angulars_symmetric_workspace_e5m2_hopper));
+    run_kernel_case("nk_euclideans_packed_e5m2_hopper", test_euclideans_packed<e5m2_t, cuda_backend_t>, hopper,
+                    nk_dots_pack_size_e5m2_hopper, nk_dots_pack_e5m2_hopper,
+                    with_workspace(nk_euclideans_packed_e5m2_hopper, nk_euclideans_packed_workspace_e5m2_hopper));
+    run_kernel_case("nk_euclideans_symmetric_e5m2_hopper", test_euclideans_symmetric<e5m2_t, cuda_backend_t>, hopper,
+                    with_workspace(nk_euclideans_symmetric_e5m2_hopper, nk_euclideans_symmetric_workspace_e5m2_hopper));
+    run_kernel_case("nk_angulars_packed_e4m3_hopper", test_angulars_packed<e4m3_t, cuda_backend_t>, hopper,
+                    nk_dots_pack_size_e4m3_hopper, nk_dots_pack_e4m3_hopper,
+                    with_workspace(nk_angulars_packed_e4m3_hopper, nk_angulars_packed_workspace_e4m3_hopper));
+    run_kernel_case("nk_angulars_symmetric_e4m3_hopper", test_angulars_symmetric<e4m3_t, cuda_backend_t>, hopper,
+                    with_workspace(nk_angulars_symmetric_e4m3_hopper, nk_angulars_symmetric_workspace_e4m3_hopper));
+    run_kernel_case("nk_euclideans_packed_e4m3_hopper", test_euclideans_packed<e4m3_t, cuda_backend_t>, hopper,
+                    nk_dots_pack_size_e4m3_hopper, nk_dots_pack_e4m3_hopper,
+                    with_workspace(nk_euclideans_packed_e4m3_hopper, nk_euclideans_packed_workspace_e4m3_hopper));
+    run_kernel_case("nk_euclideans_symmetric_e4m3_hopper", test_euclideans_symmetric<e4m3_t, cuda_backend_t>, hopper,
+                    with_workspace(nk_euclideans_symmetric_e4m3_hopper, nk_euclideans_symmetric_workspace_e4m3_hopper));
+    run_kernel_case("nk_angulars_packed_e3m2_hopper", test_angulars_packed<e3m2_t, cuda_backend_t>, hopper,
+                    nk_dots_pack_size_e3m2_hopper, nk_dots_pack_e3m2_hopper,
+                    with_workspace(nk_angulars_packed_e3m2_hopper, nk_angulars_packed_workspace_e3m2_hopper));
+    run_kernel_case("nk_angulars_symmetric_e3m2_hopper", test_angulars_symmetric<e3m2_t, cuda_backend_t>, hopper,
+                    with_workspace(nk_angulars_symmetric_e3m2_hopper, nk_angulars_symmetric_workspace_e3m2_hopper));
+    run_kernel_case("nk_euclideans_packed_e3m2_hopper", test_euclideans_packed<e3m2_t, cuda_backend_t>, hopper,
+                    nk_dots_pack_size_e3m2_hopper, nk_dots_pack_e3m2_hopper,
+                    with_workspace(nk_euclideans_packed_e3m2_hopper, nk_euclideans_packed_workspace_e3m2_hopper));
+    run_kernel_case("nk_euclideans_symmetric_e3m2_hopper", test_euclideans_symmetric<e3m2_t, cuda_backend_t>, hopper,
+                    with_workspace(nk_euclideans_symmetric_e3m2_hopper, nk_euclideans_symmetric_workspace_e3m2_hopper));
     run_kernel_case("nk_angulars_packed_e2m3_hopper", test_angulars_packed<e2m3_t, cuda_backend_t>, hopper,
                     nk_dots_pack_size_e2m3_hopper, nk_dots_pack_e2m3_hopper,
                     with_workspace(nk_angulars_packed_e2m3_hopper, nk_angulars_packed_workspace_e2m3_hopper));

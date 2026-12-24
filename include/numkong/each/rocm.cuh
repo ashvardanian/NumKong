@@ -271,6 +271,8 @@ NUMKONG_INLINE nk_status_t nk_each_rmsnorm_launch_rocm_(void const *kernel, nk_s
 
 nk_define_each_rmsnorm_simt_(rmsnorm, f32, f32, f64, f32, nk_each_inverse_rms_f64_to_f32_simt_, rocm, rocm,
                              nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_rmsnorm_simt_(rmsnorm, f16, f16, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm,
+                             nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
 nk_define_each_rmsnorm_simt_(rmsnorm, bf16, bf16, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm,
                              nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
 nk_define_each_rmsnorm_simt_(rmsnorm, e4m3, e4m3, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm,
@@ -506,6 +508,9 @@ nk_define_each_complex_simt_(f64c, f64, rocm, rocm)
 #if NUMKONG_DTYPE_F32
 nk_define_each_rmsnorm_kernel_simt_(rmsnorm, f32, f32, rocm, rocm)
 #endif
+#if NUMKONG_DTYPE_F16
+nk_define_each_rmsnorm_kernel_simt_(rmsnorm, f16, f16, rocm, rocm)
+#endif
 #if NUMKONG_DTYPE_BF16
 nk_define_each_rmsnorm_kernel_simt_(rmsnorm, bf16, bf16, rocm, rocm)
 #endif
@@ -562,6 +567,9 @@ nk_define_each_rmscast_block_scaled_kernel_simt_(mxint8, rocm, rocm, NUMKONG_NUL
 #endif
 #if NUMKONG_DTYPE_F32
 nk_define_each_swiglu_simt_(f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F16
+nk_define_each_swiglu_simt_(f16, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
 #endif
 #if NUMKONG_DTYPE_BF16
 nk_define_each_swiglu_simt_(bf16, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
