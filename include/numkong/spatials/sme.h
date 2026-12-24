@@ -3117,7 +3117,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_nvfp4_sme_streaming_(nk_cross_
         nk_rsqrts_f32_sme_streaming_(row_norms, mantissa, row_rsqrts, block_rows);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
+            nk_cross_lines_read_sme_streaming_(b.norms + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
             nk_rsqrts_f32_sme_streaming_(column_norms, 1, column_rsqrts, block_columns);
             for (nk_size_t row = 0; row < block_rows; ++row)
                 nk_angulars_from_rsqrts_sme_streaming_(
@@ -3177,7 +3177,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_nvfp4_sme_streaming_(nk_cros
         nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, b.exponent, column_norms,
+            nk_cross_lines_read_sme_streaming_(b.norms + column_first, block_columns, b.exponent, column_norms,
                                                column_exponents);
             nk_euclideans_from_relative_sme_streaming_(c_row + column_first, 0, block_columns, mantissa, norm, exponent,
                                                        column_norms, column_exponents);
@@ -3341,7 +3341,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp4_sme_streaming_(nk_cross_
         nk_rsqrts_f32_sme_streaming_(row_norms, mantissa, row_rsqrts, block_rows);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
+            nk_cross_lines_read_sme_streaming_(b.norms + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
             nk_rsqrts_f32_sme_streaming_(column_norms, 1, column_rsqrts, block_columns);
             for (nk_size_t row = 0; row < block_rows; ++row)
                 nk_angulars_from_rsqrts_sme_streaming_(
@@ -3410,7 +3410,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp4_sme_streaming_(nk_cros
         nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, b.exponent, column_norms,
+            nk_cross_lines_read_sme_streaming_(b.norms + column_first, block_columns, b.exponent, column_norms,
                                                column_exponents);
             nk_euclideans_from_relative_sme_streaming_(c_row + column_first, 0, block_columns, mantissa, norm, exponent,
                                                        column_norms, column_exponents);
@@ -3580,7 +3580,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e2m3_sme_streaming_(nk_cr
         nk_rsqrts_f32_sme_streaming_(row_norms, mantissa, row_rsqrts, block_rows);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
+            nk_cross_lines_read_sme_streaming_(b.norms + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
             nk_rsqrts_f32_sme_streaming_(column_norms, 1, column_rsqrts, block_columns);
             for (nk_size_t row = 0; row < block_rows; ++row)
                 nk_angulars_from_rsqrts_sme_streaming_(
@@ -3647,7 +3647,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp6e2m3_sme_streaming_(nk_
         nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, b.exponent, column_norms,
+            nk_cross_lines_read_sme_streaming_(b.norms + column_first, block_columns, b.exponent, column_norms,
                                                column_exponents);
             nk_euclideans_from_relative_sme_streaming_(c_row + column_first, 0, block_columns, mantissa, norm, exponent,
                                                        column_norms, column_exponents);
@@ -3821,7 +3821,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e3m2_sme_streaming_(nk_cr
         nk_rsqrts_f32_sme_streaming_(row_norms, mantissa, row_rsqrts, block_rows);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
+            nk_cross_lines_read_sme_streaming_(b.norms + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
             nk_rsqrts_f32_sme_streaming_(column_norms, 1, column_rsqrts, block_columns);
             for (nk_size_t row = 0; row < block_rows; ++row)
                 nk_angulars_from_rsqrts_sme_streaming_(
@@ -3888,7 +3888,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp6e3m2_sme_streaming_(nk_
         nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, b.exponent, column_norms,
+            nk_cross_lines_read_sme_streaming_(b.norms + column_first, block_columns, b.exponent, column_norms,
                                                column_exponents);
             nk_euclideans_from_relative_sme_streaming_(c_row + column_first, 0, block_columns, mantissa, norm, exponent,
                                                        column_norms, column_exponents);
@@ -4062,7 +4062,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e4m3_sme_streaming_(nk_cr
         nk_rsqrts_f32_sme_streaming_(row_norms, mantissa, row_rsqrts, block_rows);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
+            nk_cross_lines_read_sme_streaming_(b.norms + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
             nk_rsqrts_f32_sme_streaming_(column_norms, 1, column_rsqrts, block_columns);
             for (nk_size_t row = 0; row < block_rows; ++row)
                 nk_angulars_from_rsqrts_sme_streaming_(
@@ -4129,7 +4129,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp8e4m3_sme_streaming_(nk_
         nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, b.exponent, column_norms,
+            nk_cross_lines_read_sme_streaming_(b.norms + column_first, block_columns, b.exponent, column_norms,
                                                column_exponents);
             nk_euclideans_from_relative_sme_streaming_(c_row + column_first, 0, block_columns, mantissa, norm, exponent,
                                                        column_norms, column_exponents);
@@ -4303,7 +4303,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e5m2_sme_streaming_(nk_cr
         nk_rsqrts_f32_sme_streaming_(row_norms, mantissa, row_rsqrts, block_rows);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
+            nk_cross_lines_read_sme_streaming_(b.norms + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
             nk_rsqrts_f32_sme_streaming_(column_norms, 1, column_rsqrts, block_columns);
             for (nk_size_t row = 0; row < block_rows; ++row)
                 nk_angulars_from_rsqrts_sme_streaming_(
@@ -4370,7 +4370,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp8e5m2_sme_streaming_(nk_
         nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, b.exponent, column_norms,
+            nk_cross_lines_read_sme_streaming_(b.norms + column_first, block_columns, b.exponent, column_norms,
                                                column_exponents);
             nk_euclideans_from_relative_sme_streaming_(c_row + column_first, 0, block_columns, mantissa, norm, exponent,
                                                        column_norms, column_exponents);

@@ -425,21 +425,26 @@ NUMKONG_DEVICE void nk_attention_chunk_scores_nvfp4_blackwellrtx_(
  *  Each unit of work takes 16 positions and 4 depth rows of one 16-element block, so it converts
  *  the 16 block scales once for 4 rows. A code byte holds slots 2k and 2k + 1, which
  *  @c nk_attention_slot_simt_ fills with positions 2t + 8h and 2t + 8h + 1 for k = 2t + h.
+ *  Blocks of NaN scale decode as zeros, and the result is whether this thread met one, for
+ *  @c nk_attention_value_nans_nvfp4_ampere_.
  */
-NUMKONG_DEVICE void nk_attention_decode_values_nvfp4_blackwellrtx_(nk_byte_t const *codes, unsigned value_stride,
-                                                                   nk_byte_t const *value_scales, unsigned depth,
-                                                                   unsigned panel, nk_byte_t *decoded) {
+NUMKONG_DEVICE int nk_attention_decode_values_nvfp4_blackwellrtx_(nk_byte_t const *codes, unsigned value_stride,
+                                                                  nk_byte_t const *value_scales, unsigned depth,
+                                                                  unsigned panel, nk_byte_t *decoded) {
     unsigned const blocks = depth / 16, position_groups = panel / 16, units = blocks * position_groups * 4;
+    int nans = 0;
     for (unsigned unit = threadIdx.x; unit < units; unit += nk_attention_threads_k) {
         unsigned const quarter = unit & 3, block = (unit >> 2) % blocks, position_group = (unit >> 2) / blocks;
         unsigned const rotation = nk_attention_decoded_rows_rotation_simt_(unit);
         nk_byte_t const *scales = value_scales + position_group * 16 * blocks + block;
         nk_u32_t scale_pairs[8];
 #pragma unroll 8
-        for (unsigned pair = 0; pair != 8; ++pair)
-            scale_pairs[pair] = nk_e4m3x2_to_f16x2_ada_(
-                (unsigned short)((scales[pair * 2 * blocks] & 0x7Fu) |
-                                 ((scales[(pair * 2 + 1) * blocks] & 0x7Fu) << 8)));
+        for (unsigned pair = 0; pair != 8; ++pair) {
+            nk_u32_t const scale_codes = scales[pair * 2 * blocks] | ((nk_u32_t)scales[(pair * 2 + 1) * blocks] << 8);
+            nk_u32_t const finite = nk_ue4m3x4_nans_to_zeros_ampere_(scale_codes);
+            nans |= finite != (scale_codes & 0x7F7Fu);
+            scale_pairs[pair] = nk_e4m3x2_to_f16x2_ada_((unsigned short)finite);
+        }
 #pragma unroll 4
         for (unsigned row = 0; row != 4; ++row) {
             unsigned const element = block * 16 + quarter * 4 + ((row + rotation) & 3);
@@ -463,6 +468,7 @@ NUMKONG_DEVICE void nk_attention_decode_values_nvfp4_blackwellrtx_(nk_byte_t con
                        nk_swizzled_offset_xor_line_simt_((chunk + 1) >> 3, ((chunk + 1) & 7) << 4, 128)) = second;
         }
     }
+    return nans;
 }
 
 /**
@@ -482,9 +488,9 @@ NUMKONG_DEVICE void nk_attention_fragment_values_nvfp4_blackwellrtx_(nk_byte_t c
     unsigned const lane = threadIdx.x & 31, group = lane >> 2, quad = lane & 3;
     nk_byte_t const *quad_scales = scales + quad * 2 * scale_stride;
     nk_u32_t const low_scales = nk_e4m3x2_to_f16x2_ada_(
-        (unsigned short)((quad_scales[0] & 0x7Fu) | ((quad_scales[scale_stride] & 0x7Fu) << 8)));
-    nk_u32_t const high_scales = nk_e4m3x2_to_f16x2_ada_(
-        (unsigned short)((quad_scales[8 * scale_stride] & 0x7Fu) | ((quad_scales[9 * scale_stride] & 0x7Fu) << 8)));
+        (unsigned short)nk_ue4m3x4_nans_to_zeros_ampere_(quad_scales[0] | ((nk_u32_t)quad_scales[scale_stride] << 8)));
+    nk_u32_t const high_scales = nk_e4m3x2_to_f16x2_ada_((unsigned short)nk_ue4m3x4_nans_to_zeros_ampere_(
+        quad_scales[8 * scale_stride] | ((nk_u32_t)quad_scales[9 * scale_stride] << 8)));
 #pragma unroll 2
     for (unsigned tile = 0; tile != 2; ++tile) {
         nk_u32_t halves[2];
@@ -609,9 +615,10 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_blackwellrtx_(nk_attention_width_t 
         __syncthreads();
         nk_size_t const panel_position = (nk_size_t)panel_index * frame.panel;
         nk_size_t const next_position = panel_position + frame.panel;
+        int value_nans = positions;
         if (!positions)
-            nk_attention_decode_values_nvfp4_blackwellrtx_(values, value_stride, value_scales, depth, frame.panel,
-                                                           decoded);
+            value_nans = nk_attention_decode_values_nvfp4_blackwellrtx_(values, value_stride, value_scales, depth,
+                                                                        frame.panel, decoded);
         else if (panel_index + 1 < frame.panel_end) {
             nk_byte_t *next_values = values == frame.values_shared ? values + values_bytes : frame.values_shared;
             nk_attention_stage_columns_ampere_(next_values, frame.values_plane, frame.positions_padded / 2,
@@ -640,7 +647,7 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_blackwellrtx_(nk_attention_width_t 
         }
 
         // The decoded panel is whole, and every warp is done with the K and V buffers these refill.
-        __syncthreads();
+        value_nans = __syncthreads_or(value_nans);
         if (panel_index + 1 < frame.panel_end) {
             nk_attention_stage_rows_ampere_(frame.keys_shared, frame.keys_plane, next_position, frame.panel,
                                             frame.row_bytes);
@@ -657,6 +664,12 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_blackwellrtx_(nk_attention_width_t 
             nk_attention_warp_values_nvfp4_blackwellrtx_(&frame, depth, max_tiles, values, value_stride, value_scales,
                                                          probabilities[0], output);
         else nk_attention_panel_values_nvfp4_ampere_(&frame, groups, depth, max_tiles, decoded, probabilities, output);
+        // The rows split restages its V scales by now, so it reads the plane's
+        if (value_nans)
+            nk_attention_value_nans_nvfp4_ampere_(
+                &frame, groups, work, chunk_begin,
+                positions ? value_scales + frame.chunk_offset * blocks : value_scales_plane + panel_position * blocks,
+                depth, max_tiles, output);
     }
 
     nk_attention_finish_ampere_(split, &frame, max_tiles, output, row_max, row_sum,

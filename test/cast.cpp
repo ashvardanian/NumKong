@@ -185,44 +185,27 @@ error_stats_t test_scaled_roundtrip(float narrow_relative_bound) {
     return stats;
 }
 
-/** Degenerate-input handling: all-zero blocks decode to zero; a NaN poisons only its block. */
+/** A NaN poisons its entire block, leaving the zero and finite blocks beside it intact. */
+template <nk::a_block_scaled_dtype format_>
 error_stats_t test_scaled_tensor_degenerate() {
     error_stats_t stats(comparison_family_t::exact_k);
-    using nk::f32_t;
-    auto abs_diff = [](float a, float b) { return a > b ? a - b : b - a; };
-    constexpr std::size_t block = 32; // MXFP8 block size
-    // All-zero block → zero scale → all-zero decode (no division-by-zero, no NaN).
-    {
-        auto [input, input_status] = nk::tensor<f32_t>::zeros({std::size_t {1}, block});
-        auto [quantized,
-              quantized_status] = nk::scaled_tensor<nk::mxfp8e4m3_t>::uninitialized({std::size_t {1}, block});
-        stats.expect_true(nk::succeeded(input_status) && nk::succeeded(quantized_status), "allocation failed");
-        stats.expect_status(nk::cast(input.view(), quantized.span()));
-        auto restored = make_vector<f32_t>(block);
-        stats.expect_status(nk::cast<nk::mxfp8e4m3_t>(quantized.row(0), restored.span()));
-        for (std::size_t i = 0; i < block; ++i)
-            stats.expect_true(restored[i].raw() == 0.0f, "all-zero block did not decode to zero");
-    }
-    // A NaN in one block sets that block's scale to the NaN sentinel; a clean block is unaffected.
-    {
-        auto [input, input_status] = nk::tensor<f32_t>::uninitialized({std::size_t {2}, block});
-        stats.expect_true(nk::succeeded(input_status), "input allocation failed");
-        auto writable = input.span();
-        float const quiet_nan = std::numeric_limits<float>::quiet_NaN();
-        for (std::size_t i = 0; i < block; ++i) {
-            writable[0, i] = f32_t(i == 3 ? quiet_nan : 1.5f); // row 0 poisoned
-            writable[1, i] = f32_t(1.5f);                      // row 1 clean
-        }
-        auto [quantized,
-              quantized_status] = nk::scaled_tensor<nk::mxfp8e4m3_t>::uninitialized({std::size_t {2}, block});
-        stats.expect_true(nk::succeeded(quantized_status), "quantized allocation failed");
-        stats.expect_status(nk::cast(input.view(), quantized.span()));
-        auto [restored, restored_status] = nk::tensor<f32_t>::uninitialized({std::size_t {2}, block});
-        stats.expect_true(nk::succeeded(restored_status), "restored allocation failed");
-        stats.expect_status(nk::cast<nk::mxfp8e4m3_t>(quantized.view(), restored.span()));
-        for (std::size_t i = 0; i < block; ++i)
-            stats.expect_true(abs_diff(restored[1, i].raw(), 1.5f) <= 0.1f,
-                              "clean block corrupted by a NaN in another block");
+    constexpr std::size_t rows = 3, block = format_::dimensions_per_value();
+    auto [input, input_status] = nk::tensor<f32_t>::full({rows, block}, 1.5f);
+    auto [quantized, quantized_status] = nk::scaled_tensor<format_>::uninitialized({rows, block});
+    auto [restored, restored_status] = nk::tensor<f32_t>::uninitialized({rows, block});
+    if (!stats.expect_status(input_status) || !stats.expect_status(quantized_status) ||
+        !stats.expect_status(restored_status))
+        return stats;
+
+    for (std::size_t i = 0; i != block; ++i) input[0, i] = f32_t::zero();
+    input[1, block - 1] = f32_t::quiet_nan();
+    if (!stats.expect_status(nk::cast(input.view(), quantized.span())) ||
+        !stats.expect_status(nk::cast(quantized.view(), restored.span())))
+        return stats;
+    for (std::size_t i = 0; i != block; ++i) {
+        stats.expect_true(restored[0, i].raw() == 0.0f, "all-zero block did not decode to zero");
+        stats.expect_true(std::isnan(restored[1, i].raw()), "a NaN left a finite value in its block");
+        stats.expect_true(restored[2, i] == input[2, i], "clean block corrupted by a NaN in another block");
     }
     return stats;
 }
@@ -744,7 +727,17 @@ void run_cast_cases() {
                     test_block_scaled_dimension_access<nk::mxint8_t>, serial);
     run_kernel_case("test_mxfp8e5m2_extremes", test_mxfp8e5m2_extremes, serial);
     run_kernel_case("test_scaled_tensor", test_scaled_tensor, serial);
-    run_kernel_case("test_scaled_tensor_degenerate", test_scaled_tensor_degenerate, serial);
+    run_kernel_case("test_scaled_tensor_degenerate<nk::nvfp4_t>", test_scaled_tensor_degenerate<nk::nvfp4_t>, serial);
+    run_kernel_case("test_scaled_tensor_degenerate<nk::mxfp4_t>", test_scaled_tensor_degenerate<nk::mxfp4_t>, serial);
+    run_kernel_case("test_scaled_tensor_degenerate<nk::mxfp6e2m3_t>", test_scaled_tensor_degenerate<nk::mxfp6e2m3_t>,
+                    serial);
+    run_kernel_case("test_scaled_tensor_degenerate<nk::mxfp6e3m2_t>", test_scaled_tensor_degenerate<nk::mxfp6e3m2_t>,
+                    serial);
+    run_kernel_case("test_scaled_tensor_degenerate<nk::mxfp8e4m3_t>", test_scaled_tensor_degenerate<nk::mxfp8e4m3_t>,
+                    serial);
+    run_kernel_case("test_scaled_tensor_degenerate<nk::mxfp8e5m2_t>", test_scaled_tensor_degenerate<nk::mxfp8e5m2_t>,
+                    serial);
+    run_kernel_case("test_scaled_tensor_degenerate<nk::mxint8_t>", test_scaled_tensor_degenerate<nk::mxint8_t>, serial);
 
     // Per-element resolution = 2^-mantissa_bits (E2M1:1, E3M2/E5M2:2, E2M3/E4M3:3 mantissa bits);
     // MXINT8 resolves to ~1/64 over the narrow band.

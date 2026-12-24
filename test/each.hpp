@@ -1209,33 +1209,32 @@ void check_rmsnorm_gradients_limits(error_stats_t &stats, backend_type_ &backend
     }
 
     // Two +2¹²⁷ terms overflow before the two −2¹²⁷ terms cancel them, even beside a NaN column.
-    std::size_t const cancelling_rows = 4;
-    for (std::size_t width : {1, 2}) {
-        auto ones = make_vector<scalar_t>(backend, cancelling_rows * width);
-        auto unit_gamma = make_vector<gradient_t>(backend, width);
-        auto cancelling_gradient = make_vector<gradient_t>(backend, cancelling_rows * width);
-        auto cancelling_x_gradient = make_vector<gradient_t>(backend, cancelling_rows * width);
-        auto cancelling_gamma_gradient = make_vector<gradient_t>(backend, width);
+    constexpr std::size_t cancelling_rows = 4;
+    constexpr raw_t magnitude = 0x1p127f;
+    raw_t const nan = gradient_t::quiet_nan().raw();
+    double const tolerance = (bound + cancelling_rows * nk_accumulation_error_bound(gradient_t::dtype())) *
+                             cancelling_rows * magnitude;
+    auto const check_cancellation = [&]<std::size_t width_>(raw_t const(&terms)[width_],
+                                                            raw_t const(&expected)[width_]) {
+        auto ones = make_vector<scalar_t>(backend, cancelling_rows * width_);
+        auto unit_gamma = make_vector<gradient_t>(backend, width_);
+        auto cancelling_gradient = make_vector<gradient_t>(backend, cancelling_rows * width_);
+        auto cancelling_x_gradient = make_vector<gradient_t>(backend, cancelling_rows * width_);
+        auto cancelling_gamma_gradient = make_vector<gradient_t>(backend, width_);
         for (auto &one : ones) one = narrow<scalar_t>(1.0);
         for (auto &gain : unit_gamma) gain = 1.0f;
-        nk::matrix_span<gradient_t> const gradients {cancelling_gradient.data(), cancelling_rows, width};
-        for (std::size_t row = 0; row < cancelling_rows; row++) {
-            if (width == 2) gradients.operator[](row, 0) = gradient_t::quiet_nan();
-            gradients.operator[](row, -1) = row < 2 ? 0x1p127f : -0x1p127f;
-        }
-        if (!run({ones.data(), cancelling_rows, width}, unit_gamma.view(), gradients,
-                 {cancelling_x_gradient.data(), cancelling_rows, width}, cancelling_gamma_gradient.span(), width, 0))
+        nk::matrix_span<gradient_t> const gradients {cancelling_gradient.data(), cancelling_rows, width_};
+        for (std::size_t row = 0; row < cancelling_rows; ++row)
+            for (std::size_t col = 0; col < width_; ++col)
+                gradients.operator[](row, col) = row < cancelling_rows / 2 ? terms[col] : -terms[col];
+        if (!run({ones.data(), cancelling_rows, width_}, unit_gamma.view(), gradients,
+                 {cancelling_x_gradient.data(), cancelling_rows, width_}, cancelling_gamma_gradient.span(), width_, 0))
             return;
-        stats.expect_true(std::isfinite(to_double(cancelling_gamma_gradient[-1])),
-                          "gain gradients that cancel overflow instead");
-        if (width == 2)
-            stats.expect_true(std::isnan(to_double(cancelling_gamma_gradient[0])),
-                              "a NaN column left a finite gain gradient");
-        else
-            stats.accumulate_bounded(cancelling_gamma_gradient[0], 0.0,
-                                     (bound + cancelling_rows * nk_accumulation_error_bound(gradient_t::dtype())) *
-                                         cancelling_rows * 0x1p127);
-    }
+        for (std::size_t col = 0; col < width_; ++col)
+            stats.accumulate_bounded(cancelling_gamma_gradient[col], expected[col], tolerance);
+    };
+    check_cancellation({magnitude}, {0});
+    check_cancellation({nan, magnitude}, {nan, 0});
 }
 
 /** One @c test_rmsnorm_gradients case against @c rmsnorm_gradients_reference: the input gradient

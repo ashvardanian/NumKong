@@ -1214,6 +1214,7 @@ NUMKONG_INLINE void nk_attention_values_nvfp4_sme_streaming_(nk_u16_t const *wei
     svuint16x2_t const table_u16x = nk_table16_u16_sme_(nk_nvfp4_table_data_sme_);
     nk_u8_t const *scales_low = values_low + position_pairs * vector_elements;
     nk_u8_t const *scales_high = values_high + position_pairs * vector_elements;
+    svfloat16_t const zero_f16x = svdup_n_f16(0);
     svzero_za();
     for (nk_size_t pair_idx = 0; pair_idx < panel_pairs; pair_idx++) {
         nk_size_t const pair = first_pair + pair_idx;
@@ -1221,17 +1222,59 @@ NUMKONG_INLINE void nk_attention_values_nvfp4_sme_streaming_(nk_u16_t const *wei
             svld1_u16(predicate_all_b16x, weights_panel + (pair_idx * 2 + 0) * vector_elements));
         svfloat16_t const weights_high_f16x = svreinterpret_f16_u16(
             svld1_u16(predicate_all_b16x, weights_panel + (pair_idx * 2 + 1) * vector_elements));
+        // NaN scales weigh as zeros, as a NaN times a hidden row's zero weight would still reach it
+        svfloat16_t const scales_low_f16x = nk_attention_value_scales_nvfp4_sme_(scales_low + pair * value_blocks * 2,
+                                                                                 value_blocks);
         svfloat16_t const values_low_f16x = nk_nvfp4_b_vector_sme_(
             table_u16x, values_low + pair * vector_elements,
-            nk_attention_value_scales_nvfp4_sme_(scales_low + pair * value_blocks * 2, value_blocks));
+            svsel_f16(svcmpuo_f16(predicate_all_b16x, scales_low_f16x, scales_low_f16x), zero_f16x, scales_low_f16x));
         svmopa_za32_f16_m(0, predicate_all_b16x, predicate_all_b16x, weights_low_f16x, values_low_f16x);
         svmopa_za32_f16_m(2, predicate_all_b16x, predicate_all_b16x, weights_high_f16x, values_low_f16x);
         if (has_second_tile) {
+            svfloat16_t const scales_high_f16x = nk_attention_value_scales_nvfp4_sme_(
+                scales_high + pair * value_blocks * 2, value_blocks);
             svfloat16_t const values_high_f16x = nk_nvfp4_b_vector_sme_(
                 table_u16x, values_high + pair * vector_elements,
-                nk_attention_value_scales_nvfp4_sme_(scales_high + pair * value_blocks * 2, value_blocks));
+                svsel_f16(svcmpuo_f16(predicate_all_b16x, scales_high_f16x, scales_high_f16x), zero_f16x,
+                          scales_high_f16x));
             svmopa_za32_f16_m(1, predicate_all_b16x, predicate_all_b16x, weights_low_f16x, values_high_f16x);
             svmopa_za32_f16_m(3, predicate_all_b16x, predicate_all_b16x, weights_high_f16x, values_high_f16x);
+        }
+    }
+}
+
+/** Sets to NaN the accumulator channels of channel tile @p channel_tile_idx in each V block whose
+ *  scale is NaN at a position of the @p panel_pairs pairs from @p first_pair, for the rows whose
+ *  keys hold it, as @c nk_attention_values_nvfp4_sme_streaming_ weighs such blocks as zeros. */
+NUMKONG_INLINE void nk_attention_value_nans_nvfp4_sme_streaming_(
+    nk_f32_t *o_acc, nk_u8_t const *values_tile, nk_size_t channel_tile_idx, nk_size_t position_pairs,
+    nk_size_t first_pair, nk_size_t panel_pairs, nk_size_t value_blocks, svuint32_t key_begins_low_u32x,
+    svuint32_t key_begins_high_u32x, svuint32_t key_ends_low_u32x, svuint32_t key_ends_high_u32x) NUMKONG_STREAMING_ {
+    nk_size_t const tile_dimension = svcntw(), vector_bytes = svcntb(), block_rows_capacity = 2 * tile_dimension;
+    svbool_t const predicate_all_b32x = svptrue_b32();
+    svfloat32_t const nan_f32x = svreinterpret_f32_u32(svdup_n_u32(0x7FC00000u));
+    nk_u8_t const *scales = values_tile + position_pairs * svcnth() + first_pair * value_blocks * 2;
+    nk_size_t const scale_bytes = panel_pairs * value_blocks * 2;
+    for (nk_size_t first = 0; first < scale_bytes; first += vector_bytes) {
+        svbool_t const predicate_b8x = svwhilelt_b8_u64(first, scale_bytes);
+        svuint8_t const codes_u8x = svand_n_u8_x(predicate_b8x, svld1_u8(predicate_b8x, scales + first), 0x7F);
+        if (!svptest_any(predicate_b8x, svcmpeq_n_u8(predicate_b8x, codes_u8x, 0x7F))) continue;
+        for (nk_size_t index = first; index < scale_bytes && index < first + vector_bytes; index++) {
+            if ((scales[index] & 0x7F) != 0x7F) continue;
+            nk_size_t const block = index / 2 % value_blocks;
+            nk_u32_t const position = (nk_u32_t)((first_pair + index / (value_blocks * 2)) * 2 + index % 2);
+            svbool_t const low_b32x = svand_b_z(predicate_all_b32x,
+                                                svcmple_n_u32(predicate_all_b32x, key_begins_low_u32x, position),
+                                                svcmpgt_n_u32(predicate_all_b32x, key_ends_low_u32x, position));
+            svbool_t const high_b32x = svand_b_z(predicate_all_b32x,
+                                                 svcmple_n_u32(predicate_all_b32x, key_begins_high_u32x, position),
+                                                 svcmpgt_n_u32(predicate_all_b32x, key_ends_high_u32x, position));
+            for (nk_size_t slice_idx = block * 16; slice_idx < block * 16 + 16 && slice_idx < tile_dimension;
+                 slice_idx++) {
+                nk_f32_t *accumulator = o_acc + (channel_tile_idx * tile_dimension + slice_idx) * block_rows_capacity;
+                svst1_f32(low_b32x, (float32_t *)accumulator, nan_f32x);
+                svst1_f32(high_b32x, (float32_t *)(accumulator + tile_dimension), nan_f32x);
+            }
         }
     }
 }
@@ -1362,6 +1405,11 @@ NUMKONG_INLINE void nk_attention_block_nvfp4_sme_streaming_(                    
             nk_attention_drain_values_sme_streaming_(o_acc, channel_tile_idx, has_second_tile, correction_low_f32x,
                                                      correction_high_f32x);
         }
+        for (nk_size_t channel_tile_idx = 0; channel_tile_idx < channel_tiles; channel_tile_idx++)
+            nk_attention_value_nans_nvfp4_sme_streaming_(o_acc, values_plane + channel_tile_idx * value_tile_bytes,
+                                                         channel_tile_idx, position_pairs_total, panel_start / 2,
+                                                         panel_pairs, value_blocks, key_begins_low_u32x,
+                                                         key_begins_high_u32x, key_ends_low_u32x, key_ends_high_u32x);
     }
     nk_attention_finish_block_sme_streaming_(o_acc, running_max2_low_f32x, running_max2_high_f32x, running_sum_low_f32x,
                                              running_sum_high_f32x, depth, block_rows, store_begin, store_end,

@@ -1744,6 +1744,22 @@ inline void nk_attention_stage_blocks_nvfp4_metal_(device uchar const *rows, ulo
     }
 }
 
+/** @c nk_attention_stage_blocks_nvfp4_metal_ for values, staging blocks of NaN scale as zeros, as
+ *  a NaN times a hidden row's zero weight would still reach it, for
+ *  @c nk_attention_value_nans_ue4m3_metal_ to set the cells of the rows that see one. */
+inline void nk_attention_stage_values_nvfp4_metal_(device uchar const *rows, ulong length,
+                                                   constant nk_attention_arguments_metal_t &a, uint key_first,
+                                                   uint depth_first, threadgroup half *right, uint thread_index) {
+    uint const position = key_first + thread_index / 2, first_channel = depth_first + thread_index % 2 * 16;
+    if (position < length && first_channel < a.depth &&
+        (rows[position * a.head_bytes + first_channel / 16 * 9 + 8] & 0x7F) == 0x7F) {
+        threadgroup half *destination = right + thread_index / 2 * 32 + thread_index % 2 * 16;
+        for (uint channel = 0; channel != 16; ++channel) destination[channel] = 0;
+        return;
+    }
+    nk_attention_stage_blocks_nvfp4_metal_(rows, length, a, key_first, depth_first, right, thread_index);
+}
+
 nk_define_attention_baseline_metal_(bf16, metal, plain, f32, nk_bf16_load_f32_metal_, nk_bf16_load_f32_metal_,
                                     nk_attention_exact_row_plain_metal_, float, bf16, 2, 1,
                                     nk_attention_stage_cells_bf16_metal_)
@@ -2002,6 +2018,51 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
             nk_attention_log_sum_exp_metal_(maximum[thread_index], sums[thread_index], unit));
 }
 
+/*  Each scale kind sets to NaN the P · V cells in @p scores, each thread its own as
+ *  @c nk_attention_cell_metal_ lays them out, of the rows that see a key whose V block its values
+ *  stage weighed as zeros for a NaN scale: NVFP4 values stage such blocks, and MX ones none, as a
+ *  NaN scale leaves their plane raw and its rows to the exact path. */
+
+inline void nk_attention_value_nans_plain_metal_(thread nk_attention_work_metal_t const &,
+                                                 constant nk_attention_arguments_metal_t &, uint, uint, uint,
+                                                 threadgroup float *, uint) {}
+
+inline void nk_attention_value_nans_ue8m0_metal_(thread nk_attention_work_metal_t const &,
+                                                 constant nk_attention_arguments_metal_t &, uint, uint, uint,
+                                                 threadgroup float *, uint) {}
+
+inline void nk_attention_value_nans_ue4m3_metal_(thread nk_attention_work_metal_t const &work,
+                                                 constant nk_attention_arguments_metal_t &a, uint row_first,
+                                                 uint key_first, uint depth_first, threadgroup float *scores,
+                                                 uint thread_index) {
+    uint const lane = thread_index % 32;
+    uint nans[2][2];
+    for (uint block = 0; block != 2; ++block)
+        for (uint word = 0; word != 2; ++word) {
+            ulong const position = key_first + word * 32 + lane;
+            uint const first_channel = depth_first + block * 16;
+            bool const nan = position < work.length && first_channel < a.depth &&
+                             (work.values[position * a.head_bytes + first_channel / 16 * 9 + 8] & 0x7F) == 0x7F;
+            nans[block][word] = simd_or(nan ? 1u << lane : 0u);
+        }
+    // A lane's cells all lie in one channel, so in one of the two blocks
+    uint const block = lane / 16;
+    if (!(nans[block][0] | nans[block][1])) return;
+    for (uint index = 0; index != 8; ++index) {
+        uint const row = thread_index / 32 + index * 4;
+        if (row_first + row >= work.queries) continue;
+        ulong begin, end;
+        nk_attention_row_range_metal_(a, work.first_position + long(row_first + row), work.length, begin, end);
+        for (uint word = 0; word != 2; ++word) {
+            ulong const first = key_first + word * 32;
+            uint const low = begin > first ? uint(min(begin - first, 32ul)) : 0;
+            uint const high = end > first ? uint(min(end - first, 32ul)) : 0;
+            uint const visible = low < high ? (0xFFFFFFFFu >> (32 - (high - low))) << low : 0;
+            if (visible & nans[block][word]) scores[thread_index + index * 128] = NAN;
+        }
+    }
+}
+
 /**
  *  @brief Stamps the packed attention of one dtype on a tiled capability, the twin of
  *  @c nk_define_attention_packed_simt_: Q · K and P · V of 32-row tiles and 64-key panels on the
@@ -2047,7 +2108,7 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
     }                                                                                                                  \
     inline void nk_attention_accumulate_##input_type##_##isa##_(                                                       \
         thread float *output, thread nk_attention_work_metal_t const &work,                                            \
-        constant nk_attention_arguments_metal_t &a, uint key_first,                                                    \
+        constant nk_attention_arguments_metal_t &a, uint row_first, uint key_first,                                    \
         threadgroup nk_attention_stage_##stage_kind##_metal_t *left,                                                   \
         threadgroup nk_attention_stage_##stage_kind##_metal_t *right, threadgroup float *scores,                       \
         threadgroup float const *corrections, uint thread_index, uint warp) {                                          \
@@ -2057,6 +2118,8 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
             if (depth_first >= a.depth) continue;                                                                      \
             nk_attention_values_##values_kind##_##isa##_<nk_attention_stage_##stage_kind##_metal_t, stage_values>(     \
                 work, a, key_first, depth_first, left, right, scores, thread_index, warp);                             \
+            nk_attention_value_nans_##query_kind##_metal_(work, a, row_first, key_first, depth_first, scores,          \
+                                                          thread_index);                                               \
             _Pragma("unroll 8") for (uint index = 0; index != 8; ++index) {                                            \
                 uint const cell = thread_index + index * 128, slot = depth_chunk * 8 + index;                          \
                 output[slot] = output[slot] * corrections[cell / 32] + scores[cell];                                   \
@@ -2074,6 +2137,8 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
         for (uint depth_first = 0; depth_first < depth; depth_first += 32) {                                           \
             nk_attention_values_##values_kind##_##isa##_<nk_attention_stage_##stage_kind##_metal_t, stage_values>(     \
                 work, a, key_first, depth_first, left, right, scores, thread_index, warp);                             \
+            nk_attention_value_nans_##query_kind##_metal_(work, a, row_first, key_first, depth_first, scores,          \
+                                                          thread_index);                                               \
             for (uint index = 0; index < 8; ++index) {                                                                 \
                 uint const cell = thread_index + index * 128;                                                          \
                 uint const local = row_first + cell / 32, channel = depth_first + cell % 32;                           \
@@ -2125,8 +2190,8 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
                                                        key_first, keys_begin, keys_end, thread_index);                 \
             threadgroup_barrier(mem_flags::mem_threadgroup);                                                           \
             if (resident)                                                                                              \
-                nk_attention_accumulate_##input_type##_##isa##_(accumulators, work, a, key_first, left, right, scores, \
-                                                                corrections, thread_index, warp);                      \
+                nk_attention_accumulate_##input_type##_##isa##_(accumulators, work, a, row_first, key_first, left,     \
+                                                                right, scores, corrections, thread_index, warp);       \
             else                                                                                                       \
                 nk_attention_accumulate_rows_##input_type##_##isa##_(outputs, output_stride, work, a, row_first,       \
                                                                      key_first, left, right, scores, corrections,      \

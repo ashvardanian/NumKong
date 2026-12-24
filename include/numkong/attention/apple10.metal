@@ -485,7 +485,7 @@ nk_define_attention_packed_metal_(e4m3, apple10, f16, plain, f32, staged, nk_att
                                   nk_attention_scores_e4m3_apple10_)
 nk_define_attention_packed_metal_(i8, apple10, i8, plain, u8, staged, nk_attention_stage_values_i8_metal_,
                                   nk_attention_scores_i8_apple10_)
-nk_define_attention_packed_metal_(nvfp4, apple10, f16, ue4m3, f32, staged, nk_attention_stage_blocks_nvfp4_metal_,
+nk_define_attention_packed_metal_(nvfp4, apple10, f16, ue4m3, f32, staged, nk_attention_stage_values_nvfp4_metal_,
                                   nk_attention_scores_nvfp4_apple10_)
 nk_define_attention_packed_metal_(mxfp4, apple10, bf16, ue8m0, f32, staged,
                                   (nk_attention_stage_ue8m0_metal_<nk_e2m1_load_f32_metal_, 16>),

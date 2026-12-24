@@ -804,12 +804,14 @@ NUMKONG_DEVICE void nk_attention_widen_keys_nvfp4_hopper_(nk_attention_frame_hop
 
 /** Widens a staged NVFP4 V panel, depth rows of 64 slots in the shared swizzle @p value_stride
  *  bytes wide then a row of block scales per position, into position-major BF16 rows of 64-byte
- *  swizzled blocks, with zeros past the depth of each row. */
-NUMKONG_DEVICE void nk_attention_widen_values_nvfp4_hopper_(nk_attention_frame_hopper_t const *frame,
-                                                            nk_byte_t const *staged, unsigned value_stride,
-                                                            unsigned depth) {
+ *  swizzled blocks, with zeros past the depth of each row. Blocks of NaN scale widen as zeros, and
+ *  the result is whether this thread met one, for @c nk_attention_value_nans_nvfp4_hopper_. */
+NUMKONG_DEVICE int nk_attention_widen_values_nvfp4_hopper_(nk_attention_frame_hopper_t const *frame,
+                                                           nk_byte_t const *staged, unsigned value_stride,
+                                                           unsigned depth) {
     nk_byte_t const *scales = staged + depth * value_stride;
     unsigned const chunks_per_row = frame->depth_padded / 8;
+    int nans = 0;
     for (unsigned chunk = threadIdx.x; chunk < nk_attention_panel_k * chunks_per_row; chunk += nk_attention_threads_k) {
         // Consecutive threads take consecutive positions, so each code load reads one depth row.
         unsigned const position = chunk & (nk_attention_panel_k - 1), column = chunk / nk_attention_panel_k;
@@ -823,11 +825,53 @@ NUMKONG_DEVICE void nk_attention_widen_values_nvfp4_hopper_(nk_attention_frame_h
                     staged[nk_swizzled_offset_xor_line_simt_(column * 8 + element, slot >> 1, value_stride)];
                 word |= ((nk_u32_t)(code >> shift) & 0xFu) << (element * 4);
             }
-            pairs = nk_e2m1x8_scaled_to_bf16x8_hopper_(word, scales[position * (depth / 16) + column / 2]);
+            nk_byte_t const scale = scales[position * (depth / 16) + column / 2];
+            int const nan = (scale & 0x7Fu) == 0x7Fu;
+            nans |= nan;
+            pairs = nk_e2m1x8_scaled_to_bf16x8_hopper_(word, nan ? 0 : scale);
         }
         *(uint4 *)(frame->values_shared +
                    nk_swizzled_offset_xor_line_panels_simt_(position, column << 4, nk_attention_swizzle_bytes_hopper_k,
                                                             nk_attention_block_bytes_hopper_k)) = pairs;
+    }
+    return nans;
+}
+
+/** Sets to NaN this warpgroup's outputs in each 16-channel V block whose UE4M3 scale is NaN at a
+ *  position of the panel from @p panel_position that the output's row sees, as the widened V weighs
+ *  such blocks as zeros. @p scales holds @p depth / 16 bytes for each position of the panel. */
+NUMKONG_DEVICE void nk_attention_value_nans_nvfp4_hopper_(nk_attention_frame_hopper_t const *frame,
+                                                          nk_attention_work_t const *work, nk_size_t panel_position,
+                                                          nk_byte_t const *scales, unsigned depth, unsigned max_blocks,
+                                                          nk_fui32_t *output) {
+    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, blocks = depth / 16;
+    nk_u32_t visible[2][2] = {{0, 0}, {0, 0}};
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half) {
+        unsigned const local = warp * 16 + group + half * 8;
+        if (local >= work->row_count) continue;
+        nk_i64_t const row = nk_attention_row_position_simt_(work, local, frame->length);
+        visible[half][0] = nk_diagonal_band_row_mask_simt_(frame->band, row, panel_position, frame->length);
+        visible[half][1] = nk_diagonal_band_row_mask_simt_(frame->band, row, panel_position + 32, frame->length);
+    }
+    // Constant indices keep the accumulators in registers
+#pragma unroll nk_attention_blocks_hopper_k * 4
+    for (unsigned scale_block = 0; scale_block != nk_attention_blocks_hopper_k * 4; ++scale_block) {
+        if (scale_block >= blocks || scale_block / 4 >= max_blocks) continue;
+        nk_u32_t const low = __ballot_sync(0xFFFFFFFFu, (scales[lane * blocks + scale_block] & 0x7Fu) == 0x7Fu);
+        nk_u32_t const high = __ballot_sync(0xFFFFFFFFu, (scales[(lane + 32) * blocks + scale_block] & 0x7Fu) == 0x7Fu);
+        unsigned const block = scale_block / 4, first_tile = (scale_block & 3) * 2;
+        if (!(low | high)) continue;
+        // A 64-channel output block holds four scale blocks, two 8-channel tiles each
+#pragma unroll 2
+        for (unsigned half = 0; half != 2; ++half) {
+            if (!((visible[half][0] & low) | (visible[half][1] & high))) continue;
+#pragma unroll 2
+            for (unsigned tile = 0; tile != 2; ++tile) {
+                unsigned const index = block * 32 + (first_tile + tile) * 4 + half * 2;
+                output[index].u = output[index + 1].u = 0x7FC00000u;
+            }
+        }
     }
 }
 
@@ -949,10 +993,10 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_hopper_(nk_attention_width_t width,
             nk_attention_stage_rows_ampere_(staged_keys, frame.keys_plane, panel_position + nk_attention_panel_k,
                                             nk_attention_panel_k, row_bytes);
         nk_commit_async_ampere_();
-        nk_attention_widen_values_nvfp4_hopper_(&frame, staged_values, value_stride, depth);
+        int value_nans = nk_attention_widen_values_nvfp4_hopper_(&frame, staged_values, value_stride, depth);
         nk_fence_proxy_async_hopper_();
         // Every warp's widened V is visible to the MMAs.
-        __syncthreads();
+        value_nans = __syncthreads_or(value_nans);
 
 #pragma unroll 4
         for (unsigned position_group = 0; position_group != 4; ++position_group)
@@ -975,6 +1019,10 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_hopper_(nk_attention_width_t width,
         nk_wgmma_commit_hopper_();
         nk_wgmma_wait_hopper_();
         nk_wgmma_fence_operands_hopper_(output, max_blocks * 32, nk_cross_epilogue_f32_k);
+        // The staged scales stay until the next panel's barrier
+        if (value_nans)
+            nk_attention_value_nans_nvfp4_hopper_(&frame, work, panel_position, staged_values + depth * value_stride,
+                                                  depth, max_blocks, output);
     }
 
 #pragma unroll nk_attention_blocks_hopper_k * 32

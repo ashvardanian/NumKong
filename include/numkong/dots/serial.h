@@ -253,20 +253,6 @@ NUMKONG_INLINE void nk_cross_scale_results_serial_(nk_f32_t *results, nk_size_t 
  *  158]; lines spreading past 156 binades keep raw scale bytes and take the exact path. */
 enum { nk_cross_scaled_headroom_k = 31, nk_cross_scaled_spread_k = 156 };
 
-/** The modes of a packed line: scale bytes rebased by its base, or raw for lines past the
- *  encoding window, whose every cell takes the exact path. */
-enum { nk_cross_line_rebased_k = 0, nk_cross_line_raw_k = 1 };
-
-/** The metadata of one packed line of a block-scaled pack, 8 bytes beside its scales: its squared
- *  norm relative to four to the power of @c base, the rebasing exponent its scale bytes carry, zero
- *  for raw lines, and the spread of its finite scales. */
-typedef struct nk_cross_line_t {
-    nk_f32_t norm;
-    nk_i16_t base;
-    nk_u8_t spread;
-    nk_u8_t mode;
-} nk_cross_line_t;
-
 /** The rebasing exponent of @p blocks UE8M0 scales: their largest finite exponent less the
  *  headroom; @p spread receives their spread. Zero for rows of only 0 and 0xFF codes; NVFP4 rows
  *  never call it and rebase by zero. */
@@ -443,18 +429,22 @@ NUMKONG_INLINE void nk_cross_pack_scales_ue8m0_f32_serial_(nk_u8_t const *source
     }
 }
 
-/** Reads the metadata of @p count packed lines into their @p spreads, @p bases, @p exponents and
- *  @p norms, the last two with the tensor @p factor's half power and mantissa applied, and returns
- *  the largest spread. */
-NUMKONG_INLINE nk_i32_t nk_cross_lines_read_serial_(nk_cross_line_t const *lines, nk_size_t count,
+/** Reads @p count packed lines: their @p bases as half their norms' exponents, their @p spreads
+ *  from their packed UE8M0 @p codes, @p stride bytes apart and @p blocks long, which rebasing
+ *  leaves unchanged, or zero when @p codes is null, and their @p exponents and @p norms with the
+ *  tensor @p factor applied; returns the largest spread. */
+NUMKONG_INLINE nk_i32_t nk_cross_lines_read_serial_(nk_cross_wide_sum_t const *lines, nk_u8_t const *codes,
+                                                    nk_size_t stride, nk_size_t blocks, nk_size_t count,
                                                     nk_cross_tensor_factor_t factor, nk_i32_t *spreads, nk_i32_t *bases,
                                                     nk_i32_t *exponents, nk_f32_t *norms) {
     nk_i32_t spread_max = 0;
     for (nk_size_t index = 0; index != count; ++index) {
-        nk_cross_line_t const line = lines[index];
-        spreads[index] = line.spread, bases[index] = line.base;
-        exponents[index] = line.base + factor.exponent / 2, norms[index] = line.norm * factor.mantissa;
-        spread_max = line.spread > spread_max ? line.spread : spread_max;
+        nk_i32_t spread = 0;
+        if (codes) nk_cross_scaled_base_serial_(codes + index * stride, blocks, &spread);
+        nk_i32_t const base = lines[index].exponent / 2;
+        spreads[index] = spread, bases[index] = base;
+        exponents[index] = base + factor.exponent / 2, norms[index] = lines[index].sum * factor.mantissa;
+        spread_max = spread > spread_max ? spread : spread_max;
     }
     return spread_max;
 }
@@ -921,7 +911,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                 column_count * depth_values_padded * sizeof(nk_##packed_value_type##_t) +                        \
                 column_count * nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth) * (scale_bytes) + \
                 column_count * (nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size             \
-                                    ? sizeof(nk_cross_line_t)                                                    \
+                                    ? sizeof(nk_cross_wide_sum_t)                                                \
                                     : sizeof(nk_##norm_value_type##_t));                                         \
         return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);                                         \
     }
@@ -1078,14 +1068,12 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                 b_unpacked, b_stride, column_index, column_index + 1, 0, depth, &base,                                 \
                 packed + column_index * depth_values_padded, depth_values_padded,                                      \
                 scales + column_index * scales_stride, scales_stride);                                                 \
-            if (blocks) {                                                                                              \
-                nk_cross_line_t line;                                                                                  \
-                nk_cross_row_norm_(line.norm, f32, compute_norm_fn, input_type_name, source_row, depth,                \
+            if (format.block_size) {                                                                                   \
+                nk_cross_wide_sum_t *lines = (nk_cross_wide_sum_t *)norms;                                             \
+                nk_cross_row_norm_(lines[column_index].sum, f32, compute_norm_fn, input_type_name, source_row, depth,  \
                                    dimensions_per_value, b_unpacked, column_index, base);                              \
-                line.base = (nk_i16_t)base, line.spread = (nk_u8_t)spread;                                             \
-                line.mode = spread > nk_cross_scaled_spread_k ? nk_cross_line_raw_k : nk_cross_line_rebased_k;         \
-                nk_cross_line_t *lines = (nk_cross_line_t *)norms;                                                     \
-                lines[column_index] = line;                                                                            \
+                /* Never normalized: readers take the base back as half the exponent */                                \
+                lines[column_index].exponent = 2 * base;                                                               \
             }                                                                                                          \
             else                                                                                                       \
                 nk_cross_row_norm_(norms[column_index], norm_value_type, compute_norm_fn, input_type_name, source_row, \
@@ -2257,11 +2245,6 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
             nk_##api_name##_packed_##input_type_name##_##isa_suffix##_aligned_(                                       \
                 a_matrix, b_packed_buffer, c_matrix, rows, column_count, depth, a_stride, c_stride);                  \
             return nk_success_k;                                                                                      \
-        }                                                                                                             \
-        for (nk_size_t row_index = 0; row_index < rows; ++row_index) {                                                \
-            nk_##result_value_type##_t *c_row = (nk_##result_value_type##_t *)((nk_byte_t *)c_matrix +                \
-                                                                               row_index * c_stride);                 \
-            for (nk_size_t ci = 0; ci < column_count; ++ci) c_row[ci] = 0;                                            \
         }                                                                                                             \
         for (nk_size_t cb = 0; cb < column_count; cb += column_block_size) {                                          \
             nk_size_t ce = cb + column_block_size;                                                                    \
@@ -3506,7 +3489,8 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_##packed_value_type##_t const *b_values =                                                                   \
             (nk_##packed_value_type##_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t));    \
         nk_u8_t const *b_scales = nk_cross_packed_scales_serial_(b_packed, sizeof(nk_##packed_value_type##_t), 0);     \
-        nk_cross_line_t const *b_lines = (nk_cross_line_t const *)(b_scales + header->column_count * b_scales_stride); \
+        nk_cross_wide_sum_t const *b_lines =                                                                           \
+            (nk_cross_wide_sum_t const *)(b_scales + header->column_count * b_scales_stride);                          \
         nk_i32_t const window = nk_cross_scaled_window_serial_(format);                                                \
         /* One-byte packs stage 64 columns' scales per depth chunk, as A's panel stages its rows' */                   \
         enum { column_block_k = (scale_bytes) == 1 ? 64 : 256 };                                                       \
@@ -3572,9 +3556,11 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                     nk_size_t const column_scales_stride = chunked ? column_staged_stride : whole_stride;              \
                     nk_size_t const column_values_offset = chunked ? depth_first / (dimensions_per_value) : 0;         \
                     nk_i32_t column_spread_max = 0;                                                                    \
-                    column_spread_max = nk_cross_lines_read_serial_(b_lines + column_first, last ? block_columns : 0,  \
-                                                                    b_factor, column_spreads, column_bases,            \
-                                                                    column_exponents, column_norms);                   \
+                    column_spread_max = nk_cross_lines_read_serial_(                                                   \
+                        b_lines + column_first,                                                                        \
+                        rebased ? b_scales + column_first * b_scales_stride + b_codes : NUMKONG_NULL, b_scales_stride, \
+                        blocks, last ? block_columns : 0, b_factor, column_spreads, column_bases, column_exponents,    \
+                        column_norms);                                                                                 \
                     nk_cross_norms_prepare_serial_(column_norms, (prepare_norms) && last ? block_columns : 0);         \
                     nk_##api_name##_scaled_tiles_##input_type_name##_##isa_suffix##_(                                  \
                         panel_values, panel_scales_staged, panel_stride, panel_staged_stride, row_exponents,           \

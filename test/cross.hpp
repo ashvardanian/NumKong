@@ -1088,11 +1088,6 @@ std::vector<dots_packed_case_t> dots_packed_cases() {
     return cases;
 }
 
-/** Whether the sweep holds plain packed dots to its oracle: off until they sum non-finite outputs
- *  again in F64, as overflow before cancellation needs. Until then the sweep runs where a packer
- *  from the transpose is given, and holds that pack to the plain one. */
-constexpr bool dots_sweep_holds_plain_packs_k = false;
-
 /** Places sweep case @p sweep through @c place_special in A of @p rows rows or B of @p columns,
  *  whichever its index picks, rows @p a_stride_values and @p b_stride_values apart: a masked value
  *  lands in B's stride padding and a padded one in A's, as neither operand has rows past the call.
@@ -1106,33 +1101,6 @@ bool place_dots_special(special_case_t const &sweep, vector_type_ &a, std::size_
     if (masked) placed.position = special_position_t::padded_k;
     return in_b ? place_special(placed, b, columns, depth, b_stride_values)
                 : place_special(placed, a, rows, depth, a_stride_values);
-}
-
-/** Expects the products in @p c of dots sweep case @p sweep to keep @c special_value_holds against
- *  sums of A and B rows in @c long double, whose exponents hold every finite product: infinite and
- *  NaN terms add as IEEE adds them, the ruled contract for them, and a finite sum past the result's
- *  range stays finite until it is rounded. @p operation names the first product to break it. */
-template <typename result_type_, typename scalar_type_>
-void expect_dots_special(char const *operation, special_case_t const &sweep, error_stats_t const &stats,
-                         nk::matrix_view<result_type_> c, nk::matrix_view<scalar_type_> a,
-                         nk::matrix_view<scalar_type_> b) {
-    std::size_t const rows = c.extent(0), columns = c.extent(1), depth = a.extent(1);
-    for (std::size_t index = 0; index < rows * columns; index++) {
-        std::size_t const row = index / columns, column = index % columns;
-        long double sum = 0, magnitude = 0;
-        for (std::size_t element = 0; element < depth; element++) {
-            long double const term = static_cast<long double>(to_double(a.operator[](row, element))) *
-                                     to_double(b.operator[](column, element));
-            sum += term, magnitude += std::fabs(term);
-        }
-        double const expected = static_cast<double>(sum);
-        double const bound = static_cast<double>(stats.error_bound.relative * std::fabs(sum) +
-                                                 stats.error_bound.magnitude * magnitude) +
-                             stats.error_bound.absolute;
-        if (special_value_holds(c.operator[](row, column), expected, bound)) continue;
-        report_special_failure(operation, sweep, index, to_double(c.operator[](row, column)), expected);
-        return;
-    }
 }
 
 /** Fills A and B so every product cancels: B repeats its first half, A negates its first half up to
@@ -1554,8 +1522,7 @@ void expect_dots_bf16_edges(error_stats_t &stats, backend_type_ &backend, pack_s
     using scalar_t = bf16_t;
     using result_t = bf16_t::dot_result_t;
     // Eight columns, so the eight-column tiles run: a NaN, a +∞ and a −∞ in the depth tail,
-    // then lanes summing to FLT_MAX, products that overflow before they cancel to 1, opposing
-    // infinities, an infinity times A's zero, and zeros
+    // two finite columns, opposing infinities, an infinity times A's zero, and zeros
     constexpr std::size_t columns = 8, depth = 9, b_stride = depth * sizeof(scalar_t);
     std::size_t const a_stride = backend.row_stride(b_stride);
     constexpr double infinity = std::numeric_limits<double>::infinity();
@@ -1586,10 +1553,6 @@ void expect_dots_bf16_edges(error_stats_t &stats, backend_type_ &backend, pack_s
     stats.expect_true(std::isnan(to_double(c[0])), "a BF16 NaN does not reach the packed dot");
     stats.expect_true(to_double(c[1]) == infinity && to_double(c[2]) == -infinity,
                       "a BF16 infinity loses its sign in the packed dot");
-    if constexpr (dots_sweep_holds_plain_packs_k) {
-        stats.accumulate_bounded(c[3], (std::numeric_limits<float>::max)(), 0.0);
-        stats.accumulate_bounded(c[4], 1.0, 0.0);
-    }
     stats.expect_true(std::isnan(to_double(c[5])) && std::isnan(to_double(c[6])),
                       "opposing BF16 infinities or an infinity times zero give a number");
     stats.accumulate_bounded(c[7], 0.0, 0.0);
@@ -1662,6 +1625,16 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
         if (wide && depth >= 2 * format.block_size) {
             a_scales.blocks.operator[](0, 0) = ue8m0_t::positive_min();
             a_scales.blocks.operator[](0, 1) = ue8m0_t::finite_max();
+            // A row of unit scales keeps the edge columns' dots finite, so their bases show
+            if (rows > 1)
+                for (std::size_t block = 0; block != depth / format.block_size; ++block)
+                    a_scales.blocks.operator[](1, block) = ue8m0_t::from_raw(127);
+            // Columns at the edges of the rebased and folded windows, which the packs mark by their
+            // codes: spans of 156 and 157 binades, zero and NaN scales alone, and SME's 46 and 47
+            constexpr nk_u8_t edges[][2] = {{1, 157}, {1, 158}, {0, 255}, {100, 146}, {100, 147}};
+            for (std::size_t column = 0; column != nk::min_of(columns, std::size(edges)); ++column)
+                for (std::size_t block = 0; block != depth / format.block_size; ++block)
+                    b_scales.blocks.operator[](column, block) = ue8m0_t::from_raw(edges[column][block % 2]);
         }
 
     // One pack of every column, one in two column windows, then the shape
@@ -1688,15 +1661,6 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
         return backend.synchronize();
     };
     auto const check = [&] {
-        // The tracked reference has no infinities, so the sweep answers to its own sums
-        if constexpr (dots_sweep_holds_plain_packs_k && holds_special_values<scalar_t>()) {
-            if (special)
-                expect_dots_special<result_t, scalar_t>(
-                    "packed dots", *special, stats,
-                    strided_matrix(c.data(), rows, columns, c_stride / sizeof(result_t)),
-                    strided_matrix(a.data(), rows, depth, a_stride_values),
-                    strided_matrix(b.data(), columns, depth, b_stride_values));
-        }
         nk::byte_t const *const c_bytes = reinterpret_cast<nk::byte_t const *>(c.raw_values_data());
         for (std::size_t cell = 0; !special && cell != rows * columns; ++cell) {
             result_t actual;
@@ -1740,7 +1704,8 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
 
 /** A tier's packed tile helper on blocks of C a caller stores itself, against @c dots_reference:
  *  blocks from unaligned rows and columns into rows wider than the block, whose padding stays
- *  untouched, and empty blocks, which write nothing, over a short depth and one deeper than a
+ *  untouched, and empty blocks, which write nothing, from rows of A and B one step past their
+ *  depth, over no depth, a short depth whose tail holds infinities and a NaN, and one deeper than a
  *  depth chunk, whose partial sums the helper reloads. */
 template <typename scalar_type_, typename pack_size_kernel_type_, typename pack_kernel_type_,
           typename tile_kernel_type_>
@@ -1756,33 +1721,54 @@ error_stats_t test_dots_packed_tile(pack_size_kernel_type_ packed_size_fn, pack_
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>(),
                       depth_multiple = nk::dimensions_per_value<scalar_type_>();
     std::size_t const rows = 37, columns = 41, first_row = 5, first_column = 3;
-    for (std::size_t const depth_dimensions : {std::size_t {67}, std::size_t {8259}}) {
-        std::size_t const depth = nk::divide_round_up(depth_dimensions, depth_multiple) * depth_multiple;
+    enum class tile_input_t { empty_k, tail_k, reload_k };
+    struct tile_case_t {
+        std::size_t dimensions;
+        tile_input_t input;
+    };
+    constexpr tile_case_t cases[] = {{0, tile_input_t::empty_k},
+                                     {67, tile_input_t::tail_k},
+                                     {8259, tile_input_t::reload_k}};
+    for (auto const &[dimensions, input] : cases) {
+        std::size_t const depth = nk::divide_round_up(dimensions, depth_multiple) * depth_multiple;
+        stats.row = fmt::format("{}×{}×{}", rows, columns, depth);
         stats.error_bound = nk_dot_error_bound(scalar_type_::dtype(), depth);
-        std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
-        auto a = make_vector<scalar_t>(backend, rows * depth), b = make_vector<scalar_t>(backend, columns * depth);
+        std::size_t const stride = depth / dimensions_per_value * sizeof(scalar_t) + stride_step_v<scalar_type_>;
+        std::size_t const stride_values = stride / sizeof(scalar_t);
+        auto a = make_vector<scalar_t>(backend, rows * stride_values * dimensions_per_value),
+             b = make_vector<scalar_t>(backend, columns * stride_values * dimensions_per_value);
         auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
         fill_random(generator, a), fill_random(generator, b);
+        if constexpr (nk::an_infinity_capable_dtype<scalar_t>)
+            if (input == tile_input_t::tail_k) {
+                a[first_row * stride_values + depth - 1] = scalar_t::one();
+                a[(first_row + 1) * stride_values + depth - 1] = scalar_t::zero();
+                b[first_column * stride_values + depth - 1] = scalar_t::positive_infinity();
+                b[(first_column + 1) * stride_values + depth - 1] = scalar_t::negative_infinity();
+                b[(first_column + 2) * stride_values + depth - 1] = scalar_t::quiet_nan();
+            }
         if constexpr (std::numeric_limits<scalar_type_>::max_exponent >= f64_t::max_exponent())
-            if (depth_dimensions == 8259)
-                fill_non_finite_f64({a.values_data() + first_row * depth, rows - first_row, depth},
-                                    {b.values_data() + first_column * depth, columns - first_column, depth});
-        bool const wide_mx = format.scale_dtype == nk_ue8m0_k && depth_dimensions == 8259;
-        auto a_scales = random_scales<scalar_type_>(backend, generator, rows, depth, row_bytes, 1.0f, wide_mx ? 20 : 1,
+            if (input == tile_input_t::reload_k)
+                fill_non_finite_f64(
+                    strided_matrix(a.values_data() + first_row * stride_values, rows - first_row, depth, stride_values),
+                    strided_matrix(b.values_data() + first_column * stride_values, columns - first_column, depth,
+                                   stride_values));
+        bool const wide_mx = format.scale_dtype == nk_ue8m0_k && input == tile_input_t::reload_k;
+        auto a_scales = random_scales<scalar_type_>(backend, generator, rows, depth, stride, 1.0f, wide_mx ? 20 : 1,
                                                     wide_mx ? 100 : 0),
-             b_scales = random_scales<scalar_type_>(backend, generator, columns, depth, row_bytes, 1.0f,
-                                                    wide_mx ? 20 : 1, wide_mx ? -100 : 0);
+             b_scales = random_scales<scalar_type_>(backend, generator, columns, depth, stride, 1.0f, wide_mx ? 20 : 1,
+                                                    wide_mx ? -100 : 0);
         if constexpr (format.scale_dtype == nk_ue8m0_k)
             if (wide_mx) {
                 a_scales.blocks.operator[](first_row, 0) = ue8m0_t::positive_min();
                 a_scales.blocks.operator[](first_row, 1) = ue8m0_t::finite_max();
             }
-        backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, row_bytes,
-                     packed.raw_values_data(), 0, columns);
+        backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, stride, packed.raw_values_data(),
+                     0, columns);
         if (!stats.expect_status(backend.synchronize())) return stats;
         std::vector<reference_t> c_reference(rows * columns);
-        dots_reference(a_scales.view(a.values_data(), rows, depth, row_bytes),
-                       b_scales.view(b.values_data(), columns, depth, row_bytes),
+        dots_reference(a_scales.view(a.values_data(), rows, depth, stride),
+                       b_scales.view(b.values_data(), columns, depth, stride),
                        nk::matrix_span<reference_t> {c_reference.data(), rows, columns});
 
         struct block_t {
@@ -1795,7 +1781,7 @@ error_stats_t test_dots_packed_tile(pack_size_kernel_type_ packed_size_fn, pack_
             fill_canary(tile);
             bool const empty = block.rows == 0 || block.columns == 0;
             tile_fn(empty ? nullptr : a_scales.operand(a.raw_values_data()), empty ? nullptr : packed.raw_values_data(),
-                    row_bytes, depth, block.first_row, block.rows, block.first_column, block.columns,
+                    stride, depth, block.first_row, block.rows, block.first_column, block.columns,
                     tile.raw_values_data(), tile_stride);
             nk::byte_t const *const tile_bytes = reinterpret_cast<nk::byte_t const *>(tile.raw_values_data());
             for (std::size_t cell = 0; cell != block.rows * block.columns; ++cell) {
@@ -3247,9 +3233,17 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
                                                   key_value_stride, 0x1.8p-9f),
          value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
                                                     key_value_stride, 1.25f);
-    if constexpr (nk::a_block_scaled_dtype<scalar_type_>)
+    if constexpr (nk::a_block_scaled_dtype<scalar_type_>) {
         fill_attention_scales(stats, test_case, segments, layout, queries, keys, values, query_scales, key_scales,
                               value_scales);
+        // NaN V scales on the 60-token segment's last key, where the rows split runs, and on the
+        // 33-key decode's key 16, where the positions split runs, each masked from some rows
+        if (test_case.batch == attention_batch_t::mixed_segments_k) {
+            value_scales.blocks.operator[](segments.key_offsets[4] + segments.lengths[4] - 1, 0) =
+                scalar_type_::scale_t::quiet_nan();
+            value_scales.blocks.operator[](segments.key_offsets[2] + 16, 0) = scalar_type_::scale_t::quiet_nan();
+        }
+    }
     auto key_value_packed = make_vector<nk::byte_t>(
         backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
                                  segments.count()));
@@ -3331,8 +3325,9 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
  *  segment's MX query and key rows hold 2⁸ blocks but for a 2⁹⁷ first block in queries and second
  *  in keys, so its first head's score multiplier overflows while its scores stay finite. The
  *  60-token segment holds a NaN MX scale in its first query's and first value's head-0 block and in
- *  its last key's last block, so the rows and channels that see one come out NaN and every other
- *  one as without it.
+ *  its last key's last block, and a NaN block scale of either kind in its last value's head-0
+ *  block, as the 33-key segment does in its 17th value's, so the rows and channels that see one
+ *  come out NaN and every other one as without it.
  *  Block-scaled outputs and log-sum-exps widen by @c attention_score_errors through the softmax,
  *  and every output by the weights rounding of @c nk_attention_weights_error_bound, or for E2M1
  *  weights by @c attention_weight_errors, weight by weight. */

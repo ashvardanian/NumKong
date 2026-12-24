@@ -2274,8 +2274,8 @@ NUMKONG_INLINE void nk_dots_pack_bf16_tiles_sme_(           //
     }
 }
 
-/** Byte offsets of a block-scaled SME pack: header, values, one @c nk_cross_line_t per column, and
- *  one byte per block scale. The exact paths decode from the values. */
+/** Byte offsets of a block-scaled SME pack: header, values, one @c nk_cross_wide_sum_t per column,
+ *  and one byte per block scale. The exact paths decode from the values. */
 typedef struct {
     nk_size_t values, lines, scales, total;
 } nk_dots_scaled_sme_layout_t;
@@ -2292,7 +2292,7 @@ NUMKONG_INLINE nk_dots_scaled_sme_layout_t nk_dots_scaled_layout_sme_(nk_size_t 
     nk_dots_scaled_sme_layout_t layout;
     layout.values = sizeof(nk_dots_sme_packed_header_t);
     layout.lines = layout.values + column_tiles * steps * vector_elements * (code_bits == 4 ? 1 : 2);
-    layout.scales = layout.lines + columns * sizeof(nk_cross_line_t);
+    layout.scales = layout.lines + columns * sizeof(nk_cross_wide_sum_t);
     layout.total = layout.scales + (code_bits == 4 ? column_tiles * tile_dimension : columns) * blocks;
     return layout;
 }
@@ -2300,9 +2300,9 @@ NUMKONG_INLINE nk_dots_scaled_sme_layout_t nk_dots_scaled_layout_sme_(nk_size_t 
 /** The packed columns of a block-scaled SME pack, as the finishers and the exact path read them. */
 typedef struct {
 
-    /** One line per column: its squared norm relative to 4^base, the base its relative dots carry,
-     *  and whether the exact path takes it. */
-    nk_cross_line_t const *lines;
+    /** One squared norm per column, relative to 4^base, with twice that base as its exponent, which
+     *  is zero for the raw columns the exact path takes. */
+    nk_cross_wide_sum_t const *norms;
 
     /** Block scale bytes: in column tiles of @c tile_dimension lanes per block for FP4, in rows of
      *  @c blocks bytes for MX6 and MX8. */
@@ -2318,7 +2318,7 @@ typedef struct {
     /** Columns per panel, steps of two dims per panel, and blocks per column. */
     nk_size_t tile_dimension, steps, blocks;
 
-    /** The packed column that column 0 of @c lines and of the exact path stands for. */
+    /** The packed column that column 0 of @c norms and of the exact path stands for. */
     nk_size_t first_column;
 } nk_dots_scaled_sme_columns_t;
 
@@ -2331,7 +2331,7 @@ NUMKONG_INLINE nk_dots_scaled_sme_columns_t nk_dots_scaled_columns_sme_(void con
         header->columns, depth, header->svl_bytes / sizeof(nk_f32_t), block_size, code_bits);
     nk_u8_t const *pack = (nk_u8_t const *)b_packed;
     nk_dots_scaled_sme_columns_t columns;
-    columns.lines = (nk_cross_line_t const *)(pack + layout.lines);
+    columns.norms = (nk_cross_wide_sum_t const *)(pack + layout.lines);
     columns.scales = pack + layout.scales;
     columns.mantissa = nk_split_f32_serial_(header->tensor_scale, &columns.exponent);
     columns.values = (nk_u16_t const *)(pack + layout.values);
@@ -2341,8 +2341,9 @@ NUMKONG_INLINE nk_dots_scaled_sme_columns_t nk_dots_scaled_columns_sme_(void con
 }
 
 /** Reads the squared norms of @p count packed lines into @p norms and, unless @p exponents is null,
- *  their bases plus @p exponent into @p exponents: one structure load and a sign extend each. */
-NUMKONG_INLINE void nk_cross_lines_read_sme_streaming_(nk_cross_line_t const *lines, nk_size_t count, nk_i32_t exponent,
+ *  their bases plus @p exponent into @p exponents: one structure load and a halving shift each. */
+NUMKONG_INLINE void nk_cross_lines_read_sme_streaming_(nk_cross_wide_sum_t const *lines, nk_size_t count,
+                                                       nk_i32_t exponent,
                                                        nk_f32_t *norms, nk_i32_t *exponents) NUMKONG_STREAMING_ {
     for (nk_size_t index = 0; index < count; index += svcntw()) {
         svbool_t const predicate_b32x = svwhilelt_b32_u64(index, count);
@@ -2351,7 +2352,7 @@ NUMKONG_INLINE void nk_cross_lines_read_sme_streaming_(nk_cross_line_t const *li
         if (exponents)
             svst1_s32(
                 predicate_b32x, exponents + index,
-                svadd_n_s32_x(predicate_b32x, svexth_s32_x(predicate_b32x, svget2_s32(lines_i32x2, 1)), exponent));
+                svadd_n_s32_x(predicate_b32x, svasr_n_s32_x(predicate_b32x, svget2_s32(lines_i32x2, 1), 1), exponent));
     }
 }
 
@@ -2572,11 +2573,11 @@ NUMKONG_INLINE void nk_pack_fp4_codes_sme_(nk_u8_t const *b, nk_size_t b_stride,
 
 /** Writes the block scales of @p tile_columns columns of @p b from @p column_first into one column
  *  tile of @p blocks rows of @c svcntw bytes, byte i of row k holding column i's scale of block k:
- *  raw for NVFP4, and for MXFP4 rebased by its line in @p lines as @c code − base + 31, so a
- *  column's largest scale is 158, keeping 0; raw lines keep raw bytes. Columns past
+ *  raw for NVFP4, and for MXFP4 rebased by its base in @p bases as @c code − base + 31, so a
+ *  column's largest scale is 158, keeping 0; unfolded columns keep raw bytes. Columns past
  *  @p tile_columns stay zero. */
 NUMKONG_INLINE void nk_pack_fp4_scales_sme_(nk_cross_operand_t b, nk_size_t column_first, nk_size_t tile_columns,
-                                            nk_size_t blocks, nk_cross_line_t const *lines,
+                                            nk_size_t blocks, nk_i32_t const *bases,
                                             nk_u8_t *scales) NUMKONG_STREAMING_ __arm_inout("za") {
     nk_size_t const tile_dimension = svcntw(), vector_bytes = svcntb();
     svbool_t const predicate_all_b8x = svptrue_b8(), tile_b8x = svwhilelt_b8_u64(0u, tile_dimension);
@@ -2586,9 +2587,7 @@ NUMKONG_INLINE void nk_pack_fp4_scales_sme_(nk_cross_operand_t b, nk_size_t colu
         for (nk_size_t lane = 0; lane < tile_columns; ++lane) {
             svuint8_t const codes_u8x = svld1_u8(blocks_b8x,
                                                  b.scales + (column_first + lane) * b.scales_stride + block_first);
-            nk_u8_t const shift = lines && lines[lane].mode == nk_cross_line_rebased_k
-                                      ? (nk_u8_t)(31 - lines[lane].base)
-                                      : 0;
+            nk_u8_t const shift = bases && bases[lane] != nk_sme_unfolded_base_k ? (nk_u8_t)(31 - bases[lane]) : 0;
             svwrite_hor_za8_u8_m(0, (uint32_t)lane, predicate_all_b8x,
                                  svadd_n_u8_m(svcmpne_n_u8(predicate_all_b8x, codes_u8x, 0), codes_u8x, shift));
         }
@@ -2598,23 +2597,21 @@ NUMKONG_INLINE void nk_pack_fp4_scales_sme_(nk_cross_operand_t b, nk_size_t colu
     }
 }
 
-/** Lines of one tile of MX columns from @p column_first, but their norms, and the exponents their
- *  values fold by into @p bases: each column's largest block exponent, or raw and unfolded for
- *  columns past the fold or holding a NaN scale, which take the exact path. */
+/** The exponents of one tile of MX columns from @p column_first, but their norms, as twice their
+ *  bases in @p lines, and the exponents their values fold by into @p bases: each column's largest
+ *  block exponent, or raw and unfolded for columns past the fold or holding a NaN scale, which take
+ *  the exact path with exponent 0. */
 NUMKONG_INLINE void nk_pack_mx_bases_sme_(nk_cross_operand_t b, nk_size_t column_first, nk_size_t tile_columns,
-                                          nk_size_t blocks, nk_cross_line_t *lines,
+                                          nk_size_t blocks, nk_cross_wide_sum_t *lines,
                                           nk_i32_t *bases) NUMKONG_STREAMABLE_ {
     for (nk_size_t column = 0; column < tile_columns; ++column) {
         nk_u8_t const *scales = b.scales + (column_first + column) * b.scales_stride;
         int wide, nan_scale = 0;
-        nk_i32_t spread;
         nk_i32_t const base = nk_mx_base_sme_(scales, blocks, &wide);
-        nk_cross_scaled_base_serial_(scales, blocks, &spread);
         for (nk_size_t block = 0; block < blocks; ++block) nan_scale |= scales[block] == 255;
-        nk_cross_line_t *line = &lines[column_first + column];
-        line->mode = wide || nan_scale ? nk_cross_line_raw_k : nk_cross_line_rebased_k;
-        line->base = (nk_i16_t)(line->mode == nk_cross_line_raw_k ? 0 : base), line->spread = (nk_u8_t)spread;
-        bases[column] = line->mode == nk_cross_line_raw_k ? nk_sme_unfolded_base_k : base;
+        int const raw = wide || nan_scale;
+        lines[column_first + column].exponent = raw ? 0 : 2 * base;
+        bases[column] = raw ? nk_sme_unfolded_base_k : base;
     }
 }
 
@@ -2628,7 +2625,7 @@ __arm_new("za")
     nk_size_t const tile_dimension = svcntw(), vector_elements = svcnth(), blocks = depth / 16;
     nk_size_t const steps = nk_size_divide_round_up_(depth, 2);
     nk_dots_scaled_sme_layout_t const layout = nk_dots_scaled_layout_sme_(columns, depth, tile_dimension, 16, 4);
-    nk_cross_line_t *lines = (nk_cross_line_t *)(pack + layout.lines);
+    nk_cross_wide_sum_t *lines = (nk_cross_wide_sum_t *)(pack + layout.lines);
     for (nk_size_t tile = tile_begin; tile < tile_end; ++tile) {
         nk_size_t const column_first = tile * tile_dimension;
         nk_size_t const tile_columns = columns - column_first < tile_dimension ? columns - column_first
@@ -2639,8 +2636,8 @@ __arm_new("za")
                                 pack + layout.scales + tile * blocks * tile_dimension);
         for (nk_size_t column = column_first; column < column_first + tile_columns; ++column) {
             nk_i32_t tensor_exponent;
-            lines[column].norm = nk_dots_scaled_row_nvfp4_sme_(b, b_stride, column, depth, &tensor_exponent);
-            lines[column].base = 0, lines[column].spread = 0, lines[column].mode = nk_cross_line_rebased_k;
+            lines[column].sum = nk_dots_scaled_row_nvfp4_sme_(b, b_stride, column, depth, &tensor_exponent);
+            lines[column].exponent = 0;
         }
     }
 }
@@ -2655,7 +2652,7 @@ __arm_new("za")
     nk_size_t const tile_dimension = svcntw(), vector_elements = svcnth(), blocks = depth / 32;
     nk_size_t const steps = nk_size_divide_round_up_(depth, 2);
     nk_dots_scaled_sme_layout_t const layout = nk_dots_scaled_layout_sme_(columns, depth, tile_dimension, 32, 4);
-    nk_cross_line_t *lines = (nk_cross_line_t *)(pack + layout.lines);
+    nk_cross_wide_sum_t *lines = (nk_cross_wide_sum_t *)(pack + layout.lines);
     nk_i32_t bases[nk_sme_max_tile_k];
     for (nk_size_t tile = tile_begin; tile < tile_end; ++tile) {
         nk_size_t const column_first = tile * tile_dimension;
@@ -2665,12 +2662,13 @@ __arm_new("za")
         for (nk_size_t column = column_first; column < column_first + tile_columns; ++column) {
             nk_i32_t exponent;
             nk_f32_t const norm = nk_dots_scaled_row_mxfp4_sme_(b, b_stride, column, depth, &exponent);
-            lines[column].norm = lines[column].mode == nk_cross_line_raw_k ? nk_scale_f32_serial_(norm, 2 * exponent)
-                                                                           : norm;
+            lines[column].sum = bases[column - column_first] == nk_sme_unfolded_base_k
+                                    ? nk_scale_f32_serial_(norm, 2 * exponent)
+                                    : norm;
         }
         nk_pack_fp4_codes_sme_((nk_u8_t const *)b.elements, b_stride, column_first, tile_columns, depth,
                                pack + layout.values + tile * steps * vector_elements);
-        nk_pack_fp4_scales_sme_(b, column_first, tile_columns, blocks, lines + column_first,
+        nk_pack_fp4_scales_sme_(b, column_first, tile_columns, blocks, bases,
                                 pack + layout.scales + tile * blocks * tile_dimension);
     }
 }
@@ -2691,15 +2689,16 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_pack_mxfp6e2m3_sme_streaming_(nk_c
         nk_size_t const tile_columns = columns - column_first < tile_dimension ? columns - column_first
                                                                                : tile_dimension;
         nk_size_t const column_end = column_first + tile_columns;
-        nk_cross_line_t *lines = (nk_cross_line_t *)(pack + layout.lines);
+        nk_cross_wide_sum_t *lines = (nk_cross_wide_sum_t *)(pack + layout.lines);
         nk_pack_mx_bases_sme_(b, column_first, tile_columns, blocks, lines, bases);
         nk_stage_panel_mxfp6e2m3_sme_(b, b_stride, column_first, tile_columns, 0, depth, bases,
                                       (nk_u16_t *)(pack + layout.values) + tile * steps * svcnth());
         for (nk_size_t column = column_first; column < column_end; ++column) {
             nk_i32_t exponent;
             nk_f32_t const norm = nk_dots_scaled_row_mxfp6e2m3_sme_(b, b_stride, column, depth, &exponent);
-            lines[column].norm = lines[column].mode == nk_cross_line_raw_k ? nk_scale_f32_serial_(norm, 2 * exponent)
-                                                                           : norm;
+            lines[column].sum = bases[column - column_first] == nk_sme_unfolded_base_k
+                                    ? nk_scale_f32_serial_(norm, 2 * exponent)
+                                    : norm;
         }
         nk_copy_rows_sme_(b.scales, b.scales_stride, blocks, column_first, column_end, pack + layout.scales);
     }
@@ -2718,15 +2717,16 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_pack_mxfp6e3m2_sme_streaming_(nk_c
         nk_size_t const tile_columns = columns - column_first < tile_dimension ? columns - column_first
                                                                                : tile_dimension;
         nk_size_t const column_end = column_first + tile_columns;
-        nk_cross_line_t *lines = (nk_cross_line_t *)(pack + layout.lines);
+        nk_cross_wide_sum_t *lines = (nk_cross_wide_sum_t *)(pack + layout.lines);
         nk_pack_mx_bases_sme_(b, column_first, tile_columns, blocks, lines, bases);
         nk_stage_panel_mxfp6e3m2_sme_(b, b_stride, column_first, tile_columns, 0, depth, bases,
                                       (nk_u16_t *)(pack + layout.values) + tile * steps * svcnth());
         for (nk_size_t column = column_first; column < column_end; ++column) {
             nk_i32_t exponent;
             nk_f32_t const norm = nk_dots_scaled_row_mxfp6e3m2_sme_(b, b_stride, column, depth, &exponent);
-            lines[column].norm = lines[column].mode == nk_cross_line_raw_k ? nk_scale_f32_serial_(norm, 2 * exponent)
-                                                                           : norm;
+            lines[column].sum = bases[column - column_first] == nk_sme_unfolded_base_k
+                                    ? nk_scale_f32_serial_(norm, 2 * exponent)
+                                    : norm;
         }
         nk_copy_rows_sme_(b.scales, b.scales_stride, blocks, column_first, column_end, pack + layout.scales);
     }
@@ -2745,15 +2745,16 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_pack_mxfp8e4m3_sme_streaming_(nk_c
         nk_size_t const tile_columns = columns - column_first < tile_dimension ? columns - column_first
                                                                                : tile_dimension;
         nk_size_t const column_end = column_first + tile_columns;
-        nk_cross_line_t *lines = (nk_cross_line_t *)(pack + layout.lines);
+        nk_cross_wide_sum_t *lines = (nk_cross_wide_sum_t *)(pack + layout.lines);
         nk_pack_mx_bases_sme_(b, column_first, tile_columns, blocks, lines, bases);
         nk_stage_panel_mxfp8e4m3_sme_(b, b_stride, column_first, tile_columns, 0, depth, bases,
                                       (nk_u16_t *)(pack + layout.values) + tile * steps * svcnth());
         for (nk_size_t column = column_first; column < column_end; ++column) {
             nk_i32_t exponent;
             nk_f32_t const norm = nk_dots_scaled_row_mxfp8e4m3_sme_(b, b_stride, column, depth, &exponent);
-            lines[column].norm = lines[column].mode == nk_cross_line_raw_k ? nk_scale_f32_serial_(norm, 2 * exponent)
-                                                                           : norm;
+            lines[column].sum = bases[column - column_first] == nk_sme_unfolded_base_k
+                                    ? nk_scale_f32_serial_(norm, 2 * exponent)
+                                    : norm;
         }
         nk_copy_rows_sme_(b.scales, b.scales_stride, blocks, column_first, column_end, pack + layout.scales);
     }
@@ -2772,15 +2773,16 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_pack_mxfp8e5m2_sme_streaming_(nk_c
         nk_size_t const tile_columns = columns - column_first < tile_dimension ? columns - column_first
                                                                                : tile_dimension;
         nk_size_t const column_end = column_first + tile_columns;
-        nk_cross_line_t *lines = (nk_cross_line_t *)(pack + layout.lines);
+        nk_cross_wide_sum_t *lines = (nk_cross_wide_sum_t *)(pack + layout.lines);
         nk_pack_mx_bases_sme_(b, column_first, tile_columns, blocks, lines, bases);
         nk_stage_panel_mxfp8e5m2_sme_(b, b_stride, column_first, tile_columns, 0, depth, bases,
                                       (nk_u16_t *)(pack + layout.values) + tile * steps * svcnth());
         for (nk_size_t column = column_first; column < column_end; ++column) {
             nk_i32_t exponent;
             nk_f32_t const norm = nk_dots_scaled_row_mxfp8e5m2_sme_(b, b_stride, column, depth, &exponent);
-            lines[column].norm = lines[column].mode == nk_cross_line_raw_k ? nk_scale_f32_serial_(norm, 2 * exponent)
-                                                                           : norm;
+            lines[column].sum = bases[column - column_first] == nk_sme_unfolded_base_k
+                                    ? nk_scale_f32_serial_(norm, 2 * exponent)
+                                    : norm;
         }
         nk_copy_rows_sme_(b.scales, b.scales_stride, blocks, column_first, column_end, pack + layout.scales);
     }
@@ -4329,13 +4331,12 @@ NUMKONG_INLINE void nk_dots_scaled_exact_mxfp8e5m2_sme_(nk_cross_operand_t a, nk
  *  against its fold exponent. */
 NUMKONG_INLINE void nk_dots_scaled_exact_block_sme_(nk_f32_t const *a_values, nk_u8_t a_scale,
                                                     nk_dots_scaled_sme_columns_t const *b, nk_size_t column,
-                                                    nk_size_t block, int fp4, nk_cross_wide_sum_t *dot,
+                                                    nk_size_t block, int fp4, int raw, nk_cross_wide_sum_t *dot,
                                                     nk_cross_wide_sum_t *a_squares) NUMKONG_STREAMABLE_ {
     nk_size_t const packed_column = b->first_column + column;
     nk_size_t const tile = packed_column / b->tile_dimension, lane = packed_column % b->tile_dimension;
     nk_size_t const step_lanes = 2 * b->tile_dimension, tile_lanes = tile * b->steps * step_lanes + lane * 2;
-    nk_cross_line_t const line = b->lines[column];
-    int const raw = line.mode == nk_cross_line_raw_k;
+    nk_i32_t const base = b->norms[column].exponent / 2;
     nk_u8_t const *code_bytes = (nk_u8_t const *)b->values;
     // TwoSum keeps what each sum of exact products sheds, so cancelling blocks give zero
     nk_f32_t sums[2] = {0, 0}, errors[2] = {0, 0};
@@ -4352,8 +4353,8 @@ NUMKONG_INLINE void nk_dots_scaled_exact_block_sme_(nk_f32_t const *a_values, nk
     }
     nk_u8_t b_scale = fp4 ? b->scales[(tile * b->blocks + block) * b->tile_dimension + lane]
                           : b->scales[packed_column * b->blocks + block];
-    if (fp4 && !raw && b_scale) b_scale = (nk_u8_t)(b_scale + line.base - 31);
-    nk_i32_t a_exponent, b_exponent = line.base;
+    if (fp4 && !raw && b_scale) b_scale = (nk_u8_t)(b_scale + base - 31);
+    nk_i32_t a_exponent, b_exponent = base;
     nk_f32_t const a_mantissa = nk_ue8m0_split_serial_(a_scale, &a_exponent);
     nk_f32_t const b_mantissa = fp4 || raw ? nk_ue8m0_split_serial_(b_scale, &b_exponent) : 1;
     nk_cross_wide_add_serial_(dot, (sums[0] + errors[0]) * (a_mantissa * b_mantissa), a_exponent + b_exponent);
@@ -4367,14 +4368,32 @@ NUMKONG_INLINE void nk_dots_scaled_exact_store_sme_(nk_cross_wide_sum_t dot, nk_
                                                     nk_dots_scaled_sme_columns_t const *b, nk_size_t column,
                                                     nk_f32_t *c_row) NUMKONG_STREAMABLE_ {
     if (wide_row) nk_wide_norm_sme_(a_squares, row_exponent);
-    c_row[column] = nk_scale_f32_serial_(dot.sum, dot.exponent - *row_exponent - b->lines[column].base);
+    c_row[column] = nk_scale_f32_serial_(dot.sum, dot.exponent - *row_exponent - b->norms[column].exponent / 2);
+}
+
+/** Whether packed column @p column of @p b takes the exact path, as @c nk_pack_mx_bases_sme_ marked
+ *  it: a NaN scale, or finite scales spanning past the fold, which rebasing leaves unchanged. */
+NUMKONG_INLINE int nk_dots_scaled_raw_column_sme_(nk_dots_scaled_sme_columns_t const *b, nk_size_t column,
+                                                  int fp4) NUMKONG_STREAMABLE_ {
+    nk_size_t const packed_column = b->first_column + column;
+    nk_size_t const tile = packed_column / b->tile_dimension, lane = packed_column % b->tile_dimension;
+    nk_i32_t low = 255, high = 0;
+    for (nk_size_t block = 0; block < b->blocks; ++block) {
+        nk_i32_t const code = fp4 ? b->scales[(tile * b->blocks + block) * b->tile_dimension + lane]
+                                  : b->scales[packed_column * b->blocks + block];
+        if (code == 255) return 1;
+        if (code == 0) continue;
+        low = code < low ? code : low, high = code > high ? code : high;
+    }
+    return low <= high && high - low > nk_sme_exponent_spread_k;
 }
 
 /** Whether any column of @p b takes the exact path. */
-NUMKONG_INLINE int nk_dots_scaled_wide_columns_sme_(nk_dots_scaled_sme_columns_t const *b,
-                                                    nk_size_t columns) NUMKONG_STREAMABLE_ {
+NUMKONG_INLINE int nk_dots_scaled_wide_columns_sme_(nk_dots_scaled_sme_columns_t const *b, nk_size_t columns,
+                                                    int fp4) NUMKONG_STREAMABLE_ {
     int wide_columns = 0;
-    for (nk_size_t column = 0; column < columns; ++column) wide_columns |= b->lines[column].mode == nk_cross_line_raw_k;
+    for (nk_size_t column = 0; column < columns && !wide_columns; ++column)
+        wide_columns = nk_dots_scaled_raw_column_sme_(b, column, fp4);
     return wide_columns;
 }
 
@@ -4384,14 +4403,14 @@ NUMKONG_INLINE int nk_dots_scaled_wide_columns_sme_(nk_dots_scaled_sme_columns_t
 /** Exact wide dot of an MXFP4 row against packed column @p column of @p b, A's squares in
  *  @p a_squares. */
 NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_cell_mxfp4_sme_(
-    nk_u8_t const *a_codes, nk_u8_t const *a_scales, nk_dots_scaled_sme_columns_t const *b, nk_size_t column,
+    nk_u8_t const *a_codes, nk_u8_t const *a_scales, nk_dots_scaled_sme_columns_t const *b, nk_size_t column, int raw,
     nk_cross_wide_sum_t *a_squares) NUMKONG_STREAMABLE_ {
     nk_f32_t a_values[32];
     nk_cross_wide_sum_t dot = {0, 0}, squares = {0, 0};
     for (nk_size_t block = 0; block < b->blocks; ++block) {
         for (nk_size_t element = 0; element != 32; ++element)
             a_values[element] = nk_e2m1_load_f32_serial_(a_codes, block * 32 + element);
-        nk_dots_scaled_exact_block_sme_(a_values, a_scales[block], b, column, block, 1, &dot, &squares);
+        nk_dots_scaled_exact_block_sme_(a_values, a_scales[block], b, column, block, 1, raw, &dot, &squares);
     }
     *a_squares = squares;
     return dot;
@@ -4401,7 +4420,7 @@ NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_cell_mxfp4_sme_(
 NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp4_sme_(nk_cross_operand_t a, nk_size_t a_stride, nk_size_t rows,
                                                            nk_dots_scaled_sme_columns_t const *b, nk_size_t columns,
                                                            nk_f32_t *c, nk_size_t c_stride) NUMKONG_STREAMABLE_ {
-    int const wide_columns = nk_dots_scaled_wide_columns_sme_(b, columns);
+    int const wide_columns = nk_dots_scaled_wide_columns_sme_(b, columns, 1);
     for (nk_size_t row = 0; row < rows; ++row) {
         nk_u8_t const *a_codes = (nk_u8_t const *)a.elements + row * a_stride;
         nk_u8_t const *a_scales = a.scales + row * a.scales_stride;
@@ -4409,9 +4428,10 @@ NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp4_sme_(nk_cross_operand_t a,
         nk_i32_t row_exponent = nk_mx_base_sme_(a_scales, b->blocks, &wide_row);
         nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
         for (nk_size_t column = 0; column < columns && (wide_row || wide_columns); ++column) {
-            if (!wide_row && b->lines[column].mode != nk_cross_line_raw_k) continue;
+            int const raw = nk_dots_scaled_raw_column_sme_(b, column, 1);
+            if (!wide_row && !raw) continue;
             nk_cross_wide_sum_t a_squares;
-            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_cell_mxfp4_sme_(a_codes, a_scales, b, column,
+            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_cell_mxfp4_sme_(a_codes, a_scales, b, column, raw,
                                                                                  &a_squares);
             nk_dots_scaled_exact_store_sme_(dot, a_squares, wide_row, &row_exponent, b, column, c_row);
         }
@@ -4421,14 +4441,14 @@ NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp4_sme_(nk_cross_operand_t a,
 /** Exact wide dot of an MXFP6 E2M3 row against packed column @p column of @p b, A's squares in
  *  @p a_squares. */
 NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_cell_mxfp6e2m3_sme_(
-    nk_u8_t const *a_codes, nk_u8_t const *a_scales, nk_dots_scaled_sme_columns_t const *b, nk_size_t column,
+    nk_u8_t const *a_codes, nk_u8_t const *a_scales, nk_dots_scaled_sme_columns_t const *b, nk_size_t column, int raw,
     nk_cross_wide_sum_t *a_squares) NUMKONG_STREAMABLE_ {
     nk_f32_t a_values[32];
     nk_cross_wide_sum_t dot = {0, 0}, squares = {0, 0};
     for (nk_size_t block = 0; block < b->blocks; ++block) {
         for (nk_size_t element = 0; element != 32; ++element)
             a_values[element] = nk_e2m3_load_f32_serial_(a_codes, block * 32 + element);
-        nk_dots_scaled_exact_block_sme_(a_values, a_scales[block], b, column, block, 0, &dot, &squares);
+        nk_dots_scaled_exact_block_sme_(a_values, a_scales[block], b, column, block, 0, raw, &dot, &squares);
     }
     *a_squares = squares;
     return dot;
@@ -4438,7 +4458,7 @@ NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_cell_mxfp6e2m3_sme_(
 NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp6e2m3_sme_(nk_cross_operand_t a, nk_size_t a_stride, nk_size_t rows,
                                                                nk_dots_scaled_sme_columns_t const *b, nk_size_t columns,
                                                                nk_f32_t *c, nk_size_t c_stride) NUMKONG_STREAMABLE_ {
-    int const wide_columns = nk_dots_scaled_wide_columns_sme_(b, columns);
+    int const wide_columns = nk_dots_scaled_wide_columns_sme_(b, columns, 0);
     for (nk_size_t row = 0; row < rows; ++row) {
         nk_u8_t const *a_codes = (nk_u8_t const *)a.elements + row * a_stride;
         nk_u8_t const *a_scales = a.scales + row * a.scales_stride;
@@ -4446,9 +4466,10 @@ NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp6e2m3_sme_(nk_cross_operand_
         nk_i32_t row_exponent = nk_mx_base_sme_(a_scales, b->blocks, &wide_row);
         nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
         for (nk_size_t column = 0; column < columns && (wide_row || wide_columns); ++column) {
-            if (!wide_row && b->lines[column].mode != nk_cross_line_raw_k) continue;
+            int const raw = nk_dots_scaled_raw_column_sme_(b, column, 0);
+            if (!wide_row && !raw) continue;
             nk_cross_wide_sum_t a_squares;
-            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_cell_mxfp6e2m3_sme_(a_codes, a_scales, b, column,
+            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_cell_mxfp6e2m3_sme_(a_codes, a_scales, b, column, raw,
                                                                                      &a_squares);
             nk_dots_scaled_exact_store_sme_(dot, a_squares, wide_row, &row_exponent, b, column, c_row);
         }
@@ -4458,14 +4479,14 @@ NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp6e2m3_sme_(nk_cross_operand_
 /** Exact wide dot of an MXFP6 E3M2 row against packed column @p column of @p b, A's squares in
  *  @p a_squares. */
 NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_cell_mxfp6e3m2_sme_(
-    nk_u8_t const *a_codes, nk_u8_t const *a_scales, nk_dots_scaled_sme_columns_t const *b, nk_size_t column,
+    nk_u8_t const *a_codes, nk_u8_t const *a_scales, nk_dots_scaled_sme_columns_t const *b, nk_size_t column, int raw,
     nk_cross_wide_sum_t *a_squares) NUMKONG_STREAMABLE_ {
     nk_f32_t a_values[32];
     nk_cross_wide_sum_t dot = {0, 0}, squares = {0, 0};
     for (nk_size_t block = 0; block < b->blocks; ++block) {
         for (nk_size_t element = 0; element != 32; ++element)
             a_values[element] = nk_e3m2_load_f32_serial_(a_codes, block * 32 + element);
-        nk_dots_scaled_exact_block_sme_(a_values, a_scales[block], b, column, block, 0, &dot, &squares);
+        nk_dots_scaled_exact_block_sme_(a_values, a_scales[block], b, column, block, 0, raw, &dot, &squares);
     }
     *a_squares = squares;
     return dot;
@@ -4475,7 +4496,7 @@ NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_cell_mxfp6e3m2_sme_(
 NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp6e3m2_sme_(nk_cross_operand_t a, nk_size_t a_stride, nk_size_t rows,
                                                                nk_dots_scaled_sme_columns_t const *b, nk_size_t columns,
                                                                nk_f32_t *c, nk_size_t c_stride) NUMKONG_STREAMABLE_ {
-    int const wide_columns = nk_dots_scaled_wide_columns_sme_(b, columns);
+    int const wide_columns = nk_dots_scaled_wide_columns_sme_(b, columns, 0);
     for (nk_size_t row = 0; row < rows; ++row) {
         nk_u8_t const *a_codes = (nk_u8_t const *)a.elements + row * a_stride;
         nk_u8_t const *a_scales = a.scales + row * a.scales_stride;
@@ -4483,9 +4504,10 @@ NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp6e3m2_sme_(nk_cross_operand_
         nk_i32_t row_exponent = nk_mx_base_sme_(a_scales, b->blocks, &wide_row);
         nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
         for (nk_size_t column = 0; column < columns && (wide_row || wide_columns); ++column) {
-            if (!wide_row && b->lines[column].mode != nk_cross_line_raw_k) continue;
+            int const raw = nk_dots_scaled_raw_column_sme_(b, column, 0);
+            if (!wide_row && !raw) continue;
             nk_cross_wide_sum_t a_squares;
-            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_cell_mxfp6e3m2_sme_(a_codes, a_scales, b, column,
+            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_cell_mxfp6e3m2_sme_(a_codes, a_scales, b, column, raw,
                                                                                      &a_squares);
             nk_dots_scaled_exact_store_sme_(dot, a_squares, wide_row, &row_exponent, b, column, c_row);
         }
@@ -4495,14 +4517,14 @@ NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp6e3m2_sme_(nk_cross_operand_
 /** Exact wide dot of an MXFP8 E4M3 row against packed column @p column of @p b, A's squares in
  *  @p a_squares. */
 NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_cell_mxfp8e4m3_sme_(
-    nk_u8_t const *a_codes, nk_u8_t const *a_scales, nk_dots_scaled_sme_columns_t const *b, nk_size_t column,
+    nk_u8_t const *a_codes, nk_u8_t const *a_scales, nk_dots_scaled_sme_columns_t const *b, nk_size_t column, int raw,
     nk_cross_wide_sum_t *a_squares) NUMKONG_STREAMABLE_ {
     nk_f32_t a_values[32];
     nk_cross_wide_sum_t dot = {0, 0}, squares = {0, 0};
     for (nk_size_t block = 0; block < b->blocks; ++block) {
         for (nk_size_t element = 0; element != 32; ++element)
             a_values[element] = nk_e4m3_load_f32_serial_(a_codes, block * 32 + element);
-        nk_dots_scaled_exact_block_sme_(a_values, a_scales[block], b, column, block, 0, &dot, &squares);
+        nk_dots_scaled_exact_block_sme_(a_values, a_scales[block], b, column, block, 0, raw, &dot, &squares);
     }
     *a_squares = squares;
     return dot;
@@ -4512,7 +4534,7 @@ NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_cell_mxfp8e4m3_sme_(
 NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp8e4m3_sme_(nk_cross_operand_t a, nk_size_t a_stride, nk_size_t rows,
                                                                nk_dots_scaled_sme_columns_t const *b, nk_size_t columns,
                                                                nk_f32_t *c, nk_size_t c_stride) NUMKONG_STREAMABLE_ {
-    int const wide_columns = nk_dots_scaled_wide_columns_sme_(b, columns);
+    int const wide_columns = nk_dots_scaled_wide_columns_sme_(b, columns, 0);
     for (nk_size_t row = 0; row < rows; ++row) {
         nk_u8_t const *a_codes = (nk_u8_t const *)a.elements + row * a_stride;
         nk_u8_t const *a_scales = a.scales + row * a.scales_stride;
@@ -4520,9 +4542,10 @@ NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp8e4m3_sme_(nk_cross_operand_
         nk_i32_t row_exponent = nk_mx_base_sme_(a_scales, b->blocks, &wide_row);
         nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
         for (nk_size_t column = 0; column < columns && (wide_row || wide_columns); ++column) {
-            if (!wide_row && b->lines[column].mode != nk_cross_line_raw_k) continue;
+            int const raw = nk_dots_scaled_raw_column_sme_(b, column, 0);
+            if (!wide_row && !raw) continue;
             nk_cross_wide_sum_t a_squares;
-            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_cell_mxfp8e4m3_sme_(a_codes, a_scales, b, column,
+            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_cell_mxfp8e4m3_sme_(a_codes, a_scales, b, column, raw,
                                                                                      &a_squares);
             nk_dots_scaled_exact_store_sme_(dot, a_squares, wide_row, &row_exponent, b, column, c_row);
         }
@@ -4532,14 +4555,14 @@ NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp8e4m3_sme_(nk_cross_operand_
 /** Exact wide dot of an MXFP8 E5M2 row against packed column @p column of @p b, A's squares in
  *  @p a_squares. */
 NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_cell_mxfp8e5m2_sme_(
-    nk_u8_t const *a_codes, nk_u8_t const *a_scales, nk_dots_scaled_sme_columns_t const *b, nk_size_t column,
+    nk_u8_t const *a_codes, nk_u8_t const *a_scales, nk_dots_scaled_sme_columns_t const *b, nk_size_t column, int raw,
     nk_cross_wide_sum_t *a_squares) NUMKONG_STREAMABLE_ {
     nk_f32_t a_values[32];
     nk_cross_wide_sum_t dot = {0, 0}, squares = {0, 0};
     for (nk_size_t block = 0; block < b->blocks; ++block) {
         for (nk_size_t element = 0; element != 32; ++element)
             a_values[element] = nk_e5m2_load_f32_serial_(a_codes, block * 32 + element);
-        nk_dots_scaled_exact_block_sme_(a_values, a_scales[block], b, column, block, 0, &dot, &squares);
+        nk_dots_scaled_exact_block_sme_(a_values, a_scales[block], b, column, block, 0, raw, &dot, &squares);
     }
     *a_squares = squares;
     return dot;
@@ -4549,7 +4572,7 @@ NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_cell_mxfp8e5m2_sme_(
 NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp8e5m2_sme_(nk_cross_operand_t a, nk_size_t a_stride, nk_size_t rows,
                                                                nk_dots_scaled_sme_columns_t const *b, nk_size_t columns,
                                                                nk_f32_t *c, nk_size_t c_stride) NUMKONG_STREAMABLE_ {
-    int const wide_columns = nk_dots_scaled_wide_columns_sme_(b, columns);
+    int const wide_columns = nk_dots_scaled_wide_columns_sme_(b, columns, 0);
     for (nk_size_t row = 0; row < rows; ++row) {
         nk_u8_t const *a_codes = (nk_u8_t const *)a.elements + row * a_stride;
         nk_u8_t const *a_scales = a.scales + row * a.scales_stride;
@@ -4557,9 +4580,10 @@ NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp8e5m2_sme_(nk_cross_operand_
         nk_i32_t row_exponent = nk_mx_base_sme_(a_scales, b->blocks, &wide_row);
         nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
         for (nk_size_t column = 0; column < columns && (wide_row || wide_columns); ++column) {
-            if (!wide_row && b->lines[column].mode != nk_cross_line_raw_k) continue;
+            int const raw = nk_dots_scaled_raw_column_sme_(b, column, 0);
+            if (!wide_row && !raw) continue;
             nk_cross_wide_sum_t a_squares;
-            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_cell_mxfp8e5m2_sme_(a_codes, a_scales, b, column,
+            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_cell_mxfp8e5m2_sme_(a_codes, a_scales, b, column, raw,
                                                                                      &a_squares);
             nk_dots_scaled_exact_store_sme_(dot, a_squares, wide_row, &row_exponent, b, column, c_row);
         }
@@ -4568,16 +4592,16 @@ NUMKONG_INLINE void nk_dots_scaled_exact_packed_mxfp8e5m2_sme_(nk_cross_operand_
 
 /** Finishes @p count relative dots of one row in place: times @p mantissa and two to the power of
  *  @p row_exponent plus each column's base in @p lines, rounding once. A structure load splits the
- *  lines into norms and words whose low halves are the bases. */
+ *  lines into norms and exponents, twice the bases. */
 NUMKONG_INLINE void nk_dots_from_relative_sme_streaming_(nk_f32_t *dots, nk_size_t count, nk_f32_t mantissa,
                                                          nk_i32_t row_exponent,
-                                                         nk_cross_line_t const *lines) NUMKONG_STREAMING_ {
+                                                         nk_cross_wide_sum_t const *lines) NUMKONG_STREAMING_ {
     for (nk_size_t column = 0; column < count; column += svcntw()) {
         svbool_t const predicate_b32x = svwhilelt_b32_u64(column, count);
         svfloat32_t const dots_f32x = svmul_n_f32_x(predicate_b32x, svld1_f32(predicate_b32x, dots + column), mantissa);
         svint32x2_t const lines_i32x2 = svld2_s32(predicate_b32x, (nk_i32_t const *)(lines + column));
         svint32_t const exponents_i32x = svadd_n_s32_x(
-            predicate_b32x, svexth_s32_x(predicate_b32x, svget2_s32(lines_i32x2, 1)), row_exponent);
+            predicate_b32x, svasr_n_s32_x(predicate_b32x, svget2_s32(lines_i32x2, 1), 1), row_exponent);
         svst1_f32(predicate_b32x, dots + column, svscale_f32_x(predicate_b32x, dots_f32x, exponents_i32x));
     }
 }
@@ -4607,14 +4631,14 @@ NUMKONG_OUTLINED void nk_dots_packed_finalize_nvfp4_sme_streaming_(nk_cross_oper
                                                                    nk_size_t depth,
                                                                    nk_size_t c_stride) NUMKONG_STREAMING_ {
     nk_dots_scaled_sme_columns_t b = nk_dots_scaled_columns_sme_(b_packed, 16, 4);
-    b.lines += first_column, b.first_column = first_column;
+    b.norms += first_column, b.first_column = first_column;
     nk_i32_t exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &exponent) *
                               b.mantissa;
     nk_unused_(a_stride), nk_unused_(depth);
     for (nk_size_t row = 0; row < rows; ++row)
         nk_dots_from_relative_sme_streaming_((nk_f32_t *)((nk_byte_t *)c + row * c_stride), columns, mantissa,
-                                             exponent + b.exponent, b.lines);
+                                             exponent + b.exponent, b.norms);
 }
 
 /** Finishes symmetric NVFP4 dots: times the tensor scale squared. */
@@ -4642,14 +4666,14 @@ NUMKONG_OUTLINED void nk_dots_packed_finalize_mxfp4_sme_streaming_(nk_cross_oper
                                                                    nk_size_t depth,
                                                                    nk_size_t c_stride) NUMKONG_STREAMING_ {
     nk_dots_scaled_sme_columns_t b = nk_dots_scaled_columns_sme_(b_packed, 32, 4);
-    b.lines += first_column, b.first_column = first_column;
+    b.norms += first_column, b.first_column = first_column;
     nk_dots_scaled_exact_packed_mxfp4_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     for (nk_size_t row = 0; row < rows; ++row) {
         int wide;
         nk_i32_t exponent = nk_mx_base_sme_(a.scales + row * a.scales_stride, depth / 32, &wide);
         if (wide) nk_dots_scaled_row_mxfp4_sme_(a, a_stride, row, depth, &exponent);
         nk_dots_from_relative_sme_streaming_((nk_f32_t *)((nk_byte_t *)c + row * c_stride), columns, 1, exponent,
-                                             b.lines);
+                                             b.norms);
     }
 }
 
@@ -4660,14 +4684,14 @@ NUMKONG_OUTLINED void nk_dots_packed_finalize_mxfp6e2m3_sme_streaming_(nk_cross_
                                                                        nk_size_t columns, nk_size_t depth,
                                                                        nk_size_t c_stride) NUMKONG_STREAMING_ {
     nk_dots_scaled_sme_columns_t b = nk_dots_scaled_columns_sme_(b_packed, 32, 8);
-    b.lines += first_column, b.first_column = first_column;
+    b.norms += first_column, b.first_column = first_column;
     nk_dots_scaled_exact_packed_mxfp6e2m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     for (nk_size_t row = 0; row < rows; ++row) {
         int wide;
         nk_i32_t exponent = nk_mx_base_sme_(a.scales + row * a.scales_stride, depth / 32, &wide);
         if (wide) nk_dots_scaled_row_mxfp6e2m3_sme_(a, a_stride, row, depth, &exponent);
         nk_dots_from_relative_sme_streaming_((nk_f32_t *)((nk_byte_t *)c + row * c_stride), columns, 1, exponent,
-                                             b.lines);
+                                             b.norms);
     }
 }
 
@@ -4678,14 +4702,14 @@ NUMKONG_OUTLINED void nk_dots_packed_finalize_mxfp6e3m2_sme_streaming_(nk_cross_
                                                                        nk_size_t columns, nk_size_t depth,
                                                                        nk_size_t c_stride) NUMKONG_STREAMING_ {
     nk_dots_scaled_sme_columns_t b = nk_dots_scaled_columns_sme_(b_packed, 32, 8);
-    b.lines += first_column, b.first_column = first_column;
+    b.norms += first_column, b.first_column = first_column;
     nk_dots_scaled_exact_packed_mxfp6e3m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     for (nk_size_t row = 0; row < rows; ++row) {
         int wide;
         nk_i32_t exponent = nk_mx_base_sme_(a.scales + row * a.scales_stride, depth / 32, &wide);
         if (wide) nk_dots_scaled_row_mxfp6e3m2_sme_(a, a_stride, row, depth, &exponent);
         nk_dots_from_relative_sme_streaming_((nk_f32_t *)((nk_byte_t *)c + row * c_stride), columns, 1, exponent,
-                                             b.lines);
+                                             b.norms);
     }
 }
 
@@ -4696,14 +4720,14 @@ NUMKONG_OUTLINED void nk_dots_packed_finalize_mxfp8e4m3_sme_streaming_(nk_cross_
                                                                        nk_size_t columns, nk_size_t depth,
                                                                        nk_size_t c_stride) NUMKONG_STREAMING_ {
     nk_dots_scaled_sme_columns_t b = nk_dots_scaled_columns_sme_(b_packed, 32, 8);
-    b.lines += first_column, b.first_column = first_column;
+    b.norms += first_column, b.first_column = first_column;
     nk_dots_scaled_exact_packed_mxfp8e4m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     for (nk_size_t row = 0; row < rows; ++row) {
         int wide;
         nk_i32_t exponent = nk_mx_base_sme_(a.scales + row * a.scales_stride, depth / 32, &wide);
         if (wide) nk_dots_scaled_row_mxfp8e4m3_sme_(a, a_stride, row, depth, &exponent);
         nk_dots_from_relative_sme_streaming_((nk_f32_t *)((nk_byte_t *)c + row * c_stride), columns, 1, exponent,
-                                             b.lines);
+                                             b.norms);
     }
 }
 
@@ -4714,14 +4738,14 @@ NUMKONG_OUTLINED void nk_dots_packed_finalize_mxfp8e5m2_sme_streaming_(nk_cross_
                                                                        nk_size_t columns, nk_size_t depth,
                                                                        nk_size_t c_stride) NUMKONG_STREAMING_ {
     nk_dots_scaled_sme_columns_t b = nk_dots_scaled_columns_sme_(b_packed, 32, 8);
-    b.lines += first_column, b.first_column = first_column;
+    b.norms += first_column, b.first_column = first_column;
     nk_dots_scaled_exact_packed_mxfp8e5m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     for (nk_size_t row = 0; row < rows; ++row) {
         int wide;
         nk_i32_t exponent = nk_mx_base_sme_(a.scales + row * a.scales_stride, depth / 32, &wide);
         if (wide) nk_dots_scaled_row_mxfp8e5m2_sme_(a, a_stride, row, depth, &exponent);
         nk_dots_from_relative_sme_streaming_((nk_f32_t *)((nk_byte_t *)c + row * c_stride), columns, 1, exponent,
-                                             b.lines);
+                                             b.norms);
     }
 }
 

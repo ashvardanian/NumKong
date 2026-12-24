@@ -1317,6 +1317,13 @@ NUMKONG_DEVICE void nk_ue4m3x4_to_f16x4_ampere_(nk_u32_t scales, nk_u32_t *low, 
     *low = nk_f16x2_multiply_ampere_(*low, 0x5C005C00u), *high = nk_f16x2_multiply_ampere_(*high, 0x5C005C00u);
 }
 
+/** Up to four UE4M3 scales, one a byte, without their unused top bits and with each NaN one zeroed,
+ *  so a V block of NaN scale weighs as zeros. */
+NUMKONG_DEVICE nk_u32_t nk_ue4m3x4_nans_to_zeros_ampere_(nk_u32_t scales) {
+    nk_u32_t const nan_bytes = ((scales & 0x7F7F7F7Fu) + 0x01010101u) & 0x80808080u;
+    return scales & 0x7F7F7F7Fu & ~(nan_bytes - (nan_bytes >> 7));
+}
+
 /** Stages the block's NVFP4 query rows as the pack lays out K rows: E2M1 codes, the UE4M3 scales
  *  of their 16-element blocks, then zeros. */
 NUMKONG_DEVICE void nk_attention_stage_queries_nvfp4_ampere_(nk_attention_arguments_t const *arguments,
@@ -1481,22 +1488,28 @@ NUMKONG_DEVICE void nk_attention_decode_keys_nvfp4_ampere_(nk_attention_frame_am
  *  Each unit of work takes 16 positions and 4 depth rows of one 16-element block, so it converts
  *  the 16 block scales once for 4 rows. A code byte holds slots 2k and 2k + 1, which
  *  @c nk_attention_slot_simt_ fills with positions 2t + 8h and 2t + 8h + 1 for k = 2t + h.
+ *  Blocks of NaN scale decode as zeros, and the result is whether this thread met one, for
+ *  @c nk_attention_value_nans_nvfp4_ampere_.
  */
-NUMKONG_DEVICE void nk_attention_decode_values_nvfp4_ampere_(nk_byte_t const *codes, unsigned value_stride,
-                                                             nk_byte_t const *value_scales, unsigned depth,
-                                                             unsigned panel, nk_byte_t *decoded) {
+NUMKONG_DEVICE int nk_attention_decode_values_nvfp4_ampere_(nk_byte_t const *codes, unsigned value_stride,
+                                                            nk_byte_t const *value_scales, unsigned depth,
+                                                            unsigned panel, nk_byte_t *decoded) {
     unsigned const blocks = depth / 16, position_groups = panel / 16, units = blocks * position_groups * 4;
+    int nans = 0;
     for (unsigned unit = threadIdx.x; unit < units; unit += nk_attention_threads_k) {
         unsigned const quarter = unit & 3, block = (unit >> 2) % blocks, position_group = (unit >> 2) / blocks;
         unsigned const rotation = nk_attention_decoded_rows_rotation_simt_(unit);
         nk_byte_t const *scales = value_scales + position_group * 16 * blocks + block;
         nk_u32_t scale_pairs[8];
 #pragma unroll 4
-        for (unsigned four = 0; four != 4; ++four)
-            nk_ue4m3x4_to_f16x4_ampere_(scales[four * 4 * blocks] | ((nk_u32_t)scales[(four * 4 + 1) * blocks] << 8) |
-                                            ((nk_u32_t)scales[(four * 4 + 2) * blocks] << 16) |
-                                            ((nk_u32_t)scales[(four * 4 + 3) * blocks] << 24),
-                                        &scale_pairs[four * 2], &scale_pairs[four * 2 + 1]);
+        for (unsigned four = 0; four != 4; ++four) {
+            nk_u32_t const scale_codes = scales[four * 4 * blocks] | ((nk_u32_t)scales[(four * 4 + 1) * blocks] << 8) |
+                                         ((nk_u32_t)scales[(four * 4 + 2) * blocks] << 16) |
+                                         ((nk_u32_t)scales[(four * 4 + 3) * blocks] << 24);
+            nk_u32_t const finite = nk_ue4m3x4_nans_to_zeros_ampere_(scale_codes);
+            nans |= finite != (scale_codes & 0x7F7F7F7Fu);
+            nk_ue4m3x4_to_f16x4_ampere_(finite, &scale_pairs[four * 2], &scale_pairs[four * 2 + 1]);
+        }
 #pragma unroll 4
         for (unsigned row = 0; row != 4; ++row) {
             unsigned const element = block * 16 + quarter * 4 + ((row + rotation) & 3);
@@ -1522,6 +1535,7 @@ NUMKONG_DEVICE void nk_attention_decode_values_nvfp4_ampere_(nk_byte_t const *co
                        nk_swizzled_offset_xor_line_simt_((chunk + 1) >> 3, ((chunk + 1) & 7) << 4, 128)) = second;
         }
     }
+    return nans;
 }
 
 /** @c nk_attention_fragment_values_nvfp4_blackwellrtx_ with the codes widened by table. */
@@ -1531,10 +1545,11 @@ NUMKONG_DEVICE void nk_attention_fragment_values_nvfp4_ampere_(nk_byte_t const *
     unsigned const lane = threadIdx.x & 31, group = lane >> 2, quad = lane & 3;
     nk_byte_t const *quad_scales = scales + quad * 2 * scale_stride;
     nk_u32_t low_scales, high_scales;
-    nk_ue4m3x4_to_f16x4_ampere_(quad_scales[0] | ((nk_u32_t)quad_scales[scale_stride] << 8) |
-                                    ((nk_u32_t)quad_scales[8 * scale_stride] << 16) |
-                                    ((nk_u32_t)quad_scales[9 * scale_stride] << 24),
-                                &low_scales, &high_scales);
+    nk_ue4m3x4_to_f16x4_ampere_(
+        nk_ue4m3x4_nans_to_zeros_ampere_(quad_scales[0] | ((nk_u32_t)quad_scales[scale_stride] << 8) |
+                                         ((nk_u32_t)quad_scales[8 * scale_stride] << 16) |
+                                         ((nk_u32_t)quad_scales[9 * scale_stride] << 24)),
+        &low_scales, &high_scales);
 #pragma unroll 2
     for (unsigned tile = 0; tile != 2; ++tile) {
         nk_u32_t low, high;
@@ -1640,6 +1655,37 @@ NUMKONG_DEVICE void nk_attention_warp_values_nvfp4_ampere_(nk_attention_frame_am
             value_scales + frame->chunk_offset * blocks + pair, blocks, fragment);
         nk_mma_f16_ampere_(output[pair * 2], probabilities, fragment[0], fragment[1]);
         nk_mma_f16_ampere_(output[pair * 2 + 1], probabilities, fragment[2], fragment[3]);
+    }
+}
+
+/** Sets to NaN this warp's outputs in each V block whose UE4M3 scale is NaN at a position of the
+ *  chunk from @p chunk_begin that the output's row sees, as the NVFP4 V decoders weigh such blocks
+ *  as zeros. @p scales holds the chunk's block scales, @p depth / 16 bytes a position. */
+NUMKONG_DEVICE void nk_attention_value_nans_nvfp4_ampere_(nk_attention_frame_ampere_t const *frame, unsigned groups,
+                                                          nk_attention_work_t const *work, unsigned chunk_begin,
+                                                          nk_byte_t const *scales, unsigned depth, unsigned max_tiles,
+                                                          nk_fui32_t output[][4]) {
+    unsigned const lane = threadIdx.x & 31, group = lane >> 2, blocks = depth / 16;
+    unsigned const chunk_keys = groups * nk_attention_group_ampere_k;
+#pragma unroll nk_attention_tiles_ampere_k / 2
+    for (unsigned pair = 0; pair != nk_attention_tiles_ampere_k / 2; ++pair) {
+        if (pair >= max_tiles / 2 || pair >= blocks) continue;
+        nk_u32_t const low = __ballot_sync(0xFFFFFFFFu,
+                                           lane < chunk_keys && (scales[lane * blocks + pair] & 0x7Fu) == 0x7Fu);
+        nk_u32_t const high = __ballot_sync(
+            0xFFFFFFFFu, lane + 32 < chunk_keys && (scales[(lane + 32) * blocks + pair] & 0x7Fu) == 0x7Fu);
+        if (!(low | high)) continue;
+#pragma unroll 2
+        for (unsigned half = 0; half != 2; ++half) {
+            unsigned const local = frame->warp_row_base + group + half * 8;
+            if (local >= work->row_count) continue;
+            nk_i64_t const row = nk_attention_row_position_simt_(work, local, frame->length);
+            if (!((nk_diagonal_band_row_mask_simt_(frame->band, row, chunk_begin, frame->length) & low) |
+                  (nk_diagonal_band_row_mask_simt_(frame->band, row, chunk_begin + 32, frame->length) & high)))
+                continue;
+            output[pair * 2][half * 2].u = output[pair * 2][half * 2 + 1].u = 0x7FC00000u;
+            output[pair * 2 + 1][half * 2].u = output[pair * 2 + 1][half * 2 + 1].u = 0x7FC00000u;
+        }
     }
 }
 
@@ -1776,10 +1822,12 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_ampere_(nk_attention_width_t width,
 
         // Every warp is done with the widened K, or with the K codes this refills.
         __syncthreads();
+        int value_nans = positions;
         if (!positions) {
-            nk_attention_decode_values_nvfp4_ampere_(values, value_stride, value_scales, depth, frame.panel, decoded);
+            value_nans = nk_attention_decode_values_nvfp4_ampere_(values, value_stride, value_scales, depth,
+                                                                  frame.panel, decoded);
             // Every warp sees the widened V, and none reads the V codes this refills.
-            __syncthreads();
+            value_nans = __syncthreads_or(value_nans);
             if (panel_index + 1 < frame.panel_end) {
                 nk_attention_stage_columns_ampere_(values, frame.values_plane, frame.positions_padded / 2,
                                                    next_position / 2, frame.panel / 2, depth);
@@ -1796,6 +1844,12 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_ampere_(nk_attention_width_t width,
             nk_attention_warp_values_nvfp4_ampere_(&frame, depth, max_tiles, values, value_stride, value_scales,
                                                    probabilities[0], output);
         else nk_attention_panel_values_nvfp4_ampere_(&frame, groups, depth, max_tiles, decoded, probabilities, output);
+        // The rows split restages its V scales by now, so it reads the plane's
+        if (value_nans)
+            nk_attention_value_nans_nvfp4_ampere_(
+                &frame, groups, work, chunk_begin,
+                positions ? value_scales + frame.chunk_offset * blocks : value_scales_plane + panel_position * blocks,
+                depth, max_tiles, output);
     }
 
     nk_attention_finish_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
