@@ -79,6 +79,13 @@ error_stats_t test_sqeuclidean(typename scalar_type_::sqeuclidean_kernel_t kerne
         result_t result;
         stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
         stats.expect_true(std::isinf(result.raw_) && result.raw_ > 0, "overflowing squares give +inf");
+        // Finite squares, 4 of which overflow: for some counts a lane does so at its last addition
+        std::fill_n(a_values, n,
+                    narrow<scalar_t>(std::ldexp(1.0, std::numeric_limits<result_t>::max_exponent / 2 - 1)).raw_);
+        for (std::size_t count = 4; count <= n; ++count) {
+            stats.expect_status(kernel(a_values, b_values, count, &result.raw_, nullptr));
+            stats.expect_true(std::isinf(result.raw_) && result.raw_ > 0, "overflowing sums give +inf");
+        }
         if (n >= 2) {
             // The second pair's difference cancels in a² + b² − 2ab beside the equal first pair
             std::fill_n(a_values, n, narrow<scalar_t>(0.0).raw_);

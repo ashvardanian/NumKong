@@ -64,8 +64,10 @@ extern "C" {
  */
 NUMKONG_INLINE nk_f64_t nk_dot_stable_sum_f64_sve_(svbool_t predicate_b64x, svfloat64_t sum_f64x,
                                                    svfloat64_t compensation) {
-    // Zero NaN compensation lanes, which overflow leaves beside infinite sums
-    compensation = svsel_f64(svcmpuo_f64(predicate_b64x, compensation, compensation), svdup_n_f64(0.0), compensation);
+    // Zero the compensation lanes that overflow leaves beside infinite sums. Neumaier's update
+    // makes them -inf at the addition that overflows, and NaN only at the next.
+    compensation = svsel_f64(svaclt_n_f64(predicate_b64x, compensation, NUMKONG_F64_INF), compensation,
+                             svdup_n_f64(0.0));
     // Stage 0: TwoSum merge of sum + compensation (parallel across all active lanes)
     svfloat64_t tentative_sum_f64x = svadd_f64_x(predicate_b64x, sum_f64x, compensation);
     svfloat64_t virtual_addend_f64x = svsub_f64_x(predicate_b64x, tentative_sum_f64x, sum_f64x);
