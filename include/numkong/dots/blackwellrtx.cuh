@@ -970,7 +970,7 @@ NUMKONG_DEVICE void nk_cross_tile_store_scaled_blackwellrtx_(
             if (slot) continue;
             nk_size_t column_begin, column_end;
             nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-            nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+            nk_f32_t *output = (nk_f32_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);
             nk_cross_scaled_write_blackwellrtx_(output + column, results, column, column_begin, column_end, vectors);
         }
     }

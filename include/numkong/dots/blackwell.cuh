@@ -2525,7 +2525,7 @@ NUMKONG_DEVICE void nk_cross_finish_sums_blackwell_(nk_cross_schedule_blackwell_
 NUMKONG_DEVICE void nk_cross_store_sums_blackwell_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *shape,
                                                    nk_u32_t const bits[32], nk_size_t row, nk_size_t first_column,
                                                    unsigned tile_columns_left) {
-    nk_u32_t *const output = (nk_u32_t *)((nk_byte_t *)shape->c + row * shape->c_stride) + first_column;
+    nk_u32_t *const output = (nk_u32_t *)nk_advance_bytes_(shape->c, row * shape->c_stride) + first_column;
     nk_size_t column_begin, column_end;
     nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, shape->column_count, &column_begin, &column_end);
     nk_size_t const begin = column_begin > first_column ? column_begin - first_column : 0;
@@ -4678,7 +4678,8 @@ static __global__ void __launch_bounds__(nk_cross_threads_simt_k, 1)
         nk_size_t const row = arguments.rows_begin + index / arguments.column_count;
         nk_size_t const column = index % arguments.column_count;
         if (upper && column < row) continue;
-        ((nk_f32_t *)((nk_byte_t *)arguments.c + row * arguments.c_stride))[column] = value;
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(arguments.c, row * arguments.c_stride);
+        c_row[column] = value;
     }
 }
 

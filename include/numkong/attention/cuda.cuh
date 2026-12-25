@@ -505,9 +505,10 @@ NUMKONG_DEVICE nk_f32_t nk_attention_backward_recenter_cuda_(nk_attention_backwa
                                                              nk_byte_t const *value_row, nk_f32_t score_gradient,
                                                              nk_f32_t weight, unsigned lane, unsigned lanes) {
     nk_size_t const depth = arguments->depth, row_offset = token * arguments->output_stride;
-    nk_f32_t const *output_row = (nk_f32_t const *)((nk_byte_t const *)arguments->output + row_offset) + head * depth;
+    nk_f32_t const *output_row = (nk_f32_t const *)nk_advance_bytes_const_(arguments->output, row_offset) +
+                                 head * depth;
     nk_f32_t const *output_gradient_row =
-        (nk_f32_t const *)((nk_byte_t const *)arguments->output_gradient + row_offset) + head * depth;
+        (nk_f32_t const *)nk_advance_bytes_const_(arguments->output_gradient, row_offset) + head * depth;
     // Exponents and the non-finite flag travel as F32, exact for these small integers
     nk_f32_t largest = -(1 << 30), special = 0;
     for (nk_size_t element = lane; element < depth; element += lanes) {
@@ -572,8 +573,8 @@ NUMKONG_DEVICE void nk_attention_backward_pair_bf16_cuda_(nk_attention_backward_
     nk_size_t const token = arguments->query_offsets[task->segment] + row;
     unsigned char const *query_row = arguments->queries + token * arguments->query_stride +
                                      head * depth * element_bytes;
-    nk_f32_t const *output_gradient_row = (nk_f32_t const *)((unsigned char const *)arguments->output_gradient +
-                                                             token * arguments->output_stride) +
+    nk_f32_t const *output_gradient_row = (nk_f32_t const *)nk_advance_bytes_const_(arguments->output_gradient,
+                                                                                    token * arguments->output_stride) +
                                           head * depth;
     unsigned char const *key_row = task->keys_plane + position * row_bytes;
     nk_f32_t const score = nk_attention_score_bf16_cuda_(query_row, key_row, depth, lane, lanes);
@@ -610,10 +611,10 @@ NUMKONG_DEVICE nk_f32_t nk_attention_backward_row_dot_cuda_(nk_attention_backwar
                                                             nk_size_t row, unsigned lane, unsigned lanes) {
     nk_size_t const token = arguments->query_offsets[task->segment] + row, depth = arguments->depth;
     nk_size_t const row_offset = token * arguments->output_stride;
-    nk_f32_t const *output_row = (nk_f32_t const *)((unsigned char const *)arguments->output + row_offset) +
+    nk_f32_t const *output_row = (nk_f32_t const *)nk_advance_bytes_const_(arguments->output, row_offset) +
                                  head * depth;
     nk_f32_t const *output_gradient_row =
-        (nk_f32_t const *)((unsigned char const *)arguments->output_gradient + row_offset) + head * depth;
+        (nk_f32_t const *)nk_advance_bytes_const_(arguments->output_gradient, row_offset) + head * depth;
     nk_f32_t sum = 0;
     for (nk_size_t element = lane; element < depth; element += lanes)
         sum = fmaf(output_gradient_row[element], output_row[element], sum);
@@ -652,8 +653,9 @@ NUMKONG_DEVICE void nk_attention_backward_query_bf16_cuda_(nk_attention_backward
                                                            nk_size_t row_bytes, nk_size_t head, nk_size_t row,
                                                            unsigned lane, unsigned lanes) {
     nk_size_t const depth = arguments->depth, token = arguments->query_offsets[task->segment] + row;
-    nk_f32_t *query_gradient =
-        (nk_f32_t *)((nk_byte_t *)arguments->query_gradient + token * arguments->query_gradient_stride) + head * depth;
+    nk_f32_t *query_gradient = (nk_f32_t *)nk_advance_bytes_(arguments->query_gradient,
+                                                             token * arguments->query_gradient_stride) +
+                               head * depth;
     for (nk_size_t element = lane; element < depth; element += lanes) query_gradient[element] = 0;
     nk_size_t key_begin, key_end;
     nk_diagonal_band_row_range_simt_(arguments->band, task->first_band_row + (nk_i64_t)row, task->length, &key_begin,

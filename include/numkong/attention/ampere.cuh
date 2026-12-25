@@ -2089,9 +2089,9 @@ NUMKONG_DEVICE void nk_attention_backward_stage_rows_ampere_(
             query_rows[row] = (nk_u16_t const *)(arguments->queries + tokens[row] * arguments->query_stride) +
                               heads[row] * depth;
             nk_size_t const offset = tokens[row] * arguments->output_stride;
-            output_rows[row] = (nk_f32_t const *)((unsigned char const *)arguments->output + offset) +
+            output_rows[row] = (nk_f32_t const *)nk_advance_bytes_const_(arguments->output, offset) +
                                heads[row] * depth;
-            gradient_rows[row] = (nk_f32_t const *)((unsigned char const *)arguments->output_gradient + offset) +
+            gradient_rows[row] = (nk_f32_t const *)nk_advance_bytes_const_(arguments->output_gradient, offset) +
                                  heads[row] * depth;
             dots[row] = 0;
         }
@@ -2153,11 +2153,12 @@ NUMKONG_DEVICE void nk_attention_backward_prepare_ampere_(nk_attention_backward_
         nk_size_t const key_value_head = task % arguments->key_value_head_count;
         nk_size_t const token = arguments->query_offsets[segment] + folded / group;
         nk_size_t const head = key_value_head * group + folded % group, offset = token * arguments->output_stride;
-        nk_f32_t const *output_row = (nk_f32_t const *)((nk_byte_t const *)arguments->output + offset) + head * depth;
-        nk_f32_t const *gradient_row = (nk_f32_t const *)((nk_byte_t const *)arguments->output_gradient + offset) +
+        nk_f32_t const *output_row = (nk_f32_t const *)nk_advance_bytes_const_(arguments->output, offset) +
+                                     head * depth;
+        nk_f32_t const *gradient_row = (nk_f32_t const *)nk_advance_bytes_const_(arguments->output_gradient, offset) +
                                        head * depth;
-        nk_f32_t *prepared_row = (nk_f32_t *)((nk_byte_t *)arguments->query_gradient +
-                                              token * arguments->query_gradient_stride) +
+        nk_f32_t *prepared_row = (nk_f32_t *)nk_advance_bytes_(arguments->query_gradient,
+                                                               token * arguments->query_gradient_stride) +
                                  head * depth;
         nk_f32_t dot = 0;
         nk_u32_t *prepared_pairs = (nk_u32_t *)prepared_row;
@@ -2220,8 +2221,8 @@ NUMKONG_DEVICE void nk_attention_backward_copy_rows_ampere_(nk_attention_backwar
         nk_size_t const query = query_first + offset / group;
         nk_size_t const token = segment_first + query, head = task->key_value_head * group + offset % group;
         int const live = query < task->rows;
-        nk_f32_t const *prepared_row = (nk_f32_t const *)((nk_byte_t const *)arguments->query_gradient +
-                                                          token * arguments->query_gradient_stride) +
+        nk_f32_t const *prepared_row = (nk_f32_t const *)nk_advance_bytes_const_(
+                                           arguments->query_gradient, token * arguments->query_gradient_stride) +
                                        head * depth;
         nk_size_t key_begin = 0, key_end = 0;
         if (live)
@@ -2617,8 +2618,8 @@ NUMKONG_DEVICE void nk_attention_backward_queries_ampere_(nk_attention_backward_
                 if (query >= task.rows) continue;
                 nk_size_t const token = arguments->query_offsets[task.segment] + query;
                 nk_size_t const head = task.key_value_head * group + folded % group;
-                nk_f32_t *destination = (nk_f32_t *)((unsigned char *)arguments->query_gradient +
-                                                     token * arguments->query_gradient_stride) +
+                nk_f32_t *destination = (nk_f32_t *)nk_advance_bytes_(arguments->query_gradient,
+                                                                      token * arguments->query_gradient_stride) +
                                         head * depth;
                 nk_attention_backward_store_queries_ampere_(destination, query_gradient, half, pair_first, depth,
                                                             arguments->scale);

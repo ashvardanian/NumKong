@@ -137,7 +137,7 @@ NUMKONG_INLINE nk_size_t nk_attention_pack_directory_size_(nk_size_t segment_cou
 /** The pack's payload offsets, one per segment, in bytes from the start of the payload. */
 NUMKONG_CONSTEXPR nk_u64_t const *nk_attention_packed_payload_offsets_(void const *key_value_packed)
     NUMKONG_STREAMABLE_ {
-    return (nk_u64_t const *)((char const *)key_value_packed + sizeof(nk_attention_packed_header_t));
+    return (nk_u64_t const *)nk_advance_bytes_const_(key_value_packed, sizeof(nk_attention_packed_header_t));
 }
 
 /** The pack's @p segment_count + 1 key slot boundaries. */
@@ -229,7 +229,7 @@ NUMKONG_INLINE void nk_attention_pack_directory_(void *key_value_packed, nk_size
     header->depth = (nk_u32_t)depth;
     header->segments = (nk_u32_t)segment_count;
     header->capability = capability;
-    nk_u64_t *payload_offsets = (nk_u64_t *)((char *)key_value_packed + sizeof(*header));
+    nk_u64_t *payload_offsets = (nk_u64_t *)nk_advance_bytes_(key_value_packed, sizeof(*header));
     nk_u32_t *offsets_copy = (nk_u32_t *)(payload_offsets + segment_count);
     nk_u32_t *lengths_copy = offsets_copy + segment_count + 1;
     nk_u64_t running = 0;
@@ -836,11 +836,11 @@ NUMKONG_INLINE void nk_attention_pack_rows_i8_serial_(nk_i8_t const *keys, nk_si
                                                       nk_size_t positions, nk_size_t key_value_head_idx,
                                                       nk_size_t depth, nk_i8_t *keys_plane, nk_i8_t *values_plane) {
     for (nk_size_t position_idx = 0; position_idx < positions; position_idx++) {
-        nk_i8_t const *keys_row = (nk_i8_t const *)((nk_byte_t const *)keys +
-                                                    (first_position + position_idx) * key_stride) +
+        nk_i8_t const *keys_row = (nk_i8_t const *)nk_advance_bytes_const_(
+                                      keys, (first_position + position_idx) * key_stride) +
                                   key_value_head_idx * depth;
-        nk_i8_t const *values_row = (nk_i8_t const *)((nk_byte_t const *)values +
-                                                      (first_position + position_idx) * value_stride) +
+        nk_i8_t const *values_row = (nk_i8_t const *)nk_advance_bytes_const_(
+                                        values, (first_position + position_idx) * value_stride) +
                                     key_value_head_idx * depth;
         for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++) {
             keys_plane[position_idx * depth + channel_idx] = keys_row[channel_idx];
@@ -2010,8 +2010,8 @@ NUMKONG_INLINE void nk_attention_packed_i8_serial_(                             
             nk_i8_t const *values_plane = keys_plane + key_value_head_count * plane_bytes;
 
             for (nk_size_t row_idx = row_begin; row_idx < row_end; row_idx++) {
-                nk_i8_t const *query_row = (nk_i8_t const *)((char const *)queries +
-                                                             (query_first + row_idx) * query_stride) +
+                nk_i8_t const *query_row = (nk_i8_t const *)nk_advance_bytes_const_(
+                                               queries, (query_first + row_idx) * query_stride) +
                                            head_idx * depth;
                 nk_f32_t *output_row = output + (query_first + row_idx) * output_stride_floats + head_idx * depth;
                 nk_size_t key_begin, key_end;
@@ -5140,35 +5140,35 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e5m2_serial(
  *  across heads, exactly a complex multiply by (cos, sin). The whole head is written, so the output
  *  @c y, @c y_stride bytes per row, may alias @c x for in-place rotation, and the caller bakes
  *  position lookup and M-RoPE axis assignment into the grids. */
-#define nk_define_attention_rope_(input_type, load_and_convert, convert_and_store)                                     \
-    NUMKONG_API nk_status_t nk_attention_rope_##input_type##_serial(                                                   \
-        nk_##input_type##_t const *x, nk_f32_t const *cos, nk_f32_t const *sin, nk_##input_type##_t *y,                \
-        nk_size_t rows, nk_size_t head_count, nk_size_t depth, nk_size_t x_stride, nk_size_t y_stride,                 \
-        nk_stream_t stream) {                                                                                          \
-        if (stream) return nk_device_memory_mismatch_k;                                                                \
-        nk_assert_(depth % 2 == 0);                                                                                    \
-        nk_size_t const half_depth = depth / 2;                                                                        \
-        for (nk_size_t r = 0; r != rows; ++r) {                                                                        \
-            nk_f32_t const *cos_row = cos + r * half_depth;                                                            \
-            nk_f32_t const *sin_row = sin + r * half_depth;                                                            \
-            nk_##input_type##_t const *x_row = (nk_##input_type##_t const *)((unsigned char const *)x + r * x_stride); \
-            nk_##input_type##_t *y_row = (nk_##input_type##_t *)((unsigned char *)y + r * y_stride);                   \
-            for (nk_size_t h = 0; h != head_count; ++h) {                                                              \
-                nk_##input_type##_t const *x_base = x_row + h * depth;                                                 \
-                nk_##input_type##_t *y_base = y_row + h * depth;                                                       \
-                for (nk_size_t i = 0; i != half_depth; ++i) {                                                          \
-                    nk_f32_t low, high;                                                                                \
-                    load_and_convert(x_base + i, &low);                                                                \
-                    load_and_convert(x_base + i + half_depth, &high);                                                  \
-                    nk_f32_t cosine = cos_row[i], sine = sin_row[i];                                                   \
-                    nk_f32_t rotated_low = low * cosine - high * sine;                                                 \
-                    nk_f32_t rotated_high = low * sine + high * cosine;                                                \
-                    convert_and_store(&rotated_low, y_base + i);                                                       \
-                    convert_and_store(&rotated_high, y_base + i + half_depth);                                         \
-                }                                                                                                      \
-            }                                                                                                          \
-        }                                                                                                              \
-        return nk_success_k;                                                                                           \
+#define nk_define_attention_rope_(input_type, load_and_convert, convert_and_store)                                    \
+    NUMKONG_API nk_status_t nk_attention_rope_##input_type##_serial(                                                  \
+        nk_##input_type##_t const *x, nk_f32_t const *cos, nk_f32_t const *sin, nk_##input_type##_t *y,               \
+        nk_size_t rows, nk_size_t head_count, nk_size_t depth, nk_size_t x_stride, nk_size_t y_stride,                \
+        nk_stream_t stream) {                                                                                         \
+        if (stream) return nk_device_memory_mismatch_k;                                                               \
+        nk_assert_(depth % 2 == 0);                                                                                   \
+        nk_size_t const half_depth = depth / 2;                                                                       \
+        for (nk_size_t r = 0; r != rows; ++r) {                                                                       \
+            nk_f32_t const *cos_row = cos + r * half_depth;                                                           \
+            nk_f32_t const *sin_row = sin + r * half_depth;                                                           \
+            nk_##input_type##_t const *x_row = (nk_##input_type##_t const *)nk_advance_bytes_const_(x, r * x_stride); \
+            nk_##input_type##_t *y_row = (nk_##input_type##_t *)nk_advance_bytes_(y, r * y_stride);                   \
+            for (nk_size_t h = 0; h != head_count; ++h) {                                                             \
+                nk_##input_type##_t const *x_base = x_row + h * depth;                                                \
+                nk_##input_type##_t *y_base = y_row + h * depth;                                                      \
+                for (nk_size_t i = 0; i != half_depth; ++i) {                                                         \
+                    nk_f32_t low, high;                                                                               \
+                    load_and_convert(x_base + i, &low);                                                               \
+                    load_and_convert(x_base + i + half_depth, &high);                                                 \
+                    nk_f32_t cosine = cos_row[i], sine = sin_row[i];                                                  \
+                    nk_f32_t rotated_low = low * cosine - high * sine;                                                \
+                    nk_f32_t rotated_high = low * sine + high * cosine;                                               \
+                    convert_and_store(&rotated_low, y_base + i);                                                      \
+                    convert_and_store(&rotated_high, y_base + i + half_depth);                                        \
+                }                                                                                                     \
+            }                                                                                                         \
+        }                                                                                                             \
+        return nk_success_k;                                                                                          \
     }
 
 #if NUMKONG_DTYPE_E4M3

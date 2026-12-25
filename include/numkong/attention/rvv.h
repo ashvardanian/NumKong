@@ -652,8 +652,8 @@ NUMKONG_INLINE void nk_attention_packed_i8_rvv_(                                
                 nk_size_t key_begin, key_end;
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
-                nk_i8_t const *query_row = (nk_i8_t const *)((char const *)queries +
-                                                             (query_first + row_idx) * query_stride) +
+                nk_i8_t const *query_row = (nk_i8_t const *)nk_advance_bytes_const_(
+                                               queries, (query_first + row_idx) * query_stride) +
                                            head_idx * depth;
                 nk_size_t const token = query_first + row_idx;
                 nk_f32_t *output_row = output + token * output_stride_floats + head_idx * depth;

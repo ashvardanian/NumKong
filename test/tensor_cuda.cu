@@ -146,7 +146,7 @@ __global__ void add_one_kernel_(float *data, std::size_t rows, std::size_t colum
     std::size_t row = blockIdx.y * blockDim.y + threadIdx.y;
     std::size_t column = blockIdx.x * blockDim.x + threadIdx.x;
     if (row >= rows || column >= columns) return;
-    float *row_pointer = reinterpret_cast<float *>(reinterpret_cast<char *>(data) + row * pitch_bytes);
+    float *row_pointer = static_cast<float *>(nk_advance_bytes_(data, row * pitch_bytes));
     row_pointer[column] += 1.0f;
 }
 

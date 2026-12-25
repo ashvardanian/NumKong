@@ -207,7 +207,7 @@ NUMKONG_CONSTEXPR void nk_reduce_moments_recursive_bf16_v128_(                  
         nk_size_t left_count = count / 4 * 2;
         nk_reduce_moments_recursive_bf16_v128_(moments, data, left_count, stride);
         nk_reduce_moments_recursive_bf16_v128_(
-            moments, (nk_bf16_t const *)((nk_byte_t const *)data + left_count * stride), count - left_count, stride);
+            moments, (nk_bf16_t const *)nk_advance_bytes_const_(data, left_count * stride), count - left_count, stride);
     }
     else {
         nk_f32_t sum, sumsq;

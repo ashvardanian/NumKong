@@ -985,10 +985,10 @@ NUMKONG_API nk_status_t nk_dots_pack_bf16_powermma(nk_bf16_t const *b, nk_size_t
     nk_dots_pack_panels_b32_powermma_(b, columns, depth * sizeof(nk_bf16_t), b_stride,
                                       (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t), panel_bytes,
                                       columns_begin, columns_end, vec_splats((nk_u8_t)0));
-    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + norms_offset);
+    nk_f32_t *norms = (nk_f32_t *)nk_advance_bytes_(b_packed, norms_offset);
     for (nk_size_t column = columns_begin; column < columns_end; ++column)
-        norms[column] = nk_dots_reduce_sumsq_bf16_serial_((nk_bf16_t const *)((nk_u8_t const *)b + column * b_stride),
-                                                          depth, sizeof(nk_bf16_t));
+        norms[column] = nk_dots_reduce_sumsq_bf16_serial_(
+            (nk_bf16_t const *)nk_advance_bytes_const_(b, column * b_stride), depth, sizeof(nk_bf16_t));
     return nk_success_k;
 }
 
@@ -1006,7 +1006,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_powermma(nk_bf16_t const *b
     nk_dots_pack_transposed_panels_b16_powermma_((nk_u16_t const *)b, columns, depth, b_stride,
                                                  (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t),
                                                  panel_bytes, columns_begin, columns_end);
-    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + norms_offset);
+    nk_f32_t *norms = (nk_f32_t *)nk_advance_bytes_(b_packed, norms_offset);
     for (nk_size_t column = columns_begin; column < columns_end; ++column)
         norms[column] = nk_dots_reduce_sumsq_bf16_serial_(b + column, depth, b_stride);
     return nk_success_k;
@@ -1096,10 +1096,10 @@ NUMKONG_API nk_status_t nk_dots_pack_f16_powermma(nk_f16_t const *b, nk_size_t c
     nk_dots_pack_panels_b32_powermma_(b, columns, depth * sizeof(nk_f16_t), b_stride,
                                       (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t), panel_bytes,
                                       columns_begin, columns_end, vec_splats((nk_u8_t)0));
-    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + norms_offset);
+    nk_f32_t *norms = (nk_f32_t *)nk_advance_bytes_(b_packed, norms_offset);
     for (nk_size_t column = columns_begin; column < columns_end; ++column)
-        norms[column] = nk_dots_reduce_sumsq_f16_serial_((nk_f16_t const *)((nk_u8_t const *)b + column * b_stride),
-                                                         depth, sizeof(nk_f16_t));
+        norms[column] = nk_dots_reduce_sumsq_f16_serial_(
+            (nk_f16_t const *)nk_advance_bytes_const_(b, column * b_stride), depth, sizeof(nk_f16_t));
     return nk_success_k;
 }
 
@@ -1117,7 +1117,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_powermma(nk_f16_t const *b, 
     nk_dots_pack_transposed_panels_b16_powermma_((nk_u16_t const *)b, columns, depth, b_stride,
                                                  (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t),
                                                  panel_bytes, columns_begin, columns_end);
-    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + norms_offset);
+    nk_f32_t *norms = (nk_f32_t *)nk_advance_bytes_(b_packed, norms_offset);
     for (nk_size_t column = columns_begin; column < columns_end; ++column)
         norms[column] = nk_dots_reduce_sumsq_f16_serial_(b + column, depth, b_stride);
     return nk_success_k;
@@ -1206,9 +1206,9 @@ NUMKONG_API nk_status_t nk_dots_pack_i8_powermma(nk_i8_t const *b, nk_size_t col
     nk_dots_pack_panels_b32_powermma_(b, columns, depth * sizeof(nk_i8_t), b_stride,
                                       (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t), panel_bytes,
                                       columns_begin, columns_end, vec_splats((nk_u8_t)0x80));
-    nk_u32_t *norms = (nk_u32_t *)((nk_u8_t *)b_packed + norms_offset);
+    nk_u32_t *norms = (nk_u32_t *)nk_advance_bytes_(b_packed, norms_offset);
     for (nk_size_t column = columns_begin; column < columns_end; ++column)
-        norms[column] = nk_dots_reduce_sumsq_i8_serial_((nk_i8_t const *)((nk_u8_t const *)b + column * b_stride),
+        norms[column] = nk_dots_reduce_sumsq_i8_serial_((nk_i8_t const *)nk_advance_bytes_const_(b, column * b_stride),
                                                         depth, sizeof(nk_i8_t));
     return nk_success_k;
 }
@@ -1296,7 +1296,7 @@ NUMKONG_API nk_status_t nk_dots_pack_u8_powermma(nk_u8_t const *b, nk_size_t col
     nk_dots_pack_panels_b32_powermma_(b, columns, depth * sizeof(nk_u8_t), b_stride,
                                       (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t), panel_bytes,
                                       columns_begin, columns_end, vec_splats((nk_u8_t)0));
-    nk_u32_t *norms = (nk_u32_t *)((nk_u8_t *)b_packed + norms_offset);
+    nk_u32_t *norms = (nk_u32_t *)nk_advance_bytes_(b_packed, norms_offset);
     for (nk_size_t column = columns_begin; column < columns_end; ++column)
         norms[column] = nk_dots_reduce_sumsq_u8_serial_(b + column * b_stride, depth, sizeof(nk_u8_t));
     return nk_success_k;
@@ -1470,7 +1470,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e2m1_powermma(nk_e2m1x2_t const *b, nk_size
     nk_size_t const panel_bytes = nk_dots_pack_staged_header_powermma_(b_packed, columns, depth, columns_begin, 1);
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
     nk_u8_t *panels = (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
-    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + header->norms_offset);
+    nk_f32_t *norms = (nk_f32_t *)nk_advance_bytes_(b_packed, header->norms_offset);
     nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k;
     nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
     nk_u8_t const *column_rows[8], *staged_rows[8];
@@ -1586,7 +1586,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e2m3_powermma(nk_e2m3_t const *b, nk_size_t
     nk_size_t const panel_bytes = nk_dots_pack_staged_header_powermma_(b_packed, columns, depth, columns_begin, 1);
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
     nk_u8_t *panels = (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
-    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + header->norms_offset);
+    nk_f32_t *norms = (nk_f32_t *)nk_advance_bytes_(b_packed, header->norms_offset);
     nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k;
     nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
     nk_u8_t const *column_rows[8], *staged_rows[8];
@@ -1702,7 +1702,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e3m2_powermma(nk_e3m2_t const *b, nk_size_t
     nk_size_t const panel_bytes = nk_dots_pack_staged_header_powermma_(b_packed, columns, depth, columns_begin, 2);
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
     nk_u8_t *panels = (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
-    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + header->norms_offset);
+    nk_f32_t *norms = (nk_f32_t *)nk_advance_bytes_(b_packed, header->norms_offset);
     nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
     nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
     nk_u8_t const *column_rows[8], *staged_rows[8];
@@ -1818,7 +1818,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e4m3_powermma(nk_e4m3_t const *b, nk_size_t
     nk_size_t const panel_bytes = nk_dots_pack_staged_header_powermma_(b_packed, columns, depth, columns_begin, 2);
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
     nk_u8_t *panels = (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
-    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + header->norms_offset);
+    nk_f32_t *norms = (nk_f32_t *)nk_advance_bytes_(b_packed, header->norms_offset);
     nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
     nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
     nk_u8_t const *column_rows[8], *staged_rows[8];
@@ -1934,7 +1934,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e5m2_powermma(nk_e5m2_t const *b, nk_size_t
     nk_size_t const panel_bytes = nk_dots_pack_staged_header_powermma_(b_packed, columns, depth, columns_begin, 2);
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
     nk_u8_t *panels = (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
-    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + header->norms_offset);
+    nk_f32_t *norms = (nk_f32_t *)nk_advance_bytes_(b_packed, header->norms_offset);
     nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
     nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
     nk_u8_t const *column_rows[8], *staged_rows[8];
@@ -2065,10 +2065,10 @@ NUMKONG_API nk_status_t nk_dots_pack_f32_powermma(nk_f32_t const *b, nk_size_t c
             }
         }
     }
-    nk_f64_t *norms = (nk_f64_t *)((nk_u8_t *)b_packed + norms_offset);
+    nk_f64_t *norms = (nk_f64_t *)nk_advance_bytes_(b_packed, norms_offset);
     for (nk_size_t column = columns_begin; column < columns_end; ++column)
-        norms[column] = nk_dots_reduce_sumsq_f32_serial_((nk_f32_t const *)((nk_u8_t const *)b + column * b_stride),
-                                                         depth, sizeof(nk_f32_t));
+        norms[column] = nk_dots_reduce_sumsq_f32_serial_(
+            (nk_f32_t const *)nk_advance_bytes_const_(b, column * b_stride), depth, sizeof(nk_f32_t));
     return nk_success_k;
 }
 
@@ -2100,7 +2100,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_powermma(nk_f32_t const *b, 
             vec_xst(vec_doublel((nk_vf32x4_t)halves_u32x4[1]), 0, step_output + 6);
         }
     }
-    nk_f64_t *norms = (nk_f64_t *)((nk_u8_t *)b_packed + norms_offset);
+    nk_f64_t *norms = (nk_f64_t *)nk_advance_bytes_(b_packed, norms_offset);
     for (nk_size_t column = columns_begin; column < columns_end; ++column)
         norms[column] = nk_dots_reduce_sumsq_f32_serial_(b + column, depth, b_stride);
     return nk_success_k;

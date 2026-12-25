@@ -213,7 +213,7 @@ NUMKONG_INLINE void nk_attention_backward_rows_bf16_genoa_(
         }
         block->row_dots[row] = nk_attention_backward_row_bf16_genoa_(
             output_gradient + first_output, output + first_output,
-            (nk_bf16_t const *)((nk_byte_t const *)queries + token * query_stride) + head_index * depth, depth,
+            (nk_bf16_t const *)nk_advance_bytes_const_(queries, token * query_stride) + head_index * depth, depth,
             depth_padded, gradient_row, query_row);
         block->log_sum_exp2[row] = log_sum_exp[token * head_count + head_index] * NUMKONG_F32_LOG2E_;
         block->output_rows[row] = output + first_output;

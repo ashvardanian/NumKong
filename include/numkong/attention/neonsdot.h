@@ -128,9 +128,10 @@ NUMKONG_INLINE void nk_attention_append_i8_neonsdot_(nk_i8_t const *keys, nk_i8_
             key_value_packed, append_counts, task_idx, 4, depth_padded, &row_segment, &first_row);
         nk_size_t const end = task.length + task.rows;
         nk_attention_write_rows_i8_neonsdot_(
-            (nk_i8_t const *)((nk_byte_t const *)keys + task.first_row * key_stride) + task.key_value_head * depth,
+            (nk_i8_t const *)nk_advance_bytes_const_(keys, task.first_row * key_stride) + task.key_value_head * depth,
             key_stride,
-            (nk_i8_t const *)((nk_byte_t const *)values + task.first_row * value_stride) + task.key_value_head * depth,
+            (nk_i8_t const *)nk_advance_bytes_const_(values, task.first_row * value_stride) +
+                task.key_value_head * depth,
             value_stride, depth, task.length, end, nk_size_round_up_to_multiple_(end, 4), task.keys_plane,
             task.values_plane);
         nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
@@ -308,8 +309,8 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_neonsdot(
             char const *values_plane = keys_plane + key_value_head_count * plane_bytes;
 
             for (nk_size_t row_idx = row_begin; row_idx < row_end; row_idx++) {
-                nk_i8_t const *query_source = (nk_i8_t const *)((char const *)queries +
-                                                                (query_first + row_idx) * query_stride) +
+                nk_i8_t const *query_source = (nk_i8_t const *)nk_advance_bytes_const_(
+                                                  queries, (query_first + row_idx) * query_stride) +
                                               head_idx * depth;
                 nk_size_t channel_idx = 0;
                 for (; channel_idx < depth; channel_idx++) query_row[channel_idx] = query_source[channel_idx];

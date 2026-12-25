@@ -384,7 +384,7 @@ NUMKONG_DEVICE nk_f32_t *nk_attention_output_row_simt_(nk_attention_arguments_t 
                                                        nk_attention_work_t const *work, nk_size_t local) {
     nk_size_t const row = work->row_first + local;
     nk_size_t const query = row / work->heads_selected, head = work->head_first + row % work->heads_selected;
-    return (nk_f32_t *)((unsigned char *)arguments->output + (work->query_first + query) * arguments->output_stride) +
+    return (nk_f32_t *)nk_advance_bytes_(arguments->output, (work->query_first + query) * arguments->output_stride) +
            head * arguments->depth;
 }
 

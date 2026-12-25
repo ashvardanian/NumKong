@@ -204,10 +204,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_genoa(nk_bf16_t const *x,
         nk_f32_t *x_gradient_vectors[4];
         for (nk_size_t vector = 0; vector != count; ++vector) {
             nk_size_t const row = (first + vector) / groups, offset = (first + vector) % groups * columns;
-            x_vectors[vector] = (nk_bf16_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
-            y_gradient_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) +
-                                         offset;
-            x_gradient_vectors[vector] = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+            x_vectors[vector] = (nk_bf16_t const *)nk_advance_bytes_const_(x, row * x_stride) + offset;
+            y_gradient_vectors[vector] =
+                (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride) + offset;
+            x_gradient_vectors[vector] = (nk_f32_t *)nk_advance_bytes_(x_gradient, row * x_gradient_stride) + offset;
         }
         nk_each_rmsnorm_gradients_block_bf16_genoa_(x_vectors, y_gradient_vectors, x_gradient_vectors, count, gamma,
                                                     gamma_gradient, columns, epsilon, &gamma_base);
@@ -224,8 +224,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_bf16_genoa(nk_bf16_t const *x, nk_f32_t 
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
-        nk_bf16_t const *x_row = (nk_bf16_t const *)((unsigned char const *)x + r * x_stride);
-        nk_bf16_t *y_row = (nk_bf16_t *)((unsigned char *)y + r * y_stride);
+        nk_bf16_t const *x_row = (nk_bf16_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_bf16_t *y_row = (nk_bf16_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_bf16_t const *group_input = x_row + group * columns;
             nk_bf16_t *group_output = y_row + group * columns;
@@ -254,8 +254,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_genoa(nk_e4m3_t const *x, nk_f32_t 
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
-        nk_e4m3_t const *x_row = (nk_e4m3_t const *)((unsigned char const *)x + r * x_stride);
-        nk_e4m3_t *y_row = (nk_e4m3_t *)((unsigned char *)y + r * y_stride);
+        nk_e4m3_t const *x_row = (nk_e4m3_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_e4m3_t *y_row = (nk_e4m3_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_e4m3_t const *group_input = x_row + group * columns;
             nk_e4m3_t *group_output = y_row + group * columns;

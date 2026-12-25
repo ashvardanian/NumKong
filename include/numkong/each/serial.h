@@ -680,11 +680,11 @@ NUMKONG_API nk_status_t nk_each_fma_f64c_serial(nk_f64c_t const *a, nk_f64c_t co
         if (stream) return nk_device_memory_mismatch_k;                                                         \
         for (nk_size_t row = 0; row != rows; ++row) {                                                           \
             nk_##input_type##_t const *gate_row = /**/                                                          \
-                (nk_##input_type##_t const *)((unsigned char const *)gate + row * gate_stride);                 \
+                (nk_##input_type##_t const *)nk_advance_bytes_const_(gate, row * gate_stride);                  \
             nk_##input_type##_t const *up_row = /**/                                                            \
-                up ? (nk_##input_type##_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL; \
+                up ? (nk_##input_type##_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;  \
             nk_##input_type##_t *y_row = /**/                                                                   \
-                (nk_##input_type##_t *)((unsigned char *)y + row * y_stride);                                   \
+                (nk_##input_type##_t *)nk_advance_bytes_(y, row * y_stride);                                    \
             for (nk_size_t col = 0; col != columns; ++col) {                                                    \
                 nk_f32_t gate_value, up_value = 1;                                                              \
                 load_and_convert(gate_row + col, &gate_value);                                                  \
@@ -722,46 +722,46 @@ nk_define_each_swiglu_(f32, nk_assign_from_to_, nk_assign_from_to_)
  *  √(mean((s · x)²) + s² · ε).
  *  The @c rmscast verb reads what a dot product of the output type writes, F32 or a 32-bit integer,
  *  and rounds like the cast into that type. */
-#define nk_define_each_rmsnorm_(verb, input_type, output_type, reduction_type, load_and_convert, convert_and_store)    \
-    NUMKONG_API nk_status_t nk_each_##verb##_##output_type##_serial(                                                   \
-        nk_##input_type##_t const *x, nk_f32_t const *gamma, nk_##output_type##_t *y, nk_size_t rows,                  \
-        nk_size_t groups, nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,                 \
-        nk_stream_t stream) {                                                                                          \
-        if (stream) return nk_device_memory_mismatch_k;                                                                \
-        for (nk_size_t r = 0; r != rows; ++r) {                                                                        \
-            nk_##input_type##_t const *x_row = (nk_##input_type##_t const *)((unsigned char const *)x + r * x_stride); \
-            nk_##output_type##_t *y_row = (nk_##output_type##_t *)((unsigned char *)y + r * y_stride);                 \
-            for (nk_size_t group = 0; group != groups; ++group) {                                                      \
-                nk_##input_type##_t const *group_input = x_row + group * columns;                                      \
-                nk_##output_type##_t *group_output = y_row + group * columns;                                          \
-                reduction_type sumsq = 0;                                                                              \
-                for (nk_size_t c = 0; c != columns; ++c) {                                                             \
-                    reduction_type value;                                                                              \
-                    load_and_convert(group_input + c, &value);                                                         \
-                    sumsq += value * value;                                                                            \
-                }                                                                                                      \
-                nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);                                  \
-                if (scale != 1) {                                                                                      \
-                    sumsq = 0;                                                                                         \
-                    for (nk_size_t c = 0; c != columns; ++c) {                                                         \
-                        nk_f32_t value;                                                                                \
-                        load_and_convert(group_input + c, &value);                                                     \
-                        value *= scale;                                                                                \
-                        sumsq += value * value;                                                                        \
-                    }                                                                                                  \
-                }                                                                                                      \
-                nk_f32_t const inverse_rms = nk_rsqrt_f32_serial_(sumsq / (nk_f32_t)columns +                          \
-                                                                  epsilon * scale * scale);                            \
-                for (nk_size_t c = 0; c != columns; ++c) {                                                             \
-                    nk_f32_t value;                                                                                    \
-                    load_and_convert(group_input + c, &value);                                                         \
-                    nk_f32_t gamma_value = gamma ? gamma[c] : 1.0f;                                                    \
-                    nk_f32_t result = value * scale * inverse_rms * gamma_value;                                       \
-                    convert_and_store(&result, group_output + c);                                                      \
-                }                                                                                                      \
-            }                                                                                                          \
-        }                                                                                                              \
-        return nk_success_k;                                                                                           \
+#define nk_define_each_rmsnorm_(verb, input_type, output_type, reduction_type, load_and_convert, convert_and_store)   \
+    NUMKONG_API nk_status_t nk_each_##verb##_##output_type##_serial(                                                  \
+        nk_##input_type##_t const *x, nk_f32_t const *gamma, nk_##output_type##_t *y, nk_size_t rows,                 \
+        nk_size_t groups, nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,                \
+        nk_stream_t stream) {                                                                                         \
+        if (stream) return nk_device_memory_mismatch_k;                                                               \
+        for (nk_size_t r = 0; r != rows; ++r) {                                                                       \
+            nk_##input_type##_t const *x_row = (nk_##input_type##_t const *)nk_advance_bytes_const_(x, r * x_stride); \
+            nk_##output_type##_t *y_row = (nk_##output_type##_t *)nk_advance_bytes_(y, r * y_stride);                 \
+            for (nk_size_t group = 0; group != groups; ++group) {                                                     \
+                nk_##input_type##_t const *group_input = x_row + group * columns;                                     \
+                nk_##output_type##_t *group_output = y_row + group * columns;                                         \
+                reduction_type sumsq = 0;                                                                             \
+                for (nk_size_t c = 0; c != columns; ++c) {                                                            \
+                    reduction_type value;                                                                             \
+                    load_and_convert(group_input + c, &value);                                                        \
+                    sumsq += value * value;                                                                           \
+                }                                                                                                     \
+                nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);                                 \
+                if (scale != 1) {                                                                                     \
+                    sumsq = 0;                                                                                        \
+                    for (nk_size_t c = 0; c != columns; ++c) {                                                        \
+                        nk_f32_t value;                                                                               \
+                        load_and_convert(group_input + c, &value);                                                    \
+                        value *= scale;                                                                               \
+                        sumsq += value * value;                                                                       \
+                    }                                                                                                 \
+                }                                                                                                     \
+                nk_f32_t const inverse_rms = nk_rsqrt_f32_serial_(sumsq / (nk_f32_t)columns +                         \
+                                                                  epsilon * scale * scale);                           \
+                for (nk_size_t c = 0; c != columns; ++c) {                                                            \
+                    nk_f32_t value;                                                                                   \
+                    load_and_convert(group_input + c, &value);                                                        \
+                    nk_f32_t gamma_value = gamma ? gamma[c] : 1.0f;                                                   \
+                    nk_f32_t result = value * scale * inverse_rms * gamma_value;                                      \
+                    convert_and_store(&result, group_output + c);                                                     \
+                }                                                                                                     \
+            }                                                                                                         \
+        }                                                                                                             \
+        return nk_success_k;                                                                                          \
     }
 
 #if NUMKONG_DTYPE_E4M3
@@ -814,7 +814,7 @@ nk_define_each_rmsnorm_(rmscast, u32, u8, nk_f32_t, nk_assign_from_to_, nk_f32_t
         if (columns % format.block_size || y_stride % format.block_bytes) return nk_unexpected_dimensions_k;           \
         for (nk_size_t vector = 0; vector != rows * groups; ++vector) {                                                \
             nk_size_t const row = vector / groups, first = vector % groups * columns;                                  \
-            nk_f32_t const *input = (nk_f32_t const *)((nk_byte_t const *)x + row * x_stride) + first;                 \
+            nk_f32_t const *input = (nk_f32_t const *)nk_advance_bytes_const_(x, row * x_stride) + first;              \
             nk_byte_t *codes = (nk_byte_t *)y->elements + row * y_stride;                                              \
             nk_u8_t *scales = (nk_u8_t *)y->scales + row * (y_stride / format.block_bytes);                            \
             nk_f32_t sumsq = 0;                                                                                        \
@@ -868,8 +868,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f32_serial(nk_f32_t const *x, nk_f32_t c
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
-        nk_f32_t const *x_row = (nk_f32_t const *)((unsigned char const *)x + r * x_stride);
-        nk_f32_t *y_row = (nk_f32_t *)((unsigned char *)y + r * y_stride);
+        nk_f32_t const *x_row = (nk_f32_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_f32_t *y_row = (nk_f32_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f32_t const *group_input = x_row + group * columns;
             nk_f32_t *group_output = y_row + group * columns;
@@ -891,8 +891,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_f32_serial(nk_f64_t const *x, nk_f32_t c
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
-        nk_f64_t const *x_row = (nk_f64_t const *)((unsigned char const *)x + r * x_stride);
-        nk_f32_t *y_row = (nk_f32_t *)((unsigned char *)y + r * y_stride);
+        nk_f64_t const *x_row = (nk_f64_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_f32_t *y_row = (nk_f32_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f64_t const *group_input = x_row + group * columns;
             nk_f32_t *group_output = y_row + group * columns;
@@ -919,11 +919,11 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_serial(nk_f32_t const *gate
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f32_t const *gate_row = (nk_f32_t const *)((nk_byte_t const *)gate + row * gate_stride);
-        nk_f32_t const *up_row = up ? (nk_f32_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_f32_t const *y_gradient_row = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride);
-        nk_f32_t *gate_gradient_row = (nk_f32_t *)((nk_byte_t *)gate_gradient + row * gate_gradient_stride);
-        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)((nk_byte_t *)up_gradient + row * up_gradient_stride)
+        nk_f32_t const *gate_row = (nk_f32_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_f32_t const *up_row = up ? (nk_f32_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_f32_t const *y_gradient_row = (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride);
+        nk_f32_t *gate_gradient_row = (nk_f32_t *)nk_advance_bytes_(gate_gradient, row * gate_gradient_stride);
+        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)nk_advance_bytes_(up_gradient, row * up_gradient_stride)
                                        : NUMKONG_NULL;
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t gate_value = gate_row[column], up_value = up_row ? up_row[column] : 1.0f;
@@ -946,11 +946,11 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_serial(nk_f16_t const *gate
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f16_t const *gate_row = (nk_f16_t const *)((nk_byte_t const *)gate + row * gate_stride);
-        nk_f16_t const *up_row = up ? (nk_f16_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_f32_t const *y_gradient_row = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride);
-        nk_f32_t *gate_gradient_row = (nk_f32_t *)((nk_byte_t *)gate_gradient + row * gate_gradient_stride);
-        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)((nk_byte_t *)up_gradient + row * up_gradient_stride)
+        nk_f16_t const *gate_row = (nk_f16_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_f16_t const *up_row = up ? (nk_f16_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_f32_t const *y_gradient_row = (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride);
+        nk_f32_t *gate_gradient_row = (nk_f32_t *)nk_advance_bytes_(gate_gradient, row * gate_gradient_stride);
+        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)nk_advance_bytes_(up_gradient, row * up_gradient_stride)
                                        : NUMKONG_NULL;
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t gate_value, up_value = 1.0f;
@@ -973,11 +973,11 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_serial(
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_bf16_t const *gate_row = (nk_bf16_t const *)((nk_byte_t const *)gate + row * gate_stride);
-        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_f32_t const *y_gradient_row = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride);
-        nk_f32_t *gate_gradient_row = (nk_f32_t *)((nk_byte_t *)gate_gradient + row * gate_gradient_stride);
-        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)((nk_byte_t *)up_gradient + row * up_gradient_stride)
+        nk_bf16_t const *gate_row = (nk_bf16_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_f32_t const *y_gradient_row = (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride);
+        nk_f32_t *gate_gradient_row = (nk_f32_t *)nk_advance_bytes_(gate_gradient, row * gate_gradient_stride);
+        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)nk_advance_bytes_(up_gradient, row * up_gradient_stride)
                                        : NUMKONG_NULL;
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t gate_value, up_value = 1.0f;
@@ -1004,10 +1004,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_serial(nk_f32_t const *x, 
     for (nk_size_t column = 0; gamma_gradient && column != columns; ++column) gamma_gradient[column] = 0;
     for (nk_size_t vector = 0; vector != rows * groups; ++vector) {
         nk_size_t const row = vector / groups, offset = vector % groups * columns;
-        nk_f32_t const *x_values = (nk_f32_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
+        nk_f32_t const *x_values = (nk_f32_t const *)nk_advance_bytes_const_(x, row * x_stride) + offset;
         nk_f32_t const *y_gradient_values = /**/
-            (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) + offset;
-        nk_f32_t *x_gradient_values = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+            (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride) + offset;
+        nk_f32_t *x_gradient_values = (nk_f32_t *)nk_advance_bytes_(x_gradient, row * x_gradient_stride) + offset;
         nk_f64_t sum_squares = 0, sum_products = 0;
         nk_f32_t largest_gradient = 0;
         for (nk_size_t column = 0; column != columns; ++column) {
@@ -1055,10 +1055,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_serial(nk_f16_t const *x, 
     for (nk_size_t column = 0; gamma_gradient && column != columns; ++column) gamma_gradient[column] = 0;
     for (nk_size_t vector = 0; vector != rows * groups; ++vector) {
         nk_size_t const row = vector / groups, offset = vector % groups * columns;
-        nk_f16_t const *x_values = (nk_f16_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
+        nk_f16_t const *x_values = (nk_f16_t const *)nk_advance_bytes_const_(x, row * x_stride) + offset;
         nk_f32_t const *y_gradient_values = /**/
-            (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) + offset;
-        nk_f32_t *x_gradient_values = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+            (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride) + offset;
+        nk_f32_t *x_gradient_values = (nk_f32_t *)nk_advance_bytes_(x_gradient, row * x_gradient_stride) + offset;
         nk_f64_t sum_squares = 0, sum_products = 0;
         nk_f32_t largest_gradient = 0;
         for (nk_size_t column = 0; column != columns; ++column) {
@@ -1108,10 +1108,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_serial(nk_bf16_t const *x
     for (nk_size_t column = 0; gamma_gradient && column != columns; ++column) gamma_gradient[column] = 0;
     for (nk_size_t vector = 0; vector != rows * groups; ++vector) {
         nk_size_t const row = vector / groups, offset = vector % groups * columns;
-        nk_bf16_t const *x_values = (nk_bf16_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
+        nk_bf16_t const *x_values = (nk_bf16_t const *)nk_advance_bytes_const_(x, row * x_stride) + offset;
         nk_f32_t const *y_gradient_values = /**/
-            (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) + offset;
-        nk_f32_t *x_gradient_values = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+            (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride) + offset;
+        nk_f32_t *x_gradient_values = (nk_f32_t *)nk_advance_bytes_(x_gradient, row * x_gradient_stride) + offset;
         nk_f64_t sum_squares = 0, sum_products = 0;
         nk_f32_t largest_gradient = 0;
         for (nk_size_t column = 0; column != columns; ++column) {
@@ -1157,7 +1157,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_serial(nk_f32_t const *logits, 
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f32_t const *logits_row = (nk_f32_t const *)((nk_byte_t const *)logits + row * logits_stride);
+        nk_f32_t const *logits_row = (nk_f32_t const *)nk_advance_bytes_const_(logits, row * logits_stride);
         nk_f32_t maximum = -NUMKONG_F32_INF, sum = 0;
         for (nk_size_t start = 0; start < classes && !nk_f32_is_nan_serial_(maximum); start += 256) {
             nk_size_t const end = classes - start < 256 ? classes : start + 256;
@@ -1185,7 +1185,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_serial(nk_f32_t const *logits, 
         if (losses) losses[row] = loss;
         if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
         if (!logits_gradient) continue;
-        nk_f32_t *gradient_row = (nk_f32_t *)((nk_byte_t *)logits_gradient + row * logits_gradient_stride);
+        nk_f32_t *gradient_row = (nk_f32_t *)nk_advance_bytes_(logits_gradient, row * logits_gradient_stride);
         if (target >= classes) {
             for (nk_size_t column = 0; column != classes; ++column) gradient_row[column] = 0;
             continue;
@@ -1236,7 +1236,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_serial(nk_bf16_t const *logits
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_bf16_t const *logits_row = (nk_bf16_t const *)((nk_byte_t const *)logits + row * logits_stride);
+        nk_bf16_t const *logits_row = (nk_bf16_t const *)nk_advance_bytes_const_(logits, row * logits_stride);
         nk_f32_t maximum = -NUMKONG_F32_INF, sum = 0;
         for (nk_size_t start = 0; start < classes && !nk_f32_is_nan_serial_(maximum); start += 256) {
             nk_size_t const end = classes - start < 256 ? classes : start + 256;
@@ -1266,7 +1266,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_serial(nk_bf16_t const *logits
         if (losses) losses[row] = loss;
         if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
         if (!logits_gradient) continue;
-        nk_f32_t *gradient_row = (nk_f32_t *)((nk_byte_t *)logits_gradient + row * logits_gradient_stride);
+        nk_f32_t *gradient_row = (nk_f32_t *)nk_advance_bytes_(logits_gradient, row * logits_gradient_stride);
         if (target >= classes) {
             for (nk_size_t column = 0; column != classes; ++column) gradient_row[column] = 0;
             continue;

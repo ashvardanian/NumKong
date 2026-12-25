@@ -605,9 +605,10 @@ NUMKONG_INLINE void nk_attention_append_i8_icelake_(nk_i8_t const *keys, nk_i8_t
                                                                         position_count_padded * depth_padded) +
                                    task.key_value_head * position_count_padded;
         nk_attention_pack_rows_i8_icelake_(
-            (nk_i8_t const *)((nk_byte_t const *)keys + task.first_row * key_stride) + task.key_value_head * depth,
+            (nk_i8_t const *)nk_advance_bytes_const_(keys, task.first_row * key_stride) + task.key_value_head * depth,
             key_stride,
-            (nk_i8_t const *)((nk_byte_t const *)values + task.first_row * value_stride) + task.key_value_head * depth,
+            (nk_i8_t const *)nk_advance_bytes_const_(values, task.first_row * value_stride) +
+                task.key_value_head * depth,
             value_stride, depth, task.length, task.length + task.rows, (nk_i8_t *)task.keys_plane,
             (nk_i8_t *)task.values_plane, key_sums_plane);
         nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
@@ -677,9 +678,10 @@ NUMKONG_API nk_status_t nk_attention_pack_i8_icelake(nk_size_t key_value_head_co
                                                 2 * key_value_head_count * plane_bytes) +
                                    key_value_head_idx * position_count_padded;
         nk_attention_pack_rows_i8_icelake_(
-            (nk_i8_t const *)((nk_byte_t const *)keys + key_offsets[segment] * key_stride) + key_value_head_idx * depth,
+            (nk_i8_t const *)nk_advance_bytes_const_(keys, key_offsets[segment] * key_stride) +
+                key_value_head_idx * depth,
             key_stride,
-            (nk_i8_t const *)((nk_byte_t const *)values + key_offsets[segment] * value_stride) +
+            (nk_i8_t const *)nk_advance_bytes_const_(values, key_offsets[segment] * value_stride) +
                 key_value_head_idx * depth,
             value_stride, depth, 0, position_count, keys_plane, values_plane, key_sums_plane);
         nk_size_t const tiles_written = nk_size_divide_round_up_(position_count, 16);

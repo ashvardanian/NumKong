@@ -150,7 +150,7 @@ NUMKONG_INLINE int nk_maxsim_any_nan_f64_sme_streaming_(nk_f64_t const *inverse_
 }
 
 NUMKONG_INLINE nk_f32_t *nk_maxsim_norms_b16_sme_(nk_maxsim_sme_packed_header_t *header) {
-    return (nk_f32_t *)((nk_byte_t *)header + header->norms_offset);
+    return (nk_f32_t *)nk_advance_bytes_(header, header->norms_offset);
 }
 
 /** Scales the low BF16 of each lane, recovering subnormals from their integer significands before
@@ -259,13 +259,15 @@ __arm_new("za") NUMKONG_OUTLINED void nk_maxsim_packed_f16_streaming_( //
     nk_size_t const tile_dimension = svcntw();  // 16: ZA32 tile dimension
     nk_size_t const vector_elements = svcnth(); // 32: f16 elements per SVE vector
 
-    nk_f16_t const *query_vecs = (nk_f16_t const *)((char const *)query_packed + sizeof(nk_maxsim_sme_packed_header_t));
-    nk_f16_t const *document_vecs = (nk_f16_t const *)((char const *)document_packed +
-                                                       sizeof(nk_maxsim_sme_packed_header_t));
+    nk_f16_t const *query_vecs = (nk_f16_t const *)nk_advance_bytes_const_(query_packed,
+                                                                           sizeof(nk_maxsim_sme_packed_header_t));
+    nk_f16_t const *document_vecs = (nk_f16_t const *)nk_advance_bytes_const_(document_packed,
+                                                                              sizeof(nk_maxsim_sme_packed_header_t));
 
-    nk_f32_t const *query_inverse_norms = (nk_f32_t const *)((char const *)query_packed + query_header->norms_offset);
-    nk_f32_t const *document_inverse_norms = (nk_f32_t const *)((char const *)document_packed +
-                                                                document_header->norms_offset);
+    nk_f32_t const *query_inverse_norms = (nk_f32_t const *)nk_advance_bytes_const_(query_packed,
+                                                                                    query_header->norms_offset);
+    nk_f32_t const *document_inverse_norms = (nk_f32_t const *)nk_advance_bytes_const_(document_packed,
+                                                                                       document_header->norms_offset);
 
     svbool_t const predicate_all_b16x = svptrue_b16();
     svbool_t const predicate_all_b32x = svptrue_b32();
@@ -444,14 +446,15 @@ __arm_new("za") NUMKONG_OUTLINED void nk_maxsim_packed_bf16_streaming_( //
     nk_size_t const tile_dimension = svcntw();  // 16: ZA32 tile dimension
     nk_size_t const vector_elements = svcnth(); // 32: bf16 elements per SVE vector
 
-    nk_bf16_t const *query_vecs = (nk_bf16_t const *)((char const *)query_packed +
-                                                      sizeof(nk_maxsim_sme_packed_header_t));
-    nk_bf16_t const *document_vecs = (nk_bf16_t const *)((char const *)document_packed +
-                                                         sizeof(nk_maxsim_sme_packed_header_t));
+    nk_bf16_t const *query_vecs = (nk_bf16_t const *)nk_advance_bytes_const_(query_packed,
+                                                                             sizeof(nk_maxsim_sme_packed_header_t));
+    nk_bf16_t const *document_vecs = (nk_bf16_t const *)nk_advance_bytes_const_(document_packed,
+                                                                                sizeof(nk_maxsim_sme_packed_header_t));
 
-    nk_f32_t const *query_inverse_norms = (nk_f32_t const *)((char const *)query_packed + query_header->norms_offset);
-    nk_f32_t const *document_inverse_norms = (nk_f32_t const *)((char const *)document_packed +
-                                                                document_header->norms_offset);
+    nk_f32_t const *query_inverse_norms = (nk_f32_t const *)nk_advance_bytes_const_(query_packed,
+                                                                                    query_header->norms_offset);
+    nk_f32_t const *document_inverse_norms = (nk_f32_t const *)nk_advance_bytes_const_(document_packed,
+                                                                                       document_header->norms_offset);
 
     svbool_t const predicate_all_b16x = svptrue_b16();
     svbool_t const predicate_all_b32x = svptrue_b32();
@@ -759,22 +762,25 @@ __arm_new("za") NUMKONG_OUTLINED void nk_maxsim_packed_f32_streaming_( //
     nk_size_t const vector_elements = svcntb(); // 64: i8 elements per SVE vector
 
     // Tile data pointers (i8)
-    nk_i8_t const *query_tiles = (nk_i8_t const *)((char const *)query_packed + sizeof(nk_maxsim_sme_packed_header_t));
-    nk_i8_t const *document_tiles = (nk_i8_t const *)((char const *)document_packed +
-                                                      sizeof(nk_maxsim_sme_packed_header_t));
+    nk_i8_t const *query_tiles = (nk_i8_t const *)nk_advance_bytes_const_(query_packed,
+                                                                          sizeof(nk_maxsim_sme_packed_header_t));
+    nk_i8_t const *document_tiles = (nk_i8_t const *)nk_advance_bytes_const_(document_packed,
+                                                                             sizeof(nk_maxsim_sme_packed_header_t));
 
-    nk_f32_t const *query_screen_weights = (nk_f32_t const *)((char const *)query_packed +
-                                                              query_header->screen_weights_offset);
-    nk_f32_t const *document_screen_weights = (nk_f32_t const *)((char const *)document_packed +
-                                                                 document_header->screen_weights_offset);
+    nk_f32_t const *query_screen_weights = (nk_f32_t const *)nk_advance_bytes_const_(
+        query_packed, query_header->screen_weights_offset);
+    nk_f32_t const *document_screen_weights = (nk_f32_t const *)nk_advance_bytes_const_(
+        document_packed, document_header->screen_weights_offset);
     nk_maxsim_refine_f32_sme_t refine;
-    refine.query_originals = (nk_f32_t const *)((char const *)query_packed + query_header->originals_offset);
-    refine.document_originals = (nk_f32_t const *)((char const *)document_packed + document_header->originals_offset);
+    refine.query_originals = (nk_f32_t const *)nk_advance_bytes_const_(query_packed, query_header->originals_offset);
+    refine.document_originals = (nk_f32_t const *)nk_advance_bytes_const_(document_packed,
+                                                                          document_header->originals_offset);
     refine.query_stride_elements = query_header->original_stride / sizeof(nk_f32_t);
     refine.document_stride_elements = document_header->original_stride / sizeof(nk_f32_t);
     refine.depth = depth;
-    refine.query_inverse_norms = (nk_f64_t const *)((char const *)query_packed + query_header->norms_offset);
-    refine.document_inverse_norms = (nk_f64_t const *)((char const *)document_packed + document_header->norms_offset);
+    refine.query_inverse_norms = (nk_f64_t const *)nk_advance_bytes_const_(query_packed, query_header->norms_offset);
+    refine.document_inverse_norms = (nk_f64_t const *)nk_advance_bytes_const_(document_packed,
+                                                                              document_header->norms_offset);
 
     nk_size_t const expansion = 4; // i8 → i32 SMOPA
 
@@ -1212,9 +1218,9 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sme( //
     header->capability = nk_cap_sme_k;
     for (nk_size_t i = 0; i < 5; i++) header->reserved[i] = 0;
 
-    nk_i8_t *tiles = (nk_i8_t *)((char *)packed + sizeof(nk_maxsim_sme_packed_header_t));
-    nk_f64_t *inverse_norms = (nk_f64_t *)((char *)packed + norms_offset);
-    nk_f32_t *screen_weights = (nk_f32_t *)((char *)packed + screen_weights_offset);
+    nk_i8_t *tiles = (nk_i8_t *)nk_advance_bytes_(packed, sizeof(nk_maxsim_sme_packed_header_t));
+    nk_f64_t *inverse_norms = (nk_f64_t *)nk_advance_bytes_(packed, norms_offset);
+    nk_f32_t *screen_weights = (nk_f32_t *)nk_advance_bytes_(packed, screen_weights_offset);
     char *originals = (char *)packed + originals_offset;
 
     nk_start_sme_streaming_();

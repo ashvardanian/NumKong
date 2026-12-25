@@ -165,11 +165,11 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_u1_smebi32_streaming_( //
     nk_size_t const depth_words = nk_size_divide_round_up_(depth_bits, 32);
     nk_size_t const depth_bytes = depth_bits / NUMKONG_BITS_PER_BYTE;
 
-    nk_u32_t const *b_tiles = (nk_u32_t const *)((nk_byte_t const *)b_packed +
-                                                 sizeof(nk_dots_smebi32_packed_header_t)) +
+    nk_u32_t const *b_tiles = (nk_u32_t const *)nk_advance_bytes_const_(b_packed,
+                                                                        sizeof(nk_dots_smebi32_packed_header_t)) +
                               column_tile_first * depth_tile_count * tile_elements;
     nk_u32_t const *b_norms = header->norms_offset
-                                  ? (nk_u32_t const *)((nk_byte_t const *)b_packed + header->norms_offset) +
+                                  ? (nk_u32_t const *)nk_advance_bytes_const_(b_packed, header->norms_offset) +
                                         column_tile_first * tile_dim
                                   : (nk_u32_t const *)0;
     row_count_b += column_floor;
@@ -189,7 +189,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_u1_smebi32_streaming_( //
         // Compute A row popcounts for this tile
         nk_u32_t a_popcounts[nk_sme_max_tile_k];
         for (nk_size_t r = 0; r < rows_a_remaining; r++) {
-            nk_u1x8_t const *a_row = (nk_u1x8_t const *)((char const *)a + (row_start_a + r) * a_stride);
+            nk_u1x8_t const *a_row = (nk_u1x8_t const *)nk_advance_bytes_const_(a, (row_start_a + r) * a_stride);
             a_popcounts[r] = nk_dots_reduce_sum_u1_smebi32_streaming_(a_row, depth_bytes);
         }
 
@@ -241,7 +241,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_u1_smebi32_streaming_( //
             svuint32_t b_pop2_u32x = svld1_u32(third_bound_b32x, b_norms + (row_tile_b + 2) * tile_dim);
 
             for (nk_size_t row = 0; row < rows_a_remaining; row++) {
-                nk_u32_t *c_row = (nk_u32_t *)((char *)c + (row_start_a + row) * c_stride);
+                nk_u32_t *c_row = (nk_u32_t *)nk_advance_bytes_(c, (row_start_a + row) * c_stride);
                 svuint32_t pop_a_u32x = svdup_u32(a_popcounts[row]);
 
                 svuint32_t za1_u32x = svread_hor_za32_u32_m(svdup_u32(0), predicate_all_b32x, 1, row);
@@ -312,7 +312,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_u1_smebi32_streaming_( //
                 svuint32_t sum_pops_u32x = svadd_u32_x(predicate_all_b32x, pop_a_u32x, b_pop_u32x);
                 svuint32_t numerator_u32x = svadd_u32_x(
                     predicate_all_b32x, svsub_u32_x(predicate_all_b32x, sum_pops_u32x, depth_u32x), za1_u32x);
-                nk_u32_t *c_row = (nk_u32_t *)((char *)c + (row_start_a + row) * c_stride);
+                nk_u32_t *c_row = (nk_u32_t *)nk_advance_bytes_(c, (row_start_a + row) * c_stride);
                 nk_store_tile_row_u32_smebi32_(c_row, row_start_b, row_count_b, column_floor,
                                                svlsr_n_u32_x(predicate_all_b32x, numerator_u32x, 1));
             }
@@ -326,7 +326,7 @@ NUMKONG_OUTLINED void nk_dots_packed_tile_u1_smebi32_( //
     nk_size_t first_column, nk_size_t columns, nk_u32_t *tile, nk_size_t tile_stride) {
     if (!rows || !columns) return;
     nk_start_sme_streaming_();
-    nk_dots_packed_u1_smebi32_streaming_((nk_u1x8_t const *)((nk_byte_t const *)a + first_row * a_stride), b_packed,
+    nk_dots_packed_u1_smebi32_streaming_((nk_u1x8_t const *)nk_advance_bytes_const_(a, first_row * a_stride), b_packed,
                                          tile, rows, first_column, columns, depth, a_stride, tile_stride);
     nk_stop_sme_streaming_();
 }
@@ -464,7 +464,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_symmetric_u1_smebi32_streaming_( /
         // Compute A tile popcounts
         nk_align_(64) nk_u32_t a_tile_pops[nk_sme_max_tile_k];
         for (nk_size_t r = 0; r < rows_clamped; r++) {
-            nk_u1x8_t const *a_row = (nk_u1x8_t const *)((char const *)vectors + (row_tile_start + r) * stride);
+            nk_u1x8_t const *a_row = (nk_u1x8_t const *)nk_advance_bytes_const_(vectors, (row_tile_start + r) * stride);
             a_tile_pops[r] = nk_dots_reduce_sum_u1_smebi32_streaming_(a_row, depth_bytes);
         }
         // A store, not a loop: Apple Clang lowers loops to `__sme_memset`, absent before macOS 15
@@ -579,7 +579,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_symmetric_u1_smebi32_streaming_( /
                                                  ? nk_diagonal_cut_b32x_sme_(second_bound_b32x, second_column_start,
                                                                              row_tile_start + row)
                                                  : second_bound_b32x;
-                nk_u32_t *result_row = (nk_u32_t *)((char *)result + (row_tile_start + row) * result_stride);
+                nk_u32_t *result_row = (nk_u32_t *)nk_advance_bytes_(result, (row_tile_start + row) * result_stride);
                 svuint32_t pop_a_u32x = svdup_u32(a_tile_pops[row]);
 
                 svuint32_t za1_u32x = svread_hor_za32_u32_m(svdup_u32(0), predicate_all_b32x, 1, row);
@@ -679,7 +679,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_symmetric_u1_smebi32_streaming_( /
                 svuint32_t sum_pops_u32x = svadd_u32_x(predicate_all_b32x, pop_a_u32x, b_popcount_u32x);
                 svuint32_t numerator_u32x = svadd_u32_x(
                     predicate_all_b32x, svsub_u32_x(predicate_all_b32x, sum_pops_u32x, depth_u32x), za1_u32x);
-                nk_u32_t *result_row = (nk_u32_t *)((char *)result + (row_tile_start + row) * result_stride);
+                nk_u32_t *result_row = (nk_u32_t *)nk_advance_bytes_(result, (row_tile_start + row) * result_stride);
                 svst1_u32(store_b32x, result_row + col_tile_start,
                           svlsr_n_u32_x(predicate_all_b32x, numerator_u32x, 1));
             }

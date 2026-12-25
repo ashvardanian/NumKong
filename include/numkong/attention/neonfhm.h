@@ -385,7 +385,7 @@ NUMKONG_INLINE void nk_attention_backward_nvfp4_neonfhm_(
     nk_f32_t *keys = rows, *values = rows + nk_attention_panel_neon_k * depth;
     nk_f32_t *scratch = values + nk_attention_panel_neon_k * depth;
     nk_f32_t *query_rows = nk_attention_backward_query_rows_neon_(scratch, depth);
-    nk_u16_t *key_halves = (nk_u16_t *)((nk_byte_t *)rows + nk_attention_backward_bytes_f32_neon_(depth));
+    nk_u16_t *key_halves = (nk_u16_t *)nk_advance_bytes_(rows, nk_attention_backward_bytes_f32_neon_(depth));
     nk_u16_t *query_halves = key_halves + nk_attention_panel_neon_k * depth;
     if (tasks_end > segment_count * key_value_head_count) tasks_end = segment_count * key_value_head_count;
     for (nk_size_t task_index = tasks_begin; task_index < tasks_end; task_index++) {

@@ -2832,10 +2832,10 @@ NUMKONG_OUTLINED int nk_each_swiglu_e4m3_plain_neon_(nk_e4m3_t const *gate, nk_e
                                                      nk_f32_t output_scale, nk_f32_t widest, nk_size_t *row,
                                                      nk_size_t *column) {
     for (nk_size_t row_index = *row; row_index != rows; ++row_index) {
-        nk_e4m3_t const *gate_row = (nk_e4m3_t const *)((nk_byte_t const *)gate + row_index * gate_stride);
-        nk_e4m3_t const *up_row = up ? (nk_e4m3_t const *)((nk_byte_t const *)up + row_index * up_stride)
+        nk_e4m3_t const *gate_row = (nk_e4m3_t const *)nk_advance_bytes_const_(gate, row_index * gate_stride);
+        nk_e4m3_t const *up_row = up ? (nk_e4m3_t const *)nk_advance_bytes_const_(up, row_index * up_stride)
                                      : NUMKONG_NULL;
-        nk_e4m3_t *y_row = (nk_e4m3_t *)((nk_byte_t *)y + row_index * y_stride);
+        nk_e4m3_t *y_row = (nk_e4m3_t *)nk_advance_bytes_(y, row_index * y_stride);
         for (nk_size_t index = row_index == *row ? *column : 0; index < columns; index += 4) {
             nk_size_t const count = columns - index;
             float32x4_t const gate_f32x4 = nk_each_load_e4m3x4_to_f32x4_neon_(gate_row + index, count);
@@ -2867,13 +2867,13 @@ NUMKONG_API nk_status_t nk_each_swiglu_e4m3_neon(nk_e4m3_t const *gate, nk_e4m3_
         if (widest != 0 && nk_each_swiglu_e4m3_plain_neon_(gate, up, y, rows, columns, gate_stride, up_stride, y_stride,
                                                            gate_scale, output_scale, widest, &row, &column))
             break;
-        nk_e4m3_t const *gate_row = (nk_e4m3_t const *)((nk_byte_t const *)gate + row * gate_stride);
-        nk_e4m3_t const *up_row = up ? (nk_e4m3_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
+        nk_e4m3_t const *gate_row = (nk_e4m3_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_e4m3_t const *up_row = up ? (nk_e4m3_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
         nk_size_t const count = columns - column;
         float32x4_t const up_f32x4 = up_row ? nk_each_load_e4m3x4_to_f32x4_neon_(up_row + column, count)
                                             : vdupq_n_f32(1);
         nk_each_store_f32x4_to_e4m3x4_neon_(
-            (nk_e4m3_t *)((nk_byte_t *)y + row * y_stride) + column,
+            (nk_e4m3_t *)nk_advance_bytes_(y, row * y_stride) + column,
             nk_swiglu_carried_f32x4_neon_(nk_each_load_e4m3x4_to_f32x4_neon_(gate_row + column, count), gate_scale,
                                           up_f32x4, output_scale),
             count);
@@ -2901,9 +2901,10 @@ NUMKONG_OUTLINED int nk_each_swiglu_f16_plain_neon_(nk_f16_t const *gate, nk_f16
                                                     nk_f32_t output_scale, nk_f32_t widest, nk_size_t *row,
                                                     nk_size_t *column) {
     for (nk_size_t row_index = *row; row_index != rows; ++row_index) {
-        nk_f16_t const *gate_row = (nk_f16_t const *)((nk_byte_t const *)gate + row_index * gate_stride);
-        nk_f16_t const *up_row = up ? (nk_f16_t const *)((nk_byte_t const *)up + row_index * up_stride) : NUMKONG_NULL;
-        nk_f16_t *y_row = (nk_f16_t *)((nk_byte_t *)y + row_index * y_stride);
+        nk_f16_t const *gate_row = (nk_f16_t const *)nk_advance_bytes_const_(gate, row_index * gate_stride);
+        nk_f16_t const *up_row = up ? (nk_f16_t const *)nk_advance_bytes_const_(up, row_index * up_stride)
+                                    : NUMKONG_NULL;
+        nk_f16_t *y_row = (nk_f16_t *)nk_advance_bytes_(y, row_index * y_stride);
         for (nk_size_t index = row_index == *row ? *column : 0; index < columns; index += 4) {
             nk_size_t const count = columns - index;
             float32x4_t const gate_f32x4 = nk_each_load_f16x4_to_f32x4_neon_(gate_row + index, count);
@@ -2935,13 +2936,13 @@ NUMKONG_API nk_status_t nk_each_swiglu_f16_neon(nk_f16_t const *gate, nk_f16_t c
         if (widest != 0 && nk_each_swiglu_f16_plain_neon_(gate, up, y, rows, columns, gate_stride, up_stride, y_stride,
                                                           gate_scale, output_scale, widest, &row, &column))
             break;
-        nk_f16_t const *gate_row = (nk_f16_t const *)((nk_byte_t const *)gate + row * gate_stride);
-        nk_f16_t const *up_row = up ? (nk_f16_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
+        nk_f16_t const *gate_row = (nk_f16_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_f16_t const *up_row = up ? (nk_f16_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
         nk_size_t const count = columns - column;
         float32x4_t const up_f32x4 = up_row ? nk_each_load_f16x4_to_f32x4_neon_(up_row + column, count)
                                             : vdupq_n_f32(1);
         nk_each_store_f32x4_to_f16x4_neon_(
-            (nk_f16_t *)((nk_byte_t *)y + row * y_stride) + column,
+            (nk_f16_t *)nk_advance_bytes_(y, row * y_stride) + column,
             nk_swiglu_carried_f32x4_neon_(nk_each_load_f16x4_to_f32x4_neon_(gate_row + column, count), gate_scale,
                                           up_f32x4, output_scale),
             count);
@@ -2969,10 +2970,10 @@ NUMKONG_OUTLINED int nk_each_swiglu_bf16_plain_neon_(nk_bf16_t const *gate, nk_b
                                                      nk_f32_t output_scale, nk_f32_t widest, nk_size_t *row,
                                                      nk_size_t *column) {
     for (nk_size_t row_index = *row; row_index != rows; ++row_index) {
-        nk_bf16_t const *gate_row = (nk_bf16_t const *)((nk_byte_t const *)gate + row_index * gate_stride);
-        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)((nk_byte_t const *)up + row_index * up_stride)
+        nk_bf16_t const *gate_row = (nk_bf16_t const *)nk_advance_bytes_const_(gate, row_index * gate_stride);
+        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)nk_advance_bytes_const_(up, row_index * up_stride)
                                      : NUMKONG_NULL;
-        nk_bf16_t *y_row = (nk_bf16_t *)((nk_byte_t *)y + row_index * y_stride);
+        nk_bf16_t *y_row = (nk_bf16_t *)nk_advance_bytes_(y, row_index * y_stride);
         for (nk_size_t index = row_index == *row ? *column : 0; index < columns; index += 4) {
             nk_size_t const count = columns - index;
             float32x4_t const gate_f32x4 = nk_each_load_bf16x4_to_f32x4_neon_(gate_row + index, count);
@@ -3004,13 +3005,13 @@ NUMKONG_API nk_status_t nk_each_swiglu_bf16_neon(nk_bf16_t const *gate, nk_bf16_
         if (widest != 0 && nk_each_swiglu_bf16_plain_neon_(gate, up, y, rows, columns, gate_stride, up_stride, y_stride,
                                                            gate_scale, output_scale, widest, &row, &column))
             break;
-        nk_bf16_t const *gate_row = (nk_bf16_t const *)((nk_byte_t const *)gate + row * gate_stride);
-        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
+        nk_bf16_t const *gate_row = (nk_bf16_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
         nk_size_t const count = columns - column;
         float32x4_t const up_f32x4 = up_row ? nk_each_load_bf16x4_to_f32x4_neon_(up_row + column, count)
                                             : vdupq_n_f32(1);
         nk_each_store_f32x4_to_bf16x4_neon_(
-            (nk_bf16_t *)((nk_byte_t *)y + row * y_stride) + column,
+            (nk_bf16_t *)nk_advance_bytes_(y, row * y_stride) + column,
             nk_swiglu_carried_f32x4_neon_(nk_each_load_bf16x4_to_f32x4_neon_(gate_row + column, count), gate_scale,
                                           up_f32x4, output_scale),
             count);
@@ -3027,9 +3028,9 @@ NUMKONG_OUTLINED void nk_each_swiglu_f32_block_neon_(nk_f32_t const *gate, nk_f3
                                                      nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
                                                      nk_size_t y_stride, nk_f32_t gate_scale, nk_f32_t output_scale,
                                                      nk_size_t row, nk_size_t column) {
-    nk_f32_t const *gate_row = (nk_f32_t const *)((nk_byte_t const *)gate + row * gate_stride);
-    nk_f32_t const *up_row = up ? (nk_f32_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
-    nk_f32_t *y_row = (nk_f32_t *)((nk_byte_t *)y + row * y_stride);
+    nk_f32_t const *gate_row = (nk_f32_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+    nk_f32_t const *up_row = up ? (nk_f32_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+    nk_f32_t *y_row = (nk_f32_t *)nk_advance_bytes_(y, row * y_stride);
     nk_size_t const end = columns - column < 16 ? columns : column + 16;
     for (nk_size_t index = column; index < end; index += 4) {
         nk_size_t const count = end - index;
@@ -3050,9 +3051,10 @@ NUMKONG_OUTLINED int nk_each_swiglu_f32_plain_neon_(nk_f32_t const *gate, nk_f32
                                                     nk_f32_t output_scale, nk_f32_t widest, nk_size_t *row,
                                                     nk_size_t *column) {
     for (nk_size_t row_index = *row; row_index != rows; ++row_index) {
-        nk_f32_t const *gate_row = (nk_f32_t const *)((nk_byte_t const *)gate + row_index * gate_stride);
-        nk_f32_t const *up_row = up ? (nk_f32_t const *)((nk_byte_t const *)up + row_index * up_stride) : NUMKONG_NULL;
-        nk_f32_t *y_row = (nk_f32_t *)((nk_byte_t *)y + row_index * y_stride);
+        nk_f32_t const *gate_row = (nk_f32_t const *)nk_advance_bytes_const_(gate, row_index * gate_stride);
+        nk_f32_t const *up_row = up ? (nk_f32_t const *)nk_advance_bytes_const_(up, row_index * up_stride)
+                                    : NUMKONG_NULL;
+        nk_f32_t *y_row = (nk_f32_t *)nk_advance_bytes_(y, row_index * y_stride);
         nk_size_t index = row_index == *row ? *column : 0;
         for (; index + 16 <= columns; index += 16) {
             float32x4_t scaled_f32x4[4], up_f32x4[4], product_f32x4[4];
@@ -3137,8 +3139,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_neon(nk_e4m3_t const *x, nk_f32_t c
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         for (nk_size_t group = 0; group != groups; ++group) {
-            nk_e4m3_t const *input = (nk_e4m3_t const *)((nk_u8_t const *)x + r * x_stride) + group * columns;
-            nk_e4m3_t *output = (nk_e4m3_t *)((nk_u8_t *)y + r * y_stride) + group * columns;
+            nk_e4m3_t const *input = (nk_e4m3_t const *)nk_advance_bytes_const_(x, r * x_stride) + group * columns;
+            nk_e4m3_t *output = (nk_e4m3_t *)nk_advance_bytes_(y, r * y_stride) + group * columns;
             nk_f32_t sumsq = 0;
             // Short F32 reductions bound error independently of row width.
             for (nk_size_t c = 0; c < columns; c += 64) {
@@ -3182,8 +3184,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f16_neon(nk_f16_t const *x, nk_f32_t con
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         for (nk_size_t group = 0; group != groups; ++group) {
-            nk_f16_t const *input = (nk_f16_t const *)((nk_u8_t const *)x + r * x_stride) + group * columns;
-            nk_f16_t *output = (nk_f16_t *)((nk_u8_t *)y + r * y_stride) + group * columns;
+            nk_f16_t const *input = (nk_f16_t const *)nk_advance_bytes_const_(x, r * x_stride) + group * columns;
+            nk_f16_t *output = (nk_f16_t *)nk_advance_bytes_(y, r * y_stride) + group * columns;
             nk_f32_t sumsq = 0;
             // Short F32 reductions bound error independently of row width.
             for (nk_size_t c = 0; c < columns; c += 64) {
@@ -3241,8 +3243,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_bf16_neon(nk_bf16_t const *x, nk_f32_t c
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         for (nk_size_t group = 0; group != groups; ++group) {
-            nk_bf16_t const *input = (nk_bf16_t const *)((nk_u8_t const *)x + r * x_stride) + group * columns;
-            nk_bf16_t *output = (nk_bf16_t *)((nk_u8_t *)y + r * y_stride) + group * columns;
+            nk_bf16_t const *input = (nk_bf16_t const *)nk_advance_bytes_const_(x, r * x_stride) + group * columns;
+            nk_bf16_t *output = (nk_bf16_t *)nk_advance_bytes_(y, r * y_stride) + group * columns;
             nk_f32_t sumsq = 0;
             // Short F32 reductions bound error independently of row width.
             for (nk_size_t c = 0; c < columns; c += 64) {
@@ -3288,8 +3290,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f32_neon(nk_f32_t const *x, nk_f32_t con
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
-        nk_f32_t const *src = (nk_f32_t const *)((nk_u8_t const *)x + r * x_stride);
-        nk_f32_t *dst = (nk_f32_t *)((nk_u8_t *)y + r * y_stride);
+        nk_f32_t const *src = (nk_f32_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_f32_t *dst = (nk_f32_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f32_t const *input = src + group * columns;
             nk_f32_t *output = dst + group * columns;
@@ -3339,8 +3341,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_bf16_neon(nk_f32_t const *x, nk_f32_t co
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         for (nk_size_t group = 0; group != groups; ++group) {
-            nk_f32_t const *input = (nk_f32_t const *)((nk_u8_t const *)x + r * x_stride) + group * columns;
-            nk_bf16_t *output = (nk_bf16_t *)((nk_u8_t *)y + r * y_stride) + group * columns;
+            nk_f32_t const *input = (nk_f32_t const *)nk_advance_bytes_const_(x, r * x_stride) + group * columns;
+            nk_bf16_t *output = (nk_bf16_t *)nk_advance_bytes_(y, r * y_stride) + group * columns;
             nk_f32_t sumsq = nk_each_sumsq_f32_neon_(input, columns, 1);
             nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);
             if (scale != 1) sumsq = nk_each_sumsq_f32_neon_(input, columns, scale);
@@ -3374,8 +3376,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_f16_neon(nk_f32_t const *x, nk_f32_t con
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         for (nk_size_t group = 0; group != groups; ++group) {
-            nk_f32_t const *input = (nk_f32_t const *)((nk_u8_t const *)x + r * x_stride) + group * columns;
-            nk_f16_t *output = (nk_f16_t *)((nk_u8_t *)y + r * y_stride) + group * columns;
+            nk_f32_t const *input = (nk_f32_t const *)nk_advance_bytes_const_(x, r * x_stride) + group * columns;
+            nk_f16_t *output = (nk_f16_t *)nk_advance_bytes_(y, r * y_stride) + group * columns;
             nk_f32_t sumsq = nk_each_sumsq_f32_neon_(input, columns, 1);
             nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);
             if (scale != 1) sumsq = nk_each_sumsq_f32_neon_(input, columns, scale);
@@ -3410,8 +3412,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_e4m3_neon(nk_f32_t const *x, nk_f32_t co
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         for (nk_size_t group = 0; group != groups; ++group) {
-            nk_f32_t const *input = (nk_f32_t const *)((nk_u8_t const *)x + r * x_stride) + group * columns;
-            nk_e4m3_t *output = (nk_e4m3_t *)((nk_u8_t *)y + r * y_stride) + group * columns;
+            nk_f32_t const *input = (nk_f32_t const *)nk_advance_bytes_const_(x, r * x_stride) + group * columns;
+            nk_e4m3_t *output = (nk_e4m3_t *)nk_advance_bytes_(y, r * y_stride) + group * columns;
             nk_f32_t sumsq = nk_each_sumsq_f32_neon_(input, columns, 1);
             nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);
             if (scale != 1) sumsq = nk_each_sumsq_f32_neon_(input, columns, scale);
@@ -3445,8 +3447,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_f32_neon(nk_f64_t const *x, nk_f32_t con
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         for (nk_size_t group = 0; group != groups; ++group) {
-            nk_f64_t const *input = (nk_f64_t const *)((nk_u8_t const *)x + r * x_stride) + group * columns;
-            nk_f32_t *output = (nk_f32_t *)((nk_u8_t *)y + r * y_stride) + group * columns;
+            nk_f64_t const *input = (nk_f64_t const *)nk_advance_bytes_const_(x, r * x_stride) + group * columns;
+            nk_f32_t *output = (nk_f32_t *)nk_advance_bytes_(y, r * y_stride) + group * columns;
             nk_f64_t sumsq = nk_each_sumsq_f64_neon_(input, columns, 1);
             nk_f64_t const scale = nk_each_rms_scale_f64_serial_(sumsq, epsilon);
             if (scale != 1) sumsq = nk_each_sumsq_f64_neon_(input, columns, scale);
@@ -3670,11 +3672,11 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_neon(nk_f32_t const *gate, 
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f32_t const *gate_row = (nk_f32_t const *)((nk_byte_t const *)gate + row * gate_stride);
-        nk_f32_t const *up_row = up ? (nk_f32_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_f32_t const *y_gradient_row = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride);
-        nk_f32_t *gate_gradient_row = (nk_f32_t *)((nk_byte_t *)gate_gradient + row * gate_gradient_stride);
-        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)((nk_byte_t *)up_gradient + row * up_gradient_stride)
+        nk_f32_t const *gate_row = (nk_f32_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_f32_t const *up_row = up ? (nk_f32_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_f32_t const *y_gradient_row = (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride);
+        nk_f32_t *gate_gradient_row = (nk_f32_t *)nk_advance_bytes_(gate_gradient, row * gate_gradient_stride);
+        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)nk_advance_bytes_(up_gradient, row * up_gradient_stride)
                                        : NUMKONG_NULL;
         for (nk_size_t column = 0; column < columns; column += 4) {
             nk_size_t const tail = columns - column;
@@ -3701,11 +3703,11 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_neon(nk_f16_t const *gate, 
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f16_t const *gate_row = (nk_f16_t const *)((nk_byte_t const *)gate + row * gate_stride);
-        nk_f16_t const *up_row = up ? (nk_f16_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_f32_t const *y_gradient_row = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride);
-        nk_f32_t *gate_gradient_row = (nk_f32_t *)((nk_byte_t *)gate_gradient + row * gate_gradient_stride);
-        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)((nk_byte_t *)up_gradient + row * up_gradient_stride)
+        nk_f16_t const *gate_row = (nk_f16_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_f16_t const *up_row = up ? (nk_f16_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_f32_t const *y_gradient_row = (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride);
+        nk_f32_t *gate_gradient_row = (nk_f32_t *)nk_advance_bytes_(gate_gradient, row * gate_gradient_stride);
+        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)nk_advance_bytes_(up_gradient, row * up_gradient_stride)
                                        : NUMKONG_NULL;
         for (nk_size_t column = 0; column < columns; column += 4) {
             nk_size_t const tail = columns - column;
@@ -3732,11 +3734,11 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_neon(nk_bf16_t const *gate
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_bf16_t const *gate_row = (nk_bf16_t const *)((nk_byte_t const *)gate + row * gate_stride);
-        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_f32_t const *y_gradient_row = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride);
-        nk_f32_t *gate_gradient_row = (nk_f32_t *)((nk_byte_t *)gate_gradient + row * gate_gradient_stride);
-        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)((nk_byte_t *)up_gradient + row * up_gradient_stride)
+        nk_bf16_t const *gate_row = (nk_bf16_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_f32_t const *y_gradient_row = (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride);
+        nk_f32_t *gate_gradient_row = (nk_f32_t *)nk_advance_bytes_(gate_gradient, row * gate_gradient_stride);
+        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)nk_advance_bytes_(up_gradient, row * up_gradient_stride)
                                        : NUMKONG_NULL;
         for (nk_size_t column = 0; column < columns; column += 4) {
             nk_size_t const tail = columns - column;
@@ -3772,10 +3774,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_neon(nk_f32_t const *x, nk
         nk_f32_t *x_gradient_vectors[4];
         for (nk_size_t vector = 0; vector != count; ++vector) {
             nk_size_t const row = (first + vector) / groups, offset = (first + vector) % groups * columns;
-            x_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
-            y_gradient_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) +
-                                         offset;
-            x_gradient_vectors[vector] = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+            x_vectors[vector] = (nk_f32_t const *)nk_advance_bytes_const_(x, row * x_stride) + offset;
+            y_gradient_vectors[vector] =
+                (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride) + offset;
+            x_gradient_vectors[vector] = (nk_f32_t *)nk_advance_bytes_(x_gradient, row * x_gradient_stride) + offset;
         }
         nk_each_rmsnorm_gradients_block_f32_neon_(x_vectors, y_gradient_vectors, x_gradient_vectors, count, gamma,
                                                   gamma_gradient, columns, epsilon, &gamma_base);
@@ -3804,10 +3806,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_neon(nk_f16_t const *x, nk
         nk_f32_t *x_gradient_vectors[4];
         for (nk_size_t vector = 0; vector != count; ++vector) {
             nk_size_t const row = (first + vector) / groups, offset = (first + vector) % groups * columns;
-            x_vectors[vector] = (nk_f16_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
-            y_gradient_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) +
-                                         offset;
-            x_gradient_vectors[vector] = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+            x_vectors[vector] = (nk_f16_t const *)nk_advance_bytes_const_(x, row * x_stride) + offset;
+            y_gradient_vectors[vector] =
+                (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride) + offset;
+            x_gradient_vectors[vector] = (nk_f32_t *)nk_advance_bytes_(x_gradient, row * x_gradient_stride) + offset;
         }
         nk_each_rmsnorm_gradients_block_f16_neon_(x_vectors, y_gradient_vectors, x_gradient_vectors, count, gamma,
                                                   gamma_gradient, columns, epsilon, &gamma_base);
@@ -3836,10 +3838,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_neon(nk_bf16_t const *x, 
         nk_f32_t *x_gradient_vectors[4];
         for (nk_size_t vector = 0; vector != count; ++vector) {
             nk_size_t const row = (first + vector) / groups, offset = (first + vector) % groups * columns;
-            x_vectors[vector] = (nk_bf16_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
-            y_gradient_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) +
-                                         offset;
-            x_gradient_vectors[vector] = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+            x_vectors[vector] = (nk_bf16_t const *)nk_advance_bytes_const_(x, row * x_stride) + offset;
+            y_gradient_vectors[vector] =
+                (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride) + offset;
+            x_gradient_vectors[vector] = (nk_f32_t *)nk_advance_bytes_(x_gradient, row * x_gradient_stride) + offset;
         }
         nk_each_rmsnorm_gradients_block_bf16_neon_(x_vectors, y_gradient_vectors, x_gradient_vectors, count, gamma,
                                                    gamma_gradient, columns, epsilon, &gamma_base);
@@ -3858,7 +3860,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_neon(nk_f32_t const *logits, nk
     if (stream) return nk_device_memory_mismatch_k;
     float32x4_t const log2e_f32x4 = vdupq_n_f32(NUMKONG_F32_LOG2E_);
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f32_t const *logits_row = (nk_f32_t const *)((nk_byte_t const *)logits + row * logits_stride);
+        nk_f32_t const *logits_row = (nk_f32_t const *)nk_advance_bytes_const_(logits, row * logits_stride);
         float32x4_t maxima_f32x4[4], sums_f32x4[4];
         for (nk_size_t lanes = 0; lanes != 4; ++lanes)
             maxima_f32x4[lanes] = vdupq_n_f32(-NUMKONG_F32_INF), sums_f32x4[lanes] = vdupq_n_f32(0);
@@ -3882,7 +3884,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_neon(nk_f32_t const *logits, nk
         if (losses) losses[row] = loss;
         if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
         if (!logits_gradient) continue;
-        nk_f32_t *gradient_row = (nk_f32_t *)((nk_byte_t *)logits_gradient + row * logits_gradient_stride);
+        nk_f32_t *gradient_row = (nk_f32_t *)nk_advance_bytes_(logits_gradient, row * logits_gradient_stride);
         if (target >= classes) {
             for (nk_size_t column = 0; column < classes; column += 4)
                 nk_each_store_f32x4_neon_(gradient_row + column, vdupq_n_f32(0), classes - column);
@@ -3973,7 +3975,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_neon(nk_bf16_t const *logits, 
     if (stream) return nk_device_memory_mismatch_k;
     float32x4_t const log2e_f32x4 = vdupq_n_f32(NUMKONG_F32_LOG2E_);
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_bf16_t const *logits_row = (nk_bf16_t const *)((nk_byte_t const *)logits + row * logits_stride);
+        nk_bf16_t const *logits_row = (nk_bf16_t const *)nk_advance_bytes_const_(logits, row * logits_stride);
         float32x4_t maxima_f32x4[4], sums_f32x4[4];
         for (nk_size_t lanes = 0; lanes != 4; ++lanes)
             maxima_f32x4[lanes] = vdupq_n_f32(-NUMKONG_F32_INF), sums_f32x4[lanes] = vdupq_n_f32(0);
@@ -3997,7 +3999,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_neon(nk_bf16_t const *logits, 
         if (losses) losses[row] = loss;
         if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
         if (!logits_gradient) continue;
-        nk_f32_t *gradient_row = (nk_f32_t *)((nk_byte_t *)logits_gradient + row * logits_gradient_stride);
+        nk_f32_t *gradient_row = (nk_f32_t *)nk_advance_bytes_(logits_gradient, row * logits_gradient_stride);
         if (target >= classes) {
             for (nk_size_t column = 0; column < classes; column += 4)
                 nk_each_store_f32x4_neon_(gradient_row + column, vdupq_n_f32(0), classes - column);

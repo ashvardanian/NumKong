@@ -134,7 +134,7 @@ NUMKONG_DEVICE nk_f16_t const *nk_shapes_packed_axes_f16_blackwell_(void const *
     nk_size_t const header_bytes = nk_size_round_up_to_multiple_(sizeof(nk_shapes_packed_header_f32_t),
                                                                  nk_shapes_alignment_k);
     *axis_stride = nk_size_round_up_to_multiple_(points * sizeof(nk_f16_t), nk_shapes_alignment_k) / sizeof(nk_f16_t);
-    return (nk_f16_t const *)((char const *)packed + header_bytes);
+    return (nk_f16_t const *)nk_advance_bytes_const_(packed, header_bytes);
 }
 
 /** The row-major rotation of the unit quaternion (x, y, z, w), as the serial packs store frames. */
@@ -312,7 +312,8 @@ NUMKONG_DEVICE void nk_rmsds_superpose_blackwell_(nk_rmsds_schedule_blackwell_t 
         nk_f32_t const norms = shared->row_norms[row] * row_factor * row_factor +
                                shared->column_norms[column] * column_factor * column_factor;
         nk_f32_t const residual = nk_rmsds_folded_f32_cuda_(cross_covariance, norms);
-        nk_f32_t *results_row = (nk_f32_t *)((char *)schedule->results + (row_begin + row) * schedule->results_stride);
+        nk_f32_t *results_row = (nk_f32_t *)nk_advance_bytes_(schedule->results,
+                                                              (row_begin + row) * schedule->results_stride);
         results_row[column_begin + column] = paired && !nk_shapes_packs_finite_f16_simt_(row_pack, column_pack)
                                                  ? nk_f32_nan_()
                                              : !nk_shapes_finite_f32_simt_(norms) ? norms
@@ -391,8 +392,8 @@ NUMKONG_DEVICE void nk_shapes_write_best_flip_blackwell_(nk_shapes_schedule_blac
     // A non-finite coordinate propagates as NaN, whatever its passes found
     int const finite = nk_shapes_packs_finite_f16_simt_(nk_shapes_pack_simt_(schedule->a_packed, row),
                                                         nk_shapes_pack_simt_(schedule->b_packed, column));
-    ((nk_f32_t *)((nk_byte_t *)schedule->results + row * schedule->results_stride))[column] =
-        finite ? flip_distances[best_flip] : nk_f32_nan_();
+    nk_f32_t *results_row = (nk_f32_t *)nk_advance_bytes_(schedule->results, row * schedule->results_stride);
+    results_row[column] = finite ? flip_distances[best_flip] : nk_f32_nan_();
     if (!schedule->rotations) return;
     nk_f32_t *rotation = schedule->rotations + (row * schedule->columns + column) * 9;
     nk_shapes_packed_header_f32_t const *row_header = (nk_shapes_packed_header_f32_t const *)nk_shapes_pack_simt_(

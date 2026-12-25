@@ -55,7 +55,7 @@ NUMKONG_INLINE nk_f64_t const *nk_geospatial_packed_axes_f64_serial_(void const 
                                                                      nk_size_t *axis_stride) {
     nk_geospatial_packed_header_t const *header = (nk_geospatial_packed_header_t const *)packed;
     *points = (nk_size_t)header->points, *axis_stride = (nk_size_t)header->axis_stride;
-    return (nk_f64_t const *)((char const *)packed + nk_default_alignment_k);
+    return (nk_f64_t const *)nk_advance_bytes_const_(packed, nk_default_alignment_k);
 }
 
 /** Blocks along one axis of terrain level @p level over @p cells cells. */
@@ -75,7 +75,7 @@ NUMKONG_INLINE nk_size_t nk_terrain_levels_f32_serial_(nk_size_t rows, nk_size_t
 /** The maxima of level @p level of a terrain pack, row-major over its blocks. */
 NUMKONG_INLINE nk_f32_t const *nk_terrain_packed_level_f32_serial_(void const *packed, nk_size_t level) {
     nk_terrain_packed_header_t const *header = (nk_terrain_packed_header_t const *)packed;
-    nk_f32_t const *maxima = (nk_f32_t const *)((char const *)packed + nk_default_alignment_k);
+    nk_f32_t const *maxima = (nk_f32_t const *)nk_advance_bytes_const_(packed, nk_default_alignment_k);
     for (nk_size_t finer = 1; finer < level; ++finer)
         maxima += nk_terrain_level_blocks_f32_serial_((nk_size_t)header->rows, finer) *
                   nk_terrain_level_blocks_f32_serial_((nk_size_t)header->columns, finer);
@@ -85,7 +85,7 @@ NUMKONG_INLINE nk_f32_t const *nk_terrain_packed_level_f32_serial_(void const *p
 /** The height in row @p row and column @p column of a grid with @p stride bytes between rows. */
 NUMKONG_INLINE nk_f32_t nk_terrain_height_f32_serial_(nk_f32_t const *heights, nk_size_t stride, nk_size_t row,
                                                       nk_size_t column) {
-    return *(nk_f32_t const *)((char const *)heights + row * stride + column * sizeof(nk_f32_t));
+    return *(nk_f32_t const *)nk_advance_bytes_const_(heights, row * stride + column * sizeof(nk_f32_t));
 }
 
 /** One sight line in cell coordinates: p(u) = start + u · delta for u in (0, 1), its height
@@ -199,7 +199,7 @@ NUMKONG_INLINE void nk_haversines_pack_f64_serial_(nk_f64_t const *latitudes, nk
     nk_size_t const axis_stride = nk_size_round_up_to_multiple_(count, nk_default_alignment_k / sizeof(nk_f64_t));
     nk_geospatial_packed_header_t *header = (nk_geospatial_packed_header_t *)packed;
     header->points = count, header->axis_stride = axis_stride;
-    nk_f64_t *packed_x = (nk_f64_t *)((nk_byte_t *)packed + nk_default_alignment_k);
+    nk_f64_t *packed_x = (nk_f64_t *)nk_advance_bytes_(packed, nk_default_alignment_k);
     nk_f64_t *packed_y = packed_x + axis_stride, *packed_z = packed_y + axis_stride;
     for (nk_size_t point = 0; point != count; ++point) {
         nk_f64_t const cos_latitude = nk_cos_f64_serial_(latitudes[point]);
@@ -216,7 +216,7 @@ NUMKONG_INLINE void nk_vincentys_pack_f64_serial_(nk_f64_t const *latitudes, nk_
     nk_size_t const axis_stride = nk_size_round_up_to_multiple_(count, nk_default_alignment_k / sizeof(nk_f64_t));
     nk_geospatial_packed_header_t *header = (nk_geospatial_packed_header_t *)packed;
     header->points = count, header->axis_stride = axis_stride;
-    nk_f64_t *packed_longitudes = (nk_f64_t *)((nk_byte_t *)packed + nk_default_alignment_k);
+    nk_f64_t *packed_longitudes = (nk_f64_t *)nk_advance_bytes_(packed, nk_default_alignment_k);
     nk_f64_t *packed_sines = packed_longitudes + axis_stride, *packed_cosines = packed_sines + axis_stride;
     for (nk_size_t point = 0; point != count; ++point) {
         // The reduced latitude through atan2 stays finite at the poles, where tan(φ) does not.
@@ -245,7 +245,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_serial(nk_i32_t const *a, nk_size_
     if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_u64_t *output = (nk_u64_t *)((char *)results + row * results_stride);
+        nk_u64_t *output = (nk_u64_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_u64_t sum = 0;
             for (nk_size_t axis = 0; axis != 3; ++axis) {
@@ -265,7 +265,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_serial(nk_f64_t const *a, nk_size_
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f64_t *output = (nk_f64_t *)((char *)results + row * results_stride);
+        nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f64_t sum = 0, compensation = 0;
             for (nk_size_t axis = 0; axis != 3; ++axis) {
@@ -336,7 +336,7 @@ NUMKONG_API nk_status_t nk_haversines_packed_f64_serial(void const *a_packed, nk
     nk_f64_t const *a_packed_y = a_packed_x + a_stride, *a_packed_z = a_packed_y + a_stride;
     nk_f64_t const *b_packed_y = b_packed_x + b_stride, *b_packed_z = b_packed_y + b_stride;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f64_t *output = (nk_f64_t *)((char *)results + row * results_stride);
+        nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f64_t const difference_x = a_packed_x[row] - b_packed_x[column];
             nk_f64_t const difference_y = a_packed_y[row] - b_packed_y[column];
@@ -375,7 +375,7 @@ NUMKONG_API nk_status_t nk_vincentys_packed_f64_serial(void const *a_packed, nk_
     nk_f64_t const *b_packed_sines = b_packed_longitudes + b_stride, *b_packed_cosines = b_packed_sines + b_stride;
 
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f64_t *output = (nk_f64_t *)((char *)results + row * results_stride);
+        nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         nk_f64_t const sin_reduced_first = a_packed_sines[row], cos_reduced_first = a_packed_cosines[row];
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f64_t const sin_reduced_second = b_packed_sines[column], cos_reduced_second = b_packed_cosines[column];
@@ -625,7 +625,7 @@ NUMKONG_API nk_status_t nk_clearances_packed_f32_serial(nk_f32_t const *heights,
     nk_fui32_t off_grid;
     off_grid.u = 0x7FC00000u;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f32_t *output = (nk_f32_t *)((char *)results + row * results_stride);
+        nk_f32_t *output = (nk_f32_t *)nk_advance_bytes_(results, row * results_stride);
         nk_f64_t const column_start = viewpoints[row * 3], row_start = viewpoints[row * 3 + 1];
         nk_f64_t const height_start = viewpoints[row * 3 + 2];
         int const viewpoint_on_grid = column_start >= 0 && column_start <= last_column && row_start >= 0 &&

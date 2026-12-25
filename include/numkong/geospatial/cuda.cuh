@@ -239,7 +239,7 @@ NUMKONG_DEVICE void nk_haversines_pack_f64_cuda_(nk_geodesics_pack_arguments_sim
         nk_geospatial_packed_header_t *header = (nk_geospatial_packed_header_t *)arguments.packed;
         header->points = count, header->axis_stride = axis_stride;
     }
-    nk_f64_t *packed_x = (nk_f64_t *)((nk_byte_t *)arguments.packed + nk_default_alignment_k);
+    nk_f64_t *packed_x = (nk_f64_t *)nk_advance_bytes_(arguments.packed, nk_default_alignment_k);
     nk_f64_t *packed_y = packed_x + axis_stride, *packed_z = packed_y + axis_stride;
     nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;
     for (nk_size_t point = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; point < count; point += stride) {
@@ -261,7 +261,7 @@ NUMKONG_DEVICE void nk_vincentys_pack_f64_cuda_(nk_geodesics_pack_arguments_simt
         nk_geospatial_packed_header_t *header = (nk_geospatial_packed_header_t *)arguments.packed;
         header->points = count, header->axis_stride = axis_stride;
     }
-    nk_f64_t *packed_longitudes = (nk_f64_t *)((nk_byte_t *)arguments.packed + nk_default_alignment_k);
+    nk_f64_t *packed_longitudes = (nk_f64_t *)nk_advance_bytes_(arguments.packed, nk_default_alignment_k);
     nk_f64_t *packed_sines = packed_longitudes + axis_stride, *packed_cosines = packed_sines + axis_stride;
     nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;
     for (nk_size_t point = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; point < count; point += stride) {
@@ -281,8 +281,8 @@ NUMKONG_DEVICE void nk_haversines_packed_f64_cuda_(nk_geodesics_arguments_simt_t
     nk_geospatial_packed_header_t const *b_header = (nk_geospatial_packed_header_t const *)arguments.b_packed;
     nk_size_t const rows = arguments.rows, a_stride = (nk_size_t)a_header->axis_stride;
     nk_size_t const columns = arguments.columns, b_stride = (nk_size_t)b_header->axis_stride;
-    nk_f64_t const *a_x = (nk_f64_t const *)((nk_byte_t const *)arguments.a_packed + nk_default_alignment_k);
-    nk_f64_t const *b_x = (nk_f64_t const *)((nk_byte_t const *)arguments.b_packed + nk_default_alignment_k);
+    nk_f64_t const *a_x = (nk_f64_t const *)nk_advance_bytes_const_(arguments.a_packed, nk_default_alignment_k);
+    nk_f64_t const *b_x = (nk_f64_t const *)nk_advance_bytes_const_(arguments.b_packed, nk_default_alignment_k);
     nk_f64_t const *a_y = a_x + a_stride, *a_z = a_y + a_stride;
     nk_f64_t const *b_y = b_x + b_stride, *b_z = b_y + b_stride;
     nk_size_t const team_lanes = nk_geospatial_team_lanes_simt_k, block_teams = blockDim.x / team_lanes;
@@ -295,7 +295,7 @@ NUMKONG_DEVICE void nk_haversines_packed_f64_cuda_(nk_geodesics_arguments_simt_t
         if (column >= columns) continue;
         nk_f64_t const column_x = b_x[column], column_y = b_y[column], column_z = b_z[column];
         for (nk_size_t row = row_begin; row < row_begin + nk_geodesics_rows_simt_k && row < rows; ++row) {
-            nk_f64_t *output = (nk_f64_t *)((nk_byte_t *)arguments.results + row * arguments.results_stride);
+            nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(arguments.results, row * arguments.results_stride);
             output[column] = nk_haversine_f64_cuda_(a_x[row], a_y[row], a_z[row], column_x, column_y, column_z);
         }
     }
@@ -307,8 +307,10 @@ NUMKONG_DEVICE void nk_vincentys_packed_f64_cuda_(nk_geodesics_arguments_simt_t 
     nk_geospatial_packed_header_t const *b_header = (nk_geospatial_packed_header_t const *)arguments.b_packed;
     nk_size_t const rows = arguments.rows, a_stride = (nk_size_t)a_header->axis_stride;
     nk_size_t const columns = arguments.columns, b_stride = (nk_size_t)b_header->axis_stride;
-    nk_f64_t const *a_longitudes = (nk_f64_t const *)((nk_byte_t const *)arguments.a_packed + nk_default_alignment_k);
-    nk_f64_t const *b_longitudes = (nk_f64_t const *)((nk_byte_t const *)arguments.b_packed + nk_default_alignment_k);
+    nk_f64_t const *a_longitudes = (nk_f64_t const *)nk_advance_bytes_const_(arguments.a_packed,
+                                                                             nk_default_alignment_k);
+    nk_f64_t const *b_longitudes = (nk_f64_t const *)nk_advance_bytes_const_(arguments.b_packed,
+                                                                             nk_default_alignment_k);
     nk_f64_t const *a_sines = a_longitudes + a_stride, *a_cosines = a_sines + a_stride;
     nk_f64_t const *b_sines = b_longitudes + b_stride, *b_cosines = b_sines + b_stride;
     nk_size_t const team_lanes = nk_geospatial_team_lanes_simt_k, block_teams = blockDim.x / team_lanes;
@@ -322,7 +324,7 @@ NUMKONG_DEVICE void nk_vincentys_packed_f64_cuda_(nk_geodesics_arguments_simt_t 
         nk_f64_t const column_longitude = b_longitudes[column];
         nk_f64_t const column_sine = b_sines[column], column_cosine = b_cosines[column];
         for (nk_size_t row = row_begin; row < row_begin + nk_geodesics_rows_simt_k && row < rows; ++row) {
-            nk_f64_t *output = (nk_f64_t *)((nk_byte_t *)arguments.results + row * arguments.results_stride);
+            nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(arguments.results, row * arguments.results_stride);
             output[column] = nk_vincenty_f64_cuda_(column_longitude - a_longitudes[row], a_sines[row], a_cosines[row],
                                                    column_sine, column_cosine);
         }
@@ -498,7 +500,7 @@ NUMKONG_API nk_status_t nk_terrain_pack_f32_cuda(nk_f32_t const *heights, nk_siz
     arguments.header.levels = levels, arguments.header.row_metres = row_metres;
     arguments.header.column_metres = column_metres;
     arguments.finer = NUMKONG_NULL, arguments.finer_rows = 0, arguments.finer_columns = 0;
-    arguments.maxima = (nk_f32_t *)((char *)packed + nk_default_alignment_k);
+    arguments.maxima = (nk_f32_t *)nk_advance_bytes_(packed, nk_default_alignment_k);
     // The first launch writes the header, so it runs even for a grid with no levels.
     arguments.block_rows = levels ? nk_terrain_level_blocks_f32_serial_(rows, 1) : 0;
     arguments.block_columns = levels ? nk_terrain_level_blocks_f32_serial_(columns, 1) : 0;

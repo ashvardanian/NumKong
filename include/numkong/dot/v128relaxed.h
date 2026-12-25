@@ -2370,8 +2370,8 @@ nk_dot_u4_v128relaxed_cycle:
     else {
         a_u4x32 = wasm_v128_load(a);
         b_u4x32 = wasm_v128_load(b);
-        a = (nk_u4x2_t const *)((nk_u8_t const *)a + 16);
-        b = (nk_u4x2_t const *)((nk_u8_t const *)b + 16);
+        a = (nk_u4x2_t const *)nk_advance_bytes_const_(a, 16);
+        b = (nk_u4x2_t const *)nk_advance_bytes_const_(b, 16);
         n_bytes -= 16;
     }
 

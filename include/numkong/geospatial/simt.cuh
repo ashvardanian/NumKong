@@ -153,7 +153,7 @@ NUMKONG_DEVICE void nk_terrain_grid_f32_simt_(nk_f32_t const *heights, void cons
                                               nk_terrain_grid_simt_t *grid) {
     nk_terrain_packed_header_t const *header = (nk_terrain_packed_header_t const *)packed;
     grid->heights = heights;
-    grid->maxima = (nk_f32_t const *)((nk_byte_t const *)packed + nk_default_alignment_k);
+    grid->maxima = (nk_f32_t const *)nk_advance_bytes_const_(packed, nk_default_alignment_k);
     grid->rows = (nk_size_t)header->rows, grid->columns = (nk_size_t)header->columns;
     grid->heights_stride = (nk_size_t)header->heights_stride, grid->levels = (nk_size_t)header->levels;
     grid->last_row = (nk_f64_t)(grid->rows - 1), grid->last_column = (nk_f64_t)(grid->columns - 1);
@@ -170,8 +170,8 @@ NUMKONG_DEVICE void nk_terrain_grid_f32_simt_(nk_f32_t const *heights, void cons
 /** The height in row @p row and column @p column of @p grid. */
 NUMKONG_DEVICE nk_f64_t nk_terrain_height_f32_simt_(nk_terrain_grid_simt_t const *grid, nk_size_t row,
                                                     nk_size_t column) {
-    return *(nk_f32_t const *)((nk_byte_t const *)grid->heights + row * grid->heights_stride +
-                               column * sizeof(nk_f32_t));
+    return *(nk_f32_t const *)nk_advance_bytes_const_(grid->heights,
+                                                      row * grid->heights_stride + column * sizeof(nk_f32_t));
 }
 
 /** @c nk_terrain_clamp_f64_serial_ . */
@@ -209,8 +209,8 @@ NUMKONG_DEVICE void nk_terrain_pack_heights_f32_simt_(nk_terrain_pack_arguments_
         nk_size_t const last_column = block_column * 2 + 3 < columns ? block_column * 2 + 3 : columns - 1;
         nk_f32_t maximum = -NUMKONG_F32_INF;
         for (nk_size_t row = first_row; row <= last_row; ++row) {
-            nk_f32_t const *heights = (nk_f32_t const *)((nk_byte_t const *)arguments.heights +
-                                                         row * arguments.heights_stride);
+            nk_f32_t const *heights = (nk_f32_t const *)nk_advance_bytes_const_(arguments.heights,
+                                                                                row * arguments.heights_stride);
             for (nk_size_t column = first_column; column <= last_column; ++column)
                 maximum = heights[column] > maximum ? heights[column] : maximum;
         }
@@ -506,10 +506,10 @@ NUMKONG_DEVICE void nk_terrain_pack_maxima_f32_simt_(nk_terrain_pack_arguments_s
             nk_size_t const row_second = rows > 1 ? row_first + 1 : row_first;                                         \
             nk_f64_t const column_fraction = column - (nk_f64_t)column_first,                                          \
                            row_fraction = row - (nk_f64_t)row_first;                                                   \
-            nk_f32_t const *first = (nk_f32_t const *)((nk_byte_t const *)arguments.heights +                          \
-                                                       row_first * heights_stride);                                    \
-            nk_f32_t const *second = (nk_f32_t const *)((nk_byte_t const *)arguments.heights +                         \
-                                                        row_second * heights_stride);                                  \
+            nk_f32_t const *first = (nk_f32_t const *)nk_advance_bytes_const_(arguments.heights,                       \
+                                                                              row_first * heights_stride);             \
+            nk_f32_t const *second = (nk_f32_t const *)nk_advance_bytes_const_(arguments.heights,                      \
+                                                                               row_second * heights_stride);           \
             nk_f64_t const north_west = first[column_first], north_east = first[column_second];                        \
             nk_f64_t const south_west = second[column_first], south_east = second[column_second];                      \
             nk_f64_t const north = nk_f64_add_rn_##vendor##_(                                                          \
@@ -535,7 +535,7 @@ NUMKONG_DEVICE void nk_terrain_pack_maxima_f32_simt_(nk_terrain_pack_arguments_s
             nk_size_t const row = tile / column_tiles,                                                                 \
                             column = tile % column_tiles * team_lanes + threadIdx.x % team_lanes;                      \
             if (column >= arguments.columns) continue;                                                                 \
-            nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments.results + row * arguments.results_stride);          \
+            nk_f32_t *output = (nk_f32_t *)nk_advance_bytes_(arguments.results, row * arguments.results_stride);       \
             output[column] = nk_clearance_f32_##vendor##_(&grid, &arguments, row, column);                             \
         }                                                                                                              \
     }

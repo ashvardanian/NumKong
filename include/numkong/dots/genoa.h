@@ -163,7 +163,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_genoa(nk_bf16_t const *b, n
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_genoa_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/32, sizeof(nk_bf16_t),
                                                                  columns_begin);
-    nk_bf16_t *packed = (nk_bf16_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_bf16_t *packed = (nk_bf16_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_f32_t *norms = (nk_f32_t *)(packed + columns * values_stride);
     nk_dots_pack_transposed_b16_haswell_(b, depth, b_stride, columns_begin, columns_end, (nk_u16_t *)packed,
                                          values_stride);

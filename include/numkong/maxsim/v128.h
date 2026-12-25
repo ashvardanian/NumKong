@@ -86,9 +86,9 @@ NUMKONG_INLINE void nk_maxsim_pack_bf16_v128_( //
     nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
                                                                             sizeof(nk_bf16_t), nk_cap_v128relaxed_k);
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
-    nk_i8_t *quantized_i8 = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)((char *)packed +
-                                                                                    header->offset_metadata);
+    nk_i8_t *quantized_i8 = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
+    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)nk_advance_bytes_(
+        packed, header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
     v128_t const high_mask_u32x4 = wasm_i32x4_splat((int)0xFFFF0000);
 
@@ -148,9 +148,9 @@ NUMKONG_INLINE void nk_maxsim_pack_f32_v128_( //
     nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
                                                                             sizeof(nk_f32_t), nk_cap_v128relaxed_k);
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
-    nk_i8_t *quantized_i8 = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_f64_t *metadata = (nk_maxsim_vector_metadata_f64_t *)((char *)packed +
-                                                                                    header->offset_metadata);
+    nk_i8_t *quantized_i8 = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
+    nk_maxsim_vector_metadata_f64_t *metadata = (nk_maxsim_vector_metadata_f64_t *)nk_advance_bytes_(
+        packed, header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++) {
@@ -190,9 +190,9 @@ NUMKONG_INLINE void nk_maxsim_pack_f16_v128_( //
     nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
                                                                             sizeof(nk_f16_t), nk_cap_v128relaxed_k);
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
-    nk_i8_t *quantized_i8 = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)((char *)packed +
-                                                                                    header->offset_metadata);
+    nk_i8_t *quantized_i8 = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
+    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)nk_advance_bytes_(
+        packed, header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++) {

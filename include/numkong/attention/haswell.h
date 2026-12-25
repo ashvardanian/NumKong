@@ -323,7 +323,7 @@ NUMKONG_INLINE void nk_attention_append_i8_haswell_(nk_i8_t const *keys, nk_i8_t
             key_value_packed, append_counts, task_idx, 8, depth_padded, &row_segment, &first_row);
         for (nk_size_t row_idx = 0; row_idx < task.rows; row_idx++) {
             nk_size_t const source = task.first_row + row_idx, position = task.length + row_idx;
-            nk_i8_t const *keys_row = (nk_i8_t const *)((nk_byte_t const *)keys + source * key_stride) +
+            nk_i8_t const *keys_row = (nk_i8_t const *)nk_advance_bytes_const_(keys, source * key_stride) +
                                       task.key_value_head * depth;
             nk_byte_t *keys_lane = task.keys_plane + position / 8 * depth_pairs * 16 + position % 8 * 2;
             for (nk_size_t channel_idx = 0; channel_idx < depth; channel_idx++)
@@ -1039,7 +1039,7 @@ NUMKONG_INLINE void nk_attention_backward_keys_f32_haswell_(
             }
             row_dots[row] = nk_attention_backward_row_f32_haswell_(
                 output_gradient + first_output, output + first_output,
-                (nk_bf16_t const *)((nk_byte_t const *)queries + token * query_stride) + head_index * depth, depth,
+                (nk_bf16_t const *)nk_advance_bytes_const_(queries, token * query_stride) + head_index * depth, depth,
                 gradient_row, query_row);
             log_sum_exp2[row] = log_sum_exp[token * head_count + head_index] * NUMKONG_F32_LOG2E_;
             query_gradient_rows[row] = query_gradient + token * query_gradient_stride_floats + head_index * depth;
@@ -1919,8 +1919,8 @@ NUMKONG_API nk_status_t nk_attention_rope_f32_haswell(nk_f32_t const *x, nk_f32_
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_f32_t const *cos_row = cos + r * half_depth;
         nk_f32_t const *sin_row = sin + r * half_depth;
-        nk_f32_t const *x_row = (nk_f32_t const *)((unsigned char const *)x + r * x_stride);
-        nk_f32_t *y_row = (nk_f32_t *)((unsigned char *)y + r * y_stride);
+        nk_f32_t const *x_row = (nk_f32_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_f32_t *y_row = (nk_f32_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t h = 0; h != head_count; ++h) {
             nk_f32_t const *x_base = x_row + h * depth;
             nk_f32_t *y_base = y_row + h * depth;
@@ -1956,8 +1956,8 @@ NUMKONG_API nk_status_t nk_attention_rope_bf16_haswell(nk_bf16_t const *x, nk_f3
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_f32_t const *cos_row = cos + r * half_depth;
         nk_f32_t const *sin_row = sin + r * half_depth;
-        nk_bf16_t const *x_row = (nk_bf16_t const *)((unsigned char const *)x + r * x_stride);
-        nk_bf16_t *y_row = (nk_bf16_t *)((unsigned char *)y + r * y_stride);
+        nk_bf16_t const *x_row = (nk_bf16_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_bf16_t *y_row = (nk_bf16_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t h = 0; h != head_count; ++h) {
             nk_bf16_t const *x_base = x_row + h * depth;
             nk_bf16_t *y_base = y_row + h * depth;
@@ -2000,8 +2000,8 @@ NUMKONG_API nk_status_t nk_attention_rope_e4m3_haswell(nk_e4m3_t const *x, nk_f3
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_f32_t const *cos_row = cos + r * half_depth;
         nk_f32_t const *sin_row = sin + r * half_depth;
-        nk_e4m3_t const *x_row = (nk_e4m3_t const *)((unsigned char const *)x + r * x_stride);
-        nk_e4m3_t *y_row = (nk_e4m3_t *)((unsigned char *)y + r * y_stride);
+        nk_e4m3_t const *x_row = (nk_e4m3_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_e4m3_t *y_row = (nk_e4m3_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t h = 0; h != head_count; ++h) {
             nk_e4m3_t const *x_base = x_row + h * depth;
             nk_e4m3_t *y_base = y_row + h * depth;

@@ -3113,6 +3113,23 @@ NUMKONG_CONSTEXPR nk_size_t nk_size_round_up_to_multiple_(nk_size_t number, nk_s
 /** The larger of two values of any comparable type; each argument is evaluated twice. */
 #define nk_max_of_two(first, second) ((first) < (second) ? (second) : (first))
 
+/** Moves @p address forward by @p bytes, as strided rows and packed regions are addressed. Kernels
+ *  accept strides that misalign the result for its type. */
+#if defined(__CUDACC__) || defined(__HIP__)
+__host__ __device__
+#endif
+    NUMKONG_INLINE void *nk_advance_bytes_(void *address, nk_size_t bytes) NUMKONG_STREAMABLE_ {
+    return (nk_byte_t *)address + bytes;
+}
+
+/** Moves a read-only @p address forward by @p bytes. */
+#if defined(__CUDACC__) || defined(__HIP__)
+__host__ __device__
+#endif
+    NUMKONG_INLINE void const *nk_advance_bytes_const_(void const *address, nk_size_t bytes) NUMKONG_STREAMABLE_ {
+    return (nk_byte_t const *)address + bytes;
+}
+
 /** Multiplies two sizes with overflow detection. Writes the product and returns 1 on success;
  *  returns 0 (leaving @p product unchanged) when @p a * @p b would overflow @c nk_size_t. */
 NUMKONG_CONSTEXPR int nk_size_mul_checked_(nk_size_t a, nk_size_t b, nk_size_t *product) NUMKONG_STREAMABLE_ {

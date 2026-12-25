@@ -285,17 +285,17 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sapphireamx( //
     for (nk_size_t reserved_index = 0; reserved_index < 4; reserved_index++) header->reserved[reserved_index] = 0;
 
     // Pointers to data regions (A-side is guaranteed 64B-aligned)
-    nk_i8_t *a_side_base = (nk_i8_t *)((char *)packed + a_side_offset);
+    nk_i8_t *a_side_base = (nk_i8_t *)nk_advance_bytes_(packed, a_side_offset);
     char *b_side_base = (char *)packed + header->b_side_offset;
     char *originals_base = (char *)packed + header->originals_offset;
-    nk_f64_t *inverse_norms = (nk_f64_t *)((char *)packed + header->norms_offset);
-    nk_f32_t *screen_weights = (nk_f32_t *)((char *)packed + header->screen_weights_offset);
+    nk_f64_t *inverse_norms = (nk_f64_t *)nk_advance_bytes_(packed, header->norms_offset);
+    nk_f32_t *screen_weights = (nk_f32_t *)nk_advance_bytes_(packed, header->screen_weights_offset);
 
     // Copy originals and quantize into A-side tile rows, whose 64-code blocks sit one tile apart
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++) {
         nk_maxsim_vector_metadata_f64_t vector_metadata;
         nk_maxsim_pack_vector_f32_icelake_(
-            (nk_f32_t const *)((char const *)vectors + vector_index * stride), depth,
+            (nk_f32_t const *)nk_advance_bytes_const_(vectors, vector_index * stride), depth,
             (nk_f32_t *)(originals_base + vector_index * original_stride),
             a_side_base + (vector_index / 16) * depth_tile_count * 1024 + (vector_index % 16) * 64, 1024,
             &vector_metadata);
@@ -389,13 +389,14 @@ NUMKONG_INLINE nk_f64_t nk_maxsim_packed_f32_sapphireamx_(                      
     nk_size_t const query_original_stride = query_header->original_stride;
     nk_size_t const document_original_stride = document_header->original_stride;
 
-    nk_f64_t const *query_inverse_norms = (nk_f64_t const *)((char const *)query_packed + query_header->norms_offset);
-    nk_f64_t const *document_inverse_norms = (nk_f64_t const *)((char const *)document_packed +
-                                                                document_header->norms_offset);
-    nk_f32_t const *query_screen_weights = (nk_f32_t const *)((char const *)query_packed +
-                                                              query_header->screen_weights_offset);
-    nk_f32_t const *document_screen_weights = (nk_f32_t const *)((char const *)document_packed +
-                                                                 document_header->screen_weights_offset);
+    nk_f64_t const *query_inverse_norms = (nk_f64_t const *)nk_advance_bytes_const_(query_packed,
+                                                                                    query_header->norms_offset);
+    nk_f64_t const *document_inverse_norms = (nk_f64_t const *)nk_advance_bytes_const_(document_packed,
+                                                                                       document_header->norms_offset);
+    nk_f32_t const *query_screen_weights = (nk_f32_t const *)nk_advance_bytes_const_(
+        query_packed, query_header->screen_weights_offset);
+    nk_f32_t const *document_screen_weights = (nk_f32_t const *)nk_advance_bytes_const_(
+        document_packed, document_header->screen_weights_offset);
     nk_f32_t const residue = 0.5f * nk_sqrt_f32_serial_((nk_f32_t)depth);
     // The screen cannot rank NaN scores, so NaN vectors answer before it
     nk_f64_t const poison = nk_maxsim_nan_poison_f64_sapphireamx_(query_inverse_norms, query_count) +
@@ -515,13 +516,14 @@ NUMKONG_INLINE nk_f32_t nk_maxsim_packed_f16_sapphireamx_(                      
     nk_size_t const query_original_stride = query_header->original_stride;
     nk_size_t const document_original_stride = document_header->original_stride;
 
-    nk_f32_t const *query_inverse_norms = (nk_f32_t const *)((char const *)query_packed + query_header->norms_offset);
-    nk_f32_t const *document_inverse_norms = (nk_f32_t const *)((char const *)document_packed +
-                                                                document_header->norms_offset);
-    nk_f32_t const *query_screen_weights = (nk_f32_t const *)((char const *)query_packed +
-                                                              query_header->screen_weights_offset);
-    nk_f32_t const *document_screen_weights = (nk_f32_t const *)((char const *)document_packed +
-                                                                 document_header->screen_weights_offset);
+    nk_f32_t const *query_inverse_norms = (nk_f32_t const *)nk_advance_bytes_const_(query_packed,
+                                                                                    query_header->norms_offset);
+    nk_f32_t const *document_inverse_norms = (nk_f32_t const *)nk_advance_bytes_const_(document_packed,
+                                                                                       document_header->norms_offset);
+    nk_f32_t const *query_screen_weights = (nk_f32_t const *)nk_advance_bytes_const_(
+        query_packed, query_header->screen_weights_offset);
+    nk_f32_t const *document_screen_weights = (nk_f32_t const *)nk_advance_bytes_const_(
+        document_packed, document_header->screen_weights_offset);
     nk_f32_t const residue = 0.5f * nk_sqrt_f32_serial_((nk_f32_t)depth);
     // The screen cannot rank NaN scores, so NaN vectors answer before it
     nk_f32_t const poison = nk_maxsim_nan_poison_f32_sapphireamx_(query_inverse_norms, query_count) +
@@ -649,17 +651,17 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sapphireamx( //
     for (nk_size_t reserved_index = 0; reserved_index < 4; reserved_index++) header->reserved[reserved_index] = 0;
 
     // Pointers to data regions (A-side is guaranteed 64B-aligned)
-    nk_i8_t *a_side_base = (nk_i8_t *)((char *)packed + a_side_offset);
+    nk_i8_t *a_side_base = (nk_i8_t *)nk_advance_bytes_(packed, a_side_offset);
     char *b_side_base = (char *)packed + header->b_side_offset;
     char *originals_base = (char *)packed + header->originals_offset;
-    nk_f32_t *inverse_norms = (nk_f32_t *)((char *)packed + header->norms_offset);
-    nk_f32_t *screen_weights = (nk_f32_t *)((char *)packed + header->screen_weights_offset);
+    nk_f32_t *inverse_norms = (nk_f32_t *)nk_advance_bytes_(packed, header->norms_offset);
+    nk_f32_t *screen_weights = (nk_f32_t *)nk_advance_bytes_(packed, header->screen_weights_offset);
 
     // Copy originals and quantize into A-side tile rows, whose 64-code blocks sit one tile apart
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++) {
         nk_maxsim_vector_metadata_f32_t vector_metadata;
         nk_maxsim_pack_vector_f16_icelake_(
-            (nk_f16_t const *)((char const *)vectors + vector_index * stride), depth,
+            (nk_f16_t const *)nk_advance_bytes_const_(vectors, vector_index * stride), depth,
             (nk_f16_t *)(originals_base + vector_index * original_stride),
             a_side_base + (vector_index / 16) * depth_tile_count * 1024 + (vector_index % 16) * 64, 1024,
             &vector_metadata);
@@ -758,7 +760,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sapphireamx( //
             // Load source vectors into A-side tile (row-major, zero-padded)
             nk_dots_bf16_a16x32_sapphireamx_t a_tile;
             nk_dots_bf16_load_a_sapphireamx_(
-                &a_tile, (nk_bf16_t const *)((nk_byte_t const *)vectors + row_start * stride) + depth_start, stride,
+                &a_tile, (nk_bf16_t const *)nk_advance_bytes_const_(vectors, row_start * stride) + depth_start, stride,
                 valid_rows, valid_columns);
 
             // Transpose to the pair-interleaved B-side tile, then store both 64-byte aligned tiles
@@ -834,9 +836,10 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sapphireamx( //
     char const *query_a_side_base = (char const *)query_packed + query_header->a_side_offset;
     char const *document_b_side_base = (char const *)document_packed + document_header->b_side_offset;
 
-    nk_f32_t const *query_inverse_norms = (nk_f32_t const *)((char const *)query_packed + query_header->norms_offset);
-    nk_f32_t const *document_inverse_norms = (nk_f32_t const *)((char const *)document_packed +
-                                                                document_header->norms_offset);
+    nk_f32_t const *query_inverse_norms = (nk_f32_t const *)nk_advance_bytes_const_(query_packed,
+                                                                                    query_header->norms_offset);
+    nk_f32_t const *document_inverse_norms = (nk_f32_t const *)nk_advance_bytes_const_(document_packed,
+                                                                                       document_header->norms_offset);
 
     nk_amx_tile_configure_sapphireamx_();
 

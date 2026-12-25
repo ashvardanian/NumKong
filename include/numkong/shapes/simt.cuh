@@ -252,7 +252,7 @@ NUMKONG_DEVICE void nk_shapes_network_join_simt_(nk_shapes_network_simt_t *netwo
 
 /** A team's merge slots past its barrier: 2 argmins, then 10 sums, of a word per block. */
 NUMKONG_DEVICE nk_u64_t volatile *nk_shapes_team_merges_simt_(nk_shapes_network_simt_t const *network) {
-    return (nk_u64_t volatile *)((char *)network->team_meeting + 64);
+    return (nk_u64_t volatile *)nk_advance_bytes_(network->team_meeting, 64);
 }
 
 /** Ships @p amount more from @p row to @p column , opening the arc if the plan had none. */
@@ -1221,7 +1221,7 @@ NUMKONG_DEVICE nk_f32_t nk_shapes_moments_prescale_f32_simt_(nk_f32_t largest) {
         nk_size_t const axis_stride = nk_size_round_up_to_multiple_(count * sizeof(nk_##input_type##_t),               \
                                                                     nk_shapes_alignment_k) /                           \
                                       sizeof(nk_##input_type##_t);                                                     \
-        nk_##input_type##_t *packed_x = (nk_##input_type##_t *)((nk_byte_t *)packed + header_bytes);                   \
+        nk_##input_type##_t *packed_x = (nk_##input_type##_t *)nk_advance_bytes_(packed, header_bytes);                \
         if (lane == 0) {                                                                                               \
             for (nk_size_t word = 0; word != header_bytes / sizeof(nk_u64_t); ++word) header_words[word] = 0;          \
             header->frame[3] = 1, header->scale = 1;                                                                   \
@@ -1385,7 +1385,7 @@ NUMKONG_DEVICE nk_f32_t nk_shapes_moments_prescale_f32_simt_(nk_f32_t largest) {
                                                                      nk_shapes_alignment_k);                          \
         *axis_stride = nk_size_round_up_to_multiple_(points * sizeof(nk_##input_type##_t), nk_shapes_alignment_k) /   \
                        sizeof(nk_##input_type##_t);                                                                   \
-        return (nk_##input_type##_t const *)((nk_byte_t const *)packed + header_bytes);                               \
+        return (nk_##input_type##_t const *)nk_advance_bytes_const_(packed, header_bytes);                            \
     }
 
 nk_define_shapes_packed_axes_simt_(f32, f64)
@@ -1988,8 +1988,8 @@ NUMKONG_DEVICE nk_size_t nk_shapes_item_slot_simt_(nk_shapes_transport_schedule_
             if (records[flip * nk_shapes_record_simt_k] < records[best_flip * nk_shapes_record_simt_k])                \
                 best_flip = flip;                                                                                      \
         nk_##math_type##_t const best = records[best_flip * nk_shapes_record_simt_k];                                  \
-        nk_##math_type##_t *results_row = (nk_##math_type##_t *)((nk_byte_t *)schedule->results +                      \
-                                                                 row * schedule->results_stride);                      \
+        nk_##math_type##_t *results_row = (nk_##math_type##_t *)nk_advance_bytes_(schedule->results,                   \
+                                                                                  row * schedule->results_stride);     \
         int const empty = !row_header->points || !column_header->points;                                               \
         /* A pair over the launch's largest cloud records NaN, which the root would make zero */                       \
         int const finite = nk_shapes_packs_finite_##input_type##_simt_(a, b);                                          \
@@ -2188,7 +2188,7 @@ NUMKONG_INLINE nk_f32_t nk_shapes_limit_f64_to_f32_simt_(nk_f64_t limit) {
         /* A non-finite coordinate propagates as NaN, whatever its passes found */                                   \
         int const finite = nk_shapes_packs_finite_##input_type##_simt_(                                              \
             nk_shapes_pack_simt_(schedule->a_packed, row), nk_shapes_pack_simt_(schedule->b_packed, column));        \
-        ((nk_##math_type##_t *)((nk_byte_t *)schedule->results + row * schedule->results_stride))[column] =          \
+        ((nk_##math_type##_t *)nk_advance_bytes_(schedule->results, row * schedule->results_stride))[column] =       \
             finite ? flip_distances[best_flip] : nk_##math_type##_nan_();                                            \
         if (!schedule->rotations) return;                                                                            \
         nk_shapes_packed_header_##math_type##_t const *row_header =                                                  \
@@ -2530,7 +2530,7 @@ enum {
         int const swapped = nk_shapes_column_first_f32_simt_(a, b);                                                    \
         nk_shapes_packed_header_f64_t const *row_header = (nk_shapes_packed_header_f64_t const *)(swapped ? b : a);    \
         nk_shapes_packed_header_f64_t const *column_header = (nk_shapes_packed_header_f64_t const *)(swapped ? a : b); \
-        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)schedule->results + row * schedule->results_stride);         \
+        nk_f64_t *results_row = (nk_f64_t *)nk_advance_bytes_(schedule->results, row * schedule->results_stride);      \
         nk_f64_t inner[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, pair_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};               \
         int const finite = nk_shapes_packs_finite_f32_simt_(a, b);                                                     \
         if (!finite) results_row[column] = nk_f64_nan_();                                                              \
@@ -2563,7 +2563,7 @@ enum {
         int const swapped = nk_shapes_column_first_f16_simt_(a, b);                                                    \
         nk_shapes_packed_header_f32_t const *row_header = (nk_shapes_packed_header_f32_t const *)(swapped ? b : a);    \
         nk_shapes_packed_header_f32_t const *column_header = (nk_shapes_packed_header_f32_t const *)(swapped ? a : b); \
-        nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)schedule->results + row * schedule->results_stride);         \
+        nk_f32_t *results_row = (nk_f32_t *)nk_advance_bytes_(schedule->results, row * schedule->results_stride);      \
         nk_f32_t inner[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, pair_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};               \
         int const finite = nk_shapes_packs_finite_f16_simt_(a, b);                                                     \
         if (!finite) results_row[column] = nk_f32_nan_();                                                              \
@@ -4428,8 +4428,8 @@ enum {
                                           &network);                                                                   \
             nk_shapes_network_warp_simt_(&network, lane);                                                              \
             nk_shapes_points_carve_f16_simt_(scratch, rows, columns, &points);                                         \
-            nk_u32_t *kept_plans = (nk_u32_t *)((char *)scratch +                                                      \
-                                                nk_wassersteinprocrustes_warp_scratch_bytes_f16_simt_(largest));       \
+            nk_u32_t *kept_plans = (nk_u32_t *)nk_advance_bytes_(                                                      \
+                scratch, nk_wassersteinprocrustes_warp_scratch_bytes_f16_simt_(largest));                              \
             nk_u32_t *flight_plan = kept_plans + 2 * 3 * arcs;                                                         \
             nk_f32_t const tolerance = nk_shapes_transport_tolerance_f16_simt_(radii, rows + columns);                 \
             nk_shapes_network_fix_simt_(&network, radii * radii, tolerance);                                           \
@@ -4527,8 +4527,8 @@ enum {
                                       &network);                                                                       \
         nk_shapes_network_warp_simt_(&network, lane);                                                                  \
         nk_shapes_points_carve_f32_simt_(scratch, rows, columns, &points);                                             \
-        nk_u32_t *kept_plans = (nk_u32_t *)((char *)scratch +                                                          \
-                                            nk_wassersteinprocrustes_warp_scratch_bytes_f32_simt_(largest));           \
+        nk_u32_t *kept_plans = (nk_u32_t *)nk_advance_bytes_(                                                          \
+            scratch, nk_wassersteinprocrustes_warp_scratch_bytes_f32_simt_(largest));                                  \
         nk_u32_t *flight_plan = kept_plans + 2 * 3 * arcs;                                                             \
         nk_shapes_gromov_carve_f32_simt_(                                                                              \
             (char *)kept_plans +                                                                                       \
@@ -4619,8 +4619,8 @@ enum {
         int const solvable = rows && columns;                                                                          \
         nk_shapes_points_f16_simt_t points;                                                                            \
         nk_shapes_network_simt_t network;                                                                              \
-        nk_u32_t *kept_plans = (nk_u32_t *)((nk_byte_t *)scratch +                                                     \
-                                            nk_wassersteinprocrustes_warp_scratch_bytes_f16_simt_(largest));           \
+        nk_u32_t *kept_plans = (nk_u32_t *)nk_advance_bytes_(                                                          \
+            scratch, nk_wassersteinprocrustes_warp_scratch_bytes_f16_simt_(largest));                                  \
         nk_u32_t *flight_plan = kept_plans + 2 * 3 * arcs;                                                             \
         nk_size_t row_stride = 0, column_stride = 0;                                                                   \
         nk_f16_t const *row_axes = NUMKONG_NULL, *column_axes = NUMKONG_NULL;                                          \
@@ -4734,8 +4734,8 @@ enum {
         nk_shapes_points_f32_simt_t points;                                                                            \
         nk_shapes_network_simt_t network;                                                                              \
         nk_shapes_potentials_f64_simt_t potentials;                                                                    \
-        nk_u32_t *kept_plans = (nk_u32_t *)((nk_byte_t *)scratch +                                                     \
-                                            nk_wassersteinprocrustes_warp_scratch_bytes_f32_simt_(largest));           \
+        nk_u32_t *kept_plans = (nk_u32_t *)nk_advance_bytes_(                                                          \
+            scratch, nk_wassersteinprocrustes_warp_scratch_bytes_f32_simt_(largest));                                  \
         nk_u32_t *flight_plan = kept_plans + 2 * 3 * arcs;                                                             \
         nk_size_t row_stride = 0, column_stride = 0;                                                                   \
         nk_f32_t const *row_axes = NUMKONG_NULL, *column_axes = NUMKONG_NULL;                                          \
@@ -4915,21 +4915,21 @@ typedef struct nk_warpingprocrustes_schedule_simt_t {
 
 /** Generates the scoring of the @p input_type pairs of a schedule that warp @p slot of @p slots
  *  reaches, one at a time, with @p math_type distances, for @p vendor . */
-#define nk_define_shapes_warpingprocrustes_slot_simt_(input_type, math_type, vendor)                             \
-    NUMKONG_DEVICE void nk_warpingprocrustes_slot_##input_type##_##vendor##_(                                    \
-        nk_warpingprocrustes_schedule_simt_t const *schedule, nk_size_t slot, nk_size_t slots, unsigned lane) {  \
-        nk_size_t const pairs = schedule->rows * schedule->columns;                                              \
-        void *scratch = (nk_byte_t *)schedule->workspace + slot * schedule->slot_bytes;                          \
-        for (nk_size_t pair = slot; pair < pairs; pair += slots) {                                               \
-            nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;                   \
-            nk_f32_t *rotation = schedule->rotations ? schedule->rotations + pair * 9 : NUMKONG_NULL;            \
-            nk_##math_type##_t const distance = nk_warpingprocrustes_flips_packed_##input_type##_##vendor##_(    \
-                nk_shapes_pack_simt_(schedule->a_packed, row), nk_shapes_pack_simt_(schedule->b_packed, column), \
-                scratch, schedule->points, lane, rotation);                                                      \
-            nk_##math_type##_t *results_row = (nk_##math_type##_t *)((nk_byte_t *)schedule->results +            \
-                                                                     row * schedule->results_stride);            \
-            if (lane == 0) results_row[column] = distance;                                                       \
-        }                                                                                                        \
+#define nk_define_shapes_warpingprocrustes_slot_simt_(input_type, math_type, vendor)                                   \
+    NUMKONG_DEVICE void nk_warpingprocrustes_slot_##input_type##_##vendor##_(                                          \
+        nk_warpingprocrustes_schedule_simt_t const *schedule, nk_size_t slot, nk_size_t slots, unsigned lane) {        \
+        nk_size_t const pairs = schedule->rows * schedule->columns;                                                    \
+        void *scratch = (nk_byte_t *)schedule->workspace + slot * schedule->slot_bytes;                                \
+        for (nk_size_t pair = slot; pair < pairs; pair += slots) {                                                     \
+            nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;                         \
+            nk_f32_t *rotation = schedule->rotations ? schedule->rotations + pair * 9 : NUMKONG_NULL;                  \
+            nk_##math_type##_t const distance = nk_warpingprocrustes_flips_packed_##input_type##_##vendor##_(          \
+                nk_shapes_pack_simt_(schedule->a_packed, row), nk_shapes_pack_simt_(schedule->b_packed, column),       \
+                scratch, schedule->points, lane, rotation);                                                            \
+            nk_##math_type##_t *results_row = (nk_##math_type##_t *)nk_advance_bytes_(schedule->results,               \
+                                                                                      row * schedule->results_stride); \
+            if (lane == 0) results_row[column] = distance;                                                             \
+        }                                                                                                              \
     }
 
 /** Generates the Warping-Procrustes warps, fits and slots over the barrier, rounding and SVD of @p

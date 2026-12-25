@@ -4864,7 +4864,7 @@ NUMKONG_INLINE void nk_attention_backward_rows_bf16_sme_(
         }
         else {
             nk_size_t const first_output = token * output_stride_floats + head_index * depth;
-            nk_u16_t const *query_source = (nk_u16_t const *)((nk_byte_t const *)queries + token * query_stride) +
+            nk_u16_t const *query_source = (nk_u16_t const *)nk_advance_bytes_const_(queries, token * query_stride) +
                                            head_index * depth;
             svfloat32_t dot_f32x = svdup_f32(0.0f);
             for (nk_size_t channel = 0; channel < depth_padded; channel += tile_dimension) {
@@ -6169,7 +6169,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_attention_backward_keys_f32_sme_streami
     for (nk_size_t block_first = 0; block_first < grid_rows; block_first += rows) {
         for (nk_size_t row = 0; row < rows && block_first + row < grid_rows; row++) {
             nk_size_t const flat = block_first + row, token = first_token + flat % row_count;
-            nk_u16_t const *source = (nk_u16_t const *)((nk_byte_t const *)queries + token * query_stride) +
+            nk_u16_t const *source = (nk_u16_t const *)nk_advance_bytes_const_(queries, token * query_stride) +
                                      (key_value_head_index * head_group_size + flat / row_count) * depth;
             for (nk_size_t channel = 0; channel < depth_padded; channel += tile_dimension)
                 svst1_f32(

@@ -2168,7 +2168,7 @@ NUMKONG_DEVICE void nk_cross_finish_tile_f64_ampere_(nk_cross_residue_arguments_
             for (nk_size_t index = 0; index < tiles->depth; ++index)
                 nk_f64_non_finite_term_cuda_(row_values[index], column_values[index], &dot);
         }
-        nk_f64_t *output = (nk_f64_t *)((unsigned char *)tiles->c + row * tiles->c_stride);
+        nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(tiles->c, row * tiles->c_stride);
         if (arguments->metric == nk_cross_metric_dot_k) output[column] = dot;
         else if (nk_cross_symmetric_simt_(arguments->band) && column == row) output[column] = 0;
         else if (arguments->metric == nk_cross_metric_angular_k)
@@ -2430,7 +2430,7 @@ NUMKONG_DEVICE void nk_cross_store_f32_ampere_(nk_cross_shared_f32_ampere_t cons
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-        nk_f64_t *output = (nk_f64_t *)((unsigned char *)arguments->c + row * arguments->c_stride);
+        nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);
 #pragma unroll 4
         for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
 #pragma unroll 2

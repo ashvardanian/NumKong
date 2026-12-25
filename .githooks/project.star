@@ -3,7 +3,7 @@
 # The library is C, CUDA tiers included: every include/numkong `.cuh` is C with `extern "C"` linkage.
 
 settings(
-    shared_sha256 = "8e8298b7509586725835b62c43c46aef4c13a4cbfe1938dc0e2af66836010c3e",
+    shared_sha256 = "cd2bdce4c7ac194ddd3cd8f504d3194d98445e77a4e648525732a46b35ff4296",
     project_name = "NumKong",
     project_namespace = "ashvardanian::numkong",
     project_include_prefix = "numkong",
@@ -38,6 +38,10 @@ settings(
     platform_predefines_refused = [],
     # The helpers that replace `std::min` and `std::max`, which spell no name `<windows.h>` takes as a macro.
     minmax_helpers = "min_of or max_of from types.hpp",
+    # The C helper that steps an address forward by bytes, beside its `const_` twin.
+    project_advance_bytes = "nk_advance_bytes_",
+    # The CUDA and HIP headers written in C, where neither `sqrtf` nor `std::sqrt` exists to choose.
+    math_spellings_exempt = ["include/numkong/*.cuh"],
     # The one header whose helpers may call the device bit intrinsics, empty where the project has no device code.
     device_bit_helpers_path = "include/numkong/simt.cuh",
     # The libraries this one builds on, as an alternation of their macro prefixes, whose `_ARCH_` flags and GPU
@@ -2644,7 +2648,7 @@ example(rejects = "kernels_address_bytes_as_nk_byte_t", path = "include/numkong/
 }
 """))
 example(rejects = "kernels_address_bytes_as_nk_byte_t", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE nk_f32_t *nk_probe_row_serial_(nk_f32_t *c, nk_size_t i, nk_size_t stride_bytes) {
-    return (nk_f32_t *)((char *)c + i * stride_bytes);
+    return (nk_f32_t *)nk_advance_bytes_((char *)c, i * stride_bytes);
 }
 """))
 example(rejects = "kernels_address_bytes_as_nk_byte_t", path = "c/numkong/types.h", text = source_file("c/numkong/types.h", r"""NUMKONG_INLINE void nk_probe_clear_(unsigned char *scratch, nk_size_t count) {

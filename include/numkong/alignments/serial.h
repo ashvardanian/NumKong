@@ -778,7 +778,7 @@ NUMKONG_INLINE int nk_alignments_scan_f64_serial_(nk_f64_t const *matrix, nk_siz
                                                   nk_size_t stride, nk_f64_t *rebase) {
     nk_f64_t largest = 0;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f64_t const *cells = (nk_f64_t const *)((nk_byte_t const *)matrix + row * stride);
+        nk_f64_t const *cells = (nk_f64_t const *)nk_advance_bytes_const_(matrix, row * stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             if (nk_alignments_nan_f64_serial_(cells[column])) return 0;
             nk_f64_t const magnitude = cells[column] < 0 ? -cells[column] : cells[column];
@@ -794,7 +794,7 @@ NUMKONG_INLINE int nk_alignments_scan_f32_serial_(nk_f32_t const *matrix, nk_siz
                                                   nk_size_t stride, nk_f64_t *rebase) {
     nk_f64_t largest = 0;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f32_t const *cells = (nk_f32_t const *)((nk_byte_t const *)matrix + row * stride);
+        nk_f32_t const *cells = (nk_f32_t const *)nk_advance_bytes_const_(matrix, row * stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             if (nk_alignments_nan_f32_serial_(cells[column])) return 0;
             nk_f64_t const magnitude = cells[column] < 0 ? -(nk_f64_t)cells[column] : (nk_f64_t)cells[column];
@@ -810,7 +810,7 @@ NUMKONG_INLINE int nk_alignments_scan_f32_serial_(nk_f32_t const *matrix, nk_siz
 NUMKONG_INLINE void nk_alignments_load_f64_serial_(nk_alignments_grid_f64_serial_t *grid, nk_f64_t const *matrix,
                                                    nk_size_t row, nk_size_t stride, nk_size_t begin, nk_size_t end,
                                                    nk_f64_t rebase) {
-    nk_f64_t const *cells = (nk_f64_t const *)((nk_byte_t const *)matrix + row * stride);
+    nk_f64_t const *cells = (nk_f64_t const *)nk_advance_bytes_const_(matrix, row * stride);
     for (nk_size_t column = begin; column != end; ++column) grid->scores[column - begin] = cells[column] * rebase;
 }
 
@@ -818,7 +818,7 @@ NUMKONG_INLINE void nk_alignments_load_f64_serial_(nk_alignments_grid_f64_serial
 NUMKONG_INLINE void nk_alignments_load_f32_serial_(nk_alignments_grid_f64_serial_t *grid, nk_f32_t const *matrix,
                                                    nk_size_t row, nk_size_t stride, nk_size_t begin, nk_size_t end,
                                                    nk_f64_t rebase) {
-    nk_f32_t const *cells = (nk_f32_t const *)((nk_byte_t const *)matrix + row * stride);
+    nk_f32_t const *cells = (nk_f32_t const *)nk_advance_bytes_const_(matrix, row * stride);
     for (nk_size_t column = begin; column != end; ++column)
         grid->scores[column - begin] = (nk_f64_t)cells[column] * rebase;
 }

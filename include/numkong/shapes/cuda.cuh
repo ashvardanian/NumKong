@@ -1614,7 +1614,7 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
     for (nk_size_t pair = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; pair < pairs;
          pair += (nk_size_t)gridDim.x * blockDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
-        nk_f64_t *results_row = (nk_f64_t *)((char *)schedule.results + row * schedule.results_stride);
+        nk_f64_t *results_row = (nk_f64_t *)nk_advance_bytes_(schedule.results, row * schedule.results_stride);
         results_row[column] = nk_rmsds_pair_f64_cuda_(nk_shapes_pack_simt_(schedule.a_packed, row),
                                                       nk_shapes_pack_simt_(schedule.b_packed, column));
     }
@@ -1628,7 +1628,7 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
     for (nk_size_t pair = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; pair < pairs;
          pair += (nk_size_t)gridDim.x * blockDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
-        nk_f64_t *results_row = (nk_f64_t *)((char *)schedule.results + row * schedule.results_stride);
+        nk_f64_t *results_row = (nk_f64_t *)nk_advance_bytes_(schedule.results, row * schedule.results_stride);
         results_row[column] = nk_rmsds_pair_f32_cuda_(nk_shapes_pack_simt_(schedule.a_packed, row),
                                                       nk_shapes_pack_simt_(schedule.b_packed, column));
     }
@@ -1642,7 +1642,7 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
     for (nk_size_t pair = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; pair < pairs;
          pair += (nk_size_t)gridDim.x * blockDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
-        nk_f32_t *results_row = (nk_f32_t *)((char *)schedule.results + row * schedule.results_stride);
+        nk_f32_t *results_row = (nk_f32_t *)nk_advance_bytes_(schedule.results, row * schedule.results_stride);
         results_row[column] = nk_rmsds_pair_f16_cuda_(nk_shapes_pack_simt_(schedule.a_packed, row),
                                                       nk_shapes_pack_simt_(schedule.b_packed, column));
     }

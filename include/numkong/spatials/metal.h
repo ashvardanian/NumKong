@@ -62,8 +62,8 @@ extern "C" {
         nk_cross_operand_t b = {packed, NULL, scales_stride, NULL};                                                    \
         if (nk_block_scaled_format_of_dtype(nk_##dtype##_k).block_size) {                                              \
             b.scales = (nk_u8_t const *)packed + sizeof(nk_cross_packed_buffer_header_t) + columns * row_bytes;        \
-            b.tensor_scale = (nk_f32_t const *)((nk_u8_t const *)packed +                                              \
-                                                offsetof(nk_cross_packed_buffer_header_t, tensor_scale));              \
+            b.tensor_scale = (nk_f32_t const *)nk_advance_bytes_const_(                                                \
+                packed, offsetof(nk_cross_packed_buffer_header_t, tensor_scale));                                      \
         }                                                                                                              \
         nk_size_t const side = nk_cross_tile_side_metal_(nk_##dtype##_k, nk_cap_##isa##_k, rows, columns);             \
         return nk_cross_launch_pieces_metal_(                                                                          \

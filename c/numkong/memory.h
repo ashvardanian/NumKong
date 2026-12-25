@@ -154,7 +154,7 @@ NUMKONG_INLINE nk_status_t nk_allocator_init_arena(nk_allocator_t *allocator, vo
     if (!buffer || bytes > NUMKONG_SIZE_MAX - (nk_size_t)buffer) return nk_bad_alloc_k;
     nk_size_t const padding = (-(nk_size_t)buffer) & (sizeof(nk_size_t) - 1);
     if (padding > bytes || bytes - padding < sizeof(nk_arena_serial_t)) return nk_bad_alloc_k;
-    nk_arena_serial_t *arena = (nk_arena_serial_t *)((nk_byte_t *)buffer + padding);
+    nk_arena_serial_t *arena = (nk_arena_serial_t *)nk_advance_bytes_(buffer, padding);
     arena->capacity = bytes - padding;
     arena->consumed = sizeof(nk_arena_serial_t);
     arena->alignment = alignment;

@@ -312,7 +312,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_rvv(nk_i32_t const *a, nk_size_t r
     if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_u64_t *output = (nk_u64_t *)((char *)results + row * results_stride);
+        nk_u64_t *output = (nk_u64_t *)nk_advance_bytes_(results, row * results_stride);
         nk_i32_t const a_x = a[row * 3], a_y = a[row * 3 + 1], a_z = a[row * 3 + 2];
         for (nk_size_t vector_length, column = 0; column < columns; column += vector_length) {
             vector_length = __riscv_vsetvl_e32m2(columns - column);
@@ -339,7 +339,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_rvv(nk_f64_t const *a, nk_size_t r
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f64_t *output = (nk_f64_t *)((char *)results + row * results_stride);
+        nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         nk_f64_t const a_x = a[row * 3], a_y = a[row * 3 + 1], a_z = a[row * 3 + 2];
         for (nk_size_t vector_length, column = 0; column < columns; column += vector_length) {
             vector_length = __riscv_vsetvl_e64m1(columns - column);
@@ -407,7 +407,7 @@ NUMKONG_API nk_status_t nk_haversines_packed_f64_rvv(void const *a_packed, nk_si
     nk_f64_t const *a_packed_y = a_packed_x + a_stride, *a_packed_z = a_packed_y + a_stride;
     nk_f64_t const *b_packed_y = b_packed_x + b_stride, *b_packed_z = b_packed_y + b_stride;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f64_t *output = (nk_f64_t *)((char *)results + row * results_stride);
+        nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t vector_length, column = 0; column < columns; column += vector_length) {
             vector_length = __riscv_vsetvl_e64m4(columns - column);
             nk_haversine_f64_rvv_kernel_(a_packed_x[row], a_packed_y[row], a_packed_z[row], b_packed_x + column,
@@ -433,7 +433,7 @@ NUMKONG_API nk_status_t nk_vincentys_packed_f64_rvv(void const *a_packed, nk_siz
     nk_f64_t const *a_packed_sines = a_packed_longitudes + a_stride, *a_packed_cosines = a_packed_sines + a_stride;
     nk_f64_t const *b_packed_sines = b_packed_longitudes + b_stride, *b_packed_cosines = b_packed_sines + b_stride;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f64_t *output = (nk_f64_t *)((char *)results + row * results_stride);
+        nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t vector_length, column = 0; column < columns; column += vector_length) {
             vector_length = __riscv_vsetvl_e64m4(columns - column);
             nk_vincenty_f64_rvv_kernel_(a_packed_longitudes[row], a_packed_sines[row], a_packed_cosines[row],

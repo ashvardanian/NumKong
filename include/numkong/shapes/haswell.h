@@ -1910,7 +1910,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_haswell(void const *a_host, void 
     nk_f32_t const pair_limit = *limit;
     nk_f32_t chamfers[8];
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f32_t *results_row = (nk_f32_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             nk_shapes_mutual_f16_t views;
@@ -1951,7 +1951,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_haswell(void const *a_host, voi
     nk_f32_t const pair_limit = *limit;
     nk_f32_t hausdorffs[8];
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f32_t *results_row = (nk_f32_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             if (!nk_shapes_packs_finite_f32_serial_(nk_shapes_pack_serial_(a_packed, row),
@@ -1991,7 +1991,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f32_haswell(void const *a_host, void 
     nk_f64_t const pair_limit = *limit;
     nk_f64_t chamfers[8];
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f64_t *results_row = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             nk_shapes_mutual_f32_t views;
@@ -2032,7 +2032,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_haswell(void const *a_host, voi
     nk_f64_t const pair_limit = *limit;
     nk_f64_t hausdorffs[8];
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f64_t *results_row = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             if (!nk_shapes_packs_finite_f64_serial_(nk_shapes_pack_serial_(a_packed, row),
@@ -2072,7 +2072,7 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_haswell(void const *
         a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 0, &views);
     if (status != nk_success_k) return status;
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f32_t *results_row = (nk_f32_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             if (!nk_shapes_packs_finite_f32_serial_(nk_shapes_pack_serial_(a_packed, row),
@@ -2115,7 +2115,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_haswell(void const *a_h
         a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 1, &views);
     if (status != nk_success_k) return status;
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f32_t *results_row = (nk_f32_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             if (!nk_shapes_packs_finite_f32_serial_(nk_shapes_pack_serial_(a_packed, row),
@@ -2163,7 +2163,7 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_haswell(void const *
         a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 0, &views);
     if (status != nk_success_k) return status;
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f64_t *results_row = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             if (!nk_shapes_packs_finite_f64_serial_(nk_shapes_pack_serial_(a_packed, row),
@@ -2207,7 +2207,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_haswell(void const *a_h
     if (status != nk_success_k) return status;
     nk_f64_t *cached_distances = views.matrices + 3 * views.matrix_stride;
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f64_t *results_row = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         nk_size_t const cached_points =
             (nk_size_t)((nk_shapes_packed_header_f64_t const *)nk_shapes_pack_serial_(a_packed, row))->points;
         nk_f64_t *pair_distances = cached_distances + cached_points * cached_points;
@@ -2264,7 +2264,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f64_haswell(void const *a_host, void con
     if (!nk_rmsds_points_fit_u64_(a_packed, rows, b_packed, columns, row_points, column_points))
         return nk_unexpected_dimensions_k;
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f64_t *results_row = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column)
             results_row[column] = nk_rmsds_pair_f64_haswell_(nk_shapes_pack_serial_(a_packed, row),
                                                              nk_shapes_pack_serial_(b_packed, column));
@@ -2291,7 +2291,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f32_haswell(void const *a_host, void con
     if (!nk_rmsds_points_fit_u64_(a_packed, rows, b_packed, columns, row_points, column_points))
         return nk_unexpected_dimensions_k;
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f64_t *results_row = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column)
             results_row[column] = nk_rmsds_pair_f32_haswell_(nk_shapes_pack_serial_(a_packed, row),
                                                              nk_shapes_pack_serial_(b_packed, column));
@@ -2333,7 +2333,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_haswell(void const *a_host, void con
             nk_size_t const tile_columns = column_end - column_begin;
             for (nk_size_t cell = 0; cell != (row_end - row_begin) * tile_columns; ++cell) {
                 nk_size_t const row = row_begin + cell / tile_columns, column = column_begin + cell % tile_columns;
-                nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
+                nk_f32_t *results_row = (nk_f32_t *)nk_advance_bytes_(results, row * results_stride);
                 results_row[column] = nk_rmsds_pair_f16_haswell_(
                     nk_shapes_pack_serial_(a_packed, row), nk_shapes_pack_serial_(b_packed, column),
                     row_norms[row - row_begin], column_norms[column - column_begin]);
@@ -2460,7 +2460,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_haswell(void const *a_ho
                                                                      column_points, workspace, workspace_bytes, &views);
     if (status != nk_success_k) return status;
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f64_t *results_row = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             nk_warpingprocrustes_pair_f64_serial_t pair;
@@ -2499,7 +2499,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_haswell(void const *a_ho
                                                                      column_points, workspace, workspace_bytes, &views);
     if (status != nk_success_k) return status;
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f64_t *results_row = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             nk_warpingprocrustes_pair_f64_serial_t pair;
@@ -2538,7 +2538,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_haswell(void const *a_ho
                                                                      column_points, workspace, workspace_bytes, &views);
     if (status != nk_success_k) return status;
     for (nk_size_t row = rows_begin; row != rows_end; ++row) {
-        nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
+        nk_f32_t *results_row = (nk_f32_t *)nk_advance_bytes_(results, row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             nk_warpingprocrustes_pair_f32_serial_t pair;

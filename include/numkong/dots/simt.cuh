@@ -984,7 +984,7 @@ NUMKONG_DEVICE void nk_cross_store_tile_f64_simt_(
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-        nk_f64_t *output = (nk_f64_t *)((unsigned char *)arguments->c + row * arguments->c_stride);
+        nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);
 #pragma unroll nk_cross_thread_tile_simt_k
         for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
             unsigned const tile_column = thread_column + nk_cross_grid_side_simt_k * column_step;
@@ -1524,7 +1524,7 @@ NUMKONG_DEVICE void nk_cross_store_tile_f32_simt_(
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-        nk_fui32_t *output = (nk_fui32_t *)((unsigned char *)arguments->c + row * arguments->c_stride);
+        nk_fui32_t *output = (nk_fui32_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);
 #pragma unroll nk_cross_thread_tile_simt_k
         for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
             unsigned const tile_column = thread_column + nk_cross_grid_side_simt_k * column_step;
@@ -1565,7 +1565,7 @@ NUMKONG_DEVICE void nk_cross_store_tile_f32_simt_(
                 continue;                                                                                              \
             nk_byte_t const *a_row = arguments->a + row * arguments->a_stride;                                         \
             nk_byte_t const *b_row = arguments->b + column * arguments->b_stride;                                      \
-            nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);                    \
+            nk_f32_t *output = (nk_f32_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);                 \
             output[column] = metric == nk_cross_metric_angular_k                                                       \
                                  ? nk_angular_rescaled_bf16_##vendor##_(a_row, b_row, arguments->depth)                \
                                  : nk_euclidean_rescaled_bf16_##vendor##_(a_row, b_row, arguments->depth);             \
@@ -1628,7 +1628,7 @@ NUMKONG_DEVICE void nk_cross_store_tile_f32_simt_(
             row_norm.f = bf16 ? nk_cross_line_norm_bf16_simt_(arguments->a, arguments->a_stride, row,                  \
                                                               arguments->rows_end, depth, row_norm.f)                  \
                               : row_norm.f;                                                                            \
-            nk_f32_t *results = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);                                         \
+            nk_f32_t *results = (nk_f32_t *)nk_advance_bytes_(c, row * c_stride);                                      \
             for (unsigned lane = 0; lane != 4; ++lane) {                                                               \
                 nk_size_t const lane_column = column + lane;                                                           \
                 int const in_band = lane < lanes && lane_column >= column_begin && lane_column < column_end;           \
@@ -1667,7 +1667,7 @@ NUMKONG_DEVICE void nk_cross_store_tile_integer_simt_(
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-        nk_fui32_t *output = (nk_fui32_t *)((unsigned char *)arguments->c + row * arguments->c_stride);
+        nk_fui32_t *output = (nk_fui32_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);
 #pragma unroll nk_cross_thread_tile_simt_k
         for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
             unsigned const tile_column = thread_column + nk_cross_grid_side_simt_k * column_step;
@@ -2273,7 +2273,7 @@ NUMKONG_DEVICE unsigned nk_cross_store_slot_rebased_simt_(
                 for (unsigned lane = 0; lane < lanes; ++lane)                                                          \
                     nk_cross_wide_add_##vendor##_(&totals[lane], partials[lane].sum, partials[lane].exponent);         \
             }                                                                                                          \
-            nk_f32_t *results = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);                                         \
+            nk_f32_t *results = (nk_f32_t *)nk_advance_bytes_(c, row * c_stride);                                      \
             for (unsigned lane = 0; lane < lanes; ++lane)                                                              \
                 if (column + lane >= column_begin && column + lane < column_end) {                                     \
                     nk_cross_wide_sum_t const scaled = nk_cross_wide_times_##vendor##_(totals[lane], factor);          \
@@ -2642,7 +2642,7 @@ NUMKONG_DEVICE unsigned nk_cross_store_slot_rebased_simt_(
             nk_size_t column_begin, column_end;                                                                        \
             nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin,              \
                                              &column_end);                                                             \
-            nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);                    \
+            nk_f32_t *output = (nk_f32_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);                 \
             _Pragma("unroll nk_cross_thread_tile_simt_k") for (unsigned column_step = 0;                               \
                                                                column_step != nk_cross_thread_tile_simt_k;             \
                                                                ++column_step) {                                        \

@@ -421,7 +421,7 @@ NUMKONG_INLINE void nk_dots_bf16_output2x2_sapphireamx_( //
     // Rows 16-31
     if (valid_rows > 16) {
         nk_size_t const rows_low = valid_rows - 16;
-        nk_f32_t *dst_low = (nk_f32_t *)((nk_byte_t *)dst + 16 * dst_stride);
+        nk_f32_t *dst_low = (nk_f32_t *)nk_advance_bytes_(dst, 16 * dst_stride);
         if (columns_left > 0)
             nk_dots_bf16_store_sapphireamx_(&state->c[1][0], dst_low, dst_stride, rows_low, columns_left);
         if (columns_right > 0)
@@ -446,7 +446,7 @@ NUMKONG_INLINE void nk_dots_i8_output2x2_sapphireamx_( //
 
     if (valid_rows > 16) {
         nk_size_t const rows_low = valid_rows - 16;
-        nk_i32_t *dst_low = (nk_i32_t *)((nk_byte_t *)dst + 16 * dst_stride);
+        nk_i32_t *dst_low = (nk_i32_t *)nk_advance_bytes_(dst, 16 * dst_stride);
         if (columns_left > 0)
             nk_dots_i8_store_sapphireamx_(&state->c[1][0], dst_low, dst_stride, rows_low, columns_left);
         if (columns_right > 0)
@@ -1017,10 +1017,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_bf16_sapphireamx_( //
                                                  : 0;
 
     // Packed B data regions
-    nk_bf16_t const *b_tiles_base = (nk_bf16_t const *)((nk_byte_t const *)b_packed +
-                                                        sizeof(nk_dots_amx_packed_header_t) +
-                                                        column_first / 16 * depth_tiles_count * 1024);
-    nk_bf16_t const *col_edge_ptr = (nk_bf16_t const *)((char const *)b_packed + header->column_edge_offset);
+    nk_bf16_t const *b_tiles_base = (nk_bf16_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_dots_amx_packed_header_t) + column_first / 16 * depth_tiles_count * 1024);
+    nk_bf16_t const *col_edge_ptr = (nk_bf16_t const *)nk_advance_bytes_const_(b_packed, header->column_edge_offset);
 
     // Stride conversions
 
@@ -1068,9 +1067,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_bf16_sapphireamx_( //
 
             // Fast path: full row-block with full depth-tiles → direct A load with 2-deep pipelining
             if (is_full_row_block && full_depth_tiles_count > 0) {
-                nk_bf16_t const *a_top_base = (nk_bf16_t const *)((nk_byte_t const *)a + row_block_start * a_stride);
-                nk_bf16_t const *a_bottom_base = (nk_bf16_t const *)((nk_byte_t const *)a +
-                                                                     (row_block_start + 16) * a_stride);
+                nk_bf16_t const *a_top_base = (nk_bf16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride);
+                nk_bf16_t const *a_bottom_base = (nk_bf16_t const *)nk_advance_bytes_const_(
+                    a, (row_block_start + 16) * a_stride);
 
                 nk_dots_bf16_b32x16_sapphireamx_t const *b_tile_left =
                     (nk_dots_bf16_b32x16_sapphireamx_t const *)(b_tiles_base + b_column_left_base * tile_size);
@@ -1139,9 +1138,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_bf16_sapphireamx_( //
             }
             // Full row-block but only partial depth tile (depth < tile_depth)
             else if (is_full_row_block) {
-                nk_bf16_t const *a_top_base = (nk_bf16_t const *)((nk_byte_t const *)a + row_block_start * a_stride);
-                nk_bf16_t const *a_bottom_base = (nk_bf16_t const *)((nk_byte_t const *)a +
-                                                                     (row_block_start + 16) * a_stride);
+                nk_bf16_t const *a_top_base = (nk_bf16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride);
+                nk_bf16_t const *a_bottom_base = (nk_bf16_t const *)nk_advance_bytes_const_(
+                    a, (row_block_start + 16) * a_stride);
 
                 nk_dots_bf16_load_a_sapphireamx_(&a_tile_top, a_top_base, a_stride, 16, depth_remainder);
                 nk_dots_bf16_load_a_sapphireamx_(&a_tile_bottom, a_bottom_base, a_stride, 16, depth_remainder);
@@ -1216,7 +1215,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_bf16_sapphireamx_( //
                 _tile_stored(6, c_accum_buffer.c[1][0].data, 64);
                 _tile_stored(7, c_accum_buffer.c[1][1].data, 64);
                 nk_dots_bf16_output2x2_sapphireamx_(
-                    &c_accum_buffer, (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_block_start,
+                    &c_accum_buffer, (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_block_start,
                     c_stride, valid_rows_count, 32);
             }
         }
@@ -1244,8 +1243,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_bf16_sapphireamx_( //
                 nk_size_t const valid_depth = (depth_tile_idx < full_depth_tiles_count) ? tile_depth : depth_remainder;
 
                 nk_dots_bf16_load_a_sapphireamx_(
-                    &a_tile_top, (nk_bf16_t const *)((nk_byte_t const *)a + row_block_start * a_stride) + depth_offset,
-                    a_stride, rows_in_high_tile, valid_depth);
+                    &a_tile_top,
+                    (nk_bf16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride) + depth_offset, a_stride,
+                    rows_in_high_tile, valid_depth);
                 if (rows_in_low_tile > 0) {
                     nk_dots_bf16_load_a_sapphireamx_(
                         &a_tile_bottom,
@@ -1269,11 +1269,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_bf16_sapphireamx_( //
             _tile_stored(6, c_low_state.data, 64);
 
             nk_dots_bf16_store_sapphireamx_(&c_high_state,
-                                            (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_start,
+                                            (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_start,
                                             c_stride, rows_in_high_tile, 16);
             if (rows_in_low_tile > 0) {
                 nk_dots_bf16_store_sapphireamx_(
-                    &c_low_state, (nk_f32_t *)((nk_byte_t *)c + (row_block_start + 16) * c_stride) + col_start,
+                    &c_low_state, (nk_f32_t *)nk_advance_bytes_(c, (row_block_start + 16) * c_stride) + col_start,
                     c_stride, rows_in_low_tile, 16);
             }
         }
@@ -1299,8 +1299,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_bf16_sapphireamx_( //
                 nk_size_t const valid_depth = (depth_tile_idx < full_depth_tiles_count) ? tile_depth : depth_remainder;
 
                 nk_dots_bf16_load_a_sapphireamx_(
-                    &a_tile_top, (nk_bf16_t const *)((nk_byte_t const *)a + row_block_start * a_stride) + depth_offset,
-                    a_stride, rows_in_high_tile, valid_depth);
+                    &a_tile_top,
+                    (nk_bf16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride) + depth_offset, a_stride,
+                    rows_in_high_tile, valid_depth);
                 if (rows_in_low_tile > 0) {
                     nk_dots_bf16_load_a_sapphireamx_(
                         &a_tile_bottom,
@@ -1324,11 +1325,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_bf16_sapphireamx_( //
             _tile_stored(6, c_low_state.data, 64);
 
             nk_dots_bf16_store_sapphireamx_(&c_high_state,
-                                            (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + full_columns,
+                                            (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + full_columns,
                                             c_stride, rows_in_high_tile, column_remainder_count);
             if (rows_in_low_tile > 0) {
                 nk_dots_bf16_store_sapphireamx_(
-                    &c_low_state, (nk_f32_t *)((nk_byte_t *)c + (row_block_start + 16) * c_stride) + full_columns,
+                    &c_low_state, (nk_f32_t *)nk_advance_bytes_(c, (row_block_start + 16) * c_stride) + full_columns,
                     c_stride, rows_in_low_tile, column_remainder_count);
             }
         }
@@ -1397,8 +1398,8 @@ NUMKONG_INLINE nk_status_t nk_gram_bf16_sapphireamx_(                  //
                     &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
             }
 
-            nk_dots_symmetric_store_sapphireamx_(                                                    //
-                state.data, (nk_f32_t *)((nk_byte_t *)result + row_tile * result_stride) + col_tile, //
+            nk_dots_symmetric_store_sapphireamx_(                                                       //
+                state.data, (nk_f32_t *)nk_advance_bytes_(result, row_tile * result_stride) + col_tile, //
                 result_stride, valid_rows, valid_columns, col_tile - row_tile);
         }
     }
@@ -1428,9 +1429,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_i8_sapphireamx_( //
                                                  : 0;
 
     // Packed B data regions
-    nk_i8_t const *b_tiles_base = (nk_i8_t const *)((nk_byte_t const *)b_packed + sizeof(nk_dots_amx_packed_header_t) +
-                                                    column_first / 16 * depth_tiles_count * 1024);
-    nk_i8_t const *col_edge_ptr = (nk_i8_t const *)((char const *)b_packed + header->column_edge_offset);
+    nk_i8_t const *b_tiles_base = (nk_i8_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_dots_amx_packed_header_t) + column_first / 16 * depth_tiles_count * 1024);
+    nk_i8_t const *col_edge_ptr = (nk_i8_t const *)nk_advance_bytes_const_(b_packed, header->column_edge_offset);
 
     // Tile dimensions
     nk_size_t const tile_depth = 64;  // depth elements per INT8 tile
@@ -1623,7 +1624,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_i8_sapphireamx_( //
                 _tile_stored(6, c_accum_buffer.c[1][0].data, 64);
                 _tile_stored(7, c_accum_buffer.c[1][1].data, 64);
                 nk_dots_i8_output2x2_sapphireamx_(
-                    &c_accum_buffer, (nk_i32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_block_start,
+                    &c_accum_buffer, (nk_i32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_block_start,
                     c_stride, valid_rows_count, 32);
             }
         }
@@ -1669,11 +1670,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_i8_sapphireamx_( //
             _tile_stored(6, c_low_state.data, 64);
 
             nk_dots_i8_store_sapphireamx_(&c_high_state,
-                                          (nk_i32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_start,
+                                          (nk_i32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_start,
                                           c_stride, rows_in_high_tile, 16);
             if (rows_in_low_tile > 0) {
                 nk_dots_i8_store_sapphireamx_(
-                    &c_low_state, (nk_i32_t *)((nk_byte_t *)c + (row_block_start + 16) * c_stride) + col_start,
+                    &c_low_state, (nk_i32_t *)nk_advance_bytes_(c, (row_block_start + 16) * c_stride) + col_start,
                     c_stride, rows_in_low_tile, 16);
             }
         }
@@ -1720,11 +1721,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_i8_sapphireamx_( //
             _tile_stored(6, c_low_state.data, 64);
 
             nk_dots_i8_store_sapphireamx_(&c_high_state,
-                                          (nk_i32_t *)((nk_byte_t *)c + row_block_start * c_stride) + full_columns,
+                                          (nk_i32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + full_columns,
                                           c_stride, rows_in_high_tile, column_remainder_count);
             if (rows_in_low_tile > 0) {
                 nk_dots_i8_store_sapphireamx_(
-                    &c_low_state, (nk_i32_t *)((nk_byte_t *)c + (row_block_start + 16) * c_stride) + full_columns,
+                    &c_low_state, (nk_i32_t *)nk_advance_bytes_(c, (row_block_start + 16) * c_stride) + full_columns,
                     c_stride, rows_in_low_tile, column_remainder_count);
             }
         }
@@ -1793,8 +1794,8 @@ NUMKONG_INLINE nk_status_t nk_gram_i8_sapphireamx_(                  //
                     &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
             }
 
-            nk_dots_symmetric_store_sapphireamx_(                                                    //
-                state.data, (nk_i32_t *)((nk_byte_t *)result + row_tile * result_stride) + col_tile, //
+            nk_dots_symmetric_store_sapphireamx_(                                                       //
+                state.data, (nk_i32_t *)nk_advance_bytes_(result, row_tile * result_stride) + col_tile, //
                 result_stride, valid_rows, valid_columns, col_tile - row_tile);
         }
     }
@@ -1824,9 +1825,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_u8_sapphireamx_( //
                                                  : 0;
 
     // Packed B data regions
-    nk_u8_t const *b_tiles_base = (nk_u8_t const *)((nk_byte_t const *)b_packed + sizeof(nk_dots_amx_packed_header_t) +
-                                                    column_first / 16 * depth_tiles_count * 1024);
-    nk_u8_t const *col_edge_ptr = (nk_u8_t const *)((char const *)b_packed + header->column_edge_offset);
+    nk_u8_t const *b_tiles_base = (nk_u8_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_dots_amx_packed_header_t) + column_first / 16 * depth_tiles_count * 1024);
+    nk_u8_t const *col_edge_ptr = (nk_u8_t const *)nk_advance_bytes_const_(b_packed, header->column_edge_offset);
 
     // Tile dimensions
     nk_size_t const tile_depth = 64;  // depth elements per U8 tile
@@ -2016,7 +2017,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_u8_sapphireamx_( //
                 _tile_stored(6, c_accum_buffer.c[1][0].data, 64);
                 _tile_stored(7, c_accum_buffer.c[1][1].data, 64);
                 nk_dots_u8_output2x2_sapphireamx_(
-                    &c_accum_buffer, (nk_u32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_block_start,
+                    &c_accum_buffer, (nk_u32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_block_start,
                     c_stride, valid_rows_count, 32);
             }
         }
@@ -2061,11 +2062,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_u8_sapphireamx_( //
             _tile_stored(6, c_low_state.data, 64);
 
             nk_dots_u8_store_sapphireamx_(&c_high_state,
-                                          (nk_u32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_start,
+                                          (nk_u32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_start,
                                           c_stride, rows_in_high_tile, 16);
             if (rows_in_low_tile > 0) {
                 nk_dots_u8_store_sapphireamx_(
-                    &c_low_state, (nk_u32_t *)((nk_byte_t *)c + (row_block_start + 16) * c_stride) + col_start,
+                    &c_low_state, (nk_u32_t *)nk_advance_bytes_(c, (row_block_start + 16) * c_stride) + col_start,
                     c_stride, rows_in_low_tile, 16);
             }
         }
@@ -2109,11 +2110,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_u8_sapphireamx_( //
             _tile_stored(6, c_low_state.data, 64);
 
             nk_dots_u8_store_sapphireamx_(&c_high_state,
-                                          (nk_u32_t *)((nk_byte_t *)c + row_block_start * c_stride) + full_columns,
+                                          (nk_u32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + full_columns,
                                           c_stride, rows_in_high_tile, column_remainder_count);
             if (rows_in_low_tile > 0) {
                 nk_dots_u8_store_sapphireamx_(
-                    &c_low_state, (nk_u32_t *)((nk_byte_t *)c + (row_block_start + 16) * c_stride) + full_columns,
+                    &c_low_state, (nk_u32_t *)nk_advance_bytes_(c, (row_block_start + 16) * c_stride) + full_columns,
                     c_stride, rows_in_low_tile, column_remainder_count);
             }
         }
@@ -2182,8 +2183,8 @@ NUMKONG_INLINE nk_status_t nk_gram_u8_sapphireamx_(                  //
                     &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
             }
 
-            nk_dots_symmetric_store_sapphireamx_(                                                    //
-                state.data, (nk_u32_t *)((nk_byte_t *)result + row_tile * result_stride) + col_tile, //
+            nk_dots_symmetric_store_sapphireamx_(                                                       //
+                state.data, (nk_u32_t *)nk_advance_bytes_(result, row_tile * result_stride) + col_tile, //
                 result_stride, valid_rows, valid_columns, col_tile - row_tile);
         }
     }
@@ -2257,7 +2258,7 @@ NUMKONG_INLINE nk_dots_bf16_b32x16_sapphireamx_t const *nk_dots_bf16_b_tile_sapp
 
 NUMKONG_INLINE nk_f32_t const *nk_dots_bf16_packed_norms_sapphireamx_(void const *b_packed) {
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
-    return (nk_f32_t const *)((nk_byte_t const *)b_packed + header->norms_byte_offset);
+    return (nk_f32_t const *)nk_advance_bytes_const_(b_packed, header->norms_byte_offset);
 }
 
 NUMKONG_INLINE void nk_dots_bf16_zero_2x2_sapphireamx_(void) {
@@ -2345,7 +2346,7 @@ NUMKONG_INLINE void nk_dots_bf16_store_column_sapphireamx_(nk_f32_t *c_column, n
 
     nk_dots_bf16_store_sapphireamx_(&c_high_state, c_column, c_stride, rows_in_high_tile, columns);
     if (rows_in_low_tile > 0)
-        nk_dots_bf16_store_sapphireamx_(&c_low_state, (nk_f32_t *)((nk_byte_t *)c_column + 16 * c_stride), c_stride,
+        nk_dots_bf16_store_sapphireamx_(&c_low_state, (nk_f32_t *)nk_advance_bytes_(c_column, 16 * c_stride), c_stride,
                                         rows_in_low_tile, columns);
 }
 
@@ -2394,7 +2395,7 @@ NUMKONG_INLINE nk_dots_scaled_view_sapphireamx_t nk_dots_scaled_view_sapphireamx
     view.padded = nk_size_round_up_to_multiple_(column_count, 16);
     view.depth_records = nk_size_divide_round_up_(depth, record_depth);
     view.record_bytes = record_bytes;
-    view.norms = (nk_f32_t *)((char *)b_packed + sizeof(nk_dots_amx_packed_header_t));
+    view.norms = (nk_f32_t *)nk_advance_bytes_const_(b_packed, sizeof(nk_dots_amx_packed_header_t));
     view.exponents = (nk_i32_t *)(view.norms + view.padded);
     view.spreads = view.exponents + view.padded;
     view.records = (nk_u8_t *)(view.spreads + view.padded);
@@ -2593,7 +2594,7 @@ NUMKONG_INLINE nk_dots_scaled_block_sapphireamx_t nk_dots_scaled_block_sapphirea
                                                                                     nk_size_t first_column,
                                                                                     nk_size_t columns) {
     nk_dots_scaled_block_sapphireamx_t block;
-    block.c = (nk_f32_t *)((nk_byte_t *)c + first_row * c_stride) + first_column;
+    block.c = (nk_f32_t *)nk_advance_bytes_(c, first_row * c_stride) + first_column;
     block.c_stride = c_stride;
     block.top_rows = rows < 16 ? rows : 16, block.bottom_rows = rows > 16 ? rows - 16 : 0;
     block.left_columns = columns < 16 ? columns : 16, block.right_columns = columns > 16 ? columns - 16 : 0;
@@ -2614,7 +2615,7 @@ NUMKONG_INLINE void nk_dots_scaled_stage_sapphireamx_(nk_dots_bf16_state_sapphir
 /** Loads TMM4-7 from the C block, clipped tiles through @p staging, or zeros them when @p first. */
 NUMKONG_INLINE void nk_dots_scaled_begin_sapphireamx_(nk_dots_scaled_block_sapphireamx_t const *block, int first,
                                                       nk_dots_bf16_state2x2_sapphireamx_t *staging) {
-    nk_f32_t *c_right = block->c + 16, *c_bottom = (nk_f32_t *)((nk_byte_t *)block->c + 16 * block->c_stride),
+    nk_f32_t *c_right = block->c + 16, *c_bottom = (nk_f32_t *)nk_advance_bytes_(block->c, 16 * block->c_stride),
              *c_bottom_right = c_bottom + 16;
     int const right = block->right_columns > 0, bottom = block->bottom_rows > 0;
     if (first) {
@@ -2684,7 +2685,7 @@ NUMKONG_INLINE void nk_dots_scaled_multiply_i8_sapphireamx_(nk_dots_scaled_block
 /** Stores TMM4-7 into the C block, clipped tiles through @p staging. */
 NUMKONG_INLINE void nk_dots_scaled_end_sapphireamx_(nk_dots_scaled_block_sapphireamx_t const *block,
                                                     nk_dots_bf16_state2x2_sapphireamx_t *staging) {
-    nk_f32_t *c_right = block->c + 16, *c_bottom = (nk_f32_t *)((nk_byte_t *)block->c + 16 * block->c_stride),
+    nk_f32_t *c_right = block->c + 16, *c_bottom = (nk_f32_t *)nk_advance_bytes_(block->c, 16 * block->c_stride),
              *c_bottom_right = c_bottom + 16;
     int const right = block->right_columns > 0, bottom = block->bottom_rows > 0;
     if (block->top_rows == 16 && block->left_columns == 16) _tile_stored(4, block->c, block->c_stride);
@@ -2810,9 +2811,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e4m3_sapphireamx_( //
         return nk_success_k;
     }
 
-    nk_bf16_t const *b_tiles = (nk_bf16_t const *)((nk_byte_t const *)b_packed + sizeof(nk_dots_amx_packed_header_t) +
-                                                   column_first / 16 * depth_tiles_count * 1024);
-    nk_bf16_t const *column_edge = (nk_bf16_t const *)((char const *)b_packed + header->column_edge_offset);
+    nk_bf16_t const *b_tiles = (nk_bf16_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_dots_amx_packed_header_t) + column_first / 16 * depth_tiles_count * 1024);
+    nk_bf16_t const *column_edge = (nk_bf16_t const *)nk_advance_bytes_const_(b_packed, header->column_edge_offset);
     nk_size_t const full_columns = column_tiles_count * 16;
     nk_size_t const row_blocks_count = nk_size_divide_round_up_(rows, 32);
     nk_size_t const column_blocks_count = column_tiles_count / 2;
@@ -2844,7 +2845,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e4m3_sapphireamx_( //
                     nk_dots_bf16_b_tile_sapphireamx_(b_tiles, (column_block * 2 + 1) * depth_tiles_count + depth_tile));
             }
             nk_dots_bf16_store_block_sapphireamx_(
-                (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + column_block * 32, c_stride,
+                (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + column_block * 32, c_stride,
                 valid_rows_count);
         }
 
@@ -2864,7 +2865,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e4m3_sapphireamx_( //
                     nk_dots_bf16_b_tile_sapphireamx_(b_tiles, column_tile * depth_tiles_count + depth_tile));
             }
             nk_dots_bf16_store_column_sapphireamx_(
-                (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + column_tile * 16, c_stride,
+                (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + column_tile * 16, c_stride,
                 rows_in_high_tile, rows_in_low_tile, 16);
         }
 
@@ -2882,8 +2883,8 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e4m3_sapphireamx_( //
                                                           column_remainder_count, valid_depth);
             }
             nk_dots_bf16_store_column_sapphireamx_(
-                (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + full_columns, c_stride, rows_in_high_tile,
-                rows_in_low_tile, column_remainder_count);
+                (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + full_columns, c_stride,
+                rows_in_high_tile, rows_in_low_tile, column_remainder_count);
         }
     }
 
@@ -2939,8 +2940,8 @@ NUMKONG_INLINE nk_status_t nk_gram_e4m3_sapphireamx_(                           
                     &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
             }
 
-            nk_dots_symmetric_store_sapphireamx_(                                                       //
-                state.data, (nk_f32_t *)((nk_byte_t *)result + row_tile * result_stride) + column_tile, //
+            nk_dots_symmetric_store_sapphireamx_(                                                          //
+                state.data, (nk_f32_t *)nk_advance_bytes_(result, row_tile * result_stride) + column_tile, //
                 result_stride, valid_rows, valid_columns, column_tile - row_tile);
         }
     }
@@ -2997,9 +2998,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_sapphireamx_( //
         return nk_success_k;
     }
 
-    nk_bf16_t const *b_tiles = (nk_bf16_t const *)((nk_byte_t const *)b_packed + sizeof(nk_dots_amx_packed_header_t) +
-                                                   column_first / 16 * depth_tiles_count * 1024);
-    nk_bf16_t const *column_edge = (nk_bf16_t const *)((char const *)b_packed + header->column_edge_offset);
+    nk_bf16_t const *b_tiles = (nk_bf16_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_dots_amx_packed_header_t) + column_first / 16 * depth_tiles_count * 1024);
+    nk_bf16_t const *column_edge = (nk_bf16_t const *)nk_advance_bytes_const_(b_packed, header->column_edge_offset);
     nk_size_t const full_columns = column_tiles_count * 16;
     nk_size_t const row_blocks_count = nk_size_divide_round_up_(rows, 32);
     nk_size_t const column_blocks_count = column_tiles_count / 2;
@@ -3031,7 +3032,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_sapphireamx_( //
                     nk_dots_bf16_b_tile_sapphireamx_(b_tiles, (column_block * 2 + 1) * depth_tiles_count + depth_tile));
             }
             nk_dots_bf16_store_block_sapphireamx_(
-                (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + column_block * 32, c_stride,
+                (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + column_block * 32, c_stride,
                 valid_rows_count);
         }
 
@@ -3051,7 +3052,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_sapphireamx_( //
                     nk_dots_bf16_b_tile_sapphireamx_(b_tiles, column_tile * depth_tiles_count + depth_tile));
             }
             nk_dots_bf16_store_column_sapphireamx_(
-                (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + column_tile * 16, c_stride,
+                (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + column_tile * 16, c_stride,
                 rows_in_high_tile, rows_in_low_tile, 16);
         }
 
@@ -3069,8 +3070,8 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_sapphireamx_( //
                                                           column_remainder_count, valid_depth);
             }
             nk_dots_bf16_store_column_sapphireamx_(
-                (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + full_columns, c_stride, rows_in_high_tile,
-                rows_in_low_tile, column_remainder_count);
+                (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + full_columns, c_stride,
+                rows_in_high_tile, rows_in_low_tile, column_remainder_count);
         }
     }
 
@@ -3126,8 +3127,8 @@ NUMKONG_INLINE nk_status_t nk_gram_e5m2_sapphireamx_(                           
                     &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
             }
 
-            nk_dots_symmetric_store_sapphireamx_(                                                       //
-                state.data, (nk_f32_t *)((nk_byte_t *)result + row_tile * result_stride) + column_tile, //
+            nk_dots_symmetric_store_sapphireamx_(                                                          //
+                state.data, (nk_f32_t *)nk_advance_bytes_(result, row_tile * result_stride) + column_tile, //
                 result_stride, valid_rows, valid_columns, column_tile - row_tile);
         }
     }
@@ -3476,8 +3477,8 @@ NUMKONG_INLINE nk_status_t nk_gram_nvfp4_sapphireamx_(                          
                     &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
             }
 
-            nk_dots_symmetric_store_sapphireamx_(                                                       //
-                state.data, (nk_f32_t *)((nk_byte_t *)result + row_tile * result_stride) + column_tile, //
+            nk_dots_symmetric_store_sapphireamx_(                                                          //
+                state.data, (nk_f32_t *)nk_advance_bytes_(result, row_tile * result_stride) + column_tile, //
                 result_stride, valid_rows, valid_columns, column_tile - row_tile);
         }
     }
@@ -3896,7 +3897,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_mxfp4_sapphireamx_(                   
         }
         // I8 sums are relative sums times 2^(30 − spread) per side, scaled out after the last chunk
         for (nk_size_t row = 0; narrow && row < valid_rows; row++) {
-            nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + (panel_start + row) * c_stride);
+            nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(c, (panel_start + row) * c_stride);
             for (nk_size_t column = 0; column < columns; column += 16) {
                 __mmask16 const column_m16 = columns - column < 16
                                                  ? (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)(columns - column))
@@ -3968,8 +3969,8 @@ NUMKONG_INLINE nk_status_t nk_gram_mxfp4_sapphireamx_(                          
                     &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
             }
 
-            nk_dots_symmetric_store_sapphireamx_(                                                       //
-                state.data, (nk_f32_t *)((nk_byte_t *)result + row_tile * result_stride) + column_tile, //
+            nk_dots_symmetric_store_sapphireamx_(                                                          //
+                state.data, (nk_f32_t *)nk_advance_bytes_(result, row_tile * result_stride) + column_tile, //
                 result_stride, valid_rows, valid_columns, column_tile - row_tile);
         }
     }
@@ -4492,8 +4493,8 @@ NUMKONG_INLINE nk_status_t nk_gram_ue8m0_sapphireamx_(                          
                 nk_dots_bf16_update_sapphireamx_( //
                     &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
             }
-            nk_dots_symmetric_store_sapphireamx_(                                                       //
-                state.data, (nk_f32_t *)((nk_byte_t *)result + row_tile * result_stride) + column_tile, //
+            nk_dots_symmetric_store_sapphireamx_(                                                          //
+                state.data, (nk_f32_t *)nk_advance_bytes_(result, row_tile * result_stride) + column_tile, //
                 result_stride, valid_rows, valid_columns, column_tile - row_tile);
         }
     }
@@ -4527,7 +4528,7 @@ NUMKONG_INLINE void nk_cross_refine_packed_mxfp8e4m3_sapphireamx_(nk_kernel_kind
             nk_cross_wide_add_serial_(&a_sumsq, block_a_sumsq.sum, block_a_sumsq.exponent);
             nk_cross_wide_add_serial_(&b_sumsq, block_b_sumsq.sum, block_b_sumsq.exponent);
         }
-        *(nk_f32_t *)((nk_byte_t *)c + cells.row * c_stride + (cells.column - column_first) * sizeof(nk_f32_t)) =
+        *(nk_f32_t *)nk_advance_bytes_(c, cells.row * c_stride + (cells.column - column_first) * sizeof(nk_f32_t)) =
             nk_cross_finish_wide_sapphireamx_(metric, dot, a_sumsq, b_sumsq);
     }
 }
@@ -4548,7 +4549,7 @@ NUMKONG_INLINE void nk_cross_refine_symmetric_mxfp8e4m3_sapphireamx_(nk_kernel_k
         nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e4m3_serial_(
             values + cells.row * stride, scales + cells.row * scales_stride, values + cells.column * stride,
             scales + cells.column * scales_stride, depth, &row_sumsq, &column_sumsq);
-        *(nk_f32_t *)((nk_byte_t *)result + cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
+        *(nk_f32_t *)nk_advance_bytes_(result, cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
             nk_cross_finish_wide_sapphireamx_(metric, dot, row_sumsq, column_sumsq);
     }
 }
@@ -4579,7 +4580,7 @@ NUMKONG_INLINE void nk_cross_refine_packed_mxfp8e5m2_sapphireamx_(nk_kernel_kind
             nk_cross_wide_add_serial_(&a_sumsq, block_a_sumsq.sum, block_a_sumsq.exponent);
             nk_cross_wide_add_serial_(&b_sumsq, block_b_sumsq.sum, block_b_sumsq.exponent);
         }
-        *(nk_f32_t *)((nk_byte_t *)c + cells.row * c_stride + (cells.column - column_first) * sizeof(nk_f32_t)) =
+        *(nk_f32_t *)nk_advance_bytes_(c, cells.row * c_stride + (cells.column - column_first) * sizeof(nk_f32_t)) =
             nk_cross_finish_wide_sapphireamx_(metric, dot, a_sumsq, b_sumsq);
     }
 }
@@ -4599,7 +4600,7 @@ NUMKONG_INLINE void nk_cross_refine_symmetric_mxfp8e5m2_sapphireamx_(nk_kernel_k
         nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e5m2_serial_(
             values + cells.row * stride, scales + cells.row * scales_stride, values + cells.column * stride,
             scales + cells.column * scales_stride, depth, &row_sumsq, &column_sumsq);
-        *(nk_f32_t *)((nk_byte_t *)result + cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
+        *(nk_f32_t *)nk_advance_bytes_(result, cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
             nk_cross_finish_wide_sapphireamx_(metric, dot, row_sumsq, column_sumsq);
     }
 }
@@ -4630,7 +4631,7 @@ NUMKONG_INLINE void nk_cross_refine_packed_mxfp6e2m3_sapphireamx_(nk_kernel_kind
             nk_cross_wide_add_serial_(&a_sumsq, block_a_sumsq.sum, block_a_sumsq.exponent);
             nk_cross_wide_add_serial_(&b_sumsq, block_b_sumsq.sum, block_b_sumsq.exponent);
         }
-        *(nk_f32_t *)((nk_byte_t *)c + cells.row * c_stride + (cells.column - column_first) * sizeof(nk_f32_t)) =
+        *(nk_f32_t *)nk_advance_bytes_(c, cells.row * c_stride + (cells.column - column_first) * sizeof(nk_f32_t)) =
             nk_cross_finish_wide_sapphireamx_(metric, dot, a_sumsq, b_sumsq);
     }
 }
@@ -4650,7 +4651,7 @@ NUMKONG_INLINE void nk_cross_refine_symmetric_mxfp6e2m3_sapphireamx_(nk_kernel_k
         nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e2m3_serial_(
             values + cells.row * stride, scales + cells.row * scales_stride, values + cells.column * stride,
             scales + cells.column * scales_stride, depth, &row_sumsq, &column_sumsq);
-        *(nk_f32_t *)((nk_byte_t *)result + cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
+        *(nk_f32_t *)nk_advance_bytes_(result, cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
             nk_cross_finish_wide_sapphireamx_(metric, dot, row_sumsq, column_sumsq);
     }
 }
@@ -4681,7 +4682,7 @@ NUMKONG_INLINE void nk_cross_refine_packed_mxfp6e3m2_sapphireamx_(nk_kernel_kind
             nk_cross_wide_add_serial_(&a_sumsq, block_a_sumsq.sum, block_a_sumsq.exponent);
             nk_cross_wide_add_serial_(&b_sumsq, block_b_sumsq.sum, block_b_sumsq.exponent);
         }
-        *(nk_f32_t *)((nk_byte_t *)c + cells.row * c_stride + (cells.column - column_first) * sizeof(nk_f32_t)) =
+        *(nk_f32_t *)nk_advance_bytes_(c, cells.row * c_stride + (cells.column - column_first) * sizeof(nk_f32_t)) =
             nk_cross_finish_wide_sapphireamx_(metric, dot, a_sumsq, b_sumsq);
     }
 }
@@ -4701,7 +4702,7 @@ NUMKONG_INLINE void nk_cross_refine_symmetric_mxfp6e3m2_sapphireamx_(nk_kernel_k
         nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e3m2_serial_(
             values + cells.row * stride, scales + cells.row * scales_stride, values + cells.column * stride,
             scales + cells.column * scales_stride, depth, &row_sumsq, &column_sumsq);
-        *(nk_f32_t *)((nk_byte_t *)result + cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
+        *(nk_f32_t *)nk_advance_bytes_(result, cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
             nk_cross_finish_wide_sapphireamx_(metric, dot, row_sumsq, column_sumsq);
     }
 }
@@ -4785,7 +4786,7 @@ NUMKONG_INLINE void nk_dots_e2m3_output2x2_sapphireamx_( //
 
     if (valid_rows > 16) {
         nk_size_t const rows_low = valid_rows - 16;
-        nk_f32_t *dst_low = (nk_f32_t *)((nk_byte_t *)dst + 16 * dst_stride);
+        nk_f32_t *dst_low = (nk_f32_t *)nk_advance_bytes_(dst, 16 * dst_stride);
         if (columns_left > 0)
             nk_dots_e2m3_store_sapphireamx_(&state->c[1][0], dst_low, dst_stride, rows_low, columns_left);
         if (columns_right > 0)
@@ -4811,9 +4812,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m3_sapphireamx_( //
                                                  : 0;
 
     // B tiles are already in I8 format
-    nk_i8_t const *b_tiles_base = (nk_i8_t const *)((nk_byte_t const *)b_packed + sizeof(nk_dots_amx_packed_header_t) +
-                                                    column_first / 16 * depth_tiles_count * 1024);
-    nk_i8_t const *col_edge_ptr = (nk_i8_t const *)((char const *)b_packed + header->column_edge_offset);
+    nk_i8_t const *b_tiles_base = (nk_i8_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_dots_amx_packed_header_t) + column_first / 16 * depth_tiles_count * 1024);
+    nk_i8_t const *col_edge_ptr = (nk_i8_t const *)nk_advance_bytes_const_(b_packed, header->column_edge_offset);
 
     nk_size_t const tile_depth = 64;
     nk_size_t const tile_size = 1024;
@@ -4888,7 +4889,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m3_sapphireamx_( //
 
             // AMX stores I32 tiles; buffer them before converting to F32.
             if (is_full_row_block) {
-                nk_f32_t *c_block = (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_block_start;
+                nk_f32_t *c_block = (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_block_start;
                 nk_dots_i8_state2x2_sapphireamx_t c_accum_buffer;
                 _tile_stored(4, c_accum_buffer.c[0][0].data, 64);
                 _tile_stored(5, c_accum_buffer.c[0][1].data, 64);
@@ -4902,7 +4903,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m3_sapphireamx_( //
                 _tile_stored(6, c_accum_buffer.c[1][0].data, 64);
                 _tile_stored(7, c_accum_buffer.c[1][1].data, 64);
                 nk_dots_e2m3_output2x2_sapphireamx_(
-                    &c_accum_buffer, (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_block_start,
+                    &c_accum_buffer, (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_block_start,
                     c_stride, valid_rows_count, 32);
             }
         }
@@ -4945,11 +4946,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m3_sapphireamx_( //
             _tile_stored(6, c_low_state.data, 64);
 
             nk_dots_e2m3_store_sapphireamx_(&c_high_state,
-                                            (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_start,
+                                            (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_start,
                                             c_stride, rows_in_high_tile, 16);
             if (rows_in_low_tile > 0) {
                 nk_dots_e2m3_store_sapphireamx_(
-                    &c_low_state, (nk_f32_t *)((nk_byte_t *)c + (row_block_start + 16) * c_stride) + col_start,
+                    &c_low_state, (nk_f32_t *)nk_advance_bytes_(c, (row_block_start + 16) * c_stride) + col_start,
                     c_stride, rows_in_low_tile, 16);
             }
         }
@@ -4992,11 +4993,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m3_sapphireamx_( //
             _tile_stored(6, c_low_state.data, 64);
 
             nk_dots_e2m3_store_sapphireamx_(&c_high_state,
-                                            (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + full_columns,
+                                            (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + full_columns,
                                             c_stride, rows_in_high_tile, column_remainder_count);
             if (rows_in_low_tile > 0) {
                 nk_dots_e2m3_store_sapphireamx_(
-                    &c_low_state, (nk_f32_t *)((nk_byte_t *)c + (row_block_start + 16) * c_stride) + full_columns,
+                    &c_low_state, (nk_f32_t *)nk_advance_bytes_(c, (row_block_start + 16) * c_stride) + full_columns,
                     c_stride, rows_in_low_tile, column_remainder_count);
             }
         }
@@ -5067,8 +5068,8 @@ NUMKONG_INLINE nk_status_t nk_gram_e2m3_sapphireamx_(                  //
 
             nk_align_(64) nk_f32_t scaled[16][16];
             nk_dots_e2m3_store_sapphireamx_(&state, &scaled[0][0], sizeof(scaled[0]), valid_rows, valid_columns);
-            nk_dots_symmetric_store_sapphireamx_(                                                //
-                scaled, (nk_f32_t *)((nk_byte_t *)result + row_tile * result_stride) + col_tile, //
+            nk_dots_symmetric_store_sapphireamx_(                                                   //
+                scaled, (nk_f32_t *)nk_advance_bytes_(result, row_tile * result_stride) + col_tile, //
                 result_stride, valid_rows, valid_columns, col_tile - row_tile);
         }
     }
@@ -5147,7 +5148,7 @@ NUMKONG_INLINE void nk_dots_e2m1_output2x2_sapphireamx_( //
 
     if (valid_rows > 16) {
         nk_size_t const rows_low = valid_rows - 16;
-        nk_f32_t *dst_low = (nk_f32_t *)((nk_byte_t *)dst + 16 * dst_stride);
+        nk_f32_t *dst_low = (nk_f32_t *)nk_advance_bytes_(dst, 16 * dst_stride);
         if (columns_left > 0)
             nk_dots_e2m1_store_sapphireamx_(&state->c[1][0], dst_low, dst_stride, rows_low, columns_left);
         if (columns_right > 0)
@@ -5173,9 +5174,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m1_sapphireamx_( //
                                                  : 0;
 
     // B tiles are already in I8 format
-    nk_i8_t const *b_tiles_base = (nk_i8_t const *)((nk_byte_t const *)b_packed + sizeof(nk_dots_amx_packed_header_t) +
-                                                    column_first / 16 * depth_tiles_count * 1024);
-    nk_i8_t const *col_edge_ptr = (nk_i8_t const *)((char const *)b_packed + header->column_edge_offset);
+    nk_i8_t const *b_tiles_base = (nk_i8_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_dots_amx_packed_header_t) + column_first / 16 * depth_tiles_count * 1024);
+    nk_i8_t const *col_edge_ptr = (nk_i8_t const *)nk_advance_bytes_const_(b_packed, header->column_edge_offset);
 
     nk_size_t const tile_depth = 64;
     nk_size_t const tile_size = 1024;
@@ -5250,7 +5251,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m1_sapphireamx_( //
 
             // AMX stores I32 tiles; buffer them before converting to F32.
             if (is_full_row_block) {
-                nk_f32_t *c_block = (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_block_start;
+                nk_f32_t *c_block = (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_block_start;
                 nk_dots_i8_state2x2_sapphireamx_t c_accum_buffer;
                 _tile_stored(4, c_accum_buffer.c[0][0].data, 64);
                 _tile_stored(5, c_accum_buffer.c[0][1].data, 64);
@@ -5264,7 +5265,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m1_sapphireamx_( //
                 _tile_stored(6, c_accum_buffer.c[1][0].data, 64);
                 _tile_stored(7, c_accum_buffer.c[1][1].data, 64);
                 nk_dots_e2m1_output2x2_sapphireamx_(
-                    &c_accum_buffer, (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_block_start,
+                    &c_accum_buffer, (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_block_start,
                     c_stride, valid_rows_count, 32);
             }
         }
@@ -5307,11 +5308,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m1_sapphireamx_( //
             _tile_stored(6, c_low_state.data, 64);
 
             nk_dots_e2m1_store_sapphireamx_(&c_high_state,
-                                            (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_start,
+                                            (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_start,
                                             c_stride, rows_in_high_tile, 16);
             if (rows_in_low_tile > 0) {
                 nk_dots_e2m1_store_sapphireamx_(
-                    &c_low_state, (nk_f32_t *)((nk_byte_t *)c + (row_block_start + 16) * c_stride) + col_start,
+                    &c_low_state, (nk_f32_t *)nk_advance_bytes_(c, (row_block_start + 16) * c_stride) + col_start,
                     c_stride, rows_in_low_tile, 16);
             }
         }
@@ -5354,11 +5355,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m1_sapphireamx_( //
             _tile_stored(6, c_low_state.data, 64);
 
             nk_dots_e2m1_store_sapphireamx_(&c_high_state,
-                                            (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + full_columns,
+                                            (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + full_columns,
                                             c_stride, rows_in_high_tile, column_remainder_count);
             if (rows_in_low_tile > 0) {
                 nk_dots_e2m1_store_sapphireamx_(
-                    &c_low_state, (nk_f32_t *)((nk_byte_t *)c + (row_block_start + 16) * c_stride) + full_columns,
+                    &c_low_state, (nk_f32_t *)nk_advance_bytes_(c, (row_block_start + 16) * c_stride) + full_columns,
                     c_stride, rows_in_low_tile, column_remainder_count);
             }
         }
@@ -5427,8 +5428,8 @@ NUMKONG_INLINE nk_status_t nk_gram_e2m1_sapphireamx_(                    //
 
             nk_align_(64) nk_f32_t scaled[16][16];
             nk_dots_e2m1_store_sapphireamx_(&state, &scaled[0][0], sizeof(scaled[0]), valid_rows, valid_columns);
-            nk_dots_symmetric_store_sapphireamx_(                                                //
-                scaled, (nk_f32_t *)((nk_byte_t *)result + row_tile * result_stride) + col_tile, //
+            nk_dots_symmetric_store_sapphireamx_(                                                   //
+                scaled, (nk_f32_t *)nk_advance_bytes_(result, row_tile * result_stride) + col_tile, //
                 result_stride, valid_rows, valid_columns, col_tile - row_tile);
         }
     }
@@ -5476,10 +5477,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e3m2_sapphireamx_( //
                                                  ? header->column_remainder_count
                                                  : 0;
 
-    nk_bf16_t const *b_tiles_base = (nk_bf16_t const *)((nk_byte_t const *)b_packed +
-                                                        sizeof(nk_dots_amx_packed_header_t) +
-                                                        column_first / 16 * depth_tiles_count * 1024);
-    nk_bf16_t const *col_edge_ptr = (nk_bf16_t const *)((char const *)b_packed + header->column_edge_offset);
+    nk_bf16_t const *b_tiles_base = (nk_bf16_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_dots_amx_packed_header_t) + column_first / 16 * depth_tiles_count * 1024);
+    nk_bf16_t const *col_edge_ptr = (nk_bf16_t const *)nk_advance_bytes_const_(b_packed, header->column_edge_offset);
 
     nk_size_t const tile_depth = 32;
     nk_size_t const tile_size = 512;
@@ -5566,7 +5566,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e3m2_sapphireamx_( //
                 _tile_stored(6, c_accum_buffer.c[1][0].data, 64);
                 _tile_stored(7, c_accum_buffer.c[1][1].data, 64);
                 nk_dots_bf16_output2x2_sapphireamx_(
-                    &c_accum_buffer, (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_block_start,
+                    &c_accum_buffer, (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_block_start,
                     c_stride, valid_rows_count, 32);
             }
         }
@@ -5609,11 +5609,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e3m2_sapphireamx_( //
             _tile_stored(6, c_low_state.data, 64);
 
             nk_dots_bf16_store_sapphireamx_(&c_high_state,
-                                            (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + col_start,
+                                            (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + col_start,
                                             c_stride, rows_in_high_tile, 16);
             if (rows_in_low_tile > 0) {
                 nk_dots_bf16_store_sapphireamx_(
-                    &c_low_state, (nk_f32_t *)((nk_byte_t *)c + (row_block_start + 16) * c_stride) + col_start,
+                    &c_low_state, (nk_f32_t *)nk_advance_bytes_(c, (row_block_start + 16) * c_stride) + col_start,
                     c_stride, rows_in_low_tile, 16);
             }
         }
@@ -5655,11 +5655,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e3m2_sapphireamx_( //
             _tile_stored(6, c_low_state.data, 64);
 
             nk_dots_bf16_store_sapphireamx_(&c_high_state,
-                                            (nk_f32_t *)((nk_byte_t *)c + row_block_start * c_stride) + full_columns,
+                                            (nk_f32_t *)nk_advance_bytes_(c, row_block_start * c_stride) + full_columns,
                                             c_stride, rows_in_high_tile, column_remainder_count);
             if (rows_in_low_tile > 0) {
                 nk_dots_bf16_store_sapphireamx_(
-                    &c_low_state, (nk_f32_t *)((nk_byte_t *)c + (row_block_start + 16) * c_stride) + full_columns,
+                    &c_low_state, (nk_f32_t *)nk_advance_bytes_(c, (row_block_start + 16) * c_stride) + full_columns,
                     c_stride, rows_in_low_tile, column_remainder_count);
             }
         }
@@ -5730,8 +5730,8 @@ NUMKONG_INLINE nk_status_t nk_gram_e3m2_sapphireamx_(                  //
                     &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
             }
 
-            nk_dots_symmetric_store_sapphireamx_(                                                    //
-                state.data, (nk_f32_t *)((nk_byte_t *)result + row_tile * result_stride) + col_tile, //
+            nk_dots_symmetric_store_sapphireamx_(                                                       //
+                state.data, (nk_f32_t *)nk_advance_bytes_(result, row_tile * result_stride) + col_tile, //
                 result_stride, valid_rows, valid_columns, col_tile - row_tile);
         }
     }
@@ -5866,8 +5866,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_bf16_sapphireamx_(nk_bf16_t const *a, vo
             nk_size_t const chunk_rows = whole ? rows : nk_min_of_two(rows - row, 32);
             nk_f32_t *target = whole ? tile + cut.target : (nk_f32_t *)staged;
             nk_unused_(nk_gemm_packed_bf16_sapphireamx_(
-                (nk_bf16_t const *)((nk_byte_t const *)a + (first_row + row) * a_stride), b_packed, target, chunk_rows,
-                column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
+                (nk_bf16_t const *)nk_advance_bytes_const_(a, (first_row + row) * a_stride), b_packed, target,
+                chunk_rows, column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
             if (!whole)
                 nk_dots_copy_window_b32_sapphireamx_(staged, chunk_rows, cut.skip, cut.count,
                                                      (nk_byte_t *)tile + row * tile_stride + cut.target * sizeof(*tile),
@@ -5894,7 +5894,7 @@ NUMKONG_INLINE void nk_dots_packed_tile_i8_sapphireamx_(nk_i8_t const *a, void c
             nk_size_t const chunk_rows = whole ? rows : nk_min_of_two(rows - row, 32);
             nk_i32_t *target = whole ? tile + cut.target : (nk_i32_t *)staged;
             nk_unused_(nk_gemm_packed_i8_sapphireamx_(
-                (nk_i8_t const *)((nk_byte_t const *)a + (first_row + row) * a_stride), b_packed, target, chunk_rows,
+                (nk_i8_t const *)nk_advance_bytes_const_(a, (first_row + row) * a_stride), b_packed, target, chunk_rows,
                 column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
             if (!whole)
                 nk_dots_copy_window_b32_sapphireamx_(staged, chunk_rows, cut.skip, cut.count,
@@ -5922,7 +5922,7 @@ NUMKONG_INLINE void nk_dots_packed_tile_u8_sapphireamx_(nk_u8_t const *a, void c
             nk_size_t const chunk_rows = whole ? rows : nk_min_of_two(rows - row, 32);
             nk_u32_t *target = whole ? tile + cut.target : (nk_u32_t *)staged;
             nk_unused_(nk_gemm_packed_u8_sapphireamx_(
-                (nk_u8_t const *)((nk_byte_t const *)a + (first_row + row) * a_stride), b_packed, target, chunk_rows,
+                (nk_u8_t const *)nk_advance_bytes_const_(a, (first_row + row) * a_stride), b_packed, target, chunk_rows,
                 column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
             if (!whole)
                 nk_dots_copy_window_b32_sapphireamx_(staged, chunk_rows, cut.skip, cut.count,
@@ -5950,8 +5950,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_e4m3_sapphireamx_(nk_e4m3_t const *a, vo
             nk_size_t const chunk_rows = whole ? rows : nk_min_of_two(rows - row, 32);
             nk_f32_t *target = whole ? tile + cut.target : (nk_f32_t *)staged;
             nk_unused_(nk_gemm_packed_e4m3_sapphireamx_(
-                (nk_e4m3_t const *)((nk_byte_t const *)a + (first_row + row) * a_stride), b_packed, target, chunk_rows,
-                column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
+                (nk_e4m3_t const *)nk_advance_bytes_const_(a, (first_row + row) * a_stride), b_packed, target,
+                chunk_rows, column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
             if (!whole)
                 nk_dots_copy_window_b32_sapphireamx_(staged, chunk_rows, cut.skip, cut.count,
                                                      (nk_byte_t *)tile + row * tile_stride + cut.target * sizeof(*tile),
@@ -5978,8 +5978,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_e5m2_sapphireamx_(nk_e5m2_t const *a, vo
             nk_size_t const chunk_rows = whole ? rows : nk_min_of_two(rows - row, 32);
             nk_f32_t *target = whole ? tile + cut.target : (nk_f32_t *)staged;
             nk_unused_(nk_gemm_packed_e5m2_sapphireamx_(
-                (nk_e5m2_t const *)((nk_byte_t const *)a + (first_row + row) * a_stride), b_packed, target, chunk_rows,
-                column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
+                (nk_e5m2_t const *)nk_advance_bytes_const_(a, (first_row + row) * a_stride), b_packed, target,
+                chunk_rows, column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
             if (!whole)
                 nk_dots_copy_window_b32_sapphireamx_(staged, chunk_rows, cut.skip, cut.count,
                                                      (nk_byte_t *)tile + row * tile_stride + cut.target * sizeof(*tile),
@@ -6019,8 +6019,9 @@ NUMKONG_INLINE void nk_dots_packed_tile_nvfp4_sapphireamx_(nk_nvfp4_cref_t const
     if (!rows || !columns) return;
     nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_nvfp4_k, a, a_stride);
     nk_size_t const scales_stride = a_unpacked.scales_stride;
-    nk_e2m1x2_t const *values = (nk_e2m1x2_t const *)((nk_byte_t const *)a_unpacked.elements + first_row * a_stride);
-    nk_ue4m3_t const *scales = (nk_ue4m3_t const *)((nk_byte_t const *)a_unpacked.scales + first_row * scales_stride);
+    nk_e2m1x2_t const *values = (nk_e2m1x2_t const *)nk_advance_bytes_const_(a_unpacked.elements, first_row * a_stride);
+    nk_ue4m3_t const *scales = (nk_ue4m3_t const *)nk_advance_bytes_const_(a_unpacked.scales,
+                                                                           first_row * scales_stride);
     nk_size_t const column_count = ((nk_dots_amx_packed_header_t const *)b_packed)->columns;
     nk_dots_amx_window_t windows[3];
     nk_size_t const window_count = nk_dots_amx_windows_sapphireamx_(column_count, first_column, columns, windows);
@@ -6032,8 +6033,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_nvfp4_sapphireamx_(nk_nvfp4_cref_t const
             nk_size_t const chunk_rows = whole ? rows : nk_min_of_two(rows - row, 32);
             nk_f32_t *target = whole ? tile + cut.target : (nk_f32_t *)staged;
             nk_unused_(nk_gemm_packed_nvfp4_sapphireamx_(
-                (nk_e2m1x2_t const *)((nk_byte_t const *)values + row * a_stride),
-                (nk_ue4m3_t const *)((nk_byte_t const *)scales + row * scales_stride), b_packed, target, chunk_rows,
+                (nk_e2m1x2_t const *)nk_advance_bytes_const_(values, row * a_stride),
+                (nk_ue4m3_t const *)nk_advance_bytes_const_(scales, row * scales_stride), b_packed, target, chunk_rows,
                 column_count, depth, a_stride, scales_stride, whole ? tile_stride : 64, cut.first, cut.end));
             if (!whole)
                 nk_dots_copy_window_b32_sapphireamx_(staged, chunk_rows, cut.skip, cut.count,
@@ -6071,7 +6072,7 @@ NUMKONG_INLINE void nk_dots_finish_window_mxfp4_sapphireamx_(nk_e2m1x2_t const *
         nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_mxfp4_sapphireamx_(
             &b, cells.column, (nk_u8_t const *)values + cells.row * a_stride,
             (nk_u8_t const *)scales + cells.row * scales_stride, depth, &a_sumsq, &b_sumsq);
-        *(nk_f32_t *)((nk_byte_t *)c + cells.row * c_stride + (cells.column - column_first) * sizeof(nk_f32_t)) =
+        *(nk_f32_t *)nk_advance_bytes_(c, cells.row * c_stride + (cells.column - column_first) * sizeof(nk_f32_t)) =
             nk_dot_from_wide_f32_serial_(dot, a_sumsq, b_sumsq);
     }
 }
@@ -6087,8 +6088,9 @@ NUMKONG_INLINE void nk_dots_packed_tile_mxfp4_sapphireamx_(nk_mxfp4_cref_t const
     if (!rows || !columns) return;
     nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp4_k, a, a_stride);
     nk_size_t const scales_stride = a_unpacked.scales_stride;
-    nk_e2m1x2_t const *values = (nk_e2m1x2_t const *)((nk_byte_t const *)a_unpacked.elements + first_row * a_stride);
-    nk_ue8m0_t const *scales = (nk_ue8m0_t const *)((nk_byte_t const *)a_unpacked.scales + first_row * scales_stride);
+    nk_e2m1x2_t const *values = (nk_e2m1x2_t const *)nk_advance_bytes_const_(a_unpacked.elements, first_row * a_stride);
+    nk_ue8m0_t const *scales = (nk_ue8m0_t const *)nk_advance_bytes_const_(a_unpacked.scales,
+                                                                           first_row * scales_stride);
     nk_size_t const column_count = ((nk_dots_amx_packed_header_t const *)b_packed)->columns;
     nk_dots_amx_window_t windows[3];
     nk_size_t const window_count = nk_dots_amx_windows_sapphireamx_(column_count, first_column, columns, windows);
@@ -6100,8 +6102,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_mxfp4_sapphireamx_(nk_mxfp4_cref_t const
             nk_size_t const chunk_rows = whole ? rows : nk_min_of_two(rows - row, 32);
             nk_f32_t *target = whole ? tile + cut.target : (nk_f32_t *)staged;
             nk_unused_(nk_gemm_packed_mxfp4_sapphireamx_(
-                (nk_e2m1x2_t const *)((nk_byte_t const *)values + row * a_stride),
-                (nk_ue8m0_t const *)((nk_byte_t const *)scales + row * scales_stride), b_packed, target, chunk_rows,
+                (nk_e2m1x2_t const *)nk_advance_bytes_const_(values, row * a_stride),
+                (nk_ue8m0_t const *)nk_advance_bytes_const_(scales, row * scales_stride), b_packed, target, chunk_rows,
                 column_count, depth, a_stride, scales_stride, whole ? tile_stride : 64, cut.first, cut.end));
             if (!whole)
                 nk_dots_copy_window_b32_sapphireamx_(staged, chunk_rows, cut.skip, cut.count,
@@ -6249,8 +6251,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_e2m3_sapphireamx_(nk_e2m3_t const *a, vo
             nk_size_t const chunk_rows = whole ? rows : nk_min_of_two(rows - row, 32);
             nk_f32_t *target = whole ? tile + cut.target : (nk_f32_t *)staged;
             nk_unused_(nk_gemm_packed_e2m3_sapphireamx_(
-                (nk_e2m3_t const *)((nk_byte_t const *)a + (first_row + row) * a_stride), b_packed, target, chunk_rows,
-                column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
+                (nk_e2m3_t const *)nk_advance_bytes_const_(a, (first_row + row) * a_stride), b_packed, target,
+                chunk_rows, column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
             if (!whole)
                 nk_dots_copy_window_b32_sapphireamx_(staged, chunk_rows, cut.skip, cut.count,
                                                      (nk_byte_t *)tile + row * tile_stride + cut.target * sizeof(*tile),
@@ -6277,7 +6279,7 @@ NUMKONG_INLINE void nk_dots_packed_tile_e2m1_sapphireamx_(nk_e2m1x2_t const *a, 
             nk_size_t const chunk_rows = whole ? rows : nk_min_of_two(rows - row, 32);
             nk_f32_t *target = whole ? tile + cut.target : (nk_f32_t *)staged;
             nk_unused_(nk_gemm_packed_e2m1_sapphireamx_(
-                (nk_e2m1x2_t const *)((nk_byte_t const *)a + (first_row + row) * a_stride), b_packed, target,
+                (nk_e2m1x2_t const *)nk_advance_bytes_const_(a, (first_row + row) * a_stride), b_packed, target,
                 chunk_rows, column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
             if (!whole)
                 nk_dots_copy_window_b32_sapphireamx_(staged, chunk_rows, cut.skip, cut.count,
@@ -6305,8 +6307,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_e3m2_sapphireamx_(nk_e3m2_t const *a, vo
             nk_size_t const chunk_rows = whole ? rows : nk_min_of_two(rows - row, 32);
             nk_f32_t *target = whole ? tile + cut.target : (nk_f32_t *)staged;
             nk_unused_(nk_gemm_packed_e3m2_sapphireamx_(
-                (nk_e3m2_t const *)((nk_byte_t const *)a + (first_row + row) * a_stride), b_packed, target, chunk_rows,
-                column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
+                (nk_e3m2_t const *)nk_advance_bytes_const_(a, (first_row + row) * a_stride), b_packed, target,
+                chunk_rows, column_count, depth, a_stride, whole ? tile_stride : 64, cut.first, cut.end));
             if (!whole)
                 nk_dots_copy_window_b32_sapphireamx_(staged, chunk_rows, cut.skip, cut.count,
                                                      (nk_byte_t *)tile + row * tile_stride + cut.target * sizeof(*tile),
@@ -7025,7 +7027,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_nvfp4_sapphireamx(nk_nvfp4_cref_t cons
         for (nk_size_t row = rows_begin; row < rows_end; row++) {
             nk_size_t const column_first = chunk_start > row + 0 ? chunk_start : row + 0;
             if (column_first >= chunk_end) continue;
-            nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + row * result_stride);
+            nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, row * result_stride);
             nk_i32_t row_spread;
             nk_i32_t const row_base = nk_nvfp4_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
             nk_dots_scaled_finish_row_dot_sapphireamx_(result_row + column_first, chunk_end - column_first,
@@ -7148,7 +7150,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_mxfp4_sapphireamx(nk_mxfp4_cref_t cons
             nk_i32_t row_spread;
             nk_i32_t const row_base = nk_ue8m0_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
             nk_dots_scaled_finish_row_dot_sapphireamx_(
-                (nk_f32_t *)((nk_byte_t *)result + row * result_stride) + column_first, chunk_end - column_first, 1,
+                (nk_f32_t *)nk_advance_bytes_(result, row * result_stride) + column_first, chunk_end - column_first, 1,
                 row_base, column_exponents + (column_first - chunk_start));
         }
     }
@@ -7161,8 +7163,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_mxfp4_sapphireamx(nk_mxfp4_cref_t cons
             (nk_u8_t const *)values + cells.row * stride, (nk_u8_t const *)scales + cells.row * scales_stride,
             (nk_u8_t const *)values + cells.column * stride, (nk_u8_t const *)scales + cells.column * scales_stride,
             depth, &row_sumsq, &column_sumsq);
-        *(nk_f32_t *)((nk_byte_t *)result + cells.row * result_stride +
-                      cells.column * sizeof(nk_f32_t)) = nk_dot_from_wide_f32_serial_(dot, row_sumsq, column_sumsq);
+        *(nk_f32_t *)nk_advance_bytes_(result, cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
+            nk_dot_from_wide_f32_serial_(dot, row_sumsq, column_sumsq);
     }
     return nk_success_k;
 }
@@ -7241,7 +7243,7 @@ NUMKONG_INLINE nk_status_t nk_dots_symmetric_ue8m0_sapphireamx_(nk_u16_t const *
             nk_i32_t row_spread;
             nk_i32_t const row_base = nk_ue8m0_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
             nk_dots_scaled_finish_row_dot_sapphireamx_(
-                (nk_f32_t *)((nk_byte_t *)result + row * result_stride) + column_first, chunk_end - column_first, 1,
+                (nk_f32_t *)nk_advance_bytes_(result, row * result_stride) + column_first, chunk_end - column_first, 1,
                 row_base, column_exponents + (column_first - chunk_start));
         }
     }
@@ -7778,7 +7780,8 @@ NUMKONG_API nk_status_t nk_dots_pack_e2m1_sapphireamx(             //
 
             nk_dots_i8_a16x64_sapphireamx_t source_tile;
             nk_dots_e2m1_load_a_sapphireamx_(
-                &source_tile, (nk_e2m1x2_t const *)((char const *)b + src_row_start * b_stride) + src_column_start / 2,
+                &source_tile,
+                (nk_e2m1x2_t const *)nk_advance_bytes_const_(b, src_row_start * b_stride) + src_column_start / 2,
                 b_stride, tmm_rows, columns_to_pack);
 
             nk_dots_i8_b64x16_sapphireamx_t transposed_tile;

@@ -1764,10 +1764,11 @@ NUMKONG_DEVICE void nk_attention_backward_queries_blackwell_(nk_attention_backwa
         nk_size_t const folded = first + threadIdx.x, query = folded / group;
         nk_size_t const token = arguments->query_offsets[task.segment] + query;
         nk_size_t const head = task.key_value_head * group + folded % group;
-        nk_f32_t *const destination = query < task.rows ? (nk_f32_t *)((unsigned char *)arguments->query_gradient +
-                                                                       token * arguments->query_gradient_stride) +
-                                                              head * depth
-                                                        : NUMKONG_NULL;
+        nk_f32_t *const destination = query < task.rows
+                                          ? (nk_f32_t *)nk_advance_bytes_(arguments->query_gradient,
+                                                                          token * arguments->query_gradient_stride) +
+                                                head * depth
+                                          : NUMKONG_NULL;
         nk_attention_backward_store_blackwell_(tensor_memory, nk_attention_backward_first_column_blackwell_k, depth,
                                                arguments->scale, accumulated, destination);
         // An unseen pair met a non-finite operand and its zero weight made NaN: redo row by row.
@@ -1894,9 +1895,9 @@ NUMKONG_DEVICE void nk_attention_backward_prepare_single_blackwell_(
             unsigned const folded = folded_first + (row < live ? row : 0);
             nk_size_t const offset = (token_first + folded / group32) * arguments->output_stride;
             nk_size_t const column = (head_first + folded % group32) * depth + element;
-            nk_f32_t const *output_row = (nk_f32_t const *)((unsigned char const *)arguments->output + offset);
-            nk_f32_t const *gradient_row = (nk_f32_t const *)((unsigned char const *)arguments->output_gradient +
-                                                              offset);
+            nk_f32_t const *output_row = (nk_f32_t const *)nk_advance_bytes_const_(arguments->output, offset);
+            nk_f32_t const *gradient_row = (nk_f32_t const *)nk_advance_bytes_const_(arguments->output_gradient,
+                                                                                     offset);
             gradients[load] = *(float4 const *)(gradient_row + column);
             outputs[load] = *(float4 const *)(output_row + column);
         }
@@ -1920,8 +1921,8 @@ NUMKONG_DEVICE void nk_attention_backward_prepare_single_blackwell_(
                                             : 0.0f;
             if (row >= live) continue;
             *(uint2 *)(maps->prepared_gradients + (prepared * depth + element) * 2) = make_uint2(pairs[0], pairs[1]);
-            *(float4 *)((nk_f32_t *)((unsigned char *)arguments->query_gradient +
-                                     token * arguments->query_gradient_stride) +
+            *(float4 *)((nk_f32_t *)nk_advance_bytes_(arguments->query_gradient,
+                                                      token * arguments->query_gradient_stride) +
                         head * depth + element) = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
             if (lane % lanes_per_row == 0) maps->prepared_dots[prepared] = row_in_load ? second_dot : first_dot;
         }
@@ -2315,8 +2316,8 @@ NUMKONG_DEVICE void nk_attention_backward_reduce_single_blackwell_(
         unsigned const run = group - offset % group < reduction->live - row ? group - offset % group
                                                                             : reduction->live - row;
         nk_size_t const token = reduction->token_first + offset / group;
-        nk_f32_t *destination = (nk_f32_t *)((unsigned char *)arguments->query_gradient +
-                                             token * arguments->query_gradient_stride) +
+        nk_f32_t *destination = (nk_f32_t *)nk_advance_bytes_(arguments->query_gradient,
+                                                              token * arguments->query_gradient_stride) +
                                 (reduction->head_first + offset % group) * depth;
         nk_reduce_bulk_f32_blackwell_(destination, nk_shared_address_ampere_(staging + row * depth * 4),
                                       (nk_u32_t)(run * depth * 4));
@@ -2369,8 +2370,9 @@ NUMKONG_DEVICE void nk_attention_backward_add_query_row_blackwell_(nk_attention_
     for (nk_size_t position = key_begin; position < key_end; ++position)
         nk_attention_backward_pair_bf16_cuda_(arguments, task, row_bytes, head, row, position, row_dot, NUMKONG_NULL,
                                               NUMKONG_NULL, sums, lane, 32);
-    nk_f32_t *query_gradient =
-        (nk_f32_t *)((nk_byte_t *)arguments->query_gradient + token * arguments->query_gradient_stride) + head * depth;
+    nk_f32_t *query_gradient = (nk_f32_t *)nk_advance_bytes_(arguments->query_gradient,
+                                                             token * arguments->query_gradient_stride) +
+                               head * depth;
     for (nk_size_t element = lane; element < depth; element += 32) atomicAdd(query_gradient + element, sums[element]);
 }
 
@@ -2799,7 +2801,7 @@ NUMKONG_INLINE int nk_attention_backward_describe_blackwell_(nk_attention_backwa
                                              group))
         return 0;
     maps->prepared_gradients = (unsigned char *)workspace;
-    maps->prepared_dots = (nk_f32_t *)((unsigned char *)workspace + rows * depth * 2);
+    maps->prepared_dots = (nk_f32_t *)nk_advance_bytes_(workspace, rows * depth * 2);
     return 1;
 }
 
@@ -3080,10 +3082,10 @@ NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_cross_operand_t
             nk_size_t const plane_bytes = nk_size_round_up_to_multiple_(slot, nk_attention_panel_k) * row_bytes;
             __half *const keys_halves = (__half *)(payload + payload_offsets[segment] + head * plane_bytes);
             __half *const values_halves = keys_halves + key_value_head_count * plane_bytes / 2;
-            nk_i8_t const *const keys_codes = (nk_i8_t const *)((nk_byte_t const *)keys.elements +
-                                                                cursor_row * key_stride + head * depth);
-            nk_i8_t const *const values_codes = (nk_i8_t const *)((nk_byte_t const *)values.elements +
-                                                                  cursor_row * value_stride + head * depth);
+            nk_i8_t const *const keys_codes = (nk_i8_t const *)nk_advance_bytes_const_(
+                keys.elements, cursor_row * key_stride + head * depth);
+            nk_i8_t const *const values_codes = (nk_i8_t const *)nk_advance_bytes_const_(
+                values.elements, cursor_row * value_stride + head * depth);
 #pragma unroll 1 // Codes of the rows this task appends, as many as the caller asks.
             for (nk_size_t index = threadIdx.x; index < rows * depth; index += blockDim.x) {
                 nk_size_t const row = index / depth, element = index % depth;

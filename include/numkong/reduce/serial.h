@@ -1139,7 +1139,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_bf16_serial(        //
     nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1);
     nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
     for (nk_size_t start = 0; start < count; start += chunk_limit) {
-        nk_bf16_t const *chunk_ptr = (nk_bf16_t const *)((nk_byte_t const *)data + start * stride);
+        nk_bf16_t const *chunk_ptr = (nk_bf16_t const *)nk_advance_bytes_const_(data, start * stride);
         nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
         nk_f32_t sum, sumsq;
         nk_reduce_moments_strided_bf16_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);

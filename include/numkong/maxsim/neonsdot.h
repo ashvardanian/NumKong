@@ -120,14 +120,14 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_neonsdot( //
     nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
                                                                             sizeof(nk_bf16_t), nk_cap_neonsdot_k);
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
-    nk_i8_t *quantized = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)((char *)packed +
-                                                                                    header->offset_metadata);
+    nk_i8_t *quantized = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
+    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)nk_advance_bytes_(
+        packed, header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
     int8x16_t const ones_i8x16 = vdupq_n_s8(1);
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++) {
-        nk_bf16_t const *source = (nk_bf16_t const *)((char const *)vectors + vector_index * stride);
+        nk_bf16_t const *source = (nk_bf16_t const *)nk_advance_bytes_const_(vectors, vector_index * stride);
         nk_u16_t *original = (nk_u16_t *)(originals + vector_index * header->original_stride);
         float32x4_t absmax_f32x4 = vdupq_n_f32(0);
         float32x4_t sumsq_f32x4 = vdupq_n_f32(0);
@@ -192,14 +192,14 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_neonsdot( //
     nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
                                                                             sizeof(nk_f32_t), nk_cap_neonsdot_k);
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
-    nk_i8_t *quantized = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_f64_t *metadata = (nk_maxsim_vector_metadata_f64_t *)((char *)packed +
-                                                                                    header->offset_metadata);
+    nk_i8_t *quantized = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
+    nk_maxsim_vector_metadata_f64_t *metadata = (nk_maxsim_vector_metadata_f64_t *)nk_advance_bytes_(
+        packed, header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
     int8x16_t const ones_i8x16 = vdupq_n_s8(1);
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++) {
-        nk_f32_t const *source = (nk_f32_t const *)((char const *)vectors + vector_index * stride);
+        nk_f32_t const *source = (nk_f32_t const *)nk_advance_bytes_const_(vectors, vector_index * stride);
         nk_f32_t *original = (nk_f32_t *)(originals + vector_index * header->original_stride);
         float32x4_t absmax_f32x4 = vdupq_n_f32(0);
         float64x2_t sumsq_f64x2 = vdupq_n_f64(0);
@@ -244,14 +244,14 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_neonsdot( //
     nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
                                                                             sizeof(nk_f16_t), nk_cap_neonsdot_k);
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
-    nk_i8_t *quantized = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)((char *)packed +
-                                                                                    header->offset_metadata);
+    nk_i8_t *quantized = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
+    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)nk_advance_bytes_(
+        packed, header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
     int8x16_t const ones_i8x16 = vdupq_n_s8(1);
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++) {
-        nk_f16_t const *source = (nk_f16_t const *)((char const *)vectors + vector_index * stride);
+        nk_f16_t const *source = (nk_f16_t const *)nk_advance_bytes_const_(vectors, vector_index * stride);
         nk_u16_t *original = (nk_u16_t *)(originals + vector_index * header->original_stride);
         float32x4_t absmax_f32x4 = vdupq_n_f32(0);
         float32x4_t sumsq_f32x4 = vdupq_n_f32(0);

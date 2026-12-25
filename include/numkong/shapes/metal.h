@@ -451,7 +451,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_metal(void const *a_host, void co
     return nk_shapes_launch_metal_(
         nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_chamfers_packed_f16_metal_kernel_", NUMKONG_NULL,
         nk_size_divide_round_up_(pairs, 4), nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed,
-        rows_end - rows_begin, columns, (nk_f32_t *)((nk_byte_t *)results + rows_begin * results_stride),
+        rows_end - rows_begin, columns, (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride),
         results_stride, rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points,
         *limit, NUMKONG_NULL, 0, 0, 0, stream);
 }
@@ -475,7 +475,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_metal(void const *a_host, void 
     return nk_shapes_launch_metal_(
         nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_hausdorffs_packed_f16_metal_kernel_", NUMKONG_NULL,
         nk_size_divide_round_up_(pairs, 4), nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed,
-        rows_end - rows_begin, columns, (nk_f32_t *)((nk_byte_t *)results + rows_begin * results_stride),
+        rows_end - rows_begin, columns, (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride),
         results_stride, rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points,
         *limit, NUMKONG_NULL, 0, 0, 0, stream);
 }
@@ -498,7 +498,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_metal(void const *a_host, void const
     return nk_shapes_launch_metal_(
         nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_rmsds_packed_f16_metal_kernel_", NUMKONG_NULL,
         nk_size_divide_round_up_(pairs, 4), nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed,
-        rows_end - rows_begin, columns, (nk_f32_t *)((nk_byte_t *)results + rows_begin * results_stride),
+        rows_end - rows_begin, columns, (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride),
         results_stride, NUMKONG_NULL, row_points, column_points, NUMKONG_F32_INF, NUMKONG_NULL, 0, 0, 0, stream);
 }
 
@@ -562,7 +562,7 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_metal(void const *a_
     return nk_shapes_launch_metal_(
         nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_wassersteinprocrustes_packed_f16_metal_kernel_",
         NUMKONG_NULL, 0, nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed, rows_end - rows_begin, columns,
-        (nk_f32_t *)((nk_byte_t *)results + rows_begin * results_stride), results_stride,
+        (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride), results_stride,
         rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points, NUMKONG_F32_INF,
         workspace, workspace_bytes, nk_shapes_head_bytes_metal_(0),
         nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_(largest), stream);
@@ -591,7 +591,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_metal(void const *a_hos
     return nk_shapes_launch_metal_(
         nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_gromovwassersteins_flips_packed_f16_metal_kernel_",
         "nk_gromovwassersteins_packed_f16_metal_kernel_", 0, nk_shapes_packs_from_metal_(a_packed, rows_begin),
-        b_packed, rows_end - rows_begin, columns, (nk_f32_t *)((nk_byte_t *)results + rows_begin * results_stride),
+        b_packed, rows_end - rows_begin, columns, (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride),
         results_stride, rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points,
         NUMKONG_F32_INF, workspace, workspace_bytes, nk_shapes_head_bytes_metal_(8 * 3 * 2 * largest),
         nk_gromovwassersteins_simdgroup_scratch_bytes_f16_metal_(largest), stream);
@@ -633,7 +633,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_metal(void const *a_host
     if ((nk_u64_t)points >> 32) return nk_unexpected_dimensions_k;
     return nk_warpingprocrustes_launch_metal_(
         points, nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed, rows_end - rows_begin, columns,
-        (nk_f32_t *)((nk_byte_t *)results + rows_begin * results_stride), results_stride,
+        (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride), results_stride,
         rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points, workspace,
         workspace_bytes, stream);
 }

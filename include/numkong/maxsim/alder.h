@@ -100,15 +100,15 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_alder( //
                                                                       nk_cap_alder_k);
 
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
-    nk_i8_t *quantized_i8 = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)((char *)packed +
-                                                                                    header->offset_metadata);
+    nk_i8_t *quantized_i8 = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
+    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)nk_advance_bytes_(
+        packed, header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
     nk_size_t const original_stride = header->original_stride;
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++)
-        nk_maxsim_pack_vector_bf16_haswell_((nk_bf16_t const *)((char const *)vectors + vector_index * stride), depth,
-                                            127.0f, (nk_bf16_t *)(originals + vector_index * original_stride),
+        nk_maxsim_pack_vector_bf16_haswell_((nk_bf16_t const *)nk_advance_bytes_const_(vectors, vector_index * stride),
+                                            depth, 127.0f, (nk_bf16_t *)(originals + vector_index * original_stride),
                                             quantized_i8 + vector_index * depth_i8_padded, metadata + vector_index);
     return nk_success_k;
 }
@@ -124,15 +124,15 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_alder( //
                                                                       nk_cap_alder_k);
 
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
-    nk_i8_t *quantized_i8 = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_f64_t *metadata = (nk_maxsim_vector_metadata_f64_t *)((char *)packed +
-                                                                                    header->offset_metadata);
+    nk_i8_t *quantized_i8 = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
+    nk_maxsim_vector_metadata_f64_t *metadata = (nk_maxsim_vector_metadata_f64_t *)nk_advance_bytes_(
+        packed, header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
     nk_size_t const original_stride = header->original_stride;
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++)
-        nk_maxsim_pack_vector_f32_haswell_((nk_f32_t const *)((char const *)vectors + vector_index * stride), depth,
-                                           127.0f, (nk_f32_t *)(originals + vector_index * original_stride),
+        nk_maxsim_pack_vector_f32_haswell_((nk_f32_t const *)nk_advance_bytes_const_(vectors, vector_index * stride),
+                                           depth, 127.0f, (nk_f32_t *)(originals + vector_index * original_stride),
                                            quantized_i8 + vector_index * depth_i8_padded, metadata + vector_index);
     return nk_success_k;
 }
@@ -148,15 +148,15 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_alder( //
                                                                       nk_cap_alder_k);
 
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
-    nk_i8_t *quantized_i8 = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)((char *)packed +
-                                                                                    header->offset_metadata);
+    nk_i8_t *quantized_i8 = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
+    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)nk_advance_bytes_(
+        packed, header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
     nk_size_t const original_stride = header->original_stride;
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++)
-        nk_maxsim_pack_vector_f16_haswell_((nk_f16_t const *)((char const *)vectors + vector_index * stride), depth,
-                                           127.0f, (nk_f16_t *)(originals + vector_index * original_stride),
+        nk_maxsim_pack_vector_f16_haswell_((nk_f16_t const *)nk_advance_bytes_const_(vectors, vector_index * stride),
+                                           depth, 127.0f, (nk_f16_t *)(originals + vector_index * original_stride),
                                            quantized_i8 + vector_index * depth_i8_padded, metadata + vector_index);
     return nk_success_k;
 }

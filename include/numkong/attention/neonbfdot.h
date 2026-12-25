@@ -1823,8 +1823,8 @@ NUMKONG_API nk_status_t nk_attention_packed_bf16_neonbfdot(
                 nk_size_t key_begin, key_end;
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
-                nk_u16_t const *query_source = (nk_u16_t const *)((char const *)queries +
-                                                                  (query_first + row_idx) * query_stride) +
+                nk_u16_t const *query_source = (nk_u16_t const *)nk_advance_bytes_const_(
+                                                   queries, (query_first + row_idx) * query_stride) +
                                                head_idx * depth;
                 nk_size_t channel_idx = 0;
                 for (; channel_idx < depth; channel_idx++) query_row[channel_idx] = query_source[channel_idx];

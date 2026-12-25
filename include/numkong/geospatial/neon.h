@@ -259,7 +259,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_neon(nk_i32_t const *a, nk_size_t 
     if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_u64_t *output = (nk_u64_t *)((char *)results + row * results_stride);
+        nk_u64_t *output = (nk_u64_t *)nk_advance_bytes_(results, row * results_stride);
         int32x4_t const a_x_i32x4 = vdupq_n_s32(a[row * 3]);
         int32x4_t const a_y_i32x4 = vdupq_n_s32(a[row * 3 + 1]);
         int32x4_t const a_z_i32x4 = vdupq_n_s32(a[row * 3 + 2]);
@@ -294,7 +294,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_neon(nk_f64_t const *a, nk_size_t 
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f64_t *output = (nk_f64_t *)((char *)results + row * results_stride);
+        nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         float64x2_t const a_x_f64x2 = vdupq_n_f64(a[row * 3]);
         float64x2_t const a_y_f64x2 = vdupq_n_f64(a[row * 3 + 1]);
         float64x2_t const a_z_f64x2 = vdupq_n_f64(a[row * 3 + 2]);
@@ -358,7 +358,7 @@ NUMKONG_API nk_status_t nk_haversines_packed_f64_neon(void const *a_packed, nk_s
     nk_f64_t const *a_packed_y = a_packed_x + a_stride, *a_packed_z = a_packed_y + a_stride;
     nk_f64_t const *b_packed_y = b_packed_x + b_stride, *b_packed_z = b_packed_y + b_stride;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f64_t *output = (nk_f64_t *)((char *)results + row * results_stride);
+        nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         float64x2_t const a_x_f64x2 = vdupq_n_f64(a_packed_x[row]);
         float64x2_t const a_y_f64x2 = vdupq_n_f64(a_packed_y[row]);
         float64x2_t const a_z_f64x2 = vdupq_n_f64(a_packed_z[row]);
@@ -392,7 +392,7 @@ NUMKONG_API nk_status_t nk_vincentys_packed_f64_neon(void const *a_packed, nk_si
     nk_f64_t const *a_packed_sines = a_packed_longitudes + a_stride, *a_packed_cosines = a_packed_sines + a_stride;
     nk_f64_t const *b_packed_sines = b_packed_longitudes + b_stride, *b_packed_cosines = b_packed_sines + b_stride;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f64_t *output = (nk_f64_t *)((char *)results + row * results_stride);
+        nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(results, row * results_stride);
         float64x2_t const a_longitude_f64x2 = vdupq_n_f64(a_packed_longitudes[row]);
         float64x2_t const a_sine_f64x2 = vdupq_n_f64(a_packed_sines[row]);
         float64x2_t const a_cosine_f64x2 = vdupq_n_f64(a_packed_cosines[row]);

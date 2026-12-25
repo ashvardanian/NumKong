@@ -5388,8 +5388,8 @@ NUMKONG_API nk_status_t nk_attention_rope_f32_neon(nk_f32_t const *x, nk_f32_t c
     for (nk_size_t row_idx = 0; row_idx != rows; ++row_idx) {
         nk_f32_t const *cos_row = cos + row_idx * half_depth;
         nk_f32_t const *sin_row = sin + row_idx * half_depth;
-        nk_f32_t const *x_row = (nk_f32_t const *)((char const *)x + row_idx * x_stride);
-        nk_f32_t *y_row = (nk_f32_t *)((char *)y + row_idx * y_stride);
+        nk_f32_t const *x_row = (nk_f32_t const *)nk_advance_bytes_const_(x, row_idx * x_stride);
+        nk_f32_t *y_row = (nk_f32_t *)nk_advance_bytes_(y, row_idx * y_stride);
         for (nk_size_t head_idx = 0; head_idx != head_count; ++head_idx) {
             nk_f32_t const *x_head = x_row + head_idx * depth;
             nk_f32_t *y_head = y_row + head_idx * depth;
@@ -5433,8 +5433,8 @@ NUMKONG_API nk_status_t nk_attention_rope_bf16_neon(nk_bf16_t const *x, nk_f32_t
     for (nk_size_t row_idx = 0; row_idx != rows; ++row_idx) {
         nk_f32_t const *cos_row = cos + row_idx * half_depth;
         nk_f32_t const *sin_row = sin + row_idx * half_depth;
-        nk_bf16_t const *x_row = (nk_bf16_t const *)((char const *)x + row_idx * x_stride);
-        nk_bf16_t *y_row = (nk_bf16_t *)((char *)y + row_idx * y_stride);
+        nk_bf16_t const *x_row = (nk_bf16_t const *)nk_advance_bytes_const_(x, row_idx * x_stride);
+        nk_bf16_t *y_row = (nk_bf16_t *)nk_advance_bytes_(y, row_idx * y_stride);
         for (nk_size_t head_idx = 0; head_idx != head_count; ++head_idx) {
             nk_bf16_t const *x_head = x_row + head_idx * depth;
             nk_bf16_t *y_head = y_row + head_idx * depth;
@@ -5481,8 +5481,8 @@ NUMKONG_API nk_status_t nk_attention_rope_e4m3_neon(nk_e4m3_t const *x, nk_f32_t
     for (nk_size_t row_idx = 0; row_idx != rows; ++row_idx) {
         nk_f32_t const *cos_row = cos + row_idx * half_depth;
         nk_f32_t const *sin_row = sin + row_idx * half_depth;
-        nk_e4m3_t const *x_row = (nk_e4m3_t const *)((char const *)x + row_idx * x_stride);
-        nk_e4m3_t *y_row = (nk_e4m3_t *)((char *)y + row_idx * y_stride);
+        nk_e4m3_t const *x_row = (nk_e4m3_t const *)nk_advance_bytes_const_(x, row_idx * x_stride);
+        nk_e4m3_t *y_row = (nk_e4m3_t *)nk_advance_bytes_(y, row_idx * y_stride);
         for (nk_size_t head_idx = 0; head_idx != head_count; ++head_idx) {
             nk_e4m3_t const *x_head = x_row + head_idx * depth;
             nk_e4m3_t *y_head = y_row + head_idx * depth;

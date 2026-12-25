@@ -190,17 +190,17 @@ NUMKONG_INLINE void nk_dots_packed_tile_f32_rvv_(nk_f32_t const *a_matrix, void 
     if (!rows || !columns) return;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;
     nk_size_t const depth_padded = header->depth_padded_values;
-    nk_f32_t const *packed_data = (nk_f32_t const *)((char const *)b_packed_buffer +
-                                                     sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t const *packed_data = (nk_f32_t const *)nk_advance_bytes_const_(b_packed_buffer,
+                                                                            sizeof(nk_cross_packed_buffer_header_t));
 
     nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
     // mr=4 register tile over rows
     nk_size_t row = first_row;
     for (; row + 4 <= row_end; row += 4) {
-        nk_f32_t const *a_row_0 = (nk_f32_t const *)((char const *)a_matrix + (row + 0) * a_stride);
-        nk_f32_t const *a_row_1 = (nk_f32_t const *)((char const *)a_matrix + (row + 1) * a_stride);
-        nk_f32_t const *a_row_2 = (nk_f32_t const *)((char const *)a_matrix + (row + 2) * a_stride);
-        nk_f32_t const *a_row_3 = (nk_f32_t const *)((char const *)a_matrix + (row + 3) * a_stride);
+        nk_f32_t const *a_row_0 = (nk_f32_t const *)nk_advance_bytes_const_(a_matrix, (row + 0) * a_stride);
+        nk_f32_t const *a_row_1 = (nk_f32_t const *)nk_advance_bytes_const_(a_matrix, (row + 1) * a_stride);
+        nk_f32_t const *a_row_2 = (nk_f32_t const *)nk_advance_bytes_const_(a_matrix, (row + 2) * a_stride);
+        nk_f32_t const *a_row_3 = (nk_f32_t const *)nk_advance_bytes_const_(a_matrix, (row + 3) * a_stride);
         nk_byte_t *tile_bytes = (nk_byte_t *)tile;
         nk_f64_t *c_row_0 = (nk_f64_t *)(tile_bytes + (row + 0 - first_row) * tile_stride);
         nk_f64_t *c_row_1 = (nk_f64_t *)(tile_bytes + (row + 1 - first_row) * tile_stride);
@@ -248,8 +248,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_f32_rvv_(nk_f32_t const *a_matrix, void 
     }
     // Remainder rows (mr < 4)
     for (; row < row_end; ++row) {
-        nk_f32_t const *a_row = (nk_f32_t const *)((char const *)a_matrix + row * a_stride);
-        nk_f64_t *c_row = (nk_f64_t *)((nk_byte_t *)tile + (row - first_row) * tile_stride);
+        nk_f32_t const *a_row = (nk_f32_t const *)nk_advance_bytes_const_(a_matrix, row * a_stride);
+        nk_f64_t *c_row = (nk_f64_t *)nk_advance_bytes_(tile, (row - first_row) * tile_stride);
         for (nk_size_t column = first_column; column < column_end; ++column) {
             nk_f32_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
@@ -276,7 +276,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_f32_rvv_(nk_f32_t const *a_matrix, vo
                                                     nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
     // Zero output matrix
     for (nk_size_t i = 0; i < rows; ++i) {
-        nk_f64_t *c_row = (nk_f64_t *)((nk_byte_t *)c_matrix + i * c_stride);
+        nk_f64_t *c_row = (nk_f64_t *)nk_advance_bytes_(c_matrix, i * c_stride);
         for (nk_size_t j = 0; j < column_count; ++j) c_row[j] = 0;
     }
     nk_dots_packed_tile_f32_rvv_(a_matrix, b_packed_buffer, a_stride, depth, 0, rows, 0, column_count, c_matrix,
@@ -292,7 +292,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_f32_rvv_(nk_f32_t const *vectors, nk
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
-        nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + i * result_stride);
+        nk_f64_t *result_row = (nk_f64_t *)nk_advance_bytes_(result, i * result_stride);
         nk_f32_t const *a_i = vectors + i * stride_elements;
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_f32_t const *a_j = vectors + j * stride_elements;
@@ -327,11 +327,12 @@ NUMKONG_INLINE void nk_dots_packed_tile_f64_rvv_(nk_f64_t const *a, void const *
     if (!rows || !columns) return;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
     nk_size_t const depth_padded = header->depth_padded_values;
-    nk_f64_t const *packed_data = (nk_f64_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f64_t const *packed_data = (nk_f64_t const *)nk_advance_bytes_const_(b_packed,
+                                                                            sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
     for (nk_size_t row = first_row; row < row_end; ++row) {
-        nk_f64_t const *a_row = (nk_f64_t const *)((char const *)a + row * a_stride);
-        nk_f64_t *c_row = (nk_f64_t *)((nk_byte_t *)tile + (row - first_row) * tile_stride);
+        nk_f64_t const *a_row = (nk_f64_t const *)nk_advance_bytes_const_(a, row * a_stride);
+        nk_f64_t *c_row = (nk_f64_t *)nk_advance_bytes_(tile, (row - first_row) * tile_stride);
         for (nk_size_t column = first_column; column < column_end; ++column)
             c_row[column - first_column] = nk_dot2_f64_rvv_(a_row, packed_data + column * depth_padded, depth);
     }
@@ -353,7 +354,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_f64_rvv_(nk_f64_t const *vectors, nk
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
-        nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + i * result_stride);
+        nk_f64_t *result_row = (nk_f64_t *)nk_advance_bytes_(result, i * result_stride);
         nk_f64_t const *a_i = vectors + i * stride_elements;
         for (nk_size_t j = i; j < vector_count; ++j) {
             result_row[j] = nk_dot2_f64_rvv_(a_i, vectors + j * stride_elements, depth);
@@ -387,17 +388,17 @@ NUMKONG_INLINE void nk_dots_packed_tile_e2m3_rvv_(nk_e2m3_t const *a_matrix, voi
 
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;
     nk_size_t const depth_padded = header->depth_padded_values;
-    nk_i8_t const *packed_data = (nk_i8_t const *)((char const *)b_packed_buffer +
-                                                   sizeof(nk_cross_packed_buffer_header_t));
+    nk_i8_t const *packed_data = (nk_i8_t const *)nk_advance_bytes_const_(b_packed_buffer,
+                                                                          sizeof(nk_cross_packed_buffer_header_t));
 
     nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
     // mr=4 register tile over rows
     nk_size_t row = first_row;
     for (; row + 4 <= row_end; row += 4) {
-        nk_u8_t const *a_row_0 = (nk_u8_t const *)((char const *)a_matrix + (row + 0) * a_stride);
-        nk_u8_t const *a_row_1 = (nk_u8_t const *)((char const *)a_matrix + (row + 1) * a_stride);
-        nk_u8_t const *a_row_2 = (nk_u8_t const *)((char const *)a_matrix + (row + 2) * a_stride);
-        nk_u8_t const *a_row_3 = (nk_u8_t const *)((char const *)a_matrix + (row + 3) * a_stride);
+        nk_u8_t const *a_row_0 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 0) * a_stride);
+        nk_u8_t const *a_row_1 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 1) * a_stride);
+        nk_u8_t const *a_row_2 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 2) * a_stride);
+        nk_u8_t const *a_row_3 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 3) * a_stride);
         nk_byte_t *tile_bytes = (nk_byte_t *)tile;
         nk_f32_t *c_row_0 = (nk_f32_t *)(tile_bytes + (row + 0 - first_row) * tile_stride);
         nk_f32_t *c_row_1 = (nk_f32_t *)(tile_bytes + (row + 1 - first_row) * tile_stride);
@@ -491,8 +492,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_e2m3_rvv_(nk_e2m3_t const *a_matrix, voi
     }
     // Remainder rows (mr < 4)
     for (; row < row_end; ++row) {
-        nk_u8_t const *a_row = (nk_u8_t const *)((char const *)a_matrix + row * a_stride);
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)tile + (row - first_row) * tile_stride);
+        nk_u8_t const *a_row = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, row * a_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(tile, (row - first_row) * tile_stride);
         for (nk_size_t column = first_column; column < column_end; ++column) {
             nk_i8_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m4();
@@ -528,7 +529,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_e2m3_rvv_(nk_e2m3_t const *a_matrix, 
                                                      nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
     // Zero output matrix
     for (nk_size_t i = 0; i < rows; ++i) {
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c_matrix + i * c_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(c_matrix, i * c_stride);
         for (nk_size_t j = 0; j < column_count; ++j) c_row[j] = 0;
     }
     nk_dots_packed_tile_e2m3_rvv_(a_matrix, b_packed_buffer, a_stride, depth, 0, rows, 0, column_count, c_matrix,
@@ -545,7 +546,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e2m3_rvv_(nk_e2m3_t const *vectors, 
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
-        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
+        nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, i * result_stride);
         nk_u8_t const *a_i = (nk_u8_t const *)vectors + i * stride;
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)vectors + j * stride;
@@ -613,16 +614,16 @@ NUMKONG_INLINE void nk_dots_packed_tile_e2m1_rvv_(nk_e2m1x2_t const *a_matrix, v
     nk_size_t const depth_padded = header->depth_padded_values;
     nk_size_t const half_padded = depth_padded / 2;
     nk_size_t const depth_bytes = depth / NUMKONG_NIBBLES_PER_BYTE;
-    nk_i8_t const *packed_data = (nk_i8_t const *)((char const *)b_packed_buffer +
-                                                   sizeof(nk_cross_packed_buffer_header_t));
+    nk_i8_t const *packed_data = (nk_i8_t const *)nk_advance_bytes_const_(b_packed_buffer,
+                                                                          sizeof(nk_cross_packed_buffer_header_t));
 
     nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
     nk_size_t row = first_row;
     for (; row + 4 <= row_end; row += 4) {
-        nk_u8_t const *a_row_0 = (nk_u8_t const *)((char const *)a_matrix + (row + 0) * a_stride);
-        nk_u8_t const *a_row_1 = (nk_u8_t const *)((char const *)a_matrix + (row + 1) * a_stride);
-        nk_u8_t const *a_row_2 = (nk_u8_t const *)((char const *)a_matrix + (row + 2) * a_stride);
-        nk_u8_t const *a_row_3 = (nk_u8_t const *)((char const *)a_matrix + (row + 3) * a_stride);
+        nk_u8_t const *a_row_0 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 0) * a_stride);
+        nk_u8_t const *a_row_1 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 1) * a_stride);
+        nk_u8_t const *a_row_2 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 2) * a_stride);
+        nk_u8_t const *a_row_3 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 3) * a_stride);
         nk_byte_t *tile_bytes = (nk_byte_t *)tile;
         nk_f32_t *c_row_0 = (nk_f32_t *)(tile_bytes + (row + 0 - first_row) * tile_stride);
         nk_f32_t *c_row_1 = (nk_f32_t *)(tile_bytes + (row + 1 - first_row) * tile_stride);
@@ -704,8 +705,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_e2m1_rvv_(nk_e2m1x2_t const *a_matrix, v
     }
     // Remainder rows (mr < 4)
     for (; row < row_end; ++row) {
-        nk_u8_t const *a_row = (nk_u8_t const *)((char const *)a_matrix + row * a_stride);
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)tile + (row - first_row) * tile_stride);
+        nk_u8_t const *a_row = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, row * a_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(tile, (row - first_row) * tile_stride);
         for (nk_size_t column = first_column; column < column_end; ++column) {
             nk_i8_t const *b_high = packed_data + column * depth_padded;
             nk_i8_t const *b_low = b_high + half_padded;
@@ -752,7 +753,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e2m1_rvv_(nk_e2m1x2_t const *vectors
     nk_size_t const full_bytes = depth / NUMKONG_NIBBLES_PER_BYTE;
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
-        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
+        nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, i * result_stride);
         nk_u8_t const *a_i = (nk_u8_t const *)vectors + i * stride;
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)vectors + j * stride;
@@ -809,15 +810,15 @@ NUMKONG_INLINE void nk_dots_packed_tile_e3m2_rvv_(nk_e3m2_t const *a_matrix, voi
 
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;
     nk_size_t const depth_padded = header->depth_padded_values;
-    nk_i16_t const *packed_data = (nk_i16_t const *)((char const *)b_packed_buffer +
-                                                     sizeof(nk_cross_packed_buffer_header_t));
+    nk_i16_t const *packed_data = (nk_i16_t const *)nk_advance_bytes_const_(b_packed_buffer,
+                                                                            sizeof(nk_cross_packed_buffer_header_t));
 
     nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
     // mr=2 register tile (i16 at LMUL=2 and i32 at LMUL=4 leaves fewer spare registers)
     nk_size_t row = first_row;
     for (; row + 2 <= row_end; row += 2) {
-        nk_u8_t const *a_row_0 = (nk_u8_t const *)((char const *)a_matrix + (row + 0) * a_stride);
-        nk_u8_t const *a_row_1 = (nk_u8_t const *)((char const *)a_matrix + (row + 1) * a_stride);
+        nk_u8_t const *a_row_0 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 0) * a_stride);
+        nk_u8_t const *a_row_1 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 1) * a_stride);
         nk_byte_t *tile_bytes = (nk_byte_t *)tile;
         nk_f32_t *c_row_0 = (nk_f32_t *)(tile_bytes + (row + 0 - first_row) * tile_stride);
         nk_f32_t *c_row_1 = (nk_f32_t *)(tile_bytes + (row + 1 - first_row) * tile_stride);
@@ -887,8 +888,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_e3m2_rvv_(nk_e3m2_t const *a_matrix, voi
     }
     // Remainder rows
     for (; row < row_end; ++row) {
-        nk_u8_t const *a_row = (nk_u8_t const *)((char const *)a_matrix + row * a_stride);
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)tile + (row - first_row) * tile_stride);
+        nk_u8_t const *a_row = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, row * a_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(tile, (row - first_row) * tile_stride);
         for (nk_size_t column = first_column; column < column_end; ++column) {
             nk_i16_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m4();
@@ -925,7 +926,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_e3m2_rvv_(nk_e3m2_t const *a_matrix, 
                                                      nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
     // Zero output matrix
     for (nk_size_t i = 0; i < rows; ++i) {
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c_matrix + i * c_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(c_matrix, i * c_stride);
         for (nk_size_t j = 0; j < column_count; ++j) c_row[j] = 0;
     }
     nk_dots_packed_tile_e3m2_rvv_(a_matrix, b_packed_buffer, a_stride, depth, 0, rows, 0, column_count, c_matrix,
@@ -942,7 +943,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e3m2_rvv_(nk_e3m2_t const *vectors, 
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
-        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
+        nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, i * result_stride);
         nk_u8_t const *a_i = (nk_u8_t const *)vectors + i * stride;
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)vectors + j * stride;
@@ -1015,17 +1016,17 @@ NUMKONG_INLINE void nk_dots_packed_tile_bf16_rvv_(nk_bf16_t const *a_matrix, voi
     if (!rows || !columns) return;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;
     nk_size_t const depth_padded = header->depth_padded_values;
-    nk_f32_t const *packed_data = (nk_f32_t const *)((char const *)b_packed_buffer +
-                                                     sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t const *packed_data = (nk_f32_t const *)nk_advance_bytes_const_(b_packed_buffer,
+                                                                            sizeof(nk_cross_packed_buffer_header_t));
 
     nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
     // mr=4 register tile over rows
     nk_size_t row = first_row;
     for (; row + 4 <= row_end; row += 4) {
-        nk_u16_t const *a_row_0 = (nk_u16_t const *)((char const *)a_matrix + (row + 0) * a_stride);
-        nk_u16_t const *a_row_1 = (nk_u16_t const *)((char const *)a_matrix + (row + 1) * a_stride);
-        nk_u16_t const *a_row_2 = (nk_u16_t const *)((char const *)a_matrix + (row + 2) * a_stride);
-        nk_u16_t const *a_row_3 = (nk_u16_t const *)((char const *)a_matrix + (row + 3) * a_stride);
+        nk_u16_t const *a_row_0 = (nk_u16_t const *)nk_advance_bytes_const_(a_matrix, (row + 0) * a_stride);
+        nk_u16_t const *a_row_1 = (nk_u16_t const *)nk_advance_bytes_const_(a_matrix, (row + 1) * a_stride);
+        nk_u16_t const *a_row_2 = (nk_u16_t const *)nk_advance_bytes_const_(a_matrix, (row + 2) * a_stride);
+        nk_u16_t const *a_row_3 = (nk_u16_t const *)nk_advance_bytes_const_(a_matrix, (row + 3) * a_stride);
         nk_byte_t *tile_bytes = (nk_byte_t *)tile;
         nk_f32_t *c_row_0 = (nk_f32_t *)(tile_bytes + (row + 0 - first_row) * tile_stride);
         nk_f32_t *c_row_1 = (nk_f32_t *)(tile_bytes + (row + 1 - first_row) * tile_stride);
@@ -1078,8 +1079,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_bf16_rvv_(nk_bf16_t const *a_matrix, voi
     }
     // Remainder rows (mr < 4)
     for (; row < row_end; ++row) {
-        nk_u16_t const *a_row = (nk_u16_t const *)((char const *)a_matrix + row * a_stride);
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)tile + (row - first_row) * tile_stride);
+        nk_u16_t const *a_row = (nk_u16_t const *)nk_advance_bytes_const_(a_matrix, row * a_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(tile, (row - first_row) * tile_stride);
         for (nk_size_t column = first_column; column < column_end; ++column) {
             nk_f32_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
@@ -1107,7 +1108,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_bf16_rvv_(nk_bf16_t const *a_matrix, 
                                                      nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
     // Zero output matrix
     for (nk_size_t i = 0; i < rows; ++i) {
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c_matrix + i * c_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(c_matrix, i * c_stride);
         for (nk_size_t j = 0; j < column_count; ++j) c_row[j] = 0;
     }
     nk_dots_packed_tile_bf16_rvv_(a_matrix, b_packed_buffer, a_stride, depth, 0, rows, 0, column_count, c_matrix,
@@ -1122,10 +1123,10 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_bf16_rvv_(nk_bf16_t const *vectors, 
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
-        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
-        nk_u16_t const *a_i = (nk_u16_t const *)((char const *)vectors + i * stride);
+        nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, i * result_stride);
+        nk_u16_t const *a_i = (nk_u16_t const *)nk_advance_bytes_const_(vectors, i * stride);
         for (nk_size_t j = i; j < vector_count; ++j) {
-            nk_u16_t const *a_j = (nk_u16_t const *)((char const *)vectors + j * stride);
+            nk_u16_t const *a_j = (nk_u16_t const *)nk_advance_bytes_const_(vectors, j * stride);
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
             vfloat32m2_t accumulator_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
             nk_size_t remaining = depth;
@@ -1169,17 +1170,17 @@ NUMKONG_INLINE void nk_dots_packed_tile_f16_rvv_(nk_f16_t const *a_matrix, void 
     if (!rows || !columns) return;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;
     nk_size_t const depth_padded = header->depth_padded_values;
-    nk_f32_t const *packed_data = (nk_f32_t const *)((char const *)b_packed_buffer +
-                                                     sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t const *packed_data = (nk_f32_t const *)nk_advance_bytes_const_(b_packed_buffer,
+                                                                            sizeof(nk_cross_packed_buffer_header_t));
 
     nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
     // mr=4 register tile over rows
     nk_size_t row = first_row;
     for (; row + 4 <= row_end; row += 4) {
-        nk_u16_t const *a_row_0 = (nk_u16_t const *)((char const *)a_matrix + (row + 0) * a_stride);
-        nk_u16_t const *a_row_1 = (nk_u16_t const *)((char const *)a_matrix + (row + 1) * a_stride);
-        nk_u16_t const *a_row_2 = (nk_u16_t const *)((char const *)a_matrix + (row + 2) * a_stride);
-        nk_u16_t const *a_row_3 = (nk_u16_t const *)((char const *)a_matrix + (row + 3) * a_stride);
+        nk_u16_t const *a_row_0 = (nk_u16_t const *)nk_advance_bytes_const_(a_matrix, (row + 0) * a_stride);
+        nk_u16_t const *a_row_1 = (nk_u16_t const *)nk_advance_bytes_const_(a_matrix, (row + 1) * a_stride);
+        nk_u16_t const *a_row_2 = (nk_u16_t const *)nk_advance_bytes_const_(a_matrix, (row + 2) * a_stride);
+        nk_u16_t const *a_row_3 = (nk_u16_t const *)nk_advance_bytes_const_(a_matrix, (row + 3) * a_stride);
         nk_byte_t *tile_bytes = (nk_byte_t *)tile;
         nk_f32_t *c_row_0 = (nk_f32_t *)(tile_bytes + (row + 0 - first_row) * tile_stride);
         nk_f32_t *c_row_1 = (nk_f32_t *)(tile_bytes + (row + 1 - first_row) * tile_stride);
@@ -1232,8 +1233,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_f16_rvv_(nk_f16_t const *a_matrix, void 
     }
     // Remainder rows (mr < 4)
     for (; row < row_end; ++row) {
-        nk_u16_t const *a_row = (nk_u16_t const *)((char const *)a_matrix + row * a_stride);
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)tile + (row - first_row) * tile_stride);
+        nk_u16_t const *a_row = (nk_u16_t const *)nk_advance_bytes_const_(a_matrix, row * a_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(tile, (row - first_row) * tile_stride);
         for (nk_size_t column = first_column; column < column_end; ++column) {
             nk_f32_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
@@ -1261,7 +1262,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_f16_rvv_(nk_f16_t const *a_matrix, vo
                                                     nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
     // Zero output matrix
     for (nk_size_t i = 0; i < rows; ++i) {
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c_matrix + i * c_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(c_matrix, i * c_stride);
         for (nk_size_t j = 0; j < column_count; ++j) c_row[j] = 0;
     }
     nk_dots_packed_tile_f16_rvv_(a_matrix, b_packed_buffer, a_stride, depth, 0, rows, 0, column_count, c_matrix,
@@ -1276,10 +1277,10 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_f16_rvv_(nk_f16_t const *vectors, nk
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
-        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
-        nk_u16_t const *a_i = (nk_u16_t const *)((char const *)vectors + i * stride);
+        nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, i * result_stride);
+        nk_u16_t const *a_i = (nk_u16_t const *)nk_advance_bytes_const_(vectors, i * stride);
         for (nk_size_t j = i; j < vector_count; ++j) {
-            nk_u16_t const *a_j = (nk_u16_t const *)((char const *)vectors + j * stride);
+            nk_u16_t const *a_j = (nk_u16_t const *)nk_advance_bytes_const_(vectors, j * stride);
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
             vfloat32m2_t accumulator_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
             nk_size_t remaining = depth;
@@ -1324,17 +1325,17 @@ NUMKONG_INLINE void nk_dots_packed_tile_i8_rvv_(nk_i8_t const *a_matrix, void co
     if (!rows || !columns) return;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;
     nk_size_t const depth_padded = header->depth_padded_values;
-    nk_i8_t const *packed_data = (nk_i8_t const *)((char const *)b_packed_buffer +
-                                                   sizeof(nk_cross_packed_buffer_header_t));
+    nk_i8_t const *packed_data = (nk_i8_t const *)nk_advance_bytes_const_(b_packed_buffer,
+                                                                          sizeof(nk_cross_packed_buffer_header_t));
 
     nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
     // mr=4 register tile over rows
     nk_size_t row = first_row;
     for (; row + 4 <= row_end; row += 4) {
-        nk_i8_t const *a_row_0 = (nk_i8_t const *)((char const *)a_matrix + (row + 0) * a_stride);
-        nk_i8_t const *a_row_1 = (nk_i8_t const *)((char const *)a_matrix + (row + 1) * a_stride);
-        nk_i8_t const *a_row_2 = (nk_i8_t const *)((char const *)a_matrix + (row + 2) * a_stride);
-        nk_i8_t const *a_row_3 = (nk_i8_t const *)((char const *)a_matrix + (row + 3) * a_stride);
+        nk_i8_t const *a_row_0 = (nk_i8_t const *)nk_advance_bytes_const_(a_matrix, (row + 0) * a_stride);
+        nk_i8_t const *a_row_1 = (nk_i8_t const *)nk_advance_bytes_const_(a_matrix, (row + 1) * a_stride);
+        nk_i8_t const *a_row_2 = (nk_i8_t const *)nk_advance_bytes_const_(a_matrix, (row + 2) * a_stride);
+        nk_i8_t const *a_row_3 = (nk_i8_t const *)nk_advance_bytes_const_(a_matrix, (row + 3) * a_stride);
         nk_byte_t *tile_bytes = (nk_byte_t *)tile;
         nk_i32_t *c_row_0 = (nk_i32_t *)(tile_bytes + (row + 0 - first_row) * tile_stride);
         nk_i32_t *c_row_1 = (nk_i32_t *)(tile_bytes + (row + 1 - first_row) * tile_stride);
@@ -1386,8 +1387,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_i8_rvv_(nk_i8_t const *a_matrix, void co
     }
     // Remainder rows (mr < 4)
     for (; row < row_end; ++row) {
-        nk_i8_t const *a_row = (nk_i8_t const *)((char const *)a_matrix + row * a_stride);
-        nk_i32_t *c_row = (nk_i32_t *)((nk_byte_t *)tile + (row - first_row) * tile_stride);
+        nk_i8_t const *a_row = (nk_i8_t const *)nk_advance_bytes_const_(a_matrix, row * a_stride);
+        nk_i32_t *c_row = (nk_i32_t *)nk_advance_bytes_(tile, (row - first_row) * tile_stride);
         for (nk_size_t column = first_column; column < column_end; ++column) {
             nk_i8_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m4();
@@ -1415,7 +1416,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_i8_rvv_(nk_i8_t const *a_matrix, void
                                                    nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
     // Zero output matrix
     for (nk_size_t i = 0; i < rows; ++i) {
-        nk_i32_t *c_row = (nk_i32_t *)((nk_byte_t *)c_matrix + i * c_stride);
+        nk_i32_t *c_row = (nk_i32_t *)nk_advance_bytes_(c_matrix, i * c_stride);
         for (nk_size_t j = 0; j < column_count; ++j) c_row[j] = 0;
     }
     nk_dots_packed_tile_i8_rvv_(a_matrix, b_packed_buffer, a_stride, depth, 0, rows, 0, column_count, c_matrix,
@@ -1430,10 +1431,10 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_i8_rvv_(nk_i8_t const *vectors, nk_s
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
-        nk_i32_t *result_row = (nk_i32_t *)((nk_byte_t *)result + i * result_stride);
-        nk_i8_t const *a_i = (nk_i8_t const *)((char const *)vectors + i * stride);
+        nk_i32_t *result_row = (nk_i32_t *)nk_advance_bytes_(result, i * result_stride);
+        nk_i8_t const *a_i = (nk_i8_t const *)nk_advance_bytes_const_(vectors, i * stride);
         for (nk_size_t j = i; j < vector_count; ++j) {
-            nk_i8_t const *a_j = (nk_i8_t const *)((char const *)vectors + j * stride);
+            nk_i8_t const *a_j = (nk_i8_t const *)nk_advance_bytes_const_(vectors, j * stride);
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m4();
             vint32m4_t accumulator_i32m4 = __riscv_vmv_v_x_i32m4(0, max_vector_length);
             nk_size_t remaining = depth;
@@ -1477,17 +1478,17 @@ NUMKONG_INLINE void nk_dots_packed_tile_u8_rvv_(nk_u8_t const *a_matrix, void co
     if (!rows || !columns) return;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;
     nk_size_t const depth_padded = header->depth_padded_values;
-    nk_u8_t const *packed_data = (nk_u8_t const *)((char const *)b_packed_buffer +
-                                                   sizeof(nk_cross_packed_buffer_header_t));
+    nk_u8_t const *packed_data = (nk_u8_t const *)nk_advance_bytes_const_(b_packed_buffer,
+                                                                          sizeof(nk_cross_packed_buffer_header_t));
 
     nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
     // mr=4 register tile over rows
     nk_size_t row = first_row;
     for (; row + 4 <= row_end; row += 4) {
-        nk_u8_t const *a_row_0 = (nk_u8_t const *)((char const *)a_matrix + (row + 0) * a_stride);
-        nk_u8_t const *a_row_1 = (nk_u8_t const *)((char const *)a_matrix + (row + 1) * a_stride);
-        nk_u8_t const *a_row_2 = (nk_u8_t const *)((char const *)a_matrix + (row + 2) * a_stride);
-        nk_u8_t const *a_row_3 = (nk_u8_t const *)((char const *)a_matrix + (row + 3) * a_stride);
+        nk_u8_t const *a_row_0 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 0) * a_stride);
+        nk_u8_t const *a_row_1 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 1) * a_stride);
+        nk_u8_t const *a_row_2 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 2) * a_stride);
+        nk_u8_t const *a_row_3 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 3) * a_stride);
         nk_byte_t *tile_bytes = (nk_byte_t *)tile;
         nk_u32_t *c_row_0 = (nk_u32_t *)(tile_bytes + (row + 0 - first_row) * tile_stride);
         nk_u32_t *c_row_1 = (nk_u32_t *)(tile_bytes + (row + 1 - first_row) * tile_stride);
@@ -1539,8 +1540,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_u8_rvv_(nk_u8_t const *a_matrix, void co
     }
     // Remainder rows (mr < 4)
     for (; row < row_end; ++row) {
-        nk_u8_t const *a_row = (nk_u8_t const *)((char const *)a_matrix + row * a_stride);
-        nk_u32_t *c_row = (nk_u32_t *)((nk_byte_t *)tile + (row - first_row) * tile_stride);
+        nk_u8_t const *a_row = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, row * a_stride);
+        nk_u32_t *c_row = (nk_u32_t *)nk_advance_bytes_(tile, (row - first_row) * tile_stride);
         for (nk_size_t column = first_column; column < column_end; ++column) {
             nk_u8_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m4();
@@ -1568,7 +1569,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_u8_rvv_(nk_u8_t const *a_matrix, void
                                                    nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
     // Zero output matrix
     for (nk_size_t i = 0; i < rows; ++i) {
-        nk_u32_t *c_row = (nk_u32_t *)((nk_byte_t *)c_matrix + i * c_stride);
+        nk_u32_t *c_row = (nk_u32_t *)nk_advance_bytes_(c_matrix, i * c_stride);
         for (nk_size_t j = 0; j < column_count; ++j) c_row[j] = 0;
     }
     nk_dots_packed_tile_u8_rvv_(a_matrix, b_packed_buffer, a_stride, depth, 0, rows, 0, column_count, c_matrix,
@@ -1583,10 +1584,10 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_u8_rvv_(nk_u8_t const *vectors, nk_s
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
-        nk_u32_t *result_row = (nk_u32_t *)((nk_byte_t *)result + i * result_stride);
-        nk_u8_t const *a_i = (nk_u8_t const *)((char const *)vectors + i * stride);
+        nk_u32_t *result_row = (nk_u32_t *)nk_advance_bytes_(result, i * result_stride);
+        nk_u8_t const *a_i = (nk_u8_t const *)nk_advance_bytes_const_(vectors, i * stride);
         for (nk_size_t j = i; j < vector_count; ++j) {
-            nk_u8_t const *a_j = (nk_u8_t const *)((char const *)vectors + j * stride);
+            nk_u8_t const *a_j = (nk_u8_t const *)nk_advance_bytes_const_(vectors, j * stride);
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m4();
             vuint32m4_t accumulator_u32m4 = __riscv_vmv_v_x_u32m4(0, max_vector_length);
             nk_size_t remaining = depth;
@@ -1668,15 +1669,15 @@ NUMKONG_INLINE void nk_dots_packed_tile_e4m3_rvv_(nk_e4m3_t const *a_matrix, voi
     if (!rows || !columns) return;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;
     nk_size_t const depth_padded = header->depth_padded_values;
-    nk_u16_t const *packed_data = (nk_u16_t const *)((nk_byte_t const *)b_packed_buffer +
-                                                     sizeof(nk_cross_packed_buffer_header_t));
+    nk_u16_t const *packed_data = (nk_u16_t const *)nk_advance_bytes_const_(b_packed_buffer,
+                                                                            sizeof(nk_cross_packed_buffer_header_t));
 
     nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
     // mr=2 register tile over rows
     nk_size_t row = first_row;
     for (; row + 2 <= row_end; row += 2) {
-        nk_u8_t const *a_row_0 = (nk_u8_t const *)((char const *)a_matrix + (row + 0) * a_stride);
-        nk_u8_t const *a_row_1 = (nk_u8_t const *)((char const *)a_matrix + (row + 1) * a_stride);
+        nk_u8_t const *a_row_0 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 0) * a_stride);
+        nk_u8_t const *a_row_1 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 1) * a_stride);
         nk_byte_t *tile_bytes = (nk_byte_t *)tile;
         nk_f32_t *c_row_0 = (nk_f32_t *)(tile_bytes + (row + 0 - first_row) * tile_stride);
         nk_f32_t *c_row_1 = (nk_f32_t *)(tile_bytes + (row + 1 - first_row) * tile_stride);
@@ -1746,8 +1747,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_e4m3_rvv_(nk_e4m3_t const *a_matrix, voi
     }
     // Remainder rows
     for (; row < row_end; ++row) {
-        nk_u8_t const *a_row = (nk_u8_t const *)((char const *)a_matrix + row * a_stride);
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)tile + (row - first_row) * tile_stride);
+        nk_u8_t const *a_row = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, row * a_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(tile, (row - first_row) * tile_stride);
         for (nk_size_t column = first_column; column < column_end; ++column) {
             nk_u16_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
@@ -1786,7 +1787,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_e4m3_rvv_(nk_e4m3_t const *a_matrix, 
                                                      nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
     // Zero output matrix
     for (nk_size_t i = 0; i < rows; ++i) {
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c_matrix + i * c_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(c_matrix, i * c_stride);
         for (nk_size_t j = 0; j < column_count; ++j) c_row[j] = 0;
     }
     nk_dots_packed_tile_e4m3_rvv_(a_matrix, b_packed_buffer, a_stride, depth, 0, rows, 0, column_count, c_matrix,
@@ -1801,7 +1802,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e4m3_rvv_(nk_e4m3_t const *vectors, 
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
-        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
+        nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, i * result_stride);
         nk_u8_t const *a_i = (nk_u8_t const *)vectors + i * stride;
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)vectors + j * stride;
@@ -1910,15 +1911,15 @@ NUMKONG_INLINE void nk_dots_packed_tile_e5m2_rvv_(nk_e5m2_t const *a_matrix, voi
     if (!rows || !columns) return;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;
     nk_size_t const depth_padded = header->depth_padded_values;
-    nk_u16_t const *packed_data = (nk_u16_t const *)((nk_byte_t const *)b_packed_buffer +
-                                                     sizeof(nk_cross_packed_buffer_header_t));
+    nk_u16_t const *packed_data = (nk_u16_t const *)nk_advance_bytes_const_(b_packed_buffer,
+                                                                            sizeof(nk_cross_packed_buffer_header_t));
 
     nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
     // mr=2 register tile over rows
     nk_size_t row = first_row;
     for (; row + 2 <= row_end; row += 2) {
-        nk_u8_t const *a_row_0 = (nk_u8_t const *)((char const *)a_matrix + (row + 0) * a_stride);
-        nk_u8_t const *a_row_1 = (nk_u8_t const *)((char const *)a_matrix + (row + 1) * a_stride);
+        nk_u8_t const *a_row_0 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 0) * a_stride);
+        nk_u8_t const *a_row_1 = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, (row + 1) * a_stride);
         nk_byte_t *tile_bytes = (nk_byte_t *)tile;
         nk_f32_t *c_row_0 = (nk_f32_t *)(tile_bytes + (row + 0 - first_row) * tile_stride);
         nk_f32_t *c_row_1 = (nk_f32_t *)(tile_bytes + (row + 1 - first_row) * tile_stride);
@@ -1988,8 +1989,8 @@ NUMKONG_INLINE void nk_dots_packed_tile_e5m2_rvv_(nk_e5m2_t const *a_matrix, voi
     }
     // Remainder rows
     for (; row < row_end; ++row) {
-        nk_u8_t const *a_row = (nk_u8_t const *)((char const *)a_matrix + row * a_stride);
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)tile + (row - first_row) * tile_stride);
+        nk_u8_t const *a_row = (nk_u8_t const *)nk_advance_bytes_const_(a_matrix, row * a_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(tile, (row - first_row) * tile_stride);
         for (nk_size_t column = first_column; column < column_end; ++column) {
             nk_u16_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
@@ -2028,7 +2029,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_e5m2_rvv_(nk_e5m2_t const *a_matrix, 
                                                      nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
     // Zero output matrix
     for (nk_size_t i = 0; i < rows; ++i) {
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c_matrix + i * c_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(c_matrix, i * c_stride);
         for (nk_size_t j = 0; j < column_count; ++j) c_row[j] = 0;
     }
     nk_dots_packed_tile_e5m2_rvv_(a_matrix, b_packed_buffer, a_stride, depth, 0, rows, 0, column_count, c_matrix,
@@ -2043,7 +2044,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e5m2_rvv_(nk_e5m2_t const *vectors, 
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
-        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
+        nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, i * result_stride);
         nk_u8_t const *a_i = (nk_u8_t const *)vectors + i * stride;
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)vectors + j * stride;
@@ -2208,7 +2209,7 @@ NUMKONG_INLINE void nk_dots_packed_tile_nvfp4_rvv_(nk_nvfp4_cref_t const *a, voi
     for (nk_size_t row = first_row; row < row_end; ++row) {
         nk_u8_t const *a_codes = (nk_u8_t const *)a->elements + row * a_stride;
         nk_u8_t const *a_scales = (nk_u8_t const *)a->scales + row * a_scales_stride;
-        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)tile + (row - first_row) * tile_stride);
+        nk_f32_t *c_row = (nk_f32_t *)nk_advance_bytes_(tile, (row - first_row) * tile_stride);
         for (nk_size_t column = first_column; column < column_end; ++column)
             c_row[column - first_column] = nk_f32_tensor_scaled_serial_(
                 nk_dot_nvfp4_blocks_rvv_(a_codes, a_scales, b_codes + column * header->depth_padded_values,
@@ -2728,11 +2729,11 @@ NUMKONG_API nk_status_t nk_dots_pack_f32_rvv(nk_f32_t const *b, nk_size_t column
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const depth_padded = nk_dots_pack_layout_b32_rvv_(b_packed, column_count, depth, columns_begin,
                                                                 columns_end);
-    nk_f32_t *packed = (nk_f32_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t *packed = (nk_f32_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t total = column_count * depth_padded;
 
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_f32_t const *src = (nk_f32_t const *)((nk_byte_t const *)b + column * b_stride);
+        nk_f32_t const *src = (nk_f32_t const *)nk_advance_bytes_const_(b, column * b_stride);
         nk_f32_t *dst = packed + column * depth_padded;
         for (nk_size_t k = 0, vector_length; k < depth; k += vector_length) {
             vector_length = __riscv_vsetvl_e32m8(depth - k);
@@ -2743,7 +2744,7 @@ NUMKONG_API nk_status_t nk_dots_pack_f32_rvv(nk_f32_t const *b, nk_size_t column
     // Append per-column norms after packed data
     nk_f64_t *norms = (nk_f64_t *)(packed + total);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_f32_t const *src = (nk_f32_t const *)((nk_byte_t const *)b + column * b_stride);
+        nk_f32_t const *src = (nk_f32_t const *)nk_advance_bytes_const_(b, column * b_stride);
         norms[column] = nk_dots_reduce_sumsq_f32_rvv_(src, depth, sizeof(nk_f32_t));
     }
     return nk_success_k;
@@ -2755,7 +2756,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_rvv(nk_f32_t const *b, nk_si
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const depth_padded = nk_dots_pack_layout_b32_rvv_(b_packed, columns, depth, columns_begin, columns_end);
-    nk_f32_t *packed = (nk_f32_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t *packed = (nk_f32_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_f64_t *norms = (nk_f64_t *)(packed + columns * depth_padded);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
         nk_byte_t const *source = (nk_byte_t const *)(b + column);
@@ -2856,7 +2857,7 @@ NUMKONG_API nk_status_t nk_dots_pack_f64_rvv(nk_f64_t const *b, nk_size_t column
         header->capability = nk_cap_rvv_k;
     }
 
-    nk_f64_t *packed = (nk_f64_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f64_t *packed = (nk_f64_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t total = column_count * depth_padded;
     {
         nk_u8_t *zero_ptr = (nk_u8_t *)(packed + columns_begin * depth_padded);
@@ -2869,7 +2870,7 @@ NUMKONG_API nk_status_t nk_dots_pack_f64_rvv(nk_f64_t const *b, nk_size_t column
     }
 
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_f64_t const *src = (nk_f64_t const *)((nk_byte_t const *)b + column * b_stride);
+        nk_f64_t const *src = (nk_f64_t const *)nk_advance_bytes_const_(b, column * b_stride);
         nk_f64_t *dst = packed + column * depth_padded;
         for (nk_size_t k = 0, vector_length; k < depth; k += vector_length) {
             vector_length = __riscv_vsetvl_e64m8(depth - k);
@@ -2880,7 +2881,7 @@ NUMKONG_API nk_status_t nk_dots_pack_f64_rvv(nk_f64_t const *b, nk_size_t column
     // Append per-column norms after packed data
     nk_f64_t *norms = (nk_f64_t *)(packed + total);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_f64_t const *src = (nk_f64_t const *)((nk_byte_t const *)b + column * b_stride);
+        nk_f64_t const *src = (nk_f64_t const *)nk_advance_bytes_const_(b, column * b_stride);
         norms[column] = nk_dots_reduce_sumsq_f64_rvv_(src, depth, sizeof(nk_f64_t));
     }
     return nk_success_k;
@@ -2970,7 +2971,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e2m3_rvv(nk_e2m3_t const *b, nk_size_t colu
         header->capability = nk_cap_rvv_k;
     }
 
-    nk_i8_t *packed = (nk_i8_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_i8_t *packed = (nk_i8_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t total = column_count * depth_padded;
     {
         nk_u8_t *zero_ptr = (nk_u8_t *)(packed + columns_begin * depth_padded);
@@ -2983,7 +2984,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e2m3_rvv(nk_e2m3_t const *b, nk_size_t colu
     }
 
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_u8_t const *src = (nk_u8_t const *)((nk_byte_t const *)b + column * b_stride);
+        nk_u8_t const *src = (nk_u8_t const *)nk_advance_bytes_const_(b, column * b_stride);
         nk_i8_t *dst = packed + column * depth_padded;
         for (nk_size_t k = 0, vector_length; k < depth; k += vector_length) {
             vector_length = __riscv_vsetvl_e8m4(depth - k);
@@ -3001,7 +3002,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e2m3_rvv(nk_e2m3_t const *b, nk_size_t colu
     // Append per-column norms after packed data
     nk_f32_t *norms = (nk_f32_t *)(packed + total);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_e2m3_t const *src = (nk_e2m3_t const *)((nk_byte_t const *)b + column * b_stride);
+        nk_e2m3_t const *src = (nk_e2m3_t const *)nk_advance_bytes_const_(b, column * b_stride);
         norms[column] = nk_dots_reduce_sumsq_e2m3_rvv_(src, depth, sizeof(nk_e2m3_t));
     }
     return nk_success_k;
@@ -3093,7 +3094,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e2m1_rvv(nk_e2m1x2_t const *b, nk_size_t co
         header->capability = nk_cap_rvv_k;
     }
 
-    nk_i8_t *packed = (nk_i8_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_i8_t *packed = (nk_i8_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t total = column_count * depth_padded;
     {
         nk_u8_t *zero_ptr = (nk_u8_t *)(packed + columns_begin * depth_padded);
@@ -3107,7 +3108,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e2m1_rvv(nk_e2m1x2_t const *b, nk_size_t co
 
     nk_size_t const depth_bytes = depth / NUMKONG_NIBBLES_PER_BYTE;
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_u8_t const *src = (nk_u8_t const *)((nk_byte_t const *)b + column * b_stride);
+        nk_u8_t const *src = (nk_u8_t const *)nk_advance_bytes_const_(b, column * b_stride);
         nk_i8_t *high_values = packed + column * depth_padded;
         nk_i8_t *low_values = high_values + half_padded;
         for (nk_size_t k = 0, vector_length; k < depth_bytes; k += vector_length) {
@@ -3127,7 +3128,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e2m1_rvv(nk_e2m1x2_t const *b, nk_size_t co
     // Append per-column norms after packed data
     nk_f32_t *norms = (nk_f32_t *)(packed + total);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_e2m1x2_t const *src = (nk_e2m1x2_t const *)((nk_byte_t const *)b + column * b_stride);
+        nk_e2m1x2_t const *src = (nk_e2m1x2_t const *)nk_advance_bytes_const_(b, column * b_stride);
         norms[column] = nk_dots_reduce_sumsq_e2m1_rvv_(src, depth, sizeof(nk_e2m1x2_t));
     }
     return nk_success_k;
@@ -3227,7 +3228,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_nvfp4_rvv(nk_nvfp4_cref_t const *vecto
     nk_u8_t const *codes = (nk_u8_t const *)vectors->elements, *scales = (nk_u8_t const *)vectors->scales;
     rows_end = nk_min_of_two(rows_end, vector_count);
     for (nk_size_t row = rows_begin; row < rows_end; ++row) {
-        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + row * result_stride);
+        nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, row * result_stride);
         for (nk_size_t column = row; column < vector_count; ++column)
             result_row[column] = nk_f32_tensor_scaled_serial_(
                 nk_dot_nvfp4_blocks_rvv_(codes + row * stride, scales + row * scales_stride, codes + column * stride,
@@ -3354,7 +3355,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e3m2_rvv(nk_e3m2_t const *b, nk_size_t colu
         header->capability = nk_cap_rvv_k;
     }
 
-    nk_i16_t *packed = (nk_i16_t *)((char *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_i16_t *packed = (nk_i16_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t total = column_count * depth_padded;
     {
         nk_u8_t *zero_ptr = (nk_u8_t *)(packed + columns_begin * depth_padded);
@@ -3367,7 +3368,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e3m2_rvv(nk_e3m2_t const *b, nk_size_t colu
     }
 
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_u8_t const *src = (nk_u8_t const *)((char const *)b + column * b_stride);
+        nk_u8_t const *src = (nk_u8_t const *)nk_advance_bytes_const_(b, column * b_stride);
         nk_i16_t *dst = packed + column * depth_padded;
         for (nk_size_t k = 0, vector_length; k < depth; k += vector_length) {
             vector_length = __riscv_vsetvl_e16m4(depth - k);
@@ -3387,7 +3388,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e3m2_rvv(nk_e3m2_t const *b, nk_size_t colu
     // Append per-column norms after packed data
     nk_f32_t *norms = (nk_f32_t *)(packed + total);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_e3m2_t const *src = (nk_e3m2_t const *)((char const *)b + column * b_stride);
+        nk_e3m2_t const *src = (nk_e3m2_t const *)nk_advance_bytes_const_(b, column * b_stride);
         norms[column] = nk_dots_reduce_sumsq_e3m2_rvv_(src, depth, sizeof(nk_e3m2_t));
     }
     return nk_success_k;
@@ -3466,11 +3467,11 @@ NUMKONG_API nk_status_t nk_dots_pack_bf16_rvv(nk_bf16_t const *b, nk_size_t colu
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const depth_padded = nk_dots_pack_layout_b32_rvv_(b_packed, column_count, depth, columns_begin,
                                                                 columns_end);
-    nk_f32_t *packed = (nk_f32_t *)((char *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t *packed = (nk_f32_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t total = column_count * depth_padded;
 
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_u16_t const *src = (nk_u16_t const *)((char const *)b + column * b_stride);
+        nk_u16_t const *src = (nk_u16_t const *)nk_advance_bytes_const_(b, column * b_stride);
         nk_f32_t *dst = packed + column * depth_padded;
         for (nk_size_t k = 0, vector_length; k < depth; k += vector_length) {
             vector_length = __riscv_vsetvl_e16m1(depth - k);
@@ -3482,7 +3483,7 @@ NUMKONG_API nk_status_t nk_dots_pack_bf16_rvv(nk_bf16_t const *b, nk_size_t colu
     // Append per-column norms after packed data
     nk_f32_t *norms = (nk_f32_t *)(packed + total);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_bf16_t const *src = (nk_bf16_t const *)((char const *)b + column * b_stride);
+        nk_bf16_t const *src = (nk_bf16_t const *)nk_advance_bytes_const_(b, column * b_stride);
         norms[column] = nk_dots_reduce_sumsq_bf16_rvv_(src, depth, sizeof(nk_bf16_t));
     }
     return nk_success_k;
@@ -3494,7 +3495,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_rvv(nk_bf16_t const *b, nk_
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const depth_padded = nk_dots_pack_layout_b32_rvv_(b_packed, columns, depth, columns_begin, columns_end);
-    nk_f32_t *packed = (nk_f32_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t *packed = (nk_f32_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_f32_t *norms = (nk_f32_t *)(packed + columns * depth_padded);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
         nk_byte_t const *source = (nk_byte_t const *)(b + column);
@@ -3586,11 +3587,11 @@ NUMKONG_API nk_status_t nk_dots_pack_f16_rvv(nk_f16_t const *b, nk_size_t column
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const depth_padded = nk_dots_pack_layout_b32_rvv_(b_packed, column_count, depth, columns_begin,
                                                                 columns_end);
-    nk_f32_t *packed = (nk_f32_t *)((char *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t *packed = (nk_f32_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t total = column_count * depth_padded;
 
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_u16_t const *src = (nk_u16_t const *)((char const *)b + column * b_stride);
+        nk_u16_t const *src = (nk_u16_t const *)nk_advance_bytes_const_(b, column * b_stride);
         nk_f32_t *dst = packed + column * depth_padded;
         for (nk_size_t k = 0, vector_length; k < depth; k += vector_length) {
             vector_length = __riscv_vsetvl_e16m1(depth - k);
@@ -3602,7 +3603,7 @@ NUMKONG_API nk_status_t nk_dots_pack_f16_rvv(nk_f16_t const *b, nk_size_t column
     // Append per-column norms after packed data
     nk_f32_t *norms = (nk_f32_t *)(packed + total);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_f16_t const *src = (nk_f16_t const *)((char const *)b + column * b_stride);
+        nk_f16_t const *src = (nk_f16_t const *)nk_advance_bytes_const_(b, column * b_stride);
         norms[column] = nk_dots_reduce_sumsq_f16_rvv_(src, depth, sizeof(nk_f16_t));
     }
     return nk_success_k;
@@ -3614,7 +3615,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_rvv(nk_f16_t const *b, nk_si
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const depth_padded = nk_dots_pack_layout_b32_rvv_(b_packed, columns, depth, columns_begin, columns_end);
-    nk_f32_t *packed = (nk_f32_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t *packed = (nk_f32_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_f32_t *norms = (nk_f32_t *)(packed + columns * depth_padded);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
         nk_byte_t const *source = (nk_byte_t const *)(b + column);
@@ -3717,7 +3718,7 @@ NUMKONG_API nk_status_t nk_dots_pack_i8_rvv(nk_i8_t const *b, nk_size_t column_c
         header->capability = nk_cap_rvv_k;
     }
 
-    nk_i8_t *packed = (nk_i8_t *)((char *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_i8_t *packed = (nk_i8_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t total = column_count * depth_padded;
     {
         nk_u8_t *zero_ptr = (nk_u8_t *)(packed + columns_begin * depth_padded);
@@ -3730,7 +3731,7 @@ NUMKONG_API nk_status_t nk_dots_pack_i8_rvv(nk_i8_t const *b, nk_size_t column_c
     }
 
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_u8_t const *src = (nk_u8_t const *)((char const *)b + column * b_stride);
+        nk_u8_t const *src = (nk_u8_t const *)nk_advance_bytes_const_(b, column * b_stride);
         nk_u8_t *dst = (nk_u8_t *)(packed + column * depth_padded);
         for (nk_size_t k = 0, vector_length; k < depth; k += vector_length) {
             vector_length = __riscv_vsetvl_e8m8(depth - k);
@@ -3741,7 +3742,7 @@ NUMKONG_API nk_status_t nk_dots_pack_i8_rvv(nk_i8_t const *b, nk_size_t column_c
     // Append per-column norms after packed data
     nk_u32_t *norms = (nk_u32_t *)(packed + total);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_i8_t const *src = (nk_i8_t const *)((char const *)b + column * b_stride);
+        nk_i8_t const *src = (nk_i8_t const *)nk_advance_bytes_const_(b, column * b_stride);
         norms[column] = nk_dots_reduce_sumsq_i8_rvv_(src, depth, sizeof(nk_i8_t));
     }
     return nk_success_k;
@@ -3832,7 +3833,7 @@ NUMKONG_API nk_status_t nk_dots_pack_u8_rvv(nk_u8_t const *b, nk_size_t column_c
         header->capability = nk_cap_rvv_k;
     }
 
-    nk_u8_t *packed = (nk_u8_t *)((char *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_u8_t *packed = (nk_u8_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t total = column_count * depth_padded;
     {
         nk_u8_t *zero_ptr = (nk_u8_t *)(packed + columns_begin * depth_padded);
@@ -3845,7 +3846,7 @@ NUMKONG_API nk_status_t nk_dots_pack_u8_rvv(nk_u8_t const *b, nk_size_t column_c
     }
 
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_u8_t const *src = (nk_u8_t const *)((char const *)b + column * b_stride);
+        nk_u8_t const *src = (nk_u8_t const *)nk_advance_bytes_const_(b, column * b_stride);
         nk_u8_t *dst = packed + column * depth_padded;
         for (nk_size_t k = 0, vector_length; k < depth; k += vector_length) {
             vector_length = __riscv_vsetvl_e8m8(depth - k);
@@ -3856,7 +3857,7 @@ NUMKONG_API nk_status_t nk_dots_pack_u8_rvv(nk_u8_t const *b, nk_size_t column_c
     // Append per-column norms after packed data
     nk_u32_t *norms = (nk_u32_t *)(packed + total);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_u8_t const *src = (nk_u8_t const *)((char const *)b + column * b_stride);
+        nk_u8_t const *src = (nk_u8_t const *)nk_advance_bytes_const_(b, column * b_stride);
         norms[column] = nk_dots_reduce_sumsq_u8_rvv_(src, depth, sizeof(nk_u8_t));
     }
     return nk_success_k;
@@ -3933,11 +3934,11 @@ NUMKONG_API nk_status_t nk_dots_pack_e4m3_rvv(nk_e4m3_t const *b, nk_size_t colu
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const depth_padded = nk_dots_pack_layout_b16_rvv_(b_packed, column_count, depth, columns_begin,
                                                                 columns_end);
-    nk_u16_t *packed = (nk_u16_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_u16_t *packed = (nk_u16_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t total = column_count * depth_padded;
 
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_u8_t const *src = (nk_u8_t const *)((char const *)b + column * b_stride);
+        nk_u8_t const *src = (nk_u8_t const *)nk_advance_bytes_const_(b, column * b_stride);
         nk_u16_t *dst = packed + column * depth_padded;
         for (nk_size_t k = 0, vector_length; k < depth; k += vector_length) {
             vector_length = __riscv_vsetvl_e8m1(depth - k);
@@ -3949,7 +3950,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e4m3_rvv(nk_e4m3_t const *b, nk_size_t colu
     // Append per-column norms after packed data, 4-byte aligned as rows span whole F32 vectors
     nk_f32_t *norms = (nk_f32_t *)(packed + total);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_e4m3_t const *src = (nk_e4m3_t const *)((char const *)b + column * b_stride);
+        nk_e4m3_t const *src = (nk_e4m3_t const *)nk_advance_bytes_const_(b, column * b_stride);
         norms[column] = nk_dots_reduce_sumsq_e4m3_rvv_(src, depth, sizeof(nk_e4m3_t));
     }
     return nk_success_k;
@@ -4027,11 +4028,11 @@ NUMKONG_API nk_status_t nk_dots_pack_e5m2_rvv(nk_e5m2_t const *b, nk_size_t colu
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const depth_padded = nk_dots_pack_layout_b16_rvv_(b_packed, column_count, depth, columns_begin,
                                                                 columns_end);
-    nk_u16_t *packed = (nk_u16_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_u16_t *packed = (nk_u16_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t total = column_count * depth_padded;
 
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_u8_t const *src = (nk_u8_t const *)((char const *)b + column * b_stride);
+        nk_u8_t const *src = (nk_u8_t const *)nk_advance_bytes_const_(b, column * b_stride);
         nk_u16_t *dst = packed + column * depth_padded;
         for (nk_size_t k = 0, vector_length; k < depth; k += vector_length) {
             vector_length = __riscv_vsetvl_e8m1(depth - k);
@@ -4043,7 +4044,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e5m2_rvv(nk_e5m2_t const *b, nk_size_t colu
     // Append per-column norms after packed data, 4-byte aligned as rows span whole F32 vectors
     nk_f32_t *norms = (nk_f32_t *)(packed + total);
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
-        nk_e5m2_t const *src = (nk_e5m2_t const *)((char const *)b + column * b_stride);
+        nk_e5m2_t const *src = (nk_e5m2_t const *)nk_advance_bytes_const_(b, column * b_stride);
         norms[column] = nk_dots_reduce_sumsq_e5m2_rvv_(src, depth, sizeof(nk_e5m2_t));
     }
     return nk_success_k;

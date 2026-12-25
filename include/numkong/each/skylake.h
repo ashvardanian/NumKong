@@ -3051,9 +3051,9 @@ NUMKONG_API nk_status_t nk_each_swiglu_f32_skylake(nk_f32_t const *gate, nk_f32_
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f32_t const *gate_row = (nk_f32_t const *)((unsigned char const *)gate + row * gate_stride);
-        nk_f32_t const *up_row = up ? (nk_f32_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_f32_t *y_row = (nk_f32_t *)((unsigned char *)y + row * y_stride);
+        nk_f32_t const *gate_row = (nk_f32_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_f32_t const *up_row = up ? (nk_f32_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_f32_t *y_row = (nk_f32_t *)nk_advance_bytes_(y, row * y_stride);
         nk_size_t col = 0;
         for (; col + 16 <= columns; col += 16) {
             __m512 const up_f32x16 = up_row ? _mm512_loadu_ps(up_row + col) : _mm512_set1_ps(1.0f);
@@ -3079,9 +3079,9 @@ NUMKONG_API nk_status_t nk_each_swiglu_f16_skylake(nk_f16_t const *gate, nk_f16_
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f16_t const *gate_row = (nk_f16_t const *)((unsigned char const *)gate + row * gate_stride);
-        nk_f16_t const *up_row = up ? (nk_f16_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_f16_t *y_row = (nk_f16_t *)((unsigned char *)y + row * y_stride);
+        nk_f16_t const *gate_row = (nk_f16_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_f16_t const *up_row = up ? (nk_f16_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_f16_t *y_row = (nk_f16_t *)nk_advance_bytes_(y, row * y_stride);
         for (nk_size_t col = 0; col < columns; col += 16) {
             nk_size_t const remaining = columns - col;
             __mmask16 const mask_m16 = (__mmask16)_bzhi_u32(0xFFFFu, (unsigned)(remaining < 16 ? remaining : 16));
@@ -3103,9 +3103,9 @@ NUMKONG_API nk_status_t nk_each_swiglu_bf16_skylake(nk_bf16_t const *gate, nk_bf
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_bf16_t const *gate_row = (nk_bf16_t const *)((unsigned char const *)gate + row * gate_stride);
-        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_bf16_t *y_row = (nk_bf16_t *)((unsigned char *)y + row * y_stride);
+        nk_bf16_t const *gate_row = (nk_bf16_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_bf16_t *y_row = (nk_bf16_t *)nk_advance_bytes_(y, row * y_stride);
         nk_size_t col = 0;
         for (; col + 16 <= columns; col += 16) {
             nk_b512_vec_t gate_vec;
@@ -3140,9 +3140,9 @@ NUMKONG_API nk_status_t nk_each_swiglu_e4m3_skylake(nk_e4m3_t const *gate, nk_e4
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_e4m3_t const *gate_row = (nk_e4m3_t const *)((unsigned char const *)gate + row * gate_stride);
-        nk_e4m3_t const *up_row = up ? (nk_e4m3_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_e4m3_t *y_row = (nk_e4m3_t *)((unsigned char *)y + row * y_stride);
+        nk_e4m3_t const *gate_row = (nk_e4m3_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_e4m3_t const *up_row = up ? (nk_e4m3_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_e4m3_t *y_row = (nk_e4m3_t *)nk_advance_bytes_(y, row * y_stride);
         nk_size_t col = 0;
         for (; col + 16 <= columns; col += 16) {
             nk_b512_vec_t gate_vec;
@@ -3177,8 +3177,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f32_skylake(nk_f32_t const *x, nk_f32_t 
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
-        nk_f32_t const *x_row = (nk_f32_t const *)((unsigned char const *)x + r * x_stride);
-        nk_f32_t *y_row = (nk_f32_t *)((unsigned char *)y + r * y_stride);
+        nk_f32_t const *x_row = (nk_f32_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_f32_t *y_row = (nk_f32_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f32_t const *group_input = x_row + group * columns;
             nk_f32_t *group_output = y_row + group * columns;
@@ -3215,8 +3215,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f16_skylake(nk_f16_t const *x, nk_f32_t 
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
-        nk_f16_t const *x_row = (nk_f16_t const *)((unsigned char const *)x + r * x_stride);
-        nk_f16_t *y_row = (nk_f16_t *)((unsigned char *)y + r * y_stride);
+        nk_f16_t const *x_row = (nk_f16_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_f16_t *y_row = (nk_f16_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f16_t const *group_input = x_row + group * columns;
             nk_f16_t *group_output = y_row + group * columns;
@@ -3252,8 +3252,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_bf16_skylake(nk_bf16_t const *x, nk_f32_
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
-        nk_bf16_t const *x_row = (nk_bf16_t const *)((unsigned char const *)x + r * x_stride);
-        nk_bf16_t *y_row = (nk_bf16_t *)((unsigned char *)y + r * y_stride);
+        nk_bf16_t const *x_row = (nk_bf16_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_bf16_t *y_row = (nk_bf16_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_bf16_t const *group_input = x_row + group * columns;
             nk_bf16_t *group_output = y_row + group * columns;
@@ -3282,8 +3282,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_skylake(nk_e4m3_t const *x, nk_f32_
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
-        nk_e4m3_t const *x_row = (nk_e4m3_t const *)((unsigned char const *)x + r * x_stride);
-        nk_e4m3_t *y_row = (nk_e4m3_t *)((unsigned char *)y + r * y_stride);
+        nk_e4m3_t const *x_row = (nk_e4m3_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_e4m3_t *y_row = (nk_e4m3_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_e4m3_t const *group_input = x_row + group * columns;
             nk_e4m3_t *group_output = y_row + group * columns;
@@ -3328,8 +3328,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_bf16_skylake(nk_f32_t const *x, nk_f32_t
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
-        nk_f32_t const *x_row = (nk_f32_t const *)((unsigned char const *)x + r * x_stride);
-        nk_bf16_t *y_row = (nk_bf16_t *)((unsigned char *)y + r * y_stride);
+        nk_f32_t const *x_row = (nk_f32_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_bf16_t *y_row = (nk_bf16_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f32_t const *group_input = x_row + group * columns;
             nk_bf16_t *group_output = y_row + group * columns;
@@ -3367,8 +3367,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_e4m3_skylake(nk_f32_t const *x, nk_f32_t
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
-        nk_f32_t const *x_row = (nk_f32_t const *)((unsigned char const *)x + r * x_stride);
-        nk_e4m3_t *y_row = (nk_e4m3_t *)((unsigned char *)y + r * y_stride);
+        nk_f32_t const *x_row = (nk_f32_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_e4m3_t *y_row = (nk_e4m3_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f32_t const *group_input = x_row + group * columns;
             nk_e4m3_t *group_output = y_row + group * columns;
@@ -3406,8 +3406,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_f32_skylake(nk_f64_t const *x, nk_f32_t 
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
-        nk_f64_t const *x_row = (nk_f64_t const *)((unsigned char const *)x + r * x_stride);
-        nk_f32_t *y_row = (nk_f32_t *)((unsigned char *)y + r * y_stride);
+        nk_f64_t const *x_row = (nk_f64_t const *)nk_advance_bytes_const_(x, r * x_stride);
+        nk_f32_t *y_row = (nk_f32_t *)nk_advance_bytes_(y, r * y_stride);
         for (nk_size_t group = 0; group != groups; ++group) {
             nk_f64_t const *group_input = x_row + group * columns;
             nk_f32_t *group_output = y_row + group * columns;
@@ -3448,11 +3448,11 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_skylake(
     if (stream) return nk_device_memory_mismatch_k;
     __m512 const gate_scale_f32x16 = _mm512_set1_ps(gate_scale), output_scale_f32x16 = _mm512_set1_ps(output_scale);
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f32_t const *gate_row = (nk_f32_t const *)((nk_byte_t const *)gate + row * gate_stride);
-        nk_f32_t const *up_row = up ? (nk_f32_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_f32_t const *y_gradient_row = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride);
-        nk_f32_t *gate_gradient_row = (nk_f32_t *)((nk_byte_t *)gate_gradient + row * gate_gradient_stride);
-        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)((nk_byte_t *)up_gradient + row * up_gradient_stride)
+        nk_f32_t const *gate_row = (nk_f32_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_f32_t const *up_row = up ? (nk_f32_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_f32_t const *y_gradient_row = (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride);
+        nk_f32_t *gate_gradient_row = (nk_f32_t *)nk_advance_bytes_(gate_gradient, row * gate_gradient_stride);
+        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)nk_advance_bytes_(up_gradient, row * up_gradient_stride)
                                        : NUMKONG_NULL;
         for (nk_size_t column = 0; column < columns; column += 16) {
             nk_size_t const tail = columns - column;
@@ -3478,11 +3478,11 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_skylake(
     if (stream) return nk_device_memory_mismatch_k;
     __m512 const gate_scale_f32x16 = _mm512_set1_ps(gate_scale), output_scale_f32x16 = _mm512_set1_ps(output_scale);
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f16_t const *gate_row = (nk_f16_t const *)((nk_byte_t const *)gate + row * gate_stride);
-        nk_f16_t const *up_row = up ? (nk_f16_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_f32_t const *y_gradient_row = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride);
-        nk_f32_t *gate_gradient_row = (nk_f32_t *)((nk_byte_t *)gate_gradient + row * gate_gradient_stride);
-        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)((nk_byte_t *)up_gradient + row * up_gradient_stride)
+        nk_f16_t const *gate_row = (nk_f16_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_f16_t const *up_row = up ? (nk_f16_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_f32_t const *y_gradient_row = (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride);
+        nk_f32_t *gate_gradient_row = (nk_f32_t *)nk_advance_bytes_(gate_gradient, row * gate_gradient_stride);
+        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)nk_advance_bytes_(up_gradient, row * up_gradient_stride)
                                        : NUMKONG_NULL;
         for (nk_size_t column = 0; column < columns; column += 16) {
             nk_size_t const tail = columns - column;
@@ -3508,11 +3508,11 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_skylake(
     if (stream) return nk_device_memory_mismatch_k;
     __m512 const gate_scale_f32x16 = _mm512_set1_ps(gate_scale), output_scale_f32x16 = _mm512_set1_ps(output_scale);
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_bf16_t const *gate_row = (nk_bf16_t const *)((nk_byte_t const *)gate + row * gate_stride);
-        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
-        nk_f32_t const *y_gradient_row = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride);
-        nk_f32_t *gate_gradient_row = (nk_f32_t *)((nk_byte_t *)gate_gradient + row * gate_gradient_stride);
-        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)((nk_byte_t *)up_gradient + row * up_gradient_stride)
+        nk_bf16_t const *gate_row = (nk_bf16_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
+        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)nk_advance_bytes_const_(up, row * up_stride) : NUMKONG_NULL;
+        nk_f32_t const *y_gradient_row = (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride);
+        nk_f32_t *gate_gradient_row = (nk_f32_t *)nk_advance_bytes_(gate_gradient, row * gate_gradient_stride);
+        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)nk_advance_bytes_(up_gradient, row * up_gradient_stride)
                                        : NUMKONG_NULL;
         for (nk_size_t column = 0; column < columns; column += 16) {
             nk_size_t const tail = columns - column;
@@ -3548,10 +3548,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_skylake(nk_f32_t const *x,
         nk_f32_t *x_gradient_vectors[4];
         for (nk_size_t vector = 0; vector != count; ++vector) {
             nk_size_t const row = (first + vector) / groups, offset = (first + vector) % groups * columns;
-            x_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
-            y_gradient_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) +
-                                         offset;
-            x_gradient_vectors[vector] = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+            x_vectors[vector] = (nk_f32_t const *)nk_advance_bytes_const_(x, row * x_stride) + offset;
+            y_gradient_vectors[vector] =
+                (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride) + offset;
+            x_gradient_vectors[vector] = (nk_f32_t *)nk_advance_bytes_(x_gradient, row * x_gradient_stride) + offset;
         }
         nk_each_rmsnorm_gradients_block_f32_skylake_(x_vectors, y_gradient_vectors, x_gradient_vectors, count, gamma,
                                                      gamma_gradient, columns, epsilon, &gamma_base);
@@ -3580,10 +3580,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_skylake(nk_f16_t const *x,
         nk_f32_t *x_gradient_vectors[4];
         for (nk_size_t vector = 0; vector != count; ++vector) {
             nk_size_t const row = (first + vector) / groups, offset = (first + vector) % groups * columns;
-            x_vectors[vector] = (nk_f16_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
-            y_gradient_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) +
-                                         offset;
-            x_gradient_vectors[vector] = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+            x_vectors[vector] = (nk_f16_t const *)nk_advance_bytes_const_(x, row * x_stride) + offset;
+            y_gradient_vectors[vector] =
+                (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride) + offset;
+            x_gradient_vectors[vector] = (nk_f32_t *)nk_advance_bytes_(x_gradient, row * x_gradient_stride) + offset;
         }
         nk_each_rmsnorm_gradients_block_f16_skylake_(x_vectors, y_gradient_vectors, x_gradient_vectors, count, gamma,
                                                      gamma_gradient, columns, epsilon, &gamma_base);
@@ -3612,10 +3612,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_skylake(nk_bf16_t const *
         nk_f32_t *x_gradient_vectors[4];
         for (nk_size_t vector = 0; vector != count; ++vector) {
             nk_size_t const row = (first + vector) / groups, offset = (first + vector) % groups * columns;
-            x_vectors[vector] = (nk_bf16_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
-            y_gradient_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) +
-                                         offset;
-            x_gradient_vectors[vector] = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+            x_vectors[vector] = (nk_bf16_t const *)nk_advance_bytes_const_(x, row * x_stride) + offset;
+            y_gradient_vectors[vector] =
+                (nk_f32_t const *)nk_advance_bytes_const_(y_gradient, row * y_gradient_stride) + offset;
+            x_gradient_vectors[vector] = (nk_f32_t *)nk_advance_bytes_(x_gradient, row * x_gradient_stride) + offset;
         }
         nk_each_rmsnorm_gradients_block_bf16_skylake_(x_vectors, y_gradient_vectors, x_gradient_vectors, count, gamma,
                                                       gamma_gradient, columns, epsilon, &gamma_base);
@@ -3634,7 +3634,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_skylake(nk_f32_t const *logits,
     if (stream) return nk_device_memory_mismatch_k;
     __m512 const log2e_f32x16 = _mm512_set1_ps(NUMKONG_F32_LOG2E_);
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f32_t const *logits_row = (nk_f32_t const *)((nk_byte_t const *)logits + row * logits_stride);
+        nk_f32_t const *logits_row = (nk_f32_t const *)nk_advance_bytes_const_(logits, row * logits_stride);
         __m512 maximum_f32x16 = _mm512_set1_ps(-NUMKONG_F32_INF), sum_f32x16 = _mm512_setzero_ps();
         __mmask16 unordered_m16 = 0;
         for (nk_size_t start = 0; start < classes; start += 256)
@@ -3655,7 +3655,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_skylake(nk_f32_t const *logits,
         if (losses) losses[row] = loss;
         if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
         if (!logits_gradient) continue;
-        nk_f32_t *gradient_row = (nk_f32_t *)((nk_byte_t *)logits_gradient + row * logits_gradient_stride);
+        nk_f32_t *gradient_row = (nk_f32_t *)nk_advance_bytes_(logits_gradient, row * logits_gradient_stride);
         if (target >= classes) {
             for (nk_size_t column = 0; column < classes; column += 16)
                 nk_each_store_f32x16_skylake_(gradient_row + column, _mm512_setzero_ps(), classes - column);
@@ -3740,7 +3740,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_skylake(nk_bf16_t const *logit
     if (stream) return nk_device_memory_mismatch_k;
     __m512 const log2e_f32x16 = _mm512_set1_ps(NUMKONG_F32_LOG2E_);
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_bf16_t const *logits_row = (nk_bf16_t const *)((nk_byte_t const *)logits + row * logits_stride);
+        nk_bf16_t const *logits_row = (nk_bf16_t const *)nk_advance_bytes_const_(logits, row * logits_stride);
         __m512 maximum_f32x16 = _mm512_set1_ps(-NUMKONG_F32_INF), sum_f32x16 = _mm512_setzero_ps();
         __mmask16 unordered_m16 = 0;
         for (nk_size_t start = 0; start < classes; start += 256)
@@ -3761,7 +3761,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_skylake(nk_bf16_t const *logit
         if (losses) losses[row] = loss;
         if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
         if (!logits_gradient) continue;
-        nk_f32_t *gradient_row = (nk_f32_t *)((nk_byte_t *)logits_gradient + row * logits_gradient_stride);
+        nk_f32_t *gradient_row = (nk_f32_t *)nk_advance_bytes_(logits_gradient, row * logits_gradient_stride);
         if (target >= classes) {
             for (nk_size_t column = 0; column < classes; column += 16)
                 nk_each_store_f32x16_skylake_(gradient_row + column, _mm512_setzero_ps(), classes - column);

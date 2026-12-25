@@ -159,9 +159,9 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_f32_rvv_(nk_f32_t const *a, void
                                                          nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                          nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f64_t const *target_norms = (nk_f64_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_f32_t));
+    nk_f64_t const *target_norms = (nk_f64_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_f32_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_f32_t const *a_row = a + row_index * a_stride_elements;
         nk_f64_t *result_row = c + row_index * c_stride_elements;
@@ -187,9 +187,9 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_f32_rvv_(nk_f32_t const *a, vo
                                                            nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                            nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f64_t const *target_norms = (nk_f64_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_f32_t));
+    nk_f64_t const *target_norms = (nk_f64_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_f32_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_f32_t const *a_row = a + row_index * a_stride_elements;
         nk_f64_t *result_row = c + row_index * c_stride_elements;
@@ -308,9 +308,9 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_f64_rvv_(nk_f64_t const *a, void
                                                          nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                          nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f64_t const *target_norms = (nk_f64_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_f64_t));
+    nk_f64_t const *target_norms = (nk_f64_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_f64_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_f64_t const *a_row = a + row_index * a_stride_elements;
         nk_f64_t *result_row = c + row_index * c_stride_elements;
@@ -336,9 +336,9 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_f64_rvv_(nk_f64_t const *a, vo
                                                            nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                            nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f64_t const *target_norms = (nk_f64_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_f64_t));
+    nk_f64_t const *target_norms = (nk_f64_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_f64_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_f64_t const *a_row = a + row_index * a_stride_elements;
         nk_f64_t *result_row = c + row_index * c_stride_elements;
@@ -457,9 +457,9 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_f16_rvv_(nk_f16_t const *a, void
                                                          nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                          nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_f32_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_f32_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_f16_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -485,9 +485,9 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_f16_rvv_(nk_f16_t const *a, vo
                                                            nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                            nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_f32_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_f32_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_f16_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -606,9 +606,9 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_bf16_rvv_(nk_bf16_t const *a, vo
                                                           nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                           nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_f32_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_f32_t));
     int const columns_in_range = nk_cross_all_in_range_bf16_serial_(target_norms, columns, depth);
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_bf16_t const *a_row = a + row_index * a_stride_elements;
@@ -641,9 +641,9 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_bf16_rvv_(nk_bf16_t const *a, 
                                                             nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                             nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_f32_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_f32_t));
     int const columns_in_range = nk_cross_all_in_range_bf16_serial_(target_norms, columns, depth);
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_bf16_t const *a_row = a + row_index * a_stride_elements;
@@ -781,9 +781,9 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_e2m3_rvv_(nk_e2m3_t const *a, vo
                                                           nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                           nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_e2m3_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_e2m3_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_e2m3_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -809,9 +809,9 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_e2m3_rvv_(nk_e2m3_t const *a, 
                                                             nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                             nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_e2m3_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_e2m3_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_e2m3_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -930,9 +930,9 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_e2m1_rvv_(nk_e2m1x2_t const *a, 
                                                           nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                           nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_e2m1x2_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_e2m1x2_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_e2m1x2_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -958,9 +958,9 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_e2m1_rvv_(nk_e2m1x2_t const *a
                                                             nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                             nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_e2m1x2_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_e2m1x2_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_e2m1x2_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -1079,9 +1079,9 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_e3m2_rvv_(nk_e3m2_t const *a, vo
                                                           nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                           nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_i16_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_i16_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_e3m2_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -1107,9 +1107,9 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_e3m2_rvv_(nk_e3m2_t const *a, 
                                                             nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                             nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_i16_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_i16_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_e3m2_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -1228,9 +1228,9 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_e4m3_rvv_(nk_e4m3_t const *a, vo
                                                           nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                           nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_bf16_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_bf16_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_e4m3_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -1256,9 +1256,9 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_e4m3_rvv_(nk_e4m3_t const *a, 
                                                             nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                             nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_bf16_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_bf16_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_e4m3_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -1377,9 +1377,9 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_e5m2_rvv_(nk_e5m2_t const *a, vo
                                                           nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                           nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_bf16_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_bf16_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_e5m2_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -1405,9 +1405,9 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_e5m2_rvv_(nk_e5m2_t const *a, 
                                                             nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                             nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_bf16_t));
+    nk_f32_t const *target_norms = (nk_f32_t const *)nk_advance_bytes_const_(
+        b_packed, sizeof(nk_cross_packed_buffer_header_t) +
+                      header->column_count * header->depth_padded_values * sizeof(nk_bf16_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_e5m2_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -1526,9 +1526,9 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_i8_rvv_(nk_i8_t const *a, void c
                                                         nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                         nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_u32_t const *target_norms = (nk_u32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_i8_t));
+    nk_u32_t const *target_norms = (nk_u32_t const *)nk_advance_bytes_const_(
+        b_packed,
+        sizeof(nk_cross_packed_buffer_header_t) + header->column_count * header->depth_padded_values * sizeof(nk_i8_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_i8_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -1554,9 +1554,9 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_i8_rvv_(nk_i8_t const *a, void
                                                           nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                           nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_u32_t const *target_norms = (nk_u32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_i8_t));
+    nk_u32_t const *target_norms = (nk_u32_t const *)nk_advance_bytes_const_(
+        b_packed,
+        sizeof(nk_cross_packed_buffer_header_t) + header->column_count * header->depth_padded_values * sizeof(nk_i8_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_i8_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -1670,9 +1670,9 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_u8_rvv_(nk_u8_t const *a, void c
                                                         nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                         nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_u32_t const *target_norms = (nk_u32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_u8_t));
+    nk_u32_t const *target_norms = (nk_u32_t const *)nk_advance_bytes_const_(
+        b_packed,
+        sizeof(nk_cross_packed_buffer_header_t) + header->column_count * header->depth_padded_values * sizeof(nk_u8_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_u8_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -1698,9 +1698,9 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_u8_rvv_(nk_u8_t const *a, void
                                                           nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                           nk_size_t a_stride_elements, nk_size_t c_stride_elements) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_u32_t const *target_norms = (nk_u32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                      header->column_count * header->depth_padded_values *
-                                                          sizeof(nk_u8_t));
+    nk_u32_t const *target_norms = (nk_u32_t const *)nk_advance_bytes_const_(
+        b_packed,
+        sizeof(nk_cross_packed_buffer_header_t) + header->column_count * header->depth_padded_values * sizeof(nk_u8_t));
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_u8_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -2576,8 +2576,8 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_e2m1_rvv( //
 NUMKONG_INLINE nk_nvfp4_cref_t nk_nvfp4_cref_at_rows_rvv_(nk_nvfp4_cref_t const *rows, nk_size_t row,
                                                           nk_size_t stride) {
     nk_nvfp4_cref_t result;
-    result.elements = (nk_e2m1x2_t const *)((nk_u8_t const *)rows->elements + row * stride);
-    result.scales = (nk_ue4m3_t const *)((nk_u8_t const *)rows->scales + row * (stride / 8));
+    result.elements = (nk_e2m1x2_t const *)nk_advance_bytes_const_(rows->elements, row * stride);
+    result.scales = (nk_ue4m3_t const *)nk_advance_bytes_const_(rows->scales, row * (stride / 8));
     result.tensor_scale = rows->tensor_scale;
     return result;
 }
@@ -2602,10 +2602,10 @@ NUMKONG_API nk_status_t nk_angulars_packed_nvfp4_rvv(nk_nvfp4_cref_t const *a, v
     nk_u8_t const *b_scales = b_codes + (nk_size_t)header->column_count * header->depth_padded_values;
     nk_size_t const a_scales_stride = a_stride / 8;
     for (nk_size_t row = 0; row < rows; ++row) {
-        nk_nvfp4_cref_t const a_row = {(nk_e2m1x2_t const *)((nk_u8_t const *)a->elements + row * a_stride),
-                                       (nk_ue4m3_t const *)((nk_u8_t const *)a->scales + row * a_scales_stride),
+        nk_nvfp4_cref_t const a_row = {(nk_e2m1x2_t const *)nk_advance_bytes_const_(a->elements, row * a_stride),
+                                       (nk_ue4m3_t const *)nk_advance_bytes_const_(a->scales, row * a_scales_stride),
                                        a->tensor_scale};
-        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + row * r_stride);
+        nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, row * r_stride);
         for (nk_size_t column = 0; column < columns; ++column) {
             nk_nvfp4_cref_t const b_row = {(nk_e2m1x2_t const *)(b_codes + column * header->depth_padded_values),
                                            (nk_ue4m3_t const *)(b_scales + column * header->scales_stride),
@@ -2634,7 +2634,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_nvfp4_rvv(nk_nvfp4_cref_t const *v
     rows_end = nk_min_of_two(rows_end, vector_count);
     for (nk_size_t row = rows_begin; row < rows_end; ++row) {
         nk_nvfp4_cref_t const row_vector = nk_nvfp4_cref_at_rows_rvv_(vectors, row, stride);
-        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + row * result_stride);
+        nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, row * result_stride);
         for (nk_size_t column = row; column < vector_count; ++column) {
             nk_nvfp4_cref_t const column_vector = nk_nvfp4_cref_at_rows_rvv_(vectors, column, stride);
             result_row[column] = nk_angular_nvfp4_pair_rvv_(&row_vector, &column_vector, depth);
@@ -2663,10 +2663,10 @@ NUMKONG_API nk_status_t nk_euclideans_packed_nvfp4_rvv(nk_nvfp4_cref_t const *a,
     nk_u8_t const *b_scales = b_codes + (nk_size_t)header->column_count * header->depth_padded_values;
     nk_size_t const a_scales_stride = a_stride / 8;
     for (nk_size_t row = 0; row < rows; ++row) {
-        nk_nvfp4_cref_t const a_row = {(nk_e2m1x2_t const *)((nk_u8_t const *)a->elements + row * a_stride),
-                                       (nk_ue4m3_t const *)((nk_u8_t const *)a->scales + row * a_scales_stride),
+        nk_nvfp4_cref_t const a_row = {(nk_e2m1x2_t const *)nk_advance_bytes_const_(a->elements, row * a_stride),
+                                       (nk_ue4m3_t const *)nk_advance_bytes_const_(a->scales, row * a_scales_stride),
                                        a->tensor_scale};
-        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + row * r_stride);
+        nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, row * r_stride);
         for (nk_size_t column = 0; column < columns; ++column) {
             nk_nvfp4_cref_t const b_row = {(nk_e2m1x2_t const *)(b_codes + column * header->depth_padded_values),
                                            (nk_ue4m3_t const *)(b_scales + column * header->scales_stride),
@@ -2695,7 +2695,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_nvfp4_rvv(nk_nvfp4_cref_t const 
     rows_end = nk_min_of_two(rows_end, vector_count);
     for (nk_size_t row = rows_begin; row < rows_end; ++row) {
         nk_nvfp4_cref_t const row_vector = nk_nvfp4_cref_at_rows_rvv_(vectors, row, stride);
-        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + row * result_stride);
+        nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, row * result_stride);
         for (nk_size_t column = row; column < vector_count; ++column) {
             nk_nvfp4_cref_t const column_vector = nk_nvfp4_cref_at_rows_rvv_(vectors, column, stride);
             result_row[column] = nk_euclidean_nvfp4_pair_rvv_(&row_vector, &column_vector, depth);
