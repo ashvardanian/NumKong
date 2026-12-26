@@ -509,9 +509,9 @@ nk_dot_u8_alder_cycle:
 /*  Stateful element-sum helpers for compensated symmetric GEMM.
  *  SAD runs on port 5 while DPBUSD runs on ports 0+1 — zero throughput cost when inlined. */
 
-/* i8x32: signed i8 sum via XOR → unsigned + SAD, bias-corrected at finalize */
+/** Sums 32 I8 values as SADs of each XORed with 0x80, whose bias the finalizer removes. */
 typedef struct nk_sum_i8x32_state_alder_t {
-    __m256i biased_sum_u64x4; /* Accumulates SAD of (v ^ 0x80), needs bias correction at finalize */
+    __m256i biased_sum_u64x4;
 } nk_sum_i8x32_state_alder_t;
 
 NUMKONG_INLINE void nk_sum_i8x32_init_alder(nk_sum_i8x32_state_alder_t *state) {
@@ -535,9 +535,9 @@ NUMKONG_INLINE nk_i32_t nk_sum_i8x32_finalize_alder(nk_sum_i8x32_state_alder_t c
     return (nk_i32_t)((nk_i64_t)unsigned_sum - 128 * (nk_i64_t)count);
 }
 
-/* u8x32: unsigned u8 sum via plain SAD — no bias correction needed */
+/** Sums 32 U8 values as SADs, with no bias to remove. */
 typedef struct nk_sum_u8x32_state_alder_t {
-    __m256i sum_u64x4; /* Direct SAD accumulator */
+    __m256i sum_u64x4;
 } nk_sum_u8x32_state_alder_t;
 
 NUMKONG_INLINE void nk_sum_u8x32_init_alder(nk_sum_u8x32_state_alder_t *state) {

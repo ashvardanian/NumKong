@@ -100,12 +100,13 @@ NUMKONG_INLINE void nk_maxsim_pack_bf16_v128_( //
         v128_t absmax_f32x4 = wasm_f32x4_splat(0), sumsq_f32x4 = wasm_f32x4_splat(0);
         for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
             nk_size_t const count = nk_min_of_two(depth - depth_index, 8);
-            nk_b128_vec_t raw_vec;
-            if (count == 8) nk_load_b128_v128_(source_row + depth_index * sizeof(nk_bf16_t), &raw_vec);
-            else nk_partial_load_b16x8_serial_(source_row + depth_index * sizeof(nk_bf16_t), &raw_vec, count);
-            nk_store_b128_v128_(&raw_vec, original_row + depth_index);
-            nk_maxsim_moments_f32x4x2_v128_(wasm_i32x4_shl(raw_vec.v128, 16),
-                                            wasm_v128_and(raw_vec.v128, high_mask_u32x4), &absmax_f32x4, &sumsq_f32x4);
+            nk_b128_vec_t source_bf16_vec;
+            if (count == 8) nk_load_b128_v128_(source_row + depth_index * sizeof(nk_bf16_t), &source_bf16_vec);
+            else nk_partial_load_b16x8_serial_(source_row + depth_index * sizeof(nk_bf16_t), &source_bf16_vec, count);
+            nk_store_b128_v128_(&source_bf16_vec, original_row + depth_index);
+            nk_maxsim_moments_f32x4x2_v128_(wasm_i32x4_shl(source_bf16_vec.v128, 16),
+                                            wasm_v128_and(source_bf16_vec.v128, high_mask_u32x4), &absmax_f32x4,
+                                            &sumsq_f32x4);
         }
         nk_f32_t norm_squared = nk_reduce_add_f32x4_v128_(sumsq_f32x4);
         nk_f32_t absmax = nk_reduce_max_f32x4_v128_(absmax_f32x4);
@@ -161,11 +162,11 @@ NUMKONG_INLINE void nk_maxsim_pack_f32_v128_( //
         v128_t absmax_f32x4 = wasm_f32x4_splat(0), sumsq_f64x2 = wasm_f64x2_splat(0);
         for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 4) {
             nk_size_t const count = nk_min_of_two(depth - depth_index, 4);
-            nk_b128_vec_t raw_vec;
-            if (count == 4) nk_load_b128_v128_(source_row + depth_index * sizeof(nk_f32_t), &raw_vec);
-            else nk_partial_load_b32x4_serial_(source_row + depth_index * sizeof(nk_f32_t), &raw_vec, count);
-            nk_store_b128_v128_(&raw_vec, original_row + depth_index);
-            nk_maxsim_moments_f32x4_v128_(raw_vec.v128, &absmax_f32x4, &sumsq_f64x2);
+            nk_b128_vec_t source_f32_vec;
+            if (count == 4) nk_load_b128_v128_(source_row + depth_index * sizeof(nk_f32_t), &source_f32_vec);
+            else nk_partial_load_b32x4_serial_(source_row + depth_index * sizeof(nk_f32_t), &source_f32_vec, count);
+            nk_store_b128_v128_(&source_f32_vec, original_row + depth_index);
+            nk_maxsim_moments_f32x4_v128_(source_f32_vec.v128, &absmax_f32x4, &sumsq_f64x2);
         }
         nk_f32_t scale = nk_reduce_max_f32x4_v128_(absmax_f32x4) / 63.0f;
         if (scale == 0.0f) scale = 1.0f;
@@ -203,12 +204,12 @@ NUMKONG_INLINE void nk_maxsim_pack_f16_v128_( //
         v128_t absmax_f32x4 = wasm_f32x4_splat(0), sumsq_f32x4 = wasm_f32x4_splat(0);
         for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
             nk_size_t const count = nk_min_of_two(depth - depth_index, 8);
-            nk_b128_vec_t raw_vec;
-            if (count == 8) nk_load_b128_v128_(source_row + depth_index * sizeof(nk_f16_t), &raw_vec);
-            else nk_partial_load_b16x8_serial_(source_row + depth_index * sizeof(nk_f16_t), &raw_vec, count);
-            nk_store_b128_v128_(&raw_vec, original_row + depth_index);
+            nk_b128_vec_t source_f16_vec;
+            if (count == 8) nk_load_b128_v128_(source_row + depth_index * sizeof(nk_f16_t), &source_f16_vec);
+            else nk_partial_load_b16x8_serial_(source_row + depth_index * sizeof(nk_f16_t), &source_f16_vec, count);
+            nk_store_b128_v128_(&source_f16_vec, original_row + depth_index);
             nk_b64_vec_t low_vec, high_vec;
-            low_vec.u64 = raw_vec.u64s[0], high_vec.u64 = raw_vec.u64s[1];
+            low_vec.u64 = source_f16_vec.u64s[0], high_vec.u64 = source_f16_vec.u64s[1];
             nk_maxsim_moments_f32x4x2_v128_(nk_f16x4_to_f32x4_v128_(low_vec).v128,
                                             nk_f16x4_to_f32x4_v128_(high_vec).v128, &absmax_f32x4, &sumsq_f32x4);
         }
@@ -219,11 +220,11 @@ NUMKONG_INLINE void nk_maxsim_pack_f16_v128_( //
         v128_t const scale_f32x4 = wasm_f32x4_splat(scale);
         v128_t sum_i32x4 = wasm_i32x4_splat(0);
         for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 16) {
-            nk_b256_vec_t raw_vec;
-            nk_load_b256_v128_(original_row + depth_index, &raw_vec);
+            nk_b256_vec_t original_f16_vec;
+            nk_load_b256_v128_(original_row + depth_index, &original_f16_vec);
             nk_b64_vec_t first_vec, second_vec, third_vec, fourth_vec;
-            first_vec.u64 = raw_vec.u64s[0], second_vec.u64 = raw_vec.u64s[1];
-            third_vec.u64 = raw_vec.u64s[2], fourth_vec.u64 = raw_vec.u64s[3];
+            first_vec.u64 = original_f16_vec.u64s[0], second_vec.u64 = original_f16_vec.u64s[1];
+            third_vec.u64 = original_f16_vec.u64s[2], fourth_vec.u64 = original_f16_vec.u64s[3];
             sum_i32x4 = nk_maxsim_quantize_f32x16_v128_(
                 nk_f16x4_to_f32x4_v128_(first_vec).v128, nk_f16x4_to_f32x4_v128_(second_vec).v128,
                 nk_f16x4_to_f32x4_v128_(third_vec).v128, nk_f16x4_to_f32x4_v128_(fourth_vec).v128, scale_f32x4,

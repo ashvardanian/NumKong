@@ -230,8 +230,8 @@ NUMKONG_INLINE nk_f32_t nk_maxsim_nan_poison_f32_sapphireamx_(nk_f32_t const *in
 NUMKONG_INLINE void nk_maxsim_zero_sapphireamx_(void *packed, nk_size_t bytes) {
     for (nk_size_t offset = 0; offset < bytes; offset += 64) {
         nk_size_t const chunk = bytes - offset < 64 ? bytes - offset : 64;
-        _mm512_mask_storeu_epi8((char *)packed + offset, (__mmask64)_bzhi_u64(~(nk_u64_t)0, (unsigned int)chunk),
-                                _mm512_setzero_si512());
+        _mm512_mask_storeu_epi8(nk_advance_bytes_(packed, offset),
+                                (__mmask64)_bzhi_u64(~(nk_u64_t)0, (unsigned int)chunk), _mm512_setzero_si512());
     }
 }
 
@@ -267,8 +267,8 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sapphireamx( //
 
     // Set up header — compute 64B-aligned A-side offset
     nk_maxsim_sapphireamx_i8_header_t *header = (nk_maxsim_sapphireamx_i8_header_t *)packed;
-    nk_u32_t a_side_offset = (nk_u32_t)(nk_size_round_up_to_multiple_((nk_size_t)((char *)packed + 64), 64) -
-                                        (nk_size_t)(char *)packed);
+    nk_u32_t a_side_offset = (nk_u32_t)(nk_size_round_up_to_multiple_((nk_size_t)nk_advance_bytes_(packed, 64), 64) -
+                                        (nk_size_t)packed);
     header->column_tile_count = (nk_u32_t)column_tile_count;
     header->depth_tile_count = (nk_u32_t)depth_tile_count;
     header->columns = (nk_u32_t)vector_count;
@@ -286,8 +286,8 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sapphireamx( //
 
     // Pointers to data regions (A-side is guaranteed 64B-aligned)
     nk_i8_t *a_side_base = (nk_i8_t *)nk_advance_bytes_(packed, a_side_offset);
-    char *b_side_base = (char *)packed + header->b_side_offset;
-    char *originals_base = (char *)packed + header->originals_offset;
+    nk_byte_t *b_side_base = (nk_byte_t *)nk_advance_bytes_(packed, header->b_side_offset);
+    nk_byte_t *originals_base = (nk_byte_t *)nk_advance_bytes_(packed, header->originals_offset);
     nk_f64_t *inverse_norms = (nk_f64_t *)nk_advance_bytes_(packed, header->norms_offset);
     nk_f32_t *screen_weights = (nk_f32_t *)nk_advance_bytes_(packed, header->screen_weights_offset);
 
@@ -316,10 +316,10 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sapphireamx( //
 
 /** The i8 dots of one query tile against @p group_tiles document tiles, 4 at a time or 1, into
  *  @p group_dots with a row stride of a whole group, so each query's dots land contiguous. */
-NUMKONG_INLINE void nk_maxsim_group_dots_sapphireamx_(char const *query_a_side_base, char const *document_b_side_base,
-                                                      nk_size_t depth_tile_count, nk_size_t query_tile_index,
-                                                      nk_size_t document_tile_index, nk_size_t group_tiles,
-                                                      nk_i32_t group_dots[16][64]) {
+NUMKONG_INLINE void nk_maxsim_group_dots_sapphireamx_(nk_byte_t const *query_a_side_base,
+                                                      nk_byte_t const *document_b_side_base, nk_size_t depth_tile_count,
+                                                      nk_size_t query_tile_index, nk_size_t document_tile_index,
+                                                      nk_size_t group_tiles, nk_i32_t group_dots[16][64]) {
     if (group_tiles == 4) {
         _tile_zero(4);
         _tile_zero(5);
@@ -380,12 +380,16 @@ NUMKONG_INLINE nk_f64_t nk_maxsim_packed_f32_sapphireamx_(                      
     nk_size_t const document_tile_count = document_header->column_tile_count;
 
     // Query loads from A-side (64B-aligned), documents from B-side
-    char const *query_a_side_base = (char const *)query_packed + query_header->a_side_offset;
-    char const *document_b_side_base = (char const *)document_packed + document_header->b_side_offset;
+    nk_byte_t const *query_a_side_base = (nk_byte_t const *)nk_advance_bytes_const_(query_packed,
+                                                                                    query_header->a_side_offset);
+    nk_byte_t const *document_b_side_base = (nk_byte_t const *)nk_advance_bytes_const_(document_packed,
+                                                                                       document_header->b_side_offset);
 
     // Original vectors for refinement
-    char const *query_originals = (char const *)query_packed + query_header->originals_offset;
-    char const *document_originals = (char const *)document_packed + document_header->originals_offset;
+    nk_byte_t const *query_originals = (nk_byte_t const *)nk_advance_bytes_const_(query_packed,
+                                                                                  query_header->originals_offset);
+    nk_byte_t const *document_originals = (nk_byte_t const *)nk_advance_bytes_const_(document_packed,
+                                                                                     document_header->originals_offset);
     nk_size_t const query_original_stride = query_header->original_stride;
     nk_size_t const document_original_stride = document_header->original_stride;
 
@@ -477,7 +481,7 @@ NUMKONG_INLINE nk_f64_t nk_maxsim_packed_f32_sapphireamx_(                      
 /** Refines the screened @p candidates of one query, numbered from @p group_start , against their
  *  F16 originals and raises @p best_cosine to the best of them. */
 NUMKONG_INLINE void nk_maxsim_refine_candidates_f16_sapphireamx_(
-    char const *query_original, nk_f32_t query_inverse_norm, char const *document_originals,
+    nk_byte_t const *query_original, nk_f32_t query_inverse_norm, nk_byte_t const *document_originals,
     nk_size_t document_original_stride, nk_f32_t const *document_inverse_norms, nk_size_t group_start,
     nk_u32_t const *candidates, nk_size_t candidate_count, nk_size_t depth, nk_f32_t *best_cosine) {
     for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
@@ -507,12 +511,16 @@ NUMKONG_INLINE nk_f32_t nk_maxsim_packed_f16_sapphireamx_(                      
     nk_size_t const document_tile_count = document_header->column_tile_count;
 
     // Query loads from A-side (64B-aligned), documents from B-side
-    char const *query_a_side_base = (char const *)query_packed + query_header->a_side_offset;
-    char const *document_b_side_base = (char const *)document_packed + document_header->b_side_offset;
+    nk_byte_t const *query_a_side_base = (nk_byte_t const *)nk_advance_bytes_const_(query_packed,
+                                                                                    query_header->a_side_offset);
+    nk_byte_t const *document_b_side_base = (nk_byte_t const *)nk_advance_bytes_const_(document_packed,
+                                                                                       document_header->b_side_offset);
 
     // Original vectors for refinement
-    char const *query_originals = (char const *)query_packed + query_header->originals_offset;
-    char const *document_originals = (char const *)document_packed + document_header->originals_offset;
+    nk_byte_t const *query_originals = (nk_byte_t const *)nk_advance_bytes_const_(query_packed,
+                                                                                  query_header->originals_offset);
+    nk_byte_t const *document_originals = (nk_byte_t const *)nk_advance_bytes_const_(document_packed,
+                                                                                     document_header->originals_offset);
     nk_size_t const query_original_stride = query_header->original_stride;
     nk_size_t const document_original_stride = document_header->original_stride;
 
@@ -634,8 +642,8 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sapphireamx( //
 
     // Set up header — compute 64B-aligned A-side offset
     nk_maxsim_sapphireamx_i8_header_t *header = (nk_maxsim_sapphireamx_i8_header_t *)packed;
-    nk_u32_t a_side_offset = (nk_u32_t)(nk_size_round_up_to_multiple_((nk_size_t)((char *)packed + 64), 64) -
-                                        (nk_size_t)(char *)packed);
+    nk_u32_t a_side_offset = (nk_u32_t)(nk_size_round_up_to_multiple_((nk_size_t)nk_advance_bytes_(packed, 64), 64) -
+                                        (nk_size_t)packed);
     header->column_tile_count = (nk_u32_t)column_tile_count;
     header->depth_tile_count = (nk_u32_t)depth_tile_count;
     header->columns = (nk_u32_t)vector_count;
@@ -652,8 +660,8 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sapphireamx( //
 
     // Pointers to data regions (A-side is guaranteed 64B-aligned)
     nk_i8_t *a_side_base = (nk_i8_t *)nk_advance_bytes_(packed, a_side_offset);
-    char *b_side_base = (char *)packed + header->b_side_offset;
-    char *originals_base = (char *)packed + header->originals_offset;
+    nk_byte_t *b_side_base = (nk_byte_t *)nk_advance_bytes_(packed, header->b_side_offset);
+    nk_byte_t *originals_base = (nk_byte_t *)nk_advance_bytes_(packed, header->originals_offset);
     nk_f32_t *inverse_norms = (nk_f32_t *)nk_advance_bytes_(packed, header->norms_offset);
     nk_f32_t *screen_weights = (nk_f32_t *)nk_advance_bytes_(packed, header->screen_weights_offset);
 
@@ -724,10 +732,10 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sapphireamx( //
 
     // Set up header — compute 64B-aligned A-side offset
     nk_maxsim_sapphireamx_bf16_header_t *header = (nk_maxsim_sapphireamx_bf16_header_t *)packed;
-    nk_u32_t a_side_offset = (nk_u32_t)(nk_size_round_up_to_multiple_(
-                                            (nk_size_t)((char *)packed + sizeof(nk_maxsim_sapphireamx_bf16_header_t)),
-                                            64) -
-                                        (nk_size_t)(char *)packed);
+    nk_u32_t a_side_offset =
+        (nk_u32_t)(nk_size_round_up_to_multiple_(
+                       (nk_size_t)nk_advance_bytes_(packed, sizeof(nk_maxsim_sapphireamx_bf16_header_t)), 64) -
+                   (nk_size_t)packed);
     header->column_tile_count = (nk_u32_t)column_tile_count;
     header->depth_tile_count = (nk_u32_t)depth_tile_count;
     header->columns = (nk_u32_t)vector_count;
@@ -742,7 +750,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sapphireamx( //
     for (nk_size_t reserved_index = 0; reserved_index < 7; reserved_index++) header->reserved[reserved_index] = 0;
 
     // Pointers to data regions (A-side is guaranteed 64B-aligned)
-    nk_byte_t *a_side_base = (nk_byte_t *)packed + a_side_offset;
+    nk_byte_t *a_side_base = (nk_byte_t *)nk_advance_bytes_(packed, a_side_offset);
     nk_byte_t *b_side_base = a_side_base + a_side_total_bytes;
     nk_f32_t *inverse_norms = (nk_f32_t *)(b_side_base + b_side_total_bytes);
 
@@ -833,8 +841,10 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sapphireamx( //
     nk_size_t const document_column_tile_count = document_header->column_tile_count;
 
     // Query loads from A-side tiles (64B-aligned), documents from B-side tiles
-    char const *query_a_side_base = (char const *)query_packed + query_header->a_side_offset;
-    char const *document_b_side_base = (char const *)document_packed + document_header->b_side_offset;
+    nk_byte_t const *query_a_side_base = (nk_byte_t const *)nk_advance_bytes_const_(query_packed,
+                                                                                    query_header->a_side_offset);
+    nk_byte_t const *document_b_side_base = (nk_byte_t const *)nk_advance_bytes_const_(document_packed,
+                                                                                       document_header->b_side_offset);
 
     nk_f32_t const *query_inverse_norms = (nk_f32_t const *)nk_advance_bytes_const_(query_packed,
                                                                                     query_header->norms_offset);

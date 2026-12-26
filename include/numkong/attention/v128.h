@@ -41,9 +41,9 @@ enum {
 };
 
 NUMKONG_INLINE v128_t nk_attention_load_bf16x4_v128_(void const *plane_chunk) {
-    nk_b64_vec_t raw_vec;
-    raw_vec.u64 = *(nk_u64_t const *)plane_chunk;
-    return nk_bf16x4_to_f32x4_v128_(raw_vec).v128;
+    nk_b64_vec_t plane_bf16_vec;
+    plane_bf16_vec.u64 = *(nk_u64_t const *)plane_chunk;
+    return nk_bf16x4_to_f32x4_v128_(plane_bf16_vec).v128;
 }
 
 /** Bytes of a pack whose planes keep the source encoding, like the dots family. */

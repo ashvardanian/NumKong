@@ -721,8 +721,8 @@ nk_angular_f16_powervsx_cycle:
 
 NUMKONG_INLINE void nk_squared_distance_i8_powervsx_(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n,
                                                      nk_u32_t *result) {
-    // Power has no vabdq_s8. Widen i8 → i16 via vec_unpackh/vec_unpackl,
-    // subtract in i16, then vec_msum(diff_i16, diff_i16, accumulator_i32) to square-accumulate.
+    // Power has no `vabdq_s8`, so this widens i8 → i16, subtracts there, and squares and
+    // accumulates with `vec_msum`.
     nk_vi32x4_t accumulator_i32x4 = vec_splats((nk_i32_t)0);
     nk_vi8x16_t a_i8x16, b_i8x16;
     nk_size_t tail_bytes;

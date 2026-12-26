@@ -74,16 +74,16 @@ NUMKONG_INLINE void nk_dot2_f64x2_v128_(v128_t *sum_f64x2, v128_t *compensation_
 }
 
 NUMKONG_INLINE void nk_load_e5m2x4_to_f32x4_v128_(void const *src, nk_b128_vec_t *dst) {
-    nk_b32_vec_t raw;
-    raw.u32 = (nk_u32_t)wasm_i32x4_extract_lane(wasm_v128_load32_zero(src), 0);
-    *dst = nk_e5m2x4_to_f32x4_v128_(raw);
+    nk_b32_vec_t src_e5m2_vec;
+    src_e5m2_vec.u32 = (nk_u32_t)wasm_i32x4_extract_lane(wasm_v128_load32_zero(src), 0);
+    *dst = nk_e5m2x4_to_f32x4_v128_(src_e5m2_vec);
 }
 
 NUMKONG_INLINE void nk_partial_load_e5m2x4_to_f32x4_v128_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
-    nk_b128_vec_t raw_vec;
-    nk_partial_load_b8x16_serial_(src, &raw_vec, n);
+    nk_b128_vec_t src_e5m2_vec;
+    nk_partial_load_b8x16_serial_(src, &src_e5m2_vec, n);
     nk_b32_vec_t codes_vec;
-    codes_vec.u32 = raw_vec.u32s[0];
+    codes_vec.u32 = src_e5m2_vec.u32s[0];
     *dst = nk_e5m2x4_to_f32x4_v128_(codes_vec);
 }
 

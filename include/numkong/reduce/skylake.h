@@ -2195,9 +2195,9 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e4m3_skylake_( //
         nk_b512_vec_t loop_cycle_vec;
         loop_cycle_vec.zmm = min_loop_cycle_u8x64;
         *min_index_ptr = (nk_size_t)loop_cycle_vec.u8s[min_lane] * 64 + min_lane;
-        nk_b512_vec_t min_raw_vec;
-        min_raw_vec.zmm = nk_u8x64_comparable_to_fp8x64_skylake_(min_vec.zmm);
-        *min_value_ptr = min_raw_vec.e4m3s[min_lane];
+        nk_b512_vec_t min_e4m3_vec;
+        min_e4m3_vec.zmm = nk_u8x64_comparable_to_fp8x64_skylake_(min_vec.zmm);
+        *min_value_ptr = min_e4m3_vec.e4m3s[min_lane];
     }
     if (max_value_comparable == 0x00) { *max_value_ptr = NUMKONG_E4M3_MIN, *max_index_ptr = NUMKONG_SIZE_MAX; }
     else {
@@ -2212,9 +2212,9 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e4m3_skylake_( //
         nk_b512_vec_t loop_cycle_vec;
         loop_cycle_vec.zmm = max_loop_cycle_u8x64;
         *max_index_ptr = (nk_size_t)loop_cycle_vec.u8s[max_lane] * 64 + max_lane;
-        nk_b512_vec_t max_raw_vec;
-        max_raw_vec.zmm = nk_u8x64_comparable_to_fp8x64_skylake_(max_vec.zmm);
-        *max_value_ptr = max_raw_vec.e4m3s[max_lane];
+        nk_b512_vec_t max_e4m3_vec;
+        max_e4m3_vec.zmm = nk_u8x64_comparable_to_fp8x64_skylake_(max_vec.zmm);
+        *max_value_ptr = max_e4m3_vec.e4m3s[max_lane];
     }
 }
 
@@ -2442,9 +2442,9 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e5m2_skylake_( //
         nk_b512_vec_t loop_cycle_vec;
         loop_cycle_vec.zmm = min_loop_cycle_u8x64;
         *min_index_ptr = (nk_size_t)loop_cycle_vec.u8s[min_lane] * 64 + min_lane;
-        nk_b512_vec_t min_raw_vec;
-        min_raw_vec.zmm = nk_u8x64_comparable_to_fp8x64_skylake_(min_vec.zmm);
-        *min_value_ptr = min_raw_vec.e5m2s[min_lane];
+        nk_b512_vec_t min_e5m2_vec;
+        min_e5m2_vec.zmm = nk_u8x64_comparable_to_fp8x64_skylake_(min_vec.zmm);
+        *min_value_ptr = min_e5m2_vec.e5m2s[min_lane];
     }
     if (max_value_comparable == 0x00) { *max_value_ptr = NUMKONG_E5M2_MIN, *max_index_ptr = NUMKONG_SIZE_MAX; }
     else {
@@ -2459,9 +2459,9 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e5m2_skylake_( //
         nk_b512_vec_t loop_cycle_vec;
         loop_cycle_vec.zmm = max_loop_cycle_u8x64;
         *max_index_ptr = (nk_size_t)loop_cycle_vec.u8s[max_lane] * 64 + max_lane;
-        nk_b512_vec_t max_raw_vec;
-        max_raw_vec.zmm = nk_u8x64_comparable_to_fp8x64_skylake_(max_vec.zmm);
-        *max_value_ptr = max_raw_vec.e5m2s[max_lane];
+        nk_b512_vec_t max_e5m2_vec;
+        max_e5m2_vec.zmm = nk_u8x64_comparable_to_fp8x64_skylake_(max_vec.zmm);
+        *max_value_ptr = max_e5m2_vec.e5m2s[max_lane];
     }
 }
 

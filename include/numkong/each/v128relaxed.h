@@ -435,9 +435,9 @@ NUMKONG_INLINE void nk_each_affine_i8_v128relaxed_(nk_i8_t const *a, nk_size_t n
     nk_size_t i = 0;
 
     for (; i + 4 <= n; i += 4) {
-        nk_b32_vec_t raw;
-        nk_load_b32_serial_(a + i, &raw);
-        nk_b128_vec_t a_f32_vec = nk_i8x4_to_f32x4_v128_(raw);
+        nk_b32_vec_t a_i8_vec;
+        nk_load_b32_serial_(a + i, &a_i8_vec);
+        nk_b128_vec_t a_f32_vec = nk_i8x4_to_f32x4_v128_(a_i8_vec);
         nk_b128_vec_t result_f32_vec;
         result_f32_vec.v128 = wasm_f32x4_relaxed_madd(a_f32_vec.v128, alpha_f32x4, beta_f32x4);
         nk_b32_vec_t result_i8_vec = nk_f32x4_to_i8x4_v128_(result_f32_vec);
@@ -477,11 +477,11 @@ NUMKONG_API nk_status_t nk_each_blend_i8_v128relaxed(nk_i8_t const *a, nk_i8_t c
     v128_t beta_f32x4 = wasm_f32x4_splat(beta_val);
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
-        nk_b32_vec_t a_raw, b_raw;
-        nk_load_b32_serial_(a + i, &a_raw);
-        nk_load_b32_serial_(b + i, &b_raw);
-        nk_b128_vec_t a_f32_vec = nk_i8x4_to_f32x4_v128_(a_raw);
-        nk_b128_vec_t b_f32_vec = nk_i8x4_to_f32x4_v128_(b_raw);
+        nk_b32_vec_t a_i8_vec, b_i8_vec;
+        nk_load_b32_serial_(a + i, &a_i8_vec);
+        nk_load_b32_serial_(b + i, &b_i8_vec);
+        nk_b128_vec_t a_f32_vec = nk_i8x4_to_f32x4_v128_(a_i8_vec);
+        nk_b128_vec_t b_f32_vec = nk_i8x4_to_f32x4_v128_(b_i8_vec);
         v128_t a_scaled_f32x4 = wasm_f32x4_mul(a_f32_vec.v128, alpha_f32x4);
         nk_b128_vec_t result_f32_vec;
         result_f32_vec.v128 = wasm_f32x4_relaxed_madd(b_f32_vec.v128, beta_f32x4, a_scaled_f32x4);
@@ -507,13 +507,13 @@ NUMKONG_API nk_status_t nk_each_fma_i8_v128relaxed(       //
     nk_size_t i = 0;
 
     for (; i + 4 <= n; i += 4) {
-        nk_b32_vec_t a_raw, b_raw, c_raw;
-        nk_load_b32_serial_(a + i, &a_raw);
-        nk_load_b32_serial_(b + i, &b_raw);
-        nk_load_b32_serial_(c + i, &c_raw);
-        nk_b128_vec_t a_f32_vec = nk_i8x4_to_f32x4_v128_(a_raw);
-        nk_b128_vec_t b_f32_vec = nk_i8x4_to_f32x4_v128_(b_raw);
-        nk_b128_vec_t c_f32_vec = nk_i8x4_to_f32x4_v128_(c_raw);
+        nk_b32_vec_t a_i8_vec, b_i8_vec, c_i8_vec;
+        nk_load_b32_serial_(a + i, &a_i8_vec);
+        nk_load_b32_serial_(b + i, &b_i8_vec);
+        nk_load_b32_serial_(c + i, &c_i8_vec);
+        nk_b128_vec_t a_f32_vec = nk_i8x4_to_f32x4_v128_(a_i8_vec);
+        nk_b128_vec_t b_f32_vec = nk_i8x4_to_f32x4_v128_(b_i8_vec);
+        nk_b128_vec_t c_f32_vec = nk_i8x4_to_f32x4_v128_(c_i8_vec);
         v128_t ab_f32x4 = wasm_f32x4_mul(a_f32_vec.v128, b_f32_vec.v128);
         v128_t ab_scaled_f32x4 = wasm_f32x4_mul(ab_f32x4, alpha_f32x4);
         nk_b128_vec_t result_f32_vec;
@@ -539,9 +539,9 @@ NUMKONG_INLINE void nk_each_affine_u8_v128relaxed_(nk_u8_t const *a, nk_size_t n
     nk_size_t i = 0;
 
     for (; i + 4 <= n; i += 4) {
-        nk_b32_vec_t raw;
-        nk_load_b32_serial_(a + i, &raw);
-        nk_b128_vec_t a_f32_vec = nk_u8x4_to_f32x4_v128_(raw);
+        nk_b32_vec_t a_u8_vec;
+        nk_load_b32_serial_(a + i, &a_u8_vec);
+        nk_b128_vec_t a_f32_vec = nk_u8x4_to_f32x4_v128_(a_u8_vec);
         nk_b128_vec_t result_f32_vec;
         result_f32_vec.v128 = wasm_f32x4_relaxed_madd(a_f32_vec.v128, alpha_f32x4, beta_f32x4);
         nk_b32_vec_t result_u8_vec = nk_f32x4_to_u8x4_v128_(result_f32_vec);
@@ -581,11 +581,11 @@ NUMKONG_API nk_status_t nk_each_blend_u8_v128relaxed(nk_u8_t const *a, nk_u8_t c
     v128_t beta_f32x4 = wasm_f32x4_splat(beta_val);
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
-        nk_b32_vec_t a_raw, b_raw;
-        nk_load_b32_serial_(a + i, &a_raw);
-        nk_load_b32_serial_(b + i, &b_raw);
-        nk_b128_vec_t a_f32_vec = nk_u8x4_to_f32x4_v128_(a_raw);
-        nk_b128_vec_t b_f32_vec = nk_u8x4_to_f32x4_v128_(b_raw);
+        nk_b32_vec_t a_u8_vec, b_u8_vec;
+        nk_load_b32_serial_(a + i, &a_u8_vec);
+        nk_load_b32_serial_(b + i, &b_u8_vec);
+        nk_b128_vec_t a_f32_vec = nk_u8x4_to_f32x4_v128_(a_u8_vec);
+        nk_b128_vec_t b_f32_vec = nk_u8x4_to_f32x4_v128_(b_u8_vec);
         v128_t a_scaled_f32x4 = wasm_f32x4_mul(a_f32_vec.v128, alpha_f32x4);
         nk_b128_vec_t result_f32_vec;
         result_f32_vec.v128 = wasm_f32x4_relaxed_madd(b_f32_vec.v128, beta_f32x4, a_scaled_f32x4);
@@ -610,13 +610,13 @@ NUMKONG_API nk_status_t nk_each_fma_u8_v128relaxed(       //
     v128_t beta_f32x4 = wasm_f32x4_splat(beta_val);
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
-        nk_b32_vec_t a_raw, b_raw, c_raw;
-        nk_load_b32_serial_(a + i, &a_raw);
-        nk_load_b32_serial_(b + i, &b_raw);
-        nk_load_b32_serial_(c + i, &c_raw);
-        nk_b128_vec_t a_f32_vec = nk_u8x4_to_f32x4_v128_(a_raw);
-        nk_b128_vec_t b_f32_vec = nk_u8x4_to_f32x4_v128_(b_raw);
-        nk_b128_vec_t c_f32_vec = nk_u8x4_to_f32x4_v128_(c_raw);
+        nk_b32_vec_t a_u8_vec, b_u8_vec, c_u8_vec;
+        nk_load_b32_serial_(a + i, &a_u8_vec);
+        nk_load_b32_serial_(b + i, &b_u8_vec);
+        nk_load_b32_serial_(c + i, &c_u8_vec);
+        nk_b128_vec_t a_f32_vec = nk_u8x4_to_f32x4_v128_(a_u8_vec);
+        nk_b128_vec_t b_f32_vec = nk_u8x4_to_f32x4_v128_(b_u8_vec);
+        nk_b128_vec_t c_f32_vec = nk_u8x4_to_f32x4_v128_(c_u8_vec);
         v128_t ab_f32x4 = wasm_f32x4_mul(a_f32_vec.v128, b_f32_vec.v128);
         v128_t ab_scaled_f32x4 = wasm_f32x4_mul(ab_f32x4, alpha_f32x4);
         nk_b128_vec_t result_f32_vec;

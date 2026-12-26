@@ -2344,8 +2344,8 @@ NUMKONG_INLINE nk_dots_scaled_sme_columns_t nk_dots_scaled_columns_sme_(void con
 /** Reads the squared norms of @p count packed lines into @p norms and, unless @p exponents is null,
  *  their bases plus @p exponent into @p exponents: one structure load and a halving shift each. */
 NUMKONG_INLINE void nk_cross_lines_read_sme_streaming_(nk_cross_wide_sum_t const *lines, nk_size_t count,
-                                                       nk_i32_t exponent,
-                                                       nk_f32_t *norms, nk_i32_t *exponents) NUMKONG_STREAMING_ {
+                                                       nk_i32_t exponent, nk_f32_t *norms,
+                                                       nk_i32_t *exponents) NUMKONG_STREAMING_ {
     for (nk_size_t index = 0; index < count; index += svcntw()) {
         svbool_t const predicate_b32x = svwhilelt_b32_u64(index, count);
         svint32x2_t const lines_i32x2 = svld2_s32(predicate_b32x, (nk_i32_t const *)(lines + index));
@@ -2578,8 +2578,8 @@ NUMKONG_INLINE void nk_pack_fp4_codes_sme_(nk_u8_t const *b, nk_size_t b_stride,
  *  column's largest scale is 158, keeping 0; unfolded columns keep raw bytes. Columns past
  *  @p tile_columns stay zero. */
 NUMKONG_INLINE void nk_pack_fp4_scales_sme_(nk_cross_operand_t b, nk_size_t column_first, nk_size_t tile_columns,
-                                            nk_size_t blocks, nk_i32_t const *bases,
-                                            nk_u8_t *scales) NUMKONG_STREAMING_ __arm_inout("za") {
+                                            nk_size_t blocks, nk_i32_t const *bases, nk_u8_t *scales) NUMKONG_STREAMING_
+    __arm_inout("za") {
     nk_size_t const tile_dimension = svcntw(), vector_bytes = svcntb();
     svbool_t const predicate_all_b8x = svptrue_b8(), tile_b8x = svwhilelt_b8_u64(0u, tile_dimension);
     for (nk_size_t block_first = 0; block_first < blocks; block_first += vector_bytes) {

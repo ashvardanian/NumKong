@@ -2079,9 +2079,9 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e4m3_haswell_( //
         nk_b256_vec_t loop_cycle_vec;
         loop_cycle_vec.ymm = min_loop_cycle_u8x32;
         *min_index_ptr = (nk_size_t)loop_cycle_vec.u8s[min_lane] * 32 + min_lane;
-        nk_b256_vec_t min_raw_vec;
-        min_raw_vec.ymm = nk_u8x32_comparable_to_fp8x32_haswell_(min_vec.ymm);
-        *min_value_ptr = min_raw_vec.e4m3s[min_lane];
+        nk_b256_vec_t min_e4m3_vec;
+        min_e4m3_vec.ymm = nk_u8x32_comparable_to_fp8x32_haswell_(min_vec.ymm);
+        *min_value_ptr = min_e4m3_vec.e4m3s[min_lane];
     }
     if (max_value_comparable == 0x00) { *max_value_ptr = NUMKONG_E4M3_MIN, *max_index_ptr = NUMKONG_SIZE_MAX; }
     else {
@@ -2096,9 +2096,9 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e4m3_haswell_( //
         nk_b256_vec_t loop_cycle_vec;
         loop_cycle_vec.ymm = max_loop_cycle_u8x32;
         *max_index_ptr = (nk_size_t)loop_cycle_vec.u8s[max_lane] * 32 + max_lane;
-        nk_b256_vec_t max_raw_vec;
-        max_raw_vec.ymm = nk_u8x32_comparable_to_fp8x32_haswell_(max_vec.ymm);
-        *max_value_ptr = max_raw_vec.e4m3s[max_lane];
+        nk_b256_vec_t max_e4m3_vec;
+        max_e4m3_vec.ymm = nk_u8x32_comparable_to_fp8x32_haswell_(max_vec.ymm);
+        *max_value_ptr = max_e4m3_vec.e4m3s[max_lane];
     }
 }
 
@@ -2243,9 +2243,9 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e5m2_haswell_( //
         nk_b256_vec_t loop_cycle_vec;
         loop_cycle_vec.ymm = min_loop_cycle_u8x32;
         *min_index_ptr = (nk_size_t)loop_cycle_vec.u8s[min_lane] * 32 + min_lane;
-        nk_b256_vec_t min_raw_vec;
-        min_raw_vec.ymm = nk_u8x32_comparable_to_fp8x32_haswell_(min_vec.ymm);
-        *min_value_ptr = min_raw_vec.e5m2s[min_lane];
+        nk_b256_vec_t min_e5m2_vec;
+        min_e5m2_vec.ymm = nk_u8x32_comparable_to_fp8x32_haswell_(min_vec.ymm);
+        *min_value_ptr = min_e5m2_vec.e5m2s[min_lane];
     }
     if (max_value_comparable == 0x00) { *max_value_ptr = NUMKONG_E5M2_MIN, *max_index_ptr = NUMKONG_SIZE_MAX; }
     else {
@@ -2260,9 +2260,9 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e5m2_haswell_( //
         nk_b256_vec_t loop_cycle_vec;
         loop_cycle_vec.ymm = max_loop_cycle_u8x32;
         *max_index_ptr = (nk_size_t)loop_cycle_vec.u8s[max_lane] * 32 + max_lane;
-        nk_b256_vec_t max_raw_vec;
-        max_raw_vec.ymm = nk_u8x32_comparable_to_fp8x32_haswell_(max_vec.ymm);
-        *max_value_ptr = max_raw_vec.e5m2s[max_lane];
+        nk_b256_vec_t max_e5m2_vec;
+        max_e5m2_vec.ymm = nk_u8x32_comparable_to_fp8x32_haswell_(max_vec.ymm);
+        *max_value_ptr = max_e5m2_vec.e5m2s[max_lane];
     }
 }
 
@@ -2853,16 +2853,16 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_i4_haswell_( //
     nk_size_t count_bytes = count / NUMKONG_NIBBLES_PER_BYTE;
     unsigned char const *ptr = (unsigned char const *)data_ptr;
     while (count_bytes > 0) {
-        nk_b256_vec_t raw_vec;
+        nk_b256_vec_t data_i4_vec;
         if (count_bytes < 32) {
-            nk_partial_load_b8x32_haswell_(ptr, &raw_vec, count_bytes);
+            nk_partial_load_b8x32_haswell_(ptr, &data_i4_vec, count_bytes);
             count_bytes = 0;
         }
         else {
-            raw_vec.ymm = _mm256_loadu_si256((__m256i const *)ptr);
+            data_i4_vec.ymm = _mm256_loadu_si256((__m256i const *)ptr);
             ptr += 32, count_bytes -= 32;
         }
-        __m256i raw_i8x32 = raw_vec.ymm;
+        __m256i raw_i8x32 = data_i4_vec.ymm;
         __m256i low_u4_u8x32 = _mm256_and_si256(raw_i8x32, mask_0f_i8x32);
         __m256i high_u4_u8x32 = _mm256_and_si256(_mm256_srli_epi16(raw_i8x32, 4), mask_0f_i8x32);
         __m256i low_biased_u4_u8x32 = _mm256_xor_si256(low_u4_u8x32, eight_i8x32);
@@ -2901,16 +2901,16 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u4_haswell_( //
     nk_size_t count_bytes = count / NUMKONG_NIBBLES_PER_BYTE;
     unsigned char const *ptr = (unsigned char const *)data_ptr;
     while (count_bytes > 0) {
-        nk_b256_vec_t raw_vec;
+        nk_b256_vec_t data_u4_vec;
         if (count_bytes < 32) {
-            nk_partial_load_b8x32_haswell_(ptr, &raw_vec, count_bytes);
+            nk_partial_load_b8x32_haswell_(ptr, &data_u4_vec, count_bytes);
             count_bytes = 0;
         }
         else {
-            raw_vec.ymm = _mm256_loadu_si256((__m256i const *)ptr);
+            data_u4_vec.ymm = _mm256_loadu_si256((__m256i const *)ptr);
             ptr += 32, count_bytes -= 32;
         }
-        __m256i raw_i8x32 = raw_vec.ymm;
+        __m256i raw_i8x32 = data_u4_vec.ymm;
         __m256i low_u4_u8x32 = _mm256_and_si256(raw_i8x32, mask_0f_i8x32);
         __m256i high_u4_u8x32 = _mm256_and_si256(_mm256_srli_epi16(raw_i8x32, 4), mask_0f_i8x32);
         __m256i pair_sum_u8x32 = _mm256_add_epi8(low_u4_u8x32, high_u4_u8x32);
@@ -2937,16 +2937,16 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u1_haswell_( //
     nk_size_t count_bytes = count / NUMKONG_BITS_PER_BYTE;
     unsigned char const *ptr = (unsigned char const *)data_ptr;
     while (count_bytes > 0) {
-        nk_b256_vec_t raw_vec;
+        nk_b256_vec_t data_u1_vec;
         if (count_bytes < 32) {
-            nk_partial_load_b8x32_haswell_(ptr, &raw_vec, count_bytes);
+            nk_partial_load_b8x32_haswell_(ptr, &data_u1_vec, count_bytes);
             count_bytes = 0;
         }
         else {
-            raw_vec.ymm = _mm256_loadu_si256((__m256i const *)ptr);
+            data_u1_vec.ymm = _mm256_loadu_si256((__m256i const *)ptr);
             ptr += 32, count_bytes -= 32;
         }
-        __m256i raw_i8x32 = raw_vec.ymm;
+        __m256i raw_i8x32 = data_u1_vec.ymm;
         __m256i low_nibble_u8x32 = _mm256_and_si256(raw_i8x32, mask_0f_i8x32);
         __m256i high_nibble_u8x32 = _mm256_and_si256(_mm256_srli_epi16(raw_i8x32, 4), mask_0f_i8x32);
         __m256i popcnt_u8x32 = _mm256_add_epi8(_mm256_shuffle_epi8(lut_i8x32, low_nibble_u8x32),

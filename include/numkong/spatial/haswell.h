@@ -939,8 +939,8 @@ nk_angular_u8_haswell_cycle:
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_sqeuclidean_u1_haswell(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n,
-                                                  nk_u32_t *result, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_haswell(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
+                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;

@@ -431,21 +431,21 @@ NUMKONG_INLINE void nk_squared_distance_e4m3_v128relaxed_(nk_e4m3_t const *a, nk
     v128_t sum_f32x4 = wasm_f32x4_splat(0.0f);
     nk_e4m3_t const *a_scalars = a, *b_scalars = b;
     nk_size_t count_scalars = n;
-    nk_b32_vec_t a_raw, b_raw;
+    nk_b32_vec_t a_e4m3_vec, b_e4m3_vec;
 
 nk_sqeuclidean_e4m3_v128relaxed_cycle:
     if (count_scalars < 4) {
-        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
-        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_e4m3_vec, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_e4m3_vec, count_scalars);
         count_scalars = 0;
     }
     else {
-        nk_load_b32_serial_(a_scalars, &a_raw);
-        nk_load_b32_serial_(b_scalars, &b_raw);
+        nk_load_b32_serial_(a_scalars, &a_e4m3_vec);
+        nk_load_b32_serial_(b_scalars, &b_e4m3_vec);
         a_scalars += 4, b_scalars += 4, count_scalars -= 4;
     }
-    nk_b128_vec_t a_f32_vec = nk_e4m3x4_to_f32x4_v128relaxed_(a_raw);
-    nk_b128_vec_t b_f32_vec = nk_e4m3x4_to_f32x4_v128relaxed_(b_raw);
+    nk_b128_vec_t a_f32_vec = nk_e4m3x4_to_f32x4_v128relaxed_(a_e4m3_vec);
+    nk_b128_vec_t b_f32_vec = nk_e4m3x4_to_f32x4_v128relaxed_(b_e4m3_vec);
     v128_t diff_f32x4 = wasm_f32x4_sub(a_f32_vec.v128, b_f32_vec.v128);
     sum_f32x4 = wasm_f32x4_relaxed_madd(diff_f32x4, diff_f32x4, sum_f32x4);
     if (count_scalars) goto nk_sqeuclidean_e4m3_v128relaxed_cycle;
@@ -480,21 +480,21 @@ NUMKONG_API nk_status_t nk_angular_e4m3_v128relaxed(nk_e4m3_t const *a, nk_e4m3_
     v128_t b2_f32x4 = wasm_f32x4_splat(0.0f);
     nk_e4m3_t const *a_scalars = a, *b_scalars = b;
     nk_size_t count_scalars = n;
-    nk_b32_vec_t a_raw, b_raw;
+    nk_b32_vec_t a_e4m3_vec, b_e4m3_vec;
 
 nk_angular_e4m3_v128relaxed_cycle:
     if (count_scalars < 4) {
-        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
-        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_e4m3_vec, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_e4m3_vec, count_scalars);
         count_scalars = 0;
     }
     else {
-        nk_load_b32_serial_(a_scalars, &a_raw);
-        nk_load_b32_serial_(b_scalars, &b_raw);
+        nk_load_b32_serial_(a_scalars, &a_e4m3_vec);
+        nk_load_b32_serial_(b_scalars, &b_e4m3_vec);
         a_scalars += 4, b_scalars += 4, count_scalars -= 4;
     }
-    nk_b128_vec_t a_f32_vec = nk_e4m3x4_to_f32x4_v128relaxed_(a_raw);
-    nk_b128_vec_t b_f32_vec = nk_e4m3x4_to_f32x4_v128relaxed_(b_raw);
+    nk_b128_vec_t a_f32_vec = nk_e4m3x4_to_f32x4_v128relaxed_(a_e4m3_vec);
+    nk_b128_vec_t b_f32_vec = nk_e4m3x4_to_f32x4_v128relaxed_(b_e4m3_vec);
     ab_f32x4 = wasm_f32x4_relaxed_madd(a_f32_vec.v128, b_f32_vec.v128, ab_f32x4);
     a2_f32x4 = wasm_f32x4_relaxed_madd(a_f32_vec.v128, a_f32_vec.v128, a2_f32x4);
     b2_f32x4 = wasm_f32x4_relaxed_madd(b_f32_vec.v128, b_f32_vec.v128, b2_f32x4);
@@ -513,21 +513,21 @@ NUMKONG_INLINE void nk_squared_distance_e5m2_v128relaxed_(nk_e5m2_t const *a, nk
     v128_t sum_f32x4 = wasm_f32x4_splat(0.0f);
     nk_e5m2_t const *a_scalars = a, *b_scalars = b;
     nk_size_t count_scalars = n;
-    nk_b32_vec_t a_raw, b_raw;
+    nk_b32_vec_t a_e5m2_vec, b_e5m2_vec;
 
 nk_sqeuclidean_e5m2_v128relaxed_cycle:
     if (count_scalars < 4) {
-        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
-        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_e5m2_vec, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_e5m2_vec, count_scalars);
         count_scalars = 0;
     }
     else {
-        nk_load_b32_serial_(a_scalars, &a_raw);
-        nk_load_b32_serial_(b_scalars, &b_raw);
+        nk_load_b32_serial_(a_scalars, &a_e5m2_vec);
+        nk_load_b32_serial_(b_scalars, &b_e5m2_vec);
         a_scalars += 4, b_scalars += 4, count_scalars -= 4;
     }
-    nk_b128_vec_t a_f32_vec = nk_e5m2x4_to_f32x4_v128_(a_raw);
-    nk_b128_vec_t b_f32_vec = nk_e5m2x4_to_f32x4_v128_(b_raw);
+    nk_b128_vec_t a_f32_vec = nk_e5m2x4_to_f32x4_v128_(a_e5m2_vec);
+    nk_b128_vec_t b_f32_vec = nk_e5m2x4_to_f32x4_v128_(b_e5m2_vec);
     v128_t diff_f32x4 = wasm_f32x4_sub(a_f32_vec.v128, b_f32_vec.v128);
     sum_f32x4 = wasm_f32x4_relaxed_madd(diff_f32x4, diff_f32x4, sum_f32x4);
     if (count_scalars) goto nk_sqeuclidean_e5m2_v128relaxed_cycle;
@@ -562,21 +562,21 @@ NUMKONG_API nk_status_t nk_angular_e5m2_v128relaxed(nk_e5m2_t const *a, nk_e5m2_
     v128_t b2_f32x4 = wasm_f32x4_splat(0.0f);
     nk_e5m2_t const *a_scalars = a, *b_scalars = b;
     nk_size_t count_scalars = n;
-    nk_b32_vec_t a_raw, b_raw;
+    nk_b32_vec_t a_e5m2_vec, b_e5m2_vec;
 
 nk_angular_e5m2_v128relaxed_cycle:
     if (count_scalars < 4) {
-        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
-        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_e5m2_vec, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_e5m2_vec, count_scalars);
         count_scalars = 0;
     }
     else {
-        nk_load_b32_serial_(a_scalars, &a_raw);
-        nk_load_b32_serial_(b_scalars, &b_raw);
+        nk_load_b32_serial_(a_scalars, &a_e5m2_vec);
+        nk_load_b32_serial_(b_scalars, &b_e5m2_vec);
         a_scalars += 4, b_scalars += 4, count_scalars -= 4;
     }
-    nk_b128_vec_t a_f32_vec = nk_e5m2x4_to_f32x4_v128_(a_raw);
-    nk_b128_vec_t b_f32_vec = nk_e5m2x4_to_f32x4_v128_(b_raw);
+    nk_b128_vec_t a_f32_vec = nk_e5m2x4_to_f32x4_v128_(a_e5m2_vec);
+    nk_b128_vec_t b_f32_vec = nk_e5m2x4_to_f32x4_v128_(b_e5m2_vec);
     ab_f32x4 = wasm_f32x4_relaxed_madd(a_f32_vec.v128, b_f32_vec.v128, ab_f32x4);
     a2_f32x4 = wasm_f32x4_relaxed_madd(a_f32_vec.v128, a_f32_vec.v128, a2_f32x4);
     b2_f32x4 = wasm_f32x4_relaxed_madd(b_f32_vec.v128, b_f32_vec.v128, b2_f32x4);
@@ -595,21 +595,21 @@ NUMKONG_INLINE void nk_squared_distance_e2m3_v128relaxed_(nk_e2m3_t const *a, nk
     v128_t sum_f32x4 = wasm_f32x4_splat(0.0f);
     nk_e2m3_t const *a_scalars = a, *b_scalars = b;
     nk_size_t count_scalars = n;
-    nk_b32_vec_t a_raw, b_raw;
+    nk_b32_vec_t a_e2m3_vec, b_e2m3_vec;
 
 nk_sqeuclidean_e2m3_v128relaxed_cycle:
     if (count_scalars < 4) {
-        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
-        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_e2m3_vec, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_e2m3_vec, count_scalars);
         count_scalars = 0;
     }
     else {
-        nk_load_b32_serial_(a_scalars, &a_raw);
-        nk_load_b32_serial_(b_scalars, &b_raw);
+        nk_load_b32_serial_(a_scalars, &a_e2m3_vec);
+        nk_load_b32_serial_(b_scalars, &b_e2m3_vec);
         a_scalars += 4, b_scalars += 4, count_scalars -= 4;
     }
-    nk_b128_vec_t a_f32_vec = nk_e2m3x4_to_f32x4_v128_(a_raw);
-    nk_b128_vec_t b_f32_vec = nk_e2m3x4_to_f32x4_v128_(b_raw);
+    nk_b128_vec_t a_f32_vec = nk_e2m3x4_to_f32x4_v128_(a_e2m3_vec);
+    nk_b128_vec_t b_f32_vec = nk_e2m3x4_to_f32x4_v128_(b_e2m3_vec);
     v128_t diff_f32x4 = wasm_f32x4_sub(a_f32_vec.v128, b_f32_vec.v128);
     sum_f32x4 = wasm_f32x4_relaxed_madd(diff_f32x4, diff_f32x4, sum_f32x4);
     if (count_scalars) goto nk_sqeuclidean_e2m3_v128relaxed_cycle;
@@ -644,21 +644,21 @@ NUMKONG_API nk_status_t nk_angular_e2m3_v128relaxed(nk_e2m3_t const *a, nk_e2m3_
     v128_t b2_f32x4 = wasm_f32x4_splat(0.0f);
     nk_e2m3_t const *a_scalars = a, *b_scalars = b;
     nk_size_t count_scalars = n;
-    nk_b32_vec_t a_raw, b_raw;
+    nk_b32_vec_t a_e2m3_vec, b_e2m3_vec;
 
 nk_angular_e2m3_v128relaxed_cycle:
     if (count_scalars < 4) {
-        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
-        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_e2m3_vec, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_e2m3_vec, count_scalars);
         count_scalars = 0;
     }
     else {
-        nk_load_b32_serial_(a_scalars, &a_raw);
-        nk_load_b32_serial_(b_scalars, &b_raw);
+        nk_load_b32_serial_(a_scalars, &a_e2m3_vec);
+        nk_load_b32_serial_(b_scalars, &b_e2m3_vec);
         a_scalars += 4, b_scalars += 4, count_scalars -= 4;
     }
-    nk_b128_vec_t a_f32_vec = nk_e2m3x4_to_f32x4_v128_(a_raw);
-    nk_b128_vec_t b_f32_vec = nk_e2m3x4_to_f32x4_v128_(b_raw);
+    nk_b128_vec_t a_f32_vec = nk_e2m3x4_to_f32x4_v128_(a_e2m3_vec);
+    nk_b128_vec_t b_f32_vec = nk_e2m3x4_to_f32x4_v128_(b_e2m3_vec);
     ab_f32x4 = wasm_f32x4_relaxed_madd(a_f32_vec.v128, b_f32_vec.v128, ab_f32x4);
     a2_f32x4 = wasm_f32x4_relaxed_madd(a_f32_vec.v128, a_f32_vec.v128, a2_f32x4);
     b2_f32x4 = wasm_f32x4_relaxed_madd(b_f32_vec.v128, b_f32_vec.v128, b2_f32x4);
@@ -677,21 +677,21 @@ NUMKONG_INLINE void nk_squared_distance_e3m2_v128relaxed_(nk_e3m2_t const *a, nk
     v128_t sum_f32x4 = wasm_f32x4_splat(0.0f);
     nk_e3m2_t const *a_scalars = a, *b_scalars = b;
     nk_size_t count_scalars = n;
-    nk_b32_vec_t a_raw, b_raw;
+    nk_b32_vec_t a_e3m2_vec, b_e3m2_vec;
 
 nk_sqeuclidean_e3m2_v128relaxed_cycle:
     if (count_scalars < 4) {
-        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
-        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_e3m2_vec, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_e3m2_vec, count_scalars);
         count_scalars = 0;
     }
     else {
-        nk_load_b32_serial_(a_scalars, &a_raw);
-        nk_load_b32_serial_(b_scalars, &b_raw);
+        nk_load_b32_serial_(a_scalars, &a_e3m2_vec);
+        nk_load_b32_serial_(b_scalars, &b_e3m2_vec);
         a_scalars += 4, b_scalars += 4, count_scalars -= 4;
     }
-    nk_b128_vec_t a_f32_vec = nk_e3m2x4_to_f32x4_v128_(a_raw);
-    nk_b128_vec_t b_f32_vec = nk_e3m2x4_to_f32x4_v128_(b_raw);
+    nk_b128_vec_t a_f32_vec = nk_e3m2x4_to_f32x4_v128_(a_e3m2_vec);
+    nk_b128_vec_t b_f32_vec = nk_e3m2x4_to_f32x4_v128_(b_e3m2_vec);
     v128_t diff_f32x4 = wasm_f32x4_sub(a_f32_vec.v128, b_f32_vec.v128);
     sum_f32x4 = wasm_f32x4_relaxed_madd(diff_f32x4, diff_f32x4, sum_f32x4);
     if (count_scalars) goto nk_sqeuclidean_e3m2_v128relaxed_cycle;
@@ -726,21 +726,21 @@ NUMKONG_API nk_status_t nk_angular_e3m2_v128relaxed(nk_e3m2_t const *a, nk_e3m2_
     v128_t b2_f32x4 = wasm_f32x4_splat(0.0f);
     nk_e3m2_t const *a_scalars = a, *b_scalars = b;
     nk_size_t count_scalars = n;
-    nk_b32_vec_t a_raw, b_raw;
+    nk_b32_vec_t a_e3m2_vec, b_e3m2_vec;
 
 nk_angular_e3m2_v128relaxed_cycle:
     if (count_scalars < 4) {
-        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
-        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_e3m2_vec, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_e3m2_vec, count_scalars);
         count_scalars = 0;
     }
     else {
-        nk_load_b32_serial_(a_scalars, &a_raw);
-        nk_load_b32_serial_(b_scalars, &b_raw);
+        nk_load_b32_serial_(a_scalars, &a_e3m2_vec);
+        nk_load_b32_serial_(b_scalars, &b_e3m2_vec);
         a_scalars += 4, b_scalars += 4, count_scalars -= 4;
     }
-    nk_b128_vec_t a_f32_vec = nk_e3m2x4_to_f32x4_v128_(a_raw);
-    nk_b128_vec_t b_f32_vec = nk_e3m2x4_to_f32x4_v128_(b_raw);
+    nk_b128_vec_t a_f32_vec = nk_e3m2x4_to_f32x4_v128_(a_e3m2_vec);
+    nk_b128_vec_t b_f32_vec = nk_e3m2x4_to_f32x4_v128_(b_e3m2_vec);
     ab_f32x4 = wasm_f32x4_relaxed_madd(a_f32_vec.v128, b_f32_vec.v128, ab_f32x4);
     a2_f32x4 = wasm_f32x4_relaxed_madd(a_f32_vec.v128, a_f32_vec.v128, a2_f32x4);
     b2_f32x4 = wasm_f32x4_relaxed_madd(b_f32_vec.v128, b_f32_vec.v128, b2_f32x4);

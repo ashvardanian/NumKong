@@ -103,7 +103,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_alder( //
     nk_i8_t *quantized_i8 = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
     nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)nk_advance_bytes_(
         packed, header->offset_metadata);
-    char *originals = (char *)packed + header->offset_original_data;
+    nk_byte_t *originals = (nk_byte_t *)nk_advance_bytes_(packed, header->offset_original_data);
     nk_size_t const original_stride = header->original_stride;
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++)
@@ -127,7 +127,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_alder( //
     nk_i8_t *quantized_i8 = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
     nk_maxsim_vector_metadata_f64_t *metadata = (nk_maxsim_vector_metadata_f64_t *)nk_advance_bytes_(
         packed, header->offset_metadata);
-    char *originals = (char *)packed + header->offset_original_data;
+    nk_byte_t *originals = (nk_byte_t *)nk_advance_bytes_(packed, header->offset_original_data);
     nk_size_t const original_stride = header->original_stride;
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++)
@@ -151,7 +151,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_alder( //
     nk_i8_t *quantized_i8 = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
     nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)nk_advance_bytes_(
         packed, header->offset_metadata);
-    char *originals = (char *)packed + header->offset_original_data;
+    nk_byte_t *originals = (nk_byte_t *)nk_advance_bytes_(packed, header->offset_original_data);
     nk_size_t const original_stride = header->original_stride;
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++)

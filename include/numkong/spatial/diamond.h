@@ -48,9 +48,9 @@ NUMKONG_INLINE void nk_squared_distance_e4m3_diamond_(nk_e4m3_t const *a, nk_e4m
 
 nk_sqeuclidean_e4m3_diamond_cycle:
     if (n < 32) {
-        __mmask32 mask = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
-        a_e4m3x32 = _mm256_maskz_loadu_epi8(mask, a);
-        b_e4m3x32 = _mm256_maskz_loadu_epi8(mask, b);
+        __mmask32 mask_m32 = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
+        a_e4m3x32 = _mm256_maskz_loadu_epi8(mask_m32, a);
+        b_e4m3x32 = _mm256_maskz_loadu_epi8(mask_m32, b);
         n = 0;
     }
     else {
@@ -99,9 +99,9 @@ NUMKONG_API nk_status_t nk_angular_e4m3_diamond(nk_e4m3_t const *a, nk_e4m3_t co
 
 nk_angular_e4m3_diamond_cycle:
     if (n < 32) {
-        __mmask32 mask = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
-        a_e4m3x32 = _mm256_maskz_loadu_epi8(mask, a);
-        b_e4m3x32 = _mm256_maskz_loadu_epi8(mask, b);
+        __mmask32 mask_m32 = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
+        a_e4m3x32 = _mm256_maskz_loadu_epi8(mask_m32, a);
+        b_e4m3x32 = _mm256_maskz_loadu_epi8(mask_m32, b);
         n = 0;
     }
     else {
@@ -134,9 +134,9 @@ NUMKONG_INLINE void nk_squared_distance_e5m2_diamond_(nk_e5m2_t const *a, nk_e5m
 
 nk_sqeuclidean_e5m2_diamond_cycle:
     if (n < 32) {
-        __mmask32 mask = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
-        a_e5m2x32 = _mm256_maskz_loadu_epi8(mask, a);
-        b_e5m2x32 = _mm256_maskz_loadu_epi8(mask, b);
+        __mmask32 mask_m32 = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
+        a_e5m2x32 = _mm256_maskz_loadu_epi8(mask_m32, a);
+        b_e5m2x32 = _mm256_maskz_loadu_epi8(mask_m32, b);
         n = 0;
     }
     else {
@@ -184,9 +184,9 @@ NUMKONG_API nk_status_t nk_angular_e5m2_diamond(nk_e5m2_t const *a, nk_e5m2_t co
 
 nk_angular_e5m2_diamond_cycle:
     if (n < 32) {
-        __mmask32 mask = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
-        a_e5m2x32 = _mm256_maskz_loadu_epi8(mask, a);
-        b_e5m2x32 = _mm256_maskz_loadu_epi8(mask, b);
+        __mmask32 mask_m32 = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
+        a_e5m2x32 = _mm256_maskz_loadu_epi8(mask_m32, a);
+        b_e5m2x32 = _mm256_maskz_loadu_epi8(mask_m32, b);
         n = 0;
     }
     else {
@@ -219,9 +219,9 @@ NUMKONG_INLINE void nk_squared_distance_f16_diamond_(nk_f16_t const *a, nk_f16_t
 
 nk_sqeuclidean_f16_diamond_cycle:
     if (n < 32) {
-        __mmask32 mask = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
-        a_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask, a));
-        b_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask, b));
+        __mmask32 mask_m32 = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
+        a_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask_m32, a));
+        b_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask_m32, b));
         n = 0;
     }
     else {
@@ -267,9 +267,9 @@ NUMKONG_API nk_status_t nk_angular_f16_diamond(nk_f16_t const *a, nk_f16_t const
 
 nk_angular_f16_diamond_cycle:
     if (n < 32) {
-        __mmask32 mask = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
-        a_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask, a));
-        b_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask, b));
+        __mmask32 mask_m32 = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
+        a_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask_m32, a));
+        b_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask_m32, b));
         n = 0;
     }
     else {

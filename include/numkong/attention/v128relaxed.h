@@ -66,9 +66,9 @@ enum {
 
 /** Widens 4 E4M3 plane scalars to F32 inside the hot loops. */
 NUMKONG_INLINE v128_t nk_attention_load_e4m3x4_v128relaxed_(void const *plane_chunk) {
-    nk_b32_vec_t raw_vec;
-    raw_vec.u32 = *(nk_u32_t const *)plane_chunk;
-    return nk_e4m3x4_to_f32x4_v128relaxed_(raw_vec).v128;
+    nk_b32_vec_t plane_e4m3_vec;
+    plane_e4m3_vec.u32 = *(nk_u32_t const *)plane_chunk;
+    return nk_e4m3x4_to_f32x4_v128relaxed_(plane_e4m3_vec).v128;
 }
 
 /** Panel max, online correction and exp2 in place for one query row; returns the correction

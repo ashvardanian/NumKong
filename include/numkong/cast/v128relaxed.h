@@ -857,24 +857,24 @@ NUMKONG_API nk_status_t nk_cast_v128relaxed(void const *from, nk_dtype_t from_dt
         // Upcast to f32x4 hub using size-appropriate loads
         if (from_step == 16) { hub_vec.v128 = wasm_v128_load(from_ptr); }
         else if (from_step == 8) {
-            nk_b64_vec_t raw64_vec;
-            raw64_vec.u64 = (nk_u64_t)wasm_i64x2_extract_lane(wasm_v128_load64_zero(from_ptr), 0);
+            nk_b64_vec_t from_b64_vec;
+            from_b64_vec.u64 = (nk_u64_t)wasm_i64x2_extract_lane(wasm_v128_load64_zero(from_ptr), 0);
             switch (from_dtype) {
-            case nk_f16_k: hub_vec = nk_f16x4_to_f32x4_v128relaxed_(raw64_vec); break;
-            case nk_bf16_k: hub_vec = nk_bf16x4_to_f32x4_v128_(raw64_vec); break;
+            case nk_f16_k: hub_vec = nk_f16x4_to_f32x4_v128relaxed_(from_b64_vec); break;
+            case nk_bf16_k: hub_vec = nk_bf16x4_to_f32x4_v128_(from_b64_vec); break;
             default: break;
             }
         }
         else if (from_step == 4) {
-            nk_b32_vec_t raw32_vec;
-            raw32_vec.u32 = (nk_u32_t)wasm_i32x4_extract_lane(wasm_v128_load32_zero(from_ptr), 0);
+            nk_b32_vec_t from_b32_vec;
+            from_b32_vec.u32 = (nk_u32_t)wasm_i32x4_extract_lane(wasm_v128_load32_zero(from_ptr), 0);
             switch (from_dtype) {
-            case nk_e4m3_k: hub_vec = nk_e4m3x4_to_f32x4_v128relaxed_(raw32_vec); break;
-            case nk_e5m2_k: hub_vec = nk_e5m2x4_to_f32x4_v128_(raw32_vec); break;
-            case nk_e2m3_k: hub_vec = nk_e2m3x4_to_f32x4_v128_(raw32_vec); break;
-            case nk_e3m2_k: hub_vec = nk_e3m2x4_to_f32x4_v128_(raw32_vec); break;
-            case nk_i8_k: hub_vec = nk_i8x4_to_f32x4_v128_(raw32_vec); break;
-            case nk_u8_k: hub_vec = nk_u8x4_to_f32x4_v128_(raw32_vec); break;
+            case nk_e4m3_k: hub_vec = nk_e4m3x4_to_f32x4_v128relaxed_(from_b32_vec); break;
+            case nk_e5m2_k: hub_vec = nk_e5m2x4_to_f32x4_v128_(from_b32_vec); break;
+            case nk_e2m3_k: hub_vec = nk_e2m3x4_to_f32x4_v128_(from_b32_vec); break;
+            case nk_e3m2_k: hub_vec = nk_e3m2x4_to_f32x4_v128_(from_b32_vec); break;
+            case nk_i8_k: hub_vec = nk_i8x4_to_f32x4_v128_(from_b32_vec); break;
+            case nk_u8_k: hub_vec = nk_u8x4_to_f32x4_v128_(from_b32_vec); break;
             default: break;
             }
         }
