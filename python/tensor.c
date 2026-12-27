@@ -429,11 +429,16 @@ static void Tensor_dealloc(PyObject *self) {
     Tensor *tensor = (Tensor *)self;
     Py_DECREF(Py_TYPE(self)); // also for pooled headers, as `PyObject_Init` takes the reference again
     if (tensor->parent == NULL) {
-        // The stream it was made on may be freed by now, so it returns on the default one
+        // The stream it was made on may be gone by now, so naming none waits for the device instead
         if (tensor->capabilities) {
             size_t const bytes = dimensions_to_values(tensor->dtype, tensor->capacity) *
                                  nk_dtype_bytes_per_value(tensor->dtype);
-            nk_unused_(nk_memory_free_unified_best(tensor->data, bytes, tensor->capabilities, NULL));
+            nk_allocator_t allocator;
+            if (tensor->memory(&allocator, tensor->capabilities) == nk_success_k) {
+                Py_BEGIN_ALLOW_THREADS;
+                allocator.free(tensor->data, bytes, allocator.handle, NULL);
+                Py_END_ALLOW_THREADS;
+            }
         }
         else PyMem_Free(tensor->data); // owns the buffer; PyMem_Free(NULL) is a no-op
         PyObject_Free(self);
@@ -516,13 +521,48 @@ Tensor *Tensor_new_unified(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shap
     size_t total_bytes = 0;
     Tensor *tensor = tensor_header_new(dtype, rank, shape, &total_bytes);
     if (!tensor) return NULL;
-    tensor->capabilities = capabilities;
+    tensor->capabilities = capabilities, tensor->memory = nk_allocator_init_unified_best;
     nk_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     status = nk_memory_allocate_unified_best(total_bytes, (void **)&tensor->data, capabilities, stream);
     Py_END_ALLOW_THREADS;
     if (check_status(status)) return tensor;
     Py_DECREF(tensor);
+    return NULL;
+}
+
+/** An owning Tensor of @p shape in the memory @p initialize hands out for @p capabilities on
+ *  @p stream, which frees it the way it came. Only a @c numkong.Stream as @p stream_object , the
+ *  call's <tt>stream=</tt>, names the device of CUDA or ROCm device memory. */
+static Tensor *Tensor_new_in(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape, nk_capability_t capabilities,
+                             nk_stream_t stream, PyObject *stream_object, nk_py_allocator_init_t initialize) {
+    if (initialize == nk_allocator_init_unified_best)
+        return Tensor_new_unified(dtype, rank, shape, capabilities, stream);
+    DLDevice device = {kDLCPU, 0};
+    nk_capability_t const vendor = gpu_vendor(capabilities);
+    // Device memory of the CPU and Metal is the host's
+    if (initialize == nk_allocator_init_device_best && vendor && vendor != nk_cap_metal_k) {
+        device = (DLDevice) {vendor == nk_cap_rocm_k ? kDLROCM : kDLCUDA, stream_ordinal(stream_object, capabilities)};
+        if (device.device_id < 0) {
+            PyErr_SetString(PyExc_ValueError, "MemoryKind.DEVICE needs stream=, a Stream on the device to allocate on");
+            return NULL;
+        }
+    }
+    size_t total_bytes = 0;
+    Tensor *tensor = tensor_header_new(dtype, rank, shape, &total_bytes);
+    if (!tensor) return NULL;
+    nk_allocator_t allocator;
+    if (!check_status(initialize(&allocator, capabilities))) {
+        Py_DECREF(tensor);
+        return NULL;
+    }
+    tensor->device = device, tensor->capabilities = capabilities, tensor->memory = initialize;
+    Py_BEGIN_ALLOW_THREADS;
+    tensor->data = allocator.allocate(total_bytes, allocator.handle, stream);
+    Py_END_ALLOW_THREADS;
+    if (tensor->data || !total_bytes) return tensor;
+    Py_DECREF(tensor);
+    PyErr_NoMemory();
     return NULL;
 }
 
@@ -543,6 +583,7 @@ Tensor *Tensor_view(Tensor *source, nk_byte_t *data_ptr, nk_dtype_t dtype, size_
     view->rank = rank;
     view->exports = 0;
     view->device = source->device;
+    view->capabilities = source->capabilities;
 
     size_t numel = 1;
     for (size_t i = 0; i < NUMKONG_TENSOR_MAX_RANK; i++) {
@@ -595,6 +636,23 @@ int PackedBuffer_capabilities(PackedBuffer const *packed, nk_capability_t *capab
 
 DLDevice py_object_device(PyObject *object) {
     return PyObject_TypeCheck(object, TensorType) ? ((Tensor *)object)->device : (DLDevice) {kDLCPU, 0};
+}
+
+int operands_device(PyObject *const *operands, size_t count, PyObject *out, DLDevice *device) {
+    Tensor const *local = NULL;
+    for (size_t index = 0; index <= count; ++index) {
+        PyObject *const operand = index < count ? operands[index] : out;
+        if (!local && operand && py_object_device(operand).device_type != kDLCPU) local = (Tensor *)operand;
+    }
+    *device = local ? local->device : (DLDevice) {kDLCPU, 0};
+    for (size_t index = 0; local && index <= count; ++index) {
+        PyObject *const operand = index < count ? operands[index] : out;
+        if (!operand || operand == Py_None || same_device(py_object_device(operand), *device)) continue;
+        if (!PyObject_TypeCheck(operand, TensorType) || py_object_device(operand).device_type != kDLCPU ||
+            tensor_vendor((Tensor *)operand) != tensor_vendor(local))
+            return 0;
+    }
+    return 1;
 }
 
 int tensor_on_host(Tensor const *tensor) {
@@ -1238,7 +1296,7 @@ char const doc_method_resize[] =                                                
     "Reshape in place within the allocated capacity, without moving the data buffer.\n\n"                 //
     "Unlike reshape(), this mutates the tensor in place and keeps data_ptr stable. It fails if the new\n" //
     "element count exceeds capacity() (call reserve() to grow first), if the tensor is a view or in\n"    //
-    "unified memory, or if any buffer is currently exported (memoryview / NumPy).\n\n"                    //
+    "memory capabilities= placed, or if any buffer is currently exported (memoryview / NumPy).\n\n"       //
     "Args:\n"                                                                                             //
     "  *shape: New dimensions, ints or a single shape tuple.\n\n"                                         //
     "Returns:\n"                                                                                          //
@@ -1253,7 +1311,7 @@ static PyObject *Tensor_resize(PyObject *self, PyObject *const *args, Py_ssize_t
         return NULL;
     }
     if (tensor->capabilities) {
-        PyErr_SetString(PyExc_BufferError, "cannot resize unified memory, which copy(capabilities=) fixed");
+        PyErr_SetString(PyExc_BufferError, "cannot resize memory that capabilities= placed");
         return NULL;
     }
     if (tensor->exports != 0) {
@@ -1279,7 +1337,7 @@ char const doc_method_reserve[] =                                               
     "Grow the allocated capacity to at least `capacity` elements, reallocating if needed.\n\n"             //
     "Preserves the current contents; a no-op when capacity() is already large enough. May move the data\n" //
     "buffer, so it invalidates outstanding views, memoryviews, NumPy arrays, and DLPack capsules. Fails\n" //
-    "on a view, in unified memory, or while buffers are exported.\n\n"                                     //
+    "on a view, in memory capabilities= placed, or while buffers are exported.\n\n"                        //
     "Args:\n"                                                                                              //
     "  capacity: Minimum element capacity to guarantee.\n\n"                                               //
     "Returns:\n"                                                                                           //
@@ -1294,7 +1352,7 @@ static PyObject *Tensor_reserve(PyObject *self, PyObject *const *args, Py_ssize_
         return NULL;
     }
     if (tensor->capabilities) {
-        PyErr_SetString(PyExc_BufferError, "cannot reserve unified memory, which copy(capabilities=) fixed");
+        PyErr_SetString(PyExc_BufferError, "cannot reserve memory that capabilities= placed");
         return NULL;
     }
     if (tensor->exports != 0) {
@@ -1373,6 +1431,7 @@ static Tensor *Tensor_view_object(PyObject *owner, nk_byte_t *data_ptr, nk_dtype
     view->rank = rank;
     view->exports = 0;
     view->device = (DLDevice) {kDLCPU, 0};
+    view->capabilities = 0;
 
     size_t numel = 1;
     for (size_t i = 0; i < NUMKONG_TENSOR_MAX_RANK; i++) {
@@ -1441,23 +1500,30 @@ static nk_byte_t *validate_out_buffer(PyObject *out_obj, nk_dtype_t out_dtype, s
     return out->data;
 }
 
-char const doc_method_copy[] =                                                        //
-    "Return a deep copy of the tensor.\n\n"                                           //
-    "Args:\n"                                                                         //
-    "  out (Tensor, optional): Pre-allocated destination of the same dtype\n"         //
-    "    and shape, C-contiguous. When given, the copy writes into it\n"              //
-    "    with no allocation and returns `out`.\n"                                     //
-    "  capabilities (int, optional): A producer's mask, like\n"                       //
-    "    nk.capabilities_enabled_metal(0), placing the copy in the unified memory\n"  //
-    "    of that device, which GPU functions write and the host reads. It then\n"     //
-    "    refuses resize() and reserve(), and frees with the tensor and its views.\n"  //
-    "    Takes no `out`.\n"                                                           //
-    "  stream (int, optional): A stream of that vendor, naming the device, or None\n" //
-    "    for the default.\n\n"                                                        //
-    "Returns:\n"                                                                      //
-    "  Tensor: Independent copy, or `out` when provided.\n\n"                         //
-    "Signature:\n"                                                                    //
-    "  >>> def copy(self, /, *, out=None, capabilities=None, stream=None): ...";
+char const doc_method_copy[] =                                                          //
+    "Return a deep copy of the tensor.\n\n"                                             //
+    "Args:\n"                                                                           //
+    "  out (Tensor, optional): Pre-allocated destination of the same dtype\n"           //
+    "    and shape, C-contiguous. When given, the copy writes into it\n"                //
+    "    with no allocation and returns `out`.\n"                                       //
+    "  capabilities (int, optional): A producer's mask, like\n"                         //
+    "    nk.capabilities_enabled_cuda(0), placing the copy in the `memory` of that\n"   //
+    "    device. It then refuses resize() and reserve(), and frees with the tensor\n"   //
+    "    and its views. Takes no `out`.\n"                                              //
+    "  memory (MemoryKind, optional): `PINNED`, the default, host memory the\n"         //
+    "    device reads and copies without staging; `DEVICE`, which only the device\n"    //
+    "    addresses; or `UNIFIED`, whose pages migrate to whichever side touches\n"      //
+    "    them. Metal and the CPU address all three from the host.\n"                    //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device,\n"  //
+    "    or None for the default. `DEVICE` memory of CUDA and ROCm needs a `Stream`.\n" //
+    "    A copy that a GPU's tensor takes part in is queued on it, so keep its\n"       //
+    "    source and target alive until synchronize(), then read it. One of strides,\n"  //
+    "    or into a tensor without `capabilities`, finishes before it returns.\n\n"      //
+    "Returns:\n"                                                                        //
+    "  Tensor: Independent copy, or `out` when provided.\n\n"                           //
+    "Signature:\n"                                                                      //
+    "  >>> def copy(self, /, *, out=None, capabilities=None,\n"                         //
+    "  ...          memory=MemoryKind.PINNED, stream=None): ...";
 
 PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *tensor = (Tensor *)self;
@@ -1465,6 +1531,8 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
     PyObject *out_obj = NULL;
     nk_capability_t capabilities = 0;
     nk_stream_t stream = NULL;
+    PyObject *stream_object = NULL;
+    nk_py_allocator_init_t initialize = NULL;
     Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     if (nargs != 0) {
         PyErr_SetString(PyExc_TypeError, "copy(*, out=None) takes no positional arguments");
@@ -1477,37 +1545,70 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
             if (!parse_capabilities_keyword(args[nargs + i], &capabilities)) return NULL;
         }
         else if (PyUnicode_CompareWithASCIIString(name, "stream") == 0) {
-            if (!parse_dispatch_keyword(name, args[nargs + i], &capabilities, &stream)) return NULL;
+            stream_object = args[nargs + i];
+            if (!parse_dispatch_keyword(name, stream_object, &capabilities, &stream)) return NULL;
+        }
+        else if (PyUnicode_CompareWithASCIIString(name, "memory") == 0) {
+            if (!parse_memory_keyword(args[nargs + i], &initialize)) return NULL;
         }
         else {
             PyErr_Format(PyExc_TypeError, "copy() got unexpected keyword argument '%S'", name);
             return NULL;
         }
     }
-    if (capabilities && out_obj && out_obj != Py_None) {
+    int const into_out = out_obj && out_obj != Py_None;
+    if (capabilities && into_out) {
         PyErr_SetString(PyExc_TypeError, "copy() takes `out` or `capabilities`, not both");
         return NULL;
     }
-    if (!tensor_on_host(tensor)) return NULL;
+    if (initialize && !capabilities) {
+        PyErr_SetString(PyExc_TypeError, "copy() takes `memory` only with `capabilities`");
+        return NULL;
+    }
 
     size_t total_elements = 1;
     for (size_t i = 0; i < tensor->rank; i++) total_elements *= (size_t)tensor->shape[i];
 
-    if (out_obj && out_obj != Py_None) {
-        nk_byte_t *out_data = validate_out_buffer(out_obj, tensor->dtype, tensor->rank, tensor->shape, 0);
-        if (!out_data) return NULL;
-        linearize_cast_into(tensor->data, tensor->dtype, out_data, tensor->dtype, tensor->rank, tensor->shape,
-                            tensor->strides, total_elements);
-        Py_INCREF(out_obj);
-        return out_obj;
+    Tensor *result = NULL;
+    if (into_out) {
+        if (!validate_out_buffer(out_obj, tensor->dtype, tensor->rank, tensor->shape, 1)) return NULL;
+        result = (Tensor *)Py_NewRef(out_obj);
     }
-
-    Tensor *result = capabilities ? Tensor_new_unified(tensor->dtype, tensor->rank, tensor->shape, capabilities, stream)
-                                  : Tensor_new(tensor->dtype, tensor->rank, tensor->shape);
+    else if (capabilities)
+        result = Tensor_new_in(tensor->dtype, tensor->rank, tensor->shape, capabilities, stream, stream_object,
+                               initialize ? initialize : nk_allocator_init_pinned_best);
+    else result = Tensor_new(tensor->dtype, tensor->rank, tensor->shape);
     if (!result) return NULL;
 
-    linearize_cast_into(tensor->data, tensor->dtype, result->data, tensor->dtype, tensor->rank, tensor->shape,
-                        tensor->strides, total_elements);
+    nk_capability_t const source_vendor = tensor_vendor(tensor), target_vendor = tensor_vendor(result);
+    nk_capability_t const vendor = source_vendor ? source_vendor : target_vendor;
+    int const contiguous = tensor_is_c_contig(tensor);
+    if (source_vendor && target_vendor && source_vendor != target_vendor) {
+        PyErr_SetString(PyExc_ValueError,
+                        "copy() between the memory of two GPU vendors needs a host copy between them");
+        Py_DECREF(result);
+        return NULL;
+    }
+    if (!contiguous && (tensor->device.device_type != kDLCPU || result->device.device_type != kDLCPU)) {
+        PyErr_SetString(PyExc_ValueError, "copy() to or from device memory needs a C-contiguous tensor");
+        Py_DECREF(result);
+        return NULL;
+    }
+    if (vendor) {
+        size_t const bytes = dimensions_to_values(tensor->dtype, total_elements) *
+                             nk_dtype_bytes_per_value(tensor->dtype);
+        nk_status_t status = nk_success_k;
+        Py_BEGIN_ALLOW_THREADS;
+        if (contiguous) status = nk_memory_copy_best(result->data, tensor->data, bytes, vendor, stream);
+        // The host copies strides itself, and heap memory may be freed before the stream gets to it
+        if (status == nk_success_k && (!contiguous || !target_vendor))
+            status = nk_stream_synchronize_best(vendor, stream);
+        Py_END_ALLOW_THREADS;
+        if (!check_status(status)) Py_CLEAR(result);
+    }
+    if (result && (!vendor || !contiguous))
+        linearize_cast_into(tensor->data, tensor->dtype, result->data, tensor->dtype, tensor->rank, tensor->shape,
+                            tensor->strides, total_elements);
     return (PyObject *)result;
 }
 
@@ -3959,6 +4060,7 @@ static PyObject *ScaledTensor_astype(PyObject *self, PyObject *dtype_arg) {
 
     nk_dtype_t target_dtype = py_object_to_nk_dtype(dtype_arg);
     if (target_dtype == nk_dtype_unknown_k) return NULL;
+    if (!tensor_on_host(scaled->elements) || !tensor_on_host(scaled->block_scales)) return NULL;
     if (nk_dtype_is_block_scaled(target_dtype)) return ScaledTensor_transcode(scaled, target_dtype);
 
     Tensor *elements = scaled->elements;
@@ -4199,14 +4301,16 @@ char const doc_method_scaled_copy[] =                                           
     "each, keeping the dtype, block size and tensor scale.\n\n"                                 //
     "Args:\n"                                                                                   //
     "  capabilities (int, optional): A producer's mask, like\n"                                 //
-    "    nk.capabilities_enabled_metal(0), placing both copies in the unified memory of\n"      //
-    "    that device, which GPU functions read and the host reads too.\n"                       //
-    "  stream (int, optional): A stream of that vendor, naming the device, or None\n"           //
-    "    for the default.\n\n"                                                                  //
+    "    nk.capabilities_enabled_metal(0), placing both copies in the `memory` of\n"            //
+    "    that device.\n"                                                                        //
+    "  memory (MemoryKind, optional): `PINNED`, the default, `DEVICE` or `UNIFIED`.\n"          //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device,\n"          //
+    "    or None for the default.\n\n"                                                          //
     "Returns:\n"                                                                                //
     "  ScaledTensor: Independent copy.\n\n"                                                     //
     "Signature:\n"                                                                              //
-    "  >>> def copy(self, /, *, capabilities=None, stream=None) -> 'ScaledTensor': ...";
+    "  >>> def copy(self, /, *, capabilities=None, memory=MemoryKind.PINNED,\n"                 //
+    "  ...          stream=None) -> 'ScaledTensor': ...";
 
 static PyObject *ScaledTensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     ScaledTensor *scaled = (ScaledTensor *)self;
@@ -4434,197 +4538,152 @@ PyObject *api_from_pointer(PyObject *self, PyObject *const *args, Py_ssize_t con
     return (PyObject *)Tensor_view_object(owner_obj, data, dtype, rank, shape, strides);
 }
 
-char const doc_empty[] =                                       //
-    "Create an uninitialized Tensor with the given shape.\n\n" //
-    "Args:\n"                                                  //
-    "  shape: Shape of the array.\n"                           //
-    "  dtype: Data type, defaulting to 'float32'.\n\n"         //
-    "Returns:\n"                                               //
-    "  Tensor: Uninitialized array.\n\n"                       //
-    "Signature:\n"                                             //
-    "  >>> def empty(shape, /, *, dtype='float32'): ...";
+/** Allocates the uninitialized Tensor that @p verb , like @c nk.empty , takes from its shape and
+ *  keywords. */
+static Tensor *tensor_from_keywords(char const *verb, PyObject *shape_obj, PyObject *const *values, PyObject *kwnames) {
+    nk_dtype_t dtype = nk_f32_k;
+    nk_capability_t capabilities = 0;
+    nk_stream_t stream = NULL;
+    PyObject *stream_object = NULL;
+    nk_py_allocator_init_t initialize = NULL;
+    Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
+    for (Py_ssize_t i = 0; i < nkw; i++) {
+        PyObject *name = PyTuple_GetItem(kwnames, i);
+        if (PyUnicode_CompareWithASCIIString(name, "dtype") == 0) {
+            dtype = py_object_to_nk_dtype(values[i]);
+            if (dtype == nk_dtype_unknown_k) return NULL;
+        }
+        else if (PyUnicode_CompareWithASCIIString(name, "memory") == 0) {
+            if (!parse_memory_keyword(values[i], &initialize)) return NULL;
+        }
+        else if (PyUnicode_CompareWithASCIIString(name, "stream") == 0) {
+            if (values[i] != Py_None) stream_object = values[i];
+            if (!parse_dispatch_keyword(name, values[i], &capabilities, &stream)) return NULL;
+        }
+        else if (!parse_dispatch_keyword(name, values[i], &capabilities, &stream)) return NULL;
+    }
+    if (!capabilities && (initialize || stream_object)) {
+        PyErr_Format(PyExc_TypeError, "%s() takes `memory` and `stream` only with `capabilities`", verb);
+        return NULL;
+    }
+
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    size_t rank;
+    if (!parse_shape(shape_obj, shape, &rank)) return NULL;
+    if (!capabilities) return Tensor_new(dtype, rank, shape);
+    return Tensor_new_in(dtype, rank, shape, capabilities, stream, stream_object,
+                         initialize ? initialize : nk_allocator_init_pinned_best);
+}
+
+/** As @ref tensor_from_keywords , but refuses memory only a GPU reaches, for the CPU to fill. */
+static Tensor *tensor_to_fill_from_keywords(char const *verb, PyObject *shape_obj, PyObject *const *values,
+                                            PyObject *kwnames) {
+    Tensor *tensor = tensor_from_keywords(verb, shape_obj, values, kwnames);
+    if (!tensor || tensor->device.device_type == kDLCPU) return tensor;
+    Py_DECREF(tensor);
+    PyErr_Format(PyExc_BufferError,
+                 "%s() fills on the CPU, which can't write device memory; copy() a host tensor there", verb);
+    return NULL;
+}
+
+char const doc_empty[] =                                                                //
+    "Create an uninitialized Tensor with the given shape.\n\n"                          //
+    "Args:\n"                                                                           //
+    "  shape: Shape of the array.\n"                                                    //
+    "  dtype: Data type, defaulting to 'float32'.\n"                                    //
+    "  capabilities (int, optional): A producer's mask, like\n"                         //
+    "    nk.capabilities_enabled_cuda(0), allocating in the `memory` of that device\n"  //
+    "    as Tensor.copy() does, and refusing resize() and reserve().\n"                 //
+    "  memory (MemoryKind, optional): `PINNED`, the default, `DEVICE` or `UNIFIED`.\n"  //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device,\n"  //
+    "    or None for the default. `DEVICE` memory of CUDA and ROCm needs a `Stream`,\n" //
+    "    and is allocated in its order.\n\n"                                            //
+    "Returns:\n"                                                                        //
+    "  Tensor: Uninitialized array.\n\n"                                                //
+    "Signature:\n"                                                                      //
+    "  >>> def empty(shape, /, *, dtype='float32', capabilities=None,\n"                //
+    "  ...           memory=MemoryKind.PINNED, stream=None): ...";
 
 PyObject *api_empty(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
-    PyObject *shape_obj = NULL, *dtype_obj = NULL;
-    Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
-
-    if (nargs + nkw < 1 || nargs + nkw > 2 || nargs > 1) {
-        PyErr_SetString(PyExc_TypeError, "empty(shape, *, dtype='float32')");
-        return NULL;
-    }
-
-    shape_obj = args[0];
-    for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *key = PyTuple_GetItem(kwnames, i);
-        if (PyUnicode_CompareWithASCIIString(key, "dtype") == 0) dtype_obj = args[nargs + i];
-        else {
-            PyErr_Format(PyExc_TypeError, "empty() unexpected keyword: %S", key);
-            return NULL;
-        }
-    }
-
-    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
-    size_t rank;
-    if (!parse_shape(shape_obj, shape, &rank)) return NULL;
-
-    nk_dtype_t dtype = nk_f32_k;
-    if (dtype_obj) {
-        dtype = py_object_to_nk_dtype(dtype_obj);
-        if (dtype == nk_dtype_unknown_k) return NULL;
-    }
-
-    return (PyObject *)Tensor_new(dtype, rank, shape);
+    if (nargs != 1)
+        return PyErr_Format(PyExc_TypeError, "empty() takes a shape and keywords, got %zd arguments", nargs);
+    return (PyObject *)tensor_from_keywords("empty", args[0], args + nargs, kwnames);
 }
 
-char const doc_zeros[] =                               //
-    "Create a Tensor filled with zeros.\n\n"           //
-    "Args:\n"                                          //
-    "  shape: Shape of the array.\n"                   //
-    "  dtype: Data type, defaulting to 'float32'.\n\n" //
-    "Returns:\n"                                       //
-    "  Tensor: Array of zeros.\n\n"                    //
-    "Signature:\n"                                     //
-    "  >>> def zeros(shape, /, *, dtype='float32'): ...";
+char const doc_zeros[] =                                                      //
+    "Create a Tensor filled with zeros.\n\n"                                  //
+    "Args:\n"                                                                 //
+    "  shape: Shape of the array.\n"                                          //
+    "  dtype: Data type, defaulting to 'float32'.\n"                          //
+    "  capabilities, memory, stream: As in empty(), but the CPU writes the\n" //
+    "    values, so CUDA and ROCm `DEVICE` memory raises BufferError.\n\n"    //
+    "Returns:\n"                                                              //
+    "  Tensor: Array of zeros.\n\n"                                           //
+    "Signature:\n"                                                            //
+    "  >>> def zeros(shape, /, *, dtype='float32', capabilities=None,\n"      //
+    "  ...           memory=MemoryKind.PINNED, stream=None): ...";
 
 PyObject *api_zeros(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
-    PyObject *shape_obj = NULL, *dtype_obj = NULL;
-    Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
-
-    if (nargs + nkw < 1 || nargs + nkw > 2 || nargs > 1) {
-        PyErr_SetString(PyExc_TypeError, "zeros(shape, *, dtype='float32')");
-        return NULL;
-    }
-
-    shape_obj = args[0];
-    for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *key = PyTuple_GetItem(kwnames, i);
-        if (PyUnicode_CompareWithASCIIString(key, "dtype") == 0) dtype_obj = args[nargs + i];
-        else {
-            PyErr_Format(PyExc_TypeError, "zeros() unexpected keyword: %S", key);
-            return NULL;
-        }
-    }
-
-    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
-    size_t rank;
-    if (!parse_shape(shape_obj, shape, &rank)) return NULL;
-
-    nk_dtype_t dtype = nk_f32_k;
-    if (dtype_obj) {
-        dtype = py_object_to_nk_dtype(dtype_obj);
-        if (dtype == nk_dtype_unknown_k) return NULL;
-    }
-
-    Tensor *result = Tensor_new(dtype, rank, shape);
+    if (nargs != 1)
+        return PyErr_Format(PyExc_TypeError, "zeros() takes a shape and keywords, got %zd arguments", nargs);
+    Tensor *result = tensor_to_fill_from_keywords("zeros", args[0], args + nargs, kwnames);
     if (!result) return NULL;
 
-    size_t const total = shape_numel_(rank, shape);
-    memset(result->data, 0, dimensions_to_values(dtype, total) * nk_dtype_bytes_per_value(dtype));
+    size_t const total = shape_numel_(result->rank, result->shape);
+    if (total)
+        memset(result->data, 0, dimensions_to_values(result->dtype, total) * nk_dtype_bytes_per_value(result->dtype));
 
     return (PyObject *)result;
 }
 
-char const doc_ones[] =                                //
-    "Create a Tensor filled with ones.\n\n"            //
-    "Args:\n"                                          //
-    "  shape: Shape of the array.\n"                   //
-    "  dtype: Data type, defaulting to 'float32'.\n\n" //
-    "Returns:\n"                                       //
-    "  Tensor: Array of ones.\n\n"                     //
-    "Signature:\n"                                     //
-    "  >>> def ones(shape, /, *, dtype='float32'): ...";
+char const doc_ones[] =                                                       //
+    "Create a Tensor filled with ones.\n\n"                                   //
+    "Args:\n"                                                                 //
+    "  shape: Shape of the array.\n"                                          //
+    "  dtype: Data type, defaulting to 'float32'.\n"                          //
+    "  capabilities, memory, stream: As in empty(), but the CPU writes the\n" //
+    "    values, so CUDA and ROCm `DEVICE` memory raises BufferError.\n\n"    //
+    "Returns:\n"                                                              //
+    "  Tensor: Array of ones.\n\n"                                            //
+    "Signature:\n"                                                            //
+    "  >>> def ones(shape, /, *, dtype='float32', capabilities=None,\n"       //
+    "  ...          memory=MemoryKind.PINNED, stream=None): ...";
 
 PyObject *api_ones(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
-    PyObject *shape_obj = NULL, *dtype_obj = NULL;
-    Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
-
-    if (nargs + nkw < 1 || nargs + nkw > 2 || nargs > 1) {
-        PyErr_SetString(PyExc_TypeError, "ones(shape, *, dtype='float32')");
-        return NULL;
-    }
-
-    shape_obj = args[0];
-    for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *key = PyTuple_GetItem(kwnames, i);
-        if (PyUnicode_CompareWithASCIIString(key, "dtype") == 0) dtype_obj = args[nargs + i];
-        else {
-            PyErr_Format(PyExc_TypeError, "ones() unexpected keyword: %S", key);
-            return NULL;
-        }
-    }
-
-    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
-    size_t rank;
-    if (!parse_shape(shape_obj, shape, &rank)) return NULL;
-
-    nk_dtype_t dtype = nk_f32_k;
-    if (dtype_obj) {
-        dtype = py_object_to_nk_dtype(dtype_obj);
-        if (dtype == nk_dtype_unknown_k) return NULL;
-    }
-
-    Tensor *result = Tensor_new(dtype, rank, shape);
-    if (!result) return NULL;
-
-    if (!tensor_fill_affine(result, 1.0, 0.0)) return NULL;
+    if (nargs != 1) return PyErr_Format(PyExc_TypeError, "ones() takes a shape and keywords, got %zd arguments", nargs);
+    Tensor *result = tensor_to_fill_from_keywords("ones", args[0], args + nargs, kwnames);
+    if (!result || !tensor_fill_affine(result, 1.0, 0.0)) return NULL;
     return (PyObject *)result;
 }
 
-char const doc_full[] =                                //
-    "Create a Tensor filled with a given value.\n\n"   //
-    "Args:\n"                                          //
-    "  shape: Shape of the array.\n"                   //
-    "  fill_value: Value to fill the array with.\n"    //
-    "  dtype: Data type, defaulting to 'float32'.\n\n" //
-    "Returns:\n"                                       //
-    "  Tensor: Array filled with fill_value.\n\n"      //
-    "Signature:\n"                                     //
-    "  >>> def full(shape, fill_value, /, *, dtype='float32'): ...";
+char const doc_full[] =                                                             //
+    "Create a Tensor filled with a given value.\n\n"                                //
+    "Args:\n"                                                                       //
+    "  shape: Shape of the array.\n"                                                //
+    "  fill_value: Value to fill the array with.\n"                                 //
+    "  dtype: Data type, defaulting to 'float32'.\n"                                //
+    "  capabilities, memory, stream: As in empty(), but the CPU writes the\n"       //
+    "    values, so CUDA and ROCm `DEVICE` memory raises BufferError.\n\n"          //
+    "Returns:\n"                                                                    //
+    "  Tensor: Array filled with fill_value.\n\n"                                   //
+    "Signature:\n"                                                                  //
+    "  >>> def full(shape, fill_value, /, *, dtype='float32', capabilities=None,\n" //
+    "  ...          memory=MemoryKind.PINNED, stream=None): ...";
 
 PyObject *api_full(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
-    PyObject *shape_obj = NULL, *fill_obj = NULL, *dtype_obj = NULL;
-    Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
-
-    if (nargs + nkw < 2 || nargs + nkw > 3 || nargs > 2) {
-        PyErr_SetString(PyExc_TypeError, "full(shape, fill_value, *, dtype='float32')");
-        return NULL;
-    }
-
-    shape_obj = args[0];
-    fill_obj = args[1];
-    for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *key = PyTuple_GetItem(kwnames, i);
-        if (PyUnicode_CompareWithASCIIString(key, "dtype") == 0) dtype_obj = args[nargs + i];
-        else {
-            PyErr_Format(PyExc_TypeError, "full() unexpected keyword: %S", key);
-            return NULL;
-        }
-    }
-
+    if (nargs != 2)
+        return PyErr_Format(PyExc_TypeError, "full() takes a shape, a value and keywords, got %zd arguments", nargs);
     nk_f64_t fill_value;
-    if (!py_number_to_f64(fill_obj, &fill_value)) {
+    if (!py_number_to_f64(args[1], &fill_value)) {
         PyErr_SetString(PyExc_TypeError, "fill_value must be a number");
         return NULL;
     }
-
-    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
-    size_t rank;
-    if (!parse_shape(shape_obj, shape, &rank)) return NULL;
-
-    nk_dtype_t dtype = nk_f32_k;
-    if (dtype_obj) {
-        dtype = py_object_to_nk_dtype(dtype_obj);
-        if (dtype == nk_dtype_unknown_k) return NULL;
-    }
-
-    Tensor *result = Tensor_new(dtype, rank, shape);
-    if (!result) return NULL;
-
-    if (!tensor_fill_affine(result, fill_value, 0.0)) return NULL;
+    Tensor *result = tensor_to_fill_from_keywords("full", args[0], args + nargs, kwnames);
+    if (!result || !tensor_fill_affine(result, fill_value, 0.0)) return NULL;
     return (PyObject *)result;
 }
 

@@ -215,20 +215,20 @@ NUMKONG_API nk_status_t nk_allocator_init_unified_best(nk_allocator_t *allocator
 
 NUMKONG_API nk_status_t nk_allocator_init_device_best(nk_allocator_t *allocator, nk_capability_t capabilities) {
     switch (nk_capability_group_of_(capabilities)) {
-    case nk_capability_group_cpu_k: return nk_missing_kernel_k;
+    case nk_capability_group_cpu_k: return nk_allocator_init_heap(allocator, nk_default_alignment_k);
     case nk_capability_group_cuda_k: return nk_allocator_init_device_cuda(allocator);
     case nk_capability_group_rocm_k: return nk_allocator_init_device_rocm(allocator);
-    case nk_capability_group_metal_k: return nk_allocator_init_unified_metal(allocator);
+    case nk_capability_group_metal_k: return nk_allocator_init_device_metal(allocator);
     default: return nk_missing_gpu_k;
     }
 }
 
 NUMKONG_API nk_status_t nk_allocator_init_pinned_best(nk_allocator_t *allocator, nk_capability_t capabilities) {
     switch (nk_capability_group_of_(capabilities)) {
-    case nk_capability_group_cpu_k: return nk_missing_kernel_k;
+    case nk_capability_group_cpu_k: return nk_allocator_init_heap(allocator, nk_default_alignment_k);
     case nk_capability_group_cuda_k: return nk_allocator_init_pinned_cuda(allocator);
     case nk_capability_group_rocm_k: return nk_allocator_init_pinned_rocm(allocator);
-    case nk_capability_group_metal_k: return nk_allocator_init_unified_metal(allocator);
+    case nk_capability_group_metal_k: return nk_allocator_init_pinned_metal(allocator);
     default: return nk_missing_gpu_k;
     }
 }
@@ -244,13 +244,24 @@ NUMKONG_API nk_status_t nk_memory_allocate_unified_best(nk_size_t bytes, void **
     }
 }
 
-NUMKONG_API nk_status_t nk_memory_free_unified_best(void *pointer, nk_size_t bytes, nk_capability_t capabilities,
-                                                    nk_stream_t stream) {
+NUMKONG_API void nk_memory_free_unified_best(void *pointer, nk_size_t bytes, nk_capability_t capabilities,
+                                             nk_stream_t stream) {
     switch (nk_capability_group_of_(capabilities)) {
-    case nk_capability_group_cpu_k: return nk_memory_free_unified_serial(pointer, bytes, stream);
-    case nk_capability_group_cuda_k: return nk_memory_free_unified_cuda(pointer, bytes, stream);
-    case nk_capability_group_rocm_k: return nk_memory_free_unified_rocm(pointer, bytes, stream);
-    case nk_capability_group_metal_k: return nk_memory_free_unified_metal(pointer, bytes, stream);
+    case nk_capability_group_cpu_k: nk_memory_free_unified_serial(pointer, bytes, stream); break;
+    case nk_capability_group_cuda_k: nk_memory_free_unified_cuda(pointer, bytes, stream); break;
+    case nk_capability_group_rocm_k: nk_memory_free_unified_rocm(pointer, bytes, stream); break;
+    case nk_capability_group_metal_k: nk_memory_free_unified_metal(pointer, bytes, stream); break;
+    default: break;
+    }
+}
+
+NUMKONG_API nk_status_t nk_memory_copy_best(void *target, void const *source, nk_size_t bytes,
+                                            nk_capability_t capabilities, nk_stream_t stream) {
+    switch (nk_capability_group_of_(capabilities)) {
+    case nk_capability_group_cpu_k: return nk_memory_copy_serial(target, source, bytes, stream);
+    case nk_capability_group_cuda_k: return nk_memory_copy_cuda(target, source, bytes, stream);
+    case nk_capability_group_rocm_k: return nk_memory_copy_rocm(target, source, bytes, stream);
+    case nk_capability_group_metal_k: return nk_memory_copy_metal(target, source, bytes, stream);
     default: return nk_missing_gpu_k;
     }
 }

@@ -16,7 +16,7 @@
 #include <type_traits> // `std::is_same_v`
 
 #include "numkong/maxsim.h"    // `nk_maxsim_pack_size_bf16_best`
-#include "numkong/devices.hpp" // `default_capabilities`
+#include "numkong/devices.hpp" // `stream`
 #include "numkong/tensor.hpp"  // `matrix_view`
 
 namespace ashvardanian::numkong {
@@ -25,17 +25,17 @@ namespace ashvardanian::numkong {
  *  @brief Estimates the memory requirements for a maxsim packed vector set.
  *  @param[in] vector_count Number of vectors to pack.
  *  @param[in] depth Number of dimensions per vector.
- *  @param[in] capabilities Capabilities to pick from.
- *  @return Size in bytes of the pack @c maxsim_pack writes with the same @p capabilities.
+ *  @param[in] stream The stream to pack on, the CPU's by default.
+ *  @return Size in bytes of the pack @c maxsim_pack writes with the same @p stream.
  *
  *  @tparam value_type_ The input type, @c bf16_t, @c f32_t or @c f16_t.
  */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<std::size_t> maxsim_pack_size(std::size_t vector_count, std::size_t depth,
-                                       nk_capability_t capabilities = default_capabilities()) noexcept {
-    auto const call = [vector_count, depth, capabilities](auto kernel) {
+                                       stream<vendor_> const &stream = {}) noexcept {
+    auto const call = [vector_count, depth, &stream](auto kernel) {
         nk_workspace_t workspace {};
-        status_t const status = static_cast<status_t>(kernel(vector_count, depth, capabilities, &workspace));
+        status_t const status = static_cast<status_t>(kernel(vector_count, depth, stream.capabilities(), &workspace));
         return expected<std::size_t> {static_cast<std::size_t>(workspace.device.fastest_bytes), status};
     };
     if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_maxsim_pack_size_bf16_best);
@@ -72,9 +72,10 @@ class maxsim_packed_matrix {
     vector<byte_t, byte_allocator_t> storage_;
 
     template <a_numeric_dtype pack_value_type_, typename pack_allocator_type_,
-              a_const_matrix_of<pack_value_type_> matrix_type_>
+              a_const_matrix_of<pack_value_type_> matrix_type_, nk_capability_t vendor_>
+        requires a_reachable_allocator_<pack_allocator_type_, vendor_>
     friend status_t maxsim_pack(matrix_type_ const &, maxsim_packed_matrix<pack_value_type_, pack_allocator_type_> &,
-                                nk_capability_t, nk_stream_t) noexcept;
+                                stream<vendor_> const &) noexcept;
 
   public:
     using value_type = value_type_;
@@ -99,23 +100,26 @@ class maxsim_packed_matrix {
     /** Storage available to @c maxsim_pack without moving the buffer. */
     std::size_t capacity_bytes() const noexcept { return storage_.capacity(); }
 
-    /** Grows the buffer to at least @p bytes while preserving the current pack. Copying a
-     *  live pack requires host-accessible storage and all prior reads and writes to finish.
-     *  A failed allocation leaves the pack untouched. */
-    status_t reserve(std::size_t bytes) noexcept { return storage_.reserve(bytes); }
+    /** Grows the buffer to at least @p bytes while preserving the current pack, which the host
+     *  copies once all prior reads and writes finish. A failed allocation leaves it untouched. */
+    status_t reserve(std::size_t bytes) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return storage_.reserve(bytes);
+    }
 };
 
 /** Reads the vector count and depth from the header. An empty owner returns
- *  @c unexpected_dimensions_k, a pack for another target @c pack_mismatch_k. */
-template <a_numeric_dtype value_type_, typename allocator_type_>
+ *  @c unexpected_dimensions_k. */
+template <a_numeric_dtype value_type_, typename allocator_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
+    requires a_reachable_allocator_<allocator_type_, vendor_>
 expected<maxsim_packed_shape_t> maxsim_packed_shape(maxsim_packed_matrix<value_type_, allocator_type_> const &packed,
-                                                    nk_capability_t capabilities = default_capabilities(),
-                                                    nk_stream_t stream = nullptr) noexcept {
+                                                    stream<vendor_> const &stream = {}) noexcept {
     if (packed.empty()) return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&packed, capabilities, stream](auto kernel) {
+    auto const call = [&packed, &stream](auto kernel) {
         maxsim_packed_shape_t shape {};
         status_t const status = static_cast<status_t>(
-            kernel(packed.data(), &shape.vectors, &shape.depth, capabilities, stream));
+            kernel(packed.data(), &shape.vectors, &shape.depth, stream.capabilities(), stream.get()));
         return expected<maxsim_packed_shape_t> {shape, status};
     };
     if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_maxsim_packed_shape_bf16_best);
@@ -129,8 +133,7 @@ expected<maxsim_packed_shape_t> maxsim_packed_shape(maxsim_packed_matrix<value_t
  *  @param[in] vectors A row-major @b [vector_count,depth] matrix with contiguous values in each
  *      row. Packing fuses no transposition, so depth-major vectors need a transposing pass first.
  *  @param[out] packed The owner to fill; its storage grows to @c maxsim_pack_size bytes.
- *  @param[in] capabilities Capabilities to pack for, which every consumer of the pack uses too.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default; every consumer of the pack uses the same capabilities.
  *
  *  Finish outstanding reads before repacking. The storage is independent of @p vectors
  *  once packing completes. A kernel failure leaves the owner empty and ready for retry.
@@ -139,19 +142,21 @@ expected<maxsim_packed_shape_t> maxsim_packed_shape(maxsim_packed_matrix<value_t
  *  - @c unexpected_dimensions_k A rank other than two, strided values or a negative row stride.
  *  - The first failure of @c maxsim_pack_size, the allocation or the pack kernel.
  */
-template <a_numeric_dtype value_type_, typename allocator_type_, a_const_matrix_of<value_type_> matrix_type_>
+template <a_numeric_dtype value_type_, typename allocator_type_, a_const_matrix_of<value_type_> matrix_type_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
+    requires a_reachable_allocator_<allocator_type_, vendor_>
 status_t maxsim_pack(matrix_type_ const &vectors, maxsim_packed_matrix<value_type_, allocator_type_> &packed,
-                     nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+                     stream<vendor_> const &stream = {}) noexcept {
     if (vectors.rank() != 2 || vectors.stride_bytes(1) != sizeof(value_type_) || vectors.stride_bytes(0) < 0)
         return status_t::unexpected_dimensions_k;
-    auto const [bytes, size_status] = maxsim_pack_size<value_type_>(vectors.extent(0), vectors.extent(1), capabilities);
+    auto const [bytes, size_status] = maxsim_pack_size<value_type_>(vectors.extent(0), vectors.extent(1), stream);
     if (failed(size_status)) return size_status;
-    if (status_t const status = packed.storage_.reserve(bytes); failed(status)) return status;
-    if (status_t const status = packed.storage_.resize(bytes); failed(status)) return status;
-    auto const call = [&vectors, &packed, capabilities, stream](auto kernel) {
-        status_t const status = static_cast<status_t>(kernel(vectors.raw_values_data(), vectors.extent(0),
-                                                             vectors.extent(1), vectors.stride_bytes(0),
-                                                             packed.storage_.data(), capabilities, stream));
+    if (status_t const status = packed.storage_.resize_uninitialized(bytes, stream.get()); failed(status))
+        return status;
+    auto const call = [&vectors, &packed, &stream](auto kernel) {
+        status_t const status = static_cast<status_t>(
+            kernel(vectors.raw_values_data(), vectors.extent(0), vectors.extent(1), vectors.stride_bytes(0),
+                   packed.storage_.data(), stream.capabilities(), stream.get()));
         if (failed(status)) packed.storage_.clear();
         return status;
     };
@@ -162,26 +167,28 @@ status_t maxsim_pack(matrix_type_ const &vectors, maxsim_packed_matrix<value_typ
 }
 
 /**
- *  @brief MaxSim late interaction on vectors packed for the same @p capabilities:
+ *  @brief MaxSim late interaction on vectors packed with the same capabilities:
  *      Σᵢ minⱼ angular(qᵢ, dⱼ).
  *  @param[in] queries Query vectors from @c maxsim_pack.
  *  @param[in] documents Document vectors from @c maxsim_pack.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return The sum of per-query minimum angular distances; @c unexpected_dimensions_k for an empty
- *      pack, and the kernel's status for mismatched depths or a pack for another target.
+ *      pack, and the kernel's status for mismatched depths.
  */
-template <a_numeric_dtype value_type_, typename query_allocator_type_, typename document_allocator_type_>
+template <a_numeric_dtype value_type_, typename query_allocator_type_, typename document_allocator_type_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
+    requires a_reachable_allocator_<query_allocator_type_, vendor_> &&
+             a_reachable_allocator_<document_allocator_type_, vendor_>
 expected<typename value_type_::maxsim_result_t> maxsim(
     maxsim_packed_matrix<value_type_, query_allocator_type_> const &queries,
     maxsim_packed_matrix<value_type_, document_allocator_type_> const &documents,
-    nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+    stream<vendor_> const &stream = {}) noexcept {
     using result_t = typename value_type_::maxsim_result_t;
     if (queries.empty() || documents.empty()) return {result_t {}, status_t::unexpected_dimensions_k};
-    auto const call = [&queries, &documents, capabilities, stream](auto kernel) {
+    auto const call = [&queries, &documents, &stream](auto kernel) {
         result_t result {};
         status_t const status = static_cast<status_t>(
-            kernel(queries.data(), documents.data(), &result.raw_, capabilities, stream));
+            kernel(queries.data(), documents.data(), &result.raw_, stream.capabilities(), stream.get()));
         return expected<result_t> {result, status};
     };
     if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_maxsim_packed_bf16_best);

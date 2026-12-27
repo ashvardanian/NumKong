@@ -46,11 +46,11 @@ func (p DotsPackedMatrix) Bytes() []byte { return p.data }
 // no pack and returns an error.
 func (p DotsPackedMatrix) Shape() (DotsPackedShape, error) {
 	if len(p.data) == 0 {
-		return DotsPackedShape{}, statusError(C.nk_pack_mismatch_k)
+		return DotsPackedShape{}, statusError(C.nk_unexpected_dimensions_k)
 	}
 	var columns, depth C.nk_size_t
 	blob := unsafe.Pointer(&p.data[0])
-	status := C.nk_status_t(C.nk_pack_mismatch_k)
+	status := C.nk_status_t(C.nk_missing_kernel_k)
 	switch p.dtype {
 	case C.nk_f64_k:
 		status = C.nk_dots_packed_shape_f64_best(blob, &columns, &depth, C.nk_cap_cpus_k, nil)
@@ -74,7 +74,7 @@ func (p DotsPackedMatrix) Shape() (DotsPackedShape, error) {
 // depth and output holds rows rows of its columns.
 func (p DotsPackedMatrix) checkedShape(dtype C.nk_dtype_t, rows, input, output int) (columns, depth int, err error) {
 	if p.dtype != dtype {
-		return 0, 0, statusError(C.nk_pack_mismatch_k)
+		return 0, 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	shape, err := p.Shape()
 	if err != nil {
@@ -132,7 +132,7 @@ func newDotsPackedMatrix(dtype C.nk_dtype_t, b unsafe.Pointer, length, columns, 
 	n, k := C.nk_size_t(columns), C.nk_size_t(depth)
 	stride := k * C.nk_size_t(C.nk_dtype_bits(dtype)) / 8
 	var workspace C.nk_workspace_t
-	status := C.nk_status_t(C.nk_pack_mismatch_k)
+	status := C.nk_status_t(C.nk_missing_kernel_k)
 	switch dtype {
 	case C.nk_f64_k:
 		status = C.nk_dots_pack_size_f64_best(n, k, C.nk_cap_cpus_k, &workspace)
@@ -193,7 +193,7 @@ func newDotsPackedMatrixTransposed(dtype C.nk_dtype_t, b unsafe.Pointer, length,
 	n, k := C.nk_size_t(columns), C.nk_size_t(depth)
 	stride := n * C.nk_size_t(C.nk_dtype_bits(dtype)/8)
 	var workspace C.nk_workspace_t
-	status := C.nk_status_t(C.nk_pack_mismatch_k)
+	status := C.nk_status_t(C.nk_missing_kernel_k)
 	switch dtype {
 	case C.nk_f32_k:
 		status = C.nk_dots_pack_size_f32_best(n, k, C.nk_cap_cpus_k, &workspace)
@@ -260,7 +260,7 @@ func dotsPacked(dtype C.nk_dtype_t, a unsafe.Pointer, aLength int, b DotsPackedM
 	}
 	packed := unsafe.Pointer(&b.data[0])
 	m, n, k := C.nk_size_t(rows), C.nk_size_t(columns), C.nk_size_t(depth)
-	status := C.nk_status_t(C.nk_pack_mismatch_k)
+	status := C.nk_status_t(C.nk_missing_kernel_k)
 	switch dtype {
 	case C.nk_f64_k:
 		status = C.nk_dots_packed_f64_best((*C.nk_f64_t)(a), packed, (*C.nk_f64_t)(c), m, n, k, k*8, n*8, nil, 0,
@@ -357,7 +357,7 @@ func dotsPackedGradients(dtype C.nk_dtype_t, a unsafe.Pointer, length int, bTran
 		return statusError(C.nk_dots_packed_gradients_f16_best(cGradientValues, (*C.nk_f16_t)(a), bGradientValues,
 			m, n, k, n*4, k*2, k*4, scratch, workspace.device.fastest_bytes, C.nk_cap_cpus_k, nil))
 	}
-	return statusError(C.nk_pack_mismatch_k)
+	return statusError(C.nk_missing_kernel_k)
 }
 
 // endregion

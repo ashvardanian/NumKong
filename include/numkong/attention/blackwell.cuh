@@ -3101,8 +3101,8 @@ NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_cross_operand_t
 
 #pragma region Attention Macros
 
-/** Generates a device pack recording the @p isa_suffix capability: both planes position-major for
- *  the tile's depths, the @c cuda layout past them for the fallback kernel. */
+/** Generates a device pack for @p isa_suffix: both planes position-major for the tile's depths, the
+ *  @c cuda layout past them for the fallback kernel. */
 #define nk_define_attention_pack_blackwell_(input_type_name, isa_suffix, input_value_type)                            \
     static __global__ void __launch_bounds__(nk_attention_pack_threads_k, 1)                                          \
         nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_(                                                 \
@@ -3128,7 +3128,7 @@ NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_cross_operand_t
         nk_cross_operand_t const value = {values, NUMKONG_NULL, 0, NUMKONG_NULL};                                     \
         return nk_attention_pack_launch_cuda_(                                                                        \
             (void const *)nk_attention_pack_directory_##isa_suffix##_kernel_,                                         \
-            (void const *)nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_, nk_cap_##isa_suffix##_k,      \
+            (void const *)nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_,                               \
             nk_attention_row_bytes_simt_(nk_##input_type_name##_k, depth), &key, &value, key_value_head_count, depth, \
             key_offsets, key_lengths, segment_count, key_stride, value_stride, key_value_packed, tasks_begin,         \
             tasks_end, stream);                                                                                       \
@@ -3692,10 +3692,9 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
     nk_attention_pack_directory_blackwell_kernel_(unsigned char *packed, nk_size_t key_value_head_count,
                                                   nk_size_t depth, nk_u32_t const *key_offsets,
                                                   nk_u32_t const *key_lengths, nk_size_t segment_count,
-                                                  nk_size_t row_bytes, nk_size_t directory_bytes,
-                                                  nk_capability_t capability) {
+                                                  nk_size_t row_bytes, nk_size_t directory_bytes) {
     nk_attention_pack_directory_cuda_(packed, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                      row_bytes, directory_bytes, capability);
+                                      row_bytes, directory_bytes);
 }
 
 #pragma region BF16
@@ -3794,7 +3793,7 @@ NUMKONG_API nk_status_t nk_attention_pack_i8_blackwell(nk_size_t key_value_head_
     nk_cross_operand_t const value = {values, NUMKONG_NULL, 0, NUMKONG_NULL};
     return nk_attention_pack_launch_cuda_(
         (void const *)nk_attention_pack_directory_blackwell_kernel_,
-        (void const *)nk_attention_pack_i8_blackwell_kernel_, nk_cap_blackwell_k,
+        (void const *)nk_attention_pack_i8_blackwell_kernel_,
         nk_size_round_up_to_multiple_(depth * nk_attention_pack_element_bytes_i8_blackwell_(depth),
                                       nk_attention_step_bytes_k),
         &key, &value, key_value_head_count, depth, key_offsets, key_lengths, segment_count, key_stride, value_stride,

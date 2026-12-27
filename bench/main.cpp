@@ -24,50 +24,39 @@
 
 using namespace ashvardanian::numkong::bench;
 
-/** The devices @c NUMWARS_DEVICES names, or the first of each kind found when it is unset. */
-static std::vector<nk::device_t> selected_devices(bench_settings_t const &env) {
-    std::optional<std::vector<device_selection_t>> const &requested = env.devices;
-    std::vector<nk::device_t> devices;
+/** The devices @c NUMWARS_DEVICES names, or the first of each vendor found when it is unset. */
+static std::vector<gpu_t> selected_devices(bench_settings_t const &env) {
+    std::vector<gpu_t> found;
     if constexpr (NUMKONG_HEADER_ONLY) {
-        if (requested) {
+        if (env.devices) {
             fmt::println(stderr, "This header-only executable accepts only CPU workloads");
             std::exit(1);
         }
-        return devices;
+        return found;
     }
-    if (requested) {
-        for (device_selection_t const &selection : *requested) {
-            auto const device = nk::device_t::make(selection.backend, selection.ordinal);
-            if (!device) {
-                fmt::println(stderr, "{}:{}: {}", device_name(selection.backend), selection.ordinal,
-                             nk::status_name(device.status));
-                std::exit(1);
-            }
-            devices.push_back(device.value);
+    nk_capability_t enabled = 0;
+    if (!env.devices) {
+        for (gpu_vendor_t const &vendor : gpu_vendors)
+            if (vendor.enabled(0, &enabled) == nk_success_k) found.push_back({vendor, 0});
+        return found;
+    }
+    for (gpu_t const &gpu : *env.devices)
+        if (nk_status_t const status = gpu.vendor.enabled(gpu.ordinal, &enabled); status != nk_success_k) {
+            fmt::println(stderr, "{}:{}: {}", gpu.vendor.name, gpu.ordinal, nk_status_name(status));
+            std::exit(1);
         }
-    }
-    else {
-        for (nk::device_kind_t kind :
-             {nk::device_kind_t::cuda_k, nk::device_kind_t::rocm_k, nk::device_kind_t::metal_k})
-            if (auto device = nk::device_t::make(kind, 0)) devices.push_back(device.value);
-    }
-    return devices;
+    return *env.devices;
 }
 
-static nk::status_t bench_device(bench_settings_t const &env, nk::device_t device) {
-    auto const capabilities = device.capabilities_enabled();
-    if (!capabilities) return capabilities.status;
-    auto [stream, stream_status] = nk::stream_t::make(device);
-    if (nk::failed(stream_status)) return stream_status;
-    auto [memory, memory_status] = nk::allocator<char>::make(capabilities.value, stream.get(),
-                                                             nk_allocator_init_device_best);
-    if (nk::failed(memory_status)) return memory_status;
-    fmt::println("- {}:{}: {}", device_name(device.kind()), device.ordinal(), capability_names_t {capabilities.value});
-    device_backend_t const runtime {device, capabilities.value, memory};
-    switch (device.kind()) {
-    case nk::device_kind_t::cuda_k: return bench_cross_cuda(env, runtime);
-    case nk::device_kind_t::rocm_k: return bench_cross_rocm(env, runtime);
-    case nk::device_kind_t::metal_k: return bench_cross_metal(env, runtime);
+static nk::status_t bench_device(bench_settings_t const &env, gpu_t const &gpu) {
+    nk_capability_t capabilities = 0;
+    if (nk_status_t const status = gpu.vendor.enabled(gpu.ordinal, &capabilities); status != nk_success_k)
+        return static_cast<nk::status_t>(status);
+    fmt::println("- {}:{}: {}", gpu.vendor.name, gpu.ordinal, capability_names_t {capabilities});
+    switch (gpu.vendor.capability) {
+    case nk_cap_cuda_k: return bench_cross_cuda(env, gpu.ordinal);
+    case nk_cap_rocm_k: return bench_cross_rocm(env, gpu.ordinal);
+    case nk_cap_metal_k: return bench_cross_metal(env, gpu.ordinal);
     default: return nk::status_t::missing_gpu_k;
     }
 }
@@ -113,9 +102,9 @@ int main(int argc, char **argv) {
     bench_cross_ppc64(env);
     bench_cross_wasm(env);
     bench_cross_loongarch64(env);
-    for (nk::device_t device : devices)
-        if (auto const status = bench_device(env, device); nk::failed(status)) {
-            fmt::println(stderr, "{}:{}: {}", device_name(device.kind()), device.ordinal(), nk::status_name(status));
+    for (gpu_t const &gpu : devices)
+        if (auto const status = bench_device(env, gpu); nk::failed(status)) {
+            fmt::println(stderr, "{}:{}: {}", gpu.vendor.name, gpu.ordinal, nk::status_name(status));
             return 1;
         }
     return 0;

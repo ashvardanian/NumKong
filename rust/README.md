@@ -158,10 +158,17 @@ Reach for the `enabled_` ones unless you specifically mean one of the raw axes.
 `detected_cpu()` describes the machine and says nothing about whether a kernel was compiled in, so a build whose ISA probes failed still reports your CPU's full feature set while containing no SIMD kernels at all.
 The crate keeps no process state: every CPU kernel call passes `Capabilities::CPUS`, and the library clamps it to the CPU capabilities it settles as it loads.
 GPU kernels accept buffers the device can reach, which the runtime checks per call.
-`Stream::new(capabilities, ordinal)` makes a stream on a device, `Stream::default(capabilities)` names the vendor's default, and `stream.synchronize()` waits for it.
-`UnifiedAllocator::new(&stream)` allocates memory the host and that stream's device both address, the only unified memory the crate hands out.
+The type of a stream names its vendor: `CpuStream`, `CudaStream`, `HipStream` and `MetalStream` are `Stream<V>` over the vendors `Cpu`, `Cuda`, `Hip` and `Metal`.
+`CudaStream::new(ordinal)` makes a stream on a device and dispatches with the capabilities enabled there, `CpuStream::default()` names the CPU, and `stream.synchronize()` waits for it.
+The unsafe `CudaStream::from_raw(capabilities, handle)` borrows a stream you made, or the vendor's default when null.
+Nine allocators, each made from a stream of its own vendor, name the vendor and the kind of their memory.
+
+- `CudaUnifiedAllocator`, `HipUnifiedAllocator` and `MetalUnifiedAllocator` back containers the host and that stream's device both address.
+- `CudaPinnedAllocator`, `HipPinnedAllocator` and `MetalPinnedAllocator` back host containers that device copies without staging.
+- `CudaDeviceAllocator`, `HipDeviceAllocator` and `MetalDeviceAllocator` back packs only the device addresses, and no `Tensor` or `Vector`.
+
+The unsafe `scope.copy(target, source, bytes)` queues a byte copy between such blocks behind the stream's work, and the CPU copies at once.
 `stream.scope(|scope| ...)` runs the safe `_on` verbs, each queueing on that stream with its capabilities, and joins it before anything they borrow is released.
-`Capabilities::stream_init_cuda(ordinal)` and `Capabilities::stream_free_cuda(stream)` stay as the unsafe raw handles, with `rocm_` and `metal_` twins.
 
 Call `configure_thread_cpu` at the start of every thread that will use AMX operations.
 In a thread-pool setting, each worker thread needs its own call.
@@ -348,7 +355,7 @@ assert_eq!(squares[2], 10_000); // a meter apart
 ```
 
 `haversines_into_on` and `vincentys_into_on` queue on a `Stream::scope`, as the shapes verbs do, on CUDA and ROCm.
-Every capability reads the packs `new_in` writes, so `new_in` with a `UnifiedAllocator` places them for a GPU.
+Every capability reads the packs `new_in` writes, so `new_in` with a `CudaUnifiedAllocator` places them for a GPU.
 The results matrix names both point counts, so no verb reads a pack before launching, and `shape()?` or `shape_on(&stream)?` reads one on demand.
 `pack_into` repacks in place, and `reserve` pre-grows a pack for the points and capabilities that will pack.
 `new_on` packs on a stream's device instead, and `pack_size` takes the capabilities the pack is sized for.
@@ -507,10 +514,10 @@ A GPU kernel reads the coefficients on the device too, so `alpha` and `beta` com
 Metal has no scale, blend, FMA or reduction kernels, so those verbs fail on it with `Status::MissingKernel`, as C reports.
 
 ```rust
-use numkong::{Capabilities, EachScale, Stream, UnifiedAllocator};
+use numkong::{CudaStream, CudaUnifiedAllocator, EachScale};
 
-let stream = Stream::new(Capabilities::enabled_cuda(0)?, 0)?;
-let unified = UnifiedAllocator::new(&stream);
+let stream = CudaStream::new(0)?;
+let unified = CudaUnifiedAllocator::new(&stream)?;
 let (mut x, mut y, mut coefficients) = (Vec::new_in(unified), Vec::new_in(unified), Vec::new_in(unified));
 x.resize(4096, 1.0_f32);
 y.resize(4096, 0.0_f32);
@@ -637,29 +644,35 @@ assert_eq!(a_gradient.shape(), &[64, 512]);
 assert_eq!(b_gradient.shape(), &[256, 512]);
 ```
 
-`DotsPackedMatrix::new_on` packs in the layout of a stream's device and waits for it, and `dots_packed_into_on`, `angulars_packed_into_on` and `euclideans_packed_into_on` queue on a `Stream::scope`, as the shapes verbs do.
-`pack_into_on` repacks in place the same way, so a loop over operands of one shape allocates only on its first pack.
-Read the CPU header with `shape()?` or inspect the pack on its stream with `shape_on(&stream)?`.
+`DotsPackedMatrix::new_in` takes any of the nine allocators, packs in the layout of its stream's device and waits for it.
+The type of the pack then names that vendor, as in `DotsPackedMatrix<f32, CudaDeviceAllocator<'_>>`, and a verb of another vendor refuses to compile with it: a pack on the heap on a GPU's stream, or a pack in unified memory on the CPU.
+Two devices of one vendor can differ too, so a verb on a stream of other capabilities than the pack's returns `Status::MissingKernel`.
+An allocator of your own holds these packs once it implements `PackAllocator`, with `Cpu` as its vendor and the stream of `Global` for one on the heap.
+`dots_packed_into_on`, `angulars_packed_into_on` and `euclideans_packed_into_on` queue on a `Stream::scope`, as the shapes verbs do.
+`pack_into` repacks in place, so a loop over operands of one shape allocates only on its first pack.
+Read a pack's columns and depth with `shape()?`, which waits for the writes of its stream.
 Products, distances and attention never read the packed header before launch: the query and output views name every dimension, and the CPU kernels check them against the header.
-`AttentionPackedMatrix::new_on` and `pack_into_on` follow the same rules for a ragged key/value cache.
+`AttentionPackedMatrix::new_in` and `pack_into` follow the same rules for a ragged key/value cache.
 Import `AttentionPackedOps` to call `queries.attention(&cache, kv_heads, depth, &offsets, None, usize::MAX, 0)` for causal attention, naming the K/V heads and depth the cache was packed with.
 Use `queries.attention_into(&cache, kv_heads, depth, &offsets, None, usize::MAX, 0, &mut output)` to reuse an `f32` tensor of the query shape.
 For a device pack, call `attention_into_on` with the same arguments followed by the scope and keep offsets and append counts accessible to both the host and device.
 `append` and `append_on` take the depth too and write new rows into the spare rows of each segment's slot, so a decoding cache grows without a repack.
+`append` waits for the stream of the cache's allocator, and `append_on` queues on a scope.
 A full slot drops excess rows and reports `Status::UnexpectedDimensions` on the next shape inspection.
-Use `tokens()?` or `tokens_on(&stream)?` to count stored rows after a clipped append.
-`pack_size` and `reserve` of both packs take the capabilities that will pack, and the attention ones the slot boundaries too, as every pack spans its slots' spare rows.
-`from_packed_bytes_in` and `peek_shape` take the capabilities that packed the bytes, and `attention_rope_into_on` rotates on a `Stream::scope`.
+Use `tokens()?` to count stored rows after a clipped append.
+`pack_size` of both packs takes the capabilities that will pack, `reserve` those of the allocator's stream, and the attention ones the slot boundaries too, as every pack spans its slots' spare rows.
+The unsafe `from_packed_bytes_in` adopts bytes packed for the device of its allocator's stream, and the unsafe `peek_shape` takes the capabilities that packed them.
+`attention_rope_into_on` rotates on a `Stream::scope`.
 
 ```rust
-use numkong::{Capabilities, DotsPackedMatrix, DotsPackedOps, Stream, Tensor, UnifiedAllocator};
+use numkong::{CudaDeviceAllocator, CudaStream, CudaUnifiedAllocator, DotsPackedMatrix, DotsPackedOps, Tensor};
 
-let stream = Stream::new(Capabilities::enabled_cuda(0)?, 0)?;
-let unified = UnifiedAllocator::new(&stream);
+let stream = CudaStream::new(0)?;
+let unified = CudaUnifiedAllocator::new(&stream)?;
 let a = Tensor::<f32, _>::full_in(&[1024, 512], 1.0, unified)?;
 let b = Tensor::<f32, _>::full_in(&[256, 512], 1.0, unified)?;
 
-let b_packed = DotsPackedMatrix::new_on(&b, &stream, unified)?;
+let b_packed = DotsPackedMatrix::new_in(&b, CudaDeviceAllocator::new(&stream)?)?;
 let mut c = Tensor::<f64, _>::full_in(&[1024, 256], 0.0, unified)?;
 stream.scope(|scope| a.dots_packed_into_on(&b_packed, &mut c, scope))?;
 ```
@@ -751,14 +764,14 @@ Between normalized packs, the rotation also scales by `scale_a / scale_b`, and e
 The transport kinds, `wassersteinprocrustes_into` and `gromovwassersteins_into`, and `warpingprocrustes_into` allocate their workspace through the row set's allocator for the call.
 
 Every kind has a safe `_into_on` verb, which runs the capabilities of a `Stream::scope` and keeps every borrow until the stream joins.
-`new_in` with a `UnifiedAllocator` packs on the host into a device block the GPU reads as it stands, as every capability reads every pack, and `new_on` packs on the device of a stream.
+`new_in` with a `CudaUnifiedAllocator` packs on the host into a device block the GPU reads as it stands, as every capability reads every pack, and `new_on` packs on the device of a stream.
 The scoped methods use caller-provided `results` and `workspace` buffers and return `Status::DeviceMemoryMismatch` if the device cannot reach them.
 
 ```rust
-use numkong::{f16, Capabilities, Shapes, ShapesPackedMatrix, Stream, UnifiedAllocator};
+use numkong::{CudaStream, CudaUnifiedAllocator, Shapes, ShapesPackedMatrix, f16};
 
-let stream = Stream::new(Capabilities::enabled_cuda(0)?, 0)?;
-let unified = UnifiedAllocator::new(&stream);
+let stream = CudaStream::new(0)?;
+let unified = CudaUnifiedAllocator::new(&stream)?;
 let packs = ShapesPackedMatrix::<f16, _>::new_in(&points, &offsets, unified)?;
 
 let (mut results, mut workspace) = (Vec::new_in(unified), Vec::new_in(unified));
@@ -775,10 +788,10 @@ Paths land in the caller's `path_rows` and `path_columns`, each at least `rows +
 `workspace_bytes` takes the stream whose device runs them, as the GPUs need other workspaces than the CPU.
 
 ```rust
-use numkong::{Alignments, Capabilities, DEFAULT_ALIGNMENT, Stream};
+use numkong::{Alignments, CpuStream, DEFAULT_ALIGNMENT};
 
 let costs = [0.0_f64, 1.0, 1.0, 0.0];
-let bytes = f64::workspace_bytes(2, 2, &Stream::default(Capabilities::enabled_cpu())).unwrap();
+let bytes = f64::workspace_bytes(2, 2, &CpuStream::default()).unwrap();
 let mut backing = vec![0_u8; bytes + DEFAULT_ALIGNMENT];
 let offset = backing.as_ptr().align_offset(DEFAULT_ALIGNMENT);
 let (mut rows, mut columns) = ([0_u32; 4], [0_u32; 4]);
@@ -912,28 +925,13 @@ let strides = [64 * 4, 4]; // row-major f32
 let matrix = unsafe { TensorView::<f32>::from_raw_parts(embeddings_ptr, &shape, &strides) }.unwrap();
 ```
 
-Owned containers accept any [`core::alloc::Allocator`](https://doc.rust-lang.org/core/alloc/trait.Allocator.html).
-A CUDA unified memory allocator looks like this:
+Owned containers accept any [`core::alloc::Allocator`](https://doc.rust-lang.org/core/alloc/trait.Allocator.html), such as the `CudaUnifiedAllocator` and `CudaPinnedAllocator` of a stream:
 
 ```rust
-use core::alloc::{AllocError, Allocator, Layout};
-use core::ptr::NonNull;
-use numkong::Vector;
+use numkong::{CudaStream, CudaUnifiedAllocator, Vector};
 
-struct CudaAllocator;
-
-unsafe impl Allocator for CudaAllocator {
-    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        let raw = unsafe { cuda_malloc_managed(layout.size()) };
-        let base = NonNull::new(raw).ok_or(AllocError)?;
-        Ok(NonNull::slice_from_raw_parts(base, layout.size()))
-    }
-    unsafe fn deallocate(&self, block: NonNull<u8>, _layout: Layout) {
-        cuda_free(block.as_ptr());
-    }
-}
-
-let queries = Vector::<f32, CudaAllocator>::zeros_in(1024, CudaAllocator).unwrap();
+let stream = CudaStream::new(0)?;
+let queries = Vector::<f32, _>::zeros_in(1024, CudaUnifiedAllocator::new(&stream)?)?;
 ```
 
 `core` also implements the trait for `&A`, so an allocator that is not `Clone` — a bump arena holding a cursor, say — goes in by reference and the container borrows it:

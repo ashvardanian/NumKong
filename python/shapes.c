@@ -735,8 +735,7 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
         if (status == nk_success_k)
             status = on_gpu ? shapes_packed_tile_(0, 0, &task)
                             : nk_parallel_for_tiles(windows, threads, shapes_packed_tile_, &task);
-        nk_status_t const ended = nk_py_workspace_end(&scratch, stream);
-        if (status == nk_success_k) status = ended;
+        nk_py_workspace_end(&scratch, stream);
         PyEval_RestoreThread(save);
     }
     if (check_status(status)) returned = out_object ? out_object : (PyObject *)distances;

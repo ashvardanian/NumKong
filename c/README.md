@@ -332,8 +332,8 @@ The useful economics are:
 
 Caller-side alignment is not required.
 `nk_dots_pack_size_*_best` writes the byte count of the capability the mask picks, so you can `malloc` the exact external buffer yourself.
-A packed buffer records the capability that packed it, so pack and multiply under the same mask.
-A CPU kernel of another capability refuses it with `nk_pack_mismatch_k`; a GPU kernel never reads the header on the host and trusts it, and `nk_dots_packed_shape_*` checks it once the stream reaches it.
+Each capability lays out its packs its own way, so pack and multiply under the same mask.
+A buffer another capability packed is undefined behavior that no kernel detects.
 The symmetric `nk_dots_symmetric_*`, `nk_angulars_symmetric_*` and `nk_euclideans_symmetric_*` kernels score one matrix against itself, computing each pair once rather than both `(i, j)` and `(j, i)`, over a window of output rows from `rows_begin` to `rows_end`; the [C++ guide](../cpp/README.md#symmetric-kernels-for-syrk-like-workloads) shows them.
 
 ## Sparse Operations
@@ -500,6 +500,9 @@ Each vendor's baseline, `nk_cap_cuda_k`, `nk_cap_rocm_k`, or `nk_cap_metal_k`, p
 A GPU capability, like `nk_dots_packed_bf16_ampere`, takes its CPU twin's arguments, queues on the trailing stream — a `cudaStream_t`, a `hipStream_t`, or an `id<MTLCommandQueue>`, with null for the default one — and returns without waiting.
 Only the capability queries take an ordinal; the stream names the device for everything else.
 `nk_memory_allocate_unified_best` and `nk_memory_free_unified_best` hand out and return memory the host and that device both address, and `nk_stream_synchronize_best` waits for the stream.
+`nk_allocator_init_pinned_best` and `nk_allocator_init_device_best` fill an `nk_allocator_t` with host memory that device copies without staging and with memory only it addresses, shared buffers on Metal and the heap on CPU masks.
+A device block freed on a stream of its device goes behind the work there without waiting, a pinned or unified one waits for at least that stream, and a null stream waits for the block's whole device, so its own may be gone.
+`nk_memory_copy_best` queues a copy behind the stream's work, waiting only for pageable host memory, and the CPU copies at once.
 Batched kernels that may need scratch, like the packed and symmetric families and attention, take a `workspace, workspace_bytes` pair before the capabilities and never allocate.
 The `*_workspace_*` twin of the packed and symmetric families, of attention and of the shape kinds fills an `nk_workspace_t` for the given shape and the device of the stream the call will queue on.
 The record holds a `host` and a `device` shape, as StringZilla's does, and a workspace query fills only `device`, since no verb takes host scratch; every `*_pack_size_*` fills the same record with its pack's one device block.

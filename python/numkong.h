@@ -265,7 +265,7 @@ nk_status_t nk_py_workspace_begin(nk_py_workspace_t *scratch, nk_workspace_t wor
                                   nk_capability_t capabilities, nk_stream_t stream);
 
 /** Frees what @c nk_py_workspace_begin allocated, in @p stream order; without the GIL. */
-nk_status_t nk_py_workspace_end(nk_py_workspace_t *scratch, nk_stream_t stream);
+void nk_py_workspace_end(nk_py_workspace_t *scratch, nk_stream_t stream);
 
 /** Releases the view @c nk_py_workspace_open took; holds the GIL. */
 void nk_py_workspace_close(nk_py_workspace_t *scratch);
@@ -334,16 +334,31 @@ int py_number_to_f64(PyObject *obj, nk_f64_t *value);
  */
 int parse_capabilities_keyword(PyObject *value, nk_capability_t *capabilities);
 
+/** A C function filling an allocator for the vendor of a capability mask. */
+typedef nk_status_t (*nk_py_allocator_init_t)(nk_allocator_t *, nk_capability_t);
+
+/**
+ *  @brief Parse the <tt>memory=</tt> value of @c copy, a @c numkong.MemoryKind; None keeps the
+ *      default, and any other object raises @c TypeError.
+ *  @return 1 on success, 0 on failure (Python exception set).
+ */
+int parse_memory_keyword(PyObject *value, nk_py_allocator_init_t *initialize);
+
 /**
  *  @brief Parse the `capabilities=` or `stream=` keyword of every kernel-running function.
  *  @param[in] key Keyword name; any other than these two raises @c TypeError.
- *  @param[in] value A @c Capability mask, or a stream pointer as an integer; None keeps a default.
+ *  @param[in] value A @c Capability mask, or a @c numkong.Stream or a stream pointer as an integer;
+ *      None keeps a default.
  *  @param[in,out] capabilities Mask to find kernels with, GPU bits included: a verb without GPU
  *      kernels keeps @c nk_cap_cpus_k of it, and one with them resolves it by @c dispatch_device.
  *  @param[in,out] stream Stream to pass kernels, null on the CPU.
  *  @return 1 on success, 0 on failure (Python exception set).
  */
 int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capabilities, nk_stream_t *stream);
+
+/** The ordinal of the device of @p stream , a @c numkong.Stream of the vendor of @p capabilities ,
+ *  or −1 for any other object. */
+int32_t stream_ordinal(PyObject *stream, nk_capability_t capabilities);
 
 /** The named tuples a pack's @c shape returns, built at import. */
 extern PyTypeObject *DotsPackedShapeType;
@@ -364,6 +379,11 @@ extern PyObject *MissingKernelError;
  *  @return 1 on success, 0 with a Python exception set.
  */
 int check_status(nk_status_t status);
+
+/** Whether @p capabilities select the @p pack_kind kernel that @p pack_capabilities do, the mask
+ *  of the device holding the pack, as every tier has its own layout; raises when they do not. */
+int check_pack_capability(nk_kernel_kind_t pack_kind, nk_dtype_t dtype, nk_capability_t pack_capabilities,
+                          nk_capability_t capabilities);
 
 #ifdef __cplusplus
 }

@@ -439,17 +439,21 @@ void bench_cross_cdna5([[maybe_unused]] bench_settings_t const &env, [[maybe_unu
 #endif // NUMKONG_ARCH_ROCM_
 
 namespace ashvardanian::numkong::bench {
-nk::status_t bench_cross_rocm([[maybe_unused]] bench_settings_t const &env,
-                              [[maybe_unused]] device_backend_t const &runtime) {
+nk::status_t bench_cross_rocm([[maybe_unused]] bench_settings_t const &env, [[maybe_unused]] std::size_t ordinal) {
 #if NUMKONG_ARCH_ROCM_
-    device_scope<hipGetDevice, hipSetDevice> const selected(static_cast<int>(runtime.device.ordinal()));
+    device_scope<hipGetDevice, hipSetDevice> const selected(static_cast<int>(ordinal));
     if (selected.status != hipSuccess) return nk::status_t::device_code_mismatch_k;
     int l2_bytes = 0;
-    if (hipDeviceGetAttribute(&l2_bytes, hipDeviceAttributeL2CacheSize, static_cast<int>(runtime.device.ordinal())) !=
-        hipSuccess)
+    if (hipDeviceGetAttribute(&l2_bytes, hipDeviceAttributeL2CacheSize, static_cast<int>(ordinal)) != hipSuccess)
         return nk::status_t::device_code_mismatch_k;
-    nk_capability_t const capabilities = runtime.capabilities;
-    rocm_backend_t const backend {runtime, std::size_t(nk::max_of(l2_bytes, 0))};
+    auto const [stream, stream_status] = nk::hip_stream_t::make(ordinal);
+    if (nk::failed(stream_status)) return stream_status;
+    nk_capability_t const capabilities = stream.capabilities();
+    auto const [memory, memory_status] = nk::hip_device_allocator<char>::make(stream);
+    if (nk::failed(memory_status)) return memory_status;
+    rocm_backend_t const backend {{ordinal, stream.capabilities(), stream.get()},
+                                  memory,
+                                  std::size_t(nk::max_of(l2_bytes, 0))};
     bench_cross_rocm(env, backend, capabilities);
     bench_each_rocm(env, backend, capabilities);
     bench_cross_cdna3(env, backend, capabilities);

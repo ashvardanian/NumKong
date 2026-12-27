@@ -8,15 +8,17 @@
 
 #include <array>   // `std::array`
 #include <complex> // `std::complex`
-#include <format> // `std::format`
-#include <limits> // `std::numeric_limits`
-#include <span>   // `std::span`
-#include <vector> // `std::vector`
+#include <format>  // `std::format`
+#include <limits>  // `std::numeric_limits`
+#include <random>  // `std::mt19937`
+#include <span>    // `std::span`
+#include <vector>  // `std::vector`
 
 #include "harness.hpp" // `comparison_family_t`
 
 #include "numkong/attention.hpp"    // `attention_packed_matrix`, `attention_pack`
 #include "numkong/cast.hpp"         // `cast`
+#include "numkong/devices.hpp"      // `cuda_device_allocator`, `stream`
 #include "numkong/dot.hpp"          // `dot`
 #include "numkong/dots.hpp"         // `dots_packed_matrix`, `dots_packed_shape`
 #include "numkong/each.hpp"         // `sub`
@@ -35,6 +37,8 @@ template struct nk::tensor<nk::f64_t>;
 template struct nk::tensor<nk::f16_t>;
 template struct nk::tensor<nk::bf16_t>;
 template struct nk::tensor<nk::i8_t>;
+template struct nk::tensor<nk::f32_t, nk::cuda_device_allocator<nk::f32_t>>;
+template struct nk::vector<nk::f32_t, nk::cuda_device_allocator<nk::f32_t>>;
 
 /*  Views and spans for rank-2 matrices and the default rank. */
 template struct nk::tensor_view<nk::f32_t, 2>;
@@ -167,6 +171,125 @@ error_stats_t test_range_slicing() {
     return stats;
 }
 
+/** Whether the host may zero or index a tensor over @p allocator_type_ memory. */
+template <typename allocator_type_>
+concept a_zeroed_tensor_ = requires { nk::tensor<nk::f32_t, allocator_type_>::zeros({2, 3}); };
+template <typename allocator_type_>
+concept an_indexed_tensor_ = requires(nk::tensor<nk::f32_t, allocator_type_> &tensor) { tensor[0]; };
+
+/** Whether any host iterator, span or random fill opens on @p container_type_ . */
+template <typename container_type_>
+concept a_host_walked_ = requires(std::mt19937 &generator,
+                                  container_type_ &container) { nk::fill_uniform(generator, container); } ||
+                         std::is_convertible_v<container_type_ const &, std::span<nk::f32_t const>> ||
+                         requires(container_type_ const &container) { container.cbegin(); } ||
+                         requires(container_type_ const &container) { container.end(); };
+
+/** Whether a stream of @p vendor_ makes an @p allocator_type_ . */
+template <typename allocator_type_, nk_capability_t vendor_>
+concept a_made_allocator_ = requires(nk::stream<vendor_> const &stream) { allocator_type_::make(stream); };
+
+/** Whether a product over a pack in @p allocator_type_ memory compiles on a @p vendor_ stream. */
+template <typename allocator_type_, nk_capability_t vendor_>
+concept a_read_pack_ = requires(
+    nk::matrix_view<nk::f32_t> a, nk::dots_packed_matrix<nk::f32_t, allocator_type_> const &packed,
+    nk::matrix_span<nk::f64_t> products, std::span<nk::byte_t> workspace,
+    nk::stream<vendor_> const &stream) { nk::dots_packed(a, packed, products, workspace, stream); };
+
+static_assert(nk::a_writable_vector<nk::vector<nk::f32_t, nk::cuda_unified_allocator<nk::f32_t>>> &&
+                  a_zeroed_tensor_<nk::hip_unified_allocator<nk::f32_t>> &&
+                  an_indexed_tensor_<nk::metal_pinned_allocator<nk::f32_t>> &&
+                  nk::a_reachable_allocator_<nk::cuda_pinned_allocator_t, nk_cap_cpus_k>,
+              "the host reaches unified and page-locked memory, so containers and CPU verbs take both");
+static_assert(!nk::a_writable_vector<nk::vector<nk::f32_t, nk::cuda_device_allocator<nk::f32_t>>> &&
+                  !a_zeroed_tensor_<nk::hip_device_allocator<nk::f32_t>> &&
+                  !an_indexed_tensor_<nk::metal_device_allocator<nk::f32_t>> &&
+                  !a_host_walked_<nk::vector<nk::f32_t, nk::cuda_device_allocator<nk::f32_t>>> &&
+                  !a_host_walked_<nk::tensor<nk::f32_t, nk::cuda_device_allocator<nk::f32_t>>>,
+              "the host would fault on GPU memory, so no container writes or reads it there");
+static_assert(!nk::a_reachable_allocator_<nk::cuda_device_allocator_t, nk_cap_cpus_k>,
+              "a CPU verb would fault on a pack in GPU memory, so it needs that GPU's stream");
+static_assert(a_made_allocator_<nk::cuda_unified_allocator_t, nk_cap_cuda_k> &&
+                  !a_made_allocator_<nk::cuda_unified_allocator_t, nk_cap_rocm_k> &&
+                  !a_made_allocator_<nk::cuda_unified_allocator_t, nk_cap_cpus_k>,
+              "an allocator takes the streams of its own vendor alone");
+static_assert(a_read_pack_<nk::aligned_allocator<nk::byte_t>, nk_cap_cpus_k> &&
+                  a_read_pack_<nk::cuda_device_allocator_t, nk_cap_cuda_k> &&
+                  !a_read_pack_<nk::cuda_unified_allocator_t, nk_cap_cpus_k> &&
+                  !a_read_pack_<nk::cuda_unified_allocator_t, nk_cap_rocm_k>,
+              "a pack is laid out for its allocator's vendor, even where the host reaches it");
+
+/** Device memory needs a stream to name its device, and an allocator whose vendor this build leaves
+ *  out reports so and hands out nothing. */
+error_stats_t test_device_allocators() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    stats.expect_true(
+        nk::cuda_device_allocator_t::make(nk::cuda_stream_t::from_raw(nk_cap_cuda_k, nullptr)).status ==
+                nk::status_t::missing_gpu_k &&
+            nk::hip_device_allocator_t::make(nk::hip_stream_t::from_raw(nk_cap_rocm_k, nullptr)).status ==
+                nk::status_t::missing_gpu_k &&
+            nk::metal_device_allocator_t::make(nk::metal_stream_t::from_raw(nk_cap_metal_k, nullptr)).status ==
+                nk::status_t::missing_gpu_k,
+        "device memory was handed out without a stream");
+    auto [bytes, made] = nk::cuda_pinned_allocator_t::make(nk::cuda_stream_t::from_raw(nk_cap_cuda_k, nullptr));
+    if (nk::succeeded(made)) return stats;
+    stats.expect_true(made == nk::status_t::missing_gpu_k, "a build without CUDA made its allocator");
+    stats.expect_true(bytes.allocate(64) == nullptr, "a failed allocator handed out memory");
+    return stats;
+}
+
+/** One block at @c offset bytes into aligned storage, how many bytes came back, on what stream. */
+struct single_block_t {
+    alignas(64) std::byte storage[64];
+    std::size_t offset = 0, freed_bytes = 0;
+    nk_stream_t freed_on = nullptr;
+
+    static void *allocate(nk_size_t bytes, void *handle, nk_stream_t) noexcept {
+        single_block_t &block = *static_cast<single_block_t *>(handle);
+        return bytes ? block.storage + block.offset : nullptr;
+    }
+    static void free(void *, nk_size_t bytes, void *handle, nk_stream_t stream) noexcept {
+        static_cast<single_block_t *>(handle)->freed_bytes = bytes;
+        static_cast<single_block_t *>(handle)->freed_on = stream;
+    }
+};
+
+/** Zero values still take a block, one too loosely aligned for its type goes back, a policy that
+ *  can't free hands out none, and only device memory names and compares the stream it frees on. */
+error_stats_t test_policy_allocators() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    single_block_t block;
+    nk::policy_allocator<nk::byte_t> bytes({single_block_t::allocate, single_block_t::free, &block}, nullptr);
+    nk::byte_t *const empty = bytes.allocate(0);
+    stats.expect_true(empty != nullptr, "zero values took no block");
+    bytes.deallocate(empty, 0);
+    stats.expect_true(block.freed_bytes == 1, "zero values freed other bytes than they took");
+
+    char handles[2];
+    auto *const stream = reinterpret_cast<nk_stream_t>(&handles[0]);
+    auto *const other = reinterpret_cast<nk_stream_t>(&handles[1]);
+    nk::cuda_device_allocator_t device(bytes.policy, stream);
+    device.deallocate(device.allocate(1), 1);
+    stats.expect_true(block.freed_on == stream && device != nk::cuda_device_allocator_t(bytes.policy, other),
+                      "device memory left its stream");
+    auto [storage, stored] = nk::vector<nk::byte_t, nk::cuda_device_allocator_t>::uninitialized(8, device);
+    stats.expect_true(
+        nk::succeeded(stored) && storage.resize_uninitialized(4, other) == nk::status_t::device_memory_mismatch_k &&
+            storage.size() == 8 && nk::succeeded(storage.resize_uninitialized(4, stream)) && storage.size() == 4,
+        "device memory was sized for another stream than its own");
+    nk::cuda_pinned_allocator_t pinned(bytes.policy, stream);
+    pinned.deallocate(pinned.allocate(1), 1);
+    stats.expect_true(block.freed_on == nullptr && pinned == nk::cuda_pinned_allocator_t(bytes.policy, other),
+                      "memory the host reaches was bound to its stream");
+
+    block.offset = 1;
+    stats.expect_true(nk::policy_allocator<nk::f32_t>(bytes).allocate(4) == nullptr && block.freed_bytes == 16,
+                      "a misaligned block was kept");
+    bytes.policy.free = nullptr;
+    stats.expect_true(bytes.allocate(1) == nullptr, "a block nothing can free was handed out");
+    return stats;
+}
+
 error_stats_t test_custom_allocator() {
     error_stats_t stats(comparison_family_t::exact_k);
     using custom_alloc_t = nk::aligned_allocator<nk::f32_t, 128>;
@@ -183,9 +306,9 @@ error_stats_t test_custom_allocator() {
     nk_allocator_t policy;
     stats.expect_true(nk_allocator_init_arena(&policy, storage, sizeof(storage), 64) == nk_success_k,
                       "arena initialization failed");
-    nk::allocator<float> arena(policy);
-    nk::allocator<char> rebound(arena);
-    stats.expect_true(rebound == arena, "rebind lost allocation context");
+    nk::policy_allocator<float> arena(policy, nullptr);
+    nk::policy_allocator<char> rebound(arena);
+    stats.expect_true(rebound == arena && rebound != nk::policy_allocator<char> {}, "rebind lost allocation context");
     stats.expect_true(rebound.allocate(sizeof(storage)) == nullptr, "arena accepted oversized allocation");
     auto *first = rebound.allocate(64);
     stats.expect_true(first == storage + 64, "failed allocation consumed arena space");
@@ -336,6 +459,8 @@ void run_vector_cases() {
     run_kernel_case("test_view_span_rev", test_view_span_rev, serial);
     run_kernel_case("test_range_slicing", test_range_slicing, serial);
     run_kernel_case("test_custom_allocator", test_custom_allocator, serial);
+    run_kernel_case("test_device_allocators", test_device_allocators, serial);
+    run_kernel_case("test_policy_allocators", test_policy_allocators, serial);
 
     run_kernel_case("test_packed_dimension_access<nk::i4x2_t>", test_packed_dimension_access<nk::i4x2_t>, serial);
     run_kernel_case("test_packed_dimension_access<nk::u4x2_t>", test_packed_dimension_access<nk::u4x2_t>, serial);
@@ -627,8 +752,10 @@ error_stats_t test_tensor_packed() {
     auto const [shape, shape_status] = nk::dots_packed_shape(packed);
     stats.expect_status(shape_status);
     stats.expect_true(shape.columns == b.extent(0) && shape.depth == b.extent(1), "wrong packed dimensions");
-    stats.expect_true(nk::dots_packed_shape(packed, 0).status == nk::status_t::missing_kernel_k,
-                      "empty capability mask ignored");
+    stats.expect_true(
+        nk::dots_packed(am, packed, result.span(), {}, nk::cpu_stream_t::from_raw(nk_cap_serial_k, nullptr)) ==
+            nk::status_t::missing_kernel_k,
+        "a pack was read under other capabilities than it was laid out for");
     stats.expect_status(nk::dots_packed(am, packed, result.span(), {}));
     auto [narrow, narrow_status] = nk::matrix<typename value_type_::dot_result_t>::zeros({4, 5});
     stats.expect_status(narrow_status);

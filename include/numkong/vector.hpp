@@ -47,7 +47,7 @@
 #include <type_traits> // `std::conditional_t`, `std::remove_const_t`
 #include <utility>     // `std::exchange`, `std::swap`
 
-#include "numkong/memory.hpp" // `aligned_allocator`, `allocator`
+#include "numkong/memory.hpp" // `aligned_allocator`, `a_host_accessible_allocator`
 #include "numkong/types.hpp"  // `byte_t`, `i`
 
 namespace ashvardanian::numkong {
@@ -800,7 +800,9 @@ struct vector {
      *  @par Statuses:
      *  - @c unexpected_dimensions_k @p dims is not a whole number of storage values.
      */
-    static expected<vector> zeros(size_type dims, allocator_type_ alloc = {}) noexcept {
+    static expected<vector> zeros(size_type dims, allocator_type_ alloc = {}) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
         auto result = uninitialized(dims, alloc);
         if (!result) return result;
         pointer ptr = result.value.data_;
@@ -820,7 +822,9 @@ struct vector {
      *  @par Statuses:
      *  - @c unexpected_dimensions_k @p dims is not a whole number of storage values.
      */
-    static expected<vector> full(size_type dims, value_type_ val, allocator_type_ alloc = {}) noexcept {
+    static expected<vector> full(size_type dims, value_type_ val, allocator_type_ alloc = {}) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
         auto result = uninitialized(dims, alloc);
         if (!result) return result;
         for (size_type i = 0; i < result.value.capacity_values_; ++i) result.value.data_[i] = val;
@@ -896,7 +900,9 @@ struct vector {
      *
      *  A failed growth leaves the state unchanged.
      */
-    status_t reserve(size_type values) noexcept {
+    status_t reserve(size_type values) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
         if (values <= capacity_values_) return status_t::success_k;
         pointer fresh = alloc_traits::allocate(alloc_, values);
         if (!fresh) return status_t::bad_alloc_k;
@@ -909,6 +915,19 @@ struct vector {
         data_ = fresh;
         capacity_values_ = values;
         return status_t::success_k;
+    }
+
+    /** Size to @p dims dimensions for work queued on @p stream next, dropping the elements when
+     *  that takes a larger block. Memory the host can't copy grows only this way, and as it follows
+     *  its allocator's stream, any other one is @c device_memory_mismatch_k. A failure leaves the
+     *  vector and its elements unchanged. */
+    status_t resize_uninitialized(size_type dims, nk_stream_t stream) noexcept {
+        if constexpr (!a_host_accessible_allocator<allocator_type_>)
+            if (stream != alloc_.handle) return status_t::device_memory_mismatch_k;
+        if (succeeded(resize(dims))) return status_t::success_k;
+        auto [fresh, status] = uninitialized(dims, alloc_);
+        if (succeeded(status)) *this = std::move(fresh);
+        return status;
     }
 
     /** Reset to an empty size while keeping <tt>capacity()</tt>; storage frees on destruction. */
@@ -954,8 +973,14 @@ struct vector {
     constexpr expected<std::span<value_type>> values() noexcept { return span().values(); }
 
     /** The storage values as one contiguous span, with sub-byte types as packed tuples. */
-    constexpr operator std::span<value_type>() noexcept { return {data_, dimensions_to_values(dimensions_)}; }
-    constexpr operator std::span<value_type const>() const noexcept {
+    constexpr operator std::span<value_type>() noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return {data_, dimensions_to_values(dimensions_)};
+    }
+    constexpr operator std::span<value_type const>() const noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
         return {data_, dimensions_to_values(dimensions_)};
     }
 
@@ -983,6 +1008,7 @@ struct vector {
      *  @return A proxy reference for sub-byte types, or a direct reference for normal types.
      */
     template <std::integral index_type_>
+        requires(a_host_accessible_allocator<allocator_type_>)
     constexpr decltype(auto) operator[](index_type_ idx) noexcept {
         auto i = resolve_index_(idx, dimensions_);
         nk_assert_(i < dimensions_);
@@ -991,6 +1017,7 @@ struct vector {
     }
 
     template <std::integral index_type_>
+        requires(a_host_accessible_allocator<allocator_type_>)
     constexpr decltype(auto) operator[](index_type_ idx) const noexcept {
         auto i = resolve_index_(idx, dimensions_);
         nk_assert_(i < dimensions_);
@@ -1033,23 +1060,59 @@ struct vector {
     constexpr vector_span<value_type> span() noexcept { return {data_, dimensions_}; }
 
     /** Dimension iterator to beginning. */
-    constexpr iterator begin() noexcept { return {*this, 0}; }
-    constexpr const_iterator begin() const noexcept { return {*this, 0}; }
-    constexpr const_iterator cbegin() const noexcept { return {*this, 0}; }
+    constexpr iterator begin() noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return {*this, 0};
+    }
+    constexpr const_iterator begin() const noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return {*this, 0};
+    }
+    constexpr const_iterator cbegin() const noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return {*this, 0};
+    }
 
     /** Dimension iterator to end. */
-    constexpr iterator end() noexcept { return {*this, dimensions_}; }
-    constexpr const_iterator end() const noexcept { return {*this, dimensions_}; }
-    constexpr const_iterator cend() const noexcept { return {*this, dimensions_}; }
+    constexpr iterator end() noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return {*this, dimensions_};
+    }
+    constexpr const_iterator end() const noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return {*this, dimensions_};
+    }
+    constexpr const_iterator cend() const noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return {*this, dimensions_};
+    }
 
     /** Zero-fill every element. */
-    status_t fill_zeros() noexcept { return span().fill_zeros(); }
+    status_t fill_zeros() noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return span().fill_zeros();
+    }
 
     /** Fill every element with @p value. */
-    status_t fill(value_type value) noexcept { return span().fill(value); }
+    status_t fill(value_type value) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return span().fill(value);
+    }
 
     /** Copy from a same-size view. */
-    status_t copy_from(vector_view<value_type> input) noexcept { return span().copy_from(input); }
+    status_t copy_from(vector_view<value_type> input) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return span().copy_from(input);
+    }
 };
 
 /** Non-member swap. */

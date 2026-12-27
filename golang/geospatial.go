@@ -41,7 +41,7 @@ func (p VincentysPackedMatrix) Bytes() []byte { return p.data }
 // pack and returns an error.
 func (p HaversinesPackedMatrix) Shape() (GeospatialPackedShape, error) {
 	if len(p.data) == 0 {
-		return GeospatialPackedShape{}, statusError(C.nk_pack_mismatch_k)
+		return GeospatialPackedShape{}, statusError(C.nk_unexpected_dimensions_k)
 	}
 	var points C.nk_size_t
 	blob := unsafe.Pointer(&p.data[0])
@@ -53,7 +53,7 @@ func (p HaversinesPackedMatrix) Shape() (GeospatialPackedShape, error) {
 // pack and returns an error.
 func (p VincentysPackedMatrix) Shape() (GeospatialPackedShape, error) {
 	if len(p.data) == 0 {
-		return GeospatialPackedShape{}, statusError(C.nk_pack_mismatch_k)
+		return GeospatialPackedShape{}, statusError(C.nk_unexpected_dimensions_k)
 	}
 	var points C.nk_size_t
 	blob := unsafe.Pointer(&p.data[0])

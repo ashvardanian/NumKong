@@ -10,10 +10,12 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 
-#include <span> // `std::span`
+#include <algorithm> // `std::find_if`
+#include <span>      // `std::span`
 
 #include "numkong/capabilities.h" // `nk_capabilities_detected_cpu`, `nk_configure_thread_cpu`
-#include "numkong/devices.hpp"    // `nk::device_t`, `nk::default_capabilities`
+#include "numkong/devices.hpp"    // `nk::stream`, `nk::cuda_device_allocator`
+#include "numkong/dots.hpp"       // `nk::dots_pack`
 #include "numkong/random.hpp"     // `nk::fill_uniform`
 
 #include "harness.hpp" // `error_stats_t`, `expect_true`
@@ -128,8 +130,8 @@ static error_stats_t test_best_sqrt() {
 
 /** For every kind and dtype, under each prefix of the runnable capabilities and under the GPU
  *  capabilities alone, a found kernel reports one capability of that mask and a missing one comes
- *  back with null outputs. Under a CPU prefix, a transposed pack of a training dtype finds the
- *  capability a plain pack finds, so both packs carry one stamp. */
+ *  back with null outputs. Under a CPU prefix, every pack sizer and reader, and the transposed
+ *  pack of a training dtype, finds the capability its packer finds, as no kernel checks a pack. */
 static error_stats_t test_find_kernel() {
     nk_kernel_kind_t const kinds[] = {
         nk_kernel_dot_k,
@@ -258,15 +260,32 @@ static error_stats_t test_find_kernel() {
                 else
                     stats.expect_true(kernel && std::has_single_bit(capability) && (capability & mask),
                                       "a found kernel reported a capability outside its mask");
-                if (kind != nk_kernel_dots_pack_transposed_k || (mask & nk_cap_gpus_k) ||
-                    (dtype != nk_bf16_k && dtype != nk_f16_k && dtype != nk_f32_k))
-                    continue;
+                nk_kernel_kind_t packer = nk_kernel_dots_pack_k;
+                switch (kind) {
+                case nk_kernel_dots_pack_size_k:
+                case nk_kernel_dots_pack_transposed_k:
+                case nk_kernel_dots_packed_k:
+                case nk_kernel_hammings_packed_k:
+                case nk_kernel_jaccards_packed_k:
+                case nk_kernel_angulars_packed_k:
+                case nk_kernel_euclideans_packed_k: break;
+                case nk_kernel_maxsim_pack_size_k:
+                case nk_kernel_maxsim_packed_k:
+                case nk_kernel_maxsim_packed_shape_k: packer = nk_kernel_maxsim_pack_k; break;
+                case nk_kernel_attention_pack_size_k:
+                case nk_kernel_attention_packed_k:
+                case nk_kernel_attention_packed_gradients_k:
+                case nk_kernel_attention_packed_shape_k: packer = nk_kernel_attention_pack_k; break;
+                default: continue;
+                }
+                bool const transposed = kind == nk_kernel_dots_pack_transposed_k;
+                bool const training = dtype == nk_bf16_k || dtype == nk_f16_k || dtype == nk_f32_k;
+                if ((mask & nk_cap_gpus_k) || (transposed ? !training : status != nk_success_k)) continue;
                 nk_kernel_punned_t pack = nullptr;
                 nk_capability_t pack_capability = 0;
-                nk_status_t const pack_status = nk_find_kernel_punned(nk_kernel_dots_pack_k, dtype, mask, &pack,
-                                                                      &pack_capability);
+                nk_status_t const pack_status = nk_find_kernel_punned(packer, dtype, mask, &pack, &pack_capability);
                 stats.expect_true(pack_status == status && pack_capability == capability,
-                                  "a capability packs a dtype but not its transpose");
+                                  "a pack reader and its packer found different capabilities");
             }
     struct tier_kernel_t {
         nk_kernel_kind_t kind;
@@ -305,50 +324,167 @@ static error_stats_t test_find_kernel() {
     return stats;
 }
 
-/** The CPU device answers as the C queries do, with one ordinal, and every kind refuses the ordinal
- *  past its last device. */
+/** One GPU vendor by its mask constant, its name in @c NUMKONG_DEVICES and its C queries. */
+struct gpu_vendor_t {
+    nk_capability_t capability;
+    std::string_view name;
+    nk_status_t (*count)(nk_size_t *);
+    nk_status_t (*detected)(nk_size_t, nk_capability_t *);
+    nk_status_t (*compiled)(nk_size_t, nk_capability_t *);
+    nk_status_t (*enabled)(nk_size_t, nk_capability_t *);
+};
+
+static gpu_vendor_t const gpu_vendors[] = {
+    {nk_cap_cuda_k, "cuda", nk_count_devices_cuda, nk_capabilities_detected_cuda, nk_capabilities_compiled_cuda,
+     nk_capabilities_enabled_cuda},
+    {nk_cap_rocm_k, "rocm", nk_count_devices_rocm, nk_capabilities_detected_rocm, nk_capabilities_compiled_rocm,
+     nk_capabilities_enabled_rocm},
+    {nk_cap_metal_k, "metal", nk_count_devices_metal, nk_capabilities_detected_metal, nk_capabilities_compiled_metal,
+     nk_capabilities_enabled_metal},
+};
+
+/** One GPU of a vendor by its runtime's ordinal. */
+struct gpu_t {
+    gpu_vendor_t vendor;
+    std::size_t ordinal;
+};
+
+/** The CPU enables what it detected and compiled, and every vendor refuses the ordinal past its
+ *  last device. */
 static error_stats_t test_device_capabilities() {
     error_stats_t stats(comparison_family_t::exact_k);
-    nk::device_t const cpu = nk::device_t::cpu();
-    auto const detected = cpu.capabilities_detected();
-    auto const enabled = cpu.capabilities_enabled();
-    stats.expect_true(detected && detected.value == capabilities_detected_cpu(), "the CPU detected another mask");
-    stats.expect_true(cpu.capabilities_compiled() == capabilities_compiled_cpu(), "the CPU compiled another mask");
-    stats.expect_true(enabled && enabled.value == (detected.value & cpu.capabilities_compiled()),
+    nk_capability_t enabled = 0;
+    stats.expect_status(nk_capabilities_enabled_cpu(&enabled));
+    stats.expect_true(enabled == (capabilities_detected_cpu() & capabilities_compiled_cpu()),
                       "the CPU enabled more than it detected and compiled");
-    stats.expect_true(nk::default_capabilities() == enabled.value,
-                      "the wrappers' default mask is not the CPU's enabled one");
-    stats.expect_true(nk::succeeded(cpu.configure_thread(enabled.value)), "the CPU refused its own mask");
-    for (nk::device_kind_t kind :
-         {nk::device_kind_t::cpu_k, nk::device_kind_t::cuda_k, nk::device_kind_t::rocm_k, nk::device_kind_t::metal_k}) {
-        auto const devices = nk::device_t::count(kind);
-        stats.expect_true(kind != nk::device_kind_t::cpu_k || (devices && devices.value == 1), "the CPU is not one");
-        auto const past = nk::device_t::make(kind, devices.value);
-        stats.expect_true(past.status == nk::status_t::missing_gpu_k, "a device past the last one was made");
-        if (kind == nk::device_kind_t::cpu_k || !devices) continue;
-        auto const gpu = nk::device_t::make(kind, 0);
-        stats.expect_true(nk::succeeded(gpu.status), "the first GPU of a counted kind was not made");
-        stats.expect_true(gpu.value.configure_thread(nk_cap_any_k) == nk::status_t::missing_kernel_k,
-                          "a GPU configured a CPU thread");
+    stats.expect_status(nk_configure_thread_cpu(enabled));
+    for (gpu_vendor_t const &vendor : gpu_vendors) {
+        nk_size_t devices = 0;
+        nk_status_t const counted = vendor.count(&devices);
+        stats.expect_true(vendor.enabled(devices, &enabled) == nk_missing_gpu_k,
+                          "a device past the last one was found");
+        if (counted == nk_success_k && devices) stats.expect_status(vendor.enabled(0, &enabled));
     }
     return stats;
 }
 
-static error_stats_t test_gpu_capabilities(nk::device_t device) {
+/** CPU masks hand out aligned heap blocks for pinned and device memory, and copy at once. */
+static error_stats_t test_memory_cpu() {
     error_stats_t stats(comparison_family_t::exact_k);
-    auto const detected = device.capabilities_detected();
-    auto const enabled = device.capabilities_enabled();
-    nk_capability_t const compiled = device.capabilities_compiled();
-    nk_capability_t const baseline = device.kind() == nk::device_kind_t::cuda_k   ? nk_cap_cuda_k
-                                     : device.kind() == nk::device_kind_t::rocm_k ? nk_cap_rocm_k
-                                                                                  : nk_cap_metal_k;
-    stats.expect_true(detected && (detected.value & baseline), "the device baseline is missing");
+    for (auto initialize : {nk_allocator_init_pinned_best, nk_allocator_init_device_best}) {
+        nk_allocator_t policy {};
+        if (!stats.expect_status(initialize(&policy, nk_cap_serial_k))) continue;
+        void *const block = policy.allocate(64, policy.handle, nullptr);
+        stats.expect_true(block && reinterpret_cast<std::uintptr_t>(block) % nk_default_alignment_k == 0,
+                          "a CPU mask's block is missing or off the default alignment");
+        policy.free(block, 64, policy.handle, nullptr);
+    }
+    char const source[] = "copied at once";
+    char target[sizeof(source)] = {};
+    stats.expect_status(nk::copy(target, source, sizeof(source)));
+    stats.expect_true(std::memcmp(target, source, sizeof(source)) == 0, "a CPU copy left its target unchanged");
+    return stats;
+}
+
+static error_stats_t test_gpu_capabilities(gpu_t gpu) {
+    error_stats_t stats(comparison_family_t::exact_k);
+    nk_capability_t detected = 0, compiled = 0, enabled = 0;
+    stats.expect_status(gpu.vendor.detected(gpu.ordinal, &detected));
+    stats.expect_status(gpu.vendor.compiled(gpu.ordinal, &compiled));
+    stats.expect_status(gpu.vendor.enabled(gpu.ordinal, &enabled));
+    stats.expect_true(detected & gpu.vendor.capability, "the device baseline is missing");
     stats.expect_true(!(compiled & nk_cap_cpus_k), "a GPU compiled a CPU capability");
-    stats.expect_true(enabled && enabled.value == (detected.value & compiled),
-                      "the device enabled more than it detected and compiled");
-    stats.expect_true(!(detected.value & nk_cap_apple10_k) || (detected.value & nk_cap_apple9_k),
+    stats.expect_true(enabled == (detected & compiled), "the device enabled more than it detected and compiled");
+    stats.expect_true(!(detected & nk_cap_apple10_k) || (detected & nk_cap_apple9_k),
                       "Apple10 is reported without Apple9");
     return stats;
+}
+
+/** Pinned bytes reach the memory of GPU @p ordinal and come back by two copies queued on one
+ *  stream, with no join between them. */
+template <template <typename> typename device_allocator_, template <typename> typename pinned_allocator_>
+static error_stats_t test_memory_copy(std::size_t ordinal) {
+    error_stats_t stats(comparison_family_t::exact_k);
+    constexpr std::size_t bytes = 1 << 20;
+    auto const [stream, opened] = nk::stream<device_allocator_<nk::byte_t>::vendor_k>::make(ordinal);
+    if (!stats.expect_status(opened)) return stats;
+    auto const device_memory = device_allocator_<nk::byte_t>::make(stream);
+    auto const pinned_memory = pinned_allocator_<nk::byte_t>::make(stream);
+    if (!stats.expect_status(device_memory.status) || !stats.expect_status(pinned_memory.status)) return stats;
+
+    auto [sent, sent_status] = nk::vector<nk::byte_t, pinned_allocator_<nk::byte_t>>::zeros(bytes, pinned_memory.value);
+    auto [received, received_status] = nk::vector<nk::byte_t, pinned_allocator_<nk::byte_t>>::zeros(
+        bytes, pinned_memory.value);
+    auto [staged, staged_status] = nk::vector<nk::byte_t, device_allocator_<nk::byte_t>>::uninitialized(
+        bytes, device_memory.value);
+    if (!stats.expect_status(sent_status) || !stats.expect_status(received_status) ||
+        !stats.expect_status(staged_status))
+        return stats;
+    for (std::size_t index = 0; index != bytes; ++index) sent[index] = static_cast<nk::byte_t>(index * 131 + 7);
+    stats.expect_status(nk::copy(staged.raw_values_data(), sent.raw_values_data(), bytes, stream));
+    stats.expect_status(nk::copy(received.raw_values_data(), staged.raw_values_data(), bytes, stream));
+    stats.expect_status(nk_stream_synchronize_best(stream.capabilities(), stream.get()));
+    stats.expect_true(std::memcmp(sent.raw_values_data(), received.raw_values_data(), bytes) == 0,
+                      "copies queued on one stream lost bytes");
+    return stats;
+}
+
+/** A pack in the memory of GPU @p ordinal grows between packs without the host copying it, tells
+ *  its shape on its allocator's stream and refuses a stream of other capabilities. Its products of
+ *  ones and twos are all 32: the depth is 16, as a GPU takes A in rows of multiples of 16 bytes. */
+template <template <typename> typename device_allocator_, template <typename> typename unified_allocator_>
+static error_stats_t test_device_pack(std::size_t ordinal) {
+    error_stats_t stats(comparison_family_t::exact_k);
+    auto const [stream, opened] = nk::stream<device_allocator_<nk::byte_t>::vendor_k>::make(ordinal);
+    if (!stats.expect_status(opened)) return stats;
+    auto const device_memory = device_allocator_<nk::byte_t>::make(stream);
+    auto const unified_memory = unified_allocator_<nk::byte_t>::make(stream);
+    if (!stats.expect_status(device_memory.status) || !stats.expect_status(unified_memory.status)) return stats;
+
+    using inputs_t = nk::tensor<nk::i8_t, unified_allocator_<nk::i8_t>>;
+    using products_t = nk::tensor<nk::i32_t, unified_allocator_<nk::i32_t>>;
+    auto [a, a_status] = inputs_t::full({2, 16}, nk::i8_t {1}, unified_memory.value);
+    auto [b, b_status] = inputs_t::full({1024, 16}, nk::i8_t {2}, unified_memory.value);
+    auto [products, products_status] = products_t::zeros({2, 1024}, unified_memory.value);
+    if (!stats.expect_status(a_status) || !stats.expect_status(b_status) || !stats.expect_status(products_status))
+        return stats;
+
+    nk::dots_packed_matrix<nk::i8_t, device_allocator_<nk::byte_t>> packed(device_memory.value);
+    nk::matrix_view<nk::i8_t> const first_row(b.data(), 1, 16);
+    if (!stats.expect_status(nk::dots_pack(first_row, packed))) return stats;
+    std::size_t const narrow_bytes = packed.capacity_bytes();
+    if (!stats.expect_status(nk::dots_pack(b.as_matrix(), packed))) return stats;
+    stats.expect_true(packed.capacity_bytes() > narrow_bytes, "1024 columns fit where one did");
+    auto const [shape, shape_status] = nk::dots_packed_shape(packed);
+    stats.expect_status(shape_status);
+    stats.expect_true(shape.columns == 1024 && shape.depth == 16, "the pack tells another shape");
+
+    auto const [workspace, workspace_status] = nk::dots_packed_workspace<nk::i8_t>(2, 1024, 16, stream);
+    if (!stats.expect_status(workspace_status)) return stats;
+    auto [scratch, scratch_status] = nk::vector<nk::byte_t, device_allocator_<nk::byte_t>>::uninitialized(
+        workspace.device.fastest_bytes, device_memory.value);
+    if (!stats.expect_status(scratch_status)) return stats;
+    stats.expect_status(
+        nk::dots_packed(a.as_matrix(), packed, products.span(), {scratch.values_data(), scratch.size()}, stream));
+    stats.expect_status(nk_stream_synchronize_best(stream.capabilities(), stream.get()));
+    auto const narrower = nk::stream<device_allocator_<nk::byte_t>::vendor_k>::from_raw(0, stream.get());
+    stats.expect_true(
+        nk::dots_packed(a.as_matrix(), packed, products.span(), {}, narrower) == nk::status_t::missing_kernel_k,
+        "a pack was read under other capabilities than it was laid out for");
+    for (std::size_t index = 0; index != products.numel(); ++index)
+        stats.expect_true(products[index].raw_ == 32, "a product of the pack in GPU memory is not 32");
+    return stats;
+}
+
+/** The memory cases of GPU @p ordinal , over the allocators its vendor names. */
+template <template <typename> typename device_allocator_, template <typename> typename pinned_allocator_,
+          template <typename> typename unified_allocator_>
+static void run_memory_cases(std::size_t ordinal) {
+    nk_capability_t const any_gpu = nk_cap_cuda_k | nk_cap_rocm_k | nk_cap_metal_k;
+    run_kernel_case("test_memory_copy(device)", test_memory_copy<device_allocator_, pinned_allocator_>, any_gpu,
+                    ordinal);
+    run_kernel_case("test_device_pack(device)", test_device_pack<device_allocator_, unified_allocator_>, any_gpu,
+                    ordinal);
 }
 
 static void run_dispatch_cases() {
@@ -356,88 +492,70 @@ static void run_dispatch_cases() {
     run_kernel_case("test_best_sqrt<nk_f64_t>", test_best_sqrt<nk_f64_t>, nk_cap_serial_k);
     run_kernel_case("test_find_kernel", test_find_kernel, nk_cap_serial_k);
     run_kernel_case("test_device_capabilities", test_device_capabilities, nk_cap_serial_k);
+    run_kernel_case("test_memory_cpu", test_memory_cpu, nk_cap_serial_k);
 }
 
 #pragma endregion Dispatch Points
 
-/** A requested GPU, before checking whether its runtime and ordinal are available. */
-struct device_selection_t {
-    nk::device_kind_t backend;
-    std::size_t ordinal;
-};
-
-static std::string_view device_name(nk::device_kind_t kind) noexcept {
-    switch (kind) {
-    case nk::device_kind_t::cpu_k: return "cpu";
-    case nk::device_kind_t::cuda_k: return "cuda";
-    case nk::device_kind_t::rocm_k: return "rocm";
-    case nk::device_kind_t::metal_k: return "metal";
-    }
-    return "unrecognized";
-}
-
-static std::optional<std::vector<device_selection_t>> parse_devices(std::string_view text) {
-    std::vector<device_selection_t> devices;
+static std::optional<std::vector<gpu_t>> parse_devices(std::string_view text) {
+    std::vector<gpu_t> devices;
     do {
         std::size_t const comma = text.find(',');
         std::string_view const entry = text.substr(0, comma);
         std::size_t const colon = entry.find(':');
         if (colon == std::string_view::npos) return std::nullopt;
         std::string_view const vendor = entry.substr(0, colon);
-        nk::device_kind_t backend;
-        if (vendor == "cuda") backend = nk::device_kind_t::cuda_k;
-        else if (vendor == "rocm") backend = nk::device_kind_t::rocm_k;
-        else if (vendor == "metal") backend = nk::device_kind_t::metal_k;
-        else return std::nullopt;
+        auto const named = std::find_if(std::begin(gpu_vendors), std::end(gpu_vendors),
+                                        [vendor](gpu_vendor_t const &candidate) { return candidate.name == vendor; });
+        if (named == std::end(gpu_vendors)) return std::nullopt;
         std::string_view const number = entry.substr(colon + 1);
         std::size_t ordinal = 0;
         auto const [end, error] = std::from_chars(number.data(), number.data() + number.size(), ordinal);
         if (error != std::errc {} || end != number.data() + number.size()) return std::nullopt;
-        devices.push_back({backend, ordinal});
+        devices.push_back({*named, ordinal});
         if (comma == std::string_view::npos) return devices;
         text.remove_prefix(comma + 1);
     } while (!text.empty());
     return std::nullopt;
 }
 
-/** The devices @c NUMKONG_DEVICES names, or the first of each kind found when it is unset, each
+/** The devices @c NUMKONG_DEVICES names, or the first of each vendor found when it is unset, each
  *  printed in the grammar the setting parses from. */
-static std::vector<nk::device_t> selected_devices(int argc, char **argv) {
-    std::vector<nk::device_t> devices;
+static std::vector<gpu_t> selected_devices(int argc, char **argv) {
     char const *text = setting_text(argc, argv, "NUMKONG_DEVICES", "--devices");
+    nk_capability_t enabled = 0;
     if (!text) {
         fmt::println("- Devices: auto");
-        for (nk::device_kind_t kind :
-             {nk::device_kind_t::cuda_k, nk::device_kind_t::rocm_k, nk::device_kind_t::metal_k})
-            if (auto device = nk::device_t::make(kind, 0)) devices.push_back(device.value);
-        return devices;
+        std::vector<gpu_t> found;
+        for (gpu_vendor_t const &vendor : gpu_vendors)
+            if (vendor.enabled(0, &enabled) == nk_success_k) found.push_back({vendor, 0});
+        return found;
     }
-    std::optional<std::vector<device_selection_t>> const requested = parse_devices(text);
+    std::optional<std::vector<gpu_t>> const requested = parse_devices(text);
     if (!requested) exit_unparsed("NUMKONG_DEVICES", text, "comma-separated devices such as cuda:0,rocm:1");
-    for (device_selection_t const &selection : *requested) {
-        fmt::println("- Device: {}:{}", device_name(selection.backend), selection.ordinal);
-        auto const device = nk::device_t::make(selection.backend, selection.ordinal);
-        if (!device) {
-            fmt::println(stderr, "{}:{}: {}", device_name(selection.backend), selection.ordinal,
-                         nk::status_name(device.status));
+    for (gpu_t const &gpu : *requested) {
+        fmt::println("- Device: {}:{}", gpu.vendor.name, gpu.ordinal);
+        if (nk_status_t const status = gpu.vendor.enabled(gpu.ordinal, &enabled); status != nk_success_k) {
+            fmt::println(stderr, "{}:{}: {}", gpu.vendor.name, gpu.ordinal, nk_status_name(status));
             std::exit(1);
         }
-        devices.push_back(device.value);
     }
-    return devices;
+    return *requested;
 }
 
-/** Runs every case of @p device , over the capabilities it enables. */
-static nk::status_t run_device_cases(nk::device_t device) {
-    auto const capabilities = device.capabilities_enabled();
-    if (!capabilities) return capabilities.status;
-    fmt::println("- {}:{}: {}", device_name(device.kind()), device.ordinal(), capability_names_t {capabilities.value});
-    test_run.settings.device_ordinal = device.ordinal();
-    test_run.settings.capabilities = capabilities.value;
+/** Runs every case of @p gpu , over the capabilities it enables. */
+static nk::status_t run_device_cases(gpu_t gpu) {
+    nk_capability_t capabilities = 0;
+    if (nk_status_t const status = gpu.vendor.enabled(gpu.ordinal, &capabilities); status != nk_success_k)
+        return static_cast<nk::status_t>(status);
+    fmt::println("- {}:{}: {}", gpu.vendor.name, gpu.ordinal, capability_names_t {capabilities});
+    test_run.settings.device_ordinal = gpu.ordinal;
+    test_run.settings.capabilities = capabilities;
     run_kernel_case("test_gpu_capabilities(device)", test_gpu_capabilities,
-                    nk_cap_cuda_k | nk_cap_rocm_k | nk_cap_metal_k, device);
-    switch (device.kind()) {
-    case nk::device_kind_t::cuda_k:
+                    nk_cap_cuda_k | nk_cap_rocm_k | nk_cap_metal_k, gpu);
+    switch (gpu.vendor.capability) {
+    case nk_cap_cuda_k:
+        run_memory_cases<nk::cuda_device_allocator, nk::cuda_pinned_allocator, nk::cuda_unified_allocator>(gpu.ordinal);
         run_tensor_cuda_cases();
         run_cast_cuda_cases();
         run_each_cuda_cases();
@@ -446,14 +564,17 @@ static nk::status_t run_device_cases(nk::device_t device) {
         run_alignments_cuda_cases();
         run_cross_cuda_cases();
         break;
-    case nk::device_kind_t::rocm_k:
+    case nk_cap_rocm_k:
+        run_memory_cases<nk::hip_device_allocator, nk::hip_pinned_allocator, nk::hip_unified_allocator>(gpu.ordinal);
         run_cast_rocm_cases();
         run_each_rocm_cases();
         run_shapes_rocm_cases();
         run_alignments_rocm_cases();
         run_cross_rocm_cases();
         break;
-    case nk::device_kind_t::metal_k:
+    case nk_cap_metal_k:
+        run_memory_cases<nk::metal_device_allocator, nk::metal_pinned_allocator, nk::metal_unified_allocator>(
+            gpu.ordinal);
         run_cast_metal_cases();
         run_each_metal_cases();
         run_shapes_metal_cases();
@@ -509,9 +630,9 @@ int main(int argc, char **argv) {
     run_cross_loongarch64_cases();
     run_cross_wasm_cases();
 
-    for (nk::device_t device : devices)
-        if (auto const status = run_device_cases(device); nk::failed(status)) {
-            fmt::println(stderr, "{}:{}: {}", device_name(device.kind()), device.ordinal(), nk::status_name(status));
+    for (gpu_t const &gpu : devices)
+        if (auto const status = run_device_cases(gpu); nk::failed(status)) {
+            fmt::println(stderr, "{}:{}: {}", gpu.vendor.name, gpu.ordinal, nk::status_name(status));
             return 1;
         }
     return finish_test_run();

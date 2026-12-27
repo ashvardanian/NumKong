@@ -58,7 +58,9 @@ use core::{
 };
 
 use crate::{
-    capabilities::{Capabilities, Scope, Status, StatusCode, Stream, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{
+        Capabilities, CpuStream, Scope, Status, StatusCode, Stream, Vendor, nk_capability_t, nk_size_t, nk_status_t,
+    },
     tensor::{Allocator, Error, Tensor, TensorMut, TensorRef, check_len},
     types::{StorageElement, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c},
 };
@@ -1195,13 +1197,13 @@ pub trait EachScale: Sized + StorageElement + private::Scale<<Self as EachScale>
     /// [`each_scale`](Self::each_scale) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU the kernel reads `alpha` and `beta` there too, so every operand must lie in memory
-    /// the device reaches, like blocks of a [`UnifiedAllocator`](crate::UnifiedAllocator).
+    /// the device reaches, like blocks of a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
     fn each_scale_on<'scope>(
         a: &'scope [Self],
         alpha: &'scope Self::Scalar,
         beta: &'scope Self::Scalar,
         result: &'scope mut [Self],
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error> {
         check_len(a.len(), result.len())?;
         let (n, result, stream) = (a.len(), result.as_mut_ptr(), scope.stream());
@@ -1406,12 +1408,12 @@ pub trait EachSum: Sized + StorageElement + private::Sum {
     /// [`each_sum`](Self::each_sum) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU every operand must lie in memory the device reaches, like blocks of a
-    /// [`UnifiedAllocator`](crate::UnifiedAllocator).
+    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
     fn each_sum_on<'scope>(
         a: &'scope [Self],
         b: &'scope [Self],
         result: &'scope mut [Self],
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error> {
         check_len(a.len(), b.len())?;
         check_len(a.len(), result.len())?;
@@ -1590,14 +1592,14 @@ pub trait EachBlend: Sized + StorageElement + private::Blend<<Self as EachBlend>
     /// [`each_blend`](Self::each_blend) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU the kernel reads `alpha` and `beta` there too, so every operand must lie in memory
-    /// the device reaches, like blocks of a [`UnifiedAllocator`](crate::UnifiedAllocator).
+    /// the device reaches, like blocks of a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
     fn each_blend_on<'scope>(
         a: &'scope [Self],
         b: &'scope [Self],
         alpha: &'scope Self::Scalar,
         beta: &'scope Self::Scalar,
         result: &'scope mut [Self],
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error> {
         check_len(a.len(), b.len())?;
         check_len(a.len(), result.len())?;
@@ -1817,7 +1819,7 @@ pub trait EachFma: Sized + StorageElement + private::Fma<<Self as EachFma>::Scal
     /// [`each_fma`](Self::each_fma) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU the kernel reads `alpha` and `beta` there too, so every operand must lie in memory
-    /// the device reaches, like blocks of a [`UnifiedAllocator`](crate::UnifiedAllocator).
+    /// the device reaches, like blocks of a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
     fn each_fma_on<'scope>(
         a: &'scope [Self],
         b: &'scope [Self],
@@ -1825,7 +1827,7 @@ pub trait EachFma: Sized + StorageElement + private::Fma<<Self as EachFma>::Scal
         alpha: &'scope Self::Scalar,
         beta: &'scope Self::Scalar,
         result: &'scope mut [Self],
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error> {
         check_len(a.len(), b.len())?;
         check_len(a.len(), c.len())?;
@@ -2316,20 +2318,20 @@ pub trait EachSwiGlu: Sized + StorageElement + private::SwiGlu {
         UIn: TensorRef<Self, RU> + ?Sized,
         YOut: TensorMut<Self, RY> + ?Sized,
     {
-        swiglu_with(gate, up, y, gate_scale, output_scale, &Stream::default(Capabilities::CPUS))
+        swiglu_with(gate, up, y, gate_scale, output_scale, &CpuStream::default())
     }
 
     /// [`swiglu_into`](Self::swiglu_into) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU every operand must lie in memory the device reaches, like blocks of a
-    /// [`UnifiedAllocator`](crate::UnifiedAllocator).
+    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
     fn swiglu_into_on<'scope, GIn, UIn, YOut, const RG: usize, const RU: usize, const RY: usize>(
         gate: &'scope GIn,
         up: Option<&'scope UIn>,
         y: &'scope mut YOut,
         gate_scale: f32,
         output_scale: f32,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error>
     where
         GIn: TensorRef<Self, RG> + ?Sized,
@@ -2348,7 +2350,7 @@ fn swiglu_with<Scalar, GIn, UIn, YOut, const RG: usize, const RU: usize, const R
     y: &mut YOut,
     gate_scale: f32,
     output_scale: f32,
-    stream: &Stream,
+    stream: &Stream<impl Vendor>,
 ) -> Result<(), Error>
 where
     Scalar: EachSwiGlu,
@@ -2456,20 +2458,20 @@ pub trait EachRmsNorm: Sized + StorageElement + private::RmsNorm {
         XIn: TensorRef<Self, RX> + ?Sized,
         YOut: TensorMut<Self, RY> + ?Sized,
     {
-        rmsnorm_with(Self::RMSNORM, x, gamma, y, groups, epsilon, &Stream::default(Capabilities::CPUS))
+        rmsnorm_with(Self::RMSNORM, x, gamma, y, groups, epsilon, &CpuStream::default())
     }
 
     /// [`rmsnorm_into`](Self::rmsnorm_into) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU every operand must lie in memory the device reaches, like blocks of a
-    /// [`UnifiedAllocator`](crate::UnifiedAllocator).
+    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
     fn rmsnorm_into_on<'scope, XIn, YOut, const RX: usize, const RY: usize>(
         x: &'scope XIn,
         gamma: Option<&'scope [f32]>,
         y: &'scope mut YOut,
         groups: usize,
         epsilon: f32,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error>
     where
         XIn: TensorRef<Self, RX> + ?Sized,
@@ -2488,7 +2490,7 @@ fn rmsnorm_with<Input, Output, XIn, YOut, const RX: usize, const RY: usize>(
     y: &mut YOut,
     groups: usize,
     epsilon: f32,
-    stream: &Stream,
+    stream: &Stream<impl Vendor>,
 ) -> Result<(), Error>
 where
     Input: StorageElement,
@@ -2590,20 +2592,20 @@ pub trait EachRmsCast: Sized + StorageElement + private::RmsCast<<Self as EachRm
         XIn: TensorRef<Self::Input, RX> + ?Sized,
         YOut: TensorMut<Self, RY> + ?Sized,
     {
-        rmsnorm_with(Self::RMSCAST, x, gamma, y, groups, epsilon, &Stream::default(Capabilities::CPUS))
+        rmsnorm_with(Self::RMSCAST, x, gamma, y, groups, epsilon, &CpuStream::default())
     }
 
     /// [`rmscast_into`](Self::rmscast_into) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU every operand must lie in memory the device reaches, like blocks of a
-    /// [`UnifiedAllocator`](crate::UnifiedAllocator).
+    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
     fn rmscast_into_on<'scope, XIn, YOut, const RX: usize, const RY: usize>(
         x: &'scope XIn,
         gamma: Option<&'scope [f32]>,
         y: &'scope mut YOut,
         groups: usize,
         epsilon: f32,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error>
     where
         XIn: TensorRef<Self::Input, RX> + ?Sized,
@@ -3202,77 +3204,83 @@ mod tests {
     }
 
     /// Every `_on` verb, its operands and coefficients in unified memory, writes what its CPU verb
-    /// does, on the first GPU's stream or the CPU's without one.
+    /// does, on the CPU's stream and the first GPU's.
     #[test]
     fn each_verbs_on_a_stream_match() {
-        use crate::capabilities::{Capability, Stream, UnifiedAllocator};
-
-        let device = Capabilities::enabled_cuda(0).or(Capabilities::enabled_rocm(0)).or(Capabilities::enabled_metal(0));
-        let stream = Stream::new(device.unwrap_or(Capabilities::enabled_cpu()), 0).unwrap();
-        let unified = UnifiedAllocator::new(&stream);
-        let values: Vec<f32> = (0..36).map(|i| ((i % 11) as f32 - 5.0) * 0.375).collect();
-        let (mut a, mut b, mut found) = (Vec::new_in(unified), Vec::new_in(unified), Vec::new_in(unified));
-        a.extend(values.iter().copied());
-        b.extend(values.iter().rev().copied());
-        found.resize(values.len(), f32::NAN);
-        let mut coefficients = Vec::new_in(unified);
-        coefficients.extend([1.5_f32, -0.25]);
-        let (alpha, beta) = (&coefficients[0], &coefficients[1]);
-        let mut expected = vec![0.0_f32; values.len()];
-        // Metal has no scale, blend or FMA kernels, which C reports rather than falling back.
-        let metal = stream.capabilities().contains(Capability::Metal);
-        let expect = |queued: Result<(), Error>, found: &[f32], expected: &[f32], tag: &str| match metal {
-            true => assert_eq!(queued, Err(Error::KernelFailed { status: Status::MissingKernel }), "{tag}"),
-            false => {
-                queued.unwrap();
-                assert_slices_close(found, expected, tag);
-            }
+        use crate::{
+            Allocator, Global, PackAllocator,
+            capabilities::{Capability, on_first_gpu},
         };
 
-        f32::each_sum(&a, &b, &mut expected).unwrap();
-        stream.scope(|scope| f32::each_sum_on(&a, &b, &mut found, scope)).unwrap();
-        assert_slices_close(&found, &expected, "each_sum_on");
-        // C has no `f16c` kernels, so a CPU stream runs the Rust ones that the CPU verbs run.
-        let complex = [f16c::from_real_imag(f16::from_f32(1.5), f16::from_f32(-2.0)); 3];
-        let (mut complex_found, mut complex_expected) = ([f16c::default(); 3], [f16c::default(); 3]);
-        f16c::each_fma(&complex, &complex, &complex, complex[0], complex[1], &mut complex_expected).unwrap();
-        let cpu = Stream::default(Capabilities::CPUS);
-        let (alpha_c, beta_c) = (&complex[0], &complex[1]);
-        let queued = cpu
-            .scope(|scope| f16c::each_fma_on(&complex, &complex, &complex, alpha_c, beta_c, &mut complex_found, scope));
-        queued.unwrap();
-        assert_eq!(complex_found, complex_expected);
-        f32::each_scale(&a, *alpha, *beta, &mut expected).unwrap();
-        let queued = stream.scope(|scope| f32::each_scale_on(&a, alpha, beta, &mut found, scope));
-        expect(queued, &found, &expected, "each_scale_on");
-        f32::each_blend(&a, &b, *alpha, *beta, &mut expected).unwrap();
-        let queued = stream.scope(|scope| f32::each_blend_on(&a, &b, alpha, beta, &mut found, scope));
-        expect(queued, &found, &expected, "each_blend_on");
-        f32::each_fma(&a, &b, &a, *alpha, *beta, &mut expected).unwrap();
-        let queued = stream.scope(|scope| f32::each_fma_on(&a, &b, &a, alpha, beta, &mut found, scope));
-        expect(queued, &found, &expected, "each_fma_on");
+        fn check<Alloc: PackAllocator + Allocator + Copy>(unified: Alloc) {
+            let stream = unified.stream();
+            let values: Vec<f32> = (0..36).map(|i| ((i % 11) as f32 - 5.0) * 0.375).collect();
+            let (mut a, mut b, mut found) = (Vec::new_in(unified), Vec::new_in(unified), Vec::new_in(unified));
+            a.extend(values.iter().copied());
+            b.extend(values.iter().rev().copied());
+            found.resize(values.len(), f32::NAN);
+            let mut coefficients = Vec::new_in(unified);
+            coefficients.extend([1.5_f32, -0.25]);
+            let (alpha, beta) = (&coefficients[0], &coefficients[1]);
+            let mut expected = vec![0.0_f32; values.len()];
+            // Metal has no scale, blend or FMA kernels, which C reports rather than falling back.
+            let metal = stream.capabilities().contains(Capability::Metal);
+            let expect = |queued: Result<(), Error>, found: &[f32], expected: &[f32], tag: &str| match metal {
+                true => assert_eq!(queued, Err(Error::KernelFailed { status: Status::MissingKernel }), "{tag}"),
+                false => {
+                    queued.unwrap();
+                    assert_slices_close(found, expected, tag);
+                }
+            };
 
-        let (rows, width, groups) = (3, 12, 2);
-        let gate: Tensor<_, _> = Tensor::from_slice_in(&a, &[rows, width], unified).unwrap();
-        let up: Tensor<_, _> = Tensor::from_slice_in(&b, &[rows, width], unified).unwrap();
-        let mut y: Tensor<_, _> = Tensor::full_in(&[rows, width], f32::NAN, unified).unwrap();
-        let mut y_expected = Tensor::<f32>::full(&[rows, width], 0.0).unwrap();
-        f32::swiglu_into(&gate, Some(&up), &mut y_expected, 1.0, 0.5).unwrap();
-        stream.scope(|scope| f32::swiglu_into_on(&gate, Some(&up), &mut y, 1.0, 0.5, scope)).unwrap();
-        assert_slices_close(y.as_slice(), y_expected.as_slice(), "swiglu_into_on");
+            f32::each_sum(&a, &b, &mut expected).unwrap();
+            stream.scope(|scope| f32::each_sum_on(&a, &b, &mut found, scope)).unwrap();
+            assert_slices_close(&found, &expected, "each_sum_on");
+            // C has no `f16c` kernels, so a CPU stream runs the Rust ones that the CPU verbs run.
+            let complex = [f16c::from_real_imag(f16::from_f32(1.5), f16::from_f32(-2.0)); 3];
+            let (mut complex_found, mut complex_expected) = ([f16c::default(); 3], [f16c::default(); 3]);
+            f16c::each_fma(&complex, &complex, &complex, complex[0], complex[1], &mut complex_expected).unwrap();
+            let cpu = CpuStream::default();
+            let (alpha_c, beta_c) = (&complex[0], &complex[1]);
+            let queued = cpu.scope(|scope| {
+                f16c::each_fma_on(&complex, &complex, &complex, alpha_c, beta_c, &mut complex_found, scope)
+            });
+            queued.unwrap();
+            assert_eq!(complex_found, complex_expected);
+            f32::each_scale(&a, *alpha, *beta, &mut expected).unwrap();
+            let queued = stream.scope(|scope| f32::each_scale_on(&a, alpha, beta, &mut found, scope));
+            expect(queued, &found, &expected, "each_scale_on");
+            f32::each_blend(&a, &b, *alpha, *beta, &mut expected).unwrap();
+            let queued = stream.scope(|scope| f32::each_blend_on(&a, &b, alpha, beta, &mut found, scope));
+            expect(queued, &found, &expected, "each_blend_on");
+            f32::each_fma(&a, &b, &a, *alpha, *beta, &mut expected).unwrap();
+            let queued = stream.scope(|scope| f32::each_fma_on(&a, &b, &a, alpha, beta, &mut found, scope));
+            expect(queued, &found, &expected, "each_fma_on");
 
-        let mut gamma = Vec::new_in(unified);
-        gamma.extend((0..width / groups).map(|i| 1.0 + 0.125 * i as f32));
-        let narrow: Vec<bf16> = values.iter().map(|&value| bf16::from_f32(value)).collect();
-        let x: Tensor<_, _> = Tensor::from_slice_in(&narrow, &[rows, width], unified).unwrap();
-        let mut y: Tensor<_, _> = Tensor::full_in(&[rows, width], bf16::from_f32(f32::NAN), unified).unwrap();
-        let mut y_expected = Tensor::<bf16>::full(&[rows, width], bf16::ZERO).unwrap();
-        bf16::rmsnorm_into(&x, Some(&gamma[..]), &mut y_expected, groups, 1e-6).unwrap();
-        stream.scope(|scope| bf16::rmsnorm_into_on(&x, Some(&gamma[..]), &mut y, groups, 1e-6, scope)).unwrap();
-        assert_slices_close(y.as_slice(), y_expected.as_slice(), "rmsnorm_into_on");
-        let mut y: Tensor<_, _> = Tensor::full_in(&[rows, width], bf16::from_f32(f32::NAN), unified).unwrap();
-        bf16::rmscast_into(&gate, Some(&gamma[..]), &mut y_expected, groups, 1e-6).unwrap();
-        stream.scope(|scope| bf16::rmscast_into_on(&gate, Some(&gamma[..]), &mut y, groups, 1e-6, scope)).unwrap();
-        assert_slices_close(y.as_slice(), y_expected.as_slice(), "rmscast_into_on");
+            let (rows, width, groups) = (3, 12, 2);
+            let gate: Tensor<_, _> = Tensor::from_slice_in(&a, &[rows, width], unified).unwrap();
+            let up: Tensor<_, _> = Tensor::from_slice_in(&b, &[rows, width], unified).unwrap();
+            let mut y: Tensor<_, _> = Tensor::full_in(&[rows, width], f32::NAN, unified).unwrap();
+            let mut y_expected = Tensor::<f32>::full(&[rows, width], 0.0).unwrap();
+            f32::swiglu_into(&gate, Some(&up), &mut y_expected, 1.0, 0.5).unwrap();
+            stream.scope(|scope| f32::swiglu_into_on(&gate, Some(&up), &mut y, 1.0, 0.5, scope)).unwrap();
+            assert_slices_close(y.as_slice(), y_expected.as_slice(), "swiglu_into_on");
+
+            let mut gamma = Vec::new_in(unified);
+            gamma.extend((0..width / groups).map(|i| 1.0 + 0.125 * i as f32));
+            let narrow: Vec<bf16> = values.iter().map(|&value| bf16::from_f32(value)).collect();
+            let x: Tensor<_, _> = Tensor::from_slice_in(&narrow, &[rows, width], unified).unwrap();
+            let mut y: Tensor<_, _> = Tensor::full_in(&[rows, width], bf16::from_f32(f32::NAN), unified).unwrap();
+            let mut y_expected = Tensor::<bf16>::full(&[rows, width], bf16::ZERO).unwrap();
+            bf16::rmsnorm_into(&x, Some(&gamma[..]), &mut y_expected, groups, 1e-6).unwrap();
+            stream.scope(|scope| bf16::rmsnorm_into_on(&x, Some(&gamma[..]), &mut y, groups, 1e-6, scope)).unwrap();
+            assert_slices_close(y.as_slice(), y_expected.as_slice(), "rmsnorm_into_on");
+            let mut y: Tensor<_, _> = Tensor::full_in(&[rows, width], bf16::from_f32(f32::NAN), unified).unwrap();
+            bf16::rmscast_into(&gate, Some(&gamma[..]), &mut y_expected, groups, 1e-6).unwrap();
+            stream.scope(|scope| bf16::rmscast_into_on(&gate, Some(&gamma[..]), &mut y, groups, 1e-6, scope)).unwrap();
+            assert_slices_close(y.as_slice(), y_expected.as_slice(), "rmscast_into_on");
+        }
+        check(Global);
+        on_first_gpu(|unified| check(unified), |unified| check(unified), |unified| check(unified));
     }
 }

@@ -2,7 +2,7 @@
  *  @file include/numkong/memory.hpp
  *  @author Ash Vardanian
  *  @date October 5, 2026
- *  @brief C++ allocation policies over the C allocator interface.
+ *  @brief The aligned heap allocator, and the one over a C policy bound to a stream.
  */
 #ifndef NUMKONG_MEMORY_HPP
 #define NUMKONG_MEMORY_HPP
@@ -12,10 +12,14 @@
 #include <limits>      // `std::numeric_limits`
 #include <type_traits> // `std::true_type`, `std::false_type`
 
+#include "numkong/capabilities.h" // `nk_capability_t`, `nk_cap_cpus_k`
 #include "numkong/memory.h"  // `nk_allocator_t`, `nk_allocator_init_heap`
 #include "numkong/types.hpp" // `expected`
 
 namespace ashvardanian::numkong {
+
+template <nk_capability_t vendor_ = nk_cap_cpus_k>
+class stream;
 
 /**
  *  @brief Cache-aligned allocator with non-throwing allocation.
@@ -66,58 +70,100 @@ struct aligned_allocator {
     }
 };
 
-/** Adapts a C allocation policy and caller-owned stream to the container allocator interface. */
-template <typename value_type_>
-struct allocator {
+/** Who reads and writes the blocks of a @ref stream_allocator_ . */
+enum class memory_access_t_ { host_and_device_k, device_only_k };
+
+/**
+ *  @brief Allocator over the blocks of a C policy, handed out on the stream it was made from.
+ *  @tparam value_type_ Value type to allocate.
+ *  @tparam vendor_ Whose streams it takes, @c nk_cap_cuda_k for one.
+ *  @tparam init_ The C function filling the policy, or null when the caller brings one.
+ *  @tparam access_ Who reads and writes the blocks.
+ *
+ *  Allocation returns @c nullptr on failure instead of throwing. Containers hold and move blocks
+ *  the host can't access, but refuse to compile what would read or write them.
+ *
+ *  Blocks only the device reaches free behind the work queued on the stream, without waiting, so it
+ *  must outlive them, and equality compares its handle. Blocks the host reaches name no stream to
+ *  free, so they wait for all work on their device and may outlive theirs.
+ */
+template <typename value_type_, nk_capability_t vendor_, nk_status_t (*init_)(nk_allocator_t *),
+          memory_access_t_ access_>
+struct stream_allocator_ {
+    static constexpr nk_capability_t vendor_k = vendor_;
+    static constexpr bool host_accessible_k = access_ == memory_access_t_::host_and_device_k;
     using value_type = value_type_;
     using size_type = std::size_t;
     using difference_type = std::ptrdiff_t;
     using propagate_on_container_move_assignment = std::true_type;
-    using is_always_equal = std::false_type;
+    using propagate_on_container_swap = std::true_type;
 
     nk_allocator_t policy {};
-    nk_stream_t stream = nullptr;
+    nk_capability_t capabilities = vendor_;
+    nk_stream_t handle = nullptr;
 
     template <typename other_type_>
     struct rebind {
-        using other = allocator<other_type_>;
+        using other = stream_allocator_<other_type_, vendor_, init_, access_>;
     };
 
-    constexpr allocator() noexcept = default;
-
-    /** An allocator over the policy @p initialize sets up for @p capabilities, through
-     *  one of the C allocator initializers, on @p stream. */
-    static expected<allocator> make(nk_capability_t capabilities, nk_stream_t stream,
-                                    nk_status_t (*initialize)(nk_allocator_t *, nk_capability_t)) noexcept {
-        nk_allocator_t policy {};
-        nk_status_t const status = initialize(&policy, capabilities);
-        return {allocator(policy, stream), static_cast<status_t>(status)};
-    }
-
-    constexpr allocator(nk_allocator_t policy, nk_stream_t stream = nullptr) noexcept
-        : policy(policy), stream(stream) {}
+    constexpr stream_allocator_() noexcept = default;
+    constexpr stream_allocator_(nk_allocator_t const &policy, nk_stream_t handle,
+                                nk_capability_t capabilities = vendor_) noexcept
+        : policy(policy), capabilities(capabilities), handle(handle) {}
     template <typename other_type_>
-    constexpr allocator(allocator<other_type_> const &other) noexcept : policy(other.policy), stream(other.stream) {}
+    constexpr stream_allocator_(stream_allocator_<other_type_, vendor_, init_, access_> const &other) noexcept
+        : policy(other.policy), capabilities(other.capabilities), handle(other.handle) {}
+
+    /** Allocates on @p stream, or @c missing_gpu_k without its GPU. A null handle is the vendor's
+     *  default, which memory only the device reaches refuses with the same status. */
+    static expected<stream_allocator_> make(stream<vendor_> const &stream) noexcept
+        requires(init_ != nullptr)
+    {
+        nk_allocator_t policy {};
+        nk_status_t const status = host_accessible_k || stream.get() ? init_(&policy) : nk_missing_gpu_k;
+        return {stream_allocator_(policy, stream.get(), stream.capabilities()), static_cast<status_t>(status)};
+    }
 
     [[nodiscard]] value_type *allocate(std::size_t count) noexcept {
         if (!policy.allocate || !policy.free || count > (std::numeric_limits<std::size_t>::max)() / sizeof(value_type))
             return nullptr;
         count = count ? count : 1;
-        void *pointer = policy.allocate(count * sizeof(value_type), policy.handle, stream);
+        void *pointer = policy.allocate(count * sizeof(value_type), policy.handle, handle);
         if (!pointer || reinterpret_cast<std::size_t>(pointer) % alignof(value_type) == 0)
             return static_cast<value_type *>(pointer);
-        policy.free(pointer, count * sizeof(value_type), policy.handle, stream);
+        policy.free(pointer, count * sizeof(value_type), policy.handle, handle);
         return nullptr;
     }
     void deallocate(value_type *pointer, std::size_t count) noexcept {
-        if (pointer) policy.free(pointer, (count ? count : 1) * sizeof(value_type), policy.handle, stream);
+        if (!pointer) return;
+        policy.free(pointer, (count ? count : 1) * sizeof(value_type), policy.handle,
+                    host_accessible_k ? nullptr : handle);
     }
+
+    /** Refuses the writes of a standard container, which constructs through its allocator. */
+    template <typename element_type_, typename... arguments_types_>
+        requires(!host_accessible_k)
+    void construct(element_type_ *, arguments_types_ &&...) noexcept {
+        static_assert(sizeof(element_type_) == 0, "The host can't write device memory");
+    }
+
     template <typename other_type_>
-    constexpr bool operator==(allocator<other_type_> const &other) const noexcept {
+    constexpr bool operator==(stream_allocator_<other_type_, vendor_, init_, access_> const &other) const noexcept {
         return policy.allocate == other.policy.allocate && policy.free == other.policy.free &&
-               policy.handle == other.policy.handle && stream == other.stream;
+               policy.handle == other.policy.handle && (host_accessible_k || handle == other.handle);
     }
 };
+
+/** Adapts any C policy whose blocks the host reaches, such as an arena, allocating on a stream or
+ *  null and freeing on null. */
+template <typename value_type_>
+using policy_allocator = stream_allocator_<value_type_, nk_cap_cpus_k, nullptr, memory_access_t_::host_and_device_k>;
+
+/** An allocator whose blocks the host reads and writes, as every one does unless it declares a
+ *  false @c host_accessible_k beside the @c handle of the stream its blocks follow. */
+template <typename allocator_type_>
+concept a_host_accessible_allocator = !requires { requires !allocator_type_::host_accessible_k; };
 
 } // namespace ashvardanian::numkong
 

@@ -1517,7 +1517,9 @@ struct tensor {
      *
      *  A failed growth leaves the state unchanged.
      */
-    status_t reserve(size_type values) noexcept {
+    status_t reserve(size_type values) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
         if (values <= capacity_) return status_t::success_k;
         pointer fresh = alloc_traits::allocate(alloc_, values);
         if (!fresh) return status_t::bad_alloc_k;
@@ -1575,7 +1577,9 @@ struct tensor {
     }
 
     /** Factory: zero-initialized tensor from an @p extents array; fails like @c uninitialized. */
-    static expected<tensor> zeros(size_type const *extents, size_type rank, allocator_type_ alloc = {}) noexcept {
+    static expected<tensor> zeros(size_type const *extents, size_type rank, allocator_type_ alloc = {}) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
         auto result = uninitialized(extents, rank, alloc);
         if (!result) return result;
         pointer ptr = result.value.data_;
@@ -1590,7 +1594,9 @@ struct tensor {
 
     /** Factory: tensor filled with @p val from an @p extents array; fails like @c uninitialized. */
     static expected<tensor> full(size_type const *extents, size_type rank, value_type_ val,
-                                 allocator_type_ alloc = {}) noexcept {
+                                 allocator_type_ alloc = {}) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
         auto result = uninitialized(extents, rank, alloc);
         if (!result) return result;
         for (size_type i = 0; i < result.value.capacity_; ++i) result.value.data_[i] = val;
@@ -1606,7 +1612,9 @@ struct tensor {
      *  @par Statuses:
      *  - @c unexpected_dimensions_k As @c uninitialized reports.
      */
-    static expected<tensor> zeros(std::initializer_list<size_type> extents, allocator_type_ alloc = {}) noexcept {
+    static expected<tensor> zeros(std::initializer_list<size_type> extents, allocator_type_ alloc = {}) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
         return zeros(extents.begin(), extents.size(), alloc);
     }
 
@@ -1621,7 +1629,9 @@ struct tensor {
      *  - @c unexpected_dimensions_k As @c uninitialized reports.
      */
     static expected<tensor> full(std::initializer_list<size_type> extents, value_type_ val,
-                                 allocator_type_ alloc = {}) noexcept {
+                                 allocator_type_ alloc = {}) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
         return full(extents.begin(), extents.size(), val, alloc);
     }
 
@@ -1648,7 +1658,9 @@ struct tensor {
      *  @par Statuses:
      *  - @c unexpected_dimensions_k As @c uninitialized reports.
      */
-    static expected<tensor> from(std::initializer_list<value_type_> values, allocator_type_ alloc = {}) noexcept {
+    static expected<tensor> from(std::initializer_list<value_type_> values, allocator_type_ alloc = {}) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
         auto result = uninitialized({values.size()}, alloc);
         if (!result) return result;
         size_type index = 0;
@@ -1667,7 +1679,7 @@ struct tensor {
      */
     static expected<tensor> from(std::initializer_list<std::initializer_list<value_type_>> rows,
                                  allocator_type_ alloc = {}) noexcept
-        requires(max_rank_ >= 2)
+        requires(max_rank_ >= 2 && a_host_accessible_allocator<allocator_type_>)
     {
         auto num_rows = rows.size();
         if (num_rows == 0) return {tensor(alloc), status_t::success_k};
@@ -1741,25 +1753,49 @@ struct tensor {
     constexpr typename span_type::rows_spans_t rows() noexcept { return span().rows(); }
 
     /** Const element iterator, begin. */
-    constexpr tensor_view_iterator_<view_type> begin() const noexcept { return view().begin(); }
+    constexpr tensor_view_iterator_<view_type> begin() const noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return view().begin();
+    }
 
     /** Const element iterator, end. */
-    constexpr tensor_view_iterator_<view_type> end() const noexcept { return view().end(); }
+    constexpr tensor_view_iterator_<view_type> end() const noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return view().end();
+    }
 
     /** Mutable element iterator, begin. */
-    constexpr tensor_span_iterator_<span_type> begin() noexcept { return span().begin(); }
+    constexpr tensor_span_iterator_<span_type> begin() noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return span().begin();
+    }
 
     /** Mutable element iterator, end. */
-    constexpr tensor_span_iterator_<span_type> end() noexcept { return span().end(); }
+    constexpr tensor_span_iterator_<span_type> end() noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return span().end();
+    }
 
     /** Number of logical scalar elements. */
     constexpr size_type size() const noexcept { return numel(); }
 
     /** Const dimension-only view. */
-    constexpr tensor_dims_view_<tensor_view_iterator_<view_type>> dims() const noexcept { return view().dims(); }
+    constexpr tensor_dims_view_<tensor_view_iterator_<view_type>> dims() const noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return view().dims();
+    }
 
     /** Mutable dimension-only view. */
-    constexpr tensor_dims_view_<tensor_span_iterator_<span_type>> dims() noexcept { return span().dims(); }
+    constexpr tensor_dims_view_<tensor_span_iterator_<span_type>> dims() noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return span().dims();
+    }
 
     /** Reinterpret as a 2D matrix view or span. Requires rank >= 2. */
     constexpr tensor_view<value_type_, 2> as_matrix() const noexcept { return view().as_matrix(); }
@@ -1820,19 +1856,23 @@ struct tensor {
 
     /** Flat logical scalar access. */
     template <std::integral index_type_>
-    constexpr dimension_ref<value_type_> operator[](index_type_ idx) noexcept {
+    constexpr dimension_ref<value_type_> operator[](index_type_ idx) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
         return span()[idx];
     }
 
     /** Const flat logical scalar access. */
     template <std::integral index_type_>
-    constexpr dimension_cref<value_type_> operator[](index_type_ idx) const noexcept {
+    constexpr dimension_cref<value_type_> operator[](index_type_ idx) const noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
         return view()[idx];
     }
 
     /** Exact multi-dimensional scalar lookup, <tt>t[i, j, k]</tt>. */
     template <std::integral... index_types_>
-        requires(sizeof...(index_types_) >= 2)
+        requires(sizeof...(index_types_) >= 2 && a_host_accessible_allocator<allocator_type_>)
     constexpr dimension_ref<value_type_> operator[](index_types_... idxs) noexcept {
         span_type const whole = span();
         // nvcc's host code keeps only the first index of a multi-argument subscript in a template
@@ -1841,7 +1881,7 @@ struct tensor {
 
     /** Const multidimensional lookup. */
     template <std::integral... index_types_>
-        requires(sizeof...(index_types_) >= 2)
+        requires(sizeof...(index_types_) >= 2 && a_host_accessible_allocator<allocator_type_>)
     constexpr dimension_cref<value_type_> operator[](index_types_... idxs) const noexcept {
         view_type const whole = view();
         return whole.operator[](idxs...);
@@ -1871,10 +1911,18 @@ struct tensor {
     }
 
     /** Rank-0 mutable scalar access. */
-    constexpr value_type_ &scalar_ref() noexcept { return span().scalar_ref(); }
+    constexpr value_type_ &scalar_ref() noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return span().scalar_ref();
+    }
 
     /** Rank-0 const scalar access. */
-    constexpr value_type_ const &scalar() const noexcept { return view().scalar(); }
+    constexpr value_type_ const &scalar() const noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return view().scalar();
+    }
 
     /** Convert to a vector view or span; requires rank == 1. */
     constexpr vector_view<value_type> as_vector() const noexcept { return view().as_vector(); }
@@ -1899,13 +1947,25 @@ struct tensor {
     constexpr span_type squeeze() noexcept { return span().squeeze(); }
 
     /** Zero-fill every element. */
-    status_t fill_zeros() noexcept { return span().fill_zeros(); }
+    status_t fill_zeros() noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return span().fill_zeros();
+    }
 
     /** Fill every element with @p value. */
-    status_t fill(value_type value) noexcept { return span().fill(value); }
+    status_t fill(value_type value) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return span().fill(value);
+    }
 
     /** Copy from a same-shape view. */
-    status_t copy_from(view_type input) noexcept { return span().copy_from(input); }
+    status_t copy_from(view_type input) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return span().copy_from(input);
+    }
 };
 
 /** Non-member swap. */
@@ -2473,7 +2533,9 @@ struct scaled_tensor {
      *  @brief Grow capacity to at least @p values logical elements, plus the matching per-block
      *      scales; may reallocate/move the component buffers. No-op when already large enough.
      */
-    status_t reserve(size_type values) noexcept {
+    status_t reserve(size_type values) noexcept
+        requires(a_host_accessible_allocator<element_allocator_> && a_host_accessible_allocator<scale_allocator_>)
+    {
         if (status_t status = elements_.reserve(values); failed(status)) return status;
         return block_scales_.reserve(divide_round_up<block_size>(values));
     }

@@ -25,6 +25,12 @@ namespace ashvardanian::numkong::bench {
 /** Runs the Metal kernels on its queue over unified memory, timing windows of calls by wall
  *  clock through their synchronization. */
 struct metal_backend_t : device_backend_t {
+    [[no_unique_address]] nk::metal_device_allocator<char> memory;
+
+    /** The allocator every kernel operand comes from. */
+    template <typename value_type_>
+    using allocator = nk::metal_device_allocator<value_type_>;
+
     static std::size_t token_rows(bench_settings_t const &) noexcept { return 4096; }
 
     /** Row stride for rows of @p row_bytes: rounded up to the 16 bytes the A contract requires. */
@@ -55,7 +61,7 @@ struct metal_backend_t : device_backend_t {
 
     template <typename kernel_type_, typename... arguments_types_>
     nk_status_t call(kernel_type_ kernel, arguments_types_... arguments) noexcept {
-        return kernel(arguments..., memory.stream);
+        return kernel(arguments..., stream);
     }
 
     template <typename launch_type_>
@@ -76,7 +82,7 @@ struct metal_backend_t : device_backend_t {
         return nk_success_k;
     }
 
-    nk_status_t synchronize() noexcept { return nk_stream_synchronize_metal(memory.stream); }
+    nk_status_t synchronize() noexcept { return nk_stream_synchronize_metal(stream); }
 };
 
 } // namespace ashvardanian::numkong::bench

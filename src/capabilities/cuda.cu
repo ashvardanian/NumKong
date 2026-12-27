@@ -26,15 +26,19 @@ extern "C" NUMKONG_API nk_status_t nk_capabilities_detected_cuda(nk_size_t ordin
 extern "C" NUMKONG_API nk_status_t nk_stream_init_cuda(nk_size_t ordinal, nk_stream_t *stream) {
     return nk_stream_init_cuda_(ordinal, stream);
 }
-extern "C" NUMKONG_API nk_status_t nk_stream_free_cuda(nk_stream_t stream) { return nk_stream_free_cuda_(stream); }
+extern "C" NUMKONG_API void nk_stream_free_cuda(nk_stream_t stream) { nk_stream_free_cuda_(stream); }
 
 extern "C" NUMKONG_API nk_status_t nk_memory_allocate_unified_cuda(nk_size_t bytes, void **pointer,
                                                                    nk_stream_t stream) {
     return nk_memory_allocate_unified_cuda_(bytes, pointer, stream);
 }
-extern "C" NUMKONG_API nk_status_t nk_memory_free_unified_cuda(void *pointer, nk_size_t bytes, nk_stream_t stream) {
+extern "C" NUMKONG_API void nk_memory_free_unified_cuda(void *pointer, nk_size_t bytes, nk_stream_t stream) {
     nk_unused_(bytes);
-    return nk_memory_free_unified_cuda_(pointer, stream);
+    nk_memory_free_unified_cuda_(pointer, stream);
+}
+extern "C" NUMKONG_API nk_status_t nk_memory_copy_cuda(void *target, void const *source, nk_size_t bytes,
+                                                       nk_stream_t stream) {
+    return nk_memory_copy_cuda_(target, source, bytes, stream);
 }
 extern "C" NUMKONG_API nk_status_t nk_stream_synchronize_cuda(nk_stream_t stream) {
     return nk_stream_synchronize_cuda_(stream);

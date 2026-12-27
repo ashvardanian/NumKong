@@ -1448,18 +1448,18 @@ def test_numkong_dtypes_round_trip_through_numpy():
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
-def test_dots_packed_row_ranges_tile_the_result(capabilities, np_rng: np.random.Generator):
+def test_dots_packed_row_ranges_tile_the_result(np_rng: np.random.Generator):
     """Test dots_packed with rows_begin/rows_end splits land within tolerance of the full result."""
     rows, depth, columns = 100, 64, 50
     left_matrix, _ = make_random((rows, depth), "float32", np_rng)
     right_matrix = np.ascontiguousarray(make_random((columns, depth), "float32", np_rng)[0])
-    right_packed = nk.dots_pack(right_matrix, dtype="float32", capabilities=capabilities)
+    right_packed = nk.dots_pack(right_matrix, dtype="float32")
 
-    reference = np.array(nk.dots_packed(left_matrix, right_packed, capabilities=capabilities))
+    reference = np.array(nk.dots_packed(left_matrix, right_packed))
 
     output = nk.zeros((rows, columns), dtype="float64")
-    nk.dots_packed(left_matrix, right_packed, out=output, rows_begin=0, rows_end=50, capabilities=capabilities)
-    nk.dots_packed(left_matrix, right_packed, out=output, rows_begin=50, rows_end=100, capabilities=capabilities)
+    nk.dots_packed(left_matrix, right_packed, out=output, rows_begin=0, rows_end=50)
+    nk.dots_packed(left_matrix, right_packed, out=output, rows_begin=50, rows_end=100)
 
     assert_allclose(np.array(output), reference, err_msg="Row-range split differs from full computation")
 
@@ -1503,7 +1503,7 @@ def test_dots_symmetric_row_ranges_tile_the_result(capabilities, np_rng: np.rand
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("count", [63, 64, 129])
 @pytest.mark.parametrize("threads", [0, 1, 4])
-def test_dots_packed_threads_match_serial(capabilities, threads, count, np_rng: np.random.Generator):
+def test_dots_packed_threads_match_serial(threads, count, np_rng: np.random.Generator):
     """Verify dots_pack, dots_packed and @ land within tolerance of the serial path across tile boundaries and
     thread counts.
 
@@ -1515,11 +1515,11 @@ def test_dots_packed_threads_match_serial(capabilities, threads, count, np_rng: 
     depth, columns = 64, count
     left_matrix, _ = make_random((count, depth), "float32", np_rng)
     right_matrix = np.ascontiguousarray(make_random((columns, depth), "float32", np_rng)[0])
-    right_packed = nk.dots_pack(right_matrix, dtype="float32", capabilities=capabilities)
-    right_packed_parallel = nk.dots_pack(right_matrix, dtype="float32", threads=threads, capabilities=capabilities)
+    right_packed = nk.dots_pack(right_matrix, dtype="float32")
+    right_packed_parallel = nk.dots_pack(right_matrix, dtype="float32", threads=threads)
 
-    serial = np.array(nk.dots_packed(left_matrix, right_packed, threads=1, capabilities=capabilities))
-    parallel = np.array(nk.dots_packed(left_matrix, right_packed_parallel, threads=threads, capabilities=capabilities))
+    serial = np.array(nk.dots_packed(left_matrix, right_packed, threads=1))
+    parallel = np.array(nk.dots_packed(left_matrix, right_packed_parallel, threads=threads))
     assert_allclose(parallel, serial, err_msg=f"threads={threads} diverges from threads=1 at count={count}")
     # the @ operator auto-threads and must land within tolerance of the serial result too
     at_result = np.array(make_nk(left_matrix, "float32") @ nk.dots_pack(right_matrix, dtype="float32"))
@@ -1785,6 +1785,10 @@ def test_scaled_tensor_copy_keeps_codes_scales_and_tensor_scale(np_rng: np.rando
         source.copy(nk.capabilities_enabled_cpu())
     with pytest.raises(TypeError, match="no `out`"):
         source.copy(out=source.elements)
+    staged = source.copy(capabilities=nk.capabilities_enabled_cpu(), memory=nk.MemoryKind.DEVICE)
+    np.testing.assert_array_equal(np.asarray(staged.astype("float32")), np.asarray(source.astype("float32")))
+    with pytest.raises(TypeError, match="MemoryKind"):
+        source.copy(capabilities=nk.capabilities_enabled_cpu(), memory="device")
 
 
 # endregion Block-Scaled — ScaledTensor

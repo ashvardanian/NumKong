@@ -147,8 +147,7 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
         status = ((nk_warping_punned_t)kernel)(matrix.buf, rows, columns, stride, NULL, NULL, path_rows, path_columns,
                                                capacity, count_pointer, result_pointer, scratch.data,
                                                scratch.slot_bytes, stream);
-    nk_status_t const ended = nk_py_workspace_end(&scratch, stream);
-    if (status == nk_success_k) status = ended;
+    nk_py_workspace_end(&scratch, stream);
     PyEval_RestoreThread(save);
     if (!check_status(status)) goto cleanup;
     if (out_object) {

@@ -203,7 +203,12 @@ pub use cast::{
 };
 
 // Re-export capabilities
-pub use capabilities::{Capabilities, Capability, Scope, Status, Stream, UnifiedAllocator, Workspace, WorkspaceShape};
+pub use capabilities::{
+    BlockAllocator, Capabilities, Capability, Cpu, CpuStream, Cuda, CudaDeviceAllocator, CudaPinnedAllocator,
+    CudaStream, CudaUnifiedAllocator, Gpu, Hip, HipDeviceAllocator, HipPinnedAllocator, HipStream, HipUnifiedAllocator,
+    Metal, MetalDeviceAllocator, MetalPinnedAllocator, MetalStream, MetalUnifiedAllocator, PackAllocator, Scope,
+    Status, Stream, Vendor, Workspace, WorkspaceShape,
+};
 
 // Re-export tensor types
 pub use tensor::{

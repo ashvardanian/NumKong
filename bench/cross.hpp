@@ -51,7 +51,7 @@ namespace ashvardanian::numkong::bench {
  *  belongs to a context it holds and it overloads this. */
 template <typename value_type_, typename backend_type_>
 typename backend_type_::template allocator<value_type_> allocator_of(backend_type_ const &backend) noexcept {
-    if constexpr (std::is_base_of_v<device_backend_t, backend_type_>) return nk::allocator<value_type_>(backend.memory);
+    if constexpr (std::is_base_of_v<device_backend_t, backend_type_>) return backend.memory;
     else return {};
 }
 
@@ -763,8 +763,9 @@ void measure_attention(loop_t &loop, bench_settings_t const &env, backend_type_ 
         auto const [workspace, workspace_status] =
             nk::attention_packed_workspace<typename nk::type_for<input_dtype_>::type>(
                 shape.head_count, shape.key_value_head_count, shape.depth, shape.queries,
-                attention_keys_before(visibility_), attention_keys_after(visibility_), backend.capabilities,
-                backend.memory.stream);
+                attention_keys_before(visibility_), attention_keys_after(visibility_),
+                nk::stream<backend_type_::template allocator<char>::vendor_k>::from_raw(backend.capabilities,
+                                                                                        backend.stream));
         if (!succeeded(loop, static_cast<nk_status_t>(workspace_status))) return;
         workspace_bytes = workspace.device.fastest_bytes;
     }
@@ -880,8 +881,9 @@ void measure_attention_gradients(loop_t &loop, bench_settings_t const &env, back
         auto const [workspace, workspace_status] =
             nk::attention_packed_gradients_workspace<typename nk::type_for<input_dtype_>::type>(
                 shape.head_count, shape.key_value_head_count, shape.depth, shape.queries,
-                attention_keys_before(visibility_), attention_keys_after(visibility_), backend.capabilities,
-                backend.memory.stream);
+                attention_keys_before(visibility_), attention_keys_after(visibility_),
+                nk::stream<backend_type_::template allocator<char>::vendor_k>::from_raw(backend.capabilities,
+                                                                                        backend.stream));
         if (!succeeded(loop, static_cast<nk_status_t>(workspace_status))) return;
         workspace_bytes = workspace.device.fastest_bytes;
     }

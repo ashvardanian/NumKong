@@ -110,7 +110,7 @@
 #include "numkong/types.hpp"  // `f118_t`
 #include "numkong/tensor.hpp" // `values`
 #include "numkong/vector.hpp" // `nk::vector`
-#include "numkong/memory.hpp" // `nk::allocator`
+#include "numkong/memory.hpp" // `nk::aligned_allocator`
 
 #include "block_scaled.hpp" // `fill_random_block_scaled`, `block_scaled_code_bytes`
 #include "settings.hpp"     // `common_settings_t`, `split_mix_generator_t`, `read_*_setting`, `print_line`

@@ -218,14 +218,6 @@ func kernel(_ kernel: Kernel) throws {
     #expect([bGradient[0, 0], bGradient[0, 1], bGradient[2, 0], bGradient[2, 1]] == [10, 14, -2.5, -3])
 }
 
-@Test func foreignPackThrows() throws {
-    let a = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6], rows: 2, columns: 3)
-    let packed = try a.packForDots()
-    // Every capability stamps its packs, so bytes no capability wrote are refused rather than read.
-    packed.storage.initializeMemory(as: UInt8.self, repeating: 0xFF)
-    #expect { try a.dotsPacked(packed) } throws: { ($0 as? NumKong.Error)?.status == .packMismatch }
-}
-
 @Test func packedSizeMismatchThrows() throws {
     let packed = try Tensor<Float32>.zeros(rows: 2, columns: 3).packForDots()
     for (depth, columns) in [(4, 2), (3, 3)] {

@@ -250,7 +250,6 @@ public enum Status: Int32, Sendable {
     case deviceMemoryMismatch = -18
     case missingKernel = -19
     case misaligned = -20
-    case packMismatch = -21
     case missingLibrary = -22
     case unsupported = -23
 

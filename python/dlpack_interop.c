@@ -742,6 +742,7 @@ PyObject *api_from_dlpack(PyObject *self, PyObject *obj) {
     view->rank = (size_t)dl_tensor->ndim;
     view->exports = 0;
     view->device = device;
+    view->capabilities = 0;
     for (size_t i = 0; i < NUMKONG_TENSOR_MAX_RANK; i++) {
         view->shape[i] = 0;
         view->strides[i] = 0;

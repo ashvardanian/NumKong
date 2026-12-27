@@ -35,8 +35,8 @@ static error_stats_t test_metal_bound_lifetime() {
     return stats;
 }
 
-/** Queues verbs right behind each repack of one buffer, while its kernel may be writing the header
- *  whose capability the host checks, and expects none refused as another tier's pack. */
+/** Queues verbs right behind each repack of one buffer, while its kernel may be writing the header,
+ *  and expects none refused. */
 static error_stats_t test_metal_repacks_pass_host_checks() {
     constexpr std::size_t segments = 256, depth = 64, stride = depth * sizeof(nk_bf16_t);
     error_stats_t stats(comparison_family_t::exact_k);

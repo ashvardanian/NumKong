@@ -219,10 +219,6 @@ error_stats_t test_dots_packs_in_stream_order(pack_size_kernel_type_ packed_size
             stats.expect_true(packed_shape_fn(packed.data(), &columns, &depth, backend.stream) == nk_success_k &&
                                   columns == operand.columns && depth == operand.depth,
                               "a pack reports another shape");
-            cudaStream_t const stream = reinterpret_cast<cudaStream_t>(backend.stream);
-            if (!expect_device_success(cudaMemsetAsync(packed.data(), 0, packed.size_bytes(), stream))) return;
-            stats.expect_true(packed_shape_fn(packed.data(), &columns, &depth, backend.stream) == nk_pack_mismatch_k,
-                              "packed_shape accepted an unstamped header");
         });
 
     operands_t &deep = operands.front();

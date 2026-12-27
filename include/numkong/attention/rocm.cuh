@@ -784,8 +784,8 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_rocm_(void const *kernel, nk
 
 #pragma region Attention Macros
 
-/** Generates a shape accessor that copies a device pack's header back, checks its capability and
- *  reports its flags, and locates the slots and key counts in device memory. */
+/** Generates a shape accessor that copies a device pack's header back, reports its flags, and
+ *  locates the slots and key counts in device memory. */
 #define nk_define_attention_packed_shape_rocm_(input_type_name, isa_suffix)                                   \
     NUMKONG_API nk_status_t nk_attention_packed_shape_##input_type_name##_##isa_suffix(                       \
         void const *key_value_packed, nk_size_t *key_value_head_count, nk_size_t *depth, nk_size_t *segments, \
@@ -793,14 +793,13 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_rocm_(void const *kernel, nk
         nk_attention_packed_header_t header;                                                                  \
         nk_status_t const status = nk_read_rocm_(&header, key_value_packed, sizeof(header), stream);          \
         if (status != nk_success_k) return status;                                                            \
-        if (header.capability != nk_cap_##isa_suffix##_k) return nk_pack_mismatch_k;                          \
         return nk_attention_packed_shape_(&header, key_value_packed, key_value_head_count, depth, segments,   \
                                           key_offsets, key_lengths);                                          \
     }
 
 /**
  *  @brief Generates a device pack: the kernel, one block per task, and the entry point, which
- *      writes the directory, recording the packing @p isa_suffix, when the window starts at task 0.
+ *      writes the directory when the window starts at task 0.
  *
  *  V keeps position rows for BF16 and takes σ-ordered depth rows for 1-byte dtypes and NVFP4.
  */
@@ -824,7 +823,7 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_rocm_(void const *kernel, nk
         nk_cross_operand_t const value = nk_cross_operand_serial_(nk_##input_type_name##_k, values, value_stride);    \
         return nk_attention_pack_launch_rocm_(                                                                        \
             (void const *)nk_attention_pack_directory_##isa_suffix##_kernel_,                                         \
-            (void const *)nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_, nk_cap_##isa_suffix##_k,      \
+            (void const *)nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_,                               \
             nk_attention_row_bytes_simt_(nk_##input_type_name##_k, depth), &key, &value, key_value_head_count, depth, \
             key_offsets, key_lengths, segment_count, key_stride, value_stride, key_value_packed, tasks_begin,         \
             tasks_end, stream);                                                                                       \
@@ -990,13 +989,11 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_rocm_(void const *kernel, nk
 
 #pragma region Pack
 
-/** Writes the header, recording the packing @p capability, and the directory, one block walking the
- *  segments 128 at a time. */
+/** Writes the header and the directory, one block walking the segments 128 at a time. */
 NUMKONG_DEVICE void nk_attention_pack_directory_rocm_(unsigned char *packed, nk_size_t key_value_head_count,
                                                       nk_size_t depth, nk_u32_t const *key_offsets,
                                                       nk_u32_t const *key_lengths, nk_size_t segment_count,
-                                                      nk_size_t row_bytes, nk_size_t directory_bytes,
-                                                      nk_capability_t capability) {
+                                                      nk_size_t row_bytes, nk_size_t directory_bytes) {
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_packed_header_t *header = (nk_attention_packed_header_t *)packed;
     if (threadIdx.x == 0) {
@@ -1005,7 +1002,6 @@ NUMKONG_DEVICE void nk_attention_pack_directory_rocm_(unsigned char *packed, nk_
         header->segments = (nk_u32_t)segment_count;
         header->key_tensor_scale = 0, header->value_tensor_scale = 0;
         header->overflowed = 0, header->append_ticket = 0, header->mismatched = 0, header->append_refused = 0;
-        header->capability = capability;
         for (unsigned reserved_index = 0; reserved_index < sizeof(header->reserved) / sizeof(header->reserved[0]);
              ++reserved_index)
             header->reserved[reserved_index] = 0;
@@ -1049,14 +1045,13 @@ NUMKONG_INLINE int nk_attention_operands_accessible_rocm_(nk_cross_operand_t con
            nk_memory_accessible_rocm_(values->tensor_scale, values->tensor_scale ? sizeof(nk_f32_t) : 0);
 }
 
-/** Launches the directory writer, recording the packing @p capability, for a window starting at
- *  task 0, then @p payload_kernel over the window; @p directory_kernel is the tier's own
- *  @ref nk_attention_pack_directory_rocm_ . */
+/** Launches the directory writer for a window starting at task 0, then @p payload_kernel over the
+ *  window; @p directory_kernel is the tier's own @ref nk_attention_pack_directory_rocm_ . */
 NUMKONG_INLINE nk_status_t nk_attention_pack_launch_rocm_(
-    void const *directory_kernel, void const *payload_kernel, nk_capability_t capability, nk_size_t row_bytes,
-    nk_cross_operand_t const *keys, nk_cross_operand_t const *values, nk_size_t key_value_head_count, nk_size_t depth,
-    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count, nk_size_t key_stride,
-    nk_size_t value_stride, void *packed, nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
+    void const *directory_kernel, void const *payload_kernel, nk_size_t row_bytes, nk_cross_operand_t const *keys,
+    nk_cross_operand_t const *values, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets,
+    nk_u32_t const *key_lengths, nk_size_t segment_count, nk_size_t key_stride, nk_size_t value_stride, void *packed,
+    nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
     if ((nk_size_t)packed & 15) return nk_misaligned_k;
     if (key_value_head_count > NUMKONG_U32_MAX || depth > NUMKONG_U32_MAX || segment_count > NUMKONG_U32_MAX)
         return nk_unexpected_dimensions_k;
@@ -1074,15 +1069,14 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_rocm_(
     nk_size_t const directory_bytes = nk_attention_payload_offset_simt_(segment_count, row_bytes) -
                                       sizeof(nk_attention_packed_header_t);
     if (tasks_begin == 0) {
-        void *directory_arguments[9] = {&packed,
+        void *directory_arguments[8] = {&packed,
                                         &key_value_head_count,
                                         &depth,
                                         &key_offsets,
                                         &key_lengths,
                                         &segment_count,
                                         (void *)&row_bytes,
-                                        (void *)&directory_bytes,
-                                        (void *)&capability};
+                                        (void *)&directory_bytes};
         nk_status_t const status = nk_launch_rocm_(directory_kernel, 1, nk_attention_threads_k, directory_arguments, 0,
                                                    stream);
         if (status != nk_success_k) return status;
@@ -1148,10 +1142,9 @@ NUMKONG_INLINE nk_status_t nk_attention_append_launch_rocm_(void const *kernel, 
 static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
     nk_attention_pack_directory_rocm_kernel_(unsigned char *packed, nk_size_t key_value_head_count, nk_size_t depth,
                                              nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
-                                             nk_size_t segment_count, nk_size_t row_bytes, nk_size_t directory_bytes,
-                                             nk_capability_t capability) {
+                                             nk_size_t segment_count, nk_size_t row_bytes, nk_size_t directory_bytes) {
     nk_attention_pack_directory_rocm_(packed, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                      row_bytes, directory_bytes, capability);
+                                      row_bytes, directory_bytes);
 }
 #if NUMKONG_DTYPE_BF16
 nk_define_attention_baseline_rocm_(bf16, rocm, bf16)

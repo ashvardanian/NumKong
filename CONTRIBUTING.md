@@ -812,7 +812,7 @@ To add a new operation family, for example `foo`:
 9. __Language bindings__: update `python/numkong.c`, `javascript/numkong.c`, `rust/numkong.rs`, etc. as needed.
    No verb allocates.
    A GPU verb takes any memory its device reaches, and the runtime checks that per call.
-   Unified memory comes only from an explicit `copy`, or from `UnifiedAllocator` in Rust.
+   Unified memory comes only from an explicit `copy`, or by name from an allocator, like `cuda_unified_allocator` in C++ and `UnifiedAllocator` in Rust.
    A GPU verb runs the capabilities the caller names.
 
 ## Adding a Capability to an Existing Family
@@ -851,6 +851,10 @@ These rules are shared by every sibling library, and the pre-commit hook enforce
 - Empty allocators take no bytes.
   An allocator member is declared `[[no_unique_address]]`, so a container over a stateless allocator is no larger than its own state.
   Checked by `check_empty_member_bytes`.
+- One allocator type per memory.
+  C++ and Rust name each after the vendor's API and the kind of memory, like `cuda_device_allocator` and `CudaDeviceAllocator`, and make it from a stream of that vendor.
+  One whose blocks the host can't write declares `host_accessible_k` false beside the `handle` of the stream its blocks follow, so containers refuse to fill or index them and CPU verbs refuse their packs.
+  A container never takes the device as a parameter of its own.
 - No wrapper without its own state or invariant.
   A type that only forwards to one member is a name for that member, so use an alias or a function instead.
 - Concepts are `a_`/`an_` noun phrases.

@@ -33,7 +33,7 @@ func (p MaxSimPackedMatrix) Bytes() []byte { return p.data }
 // returns an error.
 func (p MaxSimPackedMatrix) Shape() (MaxSimPackedShape, error) {
 	if len(p.data) == 0 {
-		return MaxSimPackedShape{}, statusError(C.nk_pack_mismatch_k)
+		return MaxSimPackedShape{}, statusError(C.nk_unexpected_dimensions_k)
 	}
 	var vectors, depth C.nk_size_t
 	blob := unsafe.Pointer(&p.data[0])
@@ -68,7 +68,7 @@ func NewMaxSimPackedMatrixF32(vectorsData []float32, vectorsCount, depth int) (M
 // vector. Both matrices must have the same depth.
 func MaxSimF32(query, document MaxSimPackedMatrix) (float64, error) {
 	if len(query.data) == 0 || len(document.data) == 0 {
-		return 0, statusError(C.nk_pack_mismatch_k)
+		return 0, statusError(C.nk_unexpected_dimensions_k)
 	}
 	var result C.nk_f64_t
 	status := C.nk_maxsim_packed_f32_best(unsafe.Pointer(&query.data[0]), unsafe.Pointer(&document.data[0]), &result,

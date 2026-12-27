@@ -2013,9 +2013,6 @@ typedef enum NUMKONG_NODISCARD_ {
     /** An operand or stride breaks the alignment contract. */
     nk_misaligned_k = -20,
 
-    /** The buffer was packed by another capability or layout than the one reading it. */
-    nk_pack_mismatch_k = -21,
-
     /** A dispatch point or finder called from a header-only build, which links no library. */
     nk_missing_library_k = -22,
 
@@ -2148,7 +2145,6 @@ NUMKONG_CONSTEXPR char const *nk_status_name_(nk_status_t status) {
     case nk_device_memory_mismatch_k: return "memory the device cannot reach";
     case nk_missing_kernel_k: return "no kernel for these capabilities";
     case nk_misaligned_k: return "misaligned operand";
-    case nk_pack_mismatch_k: return "packed by another capability";
     case nk_missing_library_k: return "the NumKong library is not linked; call a capability's kernel or link it";
     case nk_unsupported_k: return "the build leaves out this kernel's family or dtype";
     }

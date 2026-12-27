@@ -6,7 +6,7 @@ Date: August 3, 2024
 """
 
 from collections.abc import Buffer
-from enum import IntFlag
+from enum import IntEnum, IntFlag
 from typing import Any, Literal, TypedDict, Unpack, overload
 
 # Many annotation features depend on the Python version:
@@ -220,6 +220,16 @@ type _MiniFloatType = (
 type _BufferType = NDArray[Any] | Buffer
 """Buffer-compatible tensor inputs accepted by most functions."""
 
+class MemoryKind(IntEnum):
+    """The memory a copy or a new Tensor takes for a GPU mask, or the heap for a CPU one."""
+
+    PINNED = ...
+    """Host memory the device reads and copies without staging, for results the host reads."""
+    DEVICE = ...
+    """Memory only the device addresses, for inputs uploaded once and scratch."""
+    UNIFIED = ...
+    """Memory both address, whose pages migrate to whichever side touches them."""
+
 class Tensor:
     """N-dimensional tensor type returned by NumKong operations.
 
@@ -366,9 +376,18 @@ class Tensor:
         ...
 
     def copy(
-        self, *, out: Tensor | None = None, capabilities: Capability | int | None = None, stream: int | None = None
+        self,
+        *,
+        out: Tensor | None = None,
+        capabilities: Capability | int | None = None,
+        memory: MemoryKind | None = MemoryKind.PINNED,
+        stream: Stream | int | None = None,
     ) -> Tensor:
-        """Return a deep copy of the tensor, or write it into `out` and return `out`."""
+        """Return a deep copy of the tensor, or write it into `out` and return `out`.
+
+        A copy a GPU's tensor takes part in is queued on `stream`, so keep both tensors alive until `synchronize`, then
+        read it. One of strides, or into a tensor without `capabilities`, finishes before it returns.
+        """
         ...
 
     def reshape(self, *shape: int) -> Tensor:
@@ -390,7 +409,7 @@ class Tensor:
         *,
         out: Tensor | None = None,
         capabilities: Capability | int | None = None,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
     ) -> Tensor | ScaledTensor:
         """Return a copy cast to the given dtype, quantizing to a ScaledTensor for a block-scaled target.
 
@@ -564,7 +583,13 @@ class ScaledTensor:
         """Materialize to a dense dtype, or transcode to another block-scaled dtype."""
         ...
 
-    def copy(self, *, capabilities: Capability | int | None = None, stream: int | None = None) -> ScaledTensor:
+    def copy(
+        self,
+        *,
+        capabilities: Capability | int | None = None,
+        memory: MemoryKind | None = MemoryKind.PINNED,
+        stream: Stream | int | None = None,
+    ) -> ScaledTensor:
         """Return a deep copy, its elements and block scales copied as Tensor.copy() copies each."""
         ...
 
@@ -868,13 +893,32 @@ class _Dispatch(TypedDict, total=False):
     """Keywords every function that runs kernels accepts, after its own."""
 
     capabilities: Capability | int | None
-    """Capabilities to run within, every CPU one by default, and those a packed operand was packed with.
+    """Capabilities to run within, every CPU one by default.
 
     A GPU mask runs a function with GPU kernels on that GPU, which needs `out=` there, and a function without
-    them keeps its CPU bits.
+    them keeps its CPU bits. Dots, attention and MaxSim packs have a layout per tier, so packing them and the
+    functions over them raise ValueError for a mask selecting another pack kernel than the pack's device does.
     """
-    stream: int | None
-    """A GPU stream pointer, left None on the CPU."""
+    stream: Stream | int | None
+    """A `Stream`, or a GPU stream pointer, left None on the CPU."""
+
+class Stream:
+    """A stream on one device, freed with this object once its work is done, for every `stream=`."""
+
+    @classmethod
+    def cuda(cls, ordinal: int, /) -> Stream:
+        """A new stream on the CUDA device `ordinal`."""
+        ...
+
+    @classmethod
+    def rocm(cls, ordinal: int, /) -> Stream:
+        """A new stream on the ROCm device `ordinal`."""
+        ...
+
+    @classmethod
+    def metal(cls, ordinal: int, /) -> Stream:
+        """A new stream on the Metal device `ordinal`."""
+        ...
 
 # Capabilities of the CPU and each GPU, and GPU streams, the only calls taking a device ordinal.
 def capabilities_detected_cpu() -> Capability:
@@ -965,7 +1009,7 @@ def stream_free_metal(stream: int, /) -> None:
     """Free a stream `stream_init_metal` made, once `synchronize` joined its work."""
     ...
 
-def synchronize(capabilities: Capability | int, /, stream: int | None = None) -> None:
+def synchronize(capabilities: Capability | int, /, stream: Stream | int | None = None) -> None:
     """Wait for everything queued on `stream` of the device `capabilities` describes, None for its default."""
     ...
 
@@ -1411,7 +1455,7 @@ class HaversinesPackedMatrix:
         """Return the bytes a pack of the given number of points takes for `capabilities`."""
         ...
 
-    def copy(self, capabilities: Capability | int, *, stream: int | None = None) -> HaversinesPackedMatrix:
+    def copy(self, capabilities: Capability | int, *, stream: Stream | int | None = None) -> HaversinesPackedMatrix:
         """Copy the pack into the unified memory of `capabilities`, for GPU haversines_packed() calls."""
         ...
 
@@ -1445,7 +1489,7 @@ class VincentysPackedMatrix:
         """Return the bytes a pack of the given number of points takes for `capabilities`."""
         ...
 
-    def copy(self, capabilities: Capability | int, *, stream: int | None = None) -> VincentysPackedMatrix:
+    def copy(self, capabilities: Capability | int, *, stream: Stream | int | None = None) -> VincentysPackedMatrix:
         """Copy the pack into the unified memory of `capabilities`, for GPU vincentys_packed() calls."""
         ...
 
@@ -1578,8 +1622,15 @@ def empty(
     /,
     *,
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType = "float32",
+    capabilities: Capability | int | None = None,
+    memory: MemoryKind | None = MemoryKind.PINNED,
+    stream: Stream | int | None = None,
 ) -> Tensor:
-    """Create an uninitialized Tensor of the given shape and dtype."""
+    """Create an uninitialized Tensor of the given shape and dtype.
+
+    A GPU mask in `capabilities` allocates it in the `memory` of that GPU, as `Tensor.copy` does, on the device
+    `stream` names. `DEVICE` memory of CUDA and ROCm needs a `Stream`.
+    """
     ...
 
 def zeros(
@@ -1587,8 +1638,15 @@ def zeros(
     /,
     *,
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType = "float32",
+    capabilities: Capability | int | None = None,
+    memory: MemoryKind | None = MemoryKind.PINNED,
+    stream: Stream | int | None = None,
 ) -> Tensor:
-    """Create a Tensor of the given shape and dtype filled with zeros."""
+    """Create a Tensor of the given shape and dtype filled with zeros.
+
+    `capabilities` places it as in `empty`, but the CPU writes the values, so `DEVICE` memory of CUDA and
+    ROCm raises BufferError.
+    """
     ...
 
 def ones(
@@ -1596,8 +1654,15 @@ def ones(
     /,
     *,
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType = "float32",
+    capabilities: Capability | int | None = None,
+    memory: MemoryKind | None = MemoryKind.PINNED,
+    stream: Stream | int | None = None,
 ) -> Tensor:
-    """Create a Tensor of the given shape and dtype filled with ones."""
+    """Create a Tensor of the given shape and dtype filled with ones.
+
+    `capabilities` places it as in `empty`, but the CPU writes the values, so `DEVICE` memory of CUDA and
+    ROCm raises BufferError.
+    """
     ...
 
 def full(
@@ -1606,8 +1671,15 @@ def full(
     /,
     *,
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType = "float32",
+    capabilities: Capability | int | None = None,
+    memory: MemoryKind | None = MemoryKind.PINNED,
+    stream: Stream | int | None = None,
 ) -> Tensor:
-    """Create a Tensor of the given shape and dtype filled with `fill_value`."""
+    """Create a Tensor of the given shape and dtype filled with `fill_value`.
+
+    `capabilities` places it as in `empty`, but the CPU writes the values, so `DEVICE` memory of CUDA and
+    ROCm raises BufferError.
+    """
     ...
 
 def iota(
@@ -2578,7 +2650,8 @@ def dots_packed_gradients(
     the inputs and from each other.
 
     The gradient of `b` and the cast run on the CPU tiers of `capabilities`, every enabled one by
-    default, while the gradient of `a` runs on the tier that packed `b_transposed`.
+    default, while the gradient of `a` runs on the tier that packed `b_transposed`, which
+    `capabilities` must select too.
 
     Args:
       a: The forward's [rows,depth] bfloat16 or float16 input with contiguous rows.
@@ -3084,7 +3157,7 @@ class ShapesPackedMatrix:
         """Return one cloud as [points,3] in the pack dtype and its original pose and scale, within one rounding."""
         ...
 
-    def copy(self, capabilities: Capability | int, *, stream: int | None = None) -> ShapesPackedMatrix:
+    def copy(self, capabilities: Capability | int, *, stream: Stream | int | None = None) -> ShapesPackedMatrix:
         """Copy the device block into the unified memory of `capabilities`, for GPU shape functions."""
         ...
 

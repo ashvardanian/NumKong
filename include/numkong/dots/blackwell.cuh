@@ -4884,7 +4884,7 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
     nk_dots_pack_i8_blackwell_kernel_(nk_byte_t const *b, nk_size_t column_count, nk_size_t depth,
                                       nk_size_t depth_bytes, nk_size_t b_stride, nk_byte_t *b_packed,
                                       nk_size_t columns_begin, nk_size_t columns_end, nk_size_t depth_values_padded,
-                                      nk_capability_t capability, nk_byte_t const *b_scales, nk_size_t b_scales_stride,
+                                      nk_byte_t const *b_scales, nk_size_t b_scales_stride,
                                       nk_f32_t const *b_tensor_scale, nk_size_t scales_stride) {
     nk_size_t const row_bytes = depth_values_padded * sizeof(nk_f16_t);
     if (columns_begin == 0 && blockIdx.x == 0 && threadIdx.x == 0) {
@@ -4895,8 +4895,7 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
         header->scales_stride = 0;
         header->tensor_scale = 1;
         header->norms_offset = (nk_u32_t)(sizeof(nk_cross_packed_buffer_header_t) + column_count * row_bytes);
-        header->capability = capability;
-        for (unsigned reserved_index = 0; reserved_index < 8; ++reserved_index) header->reserved[reserved_index] = 0;
+        for (unsigned reserved_index = 0; reserved_index < 10; ++reserved_index) header->reserved[reserved_index] = 0;
     }
     nk_byte_t *rows = b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_u32_t *norms = (nk_u32_t *)(rows + column_count * row_bytes);
@@ -4926,7 +4925,7 @@ NUMKONG_API nk_status_t nk_dots_pack_i8_blackwell(nk_cross_i8_operand_t const *b
     if (reached != nk_success_k) return reached;
     return nk_cross_pack_launch_cuda_((void const *)nk_dots_pack_i8_blackwell_kernel_, NUMKONG_NULL, &b, column_count,
                                       depth, depth, b_stride, b_packed, columns_begin, columns_end, depth_values_padded,
-                                      nk_cap_blackwell_k, 0, stream);
+                                      0, stream);
 }
 
 nk_define_cross_tma_blackwell_(dot, i8, blackwell, i8, f16, i32, /*depth_simd_dimensions=*/64,
@@ -4958,7 +4957,7 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
     nk_dots_pack_u8_blackwell_kernel_(nk_byte_t const *b, nk_size_t column_count, nk_size_t depth,
                                       nk_size_t depth_bytes, nk_size_t b_stride, nk_byte_t *b_packed,
                                       nk_size_t columns_begin, nk_size_t columns_end, nk_size_t depth_values_padded,
-                                      nk_capability_t capability, nk_byte_t const *b_scales, nk_size_t b_scales_stride,
+                                      nk_byte_t const *b_scales, nk_size_t b_scales_stride,
                                       nk_f32_t const *b_tensor_scale, nk_size_t scales_stride) {
     nk_size_t const row_bytes = depth_values_padded * sizeof(nk_f16_t);
     if (columns_begin == 0 && blockIdx.x == 0 && threadIdx.x == 0) {
@@ -4969,8 +4968,7 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
         header->scales_stride = 0;
         header->tensor_scale = 1;
         header->norms_offset = (nk_u32_t)(sizeof(nk_cross_packed_buffer_header_t) + column_count * row_bytes);
-        header->capability = capability;
-        for (unsigned reserved_index = 0; reserved_index < 8; ++reserved_index) header->reserved[reserved_index] = 0;
+        for (unsigned reserved_index = 0; reserved_index < 10; ++reserved_index) header->reserved[reserved_index] = 0;
     }
     nk_byte_t *rows = b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_u32_t *norms = (nk_u32_t *)(rows + column_count * row_bytes);
@@ -4999,7 +4997,7 @@ NUMKONG_API nk_status_t nk_dots_pack_u8_blackwell(nk_cross_u8_operand_t const *b
     if (reached != nk_success_k) return reached;
     return nk_cross_pack_launch_cuda_((void const *)nk_dots_pack_u8_blackwell_kernel_, NUMKONG_NULL, &b, column_count,
                                       depth, depth, b_stride, b_packed, columns_begin, columns_end, depth_values_padded,
-                                      nk_cap_blackwell_k, 0, stream);
+                                      0, stream);
 }
 
 nk_define_cross_tma_blackwell_(dot, u8, blackwell, u8, f16, u32, /*depth_simd_dimensions=*/64,

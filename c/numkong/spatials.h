@@ -161,7 +161,6 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_f32_best(nk_size_t vec
  *  @par Statuses:
  *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
  *  - @c nk_unexpected_dimensions_k The column count or depth differs from the pack on the CPU.
- *  - @c nk_pack_mismatch_k A pack from another capability, on the CPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_angulars_packed_f32_best(nk_f32_t const *a, void const *b_packed, nk_f64_t *result,
@@ -217,7 +216,6 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_f32_best(nk_f32_t const *vectors, 
  *  @par Statuses:
  *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
  *  - @c nk_unexpected_dimensions_k The column count or depth differs from the pack on the CPU.
- *  - @c nk_pack_mismatch_k A pack from another capability, on the CPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_euclideans_packed_f32_best(nk_f32_t const *a, void const *b_packed, nk_f64_t *result,

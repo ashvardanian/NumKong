@@ -71,23 +71,23 @@ For an axis reduction such as `nk::sum(input, axis, output)`, provide the reduce
 
 ## Statuses & Devices
 
-Kernel calls default to `nk::default_capabilities()` and a null stream.
+Every kernel call takes an `nk::stream` last, and without one runs on the CPU with its best kernels.
 Check the returned `nk::status_t` before using the output.
 That scoped enum mirrors `nk_status_t` value for value, converts to it with `static_cast`, and is tested with `nk::succeeded` and `nk::failed` rather than as a `bool`.
 Storage factories such as `nk::tensor<T>::zeros`, size queries and scalar reductions return an `nk::expected<T>` holding the `value` and its `status`, which converts to `true` on success and unpacks with structured bindings.
 A failed factory leaves its `value` empty, while a zero-volume request succeeds with an empty one.
-`nk::default_capabilities()` is the `nk_capabilities_enabled_cpu` mask, and a mask naming no capability that has the kernel, a zero one included, answers `nk::status_t::missing_kernel_k`.
-A monoversioned build keeps only its best capability, so a mask narrowed below it answers the same.
-`nk::device_t` names one device by its kind and its runtime's ordinal, and asks the matching `nk_<kind>_*` functions for its masks:
+A stream belongs to one vendor by its type, `cpu_stream_t`, `cuda_stream_t`, `hip_stream_t` or `metal_stream_t`, and holds a device's queue with the capabilities enabled there:
 
 ```cpp
-nk::device_t const cpu = nk::device_t::cpu();
-if (auto enabled = cpu.capabilities_enabled()) (void)cpu.configure_thread(enabled.value);
-auto const [devices, counted] = nk::device_t::count(nk::device_kind_t::cuda_k);
-for (std::size_t ordinal = 0; ordinal != devices; ++ordinal)
-    if (auto gpu = nk::device_t::make(nk::device_kind_t::cuda_k, ordinal))
-        if (auto mask = gpu.value.capabilities_enabled()) { /* dispatch over `mask.value` on that GPU */ }
+auto [stream, stream_status] = nk::cuda_stream_t::make(0); // GPU 0, or `missing_gpu_k` past the last one
+if (nk::failed(stream_status)) return stream_status;
+auto const serial = nk::cpu_stream_t::from_raw(nk_cap_serial_k, nullptr); // the CPU, held to its serial kernels
 ```
+
+`from_raw` borrows a handle of yours, which stays yours to free, with the capabilities to pick kernels from.
+A stream naming no capability that has the kernel, an empty mask included, answers `nk::status_t::missing_kernel_k`.
+A monoversioned build keeps only its best capability, so a CPU stream narrowed below it answers the same.
+To list devices and their capabilities, call `nk_count_devices_cuda`, `nk_capabilities_enabled_cuda` and their twins.
 
 The verbs need the library, and every header in `cpp/numkong/` refuses to compile in a header-only build, which keeps the containers and calls each capability's kernels by name.
 The [C guide](../c/README.md#capabilities-and-devices) describes the masks themselves.
@@ -117,10 +117,10 @@ float wide = nk::to_f32(half);                                         // was fl
 int sign = nk::order(half, nk::f16_t::zero());                         // was half > nk::f16_t::zero()
 nk::f32_t root = nk::sqrt(nk::f32_t {2.0f});                           // was nk::f32_t {2.0f}.sqrt()
 nk::i8_t clamped = nk::saturating_add(nk::i8_t {100}, nk::i8_t {100}); // 127
-auto [narrow, status] = nk::cast<nk::f32_t, nk::e4m3_t>(wide, nk::default_capabilities(), nullptr);
+auto [narrow, status] = nk::cast<nk::f32_t, nk::e4m3_t>(wide, nk::cpu_stream_t {});
 ```
 
-Each scalar verb takes the default mask and returns its value, and an overload taking a mask and a stream returns an `nk::expected`.
+Each scalar verb runs the best CPU kernel and returns its value, and an overload taking a CPU stream returns an `nk::expected`.
 Operations no kernel of NumKong backs stay on the type: the bit-level ones on every type, like `from_bits`, `is_nan`, `abs` and negation, and the plain arithmetic, comparisons and math of `f32_t`, `f64_t`, the complex types of those and the integers.
 The narrow floats, `f16_t`, `bf16_t`, `e4m3_t`, `e5m2_t`, `e2m3_t`, `e3m2_t`, `ue8m0_t` and `ue4m3_t`, lost their implicit conversion to `float`, their construction from numbers, their arithmetic and comparison operators, their member math, and their `std::formatter`; the half-precision complex types lost their arithmetic and theirs.
 The sub-byte types `i4x2_t`, `u4x2_t` and `u1x8_t` keep their `std::formatter`, which prints bits and nibbles.
@@ -271,10 +271,10 @@ auto status = nk::dots_packed(a, packed, c.span(), scratch);
 The owner holds the bytes and the allocator.
 To reuse that allocation for new data, call `nk::dots_pack(b, packed)` again after all outstanding reads finish.
 Packing grows the storage when the new pack exceeds `packed.capacity_bytes()`, and `packed.reserve(bytes)` grows it ahead of time.
-Growing a live pack copies the bytes on the host, so its storage must be host-accessible.
+Growing a live pack copies the bytes on the host, so a pack in [GPU memory](#external-memory) has no `reserve`: pack the widest operand first instead.
 A packing kernel failure leaves the owner empty with its storage available for retry.
-Call `nk::dots_packed_shape(packed, capabilities, stream)` for its column count and depth, and check the returned status before using either field.
-A GPU inspection waits for its stream.
+Call `nk::dots_packed_shape(packed)` for its column count and depth, and check the returned status before using either field.
+On a GPU it waits for the stream of the pack's allocator.
 On a GPU pass a result span and match the pack's column count and depth yourself so the launch can proceed without waiting for the header.
 Keep the pack, inputs, outputs and workspace alive through completion.
 For a kernel that needs scratch space, query its workspace requirements and pass an aligned `std::span<nk::byte_t>` after the output.
@@ -386,7 +386,7 @@ Attention packs a ragged batch of keys and values once, then attends to it with 
 Pass the key-value head count and query offsets alongside the `attention_packed_matrix` owner.
 The query offsets divide the query tensor into as many segments as the keys, with possibly different lengths for decoding.
 The packing overload reads the key offsets and lengths on the host.
-Inspect the directory with `nk::attention_packed_shape(packed, capabilities, stream)` using the same capabilities and stream as the pack.
+Inspect the directory with `nk::attention_packed_shape(packed)`, which on a GPU waits for the stream of the pack's allocator.
 The returned pointers borrow the pack and remain in its address space.
 A device launch assumes matching dimensions and valid query offsets.
 
@@ -460,15 +460,51 @@ C++ views wrap any pointer without ownership, and owning containers accept any C
 `aligned_allocator` defaults to 64-byte alignment for owned containers, but unaligned caller inputs are still valid for the kernels that accept raw pointers or views.
 
 ```cpp
-template <typename T>
-struct cuda_allocator {
-    using value_type = T;
-    T *allocate(std::size_t n) { T *p;
-        cudaMallocManaged(&p, n * sizeof(T), cudaMemAttachGlobal); 
-        return p; }
-    void deallocate(T *p, std::size_t) noexcept { cudaFree(p); }
-};
-
 auto view = nk::tensor_view<nk::f32_t>(mmap_ptr, rows, columns);                      // non-owning view
-auto v = nk::vector<float, cuda_allocator<float>>::zeros(1024);                       // allocator-aware owning
+auto v = nk::vector<float, nk::aligned_allocator<float, 4096>>::zeros(1024);          // allocator-aware owning
 ```
+
+`policy_allocator<T>` adapts any C `nk_allocator_t` policy, such as an arena, with the stream its allocations name or null, as its frees name none:
+
+```cpp
+nk_allocator_t arena;
+if (auto status = nk_allocator_init_arena(&arena, buffer, buffer_bytes, 64); status != nk_success_k) return nk::status_t(status);
+auto [weights, weights_status] = nk::vector<nk::f32_t, nk::policy_allocator<nk::f32_t>>::zeros(1024, {arena, nullptr});
+```
+
+GPU memory has one allocator type per vendor and kind, declared in `<numkong/devices.hpp>` and named after the vendor's API, with CUDA's shown here and `hip_` and `metal_` ones beside them.
+
+| Allocator                   | Memory                                          | Host writes it |
+| :-------------------------- | :---------------------------------------------- | :------------- |
+| `cuda_device_allocator<T>`  | blocks only the device addresses                | no             |
+| `cuda_pinned_allocator<T>`  | host blocks that device copies without staging  | yes            |
+| `cuda_unified_allocator<T>` | managed blocks the host and device both address | yes            |
+
+`make(stream)` binds an allocator to the stream whose device holds its blocks, and returns `missing_gpu_k` in a build without that vendor or, for device memory, on a stream with a null handle.
+Another vendor's stream doesn't compile.
+It must outlive device blocks, which are allocated in its order and freed behind the work queued on it without waiting.
+`dots_pack` and `attention_pack` run on the allocator's stream and lay the pack out for its capabilities, so join it before another stream reads the pack.
+The geospatial packs have one layout on every device and take a stream of their own, which for device memory must be the allocator's, or they answer `device_memory_mismatch_k`.
+Pinned and unified blocks may outlive it, as freeing them waits for all work on their device.
+
+```cpp
+#include <numkong/devices.hpp>
+
+auto [stream, stream_status] = nk::cuda_stream_t::make(0);
+if (nk::failed(stream_status)) return stream_status;
+auto [unified, unified_status] = nk::cuda_unified_allocator_t::make(stream);
+auto [memory, memory_status] = nk::cuda_device_allocator_t::make(stream);
+if (nk::failed(unified_status) || nk::failed(memory_status)) return nk::failed(unified_status) ? unified_status : memory_status;
+
+auto [b, b_status] = nk::tensor<nk::f32_t, nk::cuda_unified_allocator<nk::f32_t>>::full({256, 512}, nk::f32_t::one(), unified);
+if (nk::failed(b_status)) return b_status;
+nk::dots_packed_matrix<nk::f32_t, nk::cuda_device_allocator_t> packed {memory};
+if (auto status = nk::dots_pack(b, packed); nk::failed(status)) return status;
+```
+
+A container over a device allocator has `uninitialized`, its shape and its raw pointers, while `zeros`, `full`, indexing, iteration, `reserve` and the implicit `std::span` don't compile, on Metal too.
+A `std::vector` over one doesn't compile either where it would write: "The host can't write device memory".
+`std::basic_string`, `std::deque` and `std::unordered_map` write past that check, so they compile over device memory and crash: use an `nk::vector` instead.
+A product or distance over a dots or attention pack takes a stream of its allocator's vendor, so a call without one doesn't compile over GPU memory, unified included.
+A stream with other capabilities than the pack was laid out for, such as another GPU's or a narrowed CPU one, answers `missing_kernel_k`.
+A device tensor or vector given to a verb without a stream does compile and crashes, so name its stream.

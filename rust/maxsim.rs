@@ -152,8 +152,7 @@ unsafe extern "C" {
 ///
 /// # Errors
 ///
-/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer packed under
-/// other [`Capabilities`] than the current ones.
+/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
 pub trait MaxSim: StorageElement + Clone {
     /// Score type returned by MaxSim scoring.
     type Score: Clone + Default;
@@ -381,7 +380,6 @@ impl<Scalar: MaxSim, Alloc: Allocator> MaxSimPackedMatrix<Scalar, Alloc> {
     ///
     /// Returns `Err` if:
     /// - the two matrices were packed at different depths
-    /// - the kernel refuses a matrix, like one packed under other capabilities
     pub fn score<OtherAlloc: Allocator>(
         &self,
         other: &MaxSimPackedMatrix<Scalar, OtherAlloc>,

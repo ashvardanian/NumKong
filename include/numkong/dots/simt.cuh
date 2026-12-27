@@ -3358,7 +3358,7 @@ NUMKONG_DEVICE void nk_cross_fold_slices_u32_simt_(nk_diagonal_band_t band, nk_c
         return nk_cross_pack_launch_##vendor##_((void const *)nk_dots_pack_##input_type_name##_##isa_suffix##_kernel_, \
                                                 finish_kernel, &packed_rows, column_count, depth, depth * value_bytes, \
                                                 row_values * value_bytes, b_packed, columns_begin, columns_end,        \
-                                                row_values, nk_cap_##isa_suffix##_k, 0, stream);                       \
+                                                row_values, 0, stream);                                                \
     }
 
 #pragma endregion Cross Macros

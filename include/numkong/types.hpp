@@ -184,9 +184,6 @@ enum class [[nodiscard]] status_t : int {
     /** An operand or stride breaks the alignment contract, like a strided sub-byte view. */
     misaligned_k = nk_misaligned_k,
 
-    /** The buffer was packed by another capability or layout than the one reading it. */
-    pack_mismatch_k = nk_pack_mismatch_k,
-
     /** A dispatch point or finder called from a header-only build, which links no library. */
     missing_library_k = nk_missing_library_k,
 

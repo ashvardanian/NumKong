@@ -118,7 +118,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_neonsdot( //
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
-                                                                            sizeof(nk_bf16_t), nk_cap_neonsdot_k);
+                                                                            sizeof(nk_bf16_t));
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
     nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)nk_advance_bytes_(
@@ -190,7 +190,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_neonsdot( //
     if (stream) return nk_device_memory_mismatch_k;
 
     nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
-                                                                            sizeof(nk_f32_t), nk_cap_neonsdot_k);
+                                                                            sizeof(nk_f32_t));
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
     nk_maxsim_vector_metadata_f64_t *metadata = (nk_maxsim_vector_metadata_f64_t *)nk_advance_bytes_(
@@ -242,7 +242,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_neonsdot( //
     if (stream) return nk_device_memory_mismatch_k;
 
     nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
-                                                                            sizeof(nk_f16_t), nk_cap_neonsdot_k);
+                                                                            sizeof(nk_f16_t));
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
     nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)nk_advance_bytes_(
@@ -454,8 +454,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_neonsdot( //
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t query_count, document_count, depth;
-    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, nk_cap_neonsdot_k,
-                                                                 &query_count, &document_count, &depth);
+    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, &query_count,
+                                                                 &document_count, &depth);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_maxsim_packed_regions_f32_t regions = nk_maxsim_extract_packed_regions_f32_serial_(query_packed,
@@ -529,8 +529,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_neonsdot( //
 
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t query_count, document_count, depth;
-    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, nk_cap_neonsdot_k,
-                                                                 &query_count, &document_count, &depth);
+    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, &query_count,
+                                                                 &document_count, &depth);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_maxsim_packed_regions_f64_t regions = nk_maxsim_extract_packed_regions_f64_serial_(query_packed,
@@ -605,8 +605,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_neonsdot( //
 
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t query_count, document_count, depth;
-    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, nk_cap_neonsdot_k,
-                                                                 &query_count, &document_count, &depth);
+    nk_status_t const packed_status = nk_maxsim_packed_validate_(query_packed, document_packed, &query_count,
+                                                                 &document_count, &depth);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_maxsim_packed_regions_f32_t regions = nk_maxsim_extract_packed_regions_f32_serial_(query_packed,

@@ -20,7 +20,10 @@ use core::{ffi::c_void, marker::PhantomData, ptr::null_mut};
 use forkunion as fu;
 
 use crate::{
-    capabilities::{Capabilities, Scope, StatusCode, Stream, Workspace, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{
+        Capabilities, Cpu, CpuStream, PackAllocator, Scope, StatusCode, Stream, Vendor, Workspace, nk_capability_t,
+        nk_size_t, nk_status_t,
+    },
     shapes::with_workspace,
     tensor::{Allocator, Error, Global, PackedBuffer, Tensor, TensorMut, TensorRef, TensorView},
     types::{StorageElement, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
@@ -899,8 +902,7 @@ mod private {
 ///
 /// # Errors
 ///
-/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer packed under
-/// other [`Capabilities`] than the current ones.
+/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
 pub trait Dots: StorageElement + private::Sealed {
     /// Accumulator type for the multiplication.
     type Accumulator: StorageElement;
@@ -994,7 +996,7 @@ pub trait Dots: StorageElement + private::Sealed {
     ) -> Result<DotsPackedMatrix<Self, Alloc>, Error>
     where
         Matrix: TensorRef<Self, MAX_RANK> + ?Sized,
-        Alloc: Allocator,
+        Alloc: PackAllocator,
     {
         if matrix.ndim() != 2 {
             return Err(Error::DimensionMismatch { expected: 2, got: matrix.ndim() });
@@ -1026,7 +1028,7 @@ impl Dots for f32 {
     ) -> Result<DotsPackedMatrix<Self, Alloc>, Error>
     where
         Matrix: TensorRef<Self, MAX_RANK> + ?Sized,
-        Alloc: Allocator,
+        Alloc: PackAllocator,
     {
         DotsPackedMatrix::pack_transposed_in(matrix, alloc, dots_pack_transposed_f32)
     }
@@ -1257,7 +1259,7 @@ impl Dots for f16 {
     ) -> Result<DotsPackedMatrix<Self, Alloc>, Error>
     where
         Matrix: TensorRef<Self, MAX_RANK> + ?Sized,
-        Alloc: Allocator,
+        Alloc: PackAllocator,
     {
         DotsPackedMatrix::pack_transposed_in(matrix, alloc, dots_pack_transposed_f16)
     }
@@ -1378,7 +1380,7 @@ impl Dots for bf16 {
     ) -> Result<DotsPackedMatrix<Self, Alloc>, Error>
     where
         Matrix: TensorRef<Self, MAX_RANK> + ?Sized,
-        Alloc: Allocator,
+        Alloc: PackAllocator,
     {
         DotsPackedMatrix::pack_transposed_in(matrix, alloc, dots_pack_transposed_bf16)
     }
@@ -2689,7 +2691,7 @@ pub trait DotsGradients: Dots {
         rows: usize,
         columns: usize,
         depth: usize,
-        stream: &Stream,
+        stream: &Stream<impl Vendor>,
     ) -> Result<Workspace, Error>;
 
     /// Overwrites `b_gradient` with the transposed product of `c_gradient` and `a`.
@@ -2725,7 +2727,7 @@ impl DotsGradients for bf16 {
         rows: usize,
         columns: usize,
         depth: usize,
-        stream: &Stream,
+        stream: &Stream<impl Vendor>,
     ) -> Result<Workspace, Error> {
         let mut workspace = Workspace::default();
         unsafe {
@@ -2783,7 +2785,7 @@ impl DotsGradients for f16 {
         rows: usize,
         columns: usize,
         depth: usize,
-        stream: &Stream,
+        stream: &Stream<impl Vendor>,
     ) -> Result<Workspace, Error> {
         let mut workspace = Workspace::default();
         unsafe {
@@ -2862,8 +2864,42 @@ impl DotsGradients for f16 {
 /// let b_packed = DotsPackedMatrix::new_transposed(&b_array).unwrap();
 /// let c = a_array.dots_packed(&b_packed).unwrap();
 /// ```
+///
+/// # Devices
+///
+/// Every device has a layout of its own, and a pack takes that of the stream its [`PackAllocator`]
+/// allocates on. The type of the allocator names the vendor, so a pack on the heap never compiles
+/// in a call on a GPU's stream:
+/// ```compile_fail,E0308
+/// use numkong::{CudaStream, DotsPackedMatrix, DotsPackedOps, Tensor};
+///
+/// let (stream, a) = (CudaStream::new(0).unwrap(), Tensor::<f32>::full(&[2, 8], 1.0).unwrap());
+/// let (b_packed, mut c) = (DotsPackedMatrix::new(&a).unwrap(), Tensor::<f64>::full(&[2, 2], 0.0).unwrap());
+/// stream.scope(|scope| a.dots_packed_into_on(&b_packed, &mut c, scope)).unwrap();
+/// ```
+/// nor one a GPU laid out in a call on the CPU, even in memory both can read:
+/// ```compile_fail,E0271
+/// use numkong::{CudaStream, CudaUnifiedAllocator, DotsPackedMatrix, DotsPackedOps, Tensor};
+///
+/// let stream = CudaStream::new(0).unwrap();
+/// let a = Tensor::<f32>::full(&[2, 8], 1.0).unwrap();
+/// let b_packed = DotsPackedMatrix::new_in(&a, CudaUnifiedAllocator::new(&stream).unwrap()).unwrap();
+/// a.dots_packed(&b_packed).unwrap();
+/// ```
+/// nor any pack past the end of its stream:
+/// ```compile_fail,E0505
+/// use numkong::{CudaStream, CudaUnifiedAllocator, DotsPackedMatrix, Tensor};
+///
+/// let stream = CudaStream::new(0).unwrap();
+/// let a = Tensor::<f32>::full(&[2, 8], 1.0).unwrap();
+/// let b_packed = DotsPackedMatrix::new_in(&a, CudaUnifiedAllocator::new(&stream).unwrap()).unwrap();
+/// drop(stream);
+/// b_packed.as_bytes();
+/// ```
+/// Two devices of one vendor can differ too, so a verb on a stream of other capabilities than the
+/// pack's returns [`Status::MissingKernel`](crate::Status).
 #[derive(Debug)]
-pub struct DotsPackedMatrix<Scalar: Dots, Alloc: Allocator = Global> {
+pub struct DotsPackedMatrix<Scalar: Dots, Alloc: PackAllocator = Global> {
     buffer: PackedBuffer<Alloc>,
     _marker: PhantomData<Scalar>,
 }
@@ -2878,10 +2914,10 @@ pub struct DotsPackedShape {
 }
 
 // Safety: DotsPackedMatrix owns its data and is just bytes
-unsafe impl<Scalar: Dots + Send, Alloc: Allocator + Send> Send for DotsPackedMatrix<Scalar, Alloc> {}
-unsafe impl<Scalar: Dots + Sync, Alloc: Allocator + Sync> Sync for DotsPackedMatrix<Scalar, Alloc> {}
+unsafe impl<Scalar: Dots + Send, Alloc: PackAllocator + Send> Send for DotsPackedMatrix<Scalar, Alloc> {}
+unsafe impl<Scalar: Dots + Sync, Alloc: PackAllocator + Sync> Sync for DotsPackedMatrix<Scalar, Alloc> {}
 
-impl<Scalar: Dots, Alloc: Allocator + Clone> DotsPackedMatrix<Scalar, Alloc> {
+impl<Scalar: Dots, Alloc: PackAllocator + Clone> DotsPackedMatrix<Scalar, Alloc> {
     /// Clone this packed matrix, returning an error on allocation failure.
     #[allow(clippy::should_implement_trait)]
     pub fn clone(&self) -> Result<Self, Error> {
@@ -2890,7 +2926,7 @@ impl<Scalar: Dots, Alloc: Allocator + Clone> DotsPackedMatrix<Scalar, Alloc> {
 }
 
 // Generic allocator-aware methods
-impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
+impl<Scalar: Dots, Alloc: PackAllocator> DotsPackedMatrix<Scalar, Alloc> {
     /// An empty packed matrix owning no allocation, using a custom allocator.
     ///
     /// Fill it with [`pack_into`](Self::pack_into).
@@ -2898,7 +2934,9 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
         Self { buffer: PackedBuffer::empty_in(alloc), _marker: PhantomData }
     }
 
-    /// Packs the matrix into a buffer allocated by `alloc`.
+    /// Packs `matrix` into a buffer allocated by `alloc`, in the layout of the device of its
+    /// stream, queued there and waited for. That device must reach `matrix`. The `_on` verbs then
+    /// take the pack on any stream of the same capabilities.
     pub fn new_in<Matrix, const MAX_RANK: usize>(matrix: &Matrix, alloc: Alloc) -> Result<Self, Error>
     where
         Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
@@ -2908,33 +2946,11 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
         Ok(packed)
     }
 
-    /// Packs `matrix` in the layout of the device of `stream`, queued there and waited for, into
-    /// `alloc`, which must reach that device, like a [`UnifiedAllocator`](crate::UnifiedAllocator)
-    /// of `stream`. The `_on` verbs then take it on streams of the same capabilities.
-    pub fn new_on<Matrix, const MAX_RANK: usize>(matrix: &Matrix, stream: &Stream, alloc: Alloc) -> Result<Self, Error>
-    where
-        Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
-    {
-        let mut packed = Self::empty_in(alloc);
-        packed.pack_into_on(matrix, stream)?;
-        Ok(packed)
-    }
-
-    /// Repack `b` into this matrix's existing buffer, reusing the allocation when the packed size
-    /// fits `capacity` and reallocating through the stored allocator only when it must grow. A
-    /// steady-state loop over same-shaped operands then allocates at most once. `b` must be 2D with
-    /// contiguous rows.
+    /// Repack `b` into this matrix's existing buffer, as [`new_in`](Self::new_in) packs, reusing
+    /// the allocation when the packed size fits `capacity` and reallocating through the stored
+    /// allocator only when it must grow. A steady-state loop over same-shaped operands then
+    /// allocates at most once. `b` must be 2D with contiguous rows.
     pub fn pack_into<Matrix, const MAX_RANK: usize>(&mut self, matrix: &Matrix) -> Result<(), Error>
-    where
-        Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
-    {
-        self.pack_into_on(matrix, &Stream::default(Capabilities::CPUS))
-    }
-
-    /// [`pack_into`](Self::pack_into) in the layout of the device of `stream`, queued there and
-    /// waited for, into a buffer `stream` reaches, as [`new_on`](Self::new_on) packs. A repack of
-    /// the same shape on streams of the same capabilities allocates nothing.
-    pub fn pack_into_on<Matrix, const MAX_RANK: usize>(&mut self, matrix: &Matrix, stream: &Stream) -> Result<(), Error>
     where
         Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
     {
@@ -2942,26 +2958,26 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
         // stride — so a view with a non-unit inner stride, e.g. a bare transpose, would be
         // mispacked. Reject it, as the maxsim path does.
         let (columns, depth) = matrix_shape(matrix)?;
-        self.pack_rows_on(matrix, columns, depth, stream, Scalar::dots_pack)
+        self.pack_rows(matrix, columns, depth, Scalar::dots_pack)
     }
 
     /// Packs `matrix` of `columns` by `depth` through `pack`, which reads its rows at their stride.
-    fn pack_rows_on<Matrix, const MAX_RANK: usize>(
+    fn pack_rows<Matrix, const MAX_RANK: usize>(
         &mut self,
         matrix: &Matrix,
         columns: usize,
         depth: usize,
-        stream: &Stream,
         pack: PackKernel<Scalar>,
     ) -> Result<(), Error>
     where
         Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
     {
-        let size = Scalar::dots_pack_size(columns, depth, stream.capabilities())?;
         // The packer zero-fills its header reserved words and panel padding, so it owns every
         // byte of the blob — no pre-zeroing needed here.
+        let size = Self::pack_size(columns, depth, self.allocator().stream().capabilities())?;
         let destination = self.buffer.reset_for_pack(size)?;
         if size > 0 {
+            let stream = self.allocator().stream();
             stream
                 .scope(|_| unsafe {
                     pack(
@@ -2981,11 +2997,10 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
         Ok(())
     }
 
-    /// Pre-grow the buffer to hold a columns-by-depth B matrix in the layout of `capabilities`, so
-    /// a later `pack_into` that fits stays allocation-free with a stable pointer — hoist this out
-    /// of a repeated-pack loop.
-    pub fn reserve(&mut self, columns: usize, depth: usize, capabilities: Capabilities) -> Result<(), Error> {
-        self.buffer.reserve(Scalar::dots_pack_size(columns, depth, capabilities)?)
+    /// Pre-grow the buffer to hold a columns-by-depth B matrix, so a later `pack_into` that fits
+    /// stays allocation-free with a stable pointer — hoist this out of a repeated-pack loop.
+    pub fn reserve(&mut self, columns: usize, depth: usize) -> Result<(), Error> {
+        self.buffer.reserve(Self::pack_size(columns, depth, self.allocator().stream().capabilities())?)
     }
 
     /// Repack `b` into this matrix's buffer in parallel, splitting the columns across a ForkUnion
@@ -3001,11 +3016,13 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
         pool: &mut fu::ThreadPool,
     ) -> Result<(), Error>
     where
+        Alloc: PackAllocator<Vendor = Cpu>,
         Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
     {
         let (columns, depth) = matrix_shape(matrix)?;
         let stride = matrix.stride_bytes(0) as usize;
-        let size = Scalar::dots_pack_size(columns, depth, Capabilities::CPUS)?;
+        let capabilities = self.allocator().stream().capabilities();
+        let size = Scalar::dots_pack_size(columns, depth, capabilities)?;
         let destination = self.buffer.reset_for_pack(size)?;
         if size == 0 {
             return Ok(());
@@ -3013,7 +3030,7 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
         // An empty B still needs its header, which only a call starting at column 0 writes.
         if columns == 0 {
             return unsafe {
-                Scalar::dots_pack(matrix.as_ptr(), 0, depth, stride, destination, 0, 0, Capabilities::CPUS, null_mut())
+                Scalar::dots_pack(matrix.as_ptr(), 0, depth, stride, destination, 0, 0, capabilities, null_mut())
             }
             .inspect_err(|_| self.clear());
         }
@@ -3041,7 +3058,7 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
                     destination_ptr.as_ptr(),
                     tasks.first,
                     tasks.end(),
-                    Capabilities::CPUS,
+                    capabilities,
                     null_mut(),
                 )
             });
@@ -3075,7 +3092,7 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
     {
         let (depth, columns) = matrix_shape(matrix)?;
         let mut packed = Self::empty_in(alloc);
-        packed.pack_rows_on(matrix, columns, depth, &Stream::default(Capabilities::CPUS), pack)?;
+        packed.pack_rows(matrix, columns, depth, pack)?;
         Ok(packed)
     }
 
@@ -3084,25 +3101,20 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
         self.buffer.allocator()
     }
 
-    /// Read the original B matrix's shape `[columns, depth]` from a CPU pack.
+    /// Read the original B matrix's shape `[columns, depth]`, waiting for the writes of the
+    /// allocator's stream.
     ///
     /// Each row of B produces one output column. An empty or cleared pack has no header and
-    /// returns an error. Use [`shape_on`](Self::shape_on) for a device pack.
+    /// returns an error. A CUDA header read cannot run during graph capture.
     pub fn shape(&self) -> Result<DotsPackedShape, Error> {
-        self.shape_on(&Stream::default(Capabilities::CPUS))
-    }
-
-    /// Read `[columns, depth]` with the stream's layout, waiting for device writes to the pack.
-    ///
-    /// A CUDA header read cannot run during graph capture.
-    pub fn shape_on(&self, stream: &Stream) -> Result<DotsPackedShape, Error> {
-        let packed = self.buffer.packed()?;
+        let (packed, stream) = (self.buffer.packed()?, self.allocator().stream());
         let (columns, depth) = unsafe { Scalar::dots_packed_shape(packed, stream.capabilities(), stream.as_raw()) }?;
         Ok(DotsPackedShape { columns, depth })
     }
 
-    pub(crate) fn packed(&self) -> Result<*const u8, Error> {
-        self.buffer.packed()
+    /// The bytes for a kernel of `capabilities`, refused if the pack has the layout of others.
+    pub(crate) fn packed_for(&self, capabilities: Capabilities) -> Result<*const u8, Error> {
+        self.buffer.packed_for(capabilities)
     }
 
     /// Bytes a packed buffer occupies for a columns-by-depth B matrix of this scalar type in the
@@ -3115,17 +3127,17 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
     /// Adopt an externally produced B matrix by copying `bytes` into an allocation from `alloc`.
     ///
     /// The header records the original column count and exact depth, including when the kernel
-    /// pads rows or tiles. The copy must be accessible to the host and, for a device layout,
-    /// to the device selected by `capabilities`.
+    /// pads rows or tiles.
     ///
     /// # Safety
-    /// `bytes` must contain a complete matrix packed by this build for `Scalar` and
-    /// `capabilities`. A readable header cannot establish that the payload spans the reported
-    /// dimensions. Truncated data can make a later packed operation read out of bounds.
-    pub unsafe fn from_packed_bytes_in(bytes: &[u8], capabilities: Capabilities, alloc: Alloc) -> Result<Self, Error> {
+    /// `bytes` must contain a complete matrix packed by this build for `Scalar`, on a stream of the
+    /// same capabilities as that of `alloc`. A readable header cannot establish that the payload
+    /// spans the reported dimensions. Truncated data can make a later packed operation read out of
+    /// bounds.
+    pub unsafe fn from_packed_bytes_in(bytes: &[u8], alloc: Alloc) -> Result<Self, Error> {
         let mut packed = Self::empty_in(alloc);
         packed.buffer.fill_from_bytes(bytes)?;
-        packed.shape_on(&Stream::default(capabilities))?;
+        packed.shape()?;
         Ok(packed)
     }
 
@@ -3140,7 +3152,10 @@ impl<Scalar: Dots, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
     }
 
     /// Returns the packed data buffer.
-    pub fn as_bytes(&self) -> &[u8] {
+    pub fn as_bytes(&self) -> &[u8]
+    where
+        Alloc: Allocator,
+    {
         self.buffer.as_bytes()
     }
 
@@ -3311,8 +3326,8 @@ impl<Scalar: Dots, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scala
     /// - self has non-contiguous rows
     /// - inner dimensions don't match
     /// - output allocation fails
-    /// - the kernel refuses `packed_right`, like one packed under other capabilities
-    pub fn dots_packed<PackedAlloc: Allocator>(
+    /// - the kernel refuses `packed_right`, like one of another shape
+    pub fn dots_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
     ) -> Result<Tensor<Scalar::Accumulator, Alloc, MAX_RANK>, Error> {
@@ -3337,8 +3352,8 @@ pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: TensorRef<Scalar, 
     /// - self has non-contiguous rows
     /// - inner dimensions don't match
     /// - output allocation fails
-    /// - the kernel refuses `packed_right`, like one packed under other capabilities
-    fn dots_packed<PackedAlloc: Allocator>(
+    /// - the kernel refuses `packed_right`, like one of another shape
+    fn dots_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
     ) -> Result<Tensor<Scalar::Accumulator, Self::Alloc, MAX_RANK>, Error>
@@ -3363,7 +3378,7 @@ pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: TensorRef<Scalar, 
         output: &mut OutputTensor,
     ) -> Result<(), Error>
     where
-        PackedAlloc: Allocator,
+        PackedAlloc: PackAllocator<Vendor = Cpu>,
         OutputTensor: TensorMut<Scalar::Accumulator, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
@@ -3374,7 +3389,7 @@ pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: TensorRef<Scalar, 
         unsafe {
             Scalar::dots_packed(
                 self.as_ptr(),
-                packed_right.packed()?,
+                packed_right.packed_for(Capabilities::CPUS)?,
                 output.as_mut_ptr(),
                 rows,
                 columns,
@@ -3391,20 +3406,26 @@ pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: TensorRef<Scalar, 
     /// Queue [`dots_packed_into`](Self::dots_packed_into) on the scoped stream.
     ///
     /// The query rows must have the pack's depth, and `results` must have one row per query and one
-    /// column per packed vector. The runtime returns [`Status::PackMismatch`](crate::Status) if the
-    /// pack's layout is incompatible with the stream's capabilities.
+    /// column per packed vector. A pack from a device of other capabilities returns
+    /// [`Status::MissingKernel`](crate::Status), as this one takes another layout.
     /// The CPU kernels refuse a pack of another shape, but a GPU launch never checks the sizes
     /// against the pack and relies on the caller to match it.
     ///
     /// On a GPU the queries, `packed_right` and `results` must all lie in memory the device
-    /// reaches, such as blocks from a [`UnifiedAllocator`](crate::UnifiedAllocator). Otherwise
-    /// the runtime reports [`Status::DeviceMemoryMismatch`](crate::Status). The scope holds
-    /// all three borrows until queued work completes.
-    fn dots_packed_into_on<'scope, PackedAlloc: Allocator, Results, const RESULTS_MAX_RANK: usize>(
+    /// reaches, such as blocks from a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// Otherwise the runtime reports [`Status::DeviceMemoryMismatch`](crate::Status). The scope
+    /// holds all three borrows until queued work completes.
+    fn dots_packed_into_on<
+        'scope,
+        V: Vendor,
+        PackedAlloc: PackAllocator<Vendor = V>,
+        Results,
+        const RESULTS_MAX_RANK: usize,
+    >(
         &'scope self,
         packed_right: &'scope DotsPackedMatrix<Scalar, PackedAlloc>,
         results: &'scope mut Results,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, V>,
     ) -> Result<(), Error>
     where
         Results: TensorMut<Scalar::Accumulator, RESULTS_MAX_RANK>,
@@ -3418,7 +3439,7 @@ pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: TensorRef<Scalar, 
         unsafe {
             Scalar::dots_packed(
                 self.as_ptr(),
-                packed_right.packed()?,
+                packed_right.packed_for(stream.capabilities())?,
                 results.as_mut_ptr(),
                 row_count,
                 columns,
@@ -3489,8 +3510,7 @@ pub trait DotsPackedGradientsOps<Scalar: DotsGradients, const MAX_RANK: usize>: 
     {
         let (rows, columns, depth) = validate_gradients(self, c_gradient, b_gradient)?;
         let workspace_bytes =
-            Scalar::dots_packed_gradients_workspace(rows, columns, depth, &Stream::default(Capabilities::CPUS))?
-                .device.fastest_bytes;
+            Scalar::dots_packed_gradients_workspace(rows, columns, depth, &CpuStream::default())?.device.fastest_bytes;
         with_workspace(self.allocator(), workspace_bytes, |workspace| unsafe {
             Scalar::dots_packed_gradients(
                 c_gradient.as_ptr(),
@@ -3519,7 +3539,7 @@ pub trait DotsPackedGradientsOps<Scalar: DotsGradients, const MAX_RANK: usize>: 
         c_gradient: &'scope C,
         b_gradient: &'scope mut B,
         workspace: &'scope mut [u8],
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error>
     where
         C: TensorRef<f32, C_MAX_RANK> + ?Sized,
@@ -3607,7 +3627,7 @@ where
         pool: &mut fu::ThreadPool,
     ) -> Result<(), Error>
     where
-        PackedAlloc: Allocator,
+        PackedAlloc: PackAllocator<Vendor = Cpu>,
         OutputTensor: TensorMut<Scalar::Accumulator, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
@@ -3618,7 +3638,7 @@ where
 
         let queries_ptr = fu::SyncConstPtr::new(self.as_ptr());
         let output_ptr = fu::SyncMutPtr::new(output.as_mut_ptr());
-        let packed_ptr = fu::SyncConstPtr::new(packed_right.packed()?);
+        let packed_ptr = fu::SyncConstPtr::new(packed_right.packed_for(Capabilities::CPUS)?);
         let query_stride = self.stride_bytes(0) as usize;
         let output_stride = output.stride_bytes(0) as usize;
 
@@ -3668,7 +3688,7 @@ where
     ///
     /// Convenience wrapper that allocates the output tensor.
     /// Prefer `dots_packed_parallel_into` for performance-critical code.
-    fn dots_packed_parallel<PackedAlloc: Allocator>(
+    fn dots_packed_parallel<PackedAlloc: PackAllocator<Vendor = Cpu>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         pool: &mut fu::ThreadPool,
@@ -3925,7 +3945,7 @@ where
     fn dots_symmetric_into_on<'scope, Out, const OUTPUT_MAX_RANK: usize>(
         &'scope self,
         output: &'scope mut Out,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error>
     where
         Out: TensorMut<Scalar::Accumulator, OUTPUT_MAX_RANK>,
@@ -3969,7 +3989,7 @@ impl<Scalar: Dots, const R: usize, OutputTensor: TensorRef<Scalar, R>> Symmetric
 mod tests {
     use super::*;
     use crate::{
-        capabilities::{Status, UnifiedAllocator},
+        capabilities::{DeviceAllocator, Gpu, Status, UnifiedAllocator, on_first_gpu},
         tensor::{DEFAULT_ALIGNMENT, SliceRange, TensorSpan},
         testing::{DIMS, TestableType, align_depth, assert_slices_close, assert_upper_triangle_close, init_thread},
         types::{FloatLike, NumberLike},
@@ -4101,7 +4121,9 @@ mod tests {
         for &(num_vectors, _num_targets, depth) in DIMS {
             let depth = align_depth::<Scalar>(depth);
             let vectors = Tensor::<Scalar>::full(&[num_vectors, depth], Scalar::one()).unwrap();
-            let gram_matrix = vectors.view().dots_symmetric().unwrap();
+            let mut gram_matrix = Tensor::<Scalar::Accumulator>::zeros(&[num_vectors, num_vectors]).unwrap();
+            let stream = CpuStream::default();
+            stream.scope(|scope| vectors.dots_symmetric_into_on(&mut gram_matrix, scope)).unwrap();
             assert_eq!(gram_matrix.shape(), &[num_vectors, num_vectors], "shape @ ({num_vectors},{depth})");
             let expected = depth as f64;
             let tolerance = Scalar::atol() + Scalar::rtol() * expected.abs();
@@ -4339,9 +4361,7 @@ mod tests {
         assert_eq!(packed.shape().unwrap(), DotsPackedShape { columns, depth });
 
         // Adopted bytes keep the contents byte for byte and the multiply within tolerance.
-        let adopted = unsafe {
-            DotsPackedMatrix::<f32>::from_packed_bytes_in(packed.as_bytes(), Capabilities::CPUS, Global).unwrap()
-        };
+        let adopted = unsafe { DotsPackedMatrix::<f32>::from_packed_bytes_in(packed.as_bytes(), Global).unwrap() };
         assert_eq!(adopted.as_bytes(), packed.as_bytes());
         assert_eq!(adopted.shape(), packed.shape());
         let mut cleared = adopted.clone().unwrap();
@@ -4359,7 +4379,7 @@ mod tests {
         init_thread();
         let (max_width, depth) = (48usize, 16usize);
         let mut packed = DotsPackedMatrix::<f32>::empty_in(Global);
-        packed.reserve(max_width, depth, Capabilities::CPUS).unwrap();
+        packed.reserve(max_width, depth).unwrap();
         let reserved_capacity = packed.capacity();
         let reserved_ptr = packed.as_ptr();
         assert!(reserved_capacity >= DotsPackedMatrix::<f32>::pack_size(max_width, depth, Capabilities::CPUS).unwrap());
@@ -4374,67 +4394,59 @@ mod tests {
         }
     }
 
-    #[test]
-    fn foreign_pack_is_refused() {
-        // Every capability stamps the packs it writes, so bytes none wrote come back as a status.
-        init_thread();
-        let foreign = vec![0xFF_u8; DotsPackedMatrix::<f32>::pack_size(3, 8, Capabilities::CPUS).unwrap()];
-        assert!(matches!(
-            unsafe { DotsPackedMatrix::<f32>::from_packed_bytes_in(&foreign, Capabilities::CPUS, Global) },
-            Err(Error::KernelFailed { status: crate::Status::PackMismatch })
-        ));
-    }
-
-    /// The `_on` verbs over unified memory score as the CPU verbs do, on the first GPU's stream or
-    /// the CPU's without one, and a GPU refuses a pack in the CPU's layout.
+    /// The `_on` verbs over unified memory, their packs there and in device memory, score as the
+    /// CPU verbs do on the first GPU's stream, which refuses a pack of other capabilities.
     #[test]
     fn dots_verbs_on_a_stream_match() {
-        fn check<Scalar: TestableType + Dots>(stream: &Stream)
+        fn check<Scalar: TestableType + Dots, V: Gpu>(unified: UnifiedAllocator<'_, V>)
         where
             Scalar::Accumulator: TestableType + 'static,
         {
-            let unified = UnifiedAllocator::new(stream);
+            let stream = unified.stream();
+            let on_device = DeviceAllocator::new(stream).unwrap();
             let (rows, columns, depth) = (33, 17, 64);
             let values: Vec<Scalar> = (0..rows * depth).map(|i| Scalar::from_f32((i % 7) as f32 - 3.0)).collect();
             let queries = Tensor::<Scalar, _>::from_slice_in(&values, &[rows, depth], unified).unwrap();
             let database =
                 Tensor::<Scalar, _>::from_slice_in(&values[..columns * depth], &[columns, depth], unified).unwrap();
-            let mut packed = DotsPackedMatrix::new_on(&database, stream, unified).unwrap();
+            let mut packed = DotsPackedMatrix::new_in(&database, unified).unwrap();
             let first = packed.as_ptr();
-            packed.pack_into_on(&database, stream).unwrap();
+            packed.pack_into(&database).unwrap();
             assert_eq!(packed.as_ptr(), first, "a same-shape repack keeps its buffer");
             let size = DotsPackedMatrix::<Scalar>::pack_size(columns, depth, stream.capabilities()).unwrap();
             assert_eq!(size, packed.as_bytes().len(), "pack_size sizes the stream's layout");
-            let adopted =
-                unsafe { DotsPackedMatrix::from_packed_bytes_in(packed.as_bytes(), stream.capabilities(), unified) }
-                    .unwrap();
             let plain = DotsPackedMatrix::new(&database).unwrap();
-            let mut found =
-                Tensor::<Scalar::Accumulator, _>::full_in(&[rows, columns], Scalar::Accumulator::default(), unified)
-                    .unwrap();
-            stream.scope(|scope| queries.dots_packed_into_on(&adopted, &mut found, scope)).unwrap();
+            let zeros = |width: usize| {
+                Tensor::<Scalar::Accumulator, _>::full_in(&[rows, width], Scalar::Accumulator::default(), unified)
+                    .unwrap()
+            };
+            let mut found = zeros(columns);
+            stream.scope(|scope| queries.dots_packed_into_on(&packed, &mut found, scope)).unwrap();
             assert_slices_close(
                 found.as_slice(),
                 queries.dots_packed(&plain).unwrap().as_slice(),
                 "dots_packed_into_on",
             );
-            let mut gram =
-                Tensor::<Scalar::Accumulator, _>::full_in(&[rows, rows], Scalar::Accumulator::default(), unified)
-                    .unwrap();
+            let mut placed = unsafe { DotsPackedMatrix::from_packed_bytes_in(packed.as_bytes(), on_device) }.unwrap();
+            placed.pack_into(&database).unwrap();
+            placed.reserve(rows, depth).unwrap();
+            let placed = placed.clone().unwrap();
+            assert_eq!(placed.shape().unwrap(), DotsPackedShape { columns, depth });
+            let mut again = zeros(columns);
+            stream.scope(|scope| queries.dots_packed_into_on(&placed, &mut again, scope)).unwrap();
+            assert_slices_close(again.as_slice(), found.as_slice(), "a pack in device memory");
+            let mut gram = zeros(rows);
             stream.scope(|scope| queries.dots_symmetric_into_on(&mut gram, scope)).unwrap();
             let expected = queries.dots_symmetric().unwrap();
             assert_upper_triangle_close(gram.as_slice(), expected.as_slice(), rows, "dots_symmetric_into_on");
-            if stream.capabilities().bits() & Capabilities::GPUS.bits() != 0 {
-                let host_layout = DotsPackedMatrix::new_in(&database, unified).unwrap();
-                let refused = stream.scope(|scope| queries.dots_packed_into_on(&host_layout, &mut found, scope));
-                assert_eq!(refused, Err(Error::KernelFailed { status: Status::PackMismatch }));
-            }
+            let other = Capabilities::from(V::CAPABILITY);
+            let narrowed = unsafe { Stream::<V>::from_raw(other, stream.as_raw()) };
+            let refused = narrowed.scope(|scope| queries.dots_packed_into_on(&packed, &mut found, scope));
+            assert_eq!(refused, Err(Error::KernelFailed { status: Status::MissingKernel }));
         }
         init_thread();
-        let device = Capabilities::enabled_cuda(0).or(Capabilities::enabled_rocm(0)).or(Capabilities::enabled_metal(0));
-        let stream = Stream::new(device.unwrap_or(Capabilities::enabled_cpu()), 0).unwrap();
-        check::<f32>(&stream);
-        check::<bf16>(&stream);
+        on_first_gpu(check::<f32, _>, check::<f32, _>, check::<f32, _>);
+        on_first_gpu(check::<bf16, _>, check::<bf16, _>, check::<bf16, _>);
     }
 
     #[test]

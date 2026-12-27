@@ -824,7 +824,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_loongsonasx(nk_f32_t const *
                                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_loongsonasx_k, columns, depth,
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, columns, depth,
                                                                  /*depth_simd_dimensions=*/2, sizeof(nk_f32_t),
                                                                  columns_begin);
     nk_f32_t *packed = (nk_f32_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
@@ -923,7 +923,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_loongsonasx(nk_bf16_t const
                                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_loongsonasx_k, columns, depth,
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, columns, depth,
                                                                  /*depth_simd_dimensions=*/8, sizeof(nk_bf16_t),
                                                                  columns_begin);
     nk_bf16_t *packed = (nk_bf16_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
@@ -959,7 +959,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_loongsonasx(nk_f16_t const *
                                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_loongsonasx_k, columns, depth,
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, columns, depth,
                                                                  /*depth_simd_dimensions=*/8, sizeof(nk_f32_t),
                                                                  columns_begin);
     nk_f32_t *packed = (nk_f32_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));

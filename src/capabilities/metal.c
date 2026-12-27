@@ -26,11 +26,23 @@ NUMKONG_API nk_status_t nk_memory_allocate_unified_metal(nk_size_t bytes, void *
     return nk_memory_allocate_unified_metal_(bytes, pointer, stream);
 }
 
-NUMKONG_API nk_status_t nk_memory_free_unified_metal(void *pointer, nk_size_t bytes, nk_stream_t stream) {
-    return nk_memory_free_unified_metal_(pointer, bytes, stream);
+NUMKONG_API void nk_memory_free_unified_metal(void *pointer, nk_size_t bytes, nk_stream_t stream) {
+    nk_memory_free_unified_metal_(pointer, bytes, stream);
+}
+
+NUMKONG_API nk_status_t nk_memory_copy_metal(void *target, void const *source, nk_size_t bytes, nk_stream_t stream) {
+    return nk_memory_copy_metal_(target, source, bytes, stream);
 }
 
 NUMKONG_API nk_status_t nk_allocator_init_unified_metal(nk_allocator_t *allocator) {
+    return nk_allocator_init_unified_metal_(allocator);
+}
+
+NUMKONG_API nk_status_t nk_allocator_init_device_metal(nk_allocator_t *allocator) {
+    return nk_allocator_init_unified_metal_(allocator);
+}
+
+NUMKONG_API nk_status_t nk_allocator_init_pinned_metal(nk_allocator_t *allocator) {
     return nk_allocator_init_unified_metal_(allocator);
 }
 
@@ -49,7 +61,7 @@ NUMKONG_API nk_status_t nk_stream_init_metal(nk_size_t ordinal, nk_stream_t *str
     return nk_stream_init_metal_(ordinal, stream);
 }
 
-NUMKONG_API nk_status_t nk_stream_free_metal(nk_stream_t stream) { return nk_stream_free_metal_(stream); }
+NUMKONG_API void nk_stream_free_metal(nk_stream_t stream) { nk_stream_free_metal_(stream); }
 
 NUMKONG_API nk_status_t nk_capabilities_compiled_metal(nk_size_t ordinal, nk_capability_t *capabilities) {
     *capabilities = 0;

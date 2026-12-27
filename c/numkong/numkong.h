@@ -5,7 +5,8 @@
  *  @brief SIMD-accelerated Similarity Measures and Distance Functions.
  *
  *  Umbrella header that includes all domain-specific kernel headers and the runtime capability
- *  detection infrastructure.
+ *  detection infrastructure. Every function they declare trusts its caller: passing a handle,
+ *  pointer or size of the wrong kind, device or lifetime is undefined behavior.
  */
 
 #ifndef NUMKONG_NUMKONG_H

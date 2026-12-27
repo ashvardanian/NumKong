@@ -525,7 +525,7 @@ NUMKONG_INLINE void nk_attention_pack_bf16_genoa_(                              
     nk_size_t tasks_begin, nk_size_t tasks_end) {
     nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 32);
     nk_attention_pack_directory_(key_value_packed, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                 tasks_begin, 1, depth_padded * sizeof(nk_bf16_t), nk_cap_genoa_k);
+                                 tasks_begin, 1, depth_padded * sizeof(nk_bf16_t));
     char *payload_base = (char *)key_value_packed + sizeof(nk_attention_packed_header_t) +
                          nk_attention_pack_directory_size_(segment_count);
 
@@ -572,7 +572,7 @@ NUMKONG_INLINE void nk_attention_pack_e4m3_genoa_(                              
     nk_size_t tasks_begin, nk_size_t tasks_end) {
     nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 32);
     nk_attention_pack_directory_(key_value_packed, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                 tasks_begin, 1, depth_padded * sizeof(nk_bf16_t), nk_cap_genoa_k);
+                                 tasks_begin, 1, depth_padded * sizeof(nk_bf16_t));
     char *payload_base = (char *)key_value_packed + sizeof(nk_attention_packed_header_t) +
                          nk_attention_pack_directory_size_(segment_count);
 
@@ -1221,7 +1221,6 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_bf16_genoa(void const *key_val
                                                              nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_cpus_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                       key_offsets, key_lengths);
 }
@@ -1251,7 +1250,7 @@ NUMKONG_API nk_status_t nk_attention_append_bf16_genoa(nk_size_t key_value_head_
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const validation = nk_attention_append_validate_(key_value_packed, key_value_head_count, depth,
-                                                                 segment_count, tasks_begin, tasks_end, nk_cap_genoa_k);
+                                                                 segment_count, tasks_begin, tasks_end);
     if (validation != nk_success_k) return validation;
     nk_attention_append_bf16_genoa_(keys, values, append_counts, key_stride, value_stride, key_value_packed,
                                     tasks_begin, tasks_end);
@@ -1278,8 +1277,8 @@ NUMKONG_API nk_status_t nk_attention_packed_bf16_genoa(
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const checked = nk_attention_packed_validate_(
-        key_value_packed, nk_cap_genoa_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    nk_status_t const checked = nk_attention_packed_validate_(key_value_packed, head_count, key_value_head_count, depth,
+                                                              query_offsets, query_token_count);
     if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     nk_attention_packed_bf16_genoa_(queries, key_value_packed, output, log_sum_exp, head_count, key_value_head_count,
@@ -1297,8 +1296,8 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_genoa(
     nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const checked = nk_attention_packed_validate_(
-        key_value_packed, nk_cap_genoa_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    nk_status_t const checked = nk_attention_packed_validate_(key_value_packed, head_count, key_value_head_count, depth,
+                                                              query_offsets, query_token_count);
     if (checked != nk_success_k) return checked;
     nk_size_t const rows_bytes = nk_attention_backward_bytes_bf16_genoa_(depth);
     if (!workspace || workspace_bytes < rows_bytes) return nk_unexpected_dimensions_k;
@@ -1337,7 +1336,6 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_genoa(void const *key_val
                                                              nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (!nk_attention_packed_by_(key_value_packed, nk_cap_cpus_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                       key_offsets, key_lengths);
 }
@@ -1367,7 +1365,7 @@ NUMKONG_API nk_status_t nk_attention_append_e4m3_genoa(nk_size_t key_value_head_
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const validation = nk_attention_append_validate_(key_value_packed, key_value_head_count, depth,
-                                                                 segment_count, tasks_begin, tasks_end, nk_cap_genoa_k);
+                                                                 segment_count, tasks_begin, tasks_end);
     if (validation != nk_success_k) return validation;
     nk_attention_append_e4m3_genoa_(keys, values, append_counts, key_stride, value_stride, key_value_packed,
                                     tasks_begin, tasks_end);
@@ -1394,8 +1392,8 @@ NUMKONG_API nk_status_t nk_attention_packed_e4m3_genoa(
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const checked = nk_attention_packed_validate_(
-        key_value_packed, nk_cap_genoa_k, head_count, key_value_head_count, depth, query_offsets, query_token_count);
+    nk_status_t const checked = nk_attention_packed_validate_(key_value_packed, head_count, key_value_head_count, depth,
+                                                              query_offsets, query_token_count);
     if (checked != nk_success_k) return checked;
     nk_diagonal_band_t const band = {keys_before, keys_after};
     nk_attention_packed_e4m3_genoa_(queries, key_value_packed, output, log_sum_exp, head_count, key_value_head_count,

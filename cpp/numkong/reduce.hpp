@@ -22,7 +22,7 @@
 #include "numkong/tensor.hpp" // `a_vector_operand`
 #include "numkong/types.hpp"  // `failed`
 #include "numkong/vector.hpp" // `view`
-#include "numkong/devices.hpp" // `default_capabilities`
+#include "numkong/devices.hpp" // `stream`
 #include "numkong/scalar.hpp"  // `saturating_add`, `order`
 
 namespace ashvardanian::numkong {
@@ -135,7 +135,7 @@ expected<bool> sorts_before_(value_type_ a, value_type_ b) noexcept {
 template <typename value_type_>
     requires(!std::totally_ordered<value_type_>)
 expected<bool> sorts_before_(value_type_ a, value_type_ b) noexcept {
-    auto const [ordering, status] = order(a, b, default_capabilities(), nullptr);
+    auto const [ordering, status] = order(a, b, cpu_stream_t {});
     return {ordering < 0, status};
 }
 
@@ -143,36 +143,34 @@ expected<bool> sorts_before_(value_type_ a, value_type_ b) noexcept {
  *  integer sum, the clamp of a floating one otherwise. */
 template <typename sum_type_>
 expected<sum_type_> saturating_sum_(sum_type_ a, sum_type_ b) noexcept {
-    if constexpr (is_integral_dtype<sum_type_>()) return saturating_add(a, b, default_capabilities(), nullptr);
+    if constexpr (is_integral_dtype<sum_type_>()) return saturating_add(a, b, cpu_stream_t {});
     else return {a.saturating_add(b), status_t::success_k};
 }
 
 /**
  *  @brief Computes sum and sum of squares in a single pass: sum = Σ dataᵢ, sumsq = Σ dataᵢ².
  *  @param[in] input A run or a tensor of any rank, strided or not; an empty one gives zeros.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return The pair of sums, @c unexpected_dimensions_k for a run ending mid-value, or
  *      @c misaligned_k for an unsupported layout or a sub-byte lane whose step is not a whole byte.
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>>
+          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<moments_result<typename value_type_::reduce_moments_sum_t, typename value_type_::reduce_moments_sumsq_t>>
-moments(input_type_ const &input, nk_capability_t capabilities = default_capabilities(),
-        nk_stream_t stream = nullptr) noexcept {
+moments(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
     using result_t =
         moments_result<typename value_type_::reduce_moments_sum_t, typename value_type_::reduce_moments_sumsq_t>;
     auto const [view, view_status] = view_of<value_type_>(input);
     result_t result {};
     if (failed(view_status)) return {result, status_t::unexpected_dimensions_k};
     if (view.empty() || view.numel() == 0) return {result, status_t::success_k};
-    auto const call = [capabilities, stream, &view, &result](auto kernel) -> expected<result_t> {
-        auto const run_lane = [kernel, capabilities, stream](value_type_ const *data, std::size_t count,
-                                                             std::size_t stride, result_t &lane_result) {
+    auto const call = [&stream, &view, &result](auto kernel) -> expected<result_t> {
+        auto const run_lane = [kernel, &stream](value_type_ const *data, std::size_t count, std::size_t stride,
+                                                result_t &lane_result) {
             return static_cast<status_t>(kernel(&data->raw_, count, stride, &lane_result.sum.raw_,
-                                                &lane_result.sumsq.raw_, capabilities, stream));
+                                                &lane_result.sumsq.raw_, stream.capabilities(), stream.get()));
         };
         if (view.rank() == 0) {
             status_t const status = run_lane(view.data(), 1, sizeof(value_type_), result);
@@ -185,14 +183,14 @@ moments(input_type_ const &input, nk_capability_t capabilities = default_capabil
             status_t const status = run_lane(lane.data, lane.count, lane.stride, result);
             return {result, status};
         }
-        if (tail.tail_dims >= 2) return moments<value_type_>(collapse_uniform_tail_(view, tail), capabilities, stream);
+        if (tail.tail_dims >= 2) return moments<value_type_>(collapse_uniform_tail_(view, tail), stream);
         if (view.rank() == 1) {
             status_t const status = reduce_rank1_moments_(view, result, run_lane);
             return {result, status};
         }
         for (std::size_t i = 0; i < view.extent(0); ++i) {
             auto const [slice_result, slice_status] = moments<value_type_>(
-                view.slice_leading(static_cast<std::ptrdiff_t>(i)), capabilities, stream);
+                view.slice_leading(static_cast<std::ptrdiff_t>(i)), stream);
             if (failed(slice_status)) return {result, slice_status};
             auto const [sum, sum_status] = saturating_sum_(result.sum, slice_result.sum);
             auto const [sumsq, sumsq_status] = saturating_sum_(result.sumsq, slice_result.sumsq);
@@ -228,18 +226,16 @@ moments(input_type_ const &input, nk_capability_t capabilities = default_capabil
 /**
  *  @brief Finds the minimum and maximum elements with their flat indices in a single pass.
  *  @param[in] input A run or a tensor of any rank, strided or not.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return The values and indices, @c NUMKONG_SIZE_MAX indices for an empty @p input or when every
  *      value is NaN, which no minimum or maximum can index; failing like @c moments.
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>>
+          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<minmax_result<typename value_type_::reduce_minmax_value_t>> minmax(
-    input_type_ const &input, nk_capability_t capabilities = default_capabilities(),
-    nk_stream_t stream = nullptr) noexcept {
+    input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
     using result_t = minmax_result<typename value_type_::reduce_minmax_value_t>;
     static_assert(sizeof(std::size_t) == sizeof(nk_size_t),
                   "kernels report offsets as nk_size_t, which the cast into std::size_t must carry without truncation");
@@ -247,13 +243,13 @@ expected<minmax_result<typename value_type_::reduce_minmax_value_t>> minmax(
     result_t result {{}, NUMKONG_SIZE_MAX, {}, NUMKONG_SIZE_MAX};
     if (failed(view_status)) return {result, status_t::unexpected_dimensions_k};
     if (view.empty() || view.numel() == 0) return {result, status_t::success_k};
-    auto const call = [capabilities, stream, &view, &result](auto kernel) -> expected<result_t> {
-        auto const run_lane = [kernel, capabilities, stream](value_type_ const *data, std::size_t count,
-                                                             std::size_t stride, result_t &lane_result) {
+    auto const call = [&stream, &view, &result](auto kernel) -> expected<result_t> {
+        auto const run_lane = [kernel, &stream](value_type_ const *data, std::size_t count, std::size_t stride,
+                                                result_t &lane_result) {
             nk_size_t min_offset = NUMKONG_SIZE_MAX, max_offset = NUMKONG_SIZE_MAX;
             status_t const status = static_cast<status_t>(
                 kernel(&data->raw_, count, stride, &lane_result.min_value.raw_, &min_offset,
-                       &lane_result.max_value.raw_, &max_offset, capabilities, stream));
+                       &lane_result.max_value.raw_, &max_offset, stream.capabilities(), stream.get()));
             if (succeeded(status))
                 lane_result.min_index = static_cast<std::size_t>(min_offset),
                 lane_result.max_index = static_cast<std::size_t>(max_offset);
@@ -275,19 +271,19 @@ expected<minmax_result<typename value_type_::reduce_minmax_value_t>> minmax(
             }
             return {result, status_t::success_k};
         }
-        if (tail.tail_dims >= 2) return minmax<value_type_>(collapse_uniform_tail_(view, tail), capabilities, stream);
+        if (tail.tail_dims >= 2) return minmax<value_type_>(collapse_uniform_tail_(view, tail), stream);
         if (view.rank() == 1) {
             status_t const status = reduce_rank1_minmax_(view, result, run_lane);
             return {result, status};
         }
-        auto const [first_result, first_status] = minmax<value_type_>(view.slice_leading(0), capabilities, stream);
+        auto const [first_result, first_status] = minmax<value_type_>(view.slice_leading(0), stream);
         if (failed(first_status)) return {first_result, first_status};
         result = first_result;
         std::size_t base = 0;
         for (std::size_t i = 1; i < view.extent(0); ++i) {
             tensor_view<value_type_> slice = view.slice_leading(static_cast<std::ptrdiff_t>(i));
             base += slice.numel();
-            auto const [slice_result, slice_status] = minmax<value_type_>(slice, capabilities, stream);
+            auto const [slice_result, slice_status] = minmax<value_type_>(slice, stream);
             if (failed(slice_status)) return {result, slice_status};
             if (slice_result.min_index == NUMKONG_SIZE_MAX) continue;
             auto const [lower, lower_status] = sorts_before_(slice_result.min_value, result.min_value);
@@ -325,91 +321,82 @@ expected<minmax_result<typename value_type_::reduce_minmax_value_t>> minmax(
 
 /** Σ of all elements; fails like @c moments. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>>
+          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::reduce_moments_sum_t> sum(input_type_ const &input,
-                                                         nk_capability_t capabilities = default_capabilities(),
-                                                         nk_stream_t stream = nullptr) noexcept {
-    auto const [result, status] = moments<value_type_>(input, capabilities, stream);
+                                                         stream<vendor_> const &stream = {}) noexcept {
+    auto const [result, status] = moments<value_type_>(input, stream);
     return {result.sum, status};
 }
 
 /** The minimum element value; fails like @c moments. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>>
+          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::reduce_minmax_value_t>(min)(input_type_ const &input,
-                                                           nk_capability_t capabilities = default_capabilities(),
-                                                           nk_stream_t stream = nullptr) noexcept {
-    auto const [result, status] = minmax<value_type_>(input, capabilities, stream);
+                                                           stream<vendor_> const &stream = {}) noexcept {
+    auto const [result, status] = minmax<value_type_>(input, stream);
     return {result.min_value, status};
 }
 
 /** The maximum element value; fails like @c moments. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>>
+          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::reduce_minmax_value_t>(max)(input_type_ const &input,
-                                                           nk_capability_t capabilities = default_capabilities(),
-                                                           nk_stream_t stream = nullptr) noexcept {
-    auto const [result, status] = minmax<value_type_>(input, capabilities, stream);
+                                                           stream<vendor_> const &stream = {}) noexcept {
+    auto const [result, status] = minmax<value_type_>(input, stream);
     return {result.max_value, status};
 }
 
 /** Flat index of the minimum element; fails like @c moments. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>>
-expected<std::size_t> argmin(input_type_ const &input, nk_capability_t capabilities = default_capabilities(),
-                             nk_stream_t stream = nullptr) noexcept {
-    auto const [result, status] = minmax<value_type_>(input, capabilities, stream);
+          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+expected<std::size_t> argmin(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
+    auto const [result, status] = minmax<value_type_>(input, stream);
     return {result.min_index, status};
 }
 
 /** Flat index of the maximum element; fails like @c moments. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>>
-expected<std::size_t> argmax(input_type_ const &input, nk_capability_t capabilities = default_capabilities(),
-                             nk_stream_t stream = nullptr) noexcept {
-    auto const [result, status] = minmax<value_type_>(input, capabilities, stream);
+          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+expected<std::size_t> argmax(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
+    auto const [result, status] = minmax<value_type_>(input, stream);
     return {result.max_index, status};
 }
 
 /** Population count of packed bits by @c nk_reduce_moments_u1_best, or 0 for an empty @p input. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>>
+          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
     requires std::is_same_v<value_type_, u1x8_t>
-expected<u64_t> popcount(input_type_ const &input, nk_capability_t capabilities = default_capabilities(),
-                         nk_stream_t stream = nullptr) noexcept {
-    return sum<value_type_>(input, capabilities, stream);
+expected<u64_t> popcount(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
+    return sum<value_type_>(input, stream);
 }
 
 /** Whether any packed bit is set, suffixed @c _set to avoid the @c all slice marker of
  *  <tt>vector.hpp</tt>. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>>
+          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
     requires std::is_same_v<value_type_, u1x8_t>
-expected<bool> any_set(input_type_ const &input, nk_capability_t capabilities = default_capabilities(),
-                       nk_stream_t stream = nullptr) noexcept {
-    auto const [count, status] = popcount<value_type_>(input, capabilities, stream);
+expected<bool> any_set(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
+    auto const [count, status] = popcount<value_type_>(input, stream);
     return {count.raw_ != 0, status};
 }
 
 /** Whether no packed bit is set. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>>
+          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
     requires std::is_same_v<value_type_, u1x8_t>
-expected<bool> none_set(input_type_ const &input, nk_capability_t capabilities = default_capabilities(),
-                        nk_stream_t stream = nullptr) noexcept {
-    auto const [count, status] = popcount<value_type_>(input, capabilities, stream);
+expected<bool> none_set(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
+    auto const [count, status] = popcount<value_type_>(input, stream);
     return {count.raw_ == 0, status};
 }
 
 /** Whether every packed bit is set. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>>
+          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
     requires std::is_same_v<value_type_, u1x8_t>
-expected<bool> all_set(input_type_ const &input, nk_capability_t capabilities = default_capabilities(),
-                       nk_stream_t stream = nullptr) noexcept {
+expected<bool> all_set(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
     auto const [view, view_status] = view_of<value_type_>(input);
     if (failed(view_status)) return {false, status_t::unexpected_dimensions_k};
-    auto const [count, status] = popcount<value_type_>(input, capabilities, stream);
+    auto const [count, status] = popcount<value_type_>(input, stream);
     return {count.raw_ == view.numel(), status};
 }
 
@@ -467,120 +454,103 @@ status_t reduce_axis_(tensor_view<value_type_, max_rank_> input, std::size_t axi
  *  An unsupported layout returns @c misaligned_k.
  *  Sub-byte inputs reduce only along the last axis. An empty input requires an empty output. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_>
+          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t sum(input_type_ const &input, std::size_t axis,
              tensor_span<typename value_type_::reduce_moments_sum_t, output_rank_> sums,
-             nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+             stream<vendor_> const &stream = {}) noexcept {
     auto const [view, view_status] = view_of<value_type_>(input);
     if (failed(view_status)) return status_t::unexpected_dimensions_k;
     return reduce_axis_(
-        view, axis,
-        [capabilities, stream](tensor_view<value_type_> lane) {
-            return numkong::sum<value_type_>(lane, capabilities, stream);
-        },
-        sums);
+        view, axis, [&stream](tensor_view<value_type_> lane) { return numkong::sum<value_type_>(lane, stream); }, sums);
 }
 
 /** Σxᵢ and Σxᵢ² per slice into matching spans. Fails like the axis @c sum. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_>
+          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t moments(input_type_ const &input, std::size_t axis,
                  tensor_span<typename value_type_::reduce_moments_sum_t, output_rank_> sums,
                  tensor_span<typename value_type_::reduce_moments_sumsq_t, output_rank_> sumsqs,
-                 nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+                 stream<vendor_> const &stream = {}) noexcept {
     auto const [view, view_status] = view_of<value_type_>(input);
     if (failed(view_status)) return status_t::unexpected_dimensions_k;
     return reduce_axis_(
-        view, axis,
-        [capabilities, stream](tensor_view<value_type_> lane) {
-            return numkong::moments<value_type_>(lane, capabilities, stream);
-        },
+        view, axis, [&stream](tensor_view<value_type_> lane) { return numkong::moments<value_type_>(lane, stream); },
         sums, sumsqs);
 }
 
 /** Min and max values along an axis into matching spans. Fails like the axis @c sum. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_>
+          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t minmax(input_type_ const &input, std::size_t axis,
                 tensor_span<typename value_type_::reduce_minmax_value_t, output_rank_> mins,
                 tensor_span<typename value_type_::reduce_minmax_value_t, output_rank_> maxs,
-                nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+                stream<vendor_> const &stream = {}) noexcept {
     auto const [view, view_status] = view_of<value_type_>(input);
     if (failed(view_status)) return status_t::unexpected_dimensions_k;
     return reduce_axis_(
-        view, axis,
-        [capabilities, stream](tensor_view<value_type_> lane) {
-            return numkong::minmax<value_type_>(lane, capabilities, stream);
-        },
+        view, axis, [&stream](tensor_view<value_type_> lane) { return numkong::minmax<value_type_>(lane, stream); },
         mins, maxs);
 }
 
 /** Argmin along an axis. Fails like @c sum, with @c missing_kernel_k for sub-byte inputs. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_>
+          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t argmin(input_type_ const &input, std::size_t axis, tensor_span<std::size_t, output_rank_> indices,
-                nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+                stream<vendor_> const &stream = {}) noexcept {
     auto const [view, view_status] = view_of<value_type_>(input);
     if (failed(view_status)) return status_t::unexpected_dimensions_k;
     if constexpr (dimensions_per_value<value_type_>() > 1) {
         if (!view.empty() && axis < view.rank()) return status_t::missing_kernel_k;
     }
     return reduce_axis_(
-        view, axis,
-        [capabilities, stream](tensor_view<value_type_> lane) {
-            return numkong::argmin<value_type_>(lane, capabilities, stream);
-        },
+        view, axis, [&stream](tensor_view<value_type_> lane) { return numkong::argmin<value_type_>(lane, stream); },
         indices);
 }
 
 /** Argmax along an axis. Fails like @c argmin. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_>
+          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t argmax(input_type_ const &input, std::size_t axis, tensor_span<std::size_t, output_rank_> indices,
-                nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+                stream<vendor_> const &stream = {}) noexcept {
     auto const [view, view_status] = view_of<value_type_>(input);
     if (failed(view_status)) return status_t::unexpected_dimensions_k;
     if constexpr (dimensions_per_value<value_type_>() > 1) {
         if (!view.empty() && axis < view.rank()) return status_t::missing_kernel_k;
     }
     return reduce_axis_(
-        view, axis,
-        [capabilities, stream](tensor_view<value_type_> lane) {
-            return numkong::argmax<value_type_>(lane, capabilities, stream);
-        },
+        view, axis, [&stream](tensor_view<value_type_> lane) { return numkong::argmax<value_type_>(lane, stream); },
         indices);
 }
 
 /** Min along an axis. Fails like the axis @c minmax. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_>
+          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t(min)(input_type_ const &input, std::size_t axis,
               tensor_span<typename value_type_::reduce_minmax_value_t, output_rank_> mins,
-              nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+              stream<vendor_> const &stream = {}) noexcept {
     auto const [view, view_status] = view_of<value_type_>(input);
     if (failed(view_status)) return status_t::unexpected_dimensions_k;
     return reduce_axis_(
-        view, axis,
-        [capabilities, stream](tensor_view<value_type_> lane) {
-            return numkong::min<value_type_>(lane, capabilities, stream);
-        },
-        mins);
+        view, axis, [&stream](tensor_view<value_type_> lane) { return numkong::min<value_type_>(lane, stream); }, mins);
 }
 
 /** Max along an axis. Fails like the axis @c minmax. */
 template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_>
+          typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t(max)(input_type_ const &input, std::size_t axis,
               tensor_span<typename value_type_::reduce_minmax_value_t, output_rank_> maxs,
-              nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+              stream<vendor_> const &stream = {}) noexcept {
     auto const [view, view_status] = view_of<value_type_>(input);
     if (failed(view_status)) return status_t::unexpected_dimensions_k;
     return reduce_axis_(
-        view, axis,
-        [capabilities, stream](tensor_view<value_type_> lane) {
-            return numkong::max<value_type_>(lane, capabilities, stream);
-        },
-        maxs);
+        view, axis, [&stream](tensor_view<value_type_> lane) { return numkong::max<value_type_>(lane, stream); }, maxs);
 }
 
 #pragma endregion Axis Reductions

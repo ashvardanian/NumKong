@@ -53,7 +53,7 @@ NUMKONG_INLINE nk_size_t nk_core_threads_metal_(nk_size_t family) {
 #include <objc/message.h>       // `objc_msgSend`
 #include <objc/runtime.h>       // `sel_registerName`, `objc_getClass`
 #include <stdlib.h>             // `malloc`, `realloc`, `free`
-#include <string.h>             // `strcmp`, `memmove`
+#include <string.h>             // `strcmp`, `memcpy`, `memmove`
 #if TARGET_OS_OSX
 #include <CoreFoundation/CoreFoundation.h> // `CFNumberGetValue`
 #include <IOKit/IOKitLib.h>                // `IORegistryEntrySearchCFProperty`
@@ -547,11 +547,11 @@ NUMKONG_INLINE int nk_free_in_metal_(nk_metal_context_t *context, void *pointer)
     return buffer != NULL;
 }
 
-NUMKONG_INLINE nk_status_t nk_memory_free_unified_metal_(void *pointer, nk_size_t bytes, nk_stream_t stream) {
+NUMKONG_INLINE void nk_memory_free_unified_metal_(void *pointer, nk_size_t bytes, nk_stream_t stream) {
     nk_unused_(bytes);
-    if (!pointer) return nk_success_k;
+    if (!pointer) return;
     nk_metal_context_t *const context = nk_context_metal_(stream);
-    if (context && nk_free_in_metal_(context, pointer)) return nk_success_k;
+    if (context && nk_free_in_metal_(context, pointer)) return;
 
     // A null stream may name a different device from the allocation.
     os_unfair_lock_t contexts_lock;
@@ -561,12 +561,14 @@ NUMKONG_INLINE nk_status_t nk_memory_free_unified_metal_(void *pointer, nk_size_
     while (live != nk_metal_contexts_max_k && contexts[live].device) ++live;
     os_unfair_lock_unlock(contexts_lock);
     for (nk_size_t index = 0; index != live; ++index)
-        if (contexts + index != context && nk_free_in_metal_(contexts + index, pointer)) return nk_success_k;
-    return context || live ? nk_device_memory_mismatch_k : nk_missing_gpu_k;
+        if (contexts + index != context && nk_free_in_metal_(contexts + index, pointer)) return;
 }
 
+NUMKONG_INLINE nk_status_t nk_stream_synchronize_metal_(nk_stream_t stream);
+
 /** Commits on @p stream a blit of @p bytes from @p source to @p target, both inside blocks of this
- *  device, behind the work committed there before. */
+ *  device, behind the work committed there before. Any other memory has no buffer to blit, and a
+ *  blit takes only multiples of 4, so those copies wait for the stream, as CUDA's pageable ones. */
 NUMKONG_INLINE nk_status_t nk_memory_copy_metal_(void *target, void const *source, nk_size_t bytes,
                                                  nk_stream_t stream) {
     if (!bytes) return nk_success_k;
@@ -577,8 +579,16 @@ NUMKONG_INLINE nk_status_t nk_memory_copy_metal_(void *target, void const *sourc
     nk_size_t target_offset = 0, source_offset = 0;
     void *const target_buffer = nk_resolve_metal_(&call, target, bytes, &target_offset);
     void *const source_buffer = nk_resolve_metal_(&call, source, bytes, &source_offset);
-    if (!target_buffer || !source_buffer) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    if ((target_offset | source_offset | bytes) & 3) return nk_abort_metal_(&call, nk_misaligned_k);
+    // A range starting inside a block but running past it is no pageable memory
+    if ((!target_buffer && nk_resolve_metal_(&call, target, 1, &target_offset)) ||
+        (!source_buffer && nk_resolve_metal_(&call, source, 1, &source_offset)))
+        return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
+    if (!target_buffer || !source_buffer || (target_offset | source_offset | bytes) & 3) {
+        nk_unused_(nk_abort_metal_(&call, nk_success_k));
+        nk_status_t const drained = nk_stream_synchronize_metal_(stream);
+        if (drained == nk_success_k) memcpy(target, source, bytes);
+        return drained;
+    }
     nk_do_metal_(call.encoder, "endEncoding"), nk_do_metal_(call.encoder, "release");
     call.encoder = NULL;
     void *const pool = objc_autoreleasePoolPush();
@@ -602,7 +612,7 @@ NUMKONG_INLINE void *nk_allocate_unified_metal_(nk_size_t bytes, void *handle, n
 
 NUMKONG_INLINE void nk_free_unified_metal_(void *pointer, nk_size_t bytes, void *handle, nk_stream_t stream) {
     nk_unused_(handle);
-    nk_unused_(nk_memory_free_unified_metal_(pointer, bytes, stream));
+    nk_memory_free_unified_metal_(pointer, bytes, stream);
 }
 
 NUMKONG_INLINE nk_status_t nk_allocator_init_unified_metal_(nk_allocator_t *allocator) {
@@ -702,10 +712,9 @@ NUMKONG_INLINE nk_status_t nk_stream_init_metal_(nk_size_t ordinal, nk_stream_t 
 }
 
 /** Waits for @p stream 's committed work and its deferred frees, then releases it. */
-NUMKONG_INLINE nk_status_t nk_stream_free_metal_(nk_stream_t stream) {
-    nk_status_t const status = nk_stream_synchronize_metal_(stream);
+NUMKONG_INLINE void nk_stream_free_metal_(nk_stream_t stream) {
+    nk_unused_(nk_stream_synchronize_metal_(stream));
     nk_do_metal_(stream, "release");
-    return status;
 }
 
 #pragma endregion Context

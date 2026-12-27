@@ -196,7 +196,6 @@ NUMKONG_INLINE nk_size_t nk_dots_pack_header_f32_smef64_(void *b_packed, nk_size
     header->columns = (nk_u32_t)columns;
     header->depth = (nk_u32_t)depth;
     header->svl_bytes = (nk_u32_t)nk_cntb_sme_();
-    header->capability = nk_cap_smef64_k;
     header->norms_offset = (nk_u32_t)norms_offset;
     return norms_offset;
 }
@@ -1509,7 +1508,7 @@ NUMKONG_API nk_status_t nk_dots_packed_f32_smef64( //
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const packed_status = nk_cross_packed_validate_sme_(b_packed, columns, depth, nk_cap_smef64_k);
+    nk_status_t const packed_status = nk_cross_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
@@ -1616,7 +1615,6 @@ NUMKONG_API nk_status_t nk_dots_pack_f64_smef64(nk_f64_t const *b, nk_size_t col
         header->columns = (nk_u32_t)columns;
         header->depth = (nk_u32_t)depth;
         header->svl_bytes = (nk_u32_t)nk_cntb_sme_();
-        header->capability = nk_cap_smef64_k;
         header->norms_offset = (nk_u32_t)sizeof(nk_dots_sme_packed_header_t);
     }
 
@@ -1642,7 +1640,7 @@ NUMKONG_API nk_status_t nk_dots_packed_f64_smef64( //
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const packed_status = nk_cross_packed_validate_sme_(b_packed, columns, depth, nk_cap_smef64_k);
+    nk_status_t const packed_status = nk_cross_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();

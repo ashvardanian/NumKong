@@ -577,7 +577,7 @@ This package is a cGo wrapper over the C library.
 That means a few rules matter:
 
 - Input slices must have matching lengths where the API expects paired vectors.
-- Every kernel returns an error for mismatched or short slices, zero-sized packs and kernel failures, like a packed matrix of another capability.
+- Every kernel returns an error for mismatched or short slices, zero-sized packs and kernel failures.
 - Scalar functions return zero for empty slices.
 - The slice backing arrays remain owned by Go.
 - `DotsPackedMatrix`, `MaxSimPackedMatrix`, `HaversinesPackedMatrix` and `VincentysPackedMatrix` own their packed buffers.

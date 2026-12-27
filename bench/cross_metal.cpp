@@ -17,11 +17,14 @@ namespace ashvardanian::numkong::bench {
 
 /** Every Metal baseline entry point beside every Apple9 and Apple10 one, so the matrix units'
  *  speedup shows, on devices whose families include each. */
-nk::status_t bench_cross_metal([[maybe_unused]] bench_settings_t const &env,
-                               [[maybe_unused]] device_backend_t const &runtime) {
+nk::status_t bench_cross_metal([[maybe_unused]] bench_settings_t const &env, [[maybe_unused]] std::size_t ordinal) {
 #if NUMKONG_ARCH_METAL_
-    nk_capability_t const enabled = runtime.capabilities;
-    metal_backend_t const backend {runtime};
+    auto const [stream, stream_status] = nk::metal_stream_t::make(ordinal);
+    if (nk::failed(stream_status)) return stream_status;
+    nk_capability_t const enabled = stream.capabilities();
+    auto const [memory, memory_status] = nk::metal_device_allocator<char>::make(stream);
+    if (nk::failed(memory_status)) return memory_status;
+    metal_backend_t const backend {{ordinal, stream.capabilities(), stream.get()}, memory};
     if (enabled & nk_cap_metal_k) {
         run_dots_packed<nk_nvfp4_k>(env, "dots_packed_nvfp4_metal", nk_dots_pack_size_nvfp4_metal,
                                     nk_dots_pack_nvfp4_metal, nk_dots_packed_nvfp4_metal, backend);

@@ -19,10 +19,17 @@
 #include <span>      // `std::span`
 
 #include "numkong/cast.hpp"   // `nk::cast`, `nk::to_f32`
+#include "numkong/memory.hpp" // `a_host_accessible_allocator`
 #include "numkong/tensor.hpp" // `values_of`
 #include "numkong/types.hpp"  // `i`, `a_numeric_dtype`
 
 namespace ashvardanian::numkong {
+
+/** A run these fills may write, as they draw on the CPU: any but an owner of device memory. */
+template <typename operand_type_>
+concept a_host_accessible_run_ = !requires {
+    requires !a_host_accessible_allocator<typename std::remove_cvref_t<operand_type_>::allocator_type>;
+};
 
 /** @p value rounded into @p value_type_, through @c nk::cast for the narrow floats. */
 template <typename value_type_, typename float_type_>
@@ -56,7 +63,7 @@ scalar_type_ clamp(scalar_type_ val, scalar_type_ low, scalar_type_ high) noexce
  *  @param[in] min_val Lowest value drawn.
  *  @param[in] max_val Highest value drawn.
  */
-template <typename dtype_ = void, typename generator_type_, typename operand_type_,
+template <typename dtype_ = void, typename generator_type_, a_host_accessible_run_ operand_type_,
           a_numeric_dtype value_type_ = dtype_of<operand_type_, dtype_>,
           typename component_type_ = typename value_type_::component_t>
 void fill_uniform(generator_type_ &generator, operand_type_ &&operand, component_type_ min_val,
@@ -100,7 +107,7 @@ void fill_uniform(generator_type_ &generator, operand_type_ &&operand, component
 }
 
 /** Fill a contiguous run of storage values, drawing random bytes for packed sub-byte types. */
-template <typename dtype_ = void, typename generator_type_, typename operand_type_,
+template <typename dtype_ = void, typename generator_type_, a_host_accessible_run_ operand_type_,
           a_numeric_dtype value_type_ = dtype_of<operand_type_, dtype_>>
 void fill_uniform(generator_type_ &generator, operand_type_ &&operand) noexcept {
     auto const [values, status] = values_of<value_type_>(operand);
@@ -276,7 +283,7 @@ status_t fill_nearby_coordinates(generator_type_ &generator,
 }
 
 /** Fill a contiguous run as a probability distribution (sums to 1.0). */
-template <typename dtype_ = void, typename generator_type_, typename operand_type_,
+template <typename dtype_ = void, typename generator_type_, a_host_accessible_run_ operand_type_,
           a_numeric_dtype value_type_ = dtype_of<operand_type_, dtype_>>
 void fill_probability(generator_type_ &generator, operand_type_ &&operand) noexcept {
     auto const [values, status] = values_of<value_type_>(operand);
@@ -302,7 +309,7 @@ void fill_probability(generator_type_ &generator, operand_type_ &&operand) noexc
  *  Duplicates become distinct in O(n log n) without retries. The contiguous @p operand must not
  *  hold more than @p max_val values.
  */
-template <typename dtype_ = void, typename generator_type_, typename operand_type_,
+template <typename dtype_ = void, typename generator_type_, a_host_accessible_run_ operand_type_,
           a_numeric_dtype value_type_ = dtype_of<operand_type_, dtype_>>
 void fill_sorted_unique(generator_type_ &generator, operand_type_ &&operand, value_type_ max_val) noexcept {
     auto const [values, status] = values_of<value_type_>(operand);

@@ -1394,10 +1394,13 @@ NUMKONG_API nk_status_t nk_configure_thread_cpu(nk_capability_t capabilities);
 NUMKONG_API nk_size_t nk_capabilities_name(nk_capability_t capabilities, char *buffer, nk_size_t capacity);
 
 /**
- *  @brief Waits for everything queued on @p stream.
+ *  @brief Waits for everything queued on @p stream, including writes to host-visible memory.
+ *  @param[in] capabilities One device's capabilities, whose group picks the runtime that waits.
+ *  @param[in] stream Null on the CPU, or a stream of that vendor, null for its default.
  *
  *  @par Statuses:
- *  - @c nk_missing_gpu_k
+ *  - @c nk_device_memory_mismatch_k A stream given to the CPU, which the host cannot join.
+ *  - @c nk_missing_gpu_k A vendor without a device or missing from this build.
  */
 NUMKONG_API nk_status_t nk_stream_synchronize_best(nk_capability_t capabilities, nk_stream_t stream);
 
@@ -1475,7 +1478,7 @@ NUMKONG_API nk_status_t nk_capabilities_enabled_cuda(nk_size_t ordinal, nk_capab
 NUMKONG_API nk_status_t nk_stream_init_cuda(nk_size_t ordinal, nk_stream_t *stream);
 
 /** Destroys a stream of @ref nk_stream_init_cuda with @c cudaStreamDestroy, once its work ends. */
-NUMKONG_API nk_status_t nk_stream_free_cuda(nk_stream_t stream);
+NUMKONG_API void nk_stream_free_cuda(nk_stream_t stream);
 
 /**
  *  @brief Counts the ROCm devices the process sees.
@@ -1520,7 +1523,7 @@ NUMKONG_API nk_status_t nk_capabilities_enabled_rocm(nk_size_t ordinal, nk_capab
 NUMKONG_API nk_status_t nk_stream_init_rocm(nk_size_t ordinal, nk_stream_t *stream);
 
 /** Destroys a stream of @ref nk_stream_init_rocm with @c hipStreamDestroy, once its work ends. */
-NUMKONG_API nk_status_t nk_stream_free_rocm(nk_stream_t stream);
+NUMKONG_API void nk_stream_free_rocm(nk_stream_t stream);
 
 /**
  *  @brief Counts the Metal devices the system lists.
@@ -1565,7 +1568,7 @@ NUMKONG_API nk_status_t nk_capabilities_enabled_metal(nk_size_t ordinal, nk_capa
 NUMKONG_API nk_status_t nk_stream_init_metal(nk_size_t ordinal, nk_stream_t *stream);
 
 /** Waits for a queue of @ref nk_stream_init_metal, then releases it. */
-NUMKONG_API nk_status_t nk_stream_free_metal(nk_stream_t stream);
+NUMKONG_API void nk_stream_free_metal(nk_stream_t stream);
 
 /**
  *  @brief Finds the kernel of @p kind for @p dtype that the best of @p capabilities runs.
@@ -1642,10 +1645,7 @@ NUMKONG_API nk_status_t nk_stream_init_cuda(nk_size_t ordinal, nk_stream_t *stre
     *stream = NUMKONG_NULL;
     return nk_missing_library_k;
 }
-NUMKONG_API nk_status_t nk_stream_free_cuda(nk_stream_t stream) {
-    nk_unused_(stream);
-    return nk_missing_library_k;
-}
+NUMKONG_API void nk_stream_free_cuda(nk_stream_t stream) { nk_unused_(stream); }
 NUMKONG_API nk_status_t nk_stream_synchronize_cuda(nk_stream_t stream) {
     nk_unused_(stream);
     return nk_missing_library_k;
@@ -1675,10 +1675,7 @@ NUMKONG_API nk_status_t nk_stream_init_rocm(nk_size_t ordinal, nk_stream_t *stre
     *stream = NUMKONG_NULL;
     return nk_missing_library_k;
 }
-NUMKONG_API nk_status_t nk_stream_free_rocm(nk_stream_t stream) {
-    nk_unused_(stream);
-    return nk_missing_library_k;
-}
+NUMKONG_API void nk_stream_free_rocm(nk_stream_t stream) { nk_unused_(stream); }
 NUMKONG_API nk_status_t nk_stream_synchronize_rocm(nk_stream_t stream) {
     nk_unused_(stream);
     return nk_missing_library_k;
@@ -1708,10 +1705,7 @@ NUMKONG_API nk_status_t nk_stream_init_metal(nk_size_t ordinal, nk_stream_t *str
     *stream = NUMKONG_NULL;
     return nk_missing_library_k;
 }
-NUMKONG_API nk_status_t nk_stream_free_metal(nk_stream_t stream) {
-    nk_unused_(stream);
-    return nk_missing_library_k;
-}
+NUMKONG_API void nk_stream_free_metal(nk_stream_t stream) { nk_unused_(stream); }
 NUMKONG_API nk_status_t nk_stream_synchronize_metal(nk_stream_t stream) {
     nk_unused_(stream);
     return nk_missing_library_k;

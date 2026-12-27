@@ -19,7 +19,7 @@
 #include "numkong/sets.h"      // `nk_stream_t`
 #include "numkong/tensor.hpp"  // `a_vector_operand`
 #include "numkong/types.hpp"   // `u1x8_t`
-#include "numkong/devices.hpp" // `default_capabilities`
+#include "numkong/devices.hpp" // `stream`
 
 namespace ashvardanian::numkong {
 
@@ -27,27 +27,26 @@ namespace ashvardanian::numkong {
  *  @brief Hamming distance: Σ(aᵢ ≠ bᵢ), over bits or bytes.
  *  @param[in] a First input vector, contiguous and filling whole values.
  *  @param[in] b Second input vector, of as many dimensions as @p a.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return The count, or @c unexpected_dimensions_k when the vectors differ in length, either is
  *      strided, ends mid-value or is a tensor of another rank than one.
  *
  *  @tparam dtype_ The input type, @c u1x8_t or @c u8_t, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>>
+template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::hamming_result_t> hamming(a_type_ const &a, a_vector_of<value_type_> auto const &b,
-                                                         nk_capability_t capabilities = default_capabilities(),
-                                                         nk_stream_t stream = nullptr) noexcept {
+                                                         stream<vendor_> const &stream = {}) noexcept {
     using result_t = typename value_type_::hamming_result_t;
     auto const [a_values, a_status] = values_of<value_type_ const>(a);
     auto const [b_values, b_status] = values_of<value_type_ const>(b);
     if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size())
         return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&a_values, &b_values, capabilities, stream](auto kernel) {
+    auto const call = [&a_values, &b_values, &stream](auto kernel) {
         result_t result {};
         status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
                                                              a_values.size() * dimensions_per_value<value_type_>(),
-                                                             &result.raw_, capabilities, stream));
+                                                             &result.raw_, stream.capabilities(), stream.get()));
         return expected<result_t> {result, status};
     };
     if constexpr (std::is_same_v<value_type_, u1x8_t>) return call(nk_hamming_u1_best);
@@ -59,8 +58,7 @@ expected<typename value_type_::hamming_result_t> hamming(a_type_ const &a, a_vec
  *  @brief Jaccard distance: 1 − |A ∩ B| / |A ∪ B|.
  *  @param[in] a First input vector, contiguous and filling whole values.
  *  @param[in] b Second input vector, of as many dimensions as @p a.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return The distance, refusing like @c hamming.
  *
  *  For u1x8_t bit vectors, that is 1 − popcount(AND) / popcount(OR). For u16_t/u32_t element
@@ -68,20 +66,20 @@ expected<typename value_type_::hamming_result_t> hamming(a_type_ const &a, a_vec
  *
  *  @tparam dtype_ The input type, @c u1x8_t, @c u16_t or @c u32_t, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>>
+template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::jaccard_result_t> jaccard(a_type_ const &a, a_vector_of<value_type_> auto const &b,
-                                                         nk_capability_t capabilities = default_capabilities(),
-                                                         nk_stream_t stream = nullptr) noexcept {
+                                                         stream<vendor_> const &stream = {}) noexcept {
     using result_t = typename value_type_::jaccard_result_t;
     auto const [a_values, a_status] = values_of<value_type_ const>(a);
     auto const [b_values, b_status] = values_of<value_type_ const>(b);
     if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size())
         return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&a_values, &b_values, capabilities, stream](auto kernel) {
+    auto const call = [&a_values, &b_values, &stream](auto kernel) {
         result_t result {};
         status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
                                                              a_values.size() * dimensions_per_value<value_type_>(),
-                                                             &result.raw_, capabilities, stream));
+                                                             &result.raw_, stream.capabilities(), stream.get()));
         return expected<result_t> {result, status};
     };
     if constexpr (std::is_same_v<value_type_, u1x8_t>) return call(nk_jaccard_u1_best);

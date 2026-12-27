@@ -354,7 +354,6 @@ Passing by pointer keeps the representation opaque: kernels read raw and convert
 A status of zero, `nk_success_k`, means the output was written, and a negative status means nothing was written:
 
 - `nk_missing_kernel_k` when no capability in `capabilities` has the kernel, like a GPU mask passed to a CPU-only build.
-- `nk_pack_mismatch_k` when a packed operand was packed by another capability, whose layout differs.
 - `nk_missing_gpu_k`, `nk_device_code_mismatch_k`, and `nk_device_memory_mismatch_k` when a GPU capability cannot run.
 
 Positive statuses are reserved for results written with a caveat.

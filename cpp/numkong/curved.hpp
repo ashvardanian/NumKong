@@ -20,7 +20,7 @@
 
 #include "numkong/tensor.hpp"  // `a_vector_operand`
 #include "numkong/types.hpp"   // `f64_t`
-#include "numkong/devices.hpp" // `default_capabilities`
+#include "numkong/devices.hpp" // `stream`
 
 namespace ashvardanian::numkong {
 
@@ -38,8 +38,7 @@ constexpr bool tight_square_metric_(matrix_type_ const &metric, std::size_t dime
  *  @param[in] a First input vector, contiguous and filling whole values.
  *  @param[in] b Second input vector, of as many dimensions as @p a.
  *  @param[in] metric Row-major d × d matrix with contiguous rows and no padding.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return The form, or @c unexpected_dimensions_k when the vectors differ in length, either is
  *      strided or ends mid-value, or @p metric is not a contiguous square of their dimensions.
  *
@@ -47,11 +46,11 @@ constexpr bool tight_square_metric_(matrix_type_ const &metric, std::size_t dime
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>>
+template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::curved_result_t> bilinear(a_type_ const &a, a_vector_of<value_type_> auto const &b,
                                                          a_const_matrix_of<value_type_> auto const &metric,
-                                                         nk_capability_t capabilities = default_capabilities(),
-                                                         nk_stream_t stream = nullptr) noexcept {
+                                                         stream<vendor_> const &stream = {}) noexcept {
     using result_t = typename value_type_::curved_result_t;
     auto const [a_values, a_status] = values_of<value_type_ const>(a);
     auto const [b_values, b_status] = values_of<value_type_ const>(b);
@@ -59,11 +58,11 @@ expected<typename value_type_::curved_result_t> bilinear(a_type_ const &a, a_vec
     if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size() ||
         !tight_square_metric_(metric, dimensions))
         return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&a_values, &b_values, &metric, dimensions, capabilities, stream](auto kernel) {
+    auto const call = [&a_values, &b_values, &metric, dimensions, &stream](auto kernel) {
         result_t result {};
         status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
                                                              metric.raw_values_data(), dimensions, &result.raw_,
-                                                             capabilities, stream));
+                                                             stream.capabilities(), stream.get()));
         return expected<result_t> {result, status};
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_bilinear_f64_best);
@@ -83,17 +82,16 @@ expected<typename value_type_::curved_result_t> bilinear(a_type_ const &a, a_vec
  *  @param[in] a First input vector, contiguous and filling whole values.
  *  @param[in] b Second input vector, of as many dimensions as @p a.
  *  @param[in] metric Row-major d × d matrix with contiguous rows and no padding.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return The distance, refusing like @c bilinear.
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>>
+template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::curved_result_t> mahalanobis(a_type_ const &a, a_vector_of<value_type_> auto const &b,
                                                             a_const_matrix_of<value_type_> auto const &metric,
-                                                            nk_capability_t capabilities = default_capabilities(),
-                                                            nk_stream_t stream = nullptr) noexcept {
+                                                            stream<vendor_> const &stream = {}) noexcept {
     using result_t = typename value_type_::curved_result_t;
     auto const [a_values, a_status] = values_of<value_type_ const>(a);
     auto const [b_values, b_status] = values_of<value_type_ const>(b);
@@ -101,11 +99,11 @@ expected<typename value_type_::curved_result_t> mahalanobis(a_type_ const &a, a_
     if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size() ||
         !tight_square_metric_(metric, dimensions))
         return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&a_values, &b_values, &metric, dimensions, capabilities, stream](auto kernel) {
+    auto const call = [&a_values, &b_values, &metric, dimensions, &stream](auto kernel) {
         result_t result {};
         status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
                                                              metric.raw_values_data(), dimensions, &result.raw_,
-                                                             capabilities, stream));
+                                                             stream.capabilities(), stream.get()));
         return expected<result_t> {result, status};
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_mahalanobis_f64_best);

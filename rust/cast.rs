@@ -15,7 +15,9 @@
 use core::{ffi::c_void, ptr::null_mut};
 
 use crate::{
-    capabilities::{Capabilities, Scope, StatusCode, Stream, nk_capability_t, nk_dtype_t, nk_size_t, nk_status_t},
+    capabilities::{
+        Capabilities, CpuStream, Scope, StatusCode, Stream, Vendor, nk_capability_t, nk_dtype_t, nk_size_t, nk_status_t,
+    },
     types::{StorageElement, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c},
 };
 
@@ -226,23 +228,27 @@ impl CastDType for u64 {
 /// cast(&f16_data, &mut f32_data);
 /// ```
 pub fn cast<S: CastDType, D: CastDType>(source: &[S], dest: &mut [D]) -> Result<(), Error> {
-    cast_with(source, dest, &Stream::default(Capabilities::CPUS))
+    cast_with(source, dest, &CpuStream::default())
 }
 
 /// [`cast`] queued on the stream of `scope`, with its capabilities.
 ///
 /// On a GPU, `source` and `dest` must lie in memory the device reaches, like blocks of a
-/// [`UnifiedAllocator`](crate::UnifiedAllocator).
+/// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
 pub fn cast_on<'scope, S: CastDType, D: CastDType>(
     source: &'scope [S],
     dest: &'scope mut [D],
-    scope: &'scope Scope<'scope, '_>,
+    scope: &'scope Scope<'scope, '_, impl Vendor>,
 ) -> Result<(), Error> {
     cast_with(source, dest, scope.stream())
 }
 
 /// [`cast`] queued on `stream`.
-fn cast_with<S: CastDType, D: CastDType>(source: &[S], dest: &mut [D], stream: &Stream) -> Result<(), Error> {
+fn cast_with<S: CastDType, D: CastDType>(
+    source: &[S],
+    dest: &mut [D],
+    stream: &Stream<impl Vendor>,
+) -> Result<(), Error> {
     check_len(source.len(), dest.len())?;
     unsafe {
         nk_cast_best(
@@ -1002,23 +1008,25 @@ mod tests {
         assert_eq!(complexified.as_slice()[5], f32c::from_real_imag(10.0, 0.0));
     }
 
-    /// `cast_on`, its slices in unified memory, writes what `cast` does, on the first GPU's stream
-    /// or the CPU's without one.
+    /// `cast_on`, its slices in unified memory, writes what `cast` does, on the CPU's stream
+    /// and the first GPU's.
     #[test]
     fn cast_on_a_stream_matches_cast() {
-        use crate::capabilities::{Stream, UnifiedAllocator};
+        use crate::{Allocator, Global, PackAllocator, capabilities::on_first_gpu};
 
-        let device = Capabilities::enabled_cuda(0).or(Capabilities::enabled_rocm(0)).or(Capabilities::enabled_metal(0));
-        let stream = Stream::new(device.unwrap_or(Capabilities::enabled_cpu()), 0).unwrap();
-        let unified = UnifiedAllocator::new(&stream);
-        let values = [1.0_f32, -0.5, 3.140625, 65504.0, 1e-3, -7.0e10];
-        let (mut source, mut found) = (Vec::new_in(unified), Vec::new_in(unified));
-        source.extend_from_slice(&values);
-        found.resize(values.len(), bf16(0));
-        stream.scope(|scope| cast_on(&source, &mut found, scope)).unwrap();
-        let mut expected = [bf16(0); 6];
-        cast(&values, &mut expected).unwrap();
-        assert_eq!(found.iter().map(|value| value.0).collect::<Vec<_>>(), expected.map(|value| value.0));
+        fn check<Alloc: PackAllocator + Allocator + Copy>(unified: Alloc) {
+            let stream = unified.stream();
+            let values = [1.0_f32, -0.5, 3.140625, 65504.0, 1e-3, -7.0e10];
+            let (mut source, mut found) = (Vec::new_in(unified), Vec::new_in(unified));
+            source.extend_from_slice(&values);
+            found.resize(values.len(), bf16(0));
+            stream.scope(|scope| cast_on(&source, &mut found, scope)).unwrap();
+            let mut expected = [bf16(0); 6];
+            cast(&values, &mut expected).unwrap();
+            assert_eq!(found.iter().map(|value| value.0).collect::<Vec<_>>(), expected.map(|value| value.0));
+        }
+        check(Global);
+        on_first_gpu(|unified| check(unified), |unified| check(unified), |unified| check(unified));
     }
 
     // region: Block-scaled tests

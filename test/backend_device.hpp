@@ -12,40 +12,34 @@
 
 #include <memory> // `std::shared_ptr`, `std::make_shared`
 
-#include "numkong/devices.hpp" // `nk::device_t`, `nk::stream_t`, `nk::unified_allocator`
+#include "numkong/devices.hpp" // `nk::stream`, `nk::cuda_unified_allocator`
 
 #include "harness.hpp" // `test_run`, `allocator_of`
 
 namespace ashvardanian::numkong::test {
 
-/** Runs one vendor's kernels on an owned stream over unified memory. */
-template <nk::device_kind_t kind_, auto synchronize_>
+/** Runs one vendor's kernels on an owned stream over its unified memory. */
+template <template <typename> typename allocator_, auto synchronize_>
 struct device_backend {
 
     /** The allocator every kernel operand comes from, readable by the host once the stream is
      *  synchronized. */
     template <typename value_type_>
-    using allocator = nk::allocator<value_type_>;
+    using allocator = allocator_<value_type_>;
 
     struct owner_t {
-        nk::stream_t queue;
-        [[no_unique_address]] nk::allocator<char> memory;
-        nk_capability_t capabilities = 0;
+        nk::stream<allocator_<char>::vendor_k> queue;
+        [[no_unique_address]] allocator_<char> memory;
         nk_status_t status;
 
-        explicit owner_t(std::size_t ordinal) noexcept {
-            auto const [device, made] = nk::device_t::make(kind_, ordinal);
-            status = static_cast<nk_status_t>(made);
+        explicit owner_t(std::size_t ordinal) noexcept
+            : owner_t(nk::stream<allocator_<char>::vendor_k>::make(ordinal)) {}
+
+      private:
+        explicit owner_t(nk::expected<nk::stream<allocator_<char>::vendor_k>> opened) noexcept
+            : queue(std::move(opened.value)), status(static_cast<nk_status_t>(opened.status)) {
             if (status != nk_success_k) return;
-            auto const enabled = device.capabilities_enabled();
-            capabilities = enabled.value;
-            status = static_cast<nk_status_t>(enabled.status);
-            if (status != nk_success_k) return;
-            auto created = nk::stream_t::make(device);
-            status = static_cast<nk_status_t>(created.status);
-            if (status != nk_success_k) return;
-            queue = std::move(created.value);
-            auto allocated = nk::unified_allocator<char>(capabilities, queue.get());
+            auto allocated = allocator_<char>::make(queue);
             memory = allocated.value;
             status = static_cast<nk_status_t>(allocated.status);
         }
@@ -60,7 +54,7 @@ struct device_backend {
     /** Opens the device of @c test_run that the device cases run on. */
     device_backend() : owner(std::make_shared<owner_t>(test_run.settings.device_ordinal)), stream(owner->queue.get()) {}
 
-    nk_capability_t capabilities() const noexcept { return owner->capabilities; }
+    nk_capability_t capabilities() const noexcept { return owner->queue.capabilities(); }
 
     /** Row stride for rows of @p row_bytes: rounded up to the 16 bytes the A contract requires. */
     static constexpr std::size_t row_stride(std::size_t row_bytes) noexcept {
@@ -93,22 +87,22 @@ struct device_backend {
     }
 };
 
-template <nk::device_kind_t kind_, auto synchronize_, typename check_type_>
-void check_host_contract(device_backend<kind_, synchronize_> &, check_type_) {}
+template <template <typename> typename allocator_, auto synchronize_, typename check_type_>
+void check_host_contract(device_backend<allocator_, synchronize_> &, check_type_) {}
 
-template <typename value_type_, nk::device_kind_t kind_, auto synchronize_>
-auto allocator_of(device_backend<kind_, synchronize_> const &backend) noexcept {
-    return nk::allocator<value_type_>(backend.owner->memory);
+template <typename value_type_, template <typename> typename allocator_, auto synchronize_>
+auto allocator_of(device_backend<allocator_, synchronize_> const &backend) noexcept {
+    return allocator_<value_type_>(backend.owner->memory);
 }
 
 #if NUMKONG_ARCH_ROCM_
-using rocm_backend_t = device_backend<nk::device_kind_t::rocm_k, nk_stream_synchronize_rocm>;
+using rocm_backend_t = device_backend<nk::hip_unified_allocator, nk_stream_synchronize_rocm>;
 #endif // NUMKONG_ARCH_ROCM_
 #if NUMKONG_ARCH_CUDA_
-using cuda_backend_t = device_backend<nk::device_kind_t::cuda_k, nk_stream_synchronize_cuda>;
+using cuda_backend_t = device_backend<nk::cuda_unified_allocator, nk_stream_synchronize_cuda>;
 #endif // NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_METAL_
-using metal_backend_t = device_backend<nk::device_kind_t::metal_k, nk_stream_synchronize_metal>;
+using metal_backend_t = device_backend<nk::metal_unified_allocator, nk_stream_synchronize_metal>;
 #endif // NUMKONG_ARCH_METAL_
 
 } // namespace ashvardanian::numkong::test

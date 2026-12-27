@@ -40,8 +40,9 @@ settings(
     minmax_helpers = "min_of or max_of from types.hpp",
     # The C helper that steps an address forward by bytes, beside its `const_` twin.
     project_advance_bytes = "nk_advance_bytes_",
-    # The CUDA and HIP headers written in C, where neither `sqrtf` nor `std::sqrt` exists to choose.
-    math_spellings_exempt = ["include/numkong/*.cuh"],
+    # The CUDA and HIP headers written in C, where neither `sqrtf` nor `std::sqrt` exists to choose, and the header
+    # that defines `nk::sqrt` and `nk::fma` themselves.
+    math_spellings_exempt = ["include/numkong/*.cuh", "cpp/numkong/scalar.hpp"],
     # The one header whose helpers may call the device bit intrinsics, empty where the project has no device code.
     device_bit_helpers_path = "include/numkong/simt.cuh",
     # The libraries this one builds on, as an alternation of their macro prefixes, whose `_ARCH_` flags and GPU
@@ -442,7 +443,7 @@ def _sdk_dispatch_boundary(c):
         return [c.deny(None, "%s must reject NUMKONG_HEADER_ONLY with #error." % c.path())]
     capabilities = "|".join(c.setting("generation_suffixes"))
     calls = re.findall(r"\bnk_\w+_(?:" + capabilities + r")\b", code)
-    leaks = [name for name in calls if not re.match(r"nk_(count_devices|capabilities_(detected|enabled|compiled))_(cuda|rocm|metal)$", name)]
+    leaks = [name for name in calls if not re.match(r"nk_(count_devices|capabilities_(detected|enabled|compiled)|stream_(init|free)|allocator_init_(device|pinned|unified))_(cuda|rocm|metal)$", name)]
     if leaks:
         return [c.deny(leaks, "%s selects a kernel capability in the C++ SDK. Call the _best export:" % c.path())]
     depth = 0
@@ -470,6 +471,8 @@ template <typename scalar_type_> class dots_packed_matrix { void shape() { dots_
 auto kernel = &nk_dots_packed_f32_best;
 auto mask = nk_cap_haswell_k;
 auto devices = &nk_count_devices_cuda;
+auto stream = &nk_stream_init_cuda;
+auto policy = &nk_allocator_init_device_cuda;
 """))
 
 check("call_chained_subscript", paths = CPP_SOURCES, unless = ["dereferenced"],

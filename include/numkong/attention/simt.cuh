@@ -321,12 +321,11 @@ NUMKONG_DEVICE void nk_attention_segment_work_simt_(nk_attention_schedule_t cons
     work->query_count = schedule->query_offsets[segment + 1] - work->query_first;
 }
 
-/** Reads the header, returning 0 when it disagrees with the arguments or the window is empty, and
- *  clips the window to the pack's query tokens × heads, starting at the first segment. */
+/** Clips the window to the pack's query tokens × heads, starting at the first segment, and returns
+ *  0 when that window is empty. */
 NUMKONG_DEVICE int nk_attention_schedule_init_simt_(nk_attention_arguments_t const *arguments,
                                                     nk_attention_schedule_t *schedule) {
     nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)arguments->packed;
-    if (header->depth != arguments->depth || header->key_value_head_count != arguments->key_value_head_count) return 0;
     nk_size_t const segments = header->segments, heads = arguments->head_count;
     nk_u32_t const *query_offsets = arguments->query_offsets;
     nk_size_t const grid_begin = query_offsets[0] * heads, grid_end = query_offsets[segments] * heads;

@@ -220,7 +220,6 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_f16_graniteamx_( //
     nk_size_t column_first, nk_size_t column_end) {
     // Parse packed B header
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
-    if (header->capability != nk_cap_graniteamx_k) return nk_pack_mismatch_k;
     if (header->columns != column_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_size_t const column_tiles_count = (nk_min_of_two(column_end, header->full_column_tiles * 16) - column_first) /
                                          16;
@@ -612,7 +611,6 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_graniteamx_( //
     nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride,
     nk_size_t column_first, nk_size_t column_end) {
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
-    if (header->capability != nk_cap_graniteamx_k) return nk_pack_mismatch_k;
     if (header->columns != column_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_size_t const column_tiles_count = (nk_min_of_two(column_end, header->full_column_tiles * 16) - column_first) /
                                          16;
@@ -890,7 +888,7 @@ NUMKONG_API nk_status_t nk_dots_pack_f16_graniteamx(            //
     if (stream) return nk_device_memory_mismatch_k;
     nk_dots_amx_packed_header_t layout;
     nk_status_t const status = nk_dots_pack_header_sapphireamx_(column_count, depth, sizeof(nk_f16_t), sizeof(nk_f32_t),
-                                                                nk_cap_graniteamx_k, b_packed, columns_begin, &layout);
+                                                                b_packed, columns_begin, &layout);
     if (status != nk_success_k) return status;
     nk_size_t const column_tiles_count = layout.full_column_tiles, depth_tiles_count = layout.full_depth_tiles;
     nk_size_t const column_remainder_count = layout.column_remainder_count;
@@ -968,7 +966,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_graniteamx(nk_f16_t const *b
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t *norms = nk_dots_pack_transposed_b16_sapphireamx_((nk_u16_t const *)b, columns, depth, b_stride, b_packed,
-                                                               columns_begin, columns_end, nk_cap_graniteamx_k);
+                                                               columns_begin, columns_end);
     if (!norms) return nk_unexpected_dimensions_k;
     for (nk_size_t column = columns_begin; column < columns_end; column += 16)
         nk_dots_column_sumsq_f16_sapphireamx_(b + column, b_stride, depth,
@@ -1126,7 +1124,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e5m2_graniteamx(            //
     if (stream) return nk_device_memory_mismatch_k;
     nk_dots_amx_packed_header_t layout;
     nk_status_t const status = nk_dots_pack_header_sapphireamx_(column_count, depth, sizeof(nk_f16_t), sizeof(nk_f32_t),
-                                                                nk_cap_graniteamx_k, b_packed, columns_begin, &layout);
+                                                                b_packed, columns_begin, &layout);
     if (status != nk_success_k) return status;
     nk_size_t const column_tiles_count = layout.full_column_tiles, depth_tiles_count = layout.full_depth_tiles;
     nk_size_t const column_remainder_count = layout.column_remainder_count;

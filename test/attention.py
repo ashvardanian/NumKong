@@ -17,6 +17,7 @@ from base import (
     make_nk,
     make_random,
     numpy_available,
+    open_stream,
     requires_gpu,
     tolerances_for_dtype,
 )
@@ -443,7 +444,11 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
     kv = nk.attention_pack(
         k.copy(capabilities=GPU), v.copy(capabilities=GPU), key_offsets=offsets, depth=depth, out=storage, capabilities=GPU
     )
-    queries, query_offsets = q.copy(capabilities=GPU), nk.Tensor(query_offsets).copy(capabilities=GPU)
+    # Device memory for one operand, beside pinned ones for the rest
+    stream = open_stream()
+    queries = q.copy(capabilities=GPU, memory=nk.MemoryKind.DEVICE, stream=stream)
+    nk.synchronize(GPU, stream=stream)
+    query_offsets = nk.Tensor(query_offsets).copy(capabilities=GPU)
     output, device_log_sum_exp = zeros(query_tokens, head_count * depth), zeros(query_tokens, head_count)
     nk.attention_packed(
         queries,

@@ -78,7 +78,7 @@ pub use core::alloc::{AllocError, Allocator};
 use core::{marker::PhantomData, ptr::NonNull};
 
 use crate::{
-    capabilities::Status,
+    capabilities::{BlockAllocator, Capabilities, PackAllocator, Status},
     cast::{CastDType, cast},
     each::{EachBlend, EachFma, EachScale, EachSum},
     reduce::{ReduceMinMax, ReduceMoments, SumSqToF64, minmax_strided, moments_strided},
@@ -291,14 +291,14 @@ pub(crate) fn alloc_block<A: Allocator>(alloc: &A, layout: core::alloc::Layout) 
 ///   so a caller can hoist the allocation out of a decode loop and every later pack reuses it with
 ///   a stable pointer.
 #[derive(Debug)]
-pub(crate) struct PackedBuffer<Alloc: Allocator = Global> {
+pub(crate) struct PackedBuffer<Alloc: BlockAllocator = Global> {
     data: NonNull<u8>,
     size: usize,
     capacity: usize,
     alloc: Alloc,
 }
 
-impl<Alloc: Allocator> PackedBuffer<Alloc> {
+impl<Alloc: BlockAllocator> PackedBuffer<Alloc> {
     /// An empty buffer owning no allocation; fill it with [`reset_for_pack`](Self::reset_for_pack).
     pub(crate) fn empty_in(alloc: Alloc) -> Self {
         Self { data: NonNull::dangling(), size: 0, capacity: 0, alloc }
@@ -326,11 +326,6 @@ impl<Alloc: Allocator> PackedBuffer<Alloc> {
         Ok(self.as_ptr())
     }
 
-    /// The live packed bytes.
-    pub(crate) fn as_bytes(&self) -> &[u8] {
-        unsafe { core::slice::from_raw_parts(self.data.as_ptr(), self.size) }
-    }
-
     /// Reset to logically empty, keeping the allocation for the next pack.
     pub(crate) fn clear(&mut self) {
         self.size = 0;
@@ -356,18 +351,16 @@ impl<Alloc: Allocator> PackedBuffer<Alloc> {
         }
         let new_layout = layout_for_bytes(needed)?;
         // A packed blob is position-independent - every header offset is relative to the base
-        // pointer - so the allocator is free to move it. Let it decide: an arena can extend its
-        // most recent block in place, where an unconditional allocate-copy-free never could.
+        // pointer - so the allocator is free to move it.
         let block = match self.capacity {
-            0 => self.alloc.allocate(new_layout),
+            0 => self.alloc.allocate_block(new_layout).map_err(|_| Error::AllocationFailed)?,
             current => {
                 let old_layout = layout_for_bytes(current)?;
                 // SAFETY: `self.data` is currently allocated from `self.alloc` with `old_layout`,
                 // and `needed > current` makes the new layout the larger of the two.
-                unsafe { self.alloc.grow(self.data, old_layout, new_layout) }
+                unsafe { self.alloc.grow_block(self.data, old_layout, new_layout)? }
             }
-        }
-        .map_err(|_| Error::AllocationFailed)?;
+        };
         self.data = block.cast();
         self.capacity = block.len();
         Ok(())
@@ -375,20 +368,34 @@ impl<Alloc: Allocator> PackedBuffer<Alloc> {
 
     /// Adopt an externally-produced blob by copying `bytes` into a size-exact allocation.
     pub(crate) fn fill_from_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        if bytes.len() > self.capacity {
-            self.grow_to(bytes.len())?;
+        // SAFETY: a slice is valid for its length, and no block of ours overlaps it.
+        unsafe { self.fill_from(bytes.as_ptr(), bytes.len()) }
+    }
+
+    /// # Safety
+    /// `source` must be valid for `size` bytes outside this buffer.
+    unsafe fn fill_from(&mut self, source: *const u8, size: usize) -> Result<(), Error> {
+        self.clear();
+        if size > self.capacity {
+            self.grow_to(size)?;
         }
-        if !bytes.is_empty() {
-            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), self.data.as_ptr(), bytes.len()) };
+        if size > 0 {
+            unsafe { self.alloc.copy_block(self.data, source, size)? };
         }
-        self.size = bytes.len();
+        self.size = size;
         Ok(())
     }
 
     /// Grow to exactly `needed` bytes — dealloc old, alloc new; contents are discarded.
     fn grow_to(&mut self, needed: usize) -> Result<(), Error> {
-        let (new_data, actual) =
-            if needed == 0 { (NonNull::dangling(), 0) } else { alloc_block(&self.alloc, layout_for_bytes(needed)?)? };
+        let (new_data, actual) = match needed {
+            0 => (NonNull::dangling(), 0),
+            _ => {
+                let block =
+                    self.alloc.allocate_block(layout_for_bytes(needed)?).map_err(|_| Error::AllocationFailed)?;
+                (block.cast(), block.len())
+            }
+        };
         if self.capacity > 0 {
             unsafe { self.dealloc_current() };
         }
@@ -405,22 +412,41 @@ impl<Alloc: Allocator> PackedBuffer<Alloc> {
         unsafe {
             // `capacity` came from a layout that succeeded, so rebuilding it cannot fail.
             if let Ok(layout) = layout_for_bytes(self.capacity) {
-                self.alloc.deallocate(self.data, layout);
+                self.alloc.deallocate_block(self.data, layout);
             }
         }
     }
 }
 
-impl<Alloc: Allocator + Clone> PackedBuffer<Alloc> {
+impl<Alloc: PackAllocator> PackedBuffer<Alloc> {
+    /// The live bytes, refused for kernels of other capabilities than the allocator's stream.
+    pub(crate) fn packed_for(&self, capabilities: Capabilities) -> Result<*const u8, Error> {
+        let bytes = self.packed()?;
+        match self.alloc.stream().capabilities() == capabilities {
+            true => Ok(bytes),
+            false => Err(Error::KernelFailed { status: Status::MissingKernel }),
+        }
+    }
+}
+
+impl<Alloc: Allocator> PackedBuffer<Alloc> {
+    /// The live packed bytes, for the host alone.
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        unsafe { core::slice::from_raw_parts(self.data.as_ptr(), self.size) }
+    }
+}
+
+impl<Alloc: BlockAllocator + Clone> PackedBuffer<Alloc> {
     /// Copy the live bytes into a fresh size-exact buffer on the same allocator.
     pub(crate) fn clone(&self) -> Result<Self, Error> {
         let mut cloned = Self::empty_in(self.alloc.clone());
-        cloned.fill_from_bytes(self.as_bytes())?;
+        // SAFETY: the live bytes of this block are valid, and the clone allocates its own.
+        unsafe { cloned.fill_from(self.as_ptr(), self.size)? };
         Ok(cloned)
     }
 }
 
-impl<Alloc: Allocator> Drop for PackedBuffer<Alloc> {
+impl<Alloc: BlockAllocator> Drop for PackedBuffer<Alloc> {
     fn drop(&mut self) {
         if self.capacity == 0 {
             return;

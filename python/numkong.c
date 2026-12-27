@@ -951,6 +951,13 @@ int parse_tensor_nd(PyObject *obj, Py_buffer *buffer, nk_tensor_view_t *view, nk
 /** The `numkong.Capability` flags class, built at import, that every capability query speaks. */
 static PyObject *capability_type = NULL;
 
+/** The @c numkong.MemoryKind enum of every <tt>memory=</tt> argument, built at import. */
+static PyObject *memory_kind_type = NULL;
+static char const *const memory_kind_names[] = {"PINNED", "DEVICE", "UNIFIED"};
+static nk_py_allocator_init_t const memory_kind_allocators[] = {
+    nk_allocator_init_pinned_best, nk_allocator_init_device_best, nk_allocator_init_unified_best};
+enum { memory_kinds_count_k = sizeof(memory_kind_names) / sizeof(memory_kind_names[0]) };
+
 int parse_capabilities_keyword(PyObject *value, nk_capability_t *capabilities) {
     if (value == Py_None) return 1;
     unsigned long long const bits = PyLong_AsUnsignedLongLong(value);
@@ -959,11 +966,45 @@ int parse_capabilities_keyword(PyObject *value, nk_capability_t *capabilities) {
     return 1;
 }
 
+int parse_memory_keyword(PyObject *value, nk_py_allocator_init_t *initialize) {
+    if (value == Py_None) return 1;
+    int const is_memory_kind = PyObject_IsInstance(value, memory_kind_type);
+    if (is_memory_kind < 0) return 0;
+    long const kind = is_memory_kind ? PyLong_AsLong(value) : -1;
+    if (kind < 0 || kind >= memory_kinds_count_k) {
+        if (!PyErr_Occurred()) PyErr_Format(PyExc_TypeError, "memory= must be a MemoryKind, got %R", value);
+        return 0;
+    }
+    *initialize = memory_kind_allocators[kind];
+    return 1;
+}
+
+/** A stream that owns its handle. */
+typedef struct {
+    PyObject_HEAD nk_capability_t capabilities;
+    nk_stream_t handle;
+    void (*free)(nk_stream_t);
+    int32_t ordinal;
+} Stream;
+
+static PyTypeObject *StreamType = NULL;
+
+/** The handle of @p value, a @c numkong.Stream, an integer pointer, or None for the default. */
+static nk_stream_t stream_handle(PyObject *value) {
+    if (PyObject_TypeCheck(value, StreamType)) return ((Stream *)value)->handle;
+    return value == Py_None ? NULL : PyLong_AsVoidPtr(value);
+}
+
+int32_t stream_ordinal(PyObject *stream, nk_capability_t capabilities) {
+    if (!stream || !PyObject_TypeCheck(stream, StreamType)) return -1;
+    return gpu_vendor(((Stream *)stream)->capabilities) == gpu_vendor(capabilities) ? ((Stream *)stream)->ordinal : -1;
+}
+
 int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capabilities, nk_stream_t *stream) {
     if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0)
         return parse_capabilities_keyword(value, capabilities);
     if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) {
-        *stream = value == Py_None ? NULL : PyLong_AsVoidPtr(value);
+        *stream = stream_handle(value);
         return !PyErr_Occurred();
     }
     PyErr_Format(PyExc_TypeError, "Got unexpected keyword argument: %S", key);
@@ -991,12 +1032,23 @@ int check_status(nk_status_t status) {
     case nk_missing_kernel_k: type = MissingKernelError; break;
     case nk_device_memory_mismatch_k: type = PyExc_BufferError; break;
     case nk_unexpected_dimensions_k:
-    case nk_misaligned_k:
-    case nk_pack_mismatch_k: type = PyExc_ValueError; break;
+    case nk_misaligned_k: type = PyExc_ValueError; break;
     case nk_unsupported_k: type = PyExc_NotImplementedError; break;
     default: break;
     }
     PyErr_SetString(type, nk_status_name(status));
+    return 0;
+}
+
+int check_pack_capability(nk_kernel_kind_t pack_kind, nk_dtype_t dtype, nk_capability_t pack_capabilities,
+                          nk_capability_t capabilities) {
+    nk_kernel_punned_t kernel = NULL;
+    nk_capability_t pack_capability = 0, capability = 0;
+    if (!check_status(nk_find_kernel_punned(pack_kind, dtype, capabilities, &kernel, &capability)) ||
+        !check_status(nk_find_kernel_punned(pack_kind, dtype, pack_capabilities, &kernel, &pack_capability)))
+        return 0;
+    if (capability == pack_capability) return 1;
+    PyErr_SetString(PyExc_ValueError, "capabilities= must select the pack kernel of the device holding the pack");
     return 0;
 }
 
@@ -1092,10 +1144,7 @@ int nk_py_workspace_open(nk_py_workspace_t *scratch, PyObject *object, nk_size_t
     scratch->bytes = scratch->allocated_bytes = scratch->slot_bytes = 0;
     scratch->capabilities = capabilities;
     if (!object) return 1;
-    // A view's parent is its unified root, which alone records the capabilities it came from
     Tensor const *tensor = PyObject_TypeCheck(object, TensorType) ? (Tensor const *)object : NULL;
-    if (tensor && tensor->parent && PyObject_TypeCheck(tensor->parent, TensorType))
-        tensor = (Tensor const *)tensor->parent;
     if ((capabilities & nk_cap_gpus_k) &&
         (!tensor || (tensor->device.device_type == kDLCPU && !(tensor->capabilities & nk_cap_gpus_k)))) {
         PyErr_SetString(PyExc_ValueError, "workspace on a GPU must be a Tensor its device reaches");
@@ -1127,11 +1176,13 @@ nk_status_t nk_py_workspace_begin(nk_py_workspace_t *scratch, nk_workspace_t wor
         return nk_success_k;
     }
     if (!scratch->data) {
+        nk_allocator_t policy;
         if (!nk_size_mul_checked_(slots, stride, &scratch->allocated_bytes)) return nk_bad_alloc_k;
-        nk_status_t const status = nk_memory_allocate_unified_best(scratch->allocated_bytes, &scratch->allocated,
-                                                                   capabilities, stream);
+        nk_status_t const status = nk_allocator_init_device_best(&policy, capabilities);
+        if (status != nk_success_k) return status;
+        scratch->allocated = policy.allocate(scratch->allocated_bytes, policy.handle, stream);
         scratch->data = scratch->allocated, scratch->slot_bytes = stride;
-        return status;
+        return scratch->allocated ? nk_success_k : nk_bad_alloc_k;
     }
     nk_size_t const padding = (nk_default_alignment_k - (uintptr_t)scratch->data % nk_default_alignment_k) %
                               nk_default_alignment_k;
@@ -1141,13 +1192,13 @@ nk_status_t nk_py_workspace_begin(nk_py_workspace_t *scratch, nk_workspace_t wor
     return nk_success_k;
 }
 
-nk_status_t nk_py_workspace_end(nk_py_workspace_t *scratch, nk_stream_t stream) {
-    nk_status_t const status = scratch->allocated
-                                   ? nk_memory_free_unified_best(scratch->allocated, scratch->allocated_bytes,
-                                                                 scratch->capabilities, stream)
-                                   : nk_success_k;
+void nk_py_workspace_end(nk_py_workspace_t *scratch, nk_stream_t stream) {
+    nk_allocator_t policy;
+    // A null stream would wait, so name the default one, `cudaStreamLegacy` or `hipStreamLegacy`
+    if (!stream && (scratch->capabilities & nk_cap_gpus_k & (nk_cap_metal_k - 1))) stream = (nk_stream_t)1;
+    if (scratch->allocated && nk_allocator_init_device_best(&policy, scratch->capabilities) == nk_success_k)
+        policy.free(scratch->allocated, scratch->allocated_bytes, policy.handle, stream);
     scratch->allocated = NULL;
-    return status;
 }
 
 void nk_py_workspace_close(nk_py_workspace_t *scratch) { PyBuffer_Release(&scratch->view); }
@@ -1177,12 +1228,9 @@ int device_capabilities(DLDevice device, nk_capability_t *capabilities) {
 
 int dispatch_device(PyObject *const *operands, size_t count, PyObject *out, char const *name,
                     nk_capability_t *capabilities) {
-    DLDevice const device = py_object_device(operands[0]);
-    for (size_t index = 1; index <= count; ++index) {
-        PyObject *const operand = index < count ? operands[index] : out;
-        if (operand && operand != Py_None && !same_device(py_object_device(operand), device))
-            return PyErr_Format(PyExc_ValueError, "%s needs every operand and out on one device", name), -1;
-    }
+    DLDevice device;
+    if (!operands_device(operands, count, out, &device))
+        return PyErr_Format(PyExc_ValueError, "%s needs every operand and out on one device", name), -1;
     if (device.device_type != kDLCPU && !device_capabilities(device, capabilities)) return -1;
     if (!(*capabilities & nk_cap_gpus_k)) return *capabilities &= nk_cap_cpus_k, 0;
     *capabilities &= nk_cap_gpus_k;
@@ -1219,23 +1267,31 @@ static PyObject *capabilities_reported(nk_status_t (*query)(nk_capability_t *cap
     return capability_from_mask(capabilities);
 }
 
-/** The stream @p init creates on the device numbered @p ordinal_object, as an integer, raising
- *  ValueError past the devices this process sees. */
-static PyObject *stream_created(nk_status_t (*init)(nk_size_t ordinal, nk_stream_t *stream), PyObject *ordinal_object) {
+/** Opens a stream with @p init on the device numbered @p ordinal_object, raising ValueError past
+ *  the devices this process sees and returning a negative ordinal on any failure. */
+static Py_ssize_t stream_opened(nk_status_t (*init)(nk_size_t ordinal, nk_stream_t *stream), PyObject *ordinal_object,
+                                nk_stream_t *stream) {
     Py_ssize_t const ordinal = PyLong_AsSsize_t(ordinal_object);
-    if (ordinal == -1 && PyErr_Occurred()) return NULL;
+    if (ordinal == -1 && PyErr_Occurred()) return -1;
+    nk_status_t const status = ordinal < 0 ? nk_missing_gpu_k : init((nk_size_t)ordinal, stream);
+    if (status == nk_missing_gpu_k) PyErr_Format(PyExc_ValueError, "no device %zd in this process", ordinal);
+    else if (check_status(status)) return ordinal;
+    return -1;
+}
+
+/** The stream @p init opens on the device numbered @p ordinal_object, as an integer. */
+static PyObject *stream_created(nk_status_t (*init)(nk_size_t ordinal, nk_stream_t *stream), PyObject *ordinal_object) {
     nk_stream_t stream = NULL;
-    nk_status_t const status = ordinal < 0 ? nk_missing_gpu_k : init((nk_size_t)ordinal, &stream);
-    if (status == nk_missing_gpu_k) return PyErr_Format(PyExc_ValueError, "no device %zd in this process", ordinal);
-    if (!check_status(status)) return NULL;
-    return PyLong_FromVoidPtr(stream);
+    return stream_opened(init, ordinal_object, &stream) < 0 ? NULL : PyLong_FromVoidPtr(stream);
 }
 
 /** Frees @p stream_object, a stream made by a `*_stream_init` function, through @p release. */
-static PyObject *stream_freed(nk_status_t (*release)(nk_stream_t stream), PyObject *stream_object) {
+static PyObject *stream_freed(void (*release)(nk_stream_t stream), PyObject *stream_object) {
     void *const stream = PyLong_AsVoidPtr(stream_object);
     if (PyErr_Occurred()) return NULL;
-    if (!check_status(release(stream))) return NULL;
+    Py_BEGIN_ALLOW_THREADS;
+    release(stream);
+    Py_END_ALLOW_THREADS;
     Py_RETURN_NONE;
 }
 
@@ -1415,13 +1471,13 @@ static PyObject *api_metal_stream_free(PyObject *self, PyObject *stream) {
     return stream_freed(nk_stream_free_metal, stream);
 }
 
-static char const doc_synchronize[] =                                                                 //
-    "Wait for everything queued on a stream of the device `capabilities` describes.\n\n"              //
-    "Args:\n"                                                                                         //
-    "  capabilities (Capability): A mask like `capabilities_enabled_cuda(0)` reports.\n"              //
-    "  stream (int, optional): A `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>` pointer as\n" //
-    "    an integer, None for the default stream, and None on the CPU.\n\n"                           //
-    "Signature:\n"                                                                                    //
+static char const doc_synchronize[] =                                                                  //
+    "Wait for everything queued on a stream of the device `capabilities` describes.\n\n"               //
+    "Args:\n"                                                                                          //
+    "  capabilities (Capability): A mask like `capabilities_enabled_cuda(0)` reports.\n"               //
+    "  stream (Stream | int, optional): A `Stream`, or a `cudaStream_t`, `hipStream_t` or\n"           //
+    "    `id<MTLCommandQueue>` pointer as an integer, None for the default stream and on the CPU.\n\n" //
+    "Signature:\n"                                                                                     //
     "  >>> def synchronize(capabilities, /, stream=None) -> None: ...";
 
 static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize_t const positional_count,
@@ -1437,7 +1493,7 @@ static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize
     unsigned long long const bits = PyLong_AsUnsignedLongLong(args[0]);
     if (bits == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
     PyObject *const stream_object = positional_count + keywords_count == 2 ? args[1] : Py_None;
-    void *const stream = stream_object == Py_None ? NULL : PyLong_AsVoidPtr(stream_object);
+    void *const stream = stream_handle(stream_object);
     if (PyErr_Occurred()) return NULL;
     nk_status_t status;
     Py_BEGIN_ALLOW_THREADS;
@@ -1446,6 +1502,81 @@ static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize
     if (!check_status(status)) return NULL;
     Py_RETURN_NONE;
 }
+
+static char const doc_Stream[] =                                                                      //
+    "A stream on one device, freed with this object once its work is done, for every `stream=`.\n\n"  //
+    "Its vendor opens it by the ordinal its runtime numbers the device with. The CPU needs none.\n\n" //
+    "Signature:\n"                                                                                    //
+    "  >>> class Stream:\n"                                                                           //
+    "  ...     @classmethod\n"                                                                        //
+    "  ...     def cuda(cls, ordinal, /) -> Stream: ...\n"                                            //
+    "  ...     @classmethod\n"                                                                        //
+    "  ...     def rocm(cls, ordinal, /) -> Stream: ...\n"                                            //
+    "  ...     @classmethod\n"                                                                        //
+    "  ...     def metal(cls, ordinal, /) -> Stream: ...";
+
+static char const doc_Stream_open[] =                                                       //
+    "Open a stream on one device of this vendor, raising ValueError past the last one.\n\n" //
+    "Args:\n"                                                                               //
+    "  ordinal (int): The device's index, as its vendor's runtime numbers them.";
+
+/** A @c numkong.Stream of the vendor of @p capability on the device numbered @p ordinal_object. */
+static PyObject *stream_owned(PyObject *type, PyObject *ordinal_object, nk_capability_t capability,
+                              nk_status_t (*init)(nk_size_t ordinal, nk_stream_t *stream),
+                              void (*release)(nk_stream_t stream)) {
+    nk_stream_t handle = NULL;
+    Py_ssize_t const ordinal = stream_opened(init, ordinal_object, &handle);
+    if (ordinal < 0) return NULL;
+    Stream *const stream = PyObject_New(Stream, (PyTypeObject *)type);
+    if (!stream) {
+        release(handle);
+        return NULL;
+    }
+    stream->capabilities = capability, stream->handle = handle, stream->free = release;
+    stream->ordinal = (int32_t)ordinal;
+    return (PyObject *)stream;
+}
+
+static PyObject *Stream_cuda(PyObject *type, PyObject *ordinal) {
+    return stream_owned(type, ordinal, nk_cap_cuda_k, nk_stream_init_cuda, nk_stream_free_cuda);
+}
+static PyObject *Stream_rocm(PyObject *type, PyObject *ordinal) {
+    return stream_owned(type, ordinal, nk_cap_rocm_k, nk_stream_init_rocm, nk_stream_free_rocm);
+}
+static PyObject *Stream_metal(PyObject *type, PyObject *ordinal) {
+    return stream_owned(type, ordinal, nk_cap_metal_k, nk_stream_init_metal, nk_stream_free_metal);
+}
+
+static void Stream_dealloc(PyObject *self) {
+    Stream *const stream = (Stream *)self;
+    PyTypeObject *const type = Py_TYPE(self);
+    Py_BEGIN_ALLOW_THREADS;
+    stream->free(stream->handle);
+    Py_END_ALLOW_THREADS;
+    PyObject_Free(self);
+    Py_DECREF(type);
+}
+
+static PyMethodDef Stream_methods[] = {
+    {"cuda", Stream_cuda, METH_CLASS | METH_O, doc_Stream_open},
+    {"rocm", Stream_rocm, METH_CLASS | METH_O, doc_Stream_open},
+    {"metal", Stream_metal, METH_CLASS | METH_O, doc_Stream_open},
+    {NULL, NULL, 0, NULL},
+};
+
+static PyType_Slot Stream_slots[] = {
+    {Py_tp_doc, (void *)doc_Stream},
+    {Py_tp_methods, Stream_methods},
+    {Py_tp_dealloc, (void *)Stream_dealloc},
+    {0, NULL},
+};
+
+static PyType_Spec Stream_spec = {
+    .name = "numkong.Stream",
+    .basicsize = sizeof(Stream),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = Stream_slots,
+};
 
 static PyMethodDef nk_methods[] = {
     // NumPy and SciPy compatible interfaces for dense vector representations. Each function can
@@ -1702,10 +1833,59 @@ static PyModuleDef nk_module = {
     .m_size = -1,          .m_methods = nk_methods, .m_free = nk_module_free,
 };
 
+/** Builds the @c numkong enum @p name over the @p base of Python's @c enum module, stealing
+ *  @p members, or returns NULL with a Python exception set. */
+static PyObject *enum_type_new(char const *base, char const *name, PyObject *members) {
+    PyObject *enum_module = members ? PyImport_ImportModule("enum") : NULL;
+    PyObject *enum_base = enum_module ? PyObject_GetAttrString(enum_module, base) : NULL;
+    PyObject *enum_name = enum_base ? PyUnicode_FromString(name) : NULL;
+    PyObject *enum_args = enum_name ? PyTuple_Pack(2, enum_name, members) : NULL;
+    // Without `module`, the enum takes the import machinery's module name and cannot unpickle
+    PyObject *module_name = enum_args ? PyUnicode_FromString("numkong") : NULL;
+    PyObject *enum_kwargs = module_name ? PyDict_New() : NULL;
+    if (enum_kwargs && PyDict_SetItemString(enum_kwargs, "module", module_name) < 0) Py_CLEAR(enum_kwargs);
+    PyObject *type = enum_kwargs ? PyObject_Call(enum_base, enum_args, enum_kwargs) : NULL;
+    Py_XDECREF(enum_kwargs);
+    Py_XDECREF(module_name);
+    Py_XDECREF(enum_args);
+    Py_XDECREF(enum_name);
+    Py_XDECREF(enum_base);
+    Py_XDECREF(enum_module);
+    Py_XDECREF(members);
+    return type;
+}
+
+/** Builds the @c Capability IntFlag, one member per CPU capability, spelled as in the C library. */
+static PyObject *capability_type_new(void) {
+    PyObject *members = PyDict_New();
+    for (unsigned bit = 0; members && bit != 64; ++bit) {
+        nk_capability_t const flag = (nk_capability_t)1 << bit;
+        char name[NUMKONG_CAPABILITIES_NAME_CAPACITY];
+        if ((flag & nk_cap_gpus_k) || !nk_capabilities_name(flag, name, sizeof(name))) continue;
+        for (char *letter = name; *letter; ++letter) *letter = (char)toupper((unsigned char)*letter);
+        PyObject *value = PyLong_FromUnsignedLongLong(flag);
+        if (!value || PyDict_SetItemString(members, name, value) < 0) Py_CLEAR(members);
+        Py_XDECREF(value);
+    }
+    return enum_type_new("IntFlag", "Capability", members);
+}
+
+/** Builds the @c MemoryKind IntEnum, each member an index into @c memory_kind_allocators. */
+static PyObject *memory_kind_type_new(void) {
+    PyObject *members = PyDict_New();
+    for (long kind = 0; members && kind != memory_kinds_count_k; ++kind) {
+        PyObject *value = PyLong_FromLong(kind);
+        if (!value || PyDict_SetItemString(members, memory_kind_names[kind], value) < 0) Py_CLEAR(members);
+        Py_XDECREF(value);
+    }
+    return enum_type_new("IntEnum", "MemoryKind", members);
+}
+
 PyMODINIT_FUNC PyInit__numkong(void) {
     PyObject *m;
 
     if (!(TensorType = (PyTypeObject *)PyType_FromSpec(&Tensor_spec))) return NULL;
+    if (!(StreamType = (PyTypeObject *)PyType_FromSpec(&Stream_spec))) return NULL;
     if (!(ScaledTensorType = (PyTypeObject *)PyType_FromSpec(&ScaledTensor_spec))) return NULL;
     if (!(TensorIterType = (PyTypeObject *)PyType_FromSpec(&TensorIter_spec))) return NULL;
     if (!(DotsPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&DotsPackedMatrix_spec))) return NULL;
@@ -1747,6 +1927,13 @@ PyMODINIT_FUNC PyInit__numkong(void) {
     Py_INCREF((PyObject *)ScaledTensorType);
     if (PyModule_AddObject(m, "ScaledTensor", (PyObject *)ScaledTensorType) < 0) {
         Py_XDECREF((PyObject *)ScaledTensorType);
+        Py_XDECREF(m);
+        return NULL;
+    }
+
+    Py_INCREF((PyObject *)StreamType);
+    if (PyModule_AddObject(m, "Stream", (PyObject *)StreamType) < 0) {
+        Py_XDECREF((PyObject *)StreamType);
         Py_XDECREF(m);
         return NULL;
     }
@@ -1799,38 +1986,23 @@ PyMODINIT_FUNC PyInit__numkong(void) {
         return NULL;
     }
 
-    // Register the Capability flags, one member per CPU capability, spelled as in the C library
-    PyObject *capability_members = PyDict_New();
-    for (unsigned bit = 0; capability_members && bit != 64; ++bit) {
-        nk_capability_t const flag = (nk_capability_t)1 << bit;
-        char name[NUMKONG_CAPABILITIES_NAME_CAPACITY];
-        if ((flag & nk_cap_gpus_k) || !nk_capabilities_name(flag, name, sizeof(name))) continue;
-        for (char *letter = name; *letter; ++letter) *letter = (char)toupper((unsigned char)*letter);
-        PyObject *value = PyLong_FromUnsignedLongLong(flag);
-        if (!value || PyDict_SetItemString(capability_members, name, value) < 0) Py_CLEAR(capability_members);
-        Py_XDECREF(value);
-    }
-    PyObject *enum_module = capability_members ? PyImport_ImportModule("enum") : NULL;
-    PyObject *int_flag = enum_module ? PyObject_GetAttrString(enum_module, "IntFlag") : NULL;
-    PyObject *enum_name = int_flag ? PyUnicode_FromString("Capability") : NULL;
-    PyObject *int_flag_args = enum_name ? PyTuple_Pack(2, enum_name, capability_members) : NULL;
-    // Without `module`, the enum takes the import machinery's module name and cannot unpickle
-    PyObject *module_name = int_flag_args ? PyUnicode_FromString("numkong") : NULL;
-    PyObject *int_flag_kwargs = module_name ? PyDict_New() : NULL;
-    if (int_flag_kwargs && PyDict_SetItemString(int_flag_kwargs, "module", module_name) < 0) Py_CLEAR(int_flag_kwargs);
-    capability_type = int_flag_kwargs ? PyObject_Call(int_flag, int_flag_args, int_flag_kwargs) : NULL;
-    Py_XDECREF(int_flag_kwargs);
-    Py_XDECREF(module_name);
-    Py_XDECREF(int_flag_args);
-    Py_XDECREF(enum_name);
-    Py_XDECREF(int_flag);
-    Py_XDECREF(enum_module);
-    Py_XDECREF(capability_members);
-    Py_XINCREF(capability_type);
-    if (!capability_type || PyModule_AddObject(m, "Capability", capability_type) < 0) {
-        Py_XDECREF(capability_type);
-        Py_XDECREF(m);
-        return NULL;
+    // Register the Capability flags and the MemoryKind enum
+    struct {
+        PyObject **type;
+        PyObject *(*build)(void);
+        char const *name;
+    } const enums[] = {
+        {&capability_type, capability_type_new, "Capability"},
+        {&memory_kind_type, memory_kind_type_new, "MemoryKind"},
+    };
+    for (size_t i = 0; i != sizeof(enums) / sizeof(enums[0]); ++i) {
+        *enums[i].type = enums[i].build();
+        Py_XINCREF(*enums[i].type);
+        if (!*enums[i].type || PyModule_AddObject(m, enums[i].name, *enums[i].type) < 0) {
+            Py_XDECREF(*enums[i].type);
+            Py_XDECREF(m);
+            return NULL;
+        }
     }
 
     MissingKernelError = PyErr_NewExceptionWithDoc("numkong.MissingKernelError", doc_MissingKernelError,

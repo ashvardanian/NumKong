@@ -220,8 +220,8 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++)
         if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
-    DLDevice const device = py_object_device(args[0]);
-    if (!same_device(py_object_device(args[1]), device)) {
+    DLDevice device;
+    if (!operands_device(args, 2, NULL, &device)) {
         PyErr_Format(PyExc_ValueError, "%s needs latitudes and longitudes on one device", name);
         return NULL;
     }

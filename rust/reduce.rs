@@ -21,7 +21,7 @@
 use core::{ffi::c_void, mem::size_of, ptr::null_mut};
 
 use crate::{
-    capabilities::{Capabilities, Scope, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Capabilities, Scope, StatusCode, Vendor, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Error, KeepDims, MinMaxAxisResult, MinMaxResult, MomentsAxisResult, Tensor, TensorMut, TensorRef},
     types::{StorageElement, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
     vector::VectorIndex,
@@ -491,13 +491,13 @@ pub trait ReduceMoments:
     /// capabilities, writing `sum` and `sum_of_squares` by the time the stream joins.
     ///
     /// On a GPU `data`, `sum` and `sum_of_squares` must lie in memory the device reaches, like
-    /// blocks of a [`UnifiedAllocator`](crate::UnifiedAllocator).
+    /// blocks of a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
     fn reduce_moments_on<'scope>(
         data: &'scope [Self],
         stride: usize,
         sum: &'scope mut Self::SumOutput,
         sum_of_squares: &'scope mut Self::SumSqOutput,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error> {
         if stride > size_of::<Self>() {
             return Err(Error::InvalidShape {
@@ -730,12 +730,12 @@ pub trait ReduceMinMax: StorageElement + private::MinMax<<Self as ReduceMinMax>:
     /// NaN-masking type leaves `min_index` at `usize::MAX`.
     ///
     /// On a GPU `data` and `result` must lie in memory the device reaches, like blocks of a
-    /// [`UnifiedAllocator`](crate::UnifiedAllocator).
+    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
     fn reduce_minmax_on<'scope>(
         data: &'scope [Self],
         stride: usize,
         result: &'scope mut MinMaxResult<Self::Output>,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error> {
         if stride > size_of::<Self>() {
             return Err(Error::InvalidShape {
@@ -1582,34 +1582,36 @@ mod tests {
     // endregion: tensor-shaped MomentsOps / MinMaxOps wrappers
 
     /// The `_on` verbs, their data and outputs in unified memory, write what the CPU verbs return,
-    /// on the first CUDA or ROCm stream, as Metal has no reductions, or the CPU's without one.
+    /// on the CPU's stream and the first CUDA or ROCm one, as Metal has no reductions.
     #[test]
     fn reductions_on_a_stream_match() {
-        use crate::capabilities::{Stream, UnifiedAllocator};
+        use crate::{Allocator, Global, PackAllocator, capabilities::on_first_gpu};
 
-        let device = Capabilities::enabled_cuda(0).or(Capabilities::enabled_rocm(0));
-        let stream = Stream::new(device.unwrap_or(Capabilities::enabled_cpu()), 0).unwrap();
-        let unified = UnifiedAllocator::new(&stream);
-        let mut data = Vec::new_in(unified);
-        data.extend((0..1000).map(|i| ((i * 37 % 1009) as f32 - 500.0) * 0.25));
-        let stride = core::mem::size_of::<f32>();
-        let (mut sum, mut sum_of_squares) = (Box::new_in(f64::NAN, unified), Box::new_in(f64::NAN, unified));
-        let unset = MinMaxResult { min_value: f32::NAN, min_index: 0, max_value: f32::NAN, max_index: 0 };
-        let mut extremes = Box::new_in(unset, unified);
-        stream
-            .scope(|scope| {
-                f32::reduce_moments_on(&data, stride, &mut sum, &mut sum_of_squares, scope)?;
-                f32::reduce_minmax_on(&data, stride, &mut extremes, scope)
-            })
-            .unwrap();
-        let (expected_sum, expected_sum_of_squares) = f32::reduce_moments(&data, stride).unwrap();
-        assert_close(*sum, expected_sum, 0.0, 1e-12, "reduce_moments_on sum");
-        assert_close(*sum_of_squares, expected_sum_of_squares, 0.0, 1e-12, "reduce_moments_on squares");
-        assert_eq!(Some(*extremes), f32::reduce_minmax(&data, stride).unwrap());
-        // A stride past the element would read `data.len()` values past the slice.
-        assert!(matches!(f32::reduce_minmax(&data, 2 * stride), Err(Error::InvalidShape { .. })));
-        let refused =
-            stream.scope(|scope| f32::reduce_moments_on(&data, 2 * stride, &mut sum, &mut sum_of_squares, scope));
-        assert!(matches!(refused, Err(Error::InvalidShape { .. })));
+        fn check<Alloc: PackAllocator + Allocator + Copy>(unified: Alloc) {
+            let stream = unified.stream();
+            let mut data = Vec::new_in(unified);
+            data.extend((0..1000).map(|i| ((i * 37 % 1009) as f32 - 500.0) * 0.25));
+            let stride = core::mem::size_of::<f32>();
+            let (mut sum, mut sum_of_squares) = (Box::new_in(f64::NAN, unified), Box::new_in(f64::NAN, unified));
+            let unset = MinMaxResult { min_value: f32::NAN, min_index: 0, max_value: f32::NAN, max_index: 0 };
+            let mut extremes = Box::new_in(unset, unified);
+            stream
+                .scope(|scope| {
+                    f32::reduce_moments_on(&data, stride, &mut sum, &mut sum_of_squares, scope)?;
+                    f32::reduce_minmax_on(&data, stride, &mut extremes, scope)
+                })
+                .unwrap();
+            let (expected_sum, expected_sum_of_squares) = f32::reduce_moments(&data, stride).unwrap();
+            assert_close(*sum, expected_sum, 0.0, 1e-12, "reduce_moments_on sum");
+            assert_close(*sum_of_squares, expected_sum_of_squares, 0.0, 1e-12, "reduce_moments_on squares");
+            assert_eq!(Some(*extremes), f32::reduce_minmax(&data, stride).unwrap());
+            // A stride past the element would read `data.len()` values past the slice.
+            assert!(matches!(f32::reduce_minmax(&data, 2 * stride), Err(Error::InvalidShape { .. })));
+            let refused =
+                stream.scope(|scope| f32::reduce_moments_on(&data, 2 * stride, &mut sum, &mut sum_of_squares, scope));
+            assert!(matches!(refused, Err(Error::InvalidShape { .. })));
+        }
+        check(Global);
+        on_first_gpu(|unified| check(unified), |unified| check(unified), |_| {});
     }
 }

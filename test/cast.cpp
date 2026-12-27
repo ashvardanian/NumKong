@@ -12,7 +12,6 @@
 #include "cast.hpp" // `test_cast`, `test_cast_pairs`, `test_cast_block_scaled`
 
 #include "numkong/cast.hpp"    // `nk::cast`, `nk::encode_from`, `nk::decode_to`
-#include "numkong/devices.hpp" // `nk::default_capabilities`
 #include "numkong/tensor.hpp"  // `nk::scaled_tensor`
 
 namespace ashvardanian::numkong::test {
@@ -59,9 +58,8 @@ error_stats_t test_block_scaled_composites() {
     nk_nvfp4_ref_t row_ref = row.ref();
     nk_nvfp4_cref_t const row_cref = row.cref();
     float decoded[16];
-    nk_capability_t const capabilities = nk::default_capabilities();
-    if (!stats.expect_status(nk_cast_best(src, nk_f32_k, &row_ref, nk_nvfp4_k, 16, capabilities, nullptr)) ||
-        !stats.expect_status(nk_cast_best(&row_cref, nk_nvfp4_k, decoded, nk_f32_k, 16, capabilities, nullptr)))
+    if (!stats.expect_status(nk_cast_best(src, nk_f32_k, &row_ref, nk_nvfp4_k, 16, nk_cap_cpus_k, nullptr)) ||
+        !stats.expect_status(nk_cast_best(&row_cref, nk_nvfp4_k, decoded, nk_f32_k, 16, nk_cap_cpus_k, nullptr)))
         return stats;
     for (unsigned i = 0; i < 16; ++i)
         stats.expect_true(std::fabs(decoded[i] - src[i]) <= 1.67f,

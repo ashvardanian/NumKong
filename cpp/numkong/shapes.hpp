@@ -32,7 +32,7 @@
 #include "numkong/shapes.h"    // `nk_shapes_pack_size_f64_best`
 #include "numkong/vector.hpp"  // `vector`
 #include "numkong/tensor.hpp"  // `matrix_span`, `tensor_span`
-#include "numkong/devices.hpp" // `default_capabilities`
+#include "numkong/devices.hpp" // `stream`
 
 namespace ashvardanian::numkong {
 
@@ -47,22 +47,23 @@ struct shapes_packed_pose {
 /**
  *  @brief Move-only set of packed point clouds for many-to-many shape distances.
  *  @tparam value_type_ The point type, @c f64_t, @c f32_t or @c f16_t.
- *  @tparam allocator_type_ Allocator rebound to @c byte_t for both blocks.
+ *  @tparam allocator_type_ Allocator rebound to @c byte_t for both blocks, which the host reaches.
  *
  *  The host block holds the sizes and poses, which a GPU pack fills once its stream is done, and
  *  the device block is what kernels read. Both come from @p allocator_type_ , which the device of a
- *  GPU pack must reach, as unified memory does, and which must outlive every queued consumer.
+ *  GPU pack must reach too, as unified memory does, and which must outlive every queued consumer.
  */
-template <a_shapes_dtype value_type_, typename allocator_type_ = aligned_allocator<byte_t>>
+template <a_shapes_dtype value_type_, a_host_accessible_allocator allocator_type_ = aligned_allocator<byte_t>>
 class shapes_packed_matrix {
     using byte_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<byte_t>;
     vector<byte_t, byte_allocator_t> host_;
     vector<byte_t, byte_allocator_t> device_;
 
-    template <a_shapes_dtype pack_value_type_, typename pack_allocator_type_, typename kernel_type_>
+    template <a_shapes_dtype pack_value_type_, typename pack_allocator_type_, typename kernel_type_,
+              nk_capability_t vendor_>
     friend status_t shapes_pack_(matrix_view<pack_value_type_>, vector_view<std::uint32_t>,
                                  shapes_packed_matrix<pack_value_type_, pack_allocator_type_> &, kernel_type_,
-                                 nk_capability_t, nk_stream_t) noexcept;
+                                 stream<vendor_> const &) noexcept;
 
   public:
     using value_type = value_type_;
@@ -152,24 +153,22 @@ expected<shapes_packed_pose<typename value_type_::shapes_distance_t>> shapes_pac
  *  @param[in] packed The owner of the packs, plain or normalized.
  *  @param[in] index The cloud to restore, less than @c packed.size().
  *  @param[out] points A contiguous @b [points,3] matrix with as many rows as the pack holds points.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *
  *  An absolute pack returns its inputs within one storage rounding, and a normalized pack its
  *  cloud at the original scale. The host block supplies the exact number of required rows before
  *  the kernel writes any values.
  */
-template <a_shapes_dtype value_type_, typename allocator_type_>
+template <a_shapes_dtype value_type_, typename allocator_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t shapes_unpack(shapes_packed_matrix<value_type_, allocator_type_> const &packed, std::size_t index,
-                       matrix_span<value_type_> points, nk_capability_t capabilities = default_capabilities(),
-                       nk_stream_t stream = nullptr) noexcept {
+                       matrix_span<value_type_> points, stream<vendor_> const &stream = {}) noexcept {
     auto const pose = shapes_packed_poses(packed, index);
     if (failed(pose.status)) return pose.status;
     if (points.rank() != 2 || points.extent(0) != pose.value.points || points.extent(1) != 3 || !points.is_contiguous())
         return status_t::unexpected_dimensions_k;
     auto const call = [&](auto kernel) {
-        return static_cast<status_t>(
-            kernel(packed.host(), packed.device(), index, points.raw_values_data(), capabilities, stream));
+        return static_cast<status_t>(kernel(packed.host(), packed.device(), index, points.raw_values_data(),
+                                            stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_shapes_unpack_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_shapes_unpack_f32_best);
@@ -177,10 +176,10 @@ status_t shapes_unpack(shapes_packed_matrix<value_type_, allocator_type_> const 
     else static_assert(false, "nk_shapes_unpack has no kernel for this dtype");
 }
 
-template <a_shapes_dtype value_type_, typename allocator_type_, typename kernel_type_>
+template <a_shapes_dtype value_type_, typename allocator_type_, typename kernel_type_, nk_capability_t vendor_>
 status_t shapes_pack_(matrix_view<value_type_> points, vector_view<std::uint32_t> offsets,
                       shapes_packed_matrix<value_type_, allocator_type_> &packed, kernel_type_ kernel,
-                      nk_capability_t capabilities, nk_stream_t stream) noexcept {
+                      stream<vendor_> const &stream) noexcept {
     // C reads the offsets as one run, so a strided view would be misread
     if (points.rank() != 2 || points.extent(1) != 3 || !points.is_contiguous() || offsets.empty() ||
         !offsets.is_contiguous() || offsets[offsets.size() - 1] != points.extent(0))
@@ -188,7 +187,7 @@ status_t shapes_pack_(matrix_view<value_type_> points, vector_view<std::uint32_t
     std::size_t const clouds = offsets.size() - 1;
     nk_workspace_t workspace {};
     auto const size = [&](auto size_kernel) {
-        return static_cast<status_t>(size_kernel(offsets.data(), clouds, capabilities, &workspace));
+        return static_cast<status_t>(size_kernel(offsets.data(), clouds, stream.capabilities(), &workspace));
     };
     status_t status;
     if constexpr (std::is_same_v<value_type_, f64_t>) status = size(nk_shapes_pack_size_f64_best);
@@ -201,7 +200,7 @@ status_t shapes_pack_(matrix_view<value_type_> points, vector_view<std::uint32_t
     if (status = packed.device_.resize(device_bytes); failed(status)) return status;
     if (status = packed.host_.resize(host_bytes); failed(status)) return status;
     status = static_cast<status_t>(kernel(points.raw_values_data(), offsets.data(), clouds, packed.host_.data(),
-                                          packed.device_.data(), 0, clouds, capabilities, stream));
+                                          packed.device_.data(), 0, clouds, stream.capabilities(), stream.get()));
     if (failed(status)) packed.host_.clear(), packed.device_.clear();
     return status;
 }
@@ -212,8 +211,7 @@ status_t shapes_pack_(matrix_view<value_type_> points, vector_view<std::uint32_t
  *  @param[in] offsets Nondecreasing first rows of each cloud from 0, one more than the cloud
  *      count, ending at the number of rows of @p points.
  *  @param[out] packed The owner, its blocks grown as needed.
- *  @param[in] capabilities Capabilities to pack for.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *
  *  Each cloud is centered, rotated onto its principal axes, and keeps its constants. The packs
  *  follow input order, and the source clouds may be released once @p stream is done. A sizing or
@@ -223,15 +221,15 @@ status_t shapes_pack_(matrix_view<value_type_> points, vector_view<std::uint32_t
  *  - @c unexpected_dimensions_k Strided or non-triple @p points, or malformed @p offsets.
  *  - The first failure of the size query, an allocation or the pack kernel.
  */
-template <a_shapes_dtype value_type_, typename allocator_type_>
+template <a_shapes_dtype value_type_, typename allocator_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t shapes_pack(matrix_view<value_type_> points, vector_view<std::uint32_t> offsets,
                      shapes_packed_matrix<value_type_, allocator_type_> &packed,
-                     nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+                     stream<vendor_> const &stream = {}) noexcept {
     if constexpr (std::is_same_v<value_type_, f64_t>)
-        return shapes_pack_(points, offsets, packed, nk_shapes_pack_f64_best, capabilities, stream);
+        return shapes_pack_(points, offsets, packed, nk_shapes_pack_f64_best, stream);
     else if constexpr (std::is_same_v<value_type_, f32_t>)
-        return shapes_pack_(points, offsets, packed, nk_shapes_pack_f32_best, capabilities, stream);
-    else return shapes_pack_(points, offsets, packed, nk_shapes_pack_f16_best, capabilities, stream);
+        return shapes_pack_(points, offsets, packed, nk_shapes_pack_f32_best, stream);
+    else return shapes_pack_(points, offsets, packed, nk_shapes_pack_f16_best, stream);
 }
 
 /**
@@ -239,16 +237,15 @@ status_t shapes_pack(matrix_view<value_type_> points, vector_view<std::uint32_t>
  *
  *  The pack keeps that RMS distance as its scale, or 1 when the cloud has no spread.
  */
-template <a_shapes_dtype value_type_, typename allocator_type_>
+template <a_shapes_dtype value_type_, typename allocator_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t shapes_pack_normalized(matrix_view<value_type_> points, vector_view<std::uint32_t> offsets,
                                 shapes_packed_matrix<value_type_, allocator_type_> &packed,
-                                nk_capability_t capabilities = default_capabilities(),
-                                nk_stream_t stream = nullptr) noexcept {
+                                stream<vendor_> const &stream = {}) noexcept {
     if constexpr (std::is_same_v<value_type_, f64_t>)
-        return shapes_pack_(points, offsets, packed, nk_shapes_pack_normalized_f64_best, capabilities, stream);
+        return shapes_pack_(points, offsets, packed, nk_shapes_pack_normalized_f64_best, stream);
     else if constexpr (std::is_same_v<value_type_, f32_t>)
-        return shapes_pack_(points, offsets, packed, nk_shapes_pack_normalized_f32_best, capabilities, stream);
-    else return shapes_pack_(points, offsets, packed, nk_shapes_pack_normalized_f16_best, capabilities, stream);
+        return shapes_pack_(points, offsets, packed, nk_shapes_pack_normalized_f32_best, stream);
+    else return shapes_pack_(points, offsets, packed, nk_shapes_pack_normalized_f16_best, stream);
 }
 
 /** One distance and optionally one contiguous 3 × 3 rotation per cloud pair. */
@@ -266,25 +263,25 @@ constexpr bool shape_outputs_supported_(std::size_t rows, std::size_t columns, m
  *  @param[in] a The row packs, one per row cloud.
  *  @param[in] b The column packs, one per column cloud.
  *  @param[out] results One distance per pair in a row-major @b [rows,columns] matrix.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *
  *  @par Statuses:
  *  - @c misaligned_k
  *  - @c unexpected_dimensions_k The packs differ in points.
  *  - @c missing_kernel_k
  */
-template <a_shapes_dtype value_type_, typename a_allocator_type_, typename b_allocator_type_>
+template <a_shapes_dtype value_type_, typename a_allocator_type_, typename b_allocator_type_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t rmsds_packed(shapes_packed_matrix<value_type_, a_allocator_type_> const &a,
                       shapes_packed_matrix<value_type_, b_allocator_type_> const &b,
                       matrix_span<typename value_type_::shapes_distance_t> results,
-                      nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+                      stream<vendor_> const &stream = {}) noexcept {
     if (!shape_outputs_supported_(a.size(), b.size(), results)) return status_t::unexpected_dimensions_k;
     if (a.empty() || b.empty()) return status_t::success_k;
     auto const call = [&](auto kernel) {
         return static_cast<status_t>(kernel(a.host(), a.device(), b.host(), b.device(), results.raw_values_data(),
                                             static_cast<std::size_t>(results.stride_bytes(0)), 0, a.size(),
-                                            capabilities, stream));
+                                            stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_rmsds_packed_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_rmsds_packed_f32_best);
@@ -301,22 +298,22 @@ status_t rmsds_packed(shapes_packed_matrix<value_type_, a_allocator_type_> const
  *      each column cloud onto each row cloud through the centroids.
  *  @param[in] limit Distances up to it are exact; past it, a pair may stop early and report a lower
  *      bound that also lies past it, with that bound's flip in @p rotations. Infinity scores all.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  */
-template <a_shapes_dtype value_type_, typename a_allocator_type_, typename b_allocator_type_>
+template <a_shapes_dtype value_type_, typename a_allocator_type_, typename b_allocator_type_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t hausdorffs_packed(shapes_packed_matrix<value_type_, a_allocator_type_> const &a,
                            shapes_packed_matrix<value_type_, b_allocator_type_> const &b,
                            matrix_span<typename value_type_::shapes_distance_t> results,
                            tensor_span<f32_t, 4> rotations, typename value_type_::shapes_distance_t limit,
-                           nk_capability_t capabilities = default_capabilities(),
-                           nk_stream_t stream = nullptr) noexcept {
+                           stream<vendor_> const &stream = {}) noexcept {
     if (!shape_outputs_supported_(a.size(), b.size(), results, rotations)) return status_t::unexpected_dimensions_k;
     if (a.empty() || b.empty()) return status_t::success_k;
     auto const call = [&](auto kernel) {
         return static_cast<status_t>(kernel(a.host(), a.device(), b.host(), b.device(), results.raw_values_data(),
                                             static_cast<std::size_t>(results.stride_bytes(0)), 0, a.size(),
-                                            rotations.raw_values_data(), &limit.raw_, capabilities, stream));
+                                            rotations.raw_values_data(), &limit.raw_, stream.capabilities(),
+                                            stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_hausdorffs_packed_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_hausdorffs_packed_f32_best);
@@ -335,22 +332,22 @@ status_t hausdorffs_packed(shapes_packed_matrix<value_type_, a_allocator_type_> 
  *      bound that also lies past it, with that bound's flip in @p rotations. Infinity scores all.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
  *      @c chamfers_packed_workspace record accepts.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  */
-template <a_shapes_dtype value_type_, typename a_allocator_type_, typename b_allocator_type_>
+template <a_shapes_dtype value_type_, typename a_allocator_type_, typename b_allocator_type_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t chamfers_packed(shapes_packed_matrix<value_type_, a_allocator_type_> const &a,
                          shapes_packed_matrix<value_type_, b_allocator_type_> const &b,
                          matrix_span<typename value_type_::shapes_distance_t> results, tensor_span<f32_t, 4> rotations,
                          typename value_type_::shapes_distance_t limit, std::span<byte_t> workspace,
-                         nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+                         stream<vendor_> const &stream = {}) noexcept {
     if (!shape_outputs_supported_(a.size(), b.size(), results, rotations)) return status_t::unexpected_dimensions_k;
     if (a.empty() || b.empty()) return status_t::success_k;
     auto const call = [&](auto kernel) {
         return static_cast<status_t>(kernel(a.host(), a.device(), b.host(), b.device(), results.raw_values_data(),
                                             static_cast<std::size_t>(results.stride_bytes(0)), 0, a.size(),
                                             rotations.raw_values_data(), &limit.raw_, workspace.data(),
-                                            workspace.size(), capabilities, stream));
+                                            workspace.size(), stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_chamfers_packed_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_chamfers_packed_f32_best);
@@ -363,17 +360,15 @@ status_t chamfers_packed(shapes_packed_matrix<value_type_, a_allocator_type_> co
  *      @p column_points points, all zero when it never takes any.
  *  @param[in] row_points Most points in any row cloud.
  *  @param[in] column_points Most points in any column cloud.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  */
-template <a_shapes_dtype value_type_>
+template <a_shapes_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> chamfers_packed_workspace(std::size_t row_points, std::size_t column_points,
-                                                   nk_capability_t capabilities = default_capabilities(),
-                                                   nk_stream_t stream = nullptr) noexcept {
+                                                   stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&](auto kernel) {
         nk_workspace_t workspace {};
         status_t const status = static_cast<status_t>(
-            kernel(row_points, column_points, &workspace, capabilities, stream));
+            kernel(row_points, column_points, &workspace, stream.capabilities(), stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_chamfers_packed_workspace_f64_best);
@@ -387,17 +382,15 @@ expected<nk_workspace_t> chamfers_packed_workspace(std::size_t row_points, std::
  *      @p row_points and @p column_points points.
  *  @param[in] row_points Most points in any row cloud.
  *  @param[in] column_points Most points in any column cloud.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  */
-template <a_shapes_dtype value_type_>
+template <a_shapes_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> wassersteinprocrustes_packed_workspace(std::size_t row_points, std::size_t column_points,
-                                                                nk_capability_t capabilities = default_capabilities(),
-                                                                nk_stream_t stream = nullptr) noexcept {
+                                                                stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&](auto kernel) {
         nk_workspace_t workspace {};
         status_t const status = static_cast<status_t>(
-            kernel(row_points, column_points, &workspace, capabilities, stream));
+            kernel(row_points, column_points, &workspace, stream.capabilities(), stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_wassersteinprocrustes_packed_workspace_f64_best);
@@ -417,8 +410,7 @@ expected<nk_workspace_t> wassersteinprocrustes_packed_workspace(std::size_t row_
  *      each column cloud onto each row cloud through the centroids.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
  *      @c wassersteinprocrustes_packed_workspace record accepts.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *
  *  The other parameters match @c chamfers_packed.
  *
@@ -427,20 +419,20 @@ expected<nk_workspace_t> wassersteinprocrustes_packed_workspace(std::size_t row_
  *  - @c unexpected_dimensions_k A short workspace.
  *  - @c missing_kernel_k
  */
-template <a_shapes_dtype value_type_, typename a_allocator_type_, typename b_allocator_type_>
+template <a_shapes_dtype value_type_, typename a_allocator_type_, typename b_allocator_type_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t wassersteinprocrustes_packed(shapes_packed_matrix<value_type_, a_allocator_type_> const &a,
                                       shapes_packed_matrix<value_type_, b_allocator_type_> const &b,
                                       matrix_span<typename value_type_::shapes_distance_t> results,
                                       tensor_span<f32_t, 4> rotations, std::span<byte_t> workspace,
-                                      nk_capability_t capabilities = default_capabilities(),
-                                      nk_stream_t stream = nullptr) noexcept {
+                                      stream<vendor_> const &stream = {}) noexcept {
     if (!shape_outputs_supported_(a.size(), b.size(), results, rotations)) return status_t::unexpected_dimensions_k;
     if (a.empty() || b.empty()) return status_t::success_k;
     auto const call = [&](auto kernel) {
         return static_cast<status_t>(kernel(a.host(), a.device(), b.host(), b.device(), results.raw_values_data(),
                                             static_cast<std::size_t>(results.stride_bytes(0)), 0, a.size(),
                                             rotations.raw_values_data(), workspace.data(), workspace.size(),
-                                            capabilities, stream));
+                                            stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_wassersteinprocrustes_packed_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_wassersteinprocrustes_packed_f32_best);
@@ -449,14 +441,13 @@ status_t wassersteinprocrustes_packed(shapes_packed_matrix<value_type_, a_alloca
 }
 
 /** The scratch @c gromovwassersteins_packed accepts, queried like the Procrustes workspace. */
-template <a_shapes_dtype value_type_>
+template <a_shapes_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> gromovwassersteins_packed_workspace(std::size_t row_points, std::size_t column_points,
-                                                             nk_capability_t capabilities = default_capabilities(),
-                                                             nk_stream_t stream = nullptr) noexcept {
+                                                             stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&](auto kernel) {
         nk_workspace_t workspace {};
         status_t const status = static_cast<status_t>(
-            kernel(row_points, column_points, &workspace, capabilities, stream));
+            kernel(row_points, column_points, &workspace, stream.capabilities(), stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_gromovwassersteins_packed_workspace_f64_best);
@@ -467,20 +458,20 @@ expected<nk_workspace_t> gromovwassersteins_packed_workspace(std::size_t row_poi
 
 /** Gromov-Wasserstein distances between every row and column pack, with the parameters of
  *  @c wassersteinprocrustes_packed and the workspace of @c gromovwassersteins_packed_workspace. */
-template <a_shapes_dtype value_type_, typename a_allocator_type_, typename b_allocator_type_>
+template <a_shapes_dtype value_type_, typename a_allocator_type_, typename b_allocator_type_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t gromovwassersteins_packed(shapes_packed_matrix<value_type_, a_allocator_type_> const &a,
                                    shapes_packed_matrix<value_type_, b_allocator_type_> const &b,
                                    matrix_span<typename value_type_::shapes_distance_t> results,
                                    tensor_span<f32_t, 4> rotations, std::span<byte_t> workspace,
-                                   nk_capability_t capabilities = default_capabilities(),
-                                   nk_stream_t stream = nullptr) noexcept {
+                                   stream<vendor_> const &stream = {}) noexcept {
     if (!shape_outputs_supported_(a.size(), b.size(), results, rotations)) return status_t::unexpected_dimensions_k;
     if (a.empty() || b.empty()) return status_t::success_k;
     auto const call = [&](auto kernel) {
         return static_cast<status_t>(kernel(a.host(), a.device(), b.host(), b.device(), results.raw_values_data(),
                                             static_cast<std::size_t>(results.stride_bytes(0)), 0, a.size(),
                                             rotations.raw_values_data(), workspace.data(), workspace.size(),
-                                            capabilities, stream));
+                                            stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_gromovwassersteins_packed_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_gromovwassersteins_packed_f32_best);
@@ -493,17 +484,15 @@ status_t gromovwassersteins_packed(shapes_packed_matrix<value_type_, a_allocator
  *      @p row_points and @p column_points points.
  *  @param[in] row_points Most points in any row chain.
  *  @param[in] column_points Most points in any column chain.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  */
-template <a_shapes_dtype value_type_>
+template <a_shapes_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> warpingprocrustes_packed_workspace(std::size_t row_points, std::size_t column_points,
-                                                            nk_capability_t capabilities = default_capabilities(),
-                                                            nk_stream_t stream = nullptr) noexcept {
+                                                            stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&](auto kernel) {
         nk_workspace_t workspace {};
         status_t const status = static_cast<status_t>(
-            kernel(row_points, column_points, &workspace, capabilities, stream));
+            kernel(row_points, column_points, &workspace, stream.capabilities(), stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_warpingprocrustes_packed_workspace_f64_best);
@@ -522,23 +511,22 @@ expected<nk_workspace_t> warpingprocrustes_packed_workspace(std::size_t row_poin
  *      each column chain onto each row chain.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
  *      @c warpingprocrustes_packed_workspace record accepts.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  */
-template <a_shapes_dtype value_type_, typename a_allocator_type_, typename b_allocator_type_>
+template <a_shapes_dtype value_type_, typename a_allocator_type_, typename b_allocator_type_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t warpingprocrustes_packed(shapes_packed_matrix<value_type_, a_allocator_type_> const &a,
                                   shapes_packed_matrix<value_type_, b_allocator_type_> const &b,
                                   matrix_span<typename value_type_::shapes_distance_t> results,
                                   tensor_span<f32_t, 4> rotations, std::span<byte_t> workspace,
-                                  nk_capability_t capabilities = default_capabilities(),
-                                  nk_stream_t stream = nullptr) noexcept {
+                                  stream<vendor_> const &stream = {}) noexcept {
     if (!shape_outputs_supported_(a.size(), b.size(), results, rotations)) return status_t::unexpected_dimensions_k;
     if (a.empty() || b.empty()) return status_t::success_k;
     auto const call = [&](auto kernel) {
         return static_cast<status_t>(kernel(a.host(), a.device(), b.host(), b.device(), results.raw_values_data(),
                                             static_cast<std::size_t>(results.stride_bytes(0)), 0, a.size(),
                                             rotations.raw_values_data(), workspace.data(), workspace.size(),
-                                            capabilities, stream));
+                                            stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_warpingprocrustes_packed_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_warpingprocrustes_packed_f32_best);

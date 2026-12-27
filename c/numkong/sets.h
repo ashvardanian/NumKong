@@ -82,7 +82,6 @@ extern "C" {
  *
  *  @par Statuses:
  *  - @c nk_unexpected_dimensions_k The column count or depth differs from the pack on the CPU.
- *  - @c nk_pack_mismatch_k A pack from another capability.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_hammings_packed_u1_best(nk_u1x8_t const *v, void const *query_packed, nk_u32_t *result,
@@ -133,7 +132,6 @@ NUMKONG_API nk_status_t nk_hammings_symmetric_u1_best(nk_u1x8_t const *vectors, 
  *
  *  @par Statuses:
  *  - @c nk_unexpected_dimensions_k The column count or depth differs from the pack on the CPU.
- *  - @c nk_pack_mismatch_k A pack from another capability.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_jaccards_packed_u1_best(nk_u1x8_t const *v, void const *query_packed, nk_f32_t *result,

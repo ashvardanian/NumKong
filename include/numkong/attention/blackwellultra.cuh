@@ -96,10 +96,9 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
     nk_attention_pack_directory_blackwellultra_kernel_(unsigned char *packed, nk_size_t key_value_head_count,
                                                        nk_size_t depth, nk_u32_t const *key_offsets,
                                                        nk_u32_t const *key_lengths, nk_size_t segment_count,
-                                                       nk_size_t row_bytes, nk_size_t directory_bytes,
-                                                       nk_capability_t capability) {
+                                                       nk_size_t row_bytes, nk_size_t directory_bytes) {
     nk_attention_pack_directory_cuda_(packed, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                      row_bytes, directory_bytes, capability);
+                                      row_bytes, directory_bytes);
 }
 
 #pragma region BF16
@@ -196,7 +195,7 @@ NUMKONG_API nk_status_t nk_attention_pack_i8_blackwellultra(
     nk_cross_operand_t const value = {values, NUMKONG_NULL, 0, NUMKONG_NULL};
     return nk_attention_pack_launch_cuda_(
         (void const *)nk_attention_pack_directory_blackwellultra_kernel_,
-        (void const *)nk_attention_pack_i8_blackwellultra_kernel_, nk_cap_blackwellultra_k,
+        (void const *)nk_attention_pack_i8_blackwellultra_kernel_,
         nk_size_round_up_to_multiple_(depth * nk_attention_pack_element_bytes_i8_blackwell_(depth),
                                       nk_attention_step_bytes_k),
         &key, &value, key_value_head_count, depth, key_offsets, key_lengths, segment_count, key_stride, value_stride,

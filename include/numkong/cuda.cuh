@@ -245,19 +245,6 @@ NUMKONG_INLINE nk_status_t nk_memory_allocate_unified_cuda_(nk_size_t bytes, voi
     return nk_bad_alloc_k;
 }
 
-/** Frees a block of @ref nk_memory_allocate_unified_cuda_ once the work queued on @p stream is done
- *  with it, without waiting where the block came from a managed pool. */
-NUMKONG_INLINE nk_status_t nk_memory_free_unified_cuda_(void *pointer, nk_stream_t stream) {
-    if (!pointer) return nk_success_k;
-    int caller = 0;
-    nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
-    if (entered != nk_success_k) return entered;
-    cudaError_t const status = nk_managed_pool_cuda_() ? cudaFreeAsync(pointer, (cudaStream_t)stream)
-                                                       : cudaFree(pointer);
-    nk_device_leave_cuda_(caller);
-    return status == cudaSuccess ? nk_success_k : nk_device_memory_mismatch_k;
-}
-
 /** Waits for everything queued on @p stream. */
 NUMKONG_INLINE nk_status_t nk_stream_synchronize_cuda_(nk_stream_t stream) {
     int caller = 0;
@@ -266,6 +253,53 @@ NUMKONG_INLINE nk_status_t nk_stream_synchronize_cuda_(nk_stream_t stream) {
     cudaError_t const status = cudaStreamSynchronize((cudaStream_t)stream);
     nk_device_leave_cuda_(caller);
     return status == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
+}
+
+/** Makes current the device that owns @p pointer, so a block outlives its stream, setting @p caller
+ *  to the one to restore. Answers zero, changing nothing, for a pointer the driver doesn't know. */
+NUMKONG_INLINE int nk_free_enter_cuda_(void const *pointer, int *caller) {
+    struct cudaPointerAttributes attributes;
+    if (cudaGetDevice(caller) != cudaSuccess) return 0;
+    if (cudaPointerGetAttributes(&attributes, pointer) != cudaSuccess ||
+        attributes.type == cudaMemoryTypeUnregistered) {
+        nk_unused_(cudaGetLastError());
+        return 0;
+    }
+    if (attributes.device >= 0) nk_unused_(cudaSetDevice(attributes.device));
+    return 1;
+}
+
+/** Whether @p stream is named and runs on the current device. */
+NUMKONG_INLINE int nk_stream_is_current_cuda_(nk_stream_t stream) {
+    int current = 0, device = 0;
+    return stream && cudaGetDevice(&current) == cudaSuccess && nk_stream_device_cuda_(stream, &device) == cudaSuccess &&
+           device == current;
+}
+
+/** Waits for the work queued on @p stream, whose caller joined every other one, then for everything
+ *  the current device, which holds the block, runs unless @p stream runs there. */
+NUMKONG_INLINE nk_status_t nk_free_wait_cuda_(nk_stream_t stream) {
+    nk_status_t const status = stream ? nk_stream_synchronize_cuda_(stream) : nk_success_k;
+    if (nk_stream_is_current_cuda_(stream)) return status;
+    return cudaDeviceSynchronize() == cudaSuccess ? status : nk_device_code_mismatch_k;
+}
+
+/** Frees a pool's block behind the work queued on @p stream, without waiting, when it runs on the
+ *  current device, or after @ref nk_free_wait_cuda_, which keeps the block when refused. Both hand
+ *  it back to the pool, as @c cudaFree returns its pages to the system. */
+NUMKONG_INLINE void nk_free_ordered_cuda_(void *pointer, nk_stream_t stream) {
+    if (nk_stream_is_current_cuda_(stream)) nk_unused_(cudaFreeAsync(pointer, (cudaStream_t)stream));
+    else if (nk_free_wait_cuda_(stream) == nk_success_k) nk_unused_(cudaFreeAsync(pointer, cudaStreamLegacy));
+}
+
+/** Frees a block of @ref nk_memory_allocate_unified_cuda_ as @ref nk_free_ordered_cuda_ does where
+ *  it came from a managed pool, or after @ref nk_free_wait_cuda_, even when that one is refused. */
+NUMKONG_INLINE void nk_memory_free_unified_cuda_(void *pointer, nk_stream_t stream) {
+    int caller = 0;
+    if (!pointer || !nk_free_enter_cuda_(pointer, &caller)) return;
+    if (nk_managed_pool_cuda_()) nk_free_ordered_cuda_(pointer, stream);
+    else nk_unused_(nk_free_wait_cuda_(stream)), nk_unused_(cudaFree(pointer));
+    nk_device_leave_cuda_(caller);
 }
 
 /** How many CUDA devices the runtime sees, or zero. */
@@ -317,14 +351,11 @@ NUMKONG_INLINE nk_status_t nk_stream_init_cuda_(nk_size_t ordinal, nk_stream_t *
 }
 
 /** Destroys @p stream once the work queued on it completes; a null stream is the default one. */
-NUMKONG_INLINE nk_status_t nk_stream_free_cuda_(nk_stream_t stream) {
-    if (!stream) return nk_success_k;
+NUMKONG_INLINE void nk_stream_free_cuda_(nk_stream_t stream) {
     int caller = 0;
-    nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
-    if (entered != nk_success_k) return entered;
-    cudaError_t const status = cudaStreamDestroy((cudaStream_t)stream);
+    if (!stream || nk_device_enter_cuda_(stream, &caller) != nk_success_k) return;
+    nk_unused_(cudaStreamDestroy((cudaStream_t)stream));
     nk_device_leave_cuda_(caller);
-    return status == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
 }
 
 NUMKONG_INLINE void *nk_allocate_unified_cuda_(nk_size_t bytes, void *handle, nk_stream_t stream) {
@@ -340,7 +371,7 @@ NUMKONG_INLINE void *nk_allocate_device_cuda_(nk_size_t bytes, void *handle, nk_
     if (!bytes) return NUMKONG_NULL;
     int caller = 0;
     if (nk_device_enter_cuda_(stream, &caller) != nk_success_k) return NUMKONG_NULL;
-    if (cudaMalloc(&pointer, bytes) != cudaSuccess) pointer = NUMKONG_NULL;
+    if (cudaMallocAsync(&pointer, bytes, (cudaStream_t)stream) != cudaSuccess) pointer = NUMKONG_NULL;
     nk_device_leave_cuda_(caller);
     return pointer;
 }
@@ -358,20 +389,31 @@ NUMKONG_INLINE void *nk_allocate_pinned_cuda_(nk_size_t bytes, void *handle, nk_
 
 NUMKONG_INLINE void nk_free_device_cuda_(void *pointer, nk_size_t bytes, void *handle, nk_stream_t stream) {
     nk_unused_(bytes), nk_unused_(handle);
-    nk_unused_(nk_memory_free_unified_cuda_(pointer, stream));
+    int caller = 0;
+    if (!pointer) return;
+    // The driver doesn't know a block a capturing graph allocated, so its stream names the device
+    if (!nk_free_enter_cuda_(pointer, &caller) && nk_device_enter_cuda_(stream, &caller) != nk_success_k) return;
+    nk_free_ordered_cuda_(pointer, stream);
+    nk_device_leave_cuda_(caller);
 }
 
 NUMKONG_INLINE void nk_free_pinned_cuda_(void *pointer, nk_size_t bytes, void *handle, nk_stream_t stream) {
     nk_unused_(bytes), nk_unused_(handle);
     int caller = 0;
-    if (!pointer || nk_device_enter_cuda_(stream, &caller) != nk_success_k) return;
+    if (!pointer || !nk_free_enter_cuda_(pointer, &caller)) return;
+    nk_unused_(nk_free_wait_cuda_(stream));
     nk_unused_(cudaFreeHost(pointer));
     nk_device_leave_cuda_(caller);
 }
 
+NUMKONG_INLINE void nk_free_unified_cuda_(void *pointer, nk_size_t bytes, void *handle, nk_stream_t stream) {
+    nk_unused_(bytes), nk_unused_(handle);
+    nk_memory_free_unified_cuda_(pointer, stream);
+}
+
 NUMKONG_INLINE nk_status_t nk_allocator_init_unified_cuda_(nk_allocator_t *allocator) {
     allocator->allocate = nk_allocate_unified_cuda_;
-    allocator->free = nk_free_device_cuda_;
+    allocator->free = nk_free_unified_cuda_;
     allocator->handle = NUMKONG_NULL;
     return nk_success_k;
 }

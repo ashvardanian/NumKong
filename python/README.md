@@ -754,7 +754,7 @@ Metal runs `float16` packs only, and writes only into blocks of its own allocato
 ```python
 gpu = nk.capabilities_enabled_metal(0)
 packs = nk.shapes_pack(points, offsets, dtype="f16").copy(gpu)
-distances = nk.zeros((n, n), dtype="float32").copy(capabilities=gpu)
+distances = nk.empty((n, n), dtype="float32", capabilities=gpu)
 nk.chamfers_packed(packs, packs, out=distances, limit=2.5)
 nk.synchronize(gpu)
 ```
@@ -838,7 +838,7 @@ Attention names the K/V head count the cache was packed with, and the depth of a
 Gradients allocated by the call read the key slots from the cache, so they need a host-readable one; on a GPU, pass `key_gradient=` and `value_gradient=`.
 
 For training, the forward also fills a `(tokens, heads)` log-sum-exp, and `attention_packed_gradients` turns it, the output and its gradient into `float32` query, key and value gradients of a BF16 cache under the same band.
-The gradients call takes the capabilities the cache was packed with, here the defaults of both.
+The gradients call runs on the device holding the cache, as the forward does.
 On a CPU, `workspace=` takes scratch of the size `attention_packed_gradients_workspace` reports, and without it the call allocates that scratch itself:
 
 ```python
@@ -903,8 +903,10 @@ Every function that runs kernels takes the mask as `capabilities=` and a GPU str
 It defaults to every CPU capability, which the library clamps to the enabled ones, so the binding keeps no mask of its own.
 A GPU bit in it runs a function with GPU kernels on that GPU, which then needs `out=` there, while a function without them keeps the CPU bits.
 GPU tensors dispatch with their own device's mask, see [GPU Tensors through DLPack](#gpu-tensors-through-dlpack).
-Read the logical dimensions of any pack through `packed.shape`, a named tuple read on the pack's own device, even if a different CPU capability packed it.
-Compute with the mask used for packing so the kernel understands the payload layout.
+Read the logical dimensions of any pack through `packed.shape`, a named tuple read on the pack's own device.
+Every tier lays out dots, attention and MaxSim packs its own way, and a pack does not name the tier that made it.
+So their `_pack` and `_packed` functions raise `ValueError` for a mask that selects another pack kernel than the device holding the pack does, this CPU or a GPU.
+`nk.cdist` and `nk.maxsim` pack within the call, so they still narrow to any tier.
 The mask model is the one in [Dispatch Points & Capability Masks](../README.md#dispatch-points--capability-masks).
 
 The current implementation releases the GIL around the native dense metric calls and around the packed and symmetric matrix kernels.
@@ -973,9 +975,17 @@ Where `smallest_bytes` is nonzero, pass writable, C-contiguous scratch the devic
 On the CPU every query reports zeros and the keyword goes unused.
 On CUDA and ROCm their runtime also checks per call that the device reaches every operand, raising `BufferError` for the rest.
 The shape functions take any memory the device reaches, a Tensor or a buffer over managed or pinned memory, which the runtime checks per call, raising `BufferError` for the rest.
-Unified memory comes only from an explicit `copy`, as in `nk.shapes_pack(points, offsets).copy(capabilities=gpu)` and `nk.zeros(shape).copy(capabilities=gpu)`, which frees with the tensor and its views and refuses `resize()` and `reserve()`.
+Unified memory comes only when asked for, as in `nk.shapes_pack(points, offsets).copy(capabilities=gpu)` and `nk.zeros(shape, capabilities=gpu, memory=nk.MemoryKind.UNIFIED)`, which frees with the tensor and its views and refuses `resize()` and `reserve()`.
+`nk.empty`, `nk.zeros`, `nk.ones` and `nk.full` take the `capabilities=`, `memory=` and `stream=` of `Tensor.copy`, so a GPU output needs no host tensor first.
+The last three write their values on the CPU, so they raise `BufferError` for `DEVICE` memory of CUDA and ROCm: copy a host tensor there.
+`memory=` picks the block of either by its `nk.MemoryKind`: `PINNED`, the default, host memory the device reads and copies without staging, `DEVICE`, which only the device addresses, or `UNIFIED`, whose pages migrate to whichever side touches them.
+Metal and the CPU address all three from the host, and anything else, a string included, raises `TypeError`.
+`nk.Stream.cuda(ordinal)`, beside `rocm` and `metal`, owns a stream on one device, serves every `stream=`, and is what `DEVICE` memory of CUDA and ROCm names its device by.
+A pinned or unified tensor passes beside device ones of its vendor, so `nk.dots_packed(a, packed, out=out)` takes `a` in device memory and `out` in pinned.
+A copy that a GPU's tensor takes part in is queued on `stream=`, so keep its source and target alive until `nk.synchronize`, then read it.
+One of strides, or into a tensor without `capabilities=`, finishes before it returns.
 `ScaledTensor.copy(capabilities=gpu)` copies its codes and block scales the same way.
-A GPU call queues one launch on `stream=`, an integer handle defaulting to 0, the legacy stream, and returns before it finishes, as PyTorch does, and `nk.synchronize(capabilities, stream=stream)` waits for it.
+A GPU call queues one launch on `stream=`, a `Stream` or an integer handle, `None` for the legacy stream, and returns before it finishes, as PyTorch does, and `nk.synchronize(capabilities, stream=stream)` waits for it.
 `nk.stream_init_cuda(ordinal)` makes such a handle on any device by its ordinal, and `nk.stream_free_cuda(stream)` frees it once synchronized, with `rocm_` and `metal_` twins.
 Metal tensors are host-readable and keep running on the CPU kernels, except where the mask picks Metal, over blocks of its allocator.
 The shape functions take it from their packs, while `dots_pack`, `attention_pack`, the `_symmetric` functions, `add`, `rmsnorm`, `rmscast`, `swiglu` and `Tensor.astype` take it from `capabilities=nk.capabilities_enabled_metal(0)`, and the `_packed` functions from their packs.

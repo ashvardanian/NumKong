@@ -107,10 +107,7 @@ typedef struct {
     nk_u32_t screen_weights_offset;
 
     /** Padding to 64 bytes. */
-    nk_u32_t reserved[4];
-
-    /** The capability that packed the buffer, which every consumer checks. */
-    nk_capability_t capability;
+    nk_u32_t reserved[6];
 } nk_maxsim_sapphireamx_i8_header_t;
 
 nk_static_assert_(sizeof(nk_maxsim_sapphireamx_i8_header_t) == 64, nk_maxsim_sapphireamx_i8_header_must_be_64_bytes);
@@ -180,10 +177,7 @@ typedef struct {
     nk_u32_t norms_offset;
 
     /** Padding to 64 bytes. */
-    nk_u32_t reserved[7];
-
-    /** The capability that packed the buffer, which every consumer checks. */
-    nk_capability_t capability;
+    nk_u32_t reserved[9];
 } nk_maxsim_sapphireamx_bf16_header_t;
 
 nk_static_assert_(sizeof(nk_maxsim_sapphireamx_bf16_header_t) == 64,
@@ -280,9 +274,8 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sapphireamx( //
     header->norms_offset = (nk_u32_t)(a_side_offset + a_side_total_bytes + b_side_total_bytes +
                                       vector_count * original_stride);
     header->screen_weights_offset = (nk_u32_t)(header->norms_offset + vector_count * sizeof(nk_f64_t));
-    header->capability = nk_cap_sapphireamx_k;
 
-    for (nk_size_t reserved_index = 0; reserved_index < 4; reserved_index++) header->reserved[reserved_index] = 0;
+    for (nk_size_t reserved_index = 0; reserved_index < 6; reserved_index++) header->reserved[reserved_index] = 0;
 
     // Pointers to data regions (A-side is guaranteed 64B-aligned)
     nk_i8_t *a_side_base = (nk_i8_t *)nk_advance_bytes_(packed, a_side_offset);
@@ -603,8 +596,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_sapphireamx( //
     nk_maxsim_sapphireamx_i8_header_t const *query_header = (nk_maxsim_sapphireamx_i8_header_t const *)query_packed;
     nk_maxsim_sapphireamx_i8_header_t const *document_header =
         (nk_maxsim_sapphireamx_i8_header_t const *)document_packed;
-    if (query_header->capability != nk_cap_sapphireamx_k || document_header->capability != nk_cap_sapphireamx_k)
-        return nk_pack_mismatch_k;
     if (query_header->depth != document_header->depth) return nk_unexpected_dimensions_k;
     nk_size_t const query_count = query_header->columns, document_count = document_header->columns,
                     depth = query_header->depth;
@@ -655,8 +646,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sapphireamx( //
     header->norms_offset = (nk_u32_t)(a_side_offset + a_side_total_bytes + b_side_total_bytes +
                                       vector_count * original_stride);
     header->screen_weights_offset = (nk_u32_t)(header->norms_offset + vector_count * sizeof(nk_f32_t));
-    header->capability = nk_cap_sapphireamx_k;
-    for (nk_size_t reserved_index = 0; reserved_index < 4; reserved_index++) header->reserved[reserved_index] = 0;
+    for (nk_size_t reserved_index = 0; reserved_index < 6; reserved_index++) header->reserved[reserved_index] = 0;
 
     // Pointers to data regions (A-side is guaranteed 64B-aligned)
     nk_i8_t *a_side_base = (nk_i8_t *)nk_advance_bytes_(packed, a_side_offset);
@@ -695,8 +685,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_sapphireamx( //
     nk_maxsim_sapphireamx_i8_header_t const *query_header = (nk_maxsim_sapphireamx_i8_header_t const *)query_packed;
     nk_maxsim_sapphireamx_i8_header_t const *document_header =
         (nk_maxsim_sapphireamx_i8_header_t const *)document_packed;
-    if (query_header->capability != nk_cap_sapphireamx_k || document_header->capability != nk_cap_sapphireamx_k)
-        return nk_pack_mismatch_k;
     if (query_header->depth != document_header->depth) return nk_unexpected_dimensions_k;
     nk_size_t const query_count = query_header->columns, document_count = document_header->columns,
                     depth = query_header->depth;
@@ -746,8 +734,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sapphireamx( //
     nk_size_t b_side_total_bytes = column_tile_count * depth_tile_count * tile_bytes;
     header->b_side_offset = (nk_u32_t)(a_side_offset + a_side_total_bytes);
     header->norms_offset = (nk_u32_t)(a_side_offset + a_side_total_bytes + b_side_total_bytes);
-    header->capability = nk_cap_sapphireamx_k;
-    for (nk_size_t reserved_index = 0; reserved_index < 7; reserved_index++) header->reserved[reserved_index] = 0;
+    for (nk_size_t reserved_index = 0; reserved_index < 9; reserved_index++) header->reserved[reserved_index] = 0;
 
     // Pointers to data regions (A-side is guaranteed 64B-aligned)
     nk_byte_t *a_side_base = (nk_byte_t *)nk_advance_bytes_(packed, a_side_offset);
@@ -831,8 +818,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sapphireamx( //
     nk_maxsim_sapphireamx_bf16_header_t const *query_header = (nk_maxsim_sapphireamx_bf16_header_t const *)query_packed;
     nk_maxsim_sapphireamx_bf16_header_t const *document_header =
         (nk_maxsim_sapphireamx_bf16_header_t const *)document_packed;
-    if (query_header->capability != nk_cap_sapphireamx_k || document_header->capability != nk_cap_sapphireamx_k)
-        return nk_pack_mismatch_k;
     if (query_header->depth != document_header->depth) return nk_unexpected_dimensions_k;
     nk_size_t const query_count = query_header->columns, document_count = document_header->columns;
 

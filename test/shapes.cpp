@@ -410,7 +410,7 @@ void expect_shape_pack_extremes(typename scalar_type_::shapes_pack_size_kernel_t
         if (!packed.size()) return;
         nk_f32_t widened[8 * 3];
         stats.expect_status(nk_shapes_unpack_f16_to_f32_best(packed[0].host, packed[0].device, packed[0].index, widened,
-                                                             nk::default_capabilities(), nullptr));
+                                                             nk_cap_cpus_k, nullptr));
         stats.expect_status(shapes_unpack_cloud(
             host_kernel<typename scalar_t::shapes_unpack_kernel_t, scalar_t>(nk_kernel_shapes_unpack_k), packed[0],
             restored.raw_values_data()));

@@ -95,10 +95,10 @@ __global__ void convert_kernel_(source_type_ const *source, destination_type_ *d
 static constexpr auto convert_on_rocm_ = []<typename source_type_, typename destination_type_, typename convert_type_>(
                                              source_type_ const *host_source, destination_type_ *host_destination,
                                              std::size_t count, convert_type_ convert) -> bool {
-    nk_allocator_t policy;
-    if (nk_allocator_init_unified_rocm(&policy) != nk_success_k) return false;
-    nk::allocator<std::byte> const allocator(policy);
-    using bytes_t = nk::vector<std::byte, nk::allocator<std::byte>>;
+    auto const [allocator, allocator_status] = nk::hip_unified_allocator<std::byte>::make(
+        nk::hip_stream_t::from_raw(nk_cap_rocm_k, nullptr));
+    if (nk::failed(allocator_status)) return false;
+    using bytes_t = nk::vector<std::byte, nk::hip_unified_allocator<std::byte>>;
     auto [device_source, source_status] = bytes_t::uninitialized(count * sizeof(source_type_), allocator);
     auto [device_destination, destination_status] = bytes_t::uninitialized(count * sizeof(destination_type_),
                                                                            allocator);

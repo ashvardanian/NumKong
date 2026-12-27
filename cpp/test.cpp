@@ -109,9 +109,10 @@ static void test_scalar_verbs() noexcept {
     expect_true(float(nk::sqrt(nk::f32_t {4.0f})) == 2.0f);
     expect_true(int(nk::saturating_add(nk::i8_t {100}, nk::i8_t {100})) == 127);
 
-    auto [narrow, status] = nk::cast<nk::f32_t, nk::e4m3_t>(nk::f32_t {-2.0f}, nk::default_capabilities(), nullptr);
+    auto [narrow, status] = nk::cast<nk::f32_t, nk::e4m3_t>(nk::f32_t {-2.0f}, nk::cpu_stream_t {});
     expect_true(nk::succeeded(status) && nk::to_f32(narrow) == -2.0f);
-    expect_true(nk::sqrt(nk::f32_t {4.0f}, 0, nullptr).status == nk::status_t::missing_kernel_k);
+    expect_true(nk::sqrt(nk::f32_t {4.0f}, nk::cpu_stream_t::from_raw(0, nullptr)).status ==
+                nk::status_t::missing_kernel_k);
 }
 
 /** Small integers and halves survive an @c f32 → @c bf16 → @c f32 round trip exactly, and an @c f64

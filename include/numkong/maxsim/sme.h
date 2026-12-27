@@ -105,10 +105,7 @@ typedef struct {
     nk_u32_t screen_weights_offset;
 
     /** Zeroed; pads the header to 64 bytes. */
-    nk_u32_t reserved[5];
-
-    /** The capability that packed the buffer, which every consumer checks. */
-    nk_capability_t capability;
+    nk_u32_t reserved[7];
 } nk_maxsim_sme_packed_header_t;
 
 nk_static_assert_(sizeof(nk_maxsim_sme_packed_header_t) == 64, nk_maxsim_sme_packed_header_must_be_64_bytes);
@@ -1070,8 +1067,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_sme( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_maxsim_sme_packed_header_t const *query_header = (nk_maxsim_sme_packed_header_t const *)query_packed;
     nk_maxsim_sme_packed_header_t const *document_header = (nk_maxsim_sme_packed_header_t const *)document_packed;
-    if (query_header->capability != nk_cap_sme_k || document_header->capability != nk_cap_sme_k)
-        return nk_pack_mismatch_k;
     if (query_header->depth != document_header->depth) return nk_unexpected_dimensions_k;
     nk_size_t const query_count = query_header->columns, document_count = document_header->columns;
 
@@ -1087,8 +1082,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sme( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_maxsim_sme_packed_header_t const *query_header = (nk_maxsim_sme_packed_header_t const *)query_packed;
     nk_maxsim_sme_packed_header_t const *document_header = (nk_maxsim_sme_packed_header_t const *)document_packed;
-    if (query_header->capability != nk_cap_sme_k || document_header->capability != nk_cap_sme_k)
-        return nk_pack_mismatch_k;
     if (query_header->depth != document_header->depth) return nk_unexpected_dimensions_k;
     nk_size_t const query_count = query_header->columns, document_count = document_header->columns;
 
@@ -1215,8 +1208,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sme( //
     header->originals_offset = (nk_u32_t)originals_offset;
     header->original_stride = (nk_u32_t)original_stride;
     header->screen_weights_offset = (nk_u32_t)screen_weights_offset;
-    header->capability = nk_cap_sme_k;
-    for (nk_size_t i = 0; i < 5; i++) header->reserved[i] = 0;
+    for (nk_size_t i = 0; i < 7; i++) header->reserved[i] = 0;
 
     nk_i8_t *tiles = (nk_i8_t *)nk_advance_bytes_(packed, sizeof(nk_maxsim_sme_packed_header_t));
     nk_f64_t *inverse_norms = (nk_f64_t *)nk_advance_bytes_(packed, norms_offset);
@@ -1238,8 +1230,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_sme( //
     if (stream) return nk_device_memory_mismatch_k;
     nk_maxsim_sme_packed_header_t const *query_header = (nk_maxsim_sme_packed_header_t const *)query_packed;
     nk_maxsim_sme_packed_header_t const *document_header = (nk_maxsim_sme_packed_header_t const *)document_packed;
-    if (query_header->capability != nk_cap_sme_k || document_header->capability != nk_cap_sme_k)
-        return nk_pack_mismatch_k;
     if (query_header->depth != document_header->depth) return nk_unexpected_dimensions_k;
     nk_size_t const query_count = query_header->columns, document_count = document_header->columns,
                     depth = query_header->depth;

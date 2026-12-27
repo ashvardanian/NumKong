@@ -17,8 +17,63 @@ namespace ashvardanian::numkong::test {
 
 #if NUMKONG_ARCH_ROCM_
 
+/** A block freed without a stream goes to nobody else while a destroyed stream, which the default
+ *  one doesn't wait for, still has to copy from it. A device block freed on the legacy stream's
+ *  handle, which Python's scratch names, goes behind it without waiting for another one. */
+static error_stats_t test_free_without_stream() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    constexpr std::size_t bytes = 1 << 20;
+    auto const succeeds = [&](hipError_t status) { return stats.expect_true(status == hipSuccess, "HIP failed"); };
+    auto const hold = [](void *) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); };
+    int previous = 0;
+    void *received = nullptr;
+    if (!succeeds(hipGetDevice(&previous)) ||
+        !succeeds(hipSetDevice(static_cast<int>(test_run.settings.device_ordinal))) ||
+        !succeeds(hipMalloc(&received, bytes)))
+        return stats;
+    for (auto const initialize :
+         {nk_allocator_init_device_rocm, nk_allocator_init_pinned_rocm, nk_allocator_init_unified_rocm}) {
+        nk_allocator_t policy;
+        hipStream_t reader = nullptr;
+        if (!stats.expect_status(initialize(&policy)) ||
+            !succeeds(hipStreamCreateWithFlags(&reader, hipStreamNonBlocking)))
+            return stats;
+        void *const block = policy.allocate(bytes, policy.handle, (nk_stream_t)reader);
+        if (!stats.expect_true(block, "no block to read") || !succeeds(hipMemsetAsync(block, 7, bytes, reader)) ||
+            !succeeds(hipLaunchHostFunc(reader, hold, nullptr)) ||
+            !succeeds(hipMemcpyAsync(received, block, bytes, hipMemcpyDefault, reader)) ||
+            !succeeds(hipStreamDestroy(reader)))
+            return stats;
+        policy.free(block, bytes, policy.handle, nullptr);
+
+        void *const next = policy.allocate(bytes, policy.handle, nullptr);
+        nk_u8_t seen = 0;
+        if (!stats.expect_true(next, "no block to write") || !succeeds(hipMemsetAsync(next, 9, bytes, nullptr)) ||
+            !succeeds(hipDeviceSynchronize()) || !succeeds(hipMemcpy(&seen, received, 1, hipMemcpyDeviceToHost)))
+            return stats;
+        policy.free(next, bytes, policy.handle, nullptr);
+        stats.expect_true(seen == 7, "a freed block was written before its last reader ran");
+    }
+
+    nk_allocator_t policy;
+    hipStream_t busy = nullptr;
+    if (!stats.expect_status(nk_allocator_init_device_rocm(&policy)) ||
+        !succeeds(hipStreamCreateWithFlags(&busy, hipStreamNonBlocking)))
+        return stats;
+    void *const block = policy.allocate(bytes, policy.handle, nullptr);
+    if (!stats.expect_true(block, "no block to free") || !succeeds(hipLaunchHostFunc(busy, hold, nullptr)))
+        return stats;
+    policy.free(block, bytes, policy.handle, (nk_stream_t)hipStreamLegacy);
+    stats.expect_true(hipStreamQuery(busy) == hipErrorNotReady, "a free on the legacy stream waited for another one");
+    succeeds(hipStreamSynchronize(busy)), succeeds(hipStreamDestroy(busy));
+    succeeds(hipFree(received));
+    succeeds(hipSetDevice(previous));
+    return stats;
+}
+
 void run_cross_rocm_cases() {
     auto const rocm = nk_cap_rocm_k;
+    run_kernel_case("test_free_without_stream", test_free_without_stream, rocm);
     run_kernel_case("nk_dots_packed_f64_rocm", test_dots_packed<f64_t, rocm_backend_t>, rocm,
                     nk_dots_pack_size_f64_rocm, nk_dots_packed_shape_f64_rocm, nk_dots_pack_f64_rocm,
                     with_workspace(nk_dots_packed_f64_rocm, nk_dots_packed_workspace_f64_rocm));

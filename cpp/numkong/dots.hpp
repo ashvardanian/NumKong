@@ -21,7 +21,7 @@
 #include "numkong/dots.h" // `nk_dots_pack_size_bf16_best`
 #include "numkong/sets.h" // `nk_hammings_packed_u1_best`
 
-#include "numkong/devices.hpp" // `default_capabilities`
+#include "numkong/devices.hpp" // `stream`
 #include "numkong/tensor.hpp"  // `matrix_view`
 
 namespace ashvardanian::numkong {
@@ -30,17 +30,17 @@ namespace ashvardanian::numkong {
  *  @brief Estimates the memory requirements for packed B matrix.
  *  @param[in] columns Number of rows in B (n)
  *  @param[in] depth Number of dimensions per row (k)
- *  @param[in] capabilities Capabilities to pick from.
- *  @return Size in bytes of the pack @c dots_pack writes with the same @p capabilities
+ *  @param[in] stream The stream of the pack's allocator, the CPU's by default.
+ *  @return Size in bytes of the pack @c dots_pack writes with the same @p stream
  *
  *  @tparam value_type_ The input type, a plain dtype or a block-scaled format.
  */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<std::size_t> dots_pack_size(std::size_t columns, std::size_t depth,
-                                     nk_capability_t capabilities = default_capabilities()) noexcept {
-    auto const call = [columns, depth, capabilities](auto kernel) {
+                                     stream<vendor_> const &stream = {}) noexcept {
+    auto const call = [columns, depth, &stream](auto kernel) {
         nk_workspace_t workspace {};
-        status_t const status = static_cast<status_t>(kernel(columns, depth, capabilities, &workspace));
+        status_t const status = static_cast<status_t>(kernel(columns, depth, stream.capabilities(), &workspace));
         return expected<std::size_t> {static_cast<std::size_t>(workspace.device.fastest_bytes), status};
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_dots_pack_size_f64_best);
@@ -93,9 +93,9 @@ constexpr bool dots_rows_supported_(a_dots_matrix_of_<value_type_> auto const &i
  *  @tparam allocator_type_ Allocator rebound to @c byte_t for one aligned buffer.
  *
  *  A matrix B of shape @b [columns,depth] supplies the columns of A × Bᵀ. The kernel packs
- *  B in panels for its target and records the dimensions in the header. Use the same
- *  capabilities for sizing, packing and computing. The input can go away once packing
- *  completes. Keep the packed buffer alive until the last consumer finishes.
+ *  B in panels for the device of the allocator's stream and records the dimensions in the
+ *  header. The input can go away once packing completes. Keep the packed buffer alive
+ *  until the last consumer finishes.
  *
  *  @code{.cpp}
  *  auto [b, b_status] = nk::matrix<nk::f32_t>::zeros({256, 512});
@@ -116,8 +116,8 @@ class dots_packed_matrix {
 
     template <a_numeric_dtype pack_value_type_, typename pack_allocator_type_,
               a_dots_matrix_of_<pack_value_type_> matrix_type_>
-    friend status_t dots_pack(matrix_type_ const &, dots_packed_matrix<pack_value_type_, pack_allocator_type_> &,
-                              nk_capability_t, nk_stream_t) noexcept;
+    friend status_t dots_pack(matrix_type_ const &,
+                              dots_packed_matrix<pack_value_type_, pack_allocator_type_> &) noexcept;
 
   public:
     using value_type = value_type_;
@@ -136,30 +136,36 @@ class dots_packed_matrix {
     /** Borrows the buffer in the allocator's address space for a raw kernel call. */
     void const *data() const noexcept { return storage_.data(); }
 
+    /** The allocator, whose stream decides the layout and the device of the pack. */
+    allocator_type get_allocator() const noexcept { return allocator_type(storage_.get_allocator()); }
+
     /** Bytes occupied by the packed data, including headers and alignment padding. */
     std::size_t size_bytes() const noexcept { return storage_.size_bytes(); }
 
     /** Storage available to @c dots_pack without moving the buffer. */
     std::size_t capacity_bytes() const noexcept { return storage_.capacity(); }
 
-    /** Grows the buffer to at least @p bytes while preserving the current pack. Copying a
-     *  live pack requires host-accessible storage and all prior reads and writes to finish.
-     *  A failed allocation leaves the pack untouched. */
-    status_t reserve(std::size_t bytes) noexcept { return storage_.reserve(bytes); }
+    /** Grows the buffer to at least @p bytes while preserving the current pack, which the host
+     *  copies once all prior reads and writes finish. A failed allocation leaves it untouched. */
+    status_t reserve(std::size_t bytes) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return storage_.reserve(bytes);
+    }
 };
 
 /** Reads B's row count and depth from the packed header. An empty owner returns
- *  @c unexpected_dimensions_k. On a GPU this waits for @p stream outside graph capture,
- *  and a readback during graph capture returns @c device_code_mismatch_k. */
+ *  @c unexpected_dimensions_k. On a GPU this waits for the allocator's stream outside graph
+ *  capture, and a readback during graph capture returns @c device_code_mismatch_k. */
 template <a_numeric_dtype value_type_, typename allocator_type_>
-expected<dots_packed_shape_t> dots_packed_shape(dots_packed_matrix<value_type_, allocator_type_> const &packed,
-                                                nk_capability_t capabilities = default_capabilities(),
-                                                nk_stream_t stream = nullptr) noexcept {
+expected<dots_packed_shape_t> dots_packed_shape(
+    dots_packed_matrix<value_type_, allocator_type_> const &packed) noexcept {
     if (packed.empty()) return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&packed, capabilities, stream](auto kernel) {
+    auto const stream = allocator_stream_(packed.get_allocator());
+    auto const call = [&packed, &stream](auto kernel) {
         dots_packed_shape_t shape {};
         status_t const status = static_cast<status_t>(
-            kernel(packed.data(), &shape.columns, &shape.depth, capabilities, stream));
+            kernel(packed.data(), &shape.columns, &shape.depth, stream.capabilities(), stream.get()));
         return expected<dots_packed_shape_t> {shape, status};
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_dots_packed_shape_f64_best);
@@ -190,8 +196,6 @@ expected<dots_packed_shape_t> dots_packed_shape(dots_packed_matrix<value_type_, 
  *  @param[in] b A @b [columns,depth] view with contiguous rows, or for @c f32_t, @c f16_t and
  *      @c bf16_t with contiguous columns, like a @c transpose() view.
  *  @param[out] packed The owner to pack into, reusing its storage when it is large enough.
- *  @param[in] capabilities Capabilities to pack for, which every consumer of the pack uses too.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *
  *  Rows must have contiguous values and a nonnegative pitch, or for @c f32_t, @c f16_t and
  *  @c bf16_t the columns may, which packs through @c nk_dots_pack_transposed_* without a copy.
@@ -200,28 +204,28 @@ expected<dots_packed_shape_t> dots_packed_shape(dots_packed_matrix<value_type_, 
  *  For asynchronous packing, keep B and every scale device-accessible until the read completes.
  *
  *  Finish all reads of the previous contents before overwriting them. A failed allocation
- *  preserves the previous pack. If the pack kernel fails, the owner becomes empty but retains
- *  its storage. Use the same capabilities for packing and every product or distance computed
- *  from this owner.
+ *  preserves the previous pack. If the pack kernel fails, the owner becomes empty but retains its
+ *  storage. The pack is laid out for the allocator's stream and packed on it, so every product and
+ *  distance computed from this owner takes that stream or another on the same device.
  */
 template <a_numeric_dtype value_type_, typename allocator_type_, a_dots_matrix_of_<value_type_> matrix_type_>
-status_t dots_pack(matrix_type_ const &b, dots_packed_matrix<value_type_, allocator_type_> &packed,
-                   nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+status_t dots_pack(matrix_type_ const &b, dots_packed_matrix<value_type_, allocator_type_> &packed) noexcept {
+    auto const stream = allocator_stream_(packed.get_allocator());
     constexpr bool transposable = std::is_same_v<value_type_, f32_t> || std::is_same_v<value_type_, f16_t> ||
                                   std::is_same_v<value_type_, bf16_t>;
     bool const rows = dots_rows_supported_<value_type_>(b);
     bool const transposed = transposable && !rows && b.rank() == 2 && b.stride_bytes(0) == sizeof(value_type_) &&
                             b.stride_bytes(1) >= 0;
     if (!rows && !transposed) return status_t::unexpected_dimensions_k;
-    auto const [bytes, size_status] = dots_pack_size<value_type_>(b.extent(0), b.extent(1), capabilities);
+    auto const [bytes, size_status] = dots_pack_size<value_type_>(b.extent(0), b.extent(1), stream);
     if (failed(size_status)) return size_status;
-    if (status_t const status = packed.storage_.reserve(bytes); failed(status)) return status;
-    if (status_t const status = packed.storage_.resize(bytes); failed(status)) return status;
+    if (status_t const status = packed.storage_.resize_uninitialized(bytes, stream.get()); failed(status))
+        return status;
     auto const b_stride = b.stride_bytes(transposed ? 1 : 0);
-    auto const call = [&b, &packed, b_stride, capabilities, stream](auto kernel) {
+    auto const call = [&b, &packed, b_stride, &stream](auto kernel) {
         status_t const status = static_cast<status_t>(kernel(b.raw_values_data(), b.extent(0), b.extent(1), b_stride,
-                                                             packed.storage_.data(), 0, b.extent(0), capabilities,
-                                                             stream));
+                                                             packed.storage_.data(), 0, b.extent(0),
+                                                             stream.capabilities(), stream.get()));
         if (failed(status)) packed.storage_.clear();
         return status;
     };
@@ -252,13 +256,13 @@ status_t dots_pack(matrix_type_ const &b, dots_packed_matrix<value_type_, alloca
 }
 
 /** Reports the scratch @c dots_packed accepts, all zero when it never takes any. */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> dots_packed_workspace(std::size_t rows, std::size_t columns, std::size_t depth,
-                                               nk_capability_t capabilities = default_capabilities(),
-                                               nk_stream_t stream = nullptr) noexcept {
-    auto const call = [rows, columns, depth, capabilities, stream](auto kernel) {
+                                               stream<vendor_> const &stream = {}) noexcept {
+    auto const call = [rows, columns, depth, &stream](auto kernel) {
         nk_workspace_t workspace {};
-        status_t const status = static_cast<status_t>(kernel(rows, columns, depth, &workspace, capabilities, stream));
+        status_t const status = static_cast<status_t>(
+            kernel(rows, columns, depth, &workspace, stream.capabilities(), stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_dots_packed_workspace_f64_best);
@@ -286,15 +290,13 @@ expected<nk_workspace_t> dots_packed_workspace(std::size_t rows, std::size_t col
 
 /** Reports the scratch @c dots_symmetric accepts for the result rows from @p rows_begin up to
  *  @p rows_end, clamped to @p vector_count, all zero when it never takes any. */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> dots_symmetric_workspace(std::size_t vector_count, std::size_t depth, std::size_t rows_begin,
-                                                  std::size_t rows_end,
-                                                  nk_capability_t capabilities = default_capabilities(),
-                                                  nk_stream_t stream = nullptr) noexcept {
-    auto const call = [vector_count, depth, rows_begin, rows_end, capabilities, stream](auto kernel) {
+                                                  std::size_t rows_end, stream<vendor_> const &stream = {}) noexcept {
+    auto const call = [vector_count, depth, rows_begin, rows_end, &stream](auto kernel) {
         nk_workspace_t workspace {};
         status_t const status = static_cast<status_t>(
-            kernel(vector_count, depth, rows_begin, rows_end, &workspace, capabilities, stream));
+            kernel(vector_count, depth, rows_begin, rows_end, &workspace, stream.capabilities(), stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_dots_symmetric_workspace_f64_best);
@@ -325,13 +327,13 @@ expected<nk_workspace_t> dots_symmetric_workspace(std::size_t vector_count, std:
 }
 
 /** Reports the scratch @c hammings_packed accepts, all zero when it never takes any. */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> hammings_packed_workspace(std::size_t rows, std::size_t columns, std::size_t depth,
-                                                   nk_capability_t capabilities = default_capabilities(),
-                                                   nk_stream_t stream = nullptr) noexcept {
-    auto const call = [rows, columns, depth, capabilities, stream](auto kernel) {
+                                                   stream<vendor_> const &stream = {}) noexcept {
+    auto const call = [rows, columns, depth, &stream](auto kernel) {
         nk_workspace_t workspace {};
-        status_t const status = static_cast<status_t>(kernel(rows, columns, depth, &workspace, capabilities, stream));
+        status_t const status = static_cast<status_t>(
+            kernel(rows, columns, depth, &workspace, stream.capabilities(), stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, u1x8_t>) return call(nk_hammings_packed_workspace_u1_best);
@@ -339,13 +341,13 @@ expected<nk_workspace_t> hammings_packed_workspace(std::size_t rows, std::size_t
 }
 
 /** Reports the scratch @c jaccards_packed accepts, all zero when it never takes any. */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> jaccards_packed_workspace(std::size_t rows, std::size_t columns, std::size_t depth,
-                                                   nk_capability_t capabilities = default_capabilities(),
-                                                   nk_stream_t stream = nullptr) noexcept {
-    auto const call = [rows, columns, depth, capabilities, stream](auto kernel) {
+                                                   stream<vendor_> const &stream = {}) noexcept {
+    auto const call = [rows, columns, depth, &stream](auto kernel) {
         nk_workspace_t workspace {};
-        status_t const status = static_cast<status_t>(kernel(rows, columns, depth, &workspace, capabilities, stream));
+        status_t const status = static_cast<status_t>(
+            kernel(rows, columns, depth, &workspace, stream.capabilities(), stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, u1x8_t>) return call(nk_jaccards_packed_workspace_u1_best);
@@ -353,15 +355,14 @@ expected<nk_workspace_t> jaccards_packed_workspace(std::size_t rows, std::size_t
 }
 
 /** Reports the scratch @c hammings_symmetric accepts, as @c dots_symmetric_workspace does. */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> hammings_symmetric_workspace(std::size_t vector_count, std::size_t depth,
                                                       std::size_t rows_begin, std::size_t rows_end,
-                                                      nk_capability_t capabilities = default_capabilities(),
-                                                      nk_stream_t stream = nullptr) noexcept {
-    auto const call = [vector_count, depth, rows_begin, rows_end, capabilities, stream](auto kernel) {
+                                                      stream<vendor_> const &stream = {}) noexcept {
+    auto const call = [vector_count, depth, rows_begin, rows_end, &stream](auto kernel) {
         nk_workspace_t workspace {};
         status_t const status = static_cast<status_t>(
-            kernel(vector_count, depth, rows_begin, rows_end, &workspace, capabilities, stream));
+            kernel(vector_count, depth, rows_begin, rows_end, &workspace, stream.capabilities(), stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, u1x8_t>) return call(nk_hammings_symmetric_workspace_u1_best);
@@ -369,15 +370,14 @@ expected<nk_workspace_t> hammings_symmetric_workspace(std::size_t vector_count, 
 }
 
 /** Reports the scratch @c jaccards_symmetric accepts, as @c dots_symmetric_workspace does. */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> jaccards_symmetric_workspace(std::size_t vector_count, std::size_t depth,
                                                       std::size_t rows_begin, std::size_t rows_end,
-                                                      nk_capability_t capabilities = default_capabilities(),
-                                                      nk_stream_t stream = nullptr) noexcept {
-    auto const call = [vector_count, depth, rows_begin, rows_end, capabilities, stream](auto kernel) {
+                                                      stream<vendor_> const &stream = {}) noexcept {
+    auto const call = [vector_count, depth, rows_begin, rows_end, &stream](auto kernel) {
         nk_workspace_t workspace {};
         status_t const status = static_cast<status_t>(
-            kernel(vector_count, depth, rows_begin, rows_end, &workspace, capabilities, stream));
+            kernel(vector_count, depth, rows_begin, rows_end, &workspace, stream.capabilities(), stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, u1x8_t>) return call(nk_jaccards_symmetric_workspace_u1_best);
@@ -394,8 +394,7 @@ expected<nk_workspace_t> jaccards_symmetric_workspace(std::size_t vector_count, 
  *  @param[in] rows_end Row of C after the last to compute, clamped to the row count.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
  *      @c dots_symmetric_workspace record accepts.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return @c unexpected_dimensions_k unless the output is square over the input rows.
  *
  *  Writes the upper triangle of rows from @p rows_begin up to @p rows_end, leaving other cells as
@@ -404,18 +403,20 @@ expected<nk_workspace_t> jaccards_symmetric_workspace(std::size_t vector_count, 
  *  @tparam dtype_ The input type, when the storage is raw.
  */
 template <typename dtype_ = void, typename input_matrix_, a_numeric_dtype value_type_ = dtype_of<input_matrix_, dtype_>,
-          a_mutable_matrix_of<typename value_type_::dot_result_t> output_matrix_>
+          a_mutable_matrix_of<typename value_type_::dot_result_t> output_matrix_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
     requires a_dots_matrix_of_<input_matrix_, value_type_>
 status_t dots_symmetric(input_matrix_ const &input, output_matrix_ &&output, std::size_t rows_begin,
                         std::size_t rows_end, std::span<byte_t> workspace,
-                        nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+                        stream<vendor_> const &stream = {}) noexcept {
     if (!dots_rows_supported_<value_type_>(input) || !is_row_major(output) || output.extent(0) != input.extent(0) ||
         output.extent(1) != input.extent(0))
         return status_t::unexpected_dimensions_k;
-    auto const call = [&input, &output, rows_begin, rows_end, &workspace, capabilities, stream](auto kernel) {
-        return static_cast<status_t>(kernel(
-            input.raw_values_data(), input.extent(0), input.extent(1), input.stride_bytes(0), output.raw_values_data(),
-            output.stride_bytes(0), rows_begin, rows_end, workspace.data(), workspace.size(), capabilities, stream));
+    auto const call = [&input, &output, rows_begin, rows_end, &workspace, &stream](auto kernel) {
+        return static_cast<status_t>(kernel(input.raw_values_data(), input.extent(0), input.extent(1),
+                                            input.stride_bytes(0), output.raw_values_data(), output.stride_bytes(0),
+                                            rows_begin, rows_end, workspace.data(), workspace.size(),
+                                            stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_dots_symmetric_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_dots_symmetric_f32_best);
@@ -448,8 +449,7 @@ status_t dots_symmetric(input_matrix_ const &input, output_matrix_ &&output, std
  *  @param[in] rows_end Row of C after the last to compute, clamped to the row count.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
  *      @c hammings_symmetric_workspace record accepts.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return @c unexpected_dimensions_k unless the output is square over the input rows.
  *
  *  Writes the upper triangle of rows from @p rows_begin up to @p rows_end, leaving other cells as
@@ -458,19 +458,20 @@ status_t dots_symmetric(input_matrix_ const &input, output_matrix_ &&output, std
  *  @tparam dtype_ The input type, when the storage is raw.
  */
 template <typename dtype_ = void, typename input_matrix_, a_numeric_dtype value_type_ = dtype_of<input_matrix_, dtype_>,
-          a_mutable_matrix_of<typename value_type_::hamming_result_t> output_matrix_>
+          a_mutable_matrix_of<typename value_type_::hamming_result_t> output_matrix_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
     requires a_dots_matrix_of_<input_matrix_, value_type_>
 status_t hammings_symmetric(input_matrix_ const &input, output_matrix_ &&output, std::size_t rows_begin,
                             std::size_t rows_end, std::span<byte_t> workspace,
-                            nk_capability_t capabilities = default_capabilities(),
-                            nk_stream_t stream = nullptr) noexcept {
+                            stream<vendor_> const &stream = {}) noexcept {
     if (!dots_rows_supported_<value_type_>(input) || !is_row_major(output) || output.extent(0) != input.extent(0) ||
         output.extent(1) != input.extent(0))
         return status_t::unexpected_dimensions_k;
-    auto const call = [&input, &output, rows_begin, rows_end, &workspace, capabilities, stream](auto kernel) {
-        return static_cast<status_t>(kernel(
-            input.raw_values_data(), input.extent(0), input.extent(1), input.stride_bytes(0), output.raw_values_data(),
-            output.stride_bytes(0), rows_begin, rows_end, workspace.data(), workspace.size(), capabilities, stream));
+    auto const call = [&input, &output, rows_begin, rows_end, &workspace, &stream](auto kernel) {
+        return static_cast<status_t>(kernel(input.raw_values_data(), input.extent(0), input.extent(1),
+                                            input.stride_bytes(0), output.raw_values_data(), output.stride_bytes(0),
+                                            rows_begin, rows_end, workspace.data(), workspace.size(),
+                                            stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, u1x8_t>) return call(nk_hammings_symmetric_u1_best);
     else static_assert(false, "nk_hammings_symmetric has no kernel for this dtype");
@@ -484,8 +485,7 @@ status_t hammings_symmetric(input_matrix_ const &input, output_matrix_ &&output,
  *  @param[in] rows_end Row of C after the last to compute, clamped to the row count.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
  *      @c jaccards_symmetric_workspace record accepts.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return @c unexpected_dimensions_k unless the output is square over the input rows.
  *
  *  Writes the upper triangle of rows @p rows_begin up to @p rows_end and leaves the other cells.
@@ -493,19 +493,20 @@ status_t hammings_symmetric(input_matrix_ const &input, output_matrix_ &&output,
  *  @tparam dtype_ The input type, when the storage is raw.
  */
 template <typename dtype_ = void, typename input_matrix_, a_numeric_dtype value_type_ = dtype_of<input_matrix_, dtype_>,
-          a_mutable_matrix_of<typename value_type_::jaccard_result_t> output_matrix_>
+          a_mutable_matrix_of<typename value_type_::jaccard_result_t> output_matrix_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
     requires a_dots_matrix_of_<input_matrix_, value_type_>
 status_t jaccards_symmetric(input_matrix_ const &input, output_matrix_ &&output, std::size_t rows_begin,
                             std::size_t rows_end, std::span<byte_t> workspace,
-                            nk_capability_t capabilities = default_capabilities(),
-                            nk_stream_t stream = nullptr) noexcept {
+                            stream<vendor_> const &stream = {}) noexcept {
     if (!dots_rows_supported_<value_type_>(input) || !is_row_major(output) || output.extent(0) != input.extent(0) ||
         output.extent(1) != input.extent(0))
         return status_t::unexpected_dimensions_k;
-    auto const call = [&input, &output, rows_begin, rows_end, &workspace, capabilities, stream](auto kernel) {
-        return static_cast<status_t>(kernel(
-            input.raw_values_data(), input.extent(0), input.extent(1), input.stride_bytes(0), output.raw_values_data(),
-            output.stride_bytes(0), rows_begin, rows_end, workspace.data(), workspace.size(), capabilities, stream));
+    auto const call = [&input, &output, rows_begin, rows_end, &workspace, &stream](auto kernel) {
+        return static_cast<status_t>(kernel(input.raw_values_data(), input.extent(0), input.extent(1),
+                                            input.stride_bytes(0), output.raw_values_data(), output.stride_bytes(0),
+                                            rows_begin, rows_end, workspace.data(), workspace.size(),
+                                            stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, u1x8_t>) return call(nk_jaccards_symmetric_u1_best);
     else static_assert(false, "nk_jaccards_symmetric has no kernel for this dtype");
@@ -518,28 +519,31 @@ status_t jaccards_symmetric(input_matrix_ const &input, output_matrix_ &&output,
 /**
  *  @brief Packed dot products: C = A × Bᵀ, with B packed.
  *  @param[in] a Matrix A of shape @b [rows,depth], with contiguous rows.
- *  @param[in] packed_b The right operand, packed by @c dots_pack for the same @p capabilities.
+ *  @param[in] packed_b The right operand, packed by @c dots_pack for the device of @p stream.
  *  @param[out] c Output matrix C of shape @b [rows,columns].
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
  *      @c dots_packed_workspace record accepts.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
- *  @return @c unexpected_dimensions_k when the views disagree; the kernel refuses a pack of
- *      another shape on the CPU, and a GPU launch trusts it.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
+ *  @return @c unexpected_dimensions_k when the views disagree and @c missing_kernel_k for a pack of
+ *      another device's capabilities; the kernel refuses a pack of another shape on the CPU, and a
+ *      GPU launch trusts it.
  *
  *  Supply a @c scaled_tensor_view for block-scaled A, just as for B in @c dots_pack.
  */
 template <a_numeric_dtype value_type_, typename packed_allocator_type_, a_dots_matrix_of_<value_type_> input_matrix_,
-          a_mutable_matrix_of<typename value_type_::dot_result_t> output_matrix_>
+          a_mutable_matrix_of<typename value_type_::dot_result_t> output_matrix_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
+    requires(vendor_ == allocator_vendor_<packed_allocator_type_>())
 status_t dots_packed(input_matrix_ const &a, dots_packed_matrix<value_type_, packed_allocator_type_> const &packed_b,
-                     output_matrix_ &&c, std::span<byte_t> workspace,
-                     nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+                     output_matrix_ &&c, std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
     if (packed_b.empty() || !dots_rows_supported_<value_type_>(a) || !is_row_major(c) || c.extent(0) != a.extent(0))
         return status_t::unexpected_dimensions_k;
-    auto const call = [&a, &packed_b, &c, &workspace, capabilities, stream](auto kernel) {
+    if (stream.capabilities() != allocator_stream_(packed_b.get_allocator()).capabilities())
+        return status_t::missing_kernel_k;
+    auto const call = [&a, &packed_b, &c, &workspace, &stream](auto kernel) {
         return static_cast<status_t>(kernel(a.raw_values_data(), packed_b.data(), c.raw_values_data(), a.extent(0),
                                             c.extent(1), a.extent(1), a.stride_bytes(0), c.stride_bytes(0),
-                                            workspace.data(), workspace.size(), capabilities, stream));
+                                            workspace.data(), workspace.size(), stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_dots_packed_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_dots_packed_f32_best);
@@ -567,29 +571,32 @@ status_t dots_packed(input_matrix_ const &a, dots_packed_matrix<value_type_, pac
 /**
  *  @brief Packed Hamming distances: C[i,j] = hamming(A[i], B[j]), with B packed.
  *  @param[in] a Matrix A of shape @b [rows,depth], with contiguous rows.
- *  @param[in] packed_b The right operand, packed by @c dots_pack for the same @p capabilities.
+ *  @param[in] packed_b The right operand, packed by @c dots_pack for the device of @p stream.
  *  @param[out] c Output matrix C of shape @b [rows,columns].
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
  *      @c hammings_packed_workspace record accepts.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
- *  @return @c unexpected_dimensions_k when the views disagree; the kernel refuses a pack of
- *      another shape on the CPU, and a GPU launch trusts it.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
+ *  @return @c unexpected_dimensions_k when the views disagree and @c missing_kernel_k for a pack of
+ *      another device's capabilities; the kernel refuses a pack of another shape on the CPU, and a
+ *      GPU launch trusts it.
  *
  *  For @c u1x8_t inputs, distances are exact bit counts, returned as @c u32_t.
  */
 template <a_numeric_dtype value_type_, typename packed_allocator_type_, a_dots_matrix_of_<value_type_> input_matrix_,
-          a_mutable_matrix_of<typename value_type_::hamming_result_t> output_matrix_>
+          a_mutable_matrix_of<typename value_type_::hamming_result_t> output_matrix_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
+    requires(vendor_ == allocator_vendor_<packed_allocator_type_>())
 status_t hammings_packed(input_matrix_ const &a,
                          dots_packed_matrix<value_type_, packed_allocator_type_> const &packed_b, output_matrix_ &&c,
-                         std::span<byte_t> workspace, nk_capability_t capabilities = default_capabilities(),
-                         nk_stream_t stream = nullptr) noexcept {
+                         std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
     if (packed_b.empty() || !dots_rows_supported_<value_type_>(a) || !is_row_major(c) || c.extent(0) != a.extent(0))
         return status_t::unexpected_dimensions_k;
-    auto const call = [&a, &packed_b, &c, &workspace, capabilities, stream](auto kernel) {
+    if (stream.capabilities() != allocator_stream_(packed_b.get_allocator()).capabilities())
+        return status_t::missing_kernel_k;
+    auto const call = [&a, &packed_b, &c, &workspace, &stream](auto kernel) {
         return static_cast<status_t>(kernel(a.raw_values_data(), packed_b.data(), c.raw_values_data(), a.extent(0),
                                             c.extent(1), a.extent(1), a.stride_bytes(0), c.stride_bytes(0),
-                                            workspace.data(), workspace.size(), capabilities, stream));
+                                            workspace.data(), workspace.size(), stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, u1x8_t>) return call(nk_hammings_packed_u1_best);
     else static_assert(false, "nk_hammings_packed has no kernel for this dtype");
@@ -598,40 +605,43 @@ status_t hammings_packed(input_matrix_ const &a,
 /**
  *  @brief Packed Jaccard distances: C[i,j] = jaccard(A[i], B[j]), with B packed.
  *  @param[in] a Matrix A of shape @b [rows,depth], with contiguous rows.
- *  @param[in] packed_b The right operand, packed by @c dots_pack for the same @p capabilities.
+ *  @param[in] packed_b The right operand, packed by @c dots_pack for the device of @p stream.
  *  @param[out] c Output matrix C of shape @b [rows,columns].
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
  *      @c jaccards_packed_workspace record accepts.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
- *  @return @c unexpected_dimensions_k when the views disagree; the kernel refuses a pack of
- *      another shape on the CPU, and a GPU launch trusts it.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
+ *  @return @c unexpected_dimensions_k when the views disagree and @c missing_kernel_k for a pack of
+ *      another device's capabilities; the kernel refuses a pack of another shape on the CPU, and a
+ *      GPU launch trusts it.
  */
 template <a_numeric_dtype value_type_, typename packed_allocator_type_, a_dots_matrix_of_<value_type_> input_matrix_,
-          a_mutable_matrix_of<typename value_type_::jaccard_result_t> output_matrix_>
+          a_mutable_matrix_of<typename value_type_::jaccard_result_t> output_matrix_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
+    requires(vendor_ == allocator_vendor_<packed_allocator_type_>())
 status_t jaccards_packed(input_matrix_ const &a,
                          dots_packed_matrix<value_type_, packed_allocator_type_> const &packed_b, output_matrix_ &&c,
-                         std::span<byte_t> workspace, nk_capability_t capabilities = default_capabilities(),
-                         nk_stream_t stream = nullptr) noexcept {
+                         std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
     if (packed_b.empty() || !dots_rows_supported_<value_type_>(a) || !is_row_major(c) || c.extent(0) != a.extent(0))
         return status_t::unexpected_dimensions_k;
-    auto const call = [&a, &packed_b, &c, &workspace, capabilities, stream](auto kernel) {
+    if (stream.capabilities() != allocator_stream_(packed_b.get_allocator()).capabilities())
+        return status_t::missing_kernel_k;
+    auto const call = [&a, &packed_b, &c, &workspace, &stream](auto kernel) {
         return static_cast<status_t>(kernel(a.raw_values_data(), packed_b.data(), c.raw_values_data(), a.extent(0),
                                             c.extent(1), a.extent(1), a.stride_bytes(0), c.stride_bytes(0),
-                                            workspace.data(), workspace.size(), capabilities, stream));
+                                            workspace.data(), workspace.size(), stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, u1x8_t>) return call(nk_jaccards_packed_u1_best);
     else static_assert(false, "nk_jaccards_packed has no kernel for this dtype");
 }
 
 /** Reports the scratch @c dots_packed_gradients accepts, all zero when it never takes any. */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> dots_packed_gradients_workspace(std::size_t rows, std::size_t columns, std::size_t depth,
-                                                         nk_capability_t capabilities = default_capabilities(),
-                                                         nk_stream_t stream = nullptr) noexcept {
-    auto const call = [rows, columns, depth, capabilities, stream](auto kernel) {
+                                                         stream<vendor_> const &stream = {}) noexcept {
+    auto const call = [rows, columns, depth, &stream](auto kernel) {
         nk_workspace_t workspace {};
-        status_t const status = static_cast<status_t>(kernel(rows, columns, depth, &workspace, capabilities, stream));
+        status_t const status = static_cast<status_t>(
+            kernel(rows, columns, depth, &workspace, stream.capabilities(), stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_dots_packed_gradients_workspace_f16_best);
@@ -646,8 +656,7 @@ expected<nk_workspace_t> dots_packed_gradients_workspace(std::size_t rows, std::
  *  @param[out] b_gradient F32 gradient of B, of shape @b [columns,depth], overwritten.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
  *      @c dots_packed_gradients_workspace record accepts.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return @c unexpected_dimensions_k when the views disagree.
  *
  *  Sums run in F32 in row order, as @c nk_dots_packed_gradients_bf16_best documents. The gradient
@@ -657,20 +666,20 @@ expected<nk_workspace_t> dots_packed_gradients_workspace(std::size_t rows, std::
  *  @tparam dtype_ The input type of A, when the storage is raw.
  */
 template <typename dtype_ = void, a_const_matrix_of<f32_t> gradient_matrix_, typename input_matrix_,
-          a_numeric_dtype value_type_ = dtype_of<input_matrix_, dtype_>, a_mutable_matrix_of<f32_t> output_matrix_>
+          a_numeric_dtype value_type_ = dtype_of<input_matrix_, dtype_>, a_mutable_matrix_of<f32_t> output_matrix_,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
     requires a_dots_matrix_of_<input_matrix_, value_type_>
 status_t dots_packed_gradients(gradient_matrix_ const &c_gradient, input_matrix_ const &a, output_matrix_ &&b_gradient,
-                               std::span<byte_t> workspace, nk_capability_t capabilities = default_capabilities(),
-                               nk_stream_t stream = nullptr) noexcept {
+                               std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
     if (!is_row_major(c_gradient) || !dots_rows_supported_<value_type_>(a) || !is_row_major(b_gradient) ||
         c_gradient.extent(0) != a.extent(0) || b_gradient.extent(0) != c_gradient.extent(1) ||
         b_gradient.extent(1) != a.extent(1))
         return status_t::unexpected_dimensions_k;
-    auto const call = [&c_gradient, &a, &b_gradient, &workspace, capabilities, stream](auto kernel) {
-        return static_cast<status_t>(
-            kernel(c_gradient.raw_values_data(), a.raw_values_data(), b_gradient.raw_values_data(), a.extent(0),
-                   c_gradient.extent(1), a.extent(1), c_gradient.stride_bytes(0), a.stride_bytes(0),
-                   b_gradient.stride_bytes(0), workspace.data(), workspace.size(), capabilities, stream));
+    auto const call = [&c_gradient, &a, &b_gradient, &workspace, &stream](auto kernel) {
+        return static_cast<status_t>(kernel(
+            c_gradient.raw_values_data(), a.raw_values_data(), b_gradient.raw_values_data(), a.extent(0),
+            c_gradient.extent(1), a.extent(1), c_gradient.stride_bytes(0), a.stride_bytes(0),
+            b_gradient.stride_bytes(0), workspace.data(), workspace.size(), stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_dots_packed_gradients_f16_best);
     else if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_dots_packed_gradients_bf16_best);

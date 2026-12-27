@@ -44,7 +44,7 @@
 #include <cstdlib> // `std::abort`, `std::exit`, `std::getenv`, `std::strtod`
 #include <cstring> // `std::strcmp`, `std::strncmp`
 
-#include <algorithm>    // `std::clamp`, `std::equal`
+#include <algorithm>    // `std::clamp`, `std::equal`, `std::find_if`
 #include <array>        // `std::array`
 #include <bit>          // `std::bit_floor`
 #include <charconv>     // `std::from_chars`
@@ -90,9 +90,9 @@
 
 #include "numkong/capabilities.h" // `nk_capabilities_name`, `NUMKONG_VERSION_MAJOR`
 #include "numkong/types.hpp"      // `f32_t`
-#include "numkong/memory.hpp"     // `allocator`
+#include "numkong/memory.hpp"     // `aligned_allocator`
 #include "numkong/tensor.hpp"     // `row`
-#include "numkong/devices.hpp" // `nk::device_t`, `nk::stream_t`
+#include "numkong/devices.hpp"    // `nk::cuda_stream_t`
 #include "numkong/cast.hpp"    // `nk::cast`
 #include "numkong/random.hpp"  // `fill_uniform`
 
@@ -283,40 +283,41 @@ inline nk_capability_t capabilities_compiled_cpu() noexcept {
 
 #pragma region Bench Settings
 
-/** A requested GPU, before checking whether its runtime and ordinal are available. */
-struct device_selection_t {
-    nk::device_kind_t backend;
+/** One GPU vendor by its mask constant, its name in @c NUMWARS_DEVICES and its C query. */
+struct gpu_vendor_t {
+    nk_capability_t capability;
+    std::string_view name;
+    nk_status_t (*enabled)(nk_size_t, nk_capability_t *);
+};
+
+inline gpu_vendor_t const gpu_vendors[] = {
+    {nk_cap_cuda_k, "cuda", nk_capabilities_enabled_cuda},
+    {nk_cap_rocm_k, "rocm", nk_capabilities_enabled_rocm},
+    {nk_cap_metal_k, "metal", nk_capabilities_enabled_metal},
+};
+
+/** One GPU of a vendor by its runtime's ordinal. */
+struct gpu_t {
+    gpu_vendor_t vendor;
     std::size_t ordinal;
 };
 
-inline std::string_view device_name(nk::device_kind_t kind) noexcept {
-    switch (kind) {
-    case nk::device_kind_t::cpu_k: return "cpu";
-    case nk::device_kind_t::cuda_k: return "cuda";
-    case nk::device_kind_t::rocm_k: return "rocm";
-    case nk::device_kind_t::metal_k: return "metal";
-    }
-    return "unrecognized";
-}
-
-inline std::optional<std::vector<device_selection_t>> parse_devices(std::string_view text) {
-    std::vector<device_selection_t> devices;
+inline std::optional<std::vector<gpu_t>> parse_devices(std::string_view text) {
+    std::vector<gpu_t> devices;
     do {
         std::size_t const comma = text.find(',');
         std::string_view const entry = text.substr(0, comma);
         std::size_t const colon = entry.find(':');
         if (colon == std::string_view::npos) return std::nullopt;
         std::string_view const vendor = entry.substr(0, colon);
-        nk::device_kind_t backend;
-        if (vendor == "cuda") backend = nk::device_kind_t::cuda_k;
-        else if (vendor == "rocm") backend = nk::device_kind_t::rocm_k;
-        else if (vendor == "metal") backend = nk::device_kind_t::metal_k;
-        else return std::nullopt;
+        auto const named = std::find_if(std::begin(gpu_vendors), std::end(gpu_vendors),
+                                        [vendor](gpu_vendor_t const &candidate) { return candidate.name == vendor; });
+        if (named == std::end(gpu_vendors)) return std::nullopt;
         std::string_view const number = entry.substr(colon + 1);
         std::size_t ordinal = 0;
         auto const [end, error] = std::from_chars(number.data(), number.data() + number.size(), ordinal);
         if (error != std::errc {} || end != number.data() + number.size()) return std::nullopt;
-        devices.push_back({backend, ordinal});
+        devices.push_back({*named, ordinal});
         if (comma == std::string_view::npos) return devices;
         text.remove_prefix(comma + 1);
     } while (!text.empty());
@@ -327,7 +328,7 @@ inline std::optional<std::vector<device_selection_t>> parse_devices(std::string_
 struct bench_settings_t : common_settings_t {
 
     /** GPUs to time, or every one found when unset. */
-    std::optional<std::vector<device_selection_t>> devices;
+    std::optional<std::vector<gpu_t>> devices;
 
     /** Untimed run ahead of each benchmark. */
     std::chrono::milliseconds warmup = std::chrono::seconds(1);
@@ -438,8 +439,8 @@ inline bench_settings_t read_bench_settings(int argc, char **argv) noexcept {
 /** Prints each setting as "- Name: value", in the grammar it parses from. */
 inline void print(bench_settings_t const &settings) {
     if (settings.devices) {
-        for (device_selection_t const &device : *settings.devices)
-            fmt::println("- Device: {}:{}", device_name(device.backend), device.ordinal);
+        for (gpu_t const &device : *settings.devices)
+            fmt::println("- Device: {}:{}", device.vendor.name, device.ordinal);
     }
     else fmt::println("- Devices: auto");
     fmt::println("- Seed: {}", settings.seed);
@@ -515,12 +516,9 @@ inline void print(machine_t const &machine) {
 #pragma region Devices
 
 struct device_backend_t {
-    nk::device_t device;
+    std::size_t ordinal;
     nk_capability_t capabilities;
-    nk::allocator<char> memory;
-
-    template <typename value_type_>
-    using allocator = nk::allocator<value_type_>;
+    nk_stream_t stream;
 };
 
 template <auto get_device_, auto set_device_>
@@ -714,9 +712,9 @@ void bench_cross_riscv64(bench_settings_t const &env);
 void bench_cross_ppc64(bench_settings_t const &env);
 void bench_cross_wasm(bench_settings_t const &env);
 void bench_cross_loongarch64(bench_settings_t const &env);
-nk::status_t bench_cross_cuda(bench_settings_t const &env, device_backend_t const &runtime);
-nk::status_t bench_cross_rocm(bench_settings_t const &env, device_backend_t const &runtime);
-nk::status_t bench_cross_metal(bench_settings_t const &env, device_backend_t const &runtime);
+nk::status_t bench_cross_cuda(bench_settings_t const &env, std::size_t ordinal);
+nk::status_t bench_cross_rocm(bench_settings_t const &env, std::size_t ordinal);
+nk::status_t bench_cross_metal(bench_settings_t const &env, std::size_t ordinal);
 
 #pragma endregion Families
 

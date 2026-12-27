@@ -41,7 +41,7 @@ extern "C" {
  *
  *  Memory layout:
  *  - If parent == NULL: owns a @c data buffer holding @c capacity elements, on the heap, or in
- *    unified memory after @c copy with @c capabilities
+ *    unified, pinned or device memory after @c copy with @c capabilities
  *  - If parent != NULL: view into parent's memory, @c data points there
  *
  *  Storage lives in a separately heap-allocated buffer, not inline in the object, so `reserve()`
@@ -74,11 +74,16 @@ typedef struct Tensor {
     /** Outstanding buffer-protocol exports; `resize()`/`reserve()` raise @c BufferError if > 0. */
     Py_ssize_t exports;
 
-    /** @c kDLCUDA or @c kDLROCM for GPU memory from @c from_dlpack, else @c kDLCPU. */
+    /** @c kDLCUDA or @c kDLROCM for GPU memory from @c from_dlpack or a device copy, else
+     *  @c kDLCPU. */
     DLDevice device;
 
-    /** The mask an owning tensor's unified @c data came from, or 0 on the heap; unset on views. */
+    /** The mask @c data came from, which a view takes from its source, or 0 on the heap. */
     nk_capability_t capabilities;
+
+    /** The policy, like @c nk_allocator_init_pinned_best , that handed out @c data for
+     *  @c capabilities ; set only with them. */
+    nk_status_t (*memory)(nk_allocator_t *allocator, nk_capability_t capabilities);
 } Tensor;
 
 /**
@@ -223,6 +228,36 @@ static inline int same_device(DLDevice first, DLDevice second) {
     return first.device_type == second.device_type && first.device_id == second.device_id;
 }
 
+/** The baseline capability of the GPU vendor leading @p capabilities, or 0 for the CPU's. */
+static inline nk_capability_t gpu_vendor(nk_capability_t capabilities) {
+    return capabilities >= nk_cap_metal_k  ? nk_cap_metal_k
+           : capabilities >= nk_cap_rocm_k ? nk_cap_rocm_k
+           : capabilities >= nk_cap_cuda_k ? nk_cap_cuda_k
+                                           : 0;
+}
+
+/** The vendor whose device, pinned or unified memory holds @p tensor, as @c gpu_vendor names it. */
+static inline nk_capability_t tensor_vendor(Tensor const *tensor) {
+    return tensor->device.device_type == kDLCUDA   ? nk_cap_cuda_k
+           : tensor->device.device_type == kDLROCM ? nk_cap_rocm_k
+                                                   : gpu_vendor(tensor->capabilities);
+}
+
+/** The Tensor holding a pack, or the pack itself, whose memory is on the heap then. */
+static inline PyObject *PackedBuffer_memory(PackedBuffer const *packed) {
+    return packed->storage ? (PyObject *)packed->storage : (PyObject *)packed;
+}
+
+/**
+ *  @brief Find the one GPU holding any of @p count @p operands or @p out, or the CPU for none.
+ *
+ *  That GPU also reaches the pinned and unified Tensors of its vendor. Any operand, as well as
+ *  @p out , may be NULL or None.
+ *
+ *  @return 1 on success, 0, without a Python exception, where @p device can't reach them all.
+ */
+int operands_device(PyObject *const *operands, size_t count, PyObject *out, DLDevice *device);
+
 /**
  *  @brief Refuse a Tensor in GPU memory, which host code cannot read.
  *  @return 1 for host memory, 0 with a @c BufferError for a CUDA or ROCm tensor.
@@ -246,9 +281,9 @@ int tensor_export_buffer(Tensor *tensor, Py_buffer *view, int flags);
 int device_capabilities(DLDevice device, nk_capability_t *capabilities);
 
 /**
- *  @brief Resolve where a verb over @p count @p operands and @p out runs, all on one device: the
- *      GPU of a device Tensor or of a GPU @p capabilities, keeping its GPU bits and needing @p out,
- *      or else the CPU, keeping @c nk_cap_cpus_k. Operands and @p out may be NULL or None.
+ *  @brief Resolve where a verb over @p count @p operands and @p out runs: the GPU
+ *      @c operands_device finds or that of a GPU @p capabilities, keeping its GPU bits and needing
+ *      @p out, or else the CPU, keeping @c nk_cap_cpus_k. Operands and @p out may be NULL or None.
  *  @return 1 on a GPU, 0 on the CPU, -1 with a Python error set.
  */
 int dispatch_device(PyObject *const *operands, size_t count, PyObject *out, char const *name,

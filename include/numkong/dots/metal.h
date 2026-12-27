@@ -89,14 +89,13 @@ typedef struct {
 typedef struct {
     nk_u64_t b, b_packed, scales, tensor_scale;
     nk_u64_t b_stride, depth_bytes, row_bytes;
-    nk_capability_t capability;
     nk_u32_t column_count, depth, depth_padded_values, columns_begin, columns_end;
     nk_u64_t scales_stride;
     nk_u32_t tensor_present;
 } nk_cross_pack_arguments_metal_t;
 
 nk_static_assert_(sizeof(nk_cross_tile_arguments_metal_t) == 176, nk_cross_tile_arguments_metal_must_be_176_bytes);
-nk_static_assert_(sizeof(nk_cross_pack_arguments_metal_t) == 104, nk_cross_pack_arguments_metal_must_be_104_bytes);
+nk_static_assert_(sizeof(nk_cross_pack_arguments_metal_t) == 96, nk_cross_pack_arguments_metal_must_be_96_bytes);
 nk_static_assert_(offsetof(nk_cross_tile_arguments_metal_t, a_stride) == 56,
                   nk_cross_tile_arguments_metal_must_open_with_7_addresses);
 nk_static_assert_(offsetof(nk_cross_pack_arguments_metal_t, b_stride) == 32,
@@ -132,10 +131,9 @@ NUMKONG_INLINE nk_size_t nk_cross_pack_size_metal_(nk_size_t columns, nk_size_t 
     return sizeof(nk_cross_packed_buffer_header_t) + body_bytes + norms_bytes;
 }
 
-/** Synchronizes, then reads the columns and depth out of a packed B's header, if @p capability
- *  packed it. */
+/** Synchronizes, then reads the columns and depth out of a packed B's header. */
 NUMKONG_INLINE nk_status_t nk_cross_packed_shape_metal_(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
-                                                        nk_capability_t capability, nk_stream_t stream) {
+                                                        nk_stream_t stream) {
     if ((nk_size_t)b_packed & 15) return nk_misaligned_k;
     nk_status_t const status = nk_stream_synchronize_metal_(stream);
     if (status != nk_success_k) return status;
@@ -146,20 +144,17 @@ NUMKONG_INLINE nk_status_t nk_cross_packed_shape_metal_(void const *b_packed, nk
     if (!nk_resolve_metal_(&call, b_packed, sizeof(nk_cross_packed_buffer_header_t), &offset))
         return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    if (header->capability != capability) return nk_abort_metal_(&call, nk_pack_mismatch_k);
     *columns = header->column_count, *depth = header->depth_dimensions;
     return nk_abort_metal_(&call, nk_success_k);
 }
 
-/** Encodes one pack of columns [begin,end), one simdgroup per column, recording the packing
- *  @p capability. */
+/** Encodes one pack of columns [begin,end), one simdgroup per column. */
 NUMKONG_INLINE nk_status_t nk_cross_pack_launch_metal_(char const *kernel, nk_cross_operand_t b, nk_size_t columns,
                                                        nk_size_t depth, nk_size_t b_stride, void *b_packed,
                                                        nk_size_t columns_begin, nk_size_t columns_end,
                                                        nk_size_t depth_simd_dimensions, nk_size_t value_bytes,
                                                        nk_size_t norm_bytes, nk_size_t dimensions_per_value,
-                                                       nk_size_t scale_blocks, nk_capability_t capability,
-                                                       nk_stream_t stream) {
+                                                       nk_size_t scale_blocks, nk_stream_t stream) {
     if ((nk_size_t)b_packed & 15) return nk_misaligned_k;
     if (columns > 0xFFFFFFFFu || depth > 0xFFFFFFFFu || !dimensions_per_value || depth % dimensions_per_value)
         return nk_unexpected_dimensions_k;
@@ -211,7 +206,6 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_metal_(char const *kernel, nk_cr
     arguments.column_count = (nk_u32_t)columns, arguments.depth = (nk_u32_t)depth;
     arguments.depth_padded_values = (nk_u32_t)values;
     arguments.columns_begin = (nk_u32_t)columns_begin, arguments.columns_end = (nk_u32_t)columns_end;
-    arguments.capability = capability;
     arguments.scales_stride = b.scales_stride;
     arguments.tensor_present = b.tensor_scale != NULL;
 
@@ -494,7 +488,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_dots_packed_shape_##dtype##_##isa(void const *b, nk_size_t *columns, nk_size_t *depth,  \
                                                                  nk_stream_t stream) {                                 \
-        return nk_cross_packed_shape_metal_(b, columns, depth, nk_cap_##isa##_k, stream);                              \
+        return nk_cross_packed_shape_metal_(b, columns, depth, stream);                                                \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_dots_pack_##dtype##_##isa(nk_cross_##dtype##_operand_t const *b, nk_size_t columns,     \
                                                          nk_size_t depth, nk_size_t stride, void *packed,              \
@@ -503,7 +497,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
         return nk_cross_pack_launch_metal_(                                                                            \
             "nk_dots_pack_" #dtype "_metal_kernel_", nk_cross_operand_serial_(nk_##dtype##_k, b, stride), columns,     \
             depth, stride, packed, begin, end, depth_width, sizeof(nk_##raw_type##_t), sizeof(nk_##norm_type##_t),     \
-            per_value, nk_cross_scale_blocks_serial_(nk_##dtype##_k, depth), nk_cap_##isa##_k, stream);                \
+            per_value, nk_cross_scale_blocks_serial_(nk_##dtype##_k, depth), stream);                                  \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_dots_packed_workspace_##dtype##_##isa(                                                  \
         nk_size_t rows, nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {           \

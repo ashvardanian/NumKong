@@ -53,7 +53,9 @@ use core::{ffi::c_void, ptr::null_mut};
 use forkunion as fu;
 
 use crate::{
-    capabilities::{Capabilities, Scope, StatusCode, Stream, Workspace, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{
+        Capabilities, CpuStream, Scope, StatusCode, Stream, Vendor, Workspace, nk_capability_t, nk_size_t, nk_status_t,
+    },
     dots::validate_matrix_output,
     tensor::{Allocator, Error, Global, PackedBuffer, TensorMut, check_len},
 };
@@ -280,8 +282,14 @@ impl<Alloc: Allocator> HaversinesPackedMatrix<Alloc> {
     /// Packs like [`new_in`](Self::new_in), queued on `stream` with its capabilities, and waits.
     ///
     /// On a GPU, `latitudes` and `longitudes` must be device-accessible and `alloc` must provide
-    /// memory readable by both host and device, like [`UnifiedAllocator`](crate::UnifiedAllocator).
-    pub fn new_on(latitudes: &[f64], longitudes: &[f64], stream: &Stream, alloc: Alloc) -> Result<Self, Error> {
+    /// memory readable by both host and device, like
+    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    pub fn new_on(
+        latitudes: &[f64],
+        longitudes: &[f64],
+        stream: &Stream<impl Vendor>,
+        alloc: Alloc,
+    ) -> Result<Self, Error> {
         let mut packed = Self::empty_in(alloc);
         packed.pack_into_on(latitudes, longitudes, stream)?;
         Ok(packed)
@@ -290,12 +298,17 @@ impl<Alloc: Allocator> HaversinesPackedMatrix<Alloc> {
     /// Repacks the points into this pack's buffer, reallocating through the stored allocator only
     /// when it must grow.
     pub fn pack_into(&mut self, latitudes: &[f64], longitudes: &[f64]) -> Result<(), Error> {
-        self.pack_into_on(latitudes, longitudes, &Stream::default(Capabilities::CPUS))
+        self.pack_into_on(latitudes, longitudes, &CpuStream::default())
     }
 
     /// [`pack_into`](Self::pack_into) queued on `stream` with its capabilities, and waited for,
     /// with the operands of [`new_on`](Self::new_on).
-    pub fn pack_into_on(&mut self, latitudes: &[f64], longitudes: &[f64], stream: &Stream) -> Result<(), Error> {
+    pub fn pack_into_on(
+        &mut self,
+        latitudes: &[f64],
+        longitudes: &[f64],
+        stream: &Stream<impl Vendor>,
+    ) -> Result<(), Error> {
         let bytes = Self::pack_size(latitudes.len(), stream.capabilities())?;
         pack_into_buffer(&mut self.buffer, latitudes, longitudes, bytes, nk_haversines_pack_f64_best, stream)
     }
@@ -323,11 +336,11 @@ impl<Alloc: Allocator> HaversinesPackedMatrix<Alloc> {
 
     /// Reads the number of points of a CPU pack.
     pub fn shape(&self) -> Result<GeospatialPackedShape, Error> {
-        self.shape_on(&Stream::default(Capabilities::CPUS))
+        self.shape_on(&CpuStream::default())
     }
 
     /// Reads the number of points with the stream's capabilities, waiting for device writes.
-    pub fn shape_on(&self, stream: &Stream) -> Result<GeospatialPackedShape, Error> {
+    pub fn shape_on(&self, stream: &Stream<impl Vendor>) -> Result<GeospatialPackedShape, Error> {
         let mut points = 0;
         unsafe {
             nk_haversines_packed_shape_f64_best(
@@ -361,7 +374,7 @@ impl<Alloc: Allocator> HaversinesPackedMatrix<Alloc> {
     where
         Results: TensorMut<f64, RESULTS_MAX_RANK> + ?Sized,
     {
-        self.haversines_with(columns, results, &Stream::default(Capabilities::CPUS))
+        self.haversines_with(columns, results, &CpuStream::default())
     }
 
     /// [`haversines_into`](Self::haversines_into) queued on the stream of `scope`, with its
@@ -369,14 +382,14 @@ impl<Alloc: Allocator> HaversinesPackedMatrix<Alloc> {
     ///
     /// Every capability reads the packs [`new_in`](Self::new_in) writes, so on a GPU both packs and
     /// `results` must lie in memory the device reaches, like blocks of a
-    /// [`UnifiedAllocator`](crate::UnifiedAllocator). The host never reads the packs: the shape of
-    /// `results` names both point counts, which the CPU checks against the packs, but a GPU launch
-    /// never checks and relies on the caller to match them.
+    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator). The host never reads the packs: the
+    /// shape of `results` names both point counts, which the CPU checks against the packs, but a
+    /// GPU launch never checks and relies on the caller to match them.
     pub fn haversines_into_on<'scope, OtherAlloc: Allocator, Results, const RESULTS_MAX_RANK: usize>(
         &'scope self,
         columns: &'scope HaversinesPackedMatrix<OtherAlloc>,
         results: &'scope mut Results,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error>
     where
         Results: TensorMut<f64, RESULTS_MAX_RANK> + ?Sized,
@@ -389,7 +402,7 @@ impl<Alloc: Allocator> HaversinesPackedMatrix<Alloc> {
         &self,
         columns: &HaversinesPackedMatrix<OtherAlloc>,
         results: &mut Results,
-        stream: &Stream,
+        stream: &Stream<impl Vendor>,
     ) -> Result<(), Error>
     where
         Results: TensorMut<f64, RESULTS_MAX_RANK> + ?Sized,
@@ -467,8 +480,14 @@ impl<Alloc: Allocator> VincentysPackedMatrix<Alloc> {
     /// Packs like [`new_in`](Self::new_in), queued on `stream` with its capabilities, and waits.
     ///
     /// On a GPU, `latitudes` and `longitudes` must be device-accessible and `alloc` must provide
-    /// memory readable by both host and device, like [`UnifiedAllocator`](crate::UnifiedAllocator).
-    pub fn new_on(latitudes: &[f64], longitudes: &[f64], stream: &Stream, alloc: Alloc) -> Result<Self, Error> {
+    /// memory readable by both host and device, like
+    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    pub fn new_on(
+        latitudes: &[f64],
+        longitudes: &[f64],
+        stream: &Stream<impl Vendor>,
+        alloc: Alloc,
+    ) -> Result<Self, Error> {
         let mut packed = Self::empty_in(alloc);
         packed.pack_into_on(latitudes, longitudes, stream)?;
         Ok(packed)
@@ -477,12 +496,17 @@ impl<Alloc: Allocator> VincentysPackedMatrix<Alloc> {
     /// Repacks the points into this pack's buffer, reallocating through the stored allocator only
     /// when it must grow.
     pub fn pack_into(&mut self, latitudes: &[f64], longitudes: &[f64]) -> Result<(), Error> {
-        self.pack_into_on(latitudes, longitudes, &Stream::default(Capabilities::CPUS))
+        self.pack_into_on(latitudes, longitudes, &CpuStream::default())
     }
 
     /// [`pack_into`](Self::pack_into) queued on `stream` with its capabilities, and waited for,
     /// with the operands of [`new_on`](Self::new_on).
-    pub fn pack_into_on(&mut self, latitudes: &[f64], longitudes: &[f64], stream: &Stream) -> Result<(), Error> {
+    pub fn pack_into_on(
+        &mut self,
+        latitudes: &[f64],
+        longitudes: &[f64],
+        stream: &Stream<impl Vendor>,
+    ) -> Result<(), Error> {
         let bytes = Self::pack_size(latitudes.len(), stream.capabilities())?;
         pack_into_buffer(&mut self.buffer, latitudes, longitudes, bytes, nk_vincentys_pack_f64_best, stream)
     }
@@ -510,11 +534,11 @@ impl<Alloc: Allocator> VincentysPackedMatrix<Alloc> {
 
     /// Reads the number of points of a CPU pack.
     pub fn shape(&self) -> Result<GeospatialPackedShape, Error> {
-        self.shape_on(&Stream::default(Capabilities::CPUS))
+        self.shape_on(&CpuStream::default())
     }
 
     /// Reads the number of points with the stream's capabilities, waiting for device writes.
-    pub fn shape_on(&self, stream: &Stream) -> Result<GeospatialPackedShape, Error> {
+    pub fn shape_on(&self, stream: &Stream<impl Vendor>) -> Result<GeospatialPackedShape, Error> {
         let mut points = 0;
         unsafe {
             nk_vincentys_packed_shape_f64_best(
@@ -548,7 +572,7 @@ impl<Alloc: Allocator> VincentysPackedMatrix<Alloc> {
     where
         Results: TensorMut<f64, RESULTS_MAX_RANK> + ?Sized,
     {
-        self.vincentys_with(columns, results, &Stream::default(Capabilities::CPUS))
+        self.vincentys_with(columns, results, &CpuStream::default())
     }
 
     /// [`vincentys_into`](Self::vincentys_into) queued on the stream of `scope`, with its
@@ -556,14 +580,14 @@ impl<Alloc: Allocator> VincentysPackedMatrix<Alloc> {
     ///
     /// Every capability reads the packs [`new_in`](Self::new_in) writes, so on a GPU both packs and
     /// `results` must lie in memory the device reaches, like blocks of a
-    /// [`UnifiedAllocator`](crate::UnifiedAllocator). The host never reads the packs: the shape of
-    /// `results` names both point counts, which the CPU checks against the packs, but a GPU launch
-    /// never checks and relies on the caller to match them.
+    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator). The host never reads the packs: the
+    /// shape of `results` names both point counts, which the CPU checks against the packs, but a
+    /// GPU launch never checks and relies on the caller to match them.
     pub fn vincentys_into_on<'scope, OtherAlloc: Allocator, Results, const RESULTS_MAX_RANK: usize>(
         &'scope self,
         columns: &'scope VincentysPackedMatrix<OtherAlloc>,
         results: &'scope mut Results,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<(), Error>
     where
         Results: TensorMut<f64, RESULTS_MAX_RANK> + ?Sized,
@@ -576,7 +600,7 @@ impl<Alloc: Allocator> VincentysPackedMatrix<Alloc> {
         &self,
         columns: &VincentysPackedMatrix<OtherAlloc>,
         results: &mut Results,
-        stream: &Stream,
+        stream: &Stream<impl Vendor>,
     ) -> Result<(), Error>
     where
         Results: TensorMut<f64, RESULTS_MAX_RANK> + ?Sized,
@@ -619,7 +643,7 @@ fn pack_into_buffer<Alloc: Allocator>(
     longitudes: &[f64],
     bytes: usize,
     pack: unsafe extern "C" fn(*const f64, *const f64, nk_size_t, *mut u8, nk_capability_t, *mut c_void) -> nk_status_t,
-    stream: &Stream,
+    stream: &Stream<impl Vendor>,
 ) -> Result<(), Error> {
     check_len(latitudes.len(), longitudes.len())?;
     let packed = buffer.reset_for_pack(bytes)?;
@@ -759,31 +783,36 @@ mod tests {
     }
 
     /// The `_on` verbs, their packs and results in unified memory, score what the CPU verbs do, on
-    /// the first CUDA or ROCm stream, as Metal has no geodesics, or the CPU's without one.
+    /// the CPU's stream and the first CUDA or ROCm one, as Metal has no geodesics.
     #[test]
     fn geospatial_on_a_stream_matches() {
-        use crate::capabilities::{Stream, UnifiedAllocator};
+        use crate::{PackAllocator, capabilities::on_first_gpu};
 
-        let device = Capabilities::enabled_cuda(0).or(Capabilities::enabled_rocm(0));
-        let stream = Stream::new(device.unwrap_or(Capabilities::enabled_cpu()), 0).unwrap();
-        let unified = UnifiedAllocator::new(&stream);
-        let unified_radians = |degrees: &[f64]| {
-            let mut vector = Vec::new_in(unified);
-            vector.extend_from_slice(&radians(degrees));
-            vector
-        };
-        let (latitudes, longitudes) = (unified_radians(&ROW_LATITUDES), unified_radians(&ROW_LONGITUDES));
-        let mut found = Tensor::<f64, _>::full_in(&[3, 3], f64::NAN, unified).unwrap();
-        let mut expected = Tensor::<f64>::full(&[3, 3], 0.0).unwrap();
+        fn check<Alloc: PackAllocator + Allocator + Copy>(unified: Alloc) {
+            let stream = unified.stream();
+            let unified_radians = |degrees: &[f64]| {
+                let mut vector = Vec::new_in(unified);
+                vector.extend_from_slice(&radians(degrees));
+                vector
+            };
+            let (latitudes, longitudes) = (unified_radians(&ROW_LATITUDES), unified_radians(&ROW_LONGITUDES));
+            let mut found = Tensor::<f64, _>::full_in(&[3, 3], f64::NAN, unified).unwrap();
+            let mut expected = Tensor::<f64>::full(&[3, 3], 0.0).unwrap();
 
-        let packs = HaversinesPackedMatrix::new_on(&latitudes, &longitudes, &stream, unified).unwrap();
-        assert_eq!(packs.shape_on(&stream).unwrap(), GeospatialPackedShape { points: 3 });
-        stream.scope(|scope| packs.haversines_into_on(&packs, &mut found, scope)).unwrap();
-        HaversinesPackedMatrix::new(&latitudes, &longitudes).unwrap().haversines_into(&packs, &mut expected).unwrap();
-        assert_slices_close(found.as_slice(), expected.as_slice(), "haversines_into_on");
-        let packs = VincentysPackedMatrix::new_on(&latitudes, &longitudes, &stream, unified).unwrap();
-        stream.scope(|scope| packs.vincentys_into_on(&packs, &mut found, scope)).unwrap();
-        VincentysPackedMatrix::new(&latitudes, &longitudes).unwrap().vincentys_into(&packs, &mut expected).unwrap();
-        assert_slices_close(found.as_slice(), expected.as_slice(), "vincentys_into_on");
+            let packs = HaversinesPackedMatrix::new_on(&latitudes, &longitudes, stream, unified).unwrap();
+            assert_eq!(packs.shape_on(stream).unwrap(), GeospatialPackedShape { points: 3 });
+            stream.scope(|scope| packs.haversines_into_on(&packs, &mut found, scope)).unwrap();
+            HaversinesPackedMatrix::new(&latitudes, &longitudes)
+                .unwrap()
+                .haversines_into(&packs, &mut expected)
+                .unwrap();
+            assert_slices_close(found.as_slice(), expected.as_slice(), "haversines_into_on");
+            let packs = VincentysPackedMatrix::new_on(&latitudes, &longitudes, stream, unified).unwrap();
+            stream.scope(|scope| packs.vincentys_into_on(&packs, &mut found, scope)).unwrap();
+            VincentysPackedMatrix::new(&latitudes, &longitudes).unwrap().vincentys_into(&packs, &mut expected).unwrap();
+            assert_slices_close(found.as_slice(), expected.as_slice(), "vincentys_into_on");
+        }
+        check(Global);
+        on_first_gpu(|unified| check(unified), |unified| check(unified), |_| {});
     }
 }

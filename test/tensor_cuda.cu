@@ -6,6 +6,8 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
+#include "numkong/devices.hpp" // `nk::cuda_unified_allocator`
+
 #include "backend_cuda.hpp" // `expect_device_success`
 
 namespace ashvardanian::numkong::test {
@@ -226,10 +228,10 @@ static bool check_device_tensor_view_ops() {
     for (std::size_t i = 0; i < count; ++i) sum_all += static_cast<float>(flat[i]);
     float const host_checksum = 2.0f * sum_all + host.operator[](1, 2) + static_cast<float>(count);
 
-    nk_allocator_t policy;
-    if (nk_allocator_init_unified_cuda(&policy) != nk_success_k) return false;
-    nk::allocator<std::byte> const allocator(policy);
-    using bytes_t = nk::vector<std::byte, nk::allocator<std::byte>>;
+    auto const [allocator, allocator_status] = nk::cuda_unified_allocator<std::byte>::make(
+        nk::cuda_stream_t::from_raw(nk_cap_cuda_k, nullptr));
+    if (nk::failed(allocator_status)) return false;
+    using bytes_t = nk::vector<std::byte, nk::cuda_unified_allocator<std::byte>>;
     auto [device_data, data_status] = bytes_t::uninitialized(count * sizeof(float), allocator);
     auto [device_out, out_status] = bytes_t::uninitialized(sizeof(float), allocator);
     if (nk::failed(data_status) || nk::failed(out_status)) return false;
@@ -245,6 +247,59 @@ static bool check_device_tensor_view_ops() {
     return diff < 1e-3f * (1.0f + host_checksum);
 }
 
+/** A block freed without a stream goes to nobody else while a destroyed stream, which the default
+ *  one doesn't wait for, still has to copy from it. */
+static bool check_free_without_stream() {
+    constexpr std::size_t bytes = 1 << 20;
+    auto const hold = [](void *) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); };
+    void *received = nullptr;
+    if (!expect_device_success(cudaMalloc(&received, bytes))) return false;
+    bool intact = true;
+    for (auto const initialize :
+         {nk_allocator_init_device_cuda, nk_allocator_init_pinned_cuda, nk_allocator_init_unified_cuda}) {
+        nk_allocator_t policy;
+        cudaStream_t reader = nullptr;
+        if (initialize(&policy) != nk_success_k ||
+            !expect_device_success(cudaStreamCreateWithFlags(&reader, cudaStreamNonBlocking)))
+            return false;
+        void *const block = policy.allocate(bytes, policy.handle, (nk_stream_t)reader);
+        if (!block || !expect_device_success(cudaMemsetAsync(block, 7, bytes, reader)) ||
+            !expect_device_success(cudaLaunchHostFunc(reader, hold, nullptr)) ||
+            !expect_device_success(cudaMemcpyAsync(received, block, bytes, cudaMemcpyDefault, reader)) ||
+            !expect_device_success(cudaStreamDestroy(reader)))
+            return false;
+        policy.free(block, bytes, policy.handle, nullptr);
+
+        void *const next = policy.allocate(bytes, policy.handle, nullptr);
+        nk_u8_t seen = 0;
+        if (!next || !expect_device_success(cudaMemsetAsync(next, 9, bytes, nullptr)) ||
+            !expect_device_success(cudaDeviceSynchronize()) ||
+            !expect_device_success(cudaMemcpy(&seen, received, 1, cudaMemcpyDeviceToHost)))
+            return false;
+        policy.free(next, bytes, policy.handle, nullptr);
+        intact = intact && seen == 7;
+    }
+    return expect_device_success(cudaFree(received)) && intact;
+}
+
+/** A device block freed on the handle of the legacy stream, which Python's scratch names, goes
+ *  behind it without waiting for another stream. */
+static bool check_free_on_legacy_stream() {
+    constexpr std::size_t bytes = 1 << 20;
+    auto const hold = [](void *) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); };
+    nk_allocator_t policy;
+    cudaStream_t busy = nullptr;
+    if (nk_allocator_init_device_cuda(&policy) != nk_success_k ||
+        !expect_device_success(cudaStreamCreateWithFlags(&busy, cudaStreamNonBlocking)))
+        return false;
+    void *const block = policy.allocate(bytes, policy.handle, nullptr);
+    if (!block || !expect_device_success(cudaLaunchHostFunc(busy, hold, nullptr))) return false;
+    policy.free(block, bytes, policy.handle, (nk_stream_t)cudaStreamLegacy);
+    bool const waited = cudaStreamQuery(busy) != cudaErrorNotReady;
+    return expect_device_success(cudaStreamSynchronize(busy)) && expect_device_success(cudaStreamDestroy(busy)) &&
+           !waited;
+}
+
 void run_tensor_cuda_cases() {
     cuda_device_scope_t device(test_run.settings.device_ordinal);
     if (!expect_device_success(device.status)) return;
@@ -258,6 +313,8 @@ void run_tensor_cuda_cases() {
             stats.expect_true(check_memcpy_3d_batched(), "3D batched round-trip (cudaMemcpy3D)");
             stats.expect_true(check_device_kernel_usability(), "device kernel usability (add-one)");
             stats.expect_true(check_device_tensor_view_ops(), "device tensor_view/vector_view ops");
+            stats.expect_true(check_free_without_stream(), "a block freed without a stream, still being copied");
+            stats.expect_true(check_free_on_legacy_stream(), "a device block freed on the legacy stream waited");
 
             return stats;
         },

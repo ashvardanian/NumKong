@@ -230,7 +230,7 @@ float nk_bf16_sumsq_rescanned_metal_(ulong row_address, uint depth, uint lane, d
  *  two 0 when absent, as for every format without them. */
 struct nk_cross_pack_arguments_metal_t {
     ulong b, b_packed, scales, tensor_scale;
-    ulong b_stride, depth_bytes, row_bytes, capability;
+    ulong b_stride, depth_bytes, row_bytes;
     uint column_count, depth, depth_padded_values, columns_begin, columns_end;
     ulong scales_stride;
     uint tensor_present;
@@ -240,11 +240,10 @@ struct nk_cross_pack_arguments_metal_t {
 struct nk_cross_packed_buffer_header_t {
     uint column_count, depth_dimensions, depth_padded_values, scales_stride;
     float tensor_scale;
-    uint norms_offset, reserved[8];
-    ulong capability;
+    uint norms_offset, reserved[10];
 };
 
-static_assert(sizeof(nk_cross_pack_arguments_metal_t) == 104, "mirrors the C record in dots/metal.h");
+static_assert(sizeof(nk_cross_pack_arguments_metal_t) == 96, "mirrors the C record in dots/metal.h");
 static_assert(sizeof(nk_cross_packed_buffer_header_t) == 64, "mirrors the C header in dots/serial.h");
 
 /** The tensor scale at GPU address @p address, or 1 when absent. */
@@ -272,8 +271,7 @@ void nk_cross_pack_column_metal_(constant nk_cross_pack_arguments_metal_t &argum
         header->tensor_scale = tensor_scale;
         header->norms_offset = (uint)(sizeof(nk_cross_packed_buffer_header_t) +
                                       arguments.column_count * (arguments.row_bytes + stride));
-        header->capability = arguments.capability;
-        for (uint reserved = 0; reserved != 8; ++reserved) header->reserved[reserved] = 0;
+        for (uint reserved = 0; reserved != 10; ++reserved) header->reserved[reserved] = 0;
     }
     if (column >= arguments.columns_end) return;
     device uchar *rows = b_packed + sizeof(nk_cross_packed_buffer_header_t);

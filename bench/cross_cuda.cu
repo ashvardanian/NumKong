@@ -1287,7 +1287,7 @@ struct cudnn_attention_plan_t {
      *  none did. */
     cudnnStatus_t build(nk_dtype_t dtype, attention_visibility_t visibility, attention_shape_t shape,
                         cuda_backend_t const &backend) {
-        nk_stream_t stream = backend.memory.stream;
+        nk_stream_t stream = backend.stream;
         std::int64_t const heads = shape.head_count, key_value_heads = shape.key_value_head_count, depth = shape.depth,
                            queries = shape.queries, keys = shape.keys;
         cudnnDataType_t const io_type = cudnn_data_type(dtype);
@@ -1538,7 +1538,7 @@ void run_spatials_with_cuvs(bench_settings_t const &env, std::string const &name
     std::uint8_t const bits = std::uint8_t(nk_dtype_bits(input_dtype_));
     run_unpacked<input_dtype_, nk::f32_t>(
         env, name, compute_expected,
-        [resources, distance, bits, ordinal = static_cast<int>(backend.device.ordinal())](
+        [resources, distance, bits, ordinal = static_cast<int>(backend.ordinal)](
             void const *a, void const *b, void *c, std::size_t rows, std::size_t columns, std::size_t depth,
             std::size_t a_stride, std::size_t, void *, std::size_t, nk_stream_t stream) {
             if (a_stride * 8 != depth * bits) return cudaErrorInvalidPitchValue;
@@ -1580,19 +1580,23 @@ void bench_cross_cuvs([[maybe_unused]] bench_settings_t const &env, [[maybe_unus
 namespace ashvardanian::numkong::bench {
 
 /** Every CUDA row: the kernel families this device runs, then the baselines compiled in. */
-nk::status_t bench_cross_cuda([[maybe_unused]] bench_settings_t const &env,
-                              [[maybe_unused]] device_backend_t const &runtime) {
+nk::status_t bench_cross_cuda([[maybe_unused]] bench_settings_t const &env, [[maybe_unused]] std::size_t ordinal) {
 #if NUMKONG_ARCH_CUDA_
-    device_scope<cudaGetDevice, cudaSetDevice> const selected(static_cast<int>(runtime.device.ordinal()));
+    device_scope<cudaGetDevice, cudaSetDevice> const selected(static_cast<int>(ordinal));
     if (selected.status != cudaSuccess) return nk::status_t::device_code_mismatch_k;
     int l2_bytes = 0;
-    if (cudaDeviceGetAttribute(&l2_bytes, cudaDevAttrL2CacheSize, static_cast<int>(runtime.device.ordinal())) !=
-        cudaSuccess)
+    if (cudaDeviceGetAttribute(&l2_bytes, cudaDevAttrL2CacheSize, static_cast<int>(ordinal)) != cudaSuccess)
         return nk::status_t::device_code_mismatch_k;
-    nk_capability_t const capabilities = runtime.capabilities;
+    auto const [stream, stream_status] = nk::cuda_stream_t::make(ordinal);
+    if (nk::failed(stream_status)) return stream_status;
+    nk_capability_t const capabilities = stream.capabilities();
     fmt::println("- CUDA baselines: cuBLAS {}, cuDNN {}, cuVS {}", NUMKONG_COMPARE_TO_CUBLAS ? "on" : "off",
                  NUMKONG_COMPARE_TO_CUDNN ? "on" : "off", NUMKONG_COMPARE_TO_CUVS ? "on" : "off");
-    cuda_backend_t const backend {runtime, std::size_t(nk::max_of(l2_bytes, 0))};
+    auto const [memory, memory_status] = nk::cuda_device_allocator<char>::make(stream);
+    if (nk::failed(memory_status)) return memory_status;
+    cuda_backend_t const backend {{ordinal, stream.capabilities(), stream.get()},
+                                  memory,
+                                  std::size_t(nk::max_of(l2_bytes, 0))};
     bench_cross_cuda(env, backend, capabilities);
     bench_each_cuda(env, backend, capabilities);
     bench_cast_cuda(env, backend, capabilities);

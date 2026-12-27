@@ -30,7 +30,7 @@
 #include <type_traits> // `std::is_same_v`
 
 #include "numkong/attention.h" // `nk_attention_pack_size_bf16_best`
-#include "numkong/devices.hpp" // `default_capabilities`
+#include "numkong/devices.hpp" // `stream`
 #include "numkong/tensor.hpp"  // `matrix_view`
 
 namespace ashvardanian::numkong {
@@ -41,19 +41,18 @@ namespace ashvardanian::numkong {
  *  @param[in] depth Head dimension; any value ≥ 1.
  *  @param[in] token_count Key rows across all segments' slots, which every pack reserves.
  *  @param[in] segment_count Number of segments packed together.
- *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream The stream of the pack's allocator, the CPU's by default.
  *  @return The size in bytes.
  *
  *  @tparam value_type_ One of @c bf16_t, @c f16_t, @c e4m3_t, @c i8_t or a block-scaled format.
  */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<std::size_t> attention_pack_size(std::size_t key_value_head_count, std::size_t depth, std::size_t token_count,
-                                          std::size_t segment_count,
-                                          nk_capability_t capabilities = default_capabilities()) noexcept {
-    auto const call = [key_value_head_count, depth, token_count, segment_count, capabilities](auto kernel) {
+                                          std::size_t segment_count, stream<vendor_> const &stream = {}) noexcept {
+    auto const call = [key_value_head_count, depth, token_count, segment_count, &stream](auto kernel) {
         nk_workspace_t workspace {};
         status_t const status = static_cast<status_t>(
-            kernel(key_value_head_count, depth, token_count, segment_count, capabilities, &workspace));
+            kernel(key_value_head_count, depth, token_count, segment_count, stream.capabilities(), &workspace));
         return expected<std::size_t> {static_cast<std::size_t>(workspace.device.fastest_bytes), status};
     };
     if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_attention_pack_size_bf16_best);
@@ -112,8 +111,8 @@ struct attention_packed_shape_t {
  *  @c shape() after packing completes. Directory pointers borrow that allocation in its
  *  original address space, so a device pointer cannot be dereferenced on the host.
  *
- *  Pack and attend with matching capabilities. Keep the pack alive until all consumers
- *  finish, including queued GPU work and any reads of the borrowed directory.
+ *  The allocator's stream packs, and streams on its device attend. Keep the pack alive until all
+ *  consumers finish, including queued GPU work and any reads of the borrowed directory.
  */
 template <a_numeric_dtype value_type_, typename allocator_type_ = aligned_allocator<byte_t>>
 class attention_packed_matrix {
@@ -125,8 +124,7 @@ class attention_packed_matrix {
               a_attention_tokens_of_<pack_value_type_> values_type_>
     friend status_t attention_pack(keys_type_ const &, values_type_ const &, vector_view<std::uint32_t>,
                                    vector_view<std::uint32_t>,
-                                   attention_packed_matrix<pack_value_type_, pack_allocator_type_> &, nk_capability_t,
-                                   nk_stream_t) noexcept;
+                                   attention_packed_matrix<pack_value_type_, pack_allocator_type_> &) noexcept;
 
   public:
     using value_type = value_type_;
@@ -145,40 +143,43 @@ class attention_packed_matrix {
     /** Borrows the buffer in the allocator's address space for a raw kernel call. */
     void const *data() const noexcept { return storage_.data(); }
 
+    /** The allocator, whose stream decides the layout and the device of the pack. */
+    allocator_type get_allocator() const noexcept { return allocator_type(storage_.get_allocator()); }
+
     /** Bytes occupied by the packed data, including headers and alignment padding. */
     std::size_t size_bytes() const noexcept { return storage_.size_bytes(); }
 
     /** Storage available to @c attention_pack without moving the buffer. */
     std::size_t capacity_bytes() const noexcept { return storage_.capacity(); }
 
-    /** Grows the buffer to at least @p bytes while preserving the current pack. Copying a
-     *  live pack requires host-accessible storage and all prior reads and writes to finish.
-     *  A failed allocation leaves the pack untouched. */
-    status_t reserve(std::size_t bytes) noexcept { return storage_.reserve(bytes); }
+    /** Grows the buffer to at least @p bytes while preserving the current pack, which the host
+     *  copies once all prior reads and writes finish. A failed allocation leaves it untouched. */
+    status_t reserve(std::size_t bytes) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return storage_.reserve(bytes);
+    }
 };
 
 /**
  *  @brief Reads the KV shape and reports failures recorded by appends since the last pack.
- *  @param[in] packed The owner whose header to read.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] packed The owner whose header to read, on the stream of its allocator.
  *  @return Head count, depth and segment count, with pointers into the pack to the
  *      @c segments + 1 slot boundaries and @c segments live key counts.
  *
- *  An empty owner returns @c unexpected_dimensions_k. A clipped append reports
- *  @c unexpected_dimensions_k. Incompatible tensor scales report @c pack_mismatch_k. Both flags
- *  persist until the next pack. A GPU reader refuses graph capture.
+ *  An empty owner returns @c unexpected_dimensions_k. Appends that clip rows, or leave out rows
+ *  under other tensor scales, report it too until the next pack. A GPU reader refuses capture.
  */
-template <a_numeric_dtype value_type_, typename allocator_type_>
+template <a_numeric_dtype value_type_, a_host_accessible_allocator allocator_type_>
 expected<attention_packed_shape_t> attention_packed_shape(
-    attention_packed_matrix<value_type_, allocator_type_> const &packed,
-    nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+    attention_packed_matrix<value_type_, allocator_type_> const &packed) noexcept {
     if (packed.empty()) return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&packed, capabilities, stream](auto kernel) {
+    auto const stream = allocator_stream_(packed.get_allocator());
+    auto const call = [&packed, &stream](auto kernel) {
         attention_packed_shape_t shape {};
         status_t const status = static_cast<status_t>(kernel(packed.data(), &shape.heads, &shape.depth, &shape.segments,
-                                                             &shape.key_offsets, &shape.key_lengths, capabilities,
-                                                             stream));
+                                                             &shape.key_offsets, &shape.key_lengths,
+                                                             stream.capabilities(), stream.get()));
         return expected<attention_packed_shape_t> {shape, status};
     };
     if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_attention_packed_shape_bf16_best);
@@ -204,9 +205,8 @@ expected<attention_packed_shape_t> attention_packed_shape(
  *  @param[in] key_offsets Nondecreasing slot boundaries, one more than the segment count.
  *  @param[in] key_lengths Live keys in each slot, at most its width. Zero marks a padding
  *      slot. Pass an empty view to use the full width of every slot.
- *  @param[out] packed The owner to pack into, reusing its storage when it is large enough.
- *  @param[in] capabilities Capabilities to pack for, which every consumer of the pack uses too.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[out] packed The owner to pack into, on the stream of its allocator and laid out for it,
+ *      reusing its storage when it is large enough.
  *  @return The first shape, capacity or packing error, or success.
  *
  *  Segment @c s holds <tt>key_lengths[s]</tt> keys starting at <tt>key_offsets[s]</tt>.
@@ -224,8 +224,8 @@ template <a_numeric_dtype value_type_, typename allocator_type_, a_attention_tok
           a_attention_tokens_of_<value_type_> values_type_>
 status_t attention_pack(keys_type_ const &keys, values_type_ const &values, vector_view<std::uint32_t> key_offsets,
                         vector_view<std::uint32_t> key_lengths,
-                        attention_packed_matrix<value_type_, allocator_type_> &packed,
-                        nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+                        attention_packed_matrix<value_type_, allocator_type_> &packed) noexcept {
+    auto const stream = allocator_stream_(packed.get_allocator());
     if (!attention_rows_supported_(keys) || !attention_rows_supported_(values) || key_offsets.empty() ||
         !key_offsets.data() || !key_offsets.is_contiguous())
         return status_t::unexpected_dimensions_k;
@@ -239,16 +239,16 @@ status_t attention_pack(keys_type_ const &keys, values_type_ const &values, vect
         return status_t::unexpected_dimensions_k;
     std::size_t const heads = keys.extent(1), depth = keys.extent(2);
     std::size_t const tokens = key_offsets[segments] - key_offsets[0];
-    auto const [bytes, size_status] = attention_pack_size<value_type_>(heads, depth, tokens, segments, capabilities);
+    auto const [bytes, size_status] = attention_pack_size<value_type_>(heads, depth, tokens, segments, stream);
     if (failed(size_status)) return size_status;
-    if (status_t const status = packed.storage_.reserve(bytes); failed(status)) return status;
-    if (status_t const status = packed.storage_.resize(bytes); failed(status)) return status;
-    auto const call = [heads, depth, &key_offsets, &key_lengths, segments, &keys, &values, &packed, capabilities,
-                       stream](auto kernel) {
-        status_t const status = static_cast<status_t>(
-            kernel(heads, depth, key_offsets.data(), key_lengths.empty() ? nullptr : key_lengths.data(), segments,
-                   keys.raw_values_data(), keys.stride_bytes(0), values.raw_values_data(), values.stride_bytes(0),
-                   packed.storage_.data(), 0, (std::numeric_limits<std::size_t>::max)(), capabilities, stream));
+    if (status_t const status = packed.storage_.resize_uninitialized(bytes, stream.get()); failed(status))
+        return status;
+    auto const call = [heads, depth, &key_offsets, &key_lengths, segments, &keys, &values, &packed,
+                       &stream](auto kernel) {
+        status_t const status = static_cast<status_t>(kernel(
+            heads, depth, key_offsets.data(), key_lengths.empty() ? nullptr : key_lengths.data(), segments,
+            keys.raw_values_data(), keys.stride_bytes(0), values.raw_values_data(), values.stride_bytes(0),
+            packed.storage_.data(), 0, (std::numeric_limits<std::size_t>::max)(), stream.capabilities(), stream.get()));
         if (failed(status)) packed.storage_.clear();
         return status;
     };
@@ -269,8 +269,8 @@ status_t attention_pack(keys_type_ const &keys, values_type_ const &values, vect
  *  @brief Ragged scaled-dot-product attention against a pre-packed KV-cache, under a band of keys.
  *  @param[in] queries A @b [tokens,heads,depth] view with contiguous heads and channels, one row of
  *      heads × depth elements per token.
- *  @param[in] key_value_packed A cache @c attention_pack filled with the same @p capabilities, of
- *      the same depth and segment count as the query batch.
+ *  @param[in] key_value_packed A cache @c attention_pack filled for the device of @p stream,
+ *      of the same depth and segment count as the query batch.
  *  @param[in] query_offsets Contiguous first query row of each segment, as segment count + 1 prefix
  *      sums. The last offset must equal the number of query rows.
  *  @param[out] output The shape of @p queries in the attention result type.
@@ -282,8 +282,7 @@ status_t attention_pack(keys_type_ const &keys, values_type_ const &values, vect
  *  @param[in] keys_after Visible keys to the right, zero for causal attention.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k on the device of @p stream,
  *      of a size the @c attention_packed_workspace record accepts.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *
  *  Queries align to the end of each segment's keys: causal sets @p keys_after to 0, and a sliding
  *  window of @c w keys sets @p keys_before to w − 1. The caller supplies valid offsets and a
@@ -291,19 +290,21 @@ status_t attention_pack(keys_type_ const &keys, values_type_ const &values, vect
  *  alive until the stream finishes.
  */
 template <a_numeric_dtype value_type_, std::size_t max_rank_, typename allocator_type_,
-          a_attention_tokens_of_<value_type_> queries_type_>
+          a_attention_tokens_of_<value_type_> queries_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
+    requires(vendor_ == allocator_vendor_<allocator_type_>())
 status_t attention_packed(queries_type_ const &queries,
                           attention_packed_matrix<value_type_, allocator_type_> const &key_value_packed,
                           vector_view<std::uint32_t> query_offsets,
                           tensor_span<typename value_type_::attention_result_t, max_rank_> output,
                           matrix_span<f32_t> log_sum_exp, std::size_t key_value_head_count, f32_t scale,
                           std::size_t keys_before, std::size_t keys_after, std::span<byte_t> workspace,
-                          nk_capability_t capabilities = default_capabilities(),
-                          nk_stream_t stream = nullptr) noexcept {
+                          stream<vendor_> const &stream = {}) noexcept {
     if (key_value_packed.empty() || !attention_rows_supported_(queries) || !attention_rows_supported_(output) ||
         !key_value_head_count || queries.extent(1) % key_value_head_count || query_offsets.empty() ||
         !query_offsets.data() || !query_offsets.is_contiguous())
         return status_t::unexpected_dimensions_k;
+    if (stream.capabilities() != allocator_stream_(key_value_packed.get_allocator()).capabilities())
+        return status_t::missing_kernel_k;
     for (std::size_t axis = 0; axis < 3; ++axis)
         if (output.extent(axis) != queries.extent(axis)) return status_t::unexpected_dimensions_k;
     if (log_sum_exp.rank() &&
@@ -311,13 +312,14 @@ status_t attention_packed(queries_type_ const &queries,
          log_sum_exp.extent(1) != queries.extent(1)))
         return status_t::unexpected_dimensions_k;
     auto const call = [&queries, key_value_head_count, &query_offsets, &scale, keys_before, keys_after,
-                       &key_value_packed, &output, &log_sum_exp, &workspace, capabilities, stream](auto kernel) {
-        return static_cast<status_t>(kernel(
-            queries.extent(1), key_value_head_count, queries.extent(2), query_offsets.data(), queries.extent(0),
-            scale.raw_, keys_before, keys_after, queries.raw_values_data(), queries.stride_bytes(0),
-            key_value_packed.data(), reinterpret_cast<nk_f32_t *>(output.data()),
-            static_cast<std::size_t>(output.stride_bytes(0)), reinterpret_cast<nk_f32_t *>(log_sum_exp.data()), 0,
-            (std::numeric_limits<std::size_t>::max)(), workspace.data(), workspace.size(), capabilities, stream));
+                       &key_value_packed, &output, &log_sum_exp, &workspace, &stream](auto kernel) {
+        return static_cast<status_t>(
+            kernel(queries.extent(1), key_value_head_count, queries.extent(2), query_offsets.data(), queries.extent(0),
+                   scale.raw_, keys_before, keys_after, queries.raw_values_data(), queries.stride_bytes(0),
+                   key_value_packed.data(), reinterpret_cast<nk_f32_t *>(output.data()),
+                   static_cast<std::size_t>(output.stride_bytes(0)), reinterpret_cast<nk_f32_t *>(log_sum_exp.data()),
+                   0, (std::numeric_limits<std::size_t>::max)(), workspace.data(), workspace.size(),
+                   stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_attention_packed_bf16_best);
     else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_attention_packed_f16_best);
@@ -340,21 +342,19 @@ status_t attention_packed(queries_type_ const &queries,
  *  @param[in] query_token_count Query rows the call addresses.
  *  @param[in] keys_before Keys visible before each query's position, all of them for @c max.
  *  @param[in] keys_after Keys visible after each query's position, all of them for @c max.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> attention_packed_workspace(std::size_t head_count, std::size_t key_value_head_count,
                                                     std::size_t depth, std::size_t query_token_count,
                                                     std::size_t keys_before, std::size_t keys_after,
-                                                    nk_capability_t capabilities = default_capabilities(),
-                                                    nk_stream_t stream = nullptr) noexcept {
+                                                    stream<vendor_> const &stream = {}) noexcept {
     auto const call = [head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after,
-                       capabilities, stream](auto kernel) {
+                       &stream](auto kernel) {
         nk_workspace_t workspace {};
         status_t const status = static_cast<status_t>(kernel(head_count, key_value_head_count, depth, query_token_count,
-                                                             keys_before, keys_after, &workspace, capabilities,
-                                                             stream));
+                                                             keys_before, keys_after, &workspace, stream.capabilities(),
+                                                             stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_attention_packed_workspace_bf16_best);
@@ -394,15 +394,15 @@ expected<nk_workspace_t> attention_packed_workspace(std::size_t head_count, std:
  *  @param[in] keys_after Keys after each query that it saw in the forward pass.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k on the device of @p stream,
  *      of a size the @c attention_packed_gradients_workspace record accepts.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *
  *  Recomputes the forward weights from @p log_sum_exp. The band must be the forward's. The caller
- *  covers the key rows without a header readback, as the kernel never reads one on a GPU. Pack with
- *  the capabilities of this call, since each tier's backward reads its own tier's layout.
+ *  covers the key rows without a header readback, as the kernel never reads one on a GPU. A pack
+ *  of other capabilities is @c missing_kernel_k, since each tier's backward reads its own layout.
  */
 template <a_numeric_dtype value_type_, std::size_t max_rank_, typename allocator_type_,
-          a_attention_tokens_of_<value_type_> queries_type_>
+          a_attention_tokens_of_<value_type_> queries_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
+    requires(vendor_ == allocator_vendor_<allocator_type_>())
 status_t attention_packed_gradients(
     queries_type_ const &queries, attention_packed_matrix<value_type_, allocator_type_> const &key_value_packed,
     vector_view<std::uint32_t> query_offsets, tensor_view<typename value_type_::attention_result_t, max_rank_> output,
@@ -411,12 +411,14 @@ status_t attention_packed_gradients(
     tensor_span<typename value_type_::gradient_t, max_rank_> key_gradient,
     tensor_span<typename value_type_::gradient_t, max_rank_> value_gradient, std::size_t key_value_head_count,
     f32_t scale, std::size_t keys_before, std::size_t keys_after, std::span<byte_t> workspace,
-    nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+    stream<vendor_> const &stream = {}) noexcept {
     if (key_value_packed.empty() || !attention_rows_supported_(queries) || !key_value_head_count ||
         queries.extent(1) % key_value_head_count || query_offsets.empty() || !query_offsets.data() ||
         !query_offsets.is_contiguous() || log_sum_exp.rank() != 2 || !log_sum_exp.is_contiguous() ||
         log_sum_exp.extent(0) != queries.extent(0) || log_sum_exp.extent(1) != queries.extent(1))
         return status_t::unexpected_dimensions_k;
+    if (stream.capabilities() != allocator_stream_(key_value_packed.get_allocator()).capabilities())
+        return status_t::missing_kernel_k;
     auto const matches = [&queries](auto const &tensor, std::size_t tokens, std::size_t heads) {
         return attention_rows_supported_(tensor) && tensor.extent(0) == tokens && tensor.extent(1) == heads &&
                tensor.extent(2) == queries.extent(2);
@@ -431,7 +433,7 @@ status_t attention_packed_gradients(
         return status_t::unexpected_dimensions_k;
     auto const call = [&queries, key_value_head_count, &query_offsets, &scale, keys_before, keys_after,
                        &key_value_packed, &output, &output_gradient, &log_sum_exp, &query_gradient, &key_gradient,
-                       &value_gradient, &workspace, capabilities, stream](auto kernel) {
+                       &value_gradient, &workspace, &stream](auto kernel) {
         return static_cast<status_t>(kernel(
             queries.extent(1), key_value_head_count, queries.extent(2), query_offsets.data(), queries.extent(0),
             scale.raw_, keys_before, keys_after, queries.raw_values_data(), queries.stride_bytes(0),
@@ -441,7 +443,8 @@ status_t attention_packed_gradients(
             reinterpret_cast<nk_f32_t *>(query_gradient.data()),
             static_cast<std::size_t>(query_gradient.stride_bytes(0)), reinterpret_cast<nk_f32_t *>(key_gradient.data()),
             reinterpret_cast<nk_f32_t *>(value_gradient.data()), static_cast<std::size_t>(key_gradient.stride_bytes(0)),
-            0, (std::numeric_limits<std::size_t>::max)(), workspace.data(), workspace.size(), capabilities, stream));
+            0, (std::numeric_limits<std::size_t>::max)(), workspace.data(), workspace.size(), stream.capabilities(),
+            stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_attention_packed_gradients_bf16_best);
     else if constexpr (std::is_same_v<value_type_, nvfp4_t>) return call(nk_attention_packed_gradients_nvfp4_best);
@@ -467,21 +470,19 @@ status_t attention_packed_gradients(
  *  @param[in] query_token_count Query rows the call addresses.
  *  @param[in] keys_before Keys before each query that it saw in the forward pass.
  *  @param[in] keys_after Keys after each query that it saw in the forward pass.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> attention_packed_gradients_workspace(std::size_t head_count, std::size_t key_value_head_count,
                                                               std::size_t depth, std::size_t query_token_count,
                                                               std::size_t keys_before, std::size_t keys_after,
-                                                              nk_capability_t capabilities = default_capabilities(),
-                                                              nk_stream_t stream = nullptr) noexcept {
+                                                              stream<vendor_> const &stream = {}) noexcept {
     auto const call = [head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after,
-                       capabilities, stream](auto kernel) {
+                       &stream](auto kernel) {
         nk_workspace_t workspace {};
         status_t const status = static_cast<status_t>(kernel(head_count, key_value_head_count, depth, query_token_count,
-                                                             keys_before, keys_after, &workspace, capabilities,
-                                                             stream));
+                                                             keys_before, keys_after, &workspace, stream.capabilities(),
+                                                             stream.get()));
         return expected<nk_workspace_t> {workspace, status};
     };
     if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_attention_packed_gradients_workspace_bf16_best);
@@ -511,14 +512,13 @@ expected<nk_workspace_t> attention_packed_gradients_workspace(std::size_t head_c
  *  @param[out] y Output, same shape and dtype as x; may alias x for in-place rotation
  *  @param[in] head_count Heads per token
  *  @param[in] depth Even channel count per head; channel @c i pairs with <tt>i + depth / 2</tt>
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return @c unexpected_dimensions_k when the shapes or the tables are too small.
  */
-template <a_numeric_dtype value_type_>
+template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t attention_rope(matrix_view<value_type_> x, vector_view<f32_t> cos, vector_view<f32_t> sin,
                         matrix_span<value_type_> y, std::size_t head_count, std::size_t depth,
-                        nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
+                        stream<vendor_> const &stream = {}) noexcept {
     if (x.rank() != 2 || !is_row_major(y) || x.extent(0) != y.extent(0) || x.extent(1) != y.extent(1))
         return status_t::unexpected_dimensions_k;
     if (x.stride_bytes(1) != sizeof(value_type_) || x.stride_bytes(0) < 0 || !cos.is_contiguous() ||
@@ -527,10 +527,11 @@ status_t attention_rope(matrix_view<value_type_> x, vector_view<f32_t> cos, vect
     if (!depth || depth % 2 || !head_count || x.extent(1) % depth || head_count != x.extent(1) / depth ||
         x.extent(0) > cos.size() / (depth / 2) || x.extent(0) > sin.size() / (depth / 2))
         return status_t::unexpected_dimensions_k;
-    auto const call = [&x, &cos, &sin, &y, head_count, depth, capabilities, stream](auto kernel) {
+    auto const call = [&x, &cos, &sin, &y, head_count, depth, &stream](auto kernel) {
         return static_cast<status_t>(kernel(&x.data()->raw_, &cos.data()->raw_, &sin.data()->raw_, &y.data()->raw_,
                                             x.extent(0), head_count, depth, static_cast<std::size_t>(x.stride_bytes(0)),
-                                            static_cast<std::size_t>(y.stride_bytes(0)), capabilities, stream));
+                                            static_cast<std::size_t>(y.stride_bytes(0)), stream.capabilities(),
+                                            stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_attention_rope_f32_best);
     else if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_attention_rope_bf16_best);

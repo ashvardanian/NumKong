@@ -20,11 +20,16 @@ namespace ashvardanian::numkong::bench {
 
 /** An @c nk::vector in device memory. */
 template <typename value_type_>
-using cuda_device_vector = nk::vector<value_type_, nk::allocator<value_type_>>;
+using cuda_device_vector = nk::vector<value_type_, nk::cuda_device_allocator<value_type_>>;
 
 /** Runs kernels over device memory, timing launch windows with CUDA events. */
 struct cuda_backend_t : device_backend_t {
+    [[no_unique_address]] nk::cuda_device_allocator<char> memory;
     std::size_t l2_bytes = 0;
+
+    /** The allocator every kernel operand comes from. */
+    template <typename value_type_>
+    using allocator = nk::cuda_device_allocator<value_type_>;
 
     /** Row stride for rows of @p row_bytes: rounded up to the 16 bytes `cp.async` requires of A
      *  rows. */
@@ -56,8 +61,8 @@ struct cuda_backend_t : device_backend_t {
     template <typename kernel_type_, typename... arguments_types_>
     nk_status_t call(kernel_type_ kernel, arguments_types_... arguments) noexcept {
         if constexpr (std::is_same_v<std::invoke_result_t<kernel_type_, arguments_types_..., nk_stream_t>, cudaError_t>)
-            return kernel(arguments..., memory.stream) == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
-        else return kernel(arguments..., memory.stream);
+            return kernel(arguments..., stream) == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
+        else return kernel(arguments..., stream);
     }
 
     template <typename launch_type_>
@@ -71,7 +76,7 @@ struct cuda_backend_t : device_backend_t {
         nk_status_t status = nk_success_k;
         std::size_t calls = 0, window = 1;
         for ([[maybe_unused]] std::size_t call : loop) {
-            if (cudaEventRecord(start, (cudaStream_t)memory.stream) != cudaSuccess) {
+            if (cudaEventRecord(start, (cudaStream_t)stream) != cudaSuccess) {
                 status = nk_device_code_mismatch_k;
                 break;
             }
@@ -80,7 +85,7 @@ struct cuda_backend_t : device_backend_t {
                 if (status != nk_success_k) break;
             }
             if (status != nk_success_k) break;
-            if (cudaEventRecord(stop, (cudaStream_t)memory.stream) != cudaSuccess ||
+            if (cudaEventRecord(stop, (cudaStream_t)stream) != cudaSuccess ||
                 cudaEventSynchronize(stop) != cudaSuccess) {
                 status = nk_device_code_mismatch_k;
                 break;
@@ -101,8 +106,7 @@ struct cuda_backend_t : device_backend_t {
     }
 
     nk_status_t synchronize() noexcept {
-        return cudaStreamSynchronize((cudaStream_t)memory.stream) == cudaSuccess ? nk_success_k
-                                                                                 : nk_device_code_mismatch_k;
+        return cudaStreamSynchronize((cudaStream_t)stream) == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
     }
 };
 

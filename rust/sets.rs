@@ -18,7 +18,7 @@ use core::{ffi::c_void, ptr::null_mut};
 use forkunion as fu;
 
 use crate::{
-    capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Capabilities, Cpu, PackAllocator, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Allocator, Error, Tensor, TensorMut, TensorRef, TensorView},
     types::{StorageElement, u1x8},
 };
@@ -109,8 +109,7 @@ unsafe extern "C" {
 ///
 /// # Errors
 ///
-/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer packed under
-/// other [`Capabilities`] than the current ones.
+/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
 pub trait Hammings: Dots {
     /// Computes Hamming distances between values matrix rows and packed query rows.
     ///
@@ -225,8 +224,7 @@ impl Hammings for u1x8 {
 ///
 /// # Errors
 ///
-/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer packed under
-/// other [`Capabilities`] than the current ones.
+/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
 pub trait Jaccards: Dots {
     /// Result type for Jaccard distances.
     type JaccardResult: StorageElement;
@@ -333,7 +331,7 @@ impl Jaccards for u1x8 {
 
 impl<Scalar: Hammings, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Computes Hamming distances between rows of self and packed B matrix.
-    pub fn hammings_packed<PackedAlloc: Allocator>(
+    pub fn hammings_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
     ) -> Result<Tensor<u32, Alloc, MAX_RANK>, Error> {
@@ -358,8 +356,8 @@ pub trait HammingsPackedOps<Scalar: Hammings, const MAX_RANK: usize>: TensorRef<
     /// - self has non-contiguous rows
     /// - inner dimensions don't match
     /// - output allocation fails
-    /// - the kernel refuses `packed_right`, like one packed under other capabilities
-    fn hammings_packed<PackedAlloc: Allocator>(
+    /// - the kernel refuses `packed_right`, like one of another shape
+    fn hammings_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
     ) -> Result<Tensor<u32, Self::Alloc, MAX_RANK>, Error>
@@ -384,7 +382,7 @@ pub trait HammingsPackedOps<Scalar: Hammings, const MAX_RANK: usize>: TensorRef<
         output: &mut OutputTensor,
     ) -> Result<(), Error>
     where
-        PackedAlloc: Allocator,
+        PackedAlloc: PackAllocator<Vendor = Cpu>,
         OutputTensor: TensorMut<u32, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
@@ -395,7 +393,7 @@ pub trait HammingsPackedOps<Scalar: Hammings, const MAX_RANK: usize>: TensorRef<
         unsafe {
             Scalar::hammings_packed(
                 self.as_ptr(),
-                packed_right.packed()?,
+                packed_right.packed_for(Capabilities::CPUS)?,
                 output.as_mut_ptr(),
                 rows,
                 columns,
@@ -415,7 +413,7 @@ impl<Scalar: Hammings, const MAX_RANK: usize, A: TensorRef<Scalar, MAX_RANK>> Ha
 
 impl<Scalar: Jaccards, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Computes Jaccard distances between rows of self and packed B matrix.
-    pub fn jaccards_packed<PackedAlloc: Allocator>(
+    pub fn jaccards_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
     ) -> Result<Tensor<Scalar::JaccardResult, Alloc, MAX_RANK>, Error> {
@@ -440,8 +438,8 @@ pub trait JaccardsPackedOps<Scalar: Jaccards, const MAX_RANK: usize>: TensorRef<
     /// - self has non-contiguous rows
     /// - inner dimensions don't match
     /// - output allocation fails
-    /// - the kernel refuses `packed_right`, like one packed under other capabilities
-    fn jaccards_packed<PackedAlloc: Allocator>(
+    /// - the kernel refuses `packed_right`, like one of another shape
+    fn jaccards_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
     ) -> Result<Tensor<Scalar::JaccardResult, Self::Alloc, MAX_RANK>, Error>
@@ -466,7 +464,7 @@ pub trait JaccardsPackedOps<Scalar: Jaccards, const MAX_RANK: usize>: TensorRef<
         output: &mut OutputTensor,
     ) -> Result<(), Error>
     where
-        PackedAlloc: Allocator,
+        PackedAlloc: PackAllocator<Vendor = Cpu>,
         OutputTensor: TensorMut<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
@@ -477,7 +475,7 @@ pub trait JaccardsPackedOps<Scalar: Jaccards, const MAX_RANK: usize>: TensorRef<
         unsafe {
             Scalar::jaccards_packed(
                 self.as_ptr(),
-                packed_right.packed()?,
+                packed_right.packed_for(Capabilities::CPUS)?,
                 output.as_mut_ptr(),
                 rows,
                 columns,
@@ -518,7 +516,7 @@ where
         pool: &mut fu::ThreadPool,
     ) -> Result<(), Error>
     where
-        PackedAlloc: Allocator,
+        PackedAlloc: PackAllocator<Vendor = Cpu>,
         OutputTensor: TensorMut<u32, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
@@ -529,7 +527,7 @@ where
 
         let queries_ptr = fu::SyncConstPtr::new(self.as_ptr());
         let output_ptr = fu::SyncMutPtr::new(output.as_mut_ptr());
-        let packed_ptr = fu::SyncConstPtr::new(packed_right.packed()?);
+        let packed_ptr = fu::SyncConstPtr::new(packed_right.packed_for(Capabilities::CPUS)?);
         let query_stride = self.stride_bytes(0) as usize;
         let output_stride = output.stride_bytes(0) as usize;
         let num_threads = pool.threads_count().max(1);
@@ -566,7 +564,7 @@ where
     }
 
     /// Parallel Hamming distances with allocation.
-    fn hammings_packed_parallel<PackedAlloc: Allocator>(
+    fn hammings_packed_parallel<PackedAlloc: PackAllocator<Vendor = Cpu>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         pool: &mut fu::ThreadPool,
@@ -671,7 +669,7 @@ where
         pool: &mut fu::ThreadPool,
     ) -> Result<(), Error>
     where
-        PackedAlloc: Allocator,
+        PackedAlloc: PackAllocator<Vendor = Cpu>,
         OutputTensor: TensorMut<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
@@ -682,7 +680,7 @@ where
 
         let queries_ptr = fu::SyncConstPtr::new(self.as_ptr());
         let output_ptr = fu::SyncMutPtr::new(output.as_mut_ptr());
-        let packed_ptr = fu::SyncConstPtr::new(packed_right.packed()?);
+        let packed_ptr = fu::SyncConstPtr::new(packed_right.packed_for(Capabilities::CPUS)?);
         let query_stride = self.stride_bytes(0) as usize;
         let output_stride = output.stride_bytes(0) as usize;
         let num_threads = pool.threads_count().max(1);
@@ -720,7 +718,7 @@ where
     }
 
     /// Parallel Jaccard distances with allocation.
-    fn jaccards_packed_parallel<PackedAlloc: Allocator>(
+    fn jaccards_packed_parallel<PackedAlloc: PackAllocator<Vendor = Cpu>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         pool: &mut fu::ThreadPool,

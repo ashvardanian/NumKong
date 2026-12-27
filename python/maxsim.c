@@ -301,6 +301,12 @@ PyObject *api_maxsim_pack(PyObject *self, PyObject *const *args, Py_ssize_t narg
         return NULL;
     }
 
+    if (!check_pack_capability(nk_kernel_maxsim_pack_k, target_dtype, nk_cap_cpus_k, capabilities)) {
+        Py_DECREF(packed);
+        PyBuffer_Release(&b_buffer);
+        return NULL;
+    }
+
     PyThreadState *save = PyEval_SaveThread();
     nk_status_t const status = pack_fn(b_buffer.buf, vectors, depth, row_stride, packed->start, stream);
     PyEval_RestoreThread(save);
@@ -383,6 +389,7 @@ PyObject *api_maxsim_packed(PyObject *self, PyObject *const *args, Py_ssize_t na
                      nk_dtype_to_pybuffer_typestr(queries->dtype));
         return NULL;
     }
+    if (!check_pack_capability(nk_kernel_maxsim_pack_k, queries->dtype, nk_cap_cpus_k, capabilities)) return NULL;
 
     return maxsim_result_to_py_number(kernel, stream, queries->dtype, queries->start, documents->start);
 }

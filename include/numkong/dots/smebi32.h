@@ -65,10 +65,7 @@ typedef struct {
     nk_u32_t norms_offset;
 
     /** Zeroed; pads the header to 64 bytes. */
-    nk_u32_t reserved[8];
-
-    /** The capability that packed the buffer, which every consumer checks. */
-    nk_capability_t capability;
+    nk_u32_t reserved[10];
 } nk_dots_smebi32_packed_header_t;
 
 /** Count total set bits across a byte vector using streaming SVE.
@@ -391,7 +388,6 @@ NUMKONG_API nk_status_t nk_dots_pack_u1_smebi32(nk_u1x8_t const *b, nk_size_t co
         header->rows = (nk_u32_t)columns;
         header->depth_bits = (nk_u32_t)depth_bits;
         header->svl_bytes = (nk_u32_t)svl_bytes;
-        header->capability = nk_cap_smebi32_k;
         header->norms_offset = (nk_u32_t)norms_offset;
     }
 
@@ -420,7 +416,6 @@ NUMKONG_API nk_status_t nk_dots_packed_u1_smebi32( //
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_dots_smebi32_packed_header_t const *header = (nk_dots_smebi32_packed_header_t const *)b_packed;
-    if (header->capability != nk_cap_smebi32_k) return nk_pack_mismatch_k;
     if (header->rows != row_count_b || header->depth_bits != depth_bits) return nk_unexpected_dimensions_k;
     nk_start_sme_streaming_();
     nk_dots_packed_u1_smebi32_streaming_(a, b_packed, c, row_count_a, 0, row_count_b, depth_bits, a_stride, c_stride);

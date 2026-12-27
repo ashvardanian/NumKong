@@ -67,19 +67,18 @@ NUMKONG_INLINE void nk_attention_copy_row_v128_(void const *source, void *destin
     for (; byte_idx < padded_row_bytes; byte_idx++) destination_bytes[byte_idx] = 0;
 }
 
-/** Raw strided-row repack, recording the packing @p capability: source encoding is preserved,
- *  tails zero-padded, 16-byte chunks. */
+/** Raw strided-row repack: source encoding is preserved, tails zero-padded, 16-byte chunks. */
 NUMKONG_INLINE void nk_attention_pack_v128_(                               //
     void const *keys, void const *values, nk_size_t element_bytes,         //
     nk_size_t key_value_head_count, nk_size_t depth,                       //
     nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,              //
     nk_size_t segment_count, nk_size_t key_stride, nk_size_t value_stride, //
-    void *key_value_packed, nk_size_t tasks_begin, nk_size_t tasks_end, nk_capability_t capability) {
+    void *key_value_packed, nk_size_t tasks_begin, nk_size_t tasks_end) {
     nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 8);
     nk_size_t const row_bytes = depth * element_bytes;
     nk_size_t const padded_row_bytes = depth_padded * element_bytes;
     nk_attention_pack_directory_(key_value_packed, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                 tasks_begin, 1, padded_row_bytes, capability);
+                                 tasks_begin, 1, padded_row_bytes);
     char *payload_base = (char *)key_value_packed + sizeof(nk_attention_packed_header_t) +
                          nk_attention_pack_directory_size_(segment_count);
 

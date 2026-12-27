@@ -96,13 +96,11 @@
  *  it. Calls queued on one stream may share a workspace; calls on different streams need one
  *  each, or an order between them.
  *
- *  @section dots_pack_capabilities Packs Record Their Capability
+ *  @section dots_pack_capabilities Packs Follow Their Capability
  *
- *  Every pack writes its capability into its header, and every CPU pack opens with its columns and
- *  depth, so a CPU shape reader answers whichever CPU capability packed the buffer. A CPU multiply
- *  returns @c nk_pack_mismatch_k for a buffer another capability packed. So pack and multiply with
- *  the same mask. GPU multiplies trust the pack, as reading its device header would wait on the
- *  stream; the packed-shape reader, which waits anyway, returns @c nk_pack_mismatch_k for it.
+ *  Every capability lays its packs out its own way, so pack and multiply with the same mask: a
+ *  buffer another capability packed is undefined behavior, which no kernel detects. Only the CPU
+ *  shape readers take any CPU capability's pack, as each opens with its columns and depth.
  *
  *  @section memory_layout Memory Layout and Transpose Semantics
  *
@@ -319,7 +317,6 @@ NUMKONG_API nk_status_t nk_dots_pack_size_u1_best(nk_size_t columns, nk_size_t d
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
- *  - @c nk_pack_mismatch_k An invalid CPU stamp or a GPU pack from another capability.
  *  - @c nk_misaligned_k A misaligned pack on a GPU.
  *  - @c nk_device_code_mismatch_k A GPU stream capturing a graph, which reading the header
  *    back would void.
@@ -567,7 +564,6 @@ NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_best(nk_size_t rows, nk_si
  *  @par Statuses:
  *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
  *  - @c nk_unexpected_dimensions_k The column count or depth differs from the pack on the CPU.
- *  - @c nk_pack_mismatch_k A pack from another capability, on the CPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_dots_packed_bf16_best(nk_bf16_t const *a, void const *b_packed, nk_f32_t *c, nk_size_t rows,

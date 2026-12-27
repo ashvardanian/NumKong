@@ -50,7 +50,6 @@ void measure_geodesics(loop_t &loop, bench_settings_t const &env, geodesics_pack
                        std::size_t columns) {
     constexpr bool spherical = kind_ == nk_kernel_haversines_packed_k;
     using packed_t = std::conditional_t<spherical, nk::haversines_packed_matrix<>, nk::vincentys_packed_matrix<>>;
-    nk_capability_t const capabilities = nk::default_capabilities();
     split_mix_generator_t generator(env.seed);
     std::vector<f64_t> a_latitudes(rows), a_longitudes(rows), b_latitudes(columns), b_longitudes(columns);
     if (auto status = nk::fill_coordinates(generator, std::span(a_latitudes), std::span(a_longitudes));
@@ -62,16 +61,14 @@ void measure_geodesics(loop_t &loop, bench_settings_t const &env, geodesics_pack
     packed_t a_packed, b_packed;
     nk::status_t status = nk::status_t::success_k;
     if constexpr (spherical) {
-        status = nk::haversines_pack({a_latitudes.data(), rows}, {a_longitudes.data(), rows}, a_packed, capabilities);
+        status = nk::haversines_pack({a_latitudes.data(), rows}, {a_longitudes.data(), rows}, a_packed);
         if (nk::succeeded(status))
-            status = nk::haversines_pack({b_latitudes.data(), columns}, {b_longitudes.data(), columns}, b_packed,
-                                         capabilities);
+            status = nk::haversines_pack({b_latitudes.data(), columns}, {b_longitudes.data(), columns}, b_packed);
     }
     else {
-        status = nk::vincentys_pack({a_latitudes.data(), rows}, {a_longitudes.data(), rows}, a_packed, capabilities);
+        status = nk::vincentys_pack({a_latitudes.data(), rows}, {a_longitudes.data(), rows}, a_packed);
         if (nk::succeeded(status))
-            status = nk::vincentys_pack({b_latitudes.data(), columns}, {b_longitudes.data(), columns}, b_packed,
-                                        capabilities);
+            status = nk::vincentys_pack({b_latitudes.data(), columns}, {b_longitudes.data(), columns}, b_packed);
     }
     if (!nk::succeeded(status)) return loop.skip(nk::status_name(status));
     std::vector<nk_f64_t> results(rows * columns);

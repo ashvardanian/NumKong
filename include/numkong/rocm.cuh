@@ -30,7 +30,8 @@ extern "C" {
  *  stream captures a graph. */
 NUMKONG_INLINE hipError_t nk_stream_device_rocm_(nk_stream_t stream, int *device) {
     hipStreamCaptureStatus capture = hipStreamCaptureStatusNone;
-    if (!stream) return hipGetDevice(device);
+    // `hipStreamGetDevice` would follow the legacy handle, a small number, as a pointer
+    if (!stream || (hipStream_t)stream == hipStreamLegacy) return hipGetDevice(device);
     hipError_t const status = hipStreamIsCapturing((hipStream_t)stream, &capture);
     if (status != hipSuccess) return status;
     return capture == hipStreamCaptureStatusNone ? hipStreamGetDevice((hipStream_t)stream, device)
@@ -231,17 +232,6 @@ NUMKONG_INLINE nk_status_t nk_memory_allocate_unified_rocm_(nk_size_t bytes, voi
     return nk_bad_alloc_k;
 }
 
-/** Frees a block of @ref nk_memory_allocate_unified_rocm_ once the device is done with it. */
-NUMKONG_INLINE nk_status_t nk_memory_free_unified_rocm_(void *pointer, nk_stream_t stream) {
-    if (!pointer) return nk_success_k;
-    int caller = 0;
-    nk_status_t const entered = nk_device_enter_rocm_(stream, &caller);
-    if (entered != nk_success_k) return entered;
-    hipError_t const status = hipFree(pointer);
-    nk_device_leave_rocm_(caller);
-    return status == hipSuccess ? nk_success_k : nk_device_memory_mismatch_k;
-}
-
 /** Waits for everything queued on @p stream. */
 NUMKONG_INLINE nk_status_t nk_stream_synchronize_rocm_(nk_stream_t stream) {
     int caller = 0;
@@ -250,6 +240,52 @@ NUMKONG_INLINE nk_status_t nk_stream_synchronize_rocm_(nk_stream_t stream) {
     hipError_t const status = hipStreamSynchronize((hipStream_t)stream);
     nk_device_leave_rocm_(caller);
     return status == hipSuccess ? nk_success_k : nk_device_code_mismatch_k;
+}
+
+/** Makes current the device that owns @p pointer, so a block outlives its stream, setting @p caller
+ *  to the one to restore. Answers zero, changing nothing, for a pointer the driver doesn't know. */
+NUMKONG_INLINE int nk_free_enter_rocm_(void const *pointer, int *caller) {
+    hipPointerAttribute_t attributes;
+    if (hipGetDevice(caller) != hipSuccess) return 0;
+    if (hipPointerGetAttributes(&attributes, pointer) != hipSuccess || attributes.type == hipMemoryTypeUnregistered) {
+        nk_unused_(hipGetLastError());
+        return 0;
+    }
+    if (attributes.device >= 0) nk_unused_(hipSetDevice(attributes.device));
+    return 1;
+}
+
+/** Whether @p stream is named and runs on the current device. */
+NUMKONG_INLINE int nk_stream_is_current_rocm_(nk_stream_t stream) {
+    int current = 0, device = 0;
+    return stream && hipGetDevice(&current) == hipSuccess && nk_stream_device_rocm_(stream, &device) == hipSuccess &&
+           device == current;
+}
+
+/** Waits for the work queued on @p stream, whose caller joined every other one, then for everything
+ *  the current device, which holds the block, runs unless @p stream runs there. */
+NUMKONG_INLINE nk_status_t nk_free_wait_rocm_(nk_stream_t stream) {
+    nk_status_t const status = stream ? nk_stream_synchronize_rocm_(stream) : nk_success_k;
+    if (nk_stream_is_current_rocm_(stream)) return status;
+    return hipDeviceSynchronize() == hipSuccess ? status : nk_device_code_mismatch_k;
+}
+
+/** Frees a pool's block behind the work queued on @p stream, without waiting, when it runs on the
+ *  current device, or after @ref nk_free_wait_rocm_, which keeps the block when refused. Both hand
+ *  it back to the pool, as @c hipFree returns its pages to the system. */
+NUMKONG_INLINE void nk_free_ordered_rocm_(void *pointer, nk_stream_t stream) {
+    if (nk_stream_is_current_rocm_(stream)) nk_unused_(hipFreeAsync(pointer, (hipStream_t)stream));
+    else if (nk_free_wait_rocm_(stream) == nk_success_k) nk_unused_(hipFreeAsync(pointer, hipStreamLegacy));
+}
+
+/** Frees a block of @ref nk_memory_allocate_unified_rocm_ after @ref nk_free_wait_rocm_, even when
+ *  that wait is refused. */
+NUMKONG_INLINE void nk_memory_free_unified_rocm_(void *pointer, nk_stream_t stream) {
+    int caller = 0;
+    if (!pointer || !nk_free_enter_rocm_(pointer, &caller)) return;
+    nk_unused_(nk_free_wait_rocm_(stream));
+    nk_unused_(hipFree(pointer));
+    nk_device_leave_rocm_(caller);
 }
 
 /** How many ROCm devices the runtime sees, or zero. */
@@ -288,14 +324,11 @@ NUMKONG_INLINE nk_status_t nk_stream_init_rocm_(nk_size_t ordinal, nk_stream_t *
 }
 
 /** Destroys @p stream once the work queued on it completes; a null stream is the default one. */
-NUMKONG_INLINE nk_status_t nk_stream_free_rocm_(nk_stream_t stream) {
-    if (!stream) return nk_success_k;
+NUMKONG_INLINE void nk_stream_free_rocm_(nk_stream_t stream) {
     int caller = 0;
-    nk_status_t const entered = nk_device_enter_rocm_(stream, &caller);
-    if (entered != nk_success_k) return entered;
-    hipError_t const status = hipStreamDestroy((hipStream_t)stream);
+    if (!stream || nk_device_enter_rocm_(stream, &caller) != nk_success_k) return;
+    nk_unused_(hipStreamDestroy((hipStream_t)stream));
     nk_device_leave_rocm_(caller);
-    return status == hipSuccess ? nk_success_k : nk_device_code_mismatch_k;
 }
 
 NUMKONG_INLINE void *nk_allocate_unified_rocm_(nk_size_t bytes, void *handle, nk_stream_t stream) {
@@ -311,7 +344,7 @@ NUMKONG_INLINE void *nk_allocate_device_rocm_(nk_size_t bytes, void *handle, nk_
     if (!bytes) return NUMKONG_NULL;
     int caller = 0;
     if (nk_device_enter_rocm_(stream, &caller) != nk_success_k) return NUMKONG_NULL;
-    if (hipMalloc(&pointer, bytes) != hipSuccess) pointer = NUMKONG_NULL;
+    if (hipMallocAsync(&pointer, bytes, (hipStream_t)stream) != hipSuccess) pointer = NUMKONG_NULL;
     nk_device_leave_rocm_(caller);
     return pointer;
 }
@@ -329,20 +362,31 @@ NUMKONG_INLINE void *nk_allocate_pinned_rocm_(nk_size_t bytes, void *handle, nk_
 
 NUMKONG_INLINE void nk_free_device_rocm_(void *pointer, nk_size_t bytes, void *handle, nk_stream_t stream) {
     nk_unused_(bytes), nk_unused_(handle);
-    nk_unused_(nk_memory_free_unified_rocm_(pointer, stream));
+    int caller = 0;
+    if (!pointer) return;
+    // The driver doesn't know a block a capturing graph allocated, so its stream names the device
+    if (!nk_free_enter_rocm_(pointer, &caller) && nk_device_enter_rocm_(stream, &caller) != nk_success_k) return;
+    nk_free_ordered_rocm_(pointer, stream);
+    nk_device_leave_rocm_(caller);
 }
 
 NUMKONG_INLINE void nk_free_pinned_rocm_(void *pointer, nk_size_t bytes, void *handle, nk_stream_t stream) {
     nk_unused_(bytes), nk_unused_(handle);
     int caller = 0;
-    if (!pointer || nk_device_enter_rocm_(stream, &caller) != nk_success_k) return;
+    if (!pointer || !nk_free_enter_rocm_(pointer, &caller)) return;
+    nk_unused_(nk_free_wait_rocm_(stream));
     nk_unused_(hipHostFree(pointer));
     nk_device_leave_rocm_(caller);
 }
 
+NUMKONG_INLINE void nk_free_unified_rocm_(void *pointer, nk_size_t bytes, void *handle, nk_stream_t stream) {
+    nk_unused_(bytes), nk_unused_(handle);
+    nk_memory_free_unified_rocm_(pointer, stream);
+}
+
 NUMKONG_INLINE nk_status_t nk_allocator_init_unified_rocm_(nk_allocator_t *allocator) {
     allocator->allocate = nk_allocate_unified_rocm_;
-    allocator->free = nk_free_device_rocm_;
+    allocator->free = nk_free_unified_rocm_;
     allocator->handle = NUMKONG_NULL;
     return nk_success_k;
 }

@@ -83,8 +83,7 @@ struct nk_attention_packed_header_metal_t {
     uint key_value_head_count, depth, segments;
     float key_tensor_scale, value_tensor_scale;
     uint overflowed, append_ticket, mismatched, append_refused;
-    uint reserved[5];
-    ulong capability;
+    uint reserved[7];
 };
 
 /** The launch record of the pack kernels, laid out as @c nk_attention_pack_arguments_metal_t. It
@@ -96,12 +95,12 @@ struct nk_attention_pack_arguments_metal_t {
     ulong keys, values, key_offsets, key_lengths, packed, key_scales, value_scales, key_tensor_scale,
         value_tensor_scale;
     ulong key_value_head_count, depth, head_bytes, segments, key_stride, value_stride, tasks_begin, tasks_end;
-    ulong key_bytes, value_bytes, packed_bytes, lengths_bytes, capability;
+    ulong key_bytes, value_bytes, packed_bytes, lengths_bytes;
     ulong code_bytes, key_scales_stride, value_scales_stride, key_scales_bytes, value_scales_bytes;
     uint key_tensor_present, value_tensor_present;
 };
 
-static_assert(sizeof(nk_attention_pack_arguments_metal_t) == 224, "mirrors the C record in attention/metal.h");
+static_assert(sizeof(nk_attention_pack_arguments_metal_t) == 216, "mirrors the C record in attention/metal.h");
 
 /** The launch record of the attention kernels, laid out as @c nk_attention_arguments_metal_t. It
  *  opens with the GPU addresses of the queries, the pack, the outputs, the query offsets, the
@@ -112,13 +111,13 @@ static_assert(sizeof(nk_attention_pack_arguments_metal_t) == 224, "mirrors the C
 struct nk_attention_arguments_metal_t {
     ulong queries, packed, output, query_offsets, log_sum_exp, split, query_scales, query_tensor_scale;
     ulong heads, kv_heads, depth, query_tokens, query_stride, output_stride, keys_before, keys_after;
-    ulong tasks_begin, tasks_end, packed_bytes, offsets_bytes, log_sum_exp_bytes, capability;
+    ulong tasks_begin, tasks_end, packed_bytes, offsets_bytes, log_sum_exp_bytes;
     float scale2;
     uint query_tensor_present;
     ulong query_scales_stride, head_bytes;
 };
 
-static_assert(sizeof(nk_attention_arguments_metal_t) == 200, "mirrors the C record in attention/metal.h");
+static_assert(sizeof(nk_attention_arguments_metal_t) == 192, "mirrors the C record in attention/metal.h");
 
 /** The launch record of the backward kernels, laid out as the C record of the same name: the GPU
  *  addresses of the output, query, key and value gradients, then the attention record, whose own
@@ -132,7 +131,7 @@ struct nk_attention_backward_arguments_metal_t {
     float scale;
 };
 
-static_assert(sizeof(nk_attention_backward_arguments_metal_t) == 264, "mirrors the C record in attention/metal.h");
+static_assert(sizeof(nk_attention_backward_arguments_metal_t) == 256, "mirrors the C record in attention/metal.h");
 
 /** The widest span of block exponents an MX plane or query row rebases across, a raw plane's entry,
  *  and the binades a rebase leaves above the largest block, as <tt>serial.h</tt> sets each of them. */
@@ -151,9 +150,8 @@ inline uint nk_attention_key_count_metal_(device uint const *key_offsets, device
     return a.lengths_bytes ? key_lengths[segment] : key_offsets[segment + 1] - key_offsets[segment];
 }
 
-/** Writes the header, recording the packing capability, and the directory, one simdgroup walking
- *  the segments 32 at a time, each segment's planes past the slots before it, and returns the slot
- *  positions of every segment. */
+/** Writes the header and the directory, one simdgroup walking the segments 32 at a time, each
+ *  segment's planes past the slots before it, and returns the slot positions of every segment. */
 inline ulong nk_attention_directory_metal_(device uint const *key_offsets, device uint const *key_lengths,
                                            device uchar *packed, constant nk_attention_pack_arguments_metal_t &a,
                                            uint lane) {
@@ -164,10 +162,10 @@ inline ulong nk_attention_directory_metal_(device uint const *key_offsets, devic
     device nk_attention_packed_header_metal_t *header = (device nk_attention_packed_header_metal_t *)packed;
     if (!lane) {
         header->key_value_head_count = uint(a.key_value_head_count), header->depth = uint(a.depth);
-        header->segments = uint(a.segments), header->capability = a.capability;
+        header->segments = uint(a.segments);
         header->key_tensor_scale = 0, header->value_tensor_scale = 0;
         header->overflowed = 0, header->append_ticket = 0, header->mismatched = 0, header->append_refused = 0;
-        for (uint reserved = 0; reserved != 5; ++reserved) header->reserved[reserved] = 0;
+        for (uint reserved = 0; reserved != 7; ++reserved) header->reserved[reserved] = 0;
     }
     device ulong *payload_offsets = (device ulong *)(packed + 64);
     device uint *offsets_copy = (device uint *)(payload_offsets + a.segments);
@@ -562,12 +560,9 @@ struct nk_attention_work_metal_t {
     device uchar const *keys, *values;
 };
 
-/** The pack's segment count, or 0 when its header disagrees with the launch or its directory runs
- *  past the buffers. */
+/** The pack's segment count, or 0 when its directory runs past the buffers. */
 inline ulong nk_attention_segments_metal_(device uchar const *packed, constant nk_attention_arguments_metal_t &a) {
     device nk_attention_packed_header_metal_t const *header = (device nk_attention_packed_header_metal_t const *)packed;
-    if (header->capability != a.capability || header->depth != a.depth || header->key_value_head_count != a.kv_heads)
-        return 0;
     ulong const segments = header->segments;
     if (nk_attention_payload_offset_metal_(segments) > a.packed_bytes || (segments + 1) * 4 > a.offsets_bytes) return 0;
     return segments;
@@ -809,8 +804,8 @@ inline device uchar const *nk_attention_queries_plain_metal_(constant nk_attenti
 }
 
 /** The queries of an NVFP4 launch, folding the query and key tensor scales into the
- *  multiplier and keeping the value one as the factor, left as the launch's for a pack the
- *  launch does not match. */
+ *  multiplier and keeping the value one as the factor, left as the launch's when the pack's
+ *  directory runs past the buffers. */
 inline nk_attention_scaled_query_metal_t nk_attention_queries_ue4m3_metal_(
     constant nk_attention_arguments_metal_t &arguments) {
     constant nk_attention_arguments_metal_t &a = arguments;
@@ -829,8 +824,8 @@ inline nk_attention_scaled_query_metal_t nk_attention_queries_ue4m3_metal_(
     return queries;
 }
 
-/** The queries of an MX launch, finding the plane-exponent table past the planes, left empty for a
- *  pack the launch does not match. */
+/** The queries of an MX launch, finding the plane-exponent table past the planes, left empty when
+ *  the pack runs past the buffers. */
 inline nk_attention_scaled_query_metal_t nk_attention_queries_ue8m0_metal_(
     constant nk_attention_arguments_metal_t &arguments) {
     constant nk_attention_arguments_metal_t &a = arguments;

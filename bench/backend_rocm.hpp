@@ -23,7 +23,12 @@ namespace ashvardanian::numkong::bench {
 
 /** Runs kernels over device memory, timing launch windows with ROCm events. */
 struct rocm_backend_t : device_backend_t {
+    [[no_unique_address]] nk::hip_device_allocator<char> memory;
     std::size_t l2_bytes = 0;
+
+    /** The allocator every kernel operand comes from. */
+    template <typename value_type_>
+    using allocator = nk::hip_device_allocator<value_type_>;
 
     /** Row stride rounded to the kernels' 16-byte alignment. */
     static constexpr std::size_t row_stride(std::size_t row_bytes) noexcept {
@@ -54,8 +59,8 @@ struct rocm_backend_t : device_backend_t {
     template <typename kernel_type_, typename... arguments_types_>
     nk_status_t call(kernel_type_ kernel, arguments_types_... arguments) noexcept {
         if constexpr (std::is_same_v<std::invoke_result_t<kernel_type_, arguments_types_..., nk_stream_t>, hipError_t>)
-            return kernel(arguments..., memory.stream) == hipSuccess ? nk_success_k : nk_device_code_mismatch_k;
-        else return kernel(arguments..., memory.stream);
+            return kernel(arguments..., stream) == hipSuccess ? nk_success_k : nk_device_code_mismatch_k;
+        else return kernel(arguments..., stream);
     }
 
     template <typename launch_type_>
@@ -69,7 +74,7 @@ struct rocm_backend_t : device_backend_t {
         nk_status_t status = nk_success_k;
         std::size_t calls = 0, window = 1;
         for ([[maybe_unused]] std::size_t call : loop) {
-            if (hipEventRecord(start, (hipStream_t)memory.stream) != hipSuccess) {
+            if (hipEventRecord(start, (hipStream_t)stream) != hipSuccess) {
                 status = nk_device_code_mismatch_k;
                 break;
             }
@@ -78,8 +83,7 @@ struct rocm_backend_t : device_backend_t {
                 if (status != nk_success_k) break;
             }
             if (status != nk_success_k) break;
-            if (hipEventRecord(stop, (hipStream_t)memory.stream) != hipSuccess ||
-                hipEventSynchronize(stop) != hipSuccess) {
+            if (hipEventRecord(stop, (hipStream_t)stream) != hipSuccess || hipEventSynchronize(stop) != hipSuccess) {
                 status = nk_device_code_mismatch_k;
                 break;
             }
@@ -99,8 +103,7 @@ struct rocm_backend_t : device_backend_t {
     }
 
     nk_status_t synchronize() noexcept {
-        return hipStreamSynchronize((hipStream_t)memory.stream) == hipSuccess ? nk_success_k
-                                                                              : nk_device_code_mismatch_k;
+        return hipStreamSynchronize((hipStream_t)stream) == hipSuccess ? nk_success_k : nk_device_code_mismatch_k;
     }
 };
 

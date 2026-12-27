@@ -237,10 +237,8 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e5m2_best(nk_size_t key_valu
  *  appends sees every one of them.
  *
  *  @par Statuses:
- *  - @c nk_unexpected_dimensions_k Once any append since the pack clipped rows at a full slot;
- *    every output is written.
- *  - @c nk_pack_mismatch_k An invalid CPU stamp, a GPU pack from another capability, or an append
- *    that omitted NVFP4 rows under other tensor scales. The last case writes every output.
+ *  - @c nk_unexpected_dimensions_k Once any append since the pack clipped rows at a full slot, or
+ *    left out NVFP4 rows under other tensor scales; every output is written.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  *  - @c nk_device_code_mismatch_k A GPU stream capturing a graph, which reading the header
  *    back would void.
@@ -450,9 +448,8 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp8e5m2_best(nk_size_t key_value_hea
  *
  *  @par Statuses:
  *  - @c nk_unexpected_dimensions_k No K/V heads, a shape other than the pack's, a count over
- *    @c UINT32_MAX, or a window splitting a segment's K/V heads.
- *  - @c nk_pack_mismatch_k A pack from another capability, or NVFP4 rows under other tensor
- *    scales, on the CPU.
+ *    @c UINT32_MAX, a window splitting a segment's K/V heads, or, on the CPU and Metal, NVFP4 rows
+ *    under other tensor scales.
  *  - @c nk_misaligned_k A misaligned operand or stride on a GPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
@@ -542,9 +539,7 @@ NUMKONG_API nk_status_t nk_attention_append_mxfp8e5m2_best(nk_size_t key_value_h
  *  equal the pack-time @c key_offsets, cross-attention, and pooling, where
  *  <tt>query_offsets = {0, 1, 2, …}</tt> holds one query per segment, plus GQA/MQA via
  *  @p key_value_head_count < @p head_count. Pack @p key_value_packed with the same
- *  @p capabilities: CPU kernels return @c nk_pack_mismatch_k for buffers another capability packed,
- *  while GPU kernels trust it, as reading its device header would wait on the stream, and
- *  @ref nk_attention_packed_shape_bf16_best checks it instead.
+ *  @p capabilities: a pack from another capability is undefined behavior that no kernel detects.
  *
  *  @param[in] head_count Query heads.
  *  @param[in] key_value_head_count K/V heads, at most @p head_count.
@@ -584,7 +579,6 @@ NUMKONG_API nk_status_t nk_attention_append_mxfp8e5m2_best(nk_size_t key_value_h
  *  - @c nk_misaligned_k A misaligned @p workspace, or any misaligned operand or stride on a GPU.
  *  - @c nk_unexpected_dimensions_k Invalid workspace size or head grouping, or on a CPU,
  *    pack dimensions or query offsets inconsistent with the supplied counts.
- *  - @c nk_pack_mismatch_k A pack from another capability, on the CPU.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_attention_packed_bf16_best(

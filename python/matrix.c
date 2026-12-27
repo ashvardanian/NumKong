@@ -169,6 +169,10 @@ PyObject *Tensor_matmul(PyObject *self, PyObject *other) {
         PyErr_SetString(PyExc_ValueError, "`@` cannot allocate a GPU result; call dots_packed(a, b, out=...)");
         return NULL;
     }
+    nk_capability_t pack_capabilities;
+    if (!PackedBuffer_capabilities(packed, &pack_capabilities) ||
+        !check_pack_capability(nk_kernel_dots_pack_k, packed->dtype, pack_capabilities, nk_cap_cpus_k))
+        return NULL;
 
     if (a->rank != 2) {
         PyErr_SetString(PyExc_ValueError, "matmul requires 2D array as left operand");
@@ -381,7 +385,6 @@ static PyObject *api_packed_common( //
         return NULL;
     }
     PackedBuffer *packed = (PackedBuffer *)b_obj;
-    DLDevice const device = PackedBuffer_device(packed);
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
 
@@ -407,7 +410,9 @@ static PyObject *api_packed_common( //
 
     if (out_obj == Py_None) out_obj = NULL;
     if (workspace_object == Py_None) workspace_object = NULL;
-    if (!same_device(py_object_device(a_obj), device) || (out_obj && !same_device(py_object_device(out_obj), device))) {
+    PyObject *const operands[] = {PackedBuffer_memory(packed), a_obj};
+    DLDevice device;
+    if (!operands_device(operands, 2, out_obj, &device)) {
         PyErr_Format(PyExc_ValueError, "%s_packed needs a, b and out on one device", spec->name);
         return NULL;
     }
@@ -419,6 +424,10 @@ static PyObject *api_packed_common( //
         return NULL;
     }
     capabilities = on_gpu ? gpu : capabilities & nk_cap_cpus_k;
+    nk_capability_t pack_capabilities;
+    if (!PackedBuffer_capabilities(packed, &pack_capabilities) ||
+        !check_pack_capability(nk_kernel_dots_pack_k, packed->dtype, pack_capabilities, capabilities))
+        return NULL;
 
     Py_buffer a_buffer;
     nk_buffer_backing_t a_backing;
@@ -556,8 +565,7 @@ static PyObject *api_packed_common( //
             status = on_gpu ? kernel(task.a, task.b_packed, task.c, task.rows, task.columns, task.depth, task.a_stride,
                                      task.c_stride, scratch.data, scratch.slot_bytes, stream)
                             : nk_parallel_dots_packed(&task, threads);
-        nk_status_t const ended = nk_py_workspace_end(&scratch, stream);
-        if (status == nk_success_k) status = ended;
+        nk_py_workspace_end(&scratch, stream);
         PyEval_RestoreThread(save);
         if (!check_status(status)) goto cleanup;
     }
@@ -719,8 +727,7 @@ static PyObject *api_symmetric_common( //
                                      task.result_stride, task.rows_begin, task.rows_end, scratch.data,
                                      scratch.slot_bytes, stream)
                             : nk_parallel_dots_symmetric(&task, threads);
-        nk_status_t const ended = nk_py_workspace_end(&scratch, stream);
-        if (status == nk_success_k) status = ended;
+        nk_py_workspace_end(&scratch, stream);
         PyEval_RestoreThread(save);
         if (!check_status(status)) {
             if (owns_result) Py_DECREF(result);
@@ -753,7 +760,6 @@ static PyObject *packed_workspace_common( //
         return NULL;
     }
     PackedBuffer *packed = (PackedBuffer *)args[1];
-    DLDevice const device = PackedBuffer_device(packed);
     PyObject *columns_object = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
@@ -772,6 +778,12 @@ static PyObject *packed_workspace_common( //
             if (rows_end == -1 && PyErr_Occurred()) return NULL;
         }
         else if (!parse_dispatch_keyword(name, args[nargs + i], &capabilities, &stream)) return NULL;
+    }
+    PyObject *const operands[] = {PackedBuffer_memory(packed), args[0]};
+    DLDevice device;
+    if (!operands_device(operands, 2, NULL, &device)) {
+        PyErr_Format(PyExc_ValueError, "%s_packed_workspace needs a and b on one device", spec->name);
+        return NULL;
     }
     if (device.device_type != kDLCPU && !device_capabilities(device, &capabilities)) return NULL;
     nk_capability_t const gpu = capabilities & nk_cap_gpus_k;
@@ -918,7 +930,8 @@ char const doc_dots_pack[] =                                                    
     "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"            //
     "  capabilities (Capability, optional): A GPU mask, like\n"                                  //
     "    nk.capabilities_enabled_metal(0), packs on that GPU from memory it reaches,\n"          //
-    "    such as a Tensor.copy(capabilities=...), and needs out= there too.\n"                   //
+    "    such as a Tensor.copy(capabilities=...), and needs out= there too. A CPU mask\n"        //
+    "    that selects another pack kernel than the default raises ValueError.\n"                 //
     "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0,\n"            //
     "    the legacy stream. The call returns before the packing finishes.\n\n"                   //
     "Returns:\n"                                                                                 //
@@ -984,16 +997,17 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
     nk_dtype_t target_dtype = dtype_obj ? py_object_to_nk_dtype(dtype_obj) : default_dtype;
     if (dtype_obj && target_dtype == nk_dtype_unknown_k) return NULL;
 
-    DLDevice const device = py_object_device(b_obj);
-    if (device.device_type != kDLCPU && !device_capabilities(device, &capabilities)) return NULL;
-    // A GPU pack runs the GPU bits of the mask, from the device of b or from `capabilities=`
+    DLDevice device;
+    int const reached = operands_device(&b_obj, 1, out_obj, &device);
+    if (reached && device.device_type != kDLCPU && !device_capabilities(device, &capabilities)) return NULL;
+    // A GPU pack runs the GPU bits of the mask, from the device of b or out or from `capabilities=`
     int const on_gpu = (capabilities & nk_cap_gpus_k) != 0;
     if (on_gpu) capabilities &= nk_cap_gpus_k;
     if (out_obj && !PyObject_TypeCheck(out_obj, TensorType)) {
         PyErr_SetString(PyExc_TypeError, "out must be a Tensor");
         return NULL;
     }
-    if (out_obj && (!on_gpu || !same_device(((Tensor *)out_obj)->device, device))) {
+    if (out_obj && (!on_gpu || !reached)) {
         PyErr_SetString(PyExc_ValueError, "out must be on the device of b, as packing on the host allocates its own");
         return NULL;
     }
@@ -1088,6 +1102,13 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
         PyErr_Format(MissingKernelError, "No pack kernel for dtype '%s'", nk_dtype_to_pybuffer_typestr(target_dtype));
         return NULL;
     }
+    nk_capability_t pack_capabilities;
+    if (!PackedBuffer_capabilities(packed, &pack_capabilities) ||
+        !check_pack_capability(nk_kernel_dots_pack_k, target_dtype, pack_capabilities, capabilities)) {
+        Py_DECREF(packed);
+        PyBuffer_Release(&b_buffer);
+        return NULL;
+    }
 
     nk_dots_pack_task_t const task = {.kernel = pack_fn,
                                       .b = b_buffer.buf,
@@ -1132,8 +1153,8 @@ char const doc_dots_packed[] =                                                  
     "  rows_begin (int, optional): First row of a to process, defaulting to 0.\n"                 //
     "  rows_end (int, optional): One-past-last row of a to process, defaulting to rows.\n"        //
     "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"             //
-    "  capabilities (Capability, optional): The mask b was packed with, the CPUs by\n"            //
-    "    default or the GPU of the device of b; another raises ValueError.\n"                     //
+    "  capabilities (Capability, optional): The mask of the device of b by default; one that\n"   //
+    "    selects another pack kernel than it does raises ValueError.\n"                           //
     "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0.\n\n"           //
     "Returns:\n"                                                                                  //
     "  Tensor: Dot-product matrix with shape [rows,columns].\n"                                   //
@@ -1334,7 +1355,8 @@ char const doc_dots_packed_gradients[] =                                        
     "    the device to free it.\n"                                                                      //
     "  threads (int, optional): Worker threads, defaulting to 1, 0 for every allowed core.\n"           //
     "  capabilities (Capability, optional): CPU tiers for the gradient of b and the cast, every\n"      //
-    "    enabled one by default. The gradient of a runs on the tier that packed b_transposed.\n\n"      //
+    "    enabled one by default. The gradient of a runs on the tier that packed b_transposed,\n"        //
+    "    and a mask that selects another raises ValueError.\n\n"                                        //
     "Notes:\n"                                                                                          //
     "  The gradient of a narrows c_gradient into the dtype of a, as mixed-precision training does,\n"   //
     "  a few rows at a time on each worker's stack, or one row per worker in one allocation when\n"     //
@@ -1411,7 +1433,7 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
     task.c_gradient = c_gradient_buffer.buf;
     task.c_gradient_stride = (nk_size_t)c_gradient_buffer.strides[0];
 
-    // dA runs on the tier that packs for `capabilities=`, whose stamp the pack must carry
+    // dA reads the pack, so it runs on the tier that packed it
     nk_kernel_punned_t pack_kernel = NULL;
     nk_capability_t pack_capability = 0, a_capability = 0, b_capability = 0, cast_capability = 0;
     nk_find_kernel_punned(nk_kernel_dots_pack_transposed_k, task.dtype, capabilities, &pack_kernel,
@@ -1430,6 +1452,7 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
                      nk_dtype_python_name(task.dtype));
         goto cleanup;
     }
+    if (!check_pack_capability(nk_kernel_dots_pack_transposed_k, task.dtype, nk_cap_cpus_k, capabilities)) goto cleanup;
     if (!dots_gradients_out_(a_gradient_given, task.rows, task.depth, "a_gradient", &a_gradient_buffer,
                              &a_gradient_backing, &a_gradient_object, &task.a_gradient, &task.a_gradient_stride) ||
         !dots_gradients_out_(b_gradient_given, task.columns, task.depth, "b_gradient", &b_gradient_buffer,
@@ -1471,8 +1494,7 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
         task.b_workspace = scratch.data, task.b_workspace_bytes = scratch.slot_bytes;
         if (status == nk_success_k)
             status = nk_parallel_for_tiles(task.b_tiles + a_tiles, workers, dots_gradients_tile_, &task);
-        nk_status_t const ended = nk_py_workspace_end(&scratch, NULL);
-        if (status == nk_success_k) status = ended;
+        nk_py_workspace_end(&scratch, NULL);
         PyEval_RestoreThread(save);
         if (check_status(status)) result = PyTuple_Pack(2, a_gradient_object, b_gradient_object);
     }
@@ -1656,8 +1678,8 @@ char const doc_angulars_packed[] =                                              
     "  rows_begin (int, optional): First row of a to process, defaulting to 0.\n"                 //
     "  rows_end (int, optional): One-past-last row of a to process, defaulting to rows.\n"        //
     "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"             //
-    "  capabilities (Capability, optional): The mask b was packed with, the CPUs by\n"            //
-    "    default or the GPU of the device of b; another raises ValueError.\n"                     //
+    "  capabilities (Capability, optional): The mask of the device of b by default; one that\n"   //
+    "    selects another pack kernel than it does raises ValueError.\n"                           //
     "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0.\n\n"           //
     "Returns:\n"                                                                                  //
     "  Tensor: Angular-distance matrix with shape [rows,columns].\n"                              //
@@ -1693,8 +1715,8 @@ char const doc_euclideans_packed[] =                                            
     "  rows_begin (int, optional): First row of a to process, defaulting to 0.\n"                 //
     "  rows_end (int, optional): One-past-last row of a to process, defaulting to rows.\n"        //
     "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"             //
-    "  capabilities (Capability, optional): The mask b was packed with, the CPUs by\n"            //
-    "    default or the GPU of the device of b; another raises ValueError.\n"                     //
+    "  capabilities (Capability, optional): The mask of the device of b by default; one that\n"   //
+    "    selects another pack kernel than it does raises ValueError.\n"                           //
     "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0.\n\n"           //
     "Returns:\n"                                                                                  //
     "  Tensor: Euclidean-distance matrix with shape [rows,columns].\n"                            //
@@ -1717,7 +1739,7 @@ char const doc_dots_packed_workspace[] =                                        
     "capabilities=None, stream=None) -> Workspace\n\n"                                                  //
     "The workspace= that dots_packed(a, b) takes for the same rows, as a Workspace of fastest_bytes,\n" //
     "smallest_bytes and bytes_per_slot. Pass columns= on a GPU, or to skip reading b.\n"                //
-    "capabilities= is the mask b was packed with, as dots_packed() takes it.\n"                         //
+    "capabilities= is the mask dots_packed() takes, of the device of b by default.\n"                   //
     "Every CPU kernel reports Workspace(0, 0, 0).\n\n"                                                  //
     "Signature:\n"                                                                                      //
     "  >>> def dots_packed_workspace(a, b, /, *, columns=None, rows_begin=None, rows_end=None,\n"       //

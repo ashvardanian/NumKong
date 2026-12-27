@@ -2,7 +2,18 @@
  *  @file c/numkong/memory.h
  *  @author Ash Vardanian
  *  @date October 3, 2026
- *  @brief Host and device memory allocation.
+ *  @brief Where the blocks of the verbs come from and how bytes move between the host and a device.
+ *
+ *  - @c nk_allocator_init_unified_best - an allocator of blocks the host and a device share.
+ *  - @c nk_allocator_init_device_best - an allocator of blocks only the device reads and writes.
+ *  - @c nk_allocator_init_pinned_best - an allocator of host pages the device reads over the bus.
+ *  - @c nk_memory_copy_best - a copy queued on a stream, between any two of those blocks.
+ *
+ *  On the CPU every allocator hands out the heap and a copy is a plain one, so code written for a
+ *  GPU runs unchanged on a CPU mask with a null stream.
+ *
+ *  On Metal a block is known only to the library whose allocator made it, so a buffer read by
+ *  NumKong verbs comes from a NumKong allocator.
  */
 #ifndef NUMKONG_MEMORY_H
 #define NUMKONG_MEMORY_H
@@ -15,13 +26,43 @@
 extern "C" {
 #endif
 
-/** Selects host/device shared storage; failures preserve the allocator. */
+#pragma region Memory Management
+
+/**
+ *  @brief Initializes an allocator whose blocks both the host and the device of @p capabilities
+ *      address: the host heap on the CPU, managed memory on CUDA and ROCm, shared buffers on Metal.
+ *
+ *  Each call allocates on the device of the stream it is given, so one allocator serves every
+ *  device of its vendor.
+ *
+ *  On CUDA and ROCm a free that names a stream of the block's device covers only the work queued
+ *  there, so join every other stream using the block first, while a null stream, or one elsewhere
+ *  after its own work, waits for everything the block's device runs. Device blocks, and unified
+ *  ones of CUDA's managed pools, go behind a stream of their own device without waiting. Pinned
+ *  blocks and other unified ones wait for at least the stream they name, and the driver may make
+ *  them wait for the whole device, as CUDA's does.
+ *
+ *  While a graph is captured, a device may refuse to wait, which keeps a block that goes behind a
+ *  stream but was freed without one of its device, and the driver may refuse to free the others. On
+ *  CUDA a refused wait voids even a relaxed capture, so freeing a pinned or unified block with a
+ *  null stream does too. Nobody is told, so free device blocks with their stream.
+ *
+ *  @param[out] allocator The allocator to initialize, left alone on failure.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cuda reports;
+ *      its group picks the CPU or a GPU vendor.
+ *
+ *  @par Statuses:
+ *  - @c nk_missing_gpu_k A GPU vendor this library was built without.
+ */
 NUMKONG_API nk_status_t nk_allocator_init_unified_best(nk_allocator_t *allocator, nk_capability_t capabilities);
 
-/** Selects device-local storage, or shared storage on Metal. CPU masks have no device allocator. */
+/** Initializes an allocator of device memory on CUDA and ROCm, shared buffers on Metal, or the heap
+ *  on the CPU. On CUDA and ROCm a block starts and ends in the order of the stream it names, so
+ *  other streams wait for that one before touching it. */
 NUMKONG_API nk_status_t nk_allocator_init_device_best(nk_allocator_t *allocator, nk_capability_t capabilities);
 
-/** Selects pinned host storage on CUDA/ROCm or shared storage on Metal; unsupported on CPU. */
+/** Initializes an allocator of page-locked host memory on CUDA and ROCm, shared buffers on Metal,
+ *  or the heap on the CPU. */
 NUMKONG_API nk_status_t nk_allocator_init_pinned_best(nk_allocator_t *allocator, nk_capability_t capabilities);
 
 /** @copydoc nk_allocator_init_unified_best */
@@ -43,6 +84,10 @@ NUMKONG_API nk_status_t nk_allocator_init_pinned_rocm(nk_allocator_t *allocator)
 
 /** @copydoc nk_allocator_init_unified_best */
 NUMKONG_API nk_status_t nk_allocator_init_unified_metal(nk_allocator_t *allocator);
+/** @copydoc nk_allocator_init_device_best */
+NUMKONG_API nk_status_t nk_allocator_init_device_metal(nk_allocator_t *allocator);
+/** @copydoc nk_allocator_init_pinned_best */
+NUMKONG_API nk_status_t nk_allocator_init_pinned_metal(nk_allocator_t *allocator);
 
 /**
  *  @brief Allocates @p bytes that the host and the device of @p stream both address.
@@ -64,42 +109,80 @@ NUMKONG_API nk_status_t nk_memory_allocate_unified_best(nk_size_t bytes, void **
 
 /**
  *  @brief Returns a block of @ref nk_memory_allocate_unified_best once the work queued on
- *      @p stream is done with it.
+ *      @p stream, or on its whole device for a null one, is done with it.
  *  @param[in] pointer The block, or null for none.
  *  @param[in] bytes The size it was allocated with.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
- *  @param[in] stream The stream the block was allocated on, or null for the default.
+ *  @param[in] stream The live stream the block was allocated on, or null where it may be gone.
  *
- *  CUDA frees blocks of its managed pool once the work queued on @p stream completes, without
- *  waiting; devices without concurrent managed access and ROCm wait for the device first; Metal
- *  releases the buffer once the work committed to @p stream so far completes.
+ *  CUDA and ROCm order the free as @ref nk_allocator_init_unified_best tells, and Metal releases
+ *  the buffer once the work committed so far completes.
  *
- *  @par Statuses:
- *  - @c nk_device_memory_mismatch_k A block the group never handed out.
- *  - @c nk_missing_gpu_k
+ *  @p pointer must be null or a live block that @ref nk_memory_allocate_unified_best handed out for
+ *  the same group.
  */
-NUMKONG_API nk_status_t nk_memory_free_unified_best(void *pointer, nk_size_t bytes, nk_capability_t capabilities,
-                                                    nk_stream_t stream);
+NUMKONG_API void nk_memory_free_unified_best(void *pointer, nk_size_t bytes, nk_capability_t capabilities,
+                                             nk_stream_t stream);
 
 /** @copydoc nk_memory_allocate_unified_best */
 NUMKONG_API nk_status_t nk_memory_allocate_unified_serial(nk_size_t bytes, void **pointer, nk_stream_t stream);
 /** @copydoc nk_memory_free_unified_best */
-NUMKONG_API nk_status_t nk_memory_free_unified_serial(void *pointer, nk_size_t bytes, nk_stream_t stream);
+NUMKONG_API void nk_memory_free_unified_serial(void *pointer, nk_size_t bytes, nk_stream_t stream);
 
 /** @copydoc nk_memory_allocate_unified_best */
 NUMKONG_API nk_status_t nk_memory_allocate_unified_cuda(nk_size_t bytes, void **pointer, nk_stream_t stream);
 /** @copydoc nk_memory_free_unified_best */
-NUMKONG_API nk_status_t nk_memory_free_unified_cuda(void *pointer, nk_size_t bytes, nk_stream_t stream);
+NUMKONG_API void nk_memory_free_unified_cuda(void *pointer, nk_size_t bytes, nk_stream_t stream);
 
 /** @copydoc nk_memory_allocate_unified_best */
 NUMKONG_API nk_status_t nk_memory_allocate_unified_rocm(nk_size_t bytes, void **pointer, nk_stream_t stream);
 /** @copydoc nk_memory_free_unified_best */
-NUMKONG_API nk_status_t nk_memory_free_unified_rocm(void *pointer, nk_size_t bytes, nk_stream_t stream);
+NUMKONG_API void nk_memory_free_unified_rocm(void *pointer, nk_size_t bytes, nk_stream_t stream);
 
 /** @copydoc nk_memory_allocate_unified_best */
 NUMKONG_API nk_status_t nk_memory_allocate_unified_metal(nk_size_t bytes, void **pointer, nk_stream_t stream);
 /** @copydoc nk_memory_free_unified_best */
-NUMKONG_API nk_status_t nk_memory_free_unified_metal(void *pointer, nk_size_t bytes, nk_stream_t stream);
+NUMKONG_API void nk_memory_free_unified_metal(void *pointer, nk_size_t bytes, nk_stream_t stream);
+
+#pragma endregion Memory Management
+
+#pragma region Transfers
+
+/**
+ *  @brief Queues a copy of @p bytes from @p source to @p target behind the work on @p stream.
+ *  @param[out] target The block to write, which may not overlap @p source.
+ *  @param[in] source The block to read.
+ *  @param[in] bytes The size of both blocks, where zero copies nothing.
+ *  @param[in] capabilities One device's capabilities, whose group picks the runtime that copies.
+ *  @param[in] stream Null on the CPU, or a stream of that vendor, null for its default.
+ *
+ *  The CPU copies at once. A copy between pinned and device blocks returns without waiting, and
+ *  both stay allocated, @p source unchanged and @p target unread on the host, until @p stream is
+ *  synchronized. Pageable host memory costs a wait on every vendor: on CUDA and ROCm a copy from it
+ *  returns once the source is staged and one into it once it completes, while Metal waits for
+ *  @p stream, as it does for an offset or a size off a multiple of 4.
+ *
+ *  @par Statuses:
+ *  - @c nk_device_memory_mismatch_k A CPU copy given a stream, or a range the runtime refuses.
+ *  - @c nk_device_code_mismatch_k A copy the runtime fails to queue.
+ *  - @c nk_missing_gpu_k A vendor without a device or missing from this build.
+ */
+NUMKONG_API nk_status_t nk_memory_copy_best(void *target, void const *source, nk_size_t bytes,
+                                            nk_capability_t capabilities, nk_stream_t stream);
+
+/** @copydoc nk_memory_copy_best */
+NUMKONG_API nk_status_t nk_memory_copy_serial(void *target, void const *source, nk_size_t bytes, nk_stream_t stream);
+
+/** @copydoc nk_memory_copy_best */
+NUMKONG_API nk_status_t nk_memory_copy_cuda(void *target, void const *source, nk_size_t bytes, nk_stream_t stream);
+
+/** @copydoc nk_memory_copy_best */
+NUMKONG_API nk_status_t nk_memory_copy_rocm(void *target, void const *source, nk_size_t bytes, nk_stream_t stream);
+
+/** @copydoc nk_memory_copy_best */
+NUMKONG_API nk_status_t nk_memory_copy_metal(void *target, void const *source, nk_size_t bytes, nk_stream_t stream);
+
+#pragma endregion Transfers
 
 NUMKONG_INLINE void *nk_allocate_heap_serial_(nk_size_t bytes, void *handle, nk_stream_t stream) {
     nk_unused_(stream);
@@ -188,9 +271,14 @@ NUMKONG_API nk_status_t nk_memory_allocate_unified_best(nk_size_t bytes, void **
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_memory_free_unified_best(void *pointer, nk_size_t bytes, nk_capability_t capabilities,
-                                                    nk_stream_t stream) {
+NUMKONG_API void nk_memory_free_unified_best(void *pointer, nk_size_t bytes, nk_capability_t capabilities,
+                                             nk_stream_t stream) {
     nk_unused_(pointer), nk_unused_(bytes), nk_unused_(capabilities), nk_unused_(stream);
+}
+
+NUMKONG_API nk_status_t nk_memory_copy_best(void *target, void const *source, nk_size_t bytes,
+                                            nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(target), nk_unused_(source), nk_unused_(bytes), nk_unused_(capabilities), nk_unused_(stream);
     return nk_missing_library_k;
 }
 
@@ -229,14 +317,28 @@ NUMKONG_API nk_status_t nk_allocator_init_unified_metal(nk_allocator_t *allocato
     return nk_missing_library_k;
 }
 
+NUMKONG_API nk_status_t nk_allocator_init_device_metal(nk_allocator_t *allocator) {
+    nk_unused_(allocator);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_allocator_init_pinned_metal(nk_allocator_t *allocator) {
+    nk_unused_(allocator);
+    return nk_missing_library_k;
+}
+
 NUMKONG_API nk_status_t nk_memory_allocate_unified_cuda(nk_size_t bytes, void **pointer, nk_stream_t stream) {
     nk_unused_(bytes), nk_unused_(stream);
     *pointer = NUMKONG_NULL;
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_memory_free_unified_cuda(void *pointer, nk_size_t bytes, nk_stream_t stream) {
+NUMKONG_API void nk_memory_free_unified_cuda(void *pointer, nk_size_t bytes, nk_stream_t stream) {
     nk_unused_(pointer), nk_unused_(bytes), nk_unused_(stream);
+}
+
+NUMKONG_API nk_status_t nk_memory_copy_cuda(void *target, void const *source, nk_size_t bytes, nk_stream_t stream) {
+    nk_unused_(target), nk_unused_(source), nk_unused_(bytes), nk_unused_(stream);
     return nk_missing_library_k;
 }
 
@@ -246,8 +348,12 @@ NUMKONG_API nk_status_t nk_memory_allocate_unified_rocm(nk_size_t bytes, void **
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_memory_free_unified_rocm(void *pointer, nk_size_t bytes, nk_stream_t stream) {
+NUMKONG_API void nk_memory_free_unified_rocm(void *pointer, nk_size_t bytes, nk_stream_t stream) {
     nk_unused_(pointer), nk_unused_(bytes), nk_unused_(stream);
+}
+
+NUMKONG_API nk_status_t nk_memory_copy_rocm(void *target, void const *source, nk_size_t bytes, nk_stream_t stream) {
+    nk_unused_(target), nk_unused_(source), nk_unused_(bytes), nk_unused_(stream);
     return nk_missing_library_k;
 }
 
@@ -257,8 +363,12 @@ NUMKONG_API nk_status_t nk_memory_allocate_unified_metal(nk_size_t bytes, void *
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_memory_free_unified_metal(void *pointer, nk_size_t bytes, nk_stream_t stream) {
+NUMKONG_API void nk_memory_free_unified_metal(void *pointer, nk_size_t bytes, nk_stream_t stream) {
     nk_unused_(pointer), nk_unused_(bytes), nk_unused_(stream);
+}
+
+NUMKONG_API nk_status_t nk_memory_copy_metal(void *target, void const *source, nk_size_t bytes, nk_stream_t stream) {
+    nk_unused_(target), nk_unused_(source), nk_unused_(bytes), nk_unused_(stream);
     return nk_missing_library_k;
 }
 

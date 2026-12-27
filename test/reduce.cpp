@@ -29,14 +29,15 @@ inline error_stats_t test_vector_reductions() {
     stats.accumulate(static_cast<nk_size_t>(mm.min_index), static_cast<nk_size_t>(0));
     stats.accumulate(static_cast<nk_size_t>(mm.max_index), static_cast<nk_size_t>(4));
 
-    // Every scalar reduction also takes the dispatch pair, here the default mask spelled out
-    auto [sum, sum_status] = nk::sum(view, nk::default_capabilities(), nullptr);
-    auto [minimum, min_status] = (nk::min)(view, nk::default_capabilities(), nullptr);
-    auto [maximum, max_status] = (nk::max)(view, nk::default_capabilities(), nullptr);
-    auto [minimum_index, argmin_status] = nk::argmin(view, nk::default_capabilities(), nullptr);
-    auto [maximum_index, argmax_status] = nk::argmax(view, nk::default_capabilities(), nullptr);
-    auto [serial_moments, serial_moments_status] = nk::moments(view, nk::default_capabilities(), nullptr);
-    auto [serial_minmax, serial_minmax_status] = nk::minmax(view, nk::default_capabilities(), nullptr);
+    // Every scalar reduction also takes a stream, here the default one spelled out
+    nk::cpu_stream_t const stream;
+    auto [sum, sum_status] = nk::sum(view, stream);
+    auto [minimum, min_status] = (nk::min)(view, stream);
+    auto [maximum, max_status] = (nk::max)(view, stream);
+    auto [minimum_index, argmin_status] = nk::argmin(view, stream);
+    auto [maximum_index, argmax_status] = nk::argmax(view, stream);
+    auto [serial_moments, serial_moments_status] = nk::moments(view, stream);
+    auto [serial_minmax, serial_minmax_status] = nk::minmax(view, stream);
     for (nk::status_t status : {sum_status, min_status, max_status, argmin_status, argmax_status, serial_moments_status,
                                 serial_minmax_status})
         stats.expect_status(status);
@@ -49,20 +50,20 @@ inline error_stats_t test_vector_reductions() {
 
     nk::u1x8_t bits[] = {nk::u1x8_t(0xFF), nk::u1x8_t(0x01)};
     auto bit_view = nk::vector_view<nk::u1x8_t>(std::span<nk::u1x8_t const>(bits));
-    auto [count, popcount_status] = nk::popcount(bit_view, nk::default_capabilities(), nullptr);
-    auto [any, any_status] = nk::any_set(bit_view, nk::default_capabilities(), nullptr);
-    auto [none, none_status] = nk::none_set(bit_view, nk::default_capabilities(), nullptr);
-    auto [all, all_status] = nk::all_set(bit_view, nk::default_capabilities(), nullptr);
+    auto [count, popcount_status] = nk::popcount(bit_view, stream);
+    auto [any, any_status] = nk::any_set(bit_view, stream);
+    auto [none, none_status] = nk::none_set(bit_view, stream);
+    auto [all, all_status] = nk::all_set(bit_view, stream);
     for (nk::status_t status : {popcount_status, any_status, none_status, all_status}) stats.expect_status(status);
     stats.accumulate(static_cast<nk_size_t>(count.raw_), static_cast<nk_size_t>(9));
     stats.expect_true(any && !none && !all, "set predicates of 9 bits out of 16");
 
     auto [grid, grid_status] = nk::tensor<nk::f32_t>::zeros({2, 3});
     stats.expect_status(grid_status);
-    auto [grid_sum, grid_sum_status] = nk::sum<nk::f32_t>(grid.view(), nk::default_capabilities(), nullptr);
+    auto [grid_sum, grid_sum_status] = nk::sum<nk::f32_t>(grid.view(), stream);
     stats.expect_status(grid_sum_status);
     stats.accumulate(grid_sum, nk::f64_t(0));
-    stats.expect_true(nk::sum(view, 0, nullptr).status == nk::status_t::missing_kernel_k,
+    stats.expect_true(nk::sum(view, nk::cpu_stream_t::from_raw(0, nullptr)).status == nk::status_t::missing_kernel_k,
                       "a zero mask names no kernel");
     return stats;
 }

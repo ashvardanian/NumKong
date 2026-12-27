@@ -127,27 +127,20 @@ typedef struct {
     nk_u32_t norms_offset;
 
     /** Zeroed; pads the header to 64 bytes. */
-    nk_u32_t reserved[8];
-
-    /** The capability that packed the buffer, which every consumer checks. */
-    nk_capability_t capability;
+    nk_u32_t reserved[10];
 } nk_cross_packed_buffer_header_t;
 
 /** Every CPU dots pack opens with its columns and depth, whichever capability packed it. */
 NUMKONG_INLINE nk_status_t nk_cross_packed_shape_(void const *packed, nk_size_t *columns, nk_size_t *depth) {
     nk_cross_packed_buffer_header_t header;
     nk_copy_bytes_(&header, packed, sizeof(header));
-    nk_capability_t const producer = header.capability;
-    if (!(producer & nk_cap_cpus_k) || (producer & (producer - 1))) return nk_pack_mismatch_k;
     *columns = header.column_count;
     *depth = header.depth_dimensions;
     return nk_success_k;
 }
 
-NUMKONG_INLINE nk_status_t nk_cross_packed_validate_(void const *packed, nk_size_t columns, nk_size_t depth,
-                                                     nk_capability_t capability) {
+NUMKONG_INLINE nk_status_t nk_cross_packed_validate_(void const *packed, nk_size_t columns, nk_size_t depth) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)packed;
-    if (header->capability != capability) return nk_pack_mismatch_k;
     if (header->column_count != columns || header->depth_dimensions != depth) return nk_unexpected_dimensions_k;
     return nk_success_k;
 }
@@ -355,17 +348,24 @@ NUMKONG_INLINE nk_u8_t const *nk_cross_packed_scales_serial_(void const *b_packe
            column * header->scales_stride;
 }
 
-/** The BF16 values of packed column @p column: row-major in every pack the generic packer writes,
- *  and in Power MMA's 8-column panels, whose 16-byte depth chunks hold columns 0-3, then 4-7, as
- *  32-bit pairs, as @c nk_dots_pack_panels_b32_powermma_ writes them. */
+/** The BF16 values of packed column @p column in the row-major packs of the generic packer. */
 NUMKONG_INLINE nk_bf16_strided_t nk_cross_packed_column_bf16_serial_(void const *b_packed, nk_size_t column) {
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
     nk_byte_t const *values = (nk_byte_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_size_t const share = (nk_size_t)header->depth_padded_values * sizeof(nk_bf16_t);
-    nk_bf16_strided_t column_values = {values + column * share, 2 * sizeof(nk_bf16_t), sizeof(nk_bf16_t)};
-    if (header->capability == nk_cap_powermma_k)
-        column_values.first = values + column / 8 * 8 * share + column % 8 / 4 * 16 + column % 4 * 4,
-        column_values.pair_stride = 32;
+    nk_bf16_strided_t const column_values = {values + column * share, 2 * sizeof(nk_bf16_t), sizeof(nk_bf16_t)};
+    return column_values;
+}
+
+/** The BF16 values of packed column @p column in the 8-column panels of
+ *  @c nk_dots_pack_panels_b32_powermma_, whose 16-byte depth chunks hold columns 0-3, then 4-7,
+ *  as 32-bit pairs. */
+NUMKONG_INLINE nk_bf16_strided_t nk_cross_packed_column_bf16_panels_serial_(void const *b_packed, nk_size_t column) {
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    nk_byte_t const *values = (nk_byte_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
+    nk_size_t const share = (nk_size_t)header->depth_padded_values * sizeof(nk_bf16_t);
+    nk_bf16_strided_t const column_values = {values + column / 8 * 8 * share + column % 8 / 4 * 16 + column % 4 * 4, 32,
+                                             sizeof(nk_bf16_t)};
     return column_values;
 }
 
@@ -1052,8 +1052,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
             header->scales_stride = (nk_u32_t)scales_stride;                                                           \
             header->tensor_scale = tensor_scale;                                                                       \
             header->norms_offset = (nk_u32_t)((char *)norms - (char *)b_packed);                                       \
-            header->capability = nk_cap_##isa_suffix##_k;                                                              \
-            for (nk_size_t reserved_index = 0; reserved_index < 8; reserved_index++)                                   \
+            for (nk_size_t reserved_index = 0; reserved_index < 10; reserved_index++)                                  \
                 header->reserved[reserved_index] = 0;                                                                  \
         }                                                                                                              \
         for (nk_size_t column_index = columns_begin; column_index < columns_end; ++column_index) {                     \
@@ -1134,12 +1133,11 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
             header->column_count = (nk_u32_t)column_count;                                                            \
             header->depth_dimensions = (nk_u32_t)depth;                                                               \
             header->depth_padded_values = (nk_u32_t)depth_values_padded;                                              \
-            header->capability = nk_cap_##isa_suffix##_k;                                                             \
             header->scales_stride = 0;                                                                                \
             header->tensor_scale = 1;                                                                                 \
             header->norms_offset = (nk_u32_t)((char *)(packed + column_count * depth_values_padded) -                 \
                                               (char *)b_packed);                                                      \
-            for (nk_size_t reserved_index = 0; reserved_index < 8; reserved_index++)                                  \
+            for (nk_size_t reserved_index = 0; reserved_index < 10; reserved_index++)                                 \
                 header->reserved[reserved_index] = 0;                                                                 \
         }                                                                                                             \
                                                                                                                       \
@@ -1797,8 +1795,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {            \
         /* Read padded depth from header for correct stride calculation */                                            \
         nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;     \
-        nk_status_t const packed_status = nk_cross_packed_validate_(header, column_count, depth,                      \
-                                                                    nk_cap_##isa_suffix##_k);                         \
+        nk_status_t const packed_status = nk_cross_packed_validate_(header, column_count, depth);                     \
         if (packed_status != nk_success_k) return packed_status;                                                      \
         nk_assert_(depth % dimensions_per_value == 0 &&                                                               \
                    nk_cross_whole_blocks_serial_(nk_##input_type_name##_k, depth));                                   \
@@ -2219,8 +2216,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_unused_(workspace), nk_unused_(workspace_bytes);                                                           \
         if (stream) return nk_device_memory_mismatch_k;                                                               \
         nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;     \
-        nk_status_t const packed_status = nk_cross_packed_validate_(header, column_count, depth,                      \
-                                                                    nk_cap_##isa_suffix##_k);                         \
+        nk_status_t const packed_status = nk_cross_packed_validate_(header, column_count, depth);                     \
         if (packed_status != nk_success_k) return packed_status;                                                      \
         nk_size_t const row_block_size = 128;                                                                         \
         nk_size_t const column_block_size = 2048;                                                                     \
@@ -3604,7 +3600,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         if (stream) return nk_device_memory_mismatch_k;                                                               \
         nk_cross_operand_t const a = nk_cross_operand_serial_(nk_##input_type_name##_k, a_operand, a_stride);         \
         nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;            \
-        nk_status_t const packed_status = nk_cross_packed_validate_(header, columns, depth, nk_cap_##isa_suffix##_k); \
+        nk_status_t const packed_status = nk_cross_packed_validate_(header, columns, depth);                          \
         if (packed_status != nk_success_k) return packed_status;                                                      \
         nk_size_t const b_scales_stride = header->scales_stride;                                                      \
         nk_u8_t const *b_scales = nk_cross_packed_scales_serial_(b_packed, sizeof(nk_##packed_value_type##_t), 0);    \
@@ -3812,11 +3808,11 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
     }
 
 /** Lays out a plain cross pack of @p columns rows of @p depth values, @p packed_value_bytes each,
- *  padded as @c nk_define_cross_pack_ pads them for @p depth_simd_dimensions; writes its header for
- *  @p capability when the window starts at column 0 and returns the padded row length in values. */
-NUMKONG_INLINE nk_size_t nk_cross_pack_layout_serial_(void *b_packed, nk_capability_t capability, nk_size_t columns,
-                                                      nk_size_t depth, nk_size_t depth_simd_dimensions,
-                                                      nk_size_t packed_value_bytes, nk_size_t columns_begin) {
+ *  padded as @c nk_define_cross_pack_ pads them for @p depth_simd_dimensions; writes its header
+ *  when the window starts at column 0 and returns the padded row length in values. */
+NUMKONG_INLINE nk_size_t nk_cross_pack_layout_serial_(void *b_packed, nk_size_t columns, nk_size_t depth,
+                                                      nk_size_t depth_simd_dimensions, nk_size_t packed_value_bytes,
+                                                      nk_size_t columns_begin) {
     nk_size_t depth_values_padded = nk_size_round_up_to_multiple_(depth, depth_simd_dimensions);
     nk_size_t const stride = depth_values_padded * packed_value_bytes;
     if ((stride & (stride - 1)) == 0 && stride > 0) depth_values_padded += depth_simd_dimensions;
@@ -3829,8 +3825,7 @@ NUMKONG_INLINE nk_size_t nk_cross_pack_layout_serial_(void *b_packed, nk_capabil
     header->tensor_scale = 1;
     header->norms_offset = (nk_u32_t)(sizeof(nk_cross_packed_buffer_header_t) +
                                       columns * depth_values_padded * packed_value_bytes);
-    header->capability = capability;
-    for (nk_size_t reserved_index = 0; reserved_index < 8; reserved_index++) header->reserved[reserved_index] = 0;
+    for (nk_size_t reserved_index = 0; reserved_index < 10; reserved_index++) header->reserved[reserved_index] = 0;
     return depth_values_padded;
 }
 
@@ -4594,7 +4589,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_serial(nk_bf16_t const *b, 
                                                             nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_serial_k, columns, depth,
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, columns, depth,
                                                                  /*depth_simd_dimensions=*/8, sizeof(nk_bf16_t),
                                                                  columns_begin);
     nk_bf16_t *packed = (nk_bf16_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
@@ -4615,7 +4610,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_serial(nk_f16_t const *b, nk
                                                            nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_serial_k, columns, depth,
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, columns, depth,
                                                                  /*depth_simd_dimensions=*/4, sizeof(nk_f32_t),
                                                                  columns_begin);
     nk_f32_t *packed = (nk_f32_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
@@ -4641,7 +4636,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_serial(nk_f32_t const *b, nk
                                                            nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_serial_k, columns, depth,
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, columns, depth,
                                                                  /*depth_simd_dimensions=*/4, sizeof(nk_f32_t),
                                                                  columns_begin);
     nk_f32_t *packed = (nk_f32_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
@@ -4831,7 +4826,9 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gr
                 nk_copy_bytes_(&column_norm, (nk_byte_t const *)b_norms + column * sizeof(column_norm),             \
                                sizeof(column_norm));                                                                \
                 if (nk_cross_norms_in_range_bf16_serial_(row_norm, (nk_f32_t)column_norm, depth)) continue;         \
-                nk_bf16_strided_t const b_values = nk_cross_packed_column_bf16_serial_(b_packed_buffer, column);    \
+                nk_bf16_strided_t b_values = nk_cross_packed_column_bf16_serial_(b_packed_buffer, column);          \
+                if (nk_cap_##isa_suffix##_k == nk_cap_powermma_k)                                                   \
+                    b_values = nk_cross_packed_column_bf16_panels_serial_(b_packed_buffer, column);                 \
                 nk_##final_result_type##_t const distance = (nk_##final_result_type##_t)(                           \
                     nk_kernel_##metric_name##_k == nk_kernel_angular_k                                              \
                         ? nk_angular_rescaled_bf16_serial_(a_values, b_values, depth)                               \

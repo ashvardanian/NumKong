@@ -1687,15 +1687,6 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
                           "a CPU packed call took a stream");
     });
 
-    if (!stats.expect_status(b_windows.fill_zeros())) return;
-    backend.call(packed_shape_fn, b_windows.raw_values_data(), &shape_columns, &shape_depth);
-    stats.expect_true(backend.synchronize() == nk_pack_mismatch_k, "packed_shape accepted an unstamped header");
-    check_host_contract(backend, [&] {
-        backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_windows.raw_values_data(),
-                     c.raw_values_data(), rows, columns, depth, a_stride, c_stride, scratch.raw_values_data(),
-                     workspace.device.fastest_bytes);
-        stats.expect_true(backend.synchronize() == nk_pack_mismatch_k, "packed read a header of no capability");
-    });
     if constexpr (sizeof...(transposed_kernel_types_) != 0)
         expect_dots_pack_transposed<scalar_type_>(stats, backend, packed_size_fn, dots_fn, packed_shape_fn,
                                                   transposed_kernels..., a, b, b_packed, c_reference, rows, columns,
@@ -2218,7 +2209,7 @@ error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_
     auto const *shifted = reinterpret_cast<raw_t const *>(rows.raw_values_data() + 1);
     auto *cells = output.raw_values_data();
     void const *b_packed = packed.raw_values_data();
-    // A pack of another capability is refused before its operands, so dots_fn's own tier packs B
+    // A pack of another capability is undefined, so dots_fn's own tier packs B
     backend.call(pack_fn, scales.operand(aligned), count, depth, aligned_stride, packed.raw_values_data(), 0, count);
     if (!stats.expect_status(backend.synchronize())) return stats;
     stats.expect_true(backend.refuses_misaligned(dots_fn, scales.operand(shifted), b_packed, cells, count, count, depth,
@@ -3469,15 +3460,15 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, packe
         key_tensor_scale *= 2;
         nk_status_t const refused = append(before, appended, 0, {0, heads, NUMKONG_SIZE_MAX});
         key_tensor_scale /= 2;
-        stats.expect_true(
-            (refused == nk_success_k || refused == nk_pack_mismatch_k) && shape_reads(nk_pack_mismatch_k, before),
-            "rows under another tensor scale reported and left out");
+        stats.expect_true((refused == nk_success_k || refused == nk_unexpected_dimensions_k) &&
+                              shape_reads(nk_unexpected_dimensions_k, before),
+                          "rows under another tensor scale reported and left out");
     }
     if (!stats.expect_status(append(before, appended, 0, {0, heads, NUMKONG_SIZE_MAX})) ||
         !pack(after, expected, NUMKONG_SIZE_MAX))
         return stats;
     // A clean append after the mismatched one leaves the flag set; a header-only pack clears it
-    nk_status_t const flagged = tensor_scaled ? nk_pack_mismatch_k : nk_success_k;
+    nk_status_t const flagged = tensor_scaled ? nk_unexpected_dimensions_k : nk_success_k;
     stats.expect_true(shape_reads(flagged, after), "the mismatch stays reported until the next pack");
     if (flagged != nk_success_k && !pack(after, packed, 0)) return stats;
     stats.expect_true(shape_reads(nk_success_k, after) && same_bytes(), "appended pack equals a fresh pack");

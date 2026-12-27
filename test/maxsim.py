@@ -96,22 +96,22 @@ def _make_matrix(generator: np.random.Generator, rows, columns, dtype):
 @pytest.mark.parametrize("columns", SETTINGS.dims_width)
 @pytest.mark.parametrize("depth", SETTINGS.dims_depth)
 def test_maxsim_packed_stays_finite_and_near_the_baseline(
-    stats, capabilities, rows: int, columns: int, depth: int, dtype: str, np_rng: np.random.Generator
+    stats, rows: int, columns: int, depth: int, dtype: str, np_rng: np.random.Generator
 ):
     """Pack + compute vs baseline."""
     baseline_kernel, _, _precise_kernel = KERNELS_MAXSIM["maxsim"]
     queries = _make_matrix(np_rng, rows, depth, dtype)
     documents = _make_matrix(np_rng, columns, depth, dtype)
 
-    qp = nk.maxsim_pack(queries, dtype=dtype, capabilities=capabilities)
-    dp = nk.maxsim_pack(documents, dtype=dtype, capabilities=capabilities)
+    qp = nk.maxsim_pack(queries, dtype=dtype)
+    dp = nk.maxsim_pack(documents, dtype=dtype)
 
     assert isinstance(qp, nk.MaxSimPackedMatrix)
     assert qp.shape == (rows, depth)
-    assert qp.nbytes == nk.MaxSimPackedMatrix.pack_size(rows, depth, dtype, capabilities=capabilities)
+    assert qp.nbytes == nk.MaxSimPackedMatrix.pack_size(rows, depth, dtype)
     assert repr(qp)  # smoke-test repr doesn't crash
 
-    result = nk.maxsim_packed(qp, dp, capabilities=capabilities)
+    result = nk.maxsim_packed(qp, dp)
 
     # MaxSim is an approximation (coarse screening + fine pass); compound
     # angular-distance accumulation amplifies f32 error to ~2% relative.
@@ -129,20 +129,20 @@ def test_maxsim_packed_stays_finite_and_near_the_baseline(
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("dtype", ["float32", "bfloat16", "float16"])
-def test_maxsim_matches_pack_then_packed(capabilities, dtype: str, np_rng: np.random.Generator):
+def test_maxsim_matches_pack_then_packed(dtype: str, np_rng: np.random.Generator):
     """Verify maxsim() matches maxsim_pack + maxsim_packed."""
     n_q, n_d, depth = 4, 8, 32
     queries = _make_matrix(np_rng, n_q, depth, dtype)
     documents = _make_matrix(np_rng, n_d, depth, dtype)
 
     # Packed path
-    qp = nk.maxsim_pack(queries, dtype=dtype, capabilities=capabilities)
-    dp = nk.maxsim_pack(documents, dtype=dtype, capabilities=capabilities)
-    packed_result = nk.maxsim_packed(qp, dp, capabilities=capabilities)
+    qp = nk.maxsim_pack(queries, dtype=dtype)
+    dp = nk.maxsim_pack(documents, dtype=dtype)
+    packed_result = nk.maxsim_packed(qp, dp)
 
     # Convenience path
     _, simd_kernel, _ = KERNELS_MAXSIM["maxsim"]
-    conv_result = simd_kernel(queries, documents, dtype=dtype, capabilities=capabilities)
+    conv_result = simd_kernel(queries, documents, dtype=dtype)
 
     assert_allclose(packed_result, conv_result)
 
@@ -154,12 +154,12 @@ def test_maxsim_of_a_matrix_with_itself_is_zero(capabilities):
     assert_allclose(result, 0.0, err_msg="Expected near-zero self-distance")
 
 
-def test_maxsim_refuses_wrong_types_and_depths(capabilities, rng: random.Random):
+def test_maxsim_refuses_wrong_types_and_depths(rng: random.Random):
     """Wrong type and mismatched dtype/depth."""
     query = nk.hash((4, 32), seed=rng.getrandbits(32), dtype="float32")
     documents = nk.hash((8, 32), seed=rng.getrandbits(32), dtype="float32")
-    query_packed = nk.maxsim_pack(query, dtype="float32", capabilities=capabilities)
-    documents_packed = nk.maxsim_pack(documents, dtype="float32", capabilities=capabilities)
+    query_packed = nk.maxsim_pack(query, dtype="float32")
+    documents_packed = nk.maxsim_pack(documents, dtype="float32")
 
     # Wrong type for maxsim_packed
     with pytest.raises(TypeError):
@@ -169,9 +169,9 @@ def test_maxsim_refuses_wrong_types_and_depths(capabilities, rng: random.Random)
 
     # Mismatched depth
     documents_wrong = nk.hash((8, 16), seed=rng.getrandbits(32), dtype="float32")
-    documents_wrong_packed = nk.maxsim_pack(documents_wrong, dtype="float32", capabilities=capabilities)
+    documents_wrong_packed = nk.maxsim_pack(documents_wrong, dtype="float32")
     with pytest.raises(ValueError, match="unexpected dimensions"):
-        nk.maxsim_packed(query_packed, documents_wrong_packed, capabilities=capabilities)
+        nk.maxsim_packed(query_packed, documents_wrong_packed)
 
 
 def test_maxsim_pack_size_is_positive():
