@@ -182,38 +182,6 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_e2m3_sierra_( //
     *sumsq_ptr = (nk_f32_t)sumsq / 256.0f;
 }
 
-#if NUMKONG_TARGET_SIERRA
-#if NUMKONG_FAMILY_REDUCE
-NUMKONG_API nk_status_t nk_reduce_moments_i8_sierra(        //
-    nk_i8_t const *data, nk_size_t count, nk_size_t stride, //
-    nk_i64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t stride_elements = stride / sizeof(nk_i8_t);
-    int aligned = (stride % sizeof(nk_i8_t) == 0);
-    if (count == 0) *sum_ptr = 0, *sumsq_ptr = 0;
-    else if (!aligned || stride_elements == 0)
-        nk_reduce_moments_strided_i8_serial_(data, count, stride, sum_ptr, sumsq_ptr);
-    else {
-        nk_size_t const chunk_limit = (nk_size_t)NUMKONG_I32_MAX / (NUMKONG_I8_MIN * NUMKONG_I8_MIN);
-        for (nk_size_t start = 0; start < count; start += chunk_limit) {
-            nk_i8_t const *chunk_ptr = data + start * stride_elements;
-            nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
-            nk_i64_t sum;
-            nk_u64_t sumsq;
-            if (stride_elements == 1) nk_reduce_moments_contiguous_i8_sierra_(chunk_ptr, chunk_count, &sum, &sumsq);
-            else if (stride_elements <= 8)
-                nk_reduce_moments_strided_i8_sierra_(chunk_ptr, chunk_count, stride_elements, &sum, &sumsq);
-            else nk_reduce_moments_strided_i8_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
-            if (start == 0) *sum_ptr = sum, *sumsq_ptr = sumsq;
-            else
-                *sum_ptr = nk_saturating_add_i64_serial_(*sum_ptr, sum),
-                *sumsq_ptr = nk_saturating_add_u64_serial_(*sumsq_ptr, sumsq);
-        }
-    }
-    return nk_success_k;
-}
-
 NUMKONG_INLINE void nk_reduce_moments_strided_u8_sierra_(            //
     nk_u8_t const *data, nk_size_t count, nk_size_t stride_elements, //
     nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr) {
@@ -241,35 +209,6 @@ NUMKONG_INLINE void nk_reduce_moments_strided_u8_sierra_(            //
         sum += val, sumsq += val * val;
     }
     *sum_ptr = sum, *sumsq_ptr = sumsq;
-}
-
-NUMKONG_API nk_status_t nk_reduce_moments_u8_sierra(        //
-    nk_u8_t const *data, nk_size_t count, nk_size_t stride, //
-    nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t stride_elements = stride / sizeof(nk_u8_t);
-    int aligned = (stride % sizeof(nk_u8_t) == 0);
-    if (count == 0) *sum_ptr = 0, *sumsq_ptr = 0;
-    else if (!aligned || stride_elements == 0)
-        nk_reduce_moments_strided_u8_serial_(data, count, stride, sum_ptr, sumsq_ptr);
-    else {
-        nk_size_t const chunk_limit = (nk_size_t)NUMKONG_U32_MAX / (NUMKONG_U8_MAX * NUMKONG_U8_MAX);
-        for (nk_size_t start = 0; start < count; start += chunk_limit) {
-            nk_u8_t const *chunk_ptr = data + start * stride_elements;
-            nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
-            nk_u64_t sum, sumsq;
-            if (stride_elements == 1) nk_reduce_moments_contiguous_u8_sierra_(chunk_ptr, chunk_count, &sum, &sumsq);
-            else if (stride_elements <= 8)
-                nk_reduce_moments_strided_u8_sierra_(chunk_ptr, chunk_count, stride_elements, &sum, &sumsq);
-            else nk_reduce_moments_strided_u8_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
-            if (start == 0) *sum_ptr = sum, *sumsq_ptr = sumsq;
-            else
-                *sum_ptr = nk_saturating_add_u64_serial_(*sum_ptr, sum),
-                *sumsq_ptr = nk_saturating_add_u64_serial_(*sumsq_ptr, sumsq);
-        }
-    }
-    return nk_success_k;
 }
 
 NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_sierra_(            //
@@ -323,6 +262,68 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_sierra_(            //
     *sumsq_ptr = (nk_f32_t)sumsq / 256.0f;
 }
 
+#if NUMKONG_TARGET_SIERRA
+#if NUMKONG_FAMILY_REDUCE
+
+NUMKONG_API nk_status_t nk_reduce_moments_i8_sierra(        //
+    nk_i8_t const *data, nk_size_t count, nk_size_t stride, //
+    nk_i64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_size_t stride_elements = stride / sizeof(nk_i8_t);
+    int aligned = (stride % sizeof(nk_i8_t) == 0);
+    if (count == 0) *sum_ptr = 0, *sumsq_ptr = 0;
+    else if (!aligned || stride_elements == 0)
+        nk_reduce_moments_strided_i8_serial_(data, count, stride, sum_ptr, sumsq_ptr);
+    else {
+        nk_size_t const chunk_limit = (nk_size_t)NUMKONG_I32_MAX / (NUMKONG_I8_MIN * NUMKONG_I8_MIN);
+        for (nk_size_t start = 0; start < count; start += chunk_limit) {
+            nk_i8_t const *chunk_ptr = data + start * stride_elements;
+            nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
+            nk_i64_t sum;
+            nk_u64_t sumsq;
+            if (stride_elements == 1) nk_reduce_moments_contiguous_i8_sierra_(chunk_ptr, chunk_count, &sum, &sumsq);
+            else if (stride_elements <= 8)
+                nk_reduce_moments_strided_i8_sierra_(chunk_ptr, chunk_count, stride_elements, &sum, &sumsq);
+            else nk_reduce_moments_strided_i8_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
+            if (start == 0) *sum_ptr = sum, *sumsq_ptr = sumsq;
+            else
+                *sum_ptr = nk_saturating_add_i64_serial_(*sum_ptr, sum),
+                *sumsq_ptr = nk_saturating_add_u64_serial_(*sumsq_ptr, sumsq);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_reduce_moments_u8_sierra(        //
+    nk_u8_t const *data, nk_size_t count, nk_size_t stride, //
+    nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_size_t stride_elements = stride / sizeof(nk_u8_t);
+    int aligned = (stride % sizeof(nk_u8_t) == 0);
+    if (count == 0) *sum_ptr = 0, *sumsq_ptr = 0;
+    else if (!aligned || stride_elements == 0)
+        nk_reduce_moments_strided_u8_serial_(data, count, stride, sum_ptr, sumsq_ptr);
+    else {
+        nk_size_t const chunk_limit = (nk_size_t)NUMKONG_U32_MAX / (NUMKONG_U8_MAX * NUMKONG_U8_MAX);
+        for (nk_size_t start = 0; start < count; start += chunk_limit) {
+            nk_u8_t const *chunk_ptr = data + start * stride_elements;
+            nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
+            nk_u64_t sum, sumsq;
+            if (stride_elements == 1) nk_reduce_moments_contiguous_u8_sierra_(chunk_ptr, chunk_count, &sum, &sumsq);
+            else if (stride_elements <= 8)
+                nk_reduce_moments_strided_u8_sierra_(chunk_ptr, chunk_count, stride_elements, &sum, &sumsq);
+            else nk_reduce_moments_strided_u8_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
+            if (start == 0) *sum_ptr = sum, *sumsq_ptr = sumsq;
+            else
+                *sum_ptr = nk_saturating_add_u64_serial_(*sum_ptr, sum),
+                *sumsq_ptr = nk_saturating_add_u64_serial_(*sumsq_ptr, sumsq);
+        }
+    }
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_reduce_moments_e2m3_sierra(        //
     nk_e2m3_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum, nk_f32_t *sumsq, nk_stream_t stream) {
@@ -350,6 +351,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e2m3_sierra(        //
     }
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_REDUCE
 
 #endif // NUMKONG_TARGET_SIERRA

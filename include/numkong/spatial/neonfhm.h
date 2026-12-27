@@ -22,7 +22,6 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_NEONFHM // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=armv8.2-a+simd+fp16+fp16fml"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -74,7 +73,9 @@ NUMKONG_INLINE void nk_mxfp8e5m2_squared_differences_neonfhm_(nk_mxfp8e5m2_cref_
     }
 }
 
+#if NUMKONG_TARGET_NEONFHM
 #if NUMKONG_FAMILY_SPATIAL
+
 NUMKONG_API nk_status_t nk_angular_mxfp8e4m3_neonfhm(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
                                                      nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
@@ -174,14 +175,16 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e5m2_neonfhm(nk_mxfp8e5m2_cref_t con
     *result = nk_sqeuclidean_from_wide_differences_neon_(&state, n);
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_SPATIAL
+
+#endif // NUMKONG_TARGET_NEONFHM
 
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_NEONFHM
 
 #if defined(__cplusplus)
 } // extern "C"

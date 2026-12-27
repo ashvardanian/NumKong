@@ -41,7 +41,6 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_NEONBFDOT // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=armv8.2-a+simd+bf16"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -49,7 +48,38 @@ extern "C" {
 #pragma GCC target("arch=armv8.2-a+simd+bf16")
 #endif
 
+/** Sums the squared differences of @p n BF16 pairs, widened to F32. */
+NUMKONG_INLINE void nk_squared_distance_bf16_neonbfdot_(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
+                                                        nk_f32_t *result) {
+    float32x4_t sum_f32x4 = vdupq_n_f32(0);
+    bfloat16x4_t a_bf16x4, b_bf16x4;
+
+nk_sqeuclidean_bf16_neonbfdot_cycle:
+    if (n < 4) {
+        nk_b64_vec_t a_tail, b_tail;
+        nk_partial_load_b16x4_neon_(a, &a_tail, n);
+        nk_partial_load_b16x4_neon_(b, &b_tail, n);
+        a_bf16x4 = vreinterpret_bf16_u16(a_tail.u16x4);
+        b_bf16x4 = vreinterpret_bf16_u16(b_tail.u16x4);
+        n = 0;
+    }
+    else {
+        a_bf16x4 = vld1_bf16((nk_bf16_for_arm_simd_t const *)a);
+        b_bf16x4 = vld1_bf16((nk_bf16_for_arm_simd_t const *)b);
+        n -= 4, a += 4, b += 4;
+    }
+    float32x4_t a_f32x4 = vcvt_f32_bf16(a_bf16x4);
+    float32x4_t b_f32x4 = vcvt_f32_bf16(b_bf16x4);
+    float32x4_t diff_f32x4 = vsubq_f32(a_f32x4, b_f32x4);
+    sum_f32x4 = vfmaq_f32(sum_f32x4, diff_f32x4, diff_f32x4);
+    if (n) goto nk_sqeuclidean_bf16_neonbfdot_cycle;
+
+    *result = vaddvq_f32(sum_f32x4);
+}
+
+#if NUMKONG_TARGET_NEONBFDOT
 #if NUMKONG_FAMILY_SPATIAL
+
 NUMKONG_API nk_status_t nk_angular_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
@@ -131,35 +161,6 @@ nk_angular_bf16_neonbfdot_cycle:
     return nk_success_k;
 }
 
-/** Sums the squared differences of @p n BF16 pairs, widened to F32. */
-NUMKONG_INLINE void nk_squared_distance_bf16_neonbfdot_(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
-                                                        nk_f32_t *result) {
-    float32x4_t sum_f32x4 = vdupq_n_f32(0);
-    bfloat16x4_t a_bf16x4, b_bf16x4;
-
-nk_sqeuclidean_bf16_neonbfdot_cycle:
-    if (n < 4) {
-        nk_b64_vec_t a_tail, b_tail;
-        nk_partial_load_b16x4_neon_(a, &a_tail, n);
-        nk_partial_load_b16x4_neon_(b, &b_tail, n);
-        a_bf16x4 = vreinterpret_bf16_u16(a_tail.u16x4);
-        b_bf16x4 = vreinterpret_bf16_u16(b_tail.u16x4);
-        n = 0;
-    }
-    else {
-        a_bf16x4 = vld1_bf16((nk_bf16_for_arm_simd_t const *)a);
-        b_bf16x4 = vld1_bf16((nk_bf16_for_arm_simd_t const *)b);
-        n -= 4, a += 4, b += 4;
-    }
-    float32x4_t a_f32x4 = vcvt_f32_bf16(a_bf16x4);
-    float32x4_t b_f32x4 = vcvt_f32_bf16(b_bf16x4);
-    float32x4_t diff_f32x4 = vsubq_f32(a_f32x4, b_f32x4);
-    sum_f32x4 = vfmaq_f32(sum_f32x4, diff_f32x4, diff_f32x4);
-    if (n) goto nk_sqeuclidean_bf16_neonbfdot_cycle;
-
-    *result = vaddvq_f32(sum_f32x4);
-}
-
 NUMKONG_API nk_status_t nk_sqeuclidean_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
                                                       nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
@@ -177,14 +178,16 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_
     *result = nk_euclidean_rescan_bf16_serial_(a, b, n, vget_lane_f32(vsqrt_f32(vdup_n_f32(distance_sq)), 0));
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_SPATIAL
+
+#endif // NUMKONG_TARGET_NEONBFDOT
 
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_NEONBFDOT
 
 #if defined(__cplusplus)
 } // extern "C"

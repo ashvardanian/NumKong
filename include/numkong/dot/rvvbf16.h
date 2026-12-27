@@ -26,14 +26,25 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_RVVBF16 // Kernels only: an empty pragma region would fail under -Werror
-#if NUMKONG_FAMILY_DOT
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=+v,+zvfbfwma"))), apply_to = function)
 #elif defined(__GNUC__)
 #pragma GCC push_options
 #pragma GCC target("arch=+v,+zvfbfwma")
 #endif
+
+/** Convert e4m3 to bf16 via 256-entry LUT in cast/rvv.h + reinterpret. */
+NUMKONG_INLINE vbfloat16m2_t nk_e4m3m1_to_bf16m2_rvvbf16_(vuint8m1_t raw_u8m1, nk_size_t vector_length) {
+    return __riscv_vreinterpret_v_u16m2_bf16m2(nk_e4m3m1_to_bf16m2_rvv_(raw_u8m1, vector_length));
+}
+
+/** Convert e5m2 to bf16 via 256-entry LUT in cast/rvv.h + reinterpret. */
+NUMKONG_INLINE vbfloat16m2_t nk_e5m2m1_to_bf16m2_rvvbf16_(vuint8m1_t raw_u8m1, nk_size_t vector_length) {
+    return __riscv_vreinterpret_v_u16m2_bf16m2(nk_e5m2m1_to_bf16m2_rvv_(raw_u8m1, vector_length));
+}
+
+#if NUMKONG_TARGET_RVVBF16
+#if NUMKONG_FAMILY_DOT
 
 NUMKONG_API nk_status_t nk_dot_bf16_rvvbf16(nk_bf16_t const *a_scalars, nk_bf16_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
@@ -57,16 +68,6 @@ NUMKONG_API nk_status_t nk_dot_bf16_rvvbf16(nk_bf16_t const *a_scalars, nk_bf16_
 
     *result = __riscv_vfmv_f_s_f32m1_f32(__riscv_vfredusum_vs_f32m2_f32m1(sum_f32m2, zero_f32m1, max_vector_length));
     return nk_success_k;
-}
-
-/** Convert e4m3 to bf16 via 256-entry LUT in cast/rvv.h + reinterpret. */
-NUMKONG_INLINE vbfloat16m2_t nk_e4m3m1_to_bf16m2_rvvbf16_(vuint8m1_t raw_u8m1, nk_size_t vector_length) {
-    return __riscv_vreinterpret_v_u16m2_bf16m2(nk_e4m3m1_to_bf16m2_rvv_(raw_u8m1, vector_length));
-}
-
-/** Convert e5m2 to bf16 via 256-entry LUT in cast/rvv.h + reinterpret. */
-NUMKONG_INLINE vbfloat16m2_t nk_e5m2m1_to_bf16m2_rvvbf16_(vuint8m1_t raw_u8m1, nk_size_t vector_length) {
-    return __riscv_vreinterpret_v_u16m2_bf16m2(nk_e5m2m1_to_bf16m2_rvv_(raw_u8m1, vector_length));
 }
 
 NUMKONG_API nk_status_t nk_dot_e4m3_rvvbf16(nk_e4m3_t const *a_scalars, nk_e4m3_t const *b_scalars,
@@ -109,13 +110,15 @@ NUMKONG_API nk_status_t nk_dot_e5m2_rvvbf16(nk_e5m2_t const *a_scalars, nk_e5m2_
     return nk_success_k;
 }
 
+#endif // NUMKONG_FAMILY_DOT
+
+#endif // NUMKONG_TARGET_RVVBF16
+
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_FAMILY_DOT
-#endif // NUMKONG_TARGET_RVVBF16
 
 #if defined(__cplusplus)
 } // extern "C"

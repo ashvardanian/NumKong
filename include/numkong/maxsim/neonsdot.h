@@ -25,7 +25,6 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_NEONSDOT // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("dotprod"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -33,7 +32,227 @@ extern "C" {
 #pragma GCC target("+dotprod")
 #endif
 
+/** Divides @p values_f32x4 by @p scale_f32x4, biases by ±0.5 along the sign, truncates and clamps
+ *  to ±127, as @c nk_maxsim_quantize_f32_serial_ does lane by lane. */
+NUMKONG_INLINE int32x4_t nk_maxsim_quantize_f32x4_neonsdot_(float32x4_t values_f32x4, float32x4_t scale_f32x4) {
+    float32x4_t const scaled_f32x4 = vdivq_f32(values_f32x4, scale_f32x4);
+    float32x4_t const bias_f32x4 = vbslq_f32(vcgezq_f32(scaled_f32x4), vdupq_n_f32(0.5f), vdupq_n_f32(-0.5f));
+    int32x4_t const codes_i32x4 = vcvtq_s32_f32(vaddq_f32(scaled_f32x4, bias_f32x4));
+
+    return vmaxq_s32(vminq_s32(codes_i32x4, vdupq_n_s32(127)), vdupq_n_s32(-127));
+}
+
+/** Narrows four vectors of codes within ±127 into one, in order. */
+NUMKONG_INLINE int8x16_t nk_maxsim_narrow_i32x4x4_neonsdot_(int32x4_t first_i32x4, int32x4_t second_i32x4,
+                                                            int32x4_t third_i32x4, int32x4_t fourth_i32x4) {
+    int16x8_t const low_i16x8 = vcombine_s16(vmovn_s32(first_i32x4), vmovn_s32(second_i32x4));
+    int16x8_t const high_i16x8 = vcombine_s16(vmovn_s32(third_i32x4), vmovn_s32(fourth_i32x4));
+
+    return vcombine_s8(vmovn_s16(low_i16x8), vmovn_s16(high_i16x8));
+}
+
+/** Scales BF16 values by 2⁹⁶, recovering subnormal mantissas even under flush-to-zero. */
+NUMKONG_INLINE float32x4_t nk_maxsim_scale_up_bf16x4_neonsdot_(uint16x4_t raw_u16x4, float32x4_t values_f32x4) {
+    uint32x4_t const magnitude_u32x4 = vmovl_u16(vand_u16(raw_u16x4, vdup_n_u16(0x7FFF)));
+    float32x4_t const subnormal_f32x4 = vmulq_n_f32(vcvtq_f32_u32(magnitude_u32x4), 0x1p-37f);
+    return vbslq_f32(vcltq_u32(magnitude_u32x4, vdupq_n_u32(128)),
+                     vbslq_f32(vdupq_n_u32(0x80000000u), values_f32x4, subnormal_f32x4),
+                     vmulq_n_f32(values_f32x4, 0x1p96f));
+}
+
+/** Coarse i8 kernel for NEONSDOT. Uses vdotq_s32 (signed × signed), so no XOR bias. 4Q × 4D
+ *  register tiling with 16 int32x4_t accumulators. */
+NUMKONG_INLINE void nk_maxsim_coarse_dots_neonsdot_(     //
+    nk_i8_t const *query_i8, nk_i8_t const *document_i8, //
+    nk_size_t query_count, nk_size_t document_count,     //
+    nk_size_t depth_i8_padded, nk_i32_t *dots) {
+    // Primary path: 4-query grouping
+    nk_size_t query_block_start_index = 0;
+    for (; query_block_start_index + 4 <= query_count; query_block_start_index += 4) {
+        // 4Q × 4D document blocking
+        nk_size_t document_block_start_index = 0;
+        for (; document_block_start_index + 4 <= document_count; document_block_start_index += 4) {
+            // 16 accumulators: [query_idx][doc_idx]
+            int32x4_t accumulator_tiles_i32x4[4][4];
+            for (nk_size_t tile_index = 0; tile_index < 16; tile_index++)
+                accumulator_tiles_i32x4[tile_index / 4][tile_index % 4] = vdupq_n_s32(0);
+
+            // Depth loop: 16 bytes per step
+            for (nk_size_t depth_index = 0; depth_index < depth_i8_padded; depth_index += 16) {
+                int8x16_t query_0_i8x16 = vld1q_s8(
+                    (nk_i8_t const *)(query_i8 + (query_block_start_index + 0) * depth_i8_padded + depth_index));
+                int8x16_t query_1_i8x16 = vld1q_s8(
+                    (nk_i8_t const *)(query_i8 + (query_block_start_index + 1) * depth_i8_padded + depth_index));
+                int8x16_t query_2_i8x16 = vld1q_s8(
+                    (nk_i8_t const *)(query_i8 + (query_block_start_index + 2) * depth_i8_padded + depth_index));
+                int8x16_t query_3_i8x16 = vld1q_s8(
+                    (nk_i8_t const *)(query_i8 + (query_block_start_index + 3) * depth_i8_padded + depth_index));
+
+                int8x16_t document_i8x16;
+
+                document_i8x16 = vld1q_s8(
+                    (nk_i8_t const *)(document_i8 + (document_block_start_index + 0) * depth_i8_padded + depth_index));
+                accumulator_tiles_i32x4[0][0] = vdotq_s32(accumulator_tiles_i32x4[0][0], query_0_i8x16, document_i8x16);
+                accumulator_tiles_i32x4[1][0] = vdotq_s32(accumulator_tiles_i32x4[1][0], query_1_i8x16, document_i8x16);
+                accumulator_tiles_i32x4[2][0] = vdotq_s32(accumulator_tiles_i32x4[2][0], query_2_i8x16, document_i8x16);
+                accumulator_tiles_i32x4[3][0] = vdotq_s32(accumulator_tiles_i32x4[3][0], query_3_i8x16, document_i8x16);
+
+                document_i8x16 = vld1q_s8(
+                    (nk_i8_t const *)(document_i8 + (document_block_start_index + 1) * depth_i8_padded + depth_index));
+                accumulator_tiles_i32x4[0][1] = vdotq_s32(accumulator_tiles_i32x4[0][1], query_0_i8x16, document_i8x16);
+                accumulator_tiles_i32x4[1][1] = vdotq_s32(accumulator_tiles_i32x4[1][1], query_1_i8x16, document_i8x16);
+                accumulator_tiles_i32x4[2][1] = vdotq_s32(accumulator_tiles_i32x4[2][1], query_2_i8x16, document_i8x16);
+                accumulator_tiles_i32x4[3][1] = vdotq_s32(accumulator_tiles_i32x4[3][1], query_3_i8x16, document_i8x16);
+
+                document_i8x16 = vld1q_s8(
+                    (nk_i8_t const *)(document_i8 + (document_block_start_index + 2) * depth_i8_padded + depth_index));
+                accumulator_tiles_i32x4[0][2] = vdotq_s32(accumulator_tiles_i32x4[0][2], query_0_i8x16, document_i8x16);
+                accumulator_tiles_i32x4[1][2] = vdotq_s32(accumulator_tiles_i32x4[1][2], query_1_i8x16, document_i8x16);
+                accumulator_tiles_i32x4[2][2] = vdotq_s32(accumulator_tiles_i32x4[2][2], query_2_i8x16, document_i8x16);
+                accumulator_tiles_i32x4[3][2] = vdotq_s32(accumulator_tiles_i32x4[3][2], query_3_i8x16, document_i8x16);
+
+                document_i8x16 = vld1q_s8(
+                    (nk_i8_t const *)(document_i8 + (document_block_start_index + 3) * depth_i8_padded + depth_index));
+                accumulator_tiles_i32x4[0][3] = vdotq_s32(accumulator_tiles_i32x4[0][3], query_0_i8x16, document_i8x16);
+                accumulator_tiles_i32x4[1][3] = vdotq_s32(accumulator_tiles_i32x4[1][3], query_1_i8x16, document_i8x16);
+                accumulator_tiles_i32x4[2][3] = vdotq_s32(accumulator_tiles_i32x4[2][3], query_2_i8x16, document_i8x16);
+                accumulator_tiles_i32x4[3][3] = vdotq_s32(accumulator_tiles_i32x4[3][3], query_3_i8x16, document_i8x16);
+            }
+
+            for (nk_size_t tile_index = 0; tile_index < 16; tile_index++)
+                dots[(query_block_start_index + tile_index / 4) * document_count + document_block_start_index +
+                     tile_index % 4] = vaddvq_s32(accumulator_tiles_i32x4[tile_index / 4][tile_index % 4]);
+        }
+
+        // Document tail: 4Q × 1D
+        for (nk_size_t document_index = document_block_start_index; document_index < document_count; document_index++) {
+            nk_i8_t const *document_i8_row = document_i8 + document_index * depth_i8_padded;
+
+            int32x4_t accumulator_0_i32x4 = vdupq_n_s32(0);
+            int32x4_t accumulator_1_i32x4 = vdupq_n_s32(0);
+            int32x4_t accumulator_2_i32x4 = vdupq_n_s32(0);
+            int32x4_t accumulator_3_i32x4 = vdupq_n_s32(0);
+
+            for (nk_size_t depth_index = 0; depth_index < depth_i8_padded; depth_index += 16) {
+                int8x16_t document_i8x16 = vld1q_s8((nk_i8_t const *)(document_i8_row + depth_index));
+
+                accumulator_0_i32x4 = vdotq_s32(
+                    accumulator_0_i32x4,
+                    vld1q_s8(
+                        (nk_i8_t const *)(query_i8 + (query_block_start_index + 0) * depth_i8_padded + depth_index)),
+                    document_i8x16);
+                accumulator_1_i32x4 = vdotq_s32(
+                    accumulator_1_i32x4,
+                    vld1q_s8(
+                        (nk_i8_t const *)(query_i8 + (query_block_start_index + 1) * depth_i8_padded + depth_index)),
+                    document_i8x16);
+                accumulator_2_i32x4 = vdotq_s32(
+                    accumulator_2_i32x4,
+                    vld1q_s8(
+                        (nk_i8_t const *)(query_i8 + (query_block_start_index + 2) * depth_i8_padded + depth_index)),
+                    document_i8x16);
+                accumulator_3_i32x4 = vdotq_s32(
+                    accumulator_3_i32x4,
+                    vld1q_s8(
+                        (nk_i8_t const *)(query_i8 + (query_block_start_index + 3) * depth_i8_padded + depth_index)),
+                    document_i8x16);
+            }
+
+            dots[(query_block_start_index + 0) * document_count + document_index] = vaddvq_s32(accumulator_0_i32x4);
+            dots[(query_block_start_index + 1) * document_count + document_index] = vaddvq_s32(accumulator_1_i32x4);
+            dots[(query_block_start_index + 2) * document_count + document_index] = vaddvq_s32(accumulator_2_i32x4);
+            dots[(query_block_start_index + 3) * document_count + document_index] = vaddvq_s32(accumulator_3_i32x4);
+        }
+    }
+
+    // Query tail: 1Q × 1D
+    for (nk_size_t query_index = query_block_start_index; query_index < query_count; query_index++) {
+        nk_i8_t const *query_i8_row = query_i8 + query_index * depth_i8_padded;
+
+        for (nk_size_t document_index = 0; document_index < document_count; document_index++) {
+            nk_i8_t const *document_i8_row = document_i8 + document_index * depth_i8_padded;
+            int32x4_t accumulator_i32x4 = vdupq_n_s32(0);
+
+            for (nk_size_t depth_index = 0; depth_index < depth_i8_padded; depth_index += 16) {
+                int8x16_t query_i8x16 = vld1q_s8((nk_i8_t const *)(query_i8_row + depth_index));
+                int8x16_t document_i8x16 = vld1q_s8((nk_i8_t const *)(document_i8_row + depth_index));
+                accumulator_i32x4 = vdotq_s32(accumulator_i32x4, query_i8x16, document_i8x16);
+            }
+
+            dots[query_index * document_count + document_index] = vaddvq_s32(accumulator_i32x4);
+        }
+    }
+}
+
+NUMKONG_INLINE nk_f32_t nk_maxsim_refine_bf16_neonsdot_(void const *query, void const *document, nk_size_t depth) {
+    nk_f32_t dot;
+    nk_dot_bf16_through_f32_neon_((nk_bf16_t const *)query, (nk_bf16_t const *)document, depth, &dot);
+    return dot;
+}
+
+NUMKONG_INLINE nk_f64_t nk_maxsim_refine_f32_neonsdot_(void const *query, void const *document, nk_size_t depth) {
+    nk_f64_t dot;
+    nk_dot_f32_through_f64_neon_((nk_f32_t const *)query, (nk_f32_t const *)document, depth, &dot);
+    return dot;
+}
+
+NUMKONG_INLINE nk_f32_t nk_maxsim_refine_f16_neonsdot_(void const *query, void const *document, nk_size_t depth) {
+    nk_f32_t dot;
+    nk_dot_f16_through_f32_neon_((nk_f16_t const *)query, (nk_f16_t const *)document, depth, &dot);
+    return dot;
+}
+
+/** Refines the screened @p candidates of one query, numbered from @p document_start , against
+ *  their BF16 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_bf16_neonsdot_(nk_maxsim_packed_regions_f32_t const *regions,
+                                                               nk_size_t query_index, nk_size_t document_start,
+                                                               nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                               nk_size_t depth, nk_f32_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = document_start + candidates[candidate_index];
+        nk_f32_t const dot = nk_maxsim_refine_bf16_neonsdot_(
+            regions->query_originals + query_index * regions->query_original_stride,
+            regions->document_originals + document_index * regions->document_original_stride, depth);
+        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
+                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
+    }
+}
+
+/** Refines the screened @p candidates of one query, numbered from @p document_start , against
+ *  their F32 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_f32_neonsdot_(nk_maxsim_packed_regions_f64_t const *regions,
+                                                              nk_size_t query_index, nk_size_t document_start,
+                                                              nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                              nk_size_t depth, nk_f64_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = document_start + candidates[candidate_index];
+        nk_f64_t const dot = nk_maxsim_refine_f32_neonsdot_(
+            regions->query_originals + query_index * regions->query_original_stride,
+            regions->document_originals + document_index * regions->document_original_stride, depth);
+        nk_maxsim_best_cosine_update_f64_serial_(dot, regions->query_metadata[query_index].inverse_norm,
+                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
+    }
+}
+
+/** Refines the screened @p candidates of one query, numbered from @p document_start , against
+ *  their F16 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_f16_neonsdot_(nk_maxsim_packed_regions_f32_t const *regions,
+                                                              nk_size_t query_index, nk_size_t document_start,
+                                                              nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                              nk_size_t depth, nk_f32_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = document_start + candidates[candidate_index];
+        nk_f32_t const dot = nk_maxsim_refine_f16_neonsdot_(
+            regions->query_originals + query_index * regions->query_original_stride,
+            regions->document_originals + document_index * regions->document_original_stride, depth);
+        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
+                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
+    }
+}
+
+#if NUMKONG_TARGET_NEONSDOT
 #if NUMKONG_FAMILY_MAXSIM
+
 NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_neonsdot(nk_size_t vector_count, nk_size_t depth,
                                                           nk_workspace_t *workspace) {
     nk_size_t bytes = 0;
@@ -83,35 +302,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_neonsdot(void const *packed, 
  *  into the originals row, and folds in the abs-max and the sum of squares, F32 for bf16 and f16
  *  and F64 for f32; the second reads that row back to quantize. Each row ends at most a chunk
  *  short of the 64-byte multiple it is padded to, so whole-chunk stores and reads stay inside. */
-
-/** Divides @p values_f32x4 by @p scale_f32x4, biases by ±0.5 along the sign, truncates and clamps
- *  to ±127, as @c nk_maxsim_quantize_f32_serial_ does lane by lane. */
-NUMKONG_INLINE int32x4_t nk_maxsim_quantize_f32x4_neonsdot_(float32x4_t values_f32x4, float32x4_t scale_f32x4) {
-    float32x4_t const scaled_f32x4 = vdivq_f32(values_f32x4, scale_f32x4);
-    float32x4_t const bias_f32x4 = vbslq_f32(vcgezq_f32(scaled_f32x4), vdupq_n_f32(0.5f), vdupq_n_f32(-0.5f));
-    int32x4_t const codes_i32x4 = vcvtq_s32_f32(vaddq_f32(scaled_f32x4, bias_f32x4));
-
-    return vmaxq_s32(vminq_s32(codes_i32x4, vdupq_n_s32(127)), vdupq_n_s32(-127));
-}
-
-/** Narrows four vectors of codes within ±127 into one, in order. */
-NUMKONG_INLINE int8x16_t nk_maxsim_narrow_i32x4x4_neonsdot_(int32x4_t first_i32x4, int32x4_t second_i32x4,
-                                                            int32x4_t third_i32x4, int32x4_t fourth_i32x4) {
-    int16x8_t const low_i16x8 = vcombine_s16(vmovn_s32(first_i32x4), vmovn_s32(second_i32x4));
-    int16x8_t const high_i16x8 = vcombine_s16(vmovn_s32(third_i32x4), vmovn_s32(fourth_i32x4));
-
-    return vcombine_s8(vmovn_s16(low_i16x8), vmovn_s16(high_i16x8));
-}
-
-/** Scales BF16 values by 2⁹⁶, recovering subnormal mantissas even under flush-to-zero. */
-NUMKONG_INLINE float32x4_t nk_maxsim_scale_up_bf16x4_neonsdot_(uint16x4_t raw_u16x4, float32x4_t values_f32x4) {
-    uint32x4_t const magnitude_u32x4 = vmovl_u16(vand_u16(raw_u16x4, vdup_n_u16(0x7FFF)));
-    float32x4_t const subnormal_f32x4 = vmulq_n_f32(vcvtq_f32_u32(magnitude_u32x4), 0x1p-37f);
-    return vbslq_f32(vcltq_u32(magnitude_u32x4, vdupq_n_u32(128)),
-                     vbslq_f32(vdupq_n_u32(0x80000000u), values_f32x4, subnormal_f32x4),
-                     vmulq_n_f32(values_f32x4, 0x1p96f));
-}
-
 NUMKONG_API nk_status_t nk_maxsim_pack_bf16_neonsdot( //
     nk_bf16_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride, void *packed,
     nk_stream_t stream) {
@@ -288,167 +478,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_neonsdot( //
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_MAXSIM
 
-/** Coarse i8 kernel for NEONSDOT. Uses vdotq_s32 (signed × signed), so no XOR bias. 4Q × 4D
- *  register tiling with 16 int32x4_t accumulators. */
-NUMKONG_INLINE void nk_maxsim_coarse_dots_neonsdot_(     //
-    nk_i8_t const *query_i8, nk_i8_t const *document_i8, //
-    nk_size_t query_count, nk_size_t document_count,     //
-    nk_size_t depth_i8_padded, nk_i32_t *dots) {
-    // Primary path: 4-query grouping
-    nk_size_t query_block_start_index = 0;
-    for (; query_block_start_index + 4 <= query_count; query_block_start_index += 4) {
-        // 4Q × 4D document blocking
-        nk_size_t document_block_start_index = 0;
-        for (; document_block_start_index + 4 <= document_count; document_block_start_index += 4) {
-            // 16 accumulators: [query_idx][doc_idx]
-            int32x4_t accumulator_tiles_i32x4[4][4];
-            for (nk_size_t tile_index = 0; tile_index < 16; tile_index++)
-                accumulator_tiles_i32x4[tile_index / 4][tile_index % 4] = vdupq_n_s32(0);
-
-            // Depth loop: 16 bytes per step
-            for (nk_size_t depth_index = 0; depth_index < depth_i8_padded; depth_index += 16) {
-                int8x16_t query_0_i8x16 = vld1q_s8(
-                    (nk_i8_t const *)(query_i8 + (query_block_start_index + 0) * depth_i8_padded + depth_index));
-                int8x16_t query_1_i8x16 = vld1q_s8(
-                    (nk_i8_t const *)(query_i8 + (query_block_start_index + 1) * depth_i8_padded + depth_index));
-                int8x16_t query_2_i8x16 = vld1q_s8(
-                    (nk_i8_t const *)(query_i8 + (query_block_start_index + 2) * depth_i8_padded + depth_index));
-                int8x16_t query_3_i8x16 = vld1q_s8(
-                    (nk_i8_t const *)(query_i8 + (query_block_start_index + 3) * depth_i8_padded + depth_index));
-
-                int8x16_t document_i8x16;
-
-                document_i8x16 = vld1q_s8(
-                    (nk_i8_t const *)(document_i8 + (document_block_start_index + 0) * depth_i8_padded + depth_index));
-                accumulator_tiles_i32x4[0][0] = vdotq_s32(accumulator_tiles_i32x4[0][0], query_0_i8x16, document_i8x16);
-                accumulator_tiles_i32x4[1][0] = vdotq_s32(accumulator_tiles_i32x4[1][0], query_1_i8x16, document_i8x16);
-                accumulator_tiles_i32x4[2][0] = vdotq_s32(accumulator_tiles_i32x4[2][0], query_2_i8x16, document_i8x16);
-                accumulator_tiles_i32x4[3][0] = vdotq_s32(accumulator_tiles_i32x4[3][0], query_3_i8x16, document_i8x16);
-
-                document_i8x16 = vld1q_s8(
-                    (nk_i8_t const *)(document_i8 + (document_block_start_index + 1) * depth_i8_padded + depth_index));
-                accumulator_tiles_i32x4[0][1] = vdotq_s32(accumulator_tiles_i32x4[0][1], query_0_i8x16, document_i8x16);
-                accumulator_tiles_i32x4[1][1] = vdotq_s32(accumulator_tiles_i32x4[1][1], query_1_i8x16, document_i8x16);
-                accumulator_tiles_i32x4[2][1] = vdotq_s32(accumulator_tiles_i32x4[2][1], query_2_i8x16, document_i8x16);
-                accumulator_tiles_i32x4[3][1] = vdotq_s32(accumulator_tiles_i32x4[3][1], query_3_i8x16, document_i8x16);
-
-                document_i8x16 = vld1q_s8(
-                    (nk_i8_t const *)(document_i8 + (document_block_start_index + 2) * depth_i8_padded + depth_index));
-                accumulator_tiles_i32x4[0][2] = vdotq_s32(accumulator_tiles_i32x4[0][2], query_0_i8x16, document_i8x16);
-                accumulator_tiles_i32x4[1][2] = vdotq_s32(accumulator_tiles_i32x4[1][2], query_1_i8x16, document_i8x16);
-                accumulator_tiles_i32x4[2][2] = vdotq_s32(accumulator_tiles_i32x4[2][2], query_2_i8x16, document_i8x16);
-                accumulator_tiles_i32x4[3][2] = vdotq_s32(accumulator_tiles_i32x4[3][2], query_3_i8x16, document_i8x16);
-
-                document_i8x16 = vld1q_s8(
-                    (nk_i8_t const *)(document_i8 + (document_block_start_index + 3) * depth_i8_padded + depth_index));
-                accumulator_tiles_i32x4[0][3] = vdotq_s32(accumulator_tiles_i32x4[0][3], query_0_i8x16, document_i8x16);
-                accumulator_tiles_i32x4[1][3] = vdotq_s32(accumulator_tiles_i32x4[1][3], query_1_i8x16, document_i8x16);
-                accumulator_tiles_i32x4[2][3] = vdotq_s32(accumulator_tiles_i32x4[2][3], query_2_i8x16, document_i8x16);
-                accumulator_tiles_i32x4[3][3] = vdotq_s32(accumulator_tiles_i32x4[3][3], query_3_i8x16, document_i8x16);
-            }
-
-            for (nk_size_t tile_index = 0; tile_index < 16; tile_index++)
-                dots[(query_block_start_index + tile_index / 4) * document_count + document_block_start_index +
-                     tile_index % 4] = vaddvq_s32(accumulator_tiles_i32x4[tile_index / 4][tile_index % 4]);
-        }
-
-        // Document tail: 4Q × 1D
-        for (nk_size_t document_index = document_block_start_index; document_index < document_count; document_index++) {
-            nk_i8_t const *document_i8_row = document_i8 + document_index * depth_i8_padded;
-
-            int32x4_t accumulator_0_i32x4 = vdupq_n_s32(0);
-            int32x4_t accumulator_1_i32x4 = vdupq_n_s32(0);
-            int32x4_t accumulator_2_i32x4 = vdupq_n_s32(0);
-            int32x4_t accumulator_3_i32x4 = vdupq_n_s32(0);
-
-            for (nk_size_t depth_index = 0; depth_index < depth_i8_padded; depth_index += 16) {
-                int8x16_t document_i8x16 = vld1q_s8((nk_i8_t const *)(document_i8_row + depth_index));
-
-                accumulator_0_i32x4 = vdotq_s32(
-                    accumulator_0_i32x4,
-                    vld1q_s8(
-                        (nk_i8_t const *)(query_i8 + (query_block_start_index + 0) * depth_i8_padded + depth_index)),
-                    document_i8x16);
-                accumulator_1_i32x4 = vdotq_s32(
-                    accumulator_1_i32x4,
-                    vld1q_s8(
-                        (nk_i8_t const *)(query_i8 + (query_block_start_index + 1) * depth_i8_padded + depth_index)),
-                    document_i8x16);
-                accumulator_2_i32x4 = vdotq_s32(
-                    accumulator_2_i32x4,
-                    vld1q_s8(
-                        (nk_i8_t const *)(query_i8 + (query_block_start_index + 2) * depth_i8_padded + depth_index)),
-                    document_i8x16);
-                accumulator_3_i32x4 = vdotq_s32(
-                    accumulator_3_i32x4,
-                    vld1q_s8(
-                        (nk_i8_t const *)(query_i8 + (query_block_start_index + 3) * depth_i8_padded + depth_index)),
-                    document_i8x16);
-            }
-
-            dots[(query_block_start_index + 0) * document_count + document_index] = vaddvq_s32(accumulator_0_i32x4);
-            dots[(query_block_start_index + 1) * document_count + document_index] = vaddvq_s32(accumulator_1_i32x4);
-            dots[(query_block_start_index + 2) * document_count + document_index] = vaddvq_s32(accumulator_2_i32x4);
-            dots[(query_block_start_index + 3) * document_count + document_index] = vaddvq_s32(accumulator_3_i32x4);
-        }
-    }
-
-    // Query tail: 1Q × 1D
-    for (nk_size_t query_index = query_block_start_index; query_index < query_count; query_index++) {
-        nk_i8_t const *query_i8_row = query_i8 + query_index * depth_i8_padded;
-
-        for (nk_size_t document_index = 0; document_index < document_count; document_index++) {
-            nk_i8_t const *document_i8_row = document_i8 + document_index * depth_i8_padded;
-            int32x4_t accumulator_i32x4 = vdupq_n_s32(0);
-
-            for (nk_size_t depth_index = 0; depth_index < depth_i8_padded; depth_index += 16) {
-                int8x16_t query_i8x16 = vld1q_s8((nk_i8_t const *)(query_i8_row + depth_index));
-                int8x16_t document_i8x16 = vld1q_s8((nk_i8_t const *)(document_i8_row + depth_index));
-                accumulator_i32x4 = vdotq_s32(accumulator_i32x4, query_i8x16, document_i8x16);
-            }
-
-            dots[query_index * document_count + document_index] = vaddvq_s32(accumulator_i32x4);
-        }
-    }
-}
-
-NUMKONG_INLINE nk_f32_t nk_maxsim_refine_bf16_neonsdot_(void const *query, void const *document, nk_size_t depth) {
-    nk_f32_t dot;
-    nk_dot_bf16_through_f32_neon_((nk_bf16_t const *)query, (nk_bf16_t const *)document, depth, &dot);
-    return dot;
-}
-
-NUMKONG_INLINE nk_f64_t nk_maxsim_refine_f32_neonsdot_(void const *query, void const *document, nk_size_t depth) {
-    nk_f64_t dot;
-    nk_dot_f32_through_f64_neon_((nk_f32_t const *)query, (nk_f32_t const *)document, depth, &dot);
-    return dot;
-}
-
-NUMKONG_INLINE nk_f32_t nk_maxsim_refine_f16_neonsdot_(void const *query, void const *document, nk_size_t depth) {
-    nk_f32_t dot;
-    nk_dot_f16_through_f32_neon_((nk_f16_t const *)query, (nk_f16_t const *)document, depth, &dot);
-    return dot;
-}
-
-/** Refines the screened @p candidates of one query, numbered from @p document_start , against
- *  their BF16 originals and raises @p best_cosine to the best of them. */
-NUMKONG_INLINE void nk_maxsim_refine_candidates_bf16_neonsdot_(nk_maxsim_packed_regions_f32_t const *regions,
-                                                               nk_size_t query_index, nk_size_t document_start,
-                                                               nk_u32_t const *candidates, nk_size_t candidate_count,
-                                                               nk_size_t depth, nk_f32_t *best_cosine) {
-    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-        nk_size_t const document_index = document_start + candidates[candidate_index];
-        nk_f32_t const dot = nk_maxsim_refine_bf16_neonsdot_(
-            regions->query_originals + query_index * regions->query_original_stride,
-            regions->document_originals + document_index * regions->document_original_stride, depth);
-        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
-                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
-    }
-}
-
-#if NUMKONG_FAMILY_MAXSIM
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_neonsdot( //
     void const *query_packed, void const *document_packed, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
@@ -505,22 +535,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_neonsdot( //
     *result = total_angular_distance;
 
     return nk_success_k;
-}
-
-/** Refines the screened @p candidates of one query, numbered from @p document_start , against
- *  their F32 originals and raises @p best_cosine to the best of them. */
-NUMKONG_INLINE void nk_maxsim_refine_candidates_f32_neonsdot_(nk_maxsim_packed_regions_f64_t const *regions,
-                                                              nk_size_t query_index, nk_size_t document_start,
-                                                              nk_u32_t const *candidates, nk_size_t candidate_count,
-                                                              nk_size_t depth, nk_f64_t *best_cosine) {
-    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-        nk_size_t const document_index = document_start + candidates[candidate_index];
-        nk_f64_t const dot = nk_maxsim_refine_f32_neonsdot_(
-            regions->query_originals + query_index * regions->query_original_stride,
-            regions->document_originals + document_index * regions->document_original_stride, depth);
-        nk_maxsim_best_cosine_update_f64_serial_(dot, regions->query_metadata[query_index].inverse_norm,
-                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
-    }
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_neonsdot( //
@@ -583,22 +597,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_neonsdot( //
     return nk_success_k;
 }
 
-/** Refines the screened @p candidates of one query, numbered from @p document_start , against
- *  their F16 originals and raises @p best_cosine to the best of them. */
-NUMKONG_INLINE void nk_maxsim_refine_candidates_f16_neonsdot_(nk_maxsim_packed_regions_f32_t const *regions,
-                                                              nk_size_t query_index, nk_size_t document_start,
-                                                              nk_u32_t const *candidates, nk_size_t candidate_count,
-                                                              nk_size_t depth, nk_f32_t *best_cosine) {
-    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-        nk_size_t const document_index = document_start + candidates[candidate_index];
-        nk_f32_t const dot = nk_maxsim_refine_f16_neonsdot_(
-            regions->query_originals + query_index * regions->query_original_stride,
-            regions->document_originals + document_index * regions->document_original_stride, depth);
-        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
-                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
-    }
-}
-
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_neonsdot( //
     void const *query_packed, void const *document_packed, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
@@ -656,14 +654,16 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_neonsdot( //
     *result = total_angular_distance;
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_MAXSIM
+
+#endif // NUMKONG_TARGET_NEONSDOT
 
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_NEONSDOT
 
 #if defined(__cplusplus)
 } // extern "C"

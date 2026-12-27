@@ -33,7 +33,6 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_GENOA // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(                                                                                   \
     __attribute__((target("avx2,avx512f,avx512vl,avx512bw,avx512dq,avx512vnni,avx512bf16,f16c,fma,bmi,bmi2"))), \
@@ -44,7 +43,32 @@ extern "C" {
                    "bmi", "bmi2")
 #endif
 
+NUMKONG_INLINE nk_f32_t nk_maxsim_refine_bf16_genoa_(void const *query, void const *document, nk_size_t depth) {
+    nk_f32_t dot;
+    nk_dot_bf16_through_f32_genoa_((nk_bf16_t const *)query, (nk_bf16_t const *)document, depth, &dot);
+
+    return dot;
+}
+
+/** Refines the screened @p candidates of one query, numbered from @p document_start , against
+ *  their BF16 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_bf16_genoa_(nk_maxsim_packed_regions_f32_t const *regions,
+                                                            nk_size_t query_index, nk_size_t document_start,
+                                                            nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                            nk_size_t depth, nk_f32_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = document_start + candidates[candidate_index];
+        nk_f32_t const dot = nk_maxsim_refine_bf16_genoa_(
+            regions->query_originals + query_index * regions->query_original_stride,
+            regions->document_originals + document_index * regions->document_original_stride, depth);
+        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
+                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
+    }
+}
+
+#if NUMKONG_TARGET_GENOA
 #if NUMKONG_FAMILY_MAXSIM
+
 NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_genoa(nk_size_t vector_count, nk_size_t depth,
                                                        nk_workspace_t *workspace) {
     nk_size_t bytes = 0;
@@ -82,29 +106,6 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_genoa( //
                                             quantized_i8 + vector_index * depth_i8_padded, 64, metadata + vector_index);
 
     return nk_success_k;
-}
-
-NUMKONG_INLINE nk_f32_t nk_maxsim_refine_bf16_genoa_(void const *query, void const *document, nk_size_t depth) {
-    nk_f32_t dot;
-    nk_dot_bf16_through_f32_genoa_((nk_bf16_t const *)query, (nk_bf16_t const *)document, depth, &dot);
-
-    return dot;
-}
-
-/** Refines the screened @p candidates of one query, numbered from @p document_start , against
- *  their BF16 originals and raises @p best_cosine to the best of them. */
-NUMKONG_INLINE void nk_maxsim_refine_candidates_bf16_genoa_(nk_maxsim_packed_regions_f32_t const *regions,
-                                                            nk_size_t query_index, nk_size_t document_start,
-                                                            nk_u32_t const *candidates, nk_size_t candidate_count,
-                                                            nk_size_t depth, nk_f32_t *best_cosine) {
-    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-        nk_size_t const document_index = document_start + candidates[candidate_index];
-        nk_f32_t const dot = nk_maxsim_refine_bf16_genoa_(
-            regions->query_originals + query_index * regions->query_original_stride,
-            regions->document_originals + document_index * regions->document_original_stride, depth);
-        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
-                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
-    }
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_genoa( //
@@ -164,14 +165,16 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_genoa( //
     *result = total_angular_distance;
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_MAXSIM
+
+#endif // NUMKONG_TARGET_GENOA
 
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_GENOA
 
 #if defined(__cplusplus)
 } // extern "C"

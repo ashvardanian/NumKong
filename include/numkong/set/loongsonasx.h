@@ -65,10 +65,44 @@ NUMKONG_INLINE nk_u64_t nk_reduce_add_u64x4_loongsonasx_(__m256i sum_u64x4) {
 
 #pragma endregion Reduction Helpers
 
-#pragma region Binary Sets
+#pragma region Batched Finalizers
+
+/** Hamming from_dot: computes pop_a + pop_b − 2 × dot for 4 pairs (LSX). */
+NUMKONG_INLINE void nk_hamming_u32x4_from_dot_loongsonasx_(nk_b128_vec_t const *dots_vec, nk_u32_t query_pop,
+                                                           nk_b128_vec_t const *target_pops_vec,
+                                                           nk_b128_vec_t *result_vec) {
+    __m128i dots_u32x4 = dots_vec->xmm;
+    __m128i query_u32x4 = __lsx_vreplgr2vr_w((int)query_pop);
+    __m128i target_u32x4 = target_pops_vec->xmm;
+    result_vec->xmm = __lsx_vsub_w(__lsx_vadd_w(query_u32x4, target_u32x4), __lsx_vslli_w(dots_u32x4, 1));
+}
+
+/** Jaccard from_dot: computes 1 − dot / (pop_a + pop_b − dot) for 4 pairs (LSX). */
+NUMKONG_INLINE void nk_jaccard_f32x4_from_dot_loongsonasx_(nk_b128_vec_t const *dots_vec, nk_u32_t query_pop,
+                                                           nk_b128_vec_t const *target_pops_vec,
+                                                           nk_b128_vec_t *result_vec) {
+    __m128 dot_f32x4 = __lsx_vffint_s_wu(dots_vec->xmm);
+    __m128 query_f32x4 = nk_xvreplgr2vr_s_128_loongsonasx_((nk_f32_t)query_pop);
+    __m128 target_f32x4 = __lsx_vffint_s_wu(target_pops_vec->xmm);
+    __m128 union_f32x4 = __lsx_vfsub_s(__lsx_vfadd_s(query_f32x4, target_f32x4), dot_f32x4);
+
+    __m128 zero_f32x4 = (__m128)__lsx_vreplgr2vr_w(0);
+    __m128 one_f32x4 = nk_xvreplgr2vr_s_128_loongsonasx_(1.0f);
+    __m128i zero_union_mask_u32x4 = __lsx_vfcmp_ceq_s(union_f32x4, zero_f32x4);
+    __m128 safe_union_f32x4 = (__m128)__lsx_vbitsel_v((__m128i)union_f32x4, (__m128i)one_f32x4, zero_union_mask_u32x4);
+
+    __m128 ratio_f32x4 = __lsx_vfdiv_s(dot_f32x4, safe_union_f32x4);
+    __m128 jaccard_f32x4 = __lsx_vfsub_s(one_f32x4, ratio_f32x4);
+    result_vec->xmm_ps = (__m128)__lsx_vbitsel_v((__m128i)jaccard_f32x4, (__m128i)zero_f32x4, zero_union_mask_u32x4);
+}
+
+#pragma endregion Batched Finalizers
 
 #if NUMKONG_TARGET_LOONGSONASX
 #if NUMKONG_FAMILY_SET
+
+#pragma region Binary Sets
+
 NUMKONG_API nk_status_t nk_hamming_u1_loongsonasx(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
@@ -119,13 +153,11 @@ NUMKONG_API nk_status_t nk_jaccard_u1_loongsonasx(nk_u1x8_t const *a, nk_u1x8_t 
     *result = (or_count != 0) ? (nk_f32_t)xor_count / (nk_f32_t)or_count : 0.0f;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SET
 
 #pragma endregion Binary Sets
 
 #pragma region Integer Sets
 
-#if NUMKONG_FAMILY_SET
 NUMKONG_API nk_status_t nk_hamming_u8_loongsonasx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
@@ -151,43 +183,10 @@ NUMKONG_API nk_status_t nk_hamming_u8_loongsonasx(nk_u8_t const *a, nk_u8_t cons
     *result = (nk_u32_t)count;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SET
 
 #pragma endregion Integer Sets
 
-#pragma region Batched Finalizers
-
-/** Hamming from_dot: computes pop_a + pop_b − 2 × dot for 4 pairs (LSX). */
-NUMKONG_INLINE void nk_hamming_u32x4_from_dot_loongsonasx_(nk_b128_vec_t const *dots_vec, nk_u32_t query_pop,
-                                                           nk_b128_vec_t const *target_pops_vec,
-                                                           nk_b128_vec_t *result_vec) {
-    __m128i dots_u32x4 = dots_vec->xmm;
-    __m128i query_u32x4 = __lsx_vreplgr2vr_w((int)query_pop);
-    __m128i target_u32x4 = target_pops_vec->xmm;
-    result_vec->xmm = __lsx_vsub_w(__lsx_vadd_w(query_u32x4, target_u32x4), __lsx_vslli_w(dots_u32x4, 1));
-}
-
-/** Jaccard from_dot: computes 1 − dot / (pop_a + pop_b − dot) for 4 pairs (LSX). */
-NUMKONG_INLINE void nk_jaccard_f32x4_from_dot_loongsonasx_(nk_b128_vec_t const *dots_vec, nk_u32_t query_pop,
-                                                           nk_b128_vec_t const *target_pops_vec,
-                                                           nk_b128_vec_t *result_vec) {
-    __m128 dot_f32x4 = __lsx_vffint_s_wu(dots_vec->xmm);
-    __m128 query_f32x4 = nk_xvreplgr2vr_s_128_loongsonasx_((nk_f32_t)query_pop);
-    __m128 target_f32x4 = __lsx_vffint_s_wu(target_pops_vec->xmm);
-    __m128 union_f32x4 = __lsx_vfsub_s(__lsx_vfadd_s(query_f32x4, target_f32x4), dot_f32x4);
-
-    __m128 zero_f32x4 = (__m128)__lsx_vreplgr2vr_w(0);
-    __m128 one_f32x4 = nk_xvreplgr2vr_s_128_loongsonasx_(1.0f);
-    __m128i zero_union_mask_u32x4 = __lsx_vfcmp_ceq_s(union_f32x4, zero_f32x4);
-    __m128 safe_union_f32x4 = (__m128)__lsx_vbitsel_v((__m128i)union_f32x4, (__m128i)one_f32x4, zero_union_mask_u32x4);
-
-    __m128 ratio_f32x4 = __lsx_vfdiv_s(dot_f32x4, safe_union_f32x4);
-    __m128 jaccard_f32x4 = __lsx_vfsub_s(one_f32x4, ratio_f32x4);
-    result_vec->xmm_ps = (__m128)__lsx_vbitsel_v((__m128i)jaccard_f32x4, (__m128i)zero_f32x4, zero_union_mask_u32x4);
-}
-
-#pragma endregion Batched Finalizers
-
+#endif // NUMKONG_FAMILY_SET
 #endif // NUMKONG_TARGET_LOONGSONASX
 
 #if defined(__clang__)

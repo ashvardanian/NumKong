@@ -28,7 +28,7 @@
 #if NUMKONG_ARCH_LOONGARCH64_
 #if NUMKONG_ARCH_LOONGARCH64_LOONGSONASX_
 
-#include "numkong/types.h" // `nk_size_t`
+#include "numkong/types.h"            // `nk_size_t`
 #include "numkong/dot/serial.h"       // `nk_f16_to_f32_serial_`
 #include "numkong/cast/loongsonasx.h" // `nk_f16x8_to_f32x8_loongsonasx_`, `nk_lasx_castsi256_si128_loongsonasx_`
 
@@ -490,8 +490,47 @@ NUMKONG_INLINE void nk_dot_u1x256_finalize_loongsonasx(                         
                                __lsx_vadd_w(sum_lane2_u32x4, sum_lane3_u32x4));
 }
 
+#pragma endregion F32 and F64 Floats
+
+#pragma region F16 and BF16 Floats
+
+/**
+ *  @brief Running state for 128-bit dot accumulation over f16 scalars on LASX.
+ *  @note Alias of nk_dot_through_f32_state_loongsonasx_t_
+ */
+typedef struct nk_dot_through_f32_state_loongsonasx_t_ nk_dot_f16x16_state_loongsonasx_t;
+
+NUMKONG_INLINE void nk_dot_f16x16_init_loongsonasx(nk_dot_f16x16_state_loongsonasx_t *state) {
+    nk_dot_through_f32_init_loongsonasx_(state);
+}
+
+NUMKONG_INLINE void nk_dot_f16x16_update_loongsonasx(nk_dot_f16x16_state_loongsonasx_t *state, nk_b256_vec_t a,
+                                                     nk_b256_vec_t b, nk_size_t depth_offset,
+                                                     nk_size_t active_dimensions) {
+    nk_unused_(depth_offset);
+    nk_unused_(active_dimensions);
+    __m256 a_low_f32x8 = __lasx_xvfcvtl_s_h(a.ymm);
+    __m256 b_low_f32x8 = __lasx_xvfcvtl_s_h(b.ymm);
+    state->sum_f32x8 = (__m256i)__lasx_xvfmadd_s(a_low_f32x8, b_low_f32x8, (__m256)state->sum_f32x8);
+    __m256 a_high_f32x8 = __lasx_xvfcvth_s_h(a.ymm);
+    __m256 b_high_f32x8 = __lasx_xvfcvth_s_h(b.ymm);
+    state->sum_f32x8 = (__m256i)__lasx_xvfmadd_s(a_high_f32x8, b_high_f32x8, (__m256)state->sum_f32x8);
+}
+
+NUMKONG_INLINE void nk_dot_f16x16_finalize_loongsonasx(                                                 //
+    nk_dot_f16x16_state_loongsonasx_t const *state_a, nk_dot_f16x16_state_loongsonasx_t const *state_b, //
+    nk_dot_f16x16_state_loongsonasx_t const *state_c, nk_dot_f16x16_state_loongsonasx_t const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_dot_through_f32_finalize_loongsonasx_(state_a, state_b, state_c, state_d, total_dimensions, result);
+}
+
+#pragma endregion F16 and BF16 Floats
+
 #if NUMKONG_TARGET_LOONGSONASX
 #if NUMKONG_FAMILY_DOT
+
+#pragma region F32 and F64 Floats
+
 NUMKONG_API nk_status_t nk_dot_f32_loongsonasx(nk_f32_t const *a_scalars, nk_f32_t const *b_scalars,
                                                nk_size_t count_scalars, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
@@ -636,17 +675,11 @@ NUMKONG_API nk_status_t nk_dot_bf16_loongsonasx(nk_bf16_t const *a_scalars, nk_b
     *result = sum;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
 #pragma endregion F32 and F64 Floats
 
-#pragma region I8 and U8 Integers
-
-#pragma endregion I8 and U8 Integers
-
 #pragma region F16 and BF16 Floats
 
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_f16_loongsonasx(nk_f16_t const *a_scalars, nk_f16_t const *b_scalars,
                                                nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
@@ -678,44 +711,10 @@ NUMKONG_API nk_status_t nk_dot_f16_loongsonasx(nk_f16_t const *a_scalars, nk_f16
     *result = sum;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
-
-/**
- *  @brief Running state for 128-bit dot accumulation over f16 scalars on LASX.
- *  @note Alias of nk_dot_through_f32_state_loongsonasx_t_
- */
-typedef struct nk_dot_through_f32_state_loongsonasx_t_ nk_dot_f16x16_state_loongsonasx_t;
-
-NUMKONG_INLINE void nk_dot_f16x16_init_loongsonasx(nk_dot_f16x16_state_loongsonasx_t *state) {
-    nk_dot_through_f32_init_loongsonasx_(state);
-}
-
-NUMKONG_INLINE void nk_dot_f16x16_update_loongsonasx(nk_dot_f16x16_state_loongsonasx_t *state, nk_b256_vec_t a,
-                                                     nk_b256_vec_t b, nk_size_t depth_offset,
-                                                     nk_size_t active_dimensions) {
-    nk_unused_(depth_offset);
-    nk_unused_(active_dimensions);
-    __m256 a_low_f32x8 = __lasx_xvfcvtl_s_h(a.ymm);
-    __m256 b_low_f32x8 = __lasx_xvfcvtl_s_h(b.ymm);
-    state->sum_f32x8 = (__m256i)__lasx_xvfmadd_s(a_low_f32x8, b_low_f32x8, (__m256)state->sum_f32x8);
-    __m256 a_high_f32x8 = __lasx_xvfcvth_s_h(a.ymm);
-    __m256 b_high_f32x8 = __lasx_xvfcvth_s_h(b.ymm);
-    state->sum_f32x8 = (__m256i)__lasx_xvfmadd_s(a_high_f32x8, b_high_f32x8, (__m256)state->sum_f32x8);
-}
-
-NUMKONG_INLINE void nk_dot_f16x16_finalize_loongsonasx(                                                 //
-    nk_dot_f16x16_state_loongsonasx_t const *state_a, nk_dot_f16x16_state_loongsonasx_t const *state_b, //
-    nk_dot_f16x16_state_loongsonasx_t const *state_c, nk_dot_f16x16_state_loongsonasx_t const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_f32_finalize_loongsonasx_(state_a, state_b, state_c, state_d, total_dimensions, result);
-}
 
 #pragma endregion F16 and BF16 Floats
 
-#pragma region Binary
-
-#pragma endregion Binary
-
+#endif // NUMKONG_FAMILY_DOT
 #endif // NUMKONG_TARGET_LOONGSONASX
 
 #if defined(__clang__)

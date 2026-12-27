@@ -37,8 +37,8 @@
 #if NUMKONG_ARCH_PPC64_
 #if NUMKONG_ARCH_PPC64_POWERVSX_
 
-#include "numkong/types.h"        // `nk_vu32x4_t`
-#include "numkong/dot/powervsx.h" // `nk_hsum_*_powervsx_`, includes cast/powervsx.h
+#include "numkong/types.h"          // `nk_vu32x4_t`
+#include "numkong/dot/powervsx.h"   // `nk_hsum_*_powervsx_`, includes cast/powervsx.h
 #include "numkong/spatial/serial.h" // `nk_euclidean_rescan_f64_serial_`, `nk_euclidean_rescan_bf16_serial_`
 
 #if defined(__cplusplus)
@@ -340,10 +340,6 @@ NUMKONG_INLINE void nk_euclidean_through_u32_from_dot_powervsx_(nk_b128_vec_t co
 
 #pragma endregion Distances from Dot Products
 
-#if NUMKONG_TARGET_POWERVSX
-
-#pragma region F32 and F64 Floats
-
 NUMKONG_INLINE void nk_squared_distance_f32_powervsx_(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n,
                                                       nk_f64_t *result) {
     // Accumulate in f64 for numerical stability using vec_doublee/vec_doubleo (f32 → f64)
@@ -379,74 +375,6 @@ nk_sqeuclidean_f32_powervsx_cycle:
     *result = nk_hsum_f64x2_powervsx_(total_f64x2);
 }
 
-#if NUMKONG_FAMILY_SPATIAL
-NUMKONG_API nk_status_t nk_sqeuclidean_f32_powervsx(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
-                                                    nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_squared_distance_f32_powervsx_(a, b, n, result);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_euclidean_f32_powervsx(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
-                                                  nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_squared_distance_f32_powervsx_(a, b, n, result);
-    *result = vec_extract(vec_sqrt(vec_splats(*result)), 0);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_angular_f32_powervsx(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
-                                                nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    // Accumulate in f64 for numerical stability using vec_doublee/vec_doubleo
-    nk_vf64x2_t ab_even_f64x2 = vec_splats((nk_f64_t)0);
-    nk_vf64x2_t ab_odd_f64x2 = vec_splats((nk_f64_t)0);
-    nk_vf64x2_t a2_even_f64x2 = vec_splats((nk_f64_t)0);
-    nk_vf64x2_t a2_odd_f64x2 = vec_splats((nk_f64_t)0);
-    nk_vf64x2_t b2_even_f64x2 = vec_splats((nk_f64_t)0);
-    nk_vf64x2_t b2_odd_f64x2 = vec_splats((nk_f64_t)0);
-    nk_vf32x4_t a_f32x4, b_f32x4;
-    nk_size_t tail_bytes;
-
-nk_angular_f32_powervsx_cycle:
-    if (n < 4) {
-        tail_bytes = n * sizeof(nk_f32_t);
-        a_f32x4 = vec_xl_len((nk_f32_t *)a, tail_bytes);
-        b_f32x4 = vec_xl_len((nk_f32_t *)b, tail_bytes);
-        n = 0;
-    }
-    else {
-        a_f32x4 = vec_xl(0, a);
-        b_f32x4 = vec_xl(0, b);
-        a += 4, b += 4, n -= 4;
-    }
-    // Even elements (0, 2) → f64
-    nk_vf64x2_t a_even_f64x2 = vec_doublee(a_f32x4);
-    nk_vf64x2_t b_even_f64x2 = vec_doublee(b_f32x4);
-    ab_even_f64x2 = vec_madd(a_even_f64x2, b_even_f64x2, ab_even_f64x2);
-    a2_even_f64x2 = vec_madd(a_even_f64x2, a_even_f64x2, a2_even_f64x2);
-    b2_even_f64x2 = vec_madd(b_even_f64x2, b_even_f64x2, b2_even_f64x2);
-    // Odd elements (1, 3) → f64: rotate by 4 bytes
-    nk_vf32x4_t a_rotated_f32x4 = vec_sld(a_f32x4, a_f32x4, 4);
-    nk_vf32x4_t b_rotated_f32x4 = vec_sld(b_f32x4, b_f32x4, 4);
-    nk_vf64x2_t a_odd_f64x2 = vec_doublee(a_rotated_f32x4);
-    nk_vf64x2_t b_odd_f64x2 = vec_doublee(b_rotated_f32x4);
-    ab_odd_f64x2 = vec_madd(a_odd_f64x2, b_odd_f64x2, ab_odd_f64x2);
-    a2_odd_f64x2 = vec_madd(a_odd_f64x2, a_odd_f64x2, a2_odd_f64x2);
-    b2_odd_f64x2 = vec_madd(b_odd_f64x2, b_odd_f64x2, b2_odd_f64x2);
-    if (n) goto nk_angular_f32_powervsx_cycle;
-
-    nk_f64_t ab = nk_hsum_f64x2_powervsx_(vec_add(ab_even_f64x2, ab_odd_f64x2));
-    nk_f64_t a2 = nk_hsum_f64x2_powervsx_(vec_add(a2_even_f64x2, a2_odd_f64x2));
-    nk_f64_t b2 = nk_hsum_f64x2_powervsx_(vec_add(b2_even_f64x2, b2_odd_f64x2));
-    *result = nk_angular_normalize_f64_powervsx_(ab, a2, b2);
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_SPATIAL
-
 NUMKONG_INLINE void nk_squared_distance_f64_powervsx_(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n,
                                                       nk_f64_t *result) {
     nk_vf64x2_t sum_f64x2 = vec_splats((nk_f64_t)0), compensation_f64x2 = vec_splats((nk_f64_t)0);
@@ -471,63 +399,6 @@ nk_sqeuclidean_f64_powervsx_cycle:
 
     *result = nk_dot_stable_sum_f64x2_powervsx_(sum_f64x2, compensation_f64x2);
 }
-
-#if NUMKONG_FAMILY_SPATIAL
-NUMKONG_API nk_status_t nk_sqeuclidean_f64_powervsx(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
-                                                    nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_squared_distance_f64_powervsx_(a, b, n, result);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_euclidean_f64_powervsx(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
-                                                  nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_f64_t distance_sq;
-    nk_squared_distance_f64_powervsx_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_f64_serial_(a, b, n, vec_extract(vec_sqrt(vec_splats(distance_sq)), 0));
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_angular_f64_powervsx(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
-                                                nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_vf64x2_t ab_sum_f64x2 = vec_splats((nk_f64_t)0), ab_compensation_f64x2 = vec_splats((nk_f64_t)0);
-    nk_vf64x2_t a2_sum_f64x2 = vec_splats((nk_f64_t)0), a2_compensation_f64x2 = vec_splats((nk_f64_t)0);
-    nk_vf64x2_t b2_sum_f64x2 = vec_splats((nk_f64_t)0), b2_compensation_f64x2 = vec_splats((nk_f64_t)0);
-    nk_vf64x2_t a_f64x2, b_f64x2;
-    nk_size_t tail_bytes;
-
-nk_angular_f64_powervsx_cycle:
-    if (n < 2) {
-        tail_bytes = n * sizeof(nk_f64_t);
-        a_f64x2 = vec_xl_len((nk_f64_t *)a, tail_bytes);
-        b_f64x2 = vec_xl_len((nk_f64_t *)b, tail_bytes);
-        n = 0;
-    }
-    else {
-        a_f64x2 = vec_xl(0, a);
-        b_f64x2 = vec_xl(0, b);
-        a += 2, b += 2, n -= 2;
-    }
-    nk_dot2_f64x2_powervsx_(&ab_sum_f64x2, &ab_compensation_f64x2, a_f64x2, b_f64x2);
-    nk_dot2_f64x2_powervsx_(&a2_sum_f64x2, &a2_compensation_f64x2, a_f64x2, a_f64x2);
-    nk_dot2_f64x2_powervsx_(&b2_sum_f64x2, &b2_compensation_f64x2, b_f64x2, b_f64x2);
-    if (n) goto nk_angular_f64_powervsx_cycle;
-
-    *result = nk_angular_normalize_f64_powervsx_(
-        nk_dot_stable_sum_f64x2_powervsx_(ab_sum_f64x2, ab_compensation_f64x2),
-        nk_dot_stable_sum_f64x2_powervsx_(a2_sum_f64x2, a2_compensation_f64x2),
-        nk_dot_stable_sum_f64x2_powervsx_(b2_sum_f64x2, b2_compensation_f64x2));
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_SPATIAL
-
-#pragma endregion F32 and F64 Floats
-#pragma region F16 and BF16 Floats
 
 NUMKONG_INLINE void nk_squared_distance_bf16_powervsx_(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
                                                        nk_f32_t *result) {
@@ -561,70 +432,6 @@ nk_sqeuclidean_bf16_powervsx_cycle:
     *result = nk_hsum_f32x4_powervsx_(sum_f32x4);
 }
 
-#if NUMKONG_FAMILY_SPATIAL
-NUMKONG_API nk_status_t nk_sqeuclidean_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
-                                                     nk_f32_t *result, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_squared_distance_bf16_powervsx_(a, b, n, result);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_euclidean_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
-                                                   nk_f32_t *result, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_f32_t distance_sq;
-    nk_squared_distance_bf16_powervsx_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, vec_extract(vec_sqrt(vec_splats(distance_sq)), 0));
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_angular_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
-                                                 nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_bf16_t const *const a_row = a, *const b_row = b;
-    nk_size_t const depth = n;
-    nk_vu16x8_t zero_u16x8 = vec_splats((nk_u16_t)0);
-    nk_vf32x4_t ab_f32x4 = vec_splats(0.0f);
-    nk_vf32x4_t a2_f32x4 = vec_splats(0.0f);
-    nk_vf32x4_t b2_f32x4 = vec_splats(0.0f);
-    nk_vu16x8_t a_u16x8, b_u16x8;
-    nk_size_t tail_bytes;
-
-nk_angular_bf16_powervsx_cycle:
-    if (n < 8) {
-        tail_bytes = n * sizeof(nk_bf16_t);
-        a_u16x8 = vec_xl_len((nk_u16_t *)a, tail_bytes);
-        b_u16x8 = vec_xl_len((nk_u16_t *)b, tail_bytes);
-        n = 0;
-    }
-    else {
-        a_u16x8 = vec_xl(0, (nk_u16_t const *)a);
-        b_u16x8 = vec_xl(0, (nk_u16_t const *)b);
-        a += 8, b += 8, n -= 8;
-    }
-    nk_vf32x4_t a_high_f32x4 = (nk_vf32x4_t)vec_mergeh(zero_u16x8, a_u16x8);
-    nk_vf32x4_t a_low_f32x4 = (nk_vf32x4_t)vec_mergel(zero_u16x8, a_u16x8);
-    nk_vf32x4_t b_high_f32x4 = (nk_vf32x4_t)vec_mergeh(zero_u16x8, b_u16x8);
-    nk_vf32x4_t b_low_f32x4 = (nk_vf32x4_t)vec_mergel(zero_u16x8, b_u16x8);
-    ab_f32x4 = vec_madd(a_high_f32x4, b_high_f32x4, ab_f32x4);
-    ab_f32x4 = vec_madd(a_low_f32x4, b_low_f32x4, ab_f32x4);
-    a2_f32x4 = vec_madd(a_high_f32x4, a_high_f32x4, a2_f32x4);
-    a2_f32x4 = vec_madd(a_low_f32x4, a_low_f32x4, a2_f32x4);
-    b2_f32x4 = vec_madd(b_high_f32x4, b_high_f32x4, b2_f32x4);
-    b2_f32x4 = vec_madd(b_low_f32x4, b_low_f32x4, b2_f32x4);
-    if (n) goto nk_angular_bf16_powervsx_cycle;
-    nk_f32_t ab = nk_hsum_f32x4_powervsx_(ab_f32x4);
-    nk_f32_t a2 = nk_hsum_f32x4_powervsx_(a2_f32x4);
-    nk_f32_t b2 = nk_hsum_f32x4_powervsx_(b2_f32x4);
-    *result = nk_angular_rescan_bf16_serial_(a_row, b_row, depth, a2, b2,
-                                             nk_angular_normalize_f32_powervsx_(ab, a2, b2));
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_SPATIAL
-
 NUMKONG_INLINE void nk_squared_distance_f16_powervsx_(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n,
                                                       nk_f32_t *result) {
     // f16 → f32 via POWER9 hardware XVCVHPSP (vec_extract_fp32_from_shorth/shortl)
@@ -655,69 +462,6 @@ nk_sqeuclidean_f16_powervsx_cycle:
     if (n) goto nk_sqeuclidean_f16_powervsx_cycle;
     *result = nk_hsum_f32x4_powervsx_(sum_f32x4);
 }
-
-#if NUMKONG_FAMILY_SPATIAL
-NUMKONG_API nk_status_t nk_sqeuclidean_f16_powervsx(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
-                                                    nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_squared_distance_f16_powervsx_(a, b, n, result);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_euclidean_f16_powervsx(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
-                                                  nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_squared_distance_f16_powervsx_(a, b, n, result);
-    *result = vec_extract(vec_sqrt(vec_splats(*result)), 0);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_angular_f16_powervsx(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
-                                                nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    // f16 → f32 via POWER9 hardware XVCVHPSP
-    nk_vf32x4_t ab_f32x4 = vec_splats(0.0f);
-    nk_vf32x4_t a2_f32x4 = vec_splats(0.0f);
-    nk_vf32x4_t b2_f32x4 = vec_splats(0.0f);
-    nk_vu16x8_t a_u16x8, b_u16x8;
-    nk_size_t tail_bytes;
-
-nk_angular_f16_powervsx_cycle:
-    if (n < 8) {
-        tail_bytes = n * sizeof(nk_f16_t);
-        a_u16x8 = vec_xl_len((nk_u16_t *)a, tail_bytes);
-        b_u16x8 = vec_xl_len((nk_u16_t *)b, tail_bytes);
-        n = 0;
-    }
-    else {
-        a_u16x8 = vec_xl(0, (nk_u16_t const *)a);
-        b_u16x8 = vec_xl(0, (nk_u16_t const *)b);
-        a += 8, b += 8, n -= 8;
-    }
-    nk_vf32x4_t a_high_f32x4 = vec_extract_fp32_from_shorth(a_u16x8);
-    nk_vf32x4_t a_low_f32x4 = vec_extract_fp32_from_shortl(a_u16x8);
-    nk_vf32x4_t b_high_f32x4 = vec_extract_fp32_from_shorth(b_u16x8);
-    nk_vf32x4_t b_low_f32x4 = vec_extract_fp32_from_shortl(b_u16x8);
-    ab_f32x4 = vec_madd(a_high_f32x4, b_high_f32x4, ab_f32x4);
-    ab_f32x4 = vec_madd(a_low_f32x4, b_low_f32x4, ab_f32x4);
-    a2_f32x4 = vec_madd(a_high_f32x4, a_high_f32x4, a2_f32x4);
-    a2_f32x4 = vec_madd(a_low_f32x4, a_low_f32x4, a2_f32x4);
-    b2_f32x4 = vec_madd(b_high_f32x4, b_high_f32x4, b2_f32x4);
-    b2_f32x4 = vec_madd(b_low_f32x4, b_low_f32x4, b2_f32x4);
-    if (n) goto nk_angular_f16_powervsx_cycle;
-    nk_f32_t ab = nk_hsum_f32x4_powervsx_(ab_f32x4);
-    nk_f32_t a2 = nk_hsum_f32x4_powervsx_(a2_f32x4);
-    nk_f32_t b2 = nk_hsum_f32x4_powervsx_(b2_f32x4);
-    *result = nk_angular_normalize_f32_powervsx_(ab, a2, b2);
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_SPATIAL
-
-#pragma endregion F16 and BF16 Floats
-#pragma region I8 and U8 Integers
 
 NUMKONG_INLINE void nk_squared_distance_i8_powervsx_(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n,
                                                      nk_u32_t *result) {
@@ -755,84 +499,6 @@ nk_sqeuclidean_i8_powervsx_cycle:
     *result = (nk_u32_t)nk_hsum_i32x4_powervsx_(accumulator_i32x4);
 }
 
-#if NUMKONG_FAMILY_SPATIAL
-NUMKONG_API nk_status_t nk_sqeuclidean_i8_powervsx(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result,
-                                                   nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_squared_distance_i8_powervsx_(a, b, n, result);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_euclidean_i8_powervsx(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,
-                                                 nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_u32_t distance_sq_u32;
-    nk_squared_distance_i8_powervsx_(a, b, n, &distance_sq_u32);
-    *result = vec_extract(vec_sqrt(vec_splats((nk_f32_t)distance_sq_u32)), 0);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_angular_i8_powervsx(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,
-                                               nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    // Hybrid approach for 3-accumulator i8 angular distance:
-    //   a · b: algebraic transform — VMSUMMBM(a, b⊕0x80) with correction −128 · Σa
-    //   a · a: abs-based unsigned   — VMSUMUBM(|a|, |a|), no correction needed
-    //   b · b: abs-based unsigned   — VMSUMUBM(|b|, |b|), no correction needed
-    // abs(-128)→-128 in i8 → 128 as u8 → 128²=16384=(-128)². Safe for all values.
-    // 3 independent MSUM chains → excellent ILP on POWER9's dual-issue p01.
-    nk_vu8x16_t const bias_u8x16 = vec_splats((nk_u8_t)0x80);
-    nk_vi8x16_t const zeros_i8x16 = vec_splats((nk_i8_t)0);
-    nk_vi32x4_t dot_product_i32x4 = vec_splats((nk_i32_t)0);
-    nk_vu32x4_t a_norm_sq_u32x4 = vec_splats((nk_u32_t)0);
-    nk_vu32x4_t b_norm_sq_u32x4 = vec_splats((nk_u32_t)0);
-    nk_vu32x4_t sum_a_biased_u32x4 = vec_splats((nk_u32_t)0);
-    nk_size_t count_padded = ((n + 15) / 16) * 16;
-    nk_vi8x16_t a_i8x16, b_i8x16;
-    nk_size_t tail_bytes;
-
-nk_angular_i8_powervsx_cycle:
-    if (n < 16) {
-        tail_bytes = n * sizeof(nk_i8_t);
-        a_i8x16 = vec_xl_len((nk_i8_t *)a, tail_bytes);
-        b_i8x16 = vec_xl_len((nk_i8_t *)b, tail_bytes);
-        n = 0;
-    }
-    else {
-        a_i8x16 = vec_xl(0, a);
-        b_i8x16 = vec_xl(0, b);
-        a += 16, b += 16, n -= 16;
-    }
-
-    // Dot product: algebraic via VMSUMMBM(i8 × u8 → i32)
-    nk_vu8x16_t b_biased_u8x16 = vec_xor((nk_vu8x16_t)b_i8x16, bias_u8x16);
-    dot_product_i32x4 = vec_msum(a_i8x16, b_biased_u8x16, dot_product_i32x4);
-    // Correction sum: Σ(a+128) via VSUM4UBS
-    sum_a_biased_u32x4 = vec_sum4s(vec_xor((nk_vu8x16_t)a_i8x16, bias_u8x16), sum_a_biased_u32x4);
-    // Norms: |a|² and |b|² via VMSUMUBM(u8 × u8 → u32) on absolute values
-    nk_vu8x16_t a_abs_u8x16 = (nk_vu8x16_t)vec_max(a_i8x16, vec_sub(zeros_i8x16, a_i8x16));
-    nk_vu8x16_t b_abs_u8x16 = (nk_vu8x16_t)vec_max(b_i8x16, vec_sub(zeros_i8x16, b_i8x16));
-    a_norm_sq_u32x4 = vec_msum(a_abs_u8x16, a_abs_u8x16, a_norm_sq_u32x4);
-    b_norm_sq_u32x4 = vec_msum(b_abs_u8x16, b_abs_u8x16, b_norm_sq_u32x4);
-
-    if (n) goto nk_angular_i8_powervsx_cycle;
-
-    // Correct the biased dot product: a · b = biased − 128 · Σa, which expands to
-    // biased − 128 · (Σ(a+128) − 128 · count_padded).
-    nk_i64_t correction = 128LL * (nk_i64_t)nk_hsum_u32x4_powervsx_(sum_a_biased_u32x4) -
-                          16384LL * (nk_i64_t)count_padded;
-    nk_i32_t dot_product_i32 = (nk_i32_t)((nk_u32_t)nk_hsum_i32x4_powervsx_(dot_product_i32x4) - (nk_u32_t)correction);
-    nk_u32_t a_norm_sq_u32 = nk_hsum_u32x4_powervsx_(a_norm_sq_u32x4);
-    nk_u32_t b_norm_sq_u32 = nk_hsum_u32x4_powervsx_(b_norm_sq_u32x4);
-    *result = nk_angular_normalize_f32_powervsx_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_u32,
-                                                 (nk_f32_t)b_norm_sq_u32);
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_SPATIAL
-
 NUMKONG_INLINE void nk_squared_distance_u8_powervsx_(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n,
                                                      nk_u32_t *result) {
     // Compute |a-b| without underflow: vec_sub(vec_max(a, b), vec_min(a, b))
@@ -860,90 +526,6 @@ nk_sqeuclidean_u8_powervsx_cycle:
 
     *result = nk_hsum_u32x4_powervsx_(accumulator_u32x4);
 }
-
-#if NUMKONG_FAMILY_SPATIAL
-NUMKONG_API nk_status_t nk_sqeuclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
-                                                   nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_squared_distance_u8_powervsx_(a, b, n, result);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_euclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_f32_t *result,
-                                                 nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_u32_t distance_sq_u32;
-    nk_squared_distance_u8_powervsx_(a, b, n, &distance_sq_u32);
-    *result = vec_extract(vec_sqrt(vec_splats((nk_f32_t)distance_sq_u32)), 0);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_angular_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_f32_t *result,
-                                               nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    // Triple accumulator in u32 using vec_msum(u8, u8, u32) → VMSUMUBM
-    nk_vu32x4_t ab_u32x4 = vec_splats((nk_u32_t)0);
-    nk_vu32x4_t aa_u32x4 = vec_splats((nk_u32_t)0);
-    nk_vu32x4_t bb_u32x4 = vec_splats((nk_u32_t)0);
-    nk_vu8x16_t a_u8x16, b_u8x16;
-    nk_size_t tail_bytes;
-
-nk_angular_u8_powervsx_cycle:
-    if (n < 16) {
-        tail_bytes = n * sizeof(nk_u8_t);
-        a_u8x16 = vec_xl_len((nk_u8_t *)a, tail_bytes);
-        b_u8x16 = vec_xl_len((nk_u8_t *)b, tail_bytes);
-        n = 0;
-    }
-    else {
-        a_u8x16 = vec_xl(0, a);
-        b_u8x16 = vec_xl(0, b);
-        a += 16, b += 16, n -= 16;
-    }
-    // VMSUMUBM: u8 × u8 → u32 accumulate
-    ab_u32x4 = vec_msum(a_u8x16, b_u8x16, ab_u32x4);
-    aa_u32x4 = vec_msum(a_u8x16, a_u8x16, aa_u32x4);
-    bb_u32x4 = vec_msum(b_u8x16, b_u8x16, bb_u32x4);
-    if (n) goto nk_angular_u8_powervsx_cycle;
-
-    nk_u32_t ab = nk_hsum_u32x4_powervsx_(ab_u32x4);
-    nk_u32_t aa = nk_hsum_u32x4_powervsx_(aa_u32x4);
-    nk_u32_t bb = nk_hsum_u32x4_powervsx_(bb_u32x4);
-    *result = nk_angular_normalize_f32_powervsx_((nk_f32_t)ab, (nk_f32_t)aa, (nk_f32_t)bb);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_sqeuclidean_u1_powervsx(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n,
-                                                   nk_u32_t *result, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
-    nk_vu64x2_t differences_u64x2 = vec_splats((nk_u64_t)0);
-    nk_size_t i = 0;
-    // Process 16 bytes at a time using doubleword popcount (vpopcntd)
-    for (; i + 16 <= n_bytes; i += 16) {
-        nk_vu8x16_t a_u8x16 = vec_xl(0, (nk_u8_t const *)(a + i));
-        nk_vu8x16_t b_u8x16 = vec_xl(0, (nk_u8_t const *)(b + i));
-        nk_vu8x16_t xor_u8x16 = vec_xor(a_u8x16, b_u8x16);
-        nk_vu64x2_t popcnt_u64x2 = vec_popcnt((nk_vu64x2_t)xor_u8x16);
-        differences_u64x2 = vec_add(differences_u64x2, popcnt_u64x2);
-    }
-    // Branchless tail: vec_xl_len zero-fills beyond remaining_bytes
-    nk_size_t remaining_bytes = n_bytes - i;
-    nk_vu8x16_t a_u8x16 = vec_xl_len((nk_u8_t *)(a + i), remaining_bytes);
-    nk_vu8x16_t b_u8x16 = vec_xl_len((nk_u8_t *)(b + i), remaining_bytes);
-    nk_vu8x16_t xor_u8x16 = vec_xor(a_u8x16, b_u8x16);
-    nk_vu64x2_t popcnt_u64x2 = vec_popcnt((nk_vu64x2_t)xor_u8x16);
-    differences_u64x2 = vec_add(differences_u64x2, popcnt_u64x2);
-    *result = (nk_u32_t)nk_hsum_u64x2_powervsx_(differences_u64x2);
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_SPATIAL
-
-#pragma endregion I8 and U8 Integers
 
 /** One pass over two NVFP4 rows: their dot in every lane of @p dots_vec, the first's squared norm
  *  in @p a_norm and the second's in every lane of @p b_norms_vec, each times its tensor scales. */
@@ -1005,55 +587,6 @@ NUMKONG_INLINE int nk_nvfp4_squared_differences_powervsx_(nk_nvfp4_cref_t const 
                                                    : sum;
     return mode;
 }
-
-#if NUMKONG_FAMILY_SPATIAL
-NUMKONG_API nk_status_t nk_angular_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
-                                                  nk_f32_t *result, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_assert_dims_(n, nk_nvfp4_k);
-    nk_b128_vec_t dots_vec, b_norms_vec, results_vec;
-    nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_powervsx_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
-    nk_angular_through_f32_from_dot_powervsx_(&dots_vec, a_norm, &b_norms_vec, &results_vec);
-    *result = results_vec.f32s[0];
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_euclidean_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
-                                                    nk_f32_t *result, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_assert_dims_(n, nk_nvfp4_k);
-    // Three exact-block dots answer when certified; near-equal rows subtract first instead
-    nk_b128_vec_t dots_vec, b_norms_vec;
-    nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_powervsx_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
-    nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
-    nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
-    if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_powervsx_(a, b, n, &squares);
-    squares = squares < 0 ? 0 : squares;
-    *result = vec_extract(vec_sqrt(vec_splats(squares)), 0);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_sqeuclidean_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
-                                                      nk_f32_t *result, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_assert_dims_(n, nk_nvfp4_k);
-    // Three exact-block dots answer when certified; near-equal rows subtract first instead
-    nk_b128_vec_t dots_vec, b_norms_vec;
-    nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_powervsx_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
-    nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
-    nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
-    if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_powervsx_(a, b, n, &squares);
-    squares = squares < 0 ? 0 : squares;
-    *result = squares;
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_SPATIAL
 
 /** The angular distance from a dot and two squared norms, summed relative to powers of two, with
  *  @p lift the even power of two the squares carry: -2 for doubled MXFP4 values. */
@@ -1204,7 +737,462 @@ NUMKONG_INLINE void nk_mxfp8e5m2_squared_differences_powervsx_(nk_mxfp8e5m2_cref
     }
 }
 
+#if NUMKONG_TARGET_POWERVSX
 #if NUMKONG_FAMILY_SPATIAL
+
+#pragma region F32 and F64 Floats
+
+NUMKONG_API nk_status_t nk_sqeuclidean_f32_powervsx(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
+                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_squared_distance_f32_powervsx_(a, b, n, result);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_euclidean_f32_powervsx(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
+                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_squared_distance_f32_powervsx_(a, b, n, result);
+    *result = vec_extract(vec_sqrt(vec_splats(*result)), 0);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_angular_f32_powervsx(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
+                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    // Accumulate in f64 for numerical stability using vec_doublee/vec_doubleo
+    nk_vf64x2_t ab_even_f64x2 = vec_splats((nk_f64_t)0);
+    nk_vf64x2_t ab_odd_f64x2 = vec_splats((nk_f64_t)0);
+    nk_vf64x2_t a2_even_f64x2 = vec_splats((nk_f64_t)0);
+    nk_vf64x2_t a2_odd_f64x2 = vec_splats((nk_f64_t)0);
+    nk_vf64x2_t b2_even_f64x2 = vec_splats((nk_f64_t)0);
+    nk_vf64x2_t b2_odd_f64x2 = vec_splats((nk_f64_t)0);
+    nk_vf32x4_t a_f32x4, b_f32x4;
+    nk_size_t tail_bytes;
+
+nk_angular_f32_powervsx_cycle:
+    if (n < 4) {
+        tail_bytes = n * sizeof(nk_f32_t);
+        a_f32x4 = vec_xl_len((nk_f32_t *)a, tail_bytes);
+        b_f32x4 = vec_xl_len((nk_f32_t *)b, tail_bytes);
+        n = 0;
+    }
+    else {
+        a_f32x4 = vec_xl(0, a);
+        b_f32x4 = vec_xl(0, b);
+        a += 4, b += 4, n -= 4;
+    }
+    // Even elements (0, 2) → f64
+    nk_vf64x2_t a_even_f64x2 = vec_doublee(a_f32x4);
+    nk_vf64x2_t b_even_f64x2 = vec_doublee(b_f32x4);
+    ab_even_f64x2 = vec_madd(a_even_f64x2, b_even_f64x2, ab_even_f64x2);
+    a2_even_f64x2 = vec_madd(a_even_f64x2, a_even_f64x2, a2_even_f64x2);
+    b2_even_f64x2 = vec_madd(b_even_f64x2, b_even_f64x2, b2_even_f64x2);
+    // Odd elements (1, 3) → f64: rotate by 4 bytes
+    nk_vf32x4_t a_rotated_f32x4 = vec_sld(a_f32x4, a_f32x4, 4);
+    nk_vf32x4_t b_rotated_f32x4 = vec_sld(b_f32x4, b_f32x4, 4);
+    nk_vf64x2_t a_odd_f64x2 = vec_doublee(a_rotated_f32x4);
+    nk_vf64x2_t b_odd_f64x2 = vec_doublee(b_rotated_f32x4);
+    ab_odd_f64x2 = vec_madd(a_odd_f64x2, b_odd_f64x2, ab_odd_f64x2);
+    a2_odd_f64x2 = vec_madd(a_odd_f64x2, a_odd_f64x2, a2_odd_f64x2);
+    b2_odd_f64x2 = vec_madd(b_odd_f64x2, b_odd_f64x2, b2_odd_f64x2);
+    if (n) goto nk_angular_f32_powervsx_cycle;
+
+    nk_f64_t ab = nk_hsum_f64x2_powervsx_(vec_add(ab_even_f64x2, ab_odd_f64x2));
+    nk_f64_t a2 = nk_hsum_f64x2_powervsx_(vec_add(a2_even_f64x2, a2_odd_f64x2));
+    nk_f64_t b2 = nk_hsum_f64x2_powervsx_(vec_add(b2_even_f64x2, b2_odd_f64x2));
+    *result = nk_angular_normalize_f64_powervsx_(ab, a2, b2);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_sqeuclidean_f64_powervsx(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
+                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_squared_distance_f64_powervsx_(a, b, n, result);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_euclidean_f64_powervsx(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
+                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_f64_t distance_sq;
+    nk_squared_distance_f64_powervsx_(a, b, n, &distance_sq);
+    *result = nk_euclidean_rescan_f64_serial_(a, b, n, vec_extract(vec_sqrt(vec_splats(distance_sq)), 0));
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_angular_f64_powervsx(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
+                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_vf64x2_t ab_sum_f64x2 = vec_splats((nk_f64_t)0), ab_compensation_f64x2 = vec_splats((nk_f64_t)0);
+    nk_vf64x2_t a2_sum_f64x2 = vec_splats((nk_f64_t)0), a2_compensation_f64x2 = vec_splats((nk_f64_t)0);
+    nk_vf64x2_t b2_sum_f64x2 = vec_splats((nk_f64_t)0), b2_compensation_f64x2 = vec_splats((nk_f64_t)0);
+    nk_vf64x2_t a_f64x2, b_f64x2;
+    nk_size_t tail_bytes;
+
+nk_angular_f64_powervsx_cycle:
+    if (n < 2) {
+        tail_bytes = n * sizeof(nk_f64_t);
+        a_f64x2 = vec_xl_len((nk_f64_t *)a, tail_bytes);
+        b_f64x2 = vec_xl_len((nk_f64_t *)b, tail_bytes);
+        n = 0;
+    }
+    else {
+        a_f64x2 = vec_xl(0, a);
+        b_f64x2 = vec_xl(0, b);
+        a += 2, b += 2, n -= 2;
+    }
+    nk_dot2_f64x2_powervsx_(&ab_sum_f64x2, &ab_compensation_f64x2, a_f64x2, b_f64x2);
+    nk_dot2_f64x2_powervsx_(&a2_sum_f64x2, &a2_compensation_f64x2, a_f64x2, a_f64x2);
+    nk_dot2_f64x2_powervsx_(&b2_sum_f64x2, &b2_compensation_f64x2, b_f64x2, b_f64x2);
+    if (n) goto nk_angular_f64_powervsx_cycle;
+
+    *result = nk_angular_normalize_f64_powervsx_(
+        nk_dot_stable_sum_f64x2_powervsx_(ab_sum_f64x2, ab_compensation_f64x2),
+        nk_dot_stable_sum_f64x2_powervsx_(a2_sum_f64x2, a2_compensation_f64x2),
+        nk_dot_stable_sum_f64x2_powervsx_(b2_sum_f64x2, b2_compensation_f64x2));
+    return nk_success_k;
+}
+
+#pragma endregion F32 and F64 Floats
+
+#pragma region F16 and BF16 Floats
+
+NUMKONG_API nk_status_t nk_sqeuclidean_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
+                                                     nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_squared_distance_bf16_powervsx_(a, b, n, result);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_euclidean_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
+                                                   nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_f32_t distance_sq;
+    nk_squared_distance_bf16_powervsx_(a, b, n, &distance_sq);
+    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, vec_extract(vec_sqrt(vec_splats(distance_sq)), 0));
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_angular_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
+                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_bf16_t const *const a_row = a, *const b_row = b;
+    nk_size_t const depth = n;
+    nk_vu16x8_t zero_u16x8 = vec_splats((nk_u16_t)0);
+    nk_vf32x4_t ab_f32x4 = vec_splats(0.0f);
+    nk_vf32x4_t a2_f32x4 = vec_splats(0.0f);
+    nk_vf32x4_t b2_f32x4 = vec_splats(0.0f);
+    nk_vu16x8_t a_u16x8, b_u16x8;
+    nk_size_t tail_bytes;
+
+nk_angular_bf16_powervsx_cycle:
+    if (n < 8) {
+        tail_bytes = n * sizeof(nk_bf16_t);
+        a_u16x8 = vec_xl_len((nk_u16_t *)a, tail_bytes);
+        b_u16x8 = vec_xl_len((nk_u16_t *)b, tail_bytes);
+        n = 0;
+    }
+    else {
+        a_u16x8 = vec_xl(0, (nk_u16_t const *)a);
+        b_u16x8 = vec_xl(0, (nk_u16_t const *)b);
+        a += 8, b += 8, n -= 8;
+    }
+    nk_vf32x4_t a_high_f32x4 = (nk_vf32x4_t)vec_mergeh(zero_u16x8, a_u16x8);
+    nk_vf32x4_t a_low_f32x4 = (nk_vf32x4_t)vec_mergel(zero_u16x8, a_u16x8);
+    nk_vf32x4_t b_high_f32x4 = (nk_vf32x4_t)vec_mergeh(zero_u16x8, b_u16x8);
+    nk_vf32x4_t b_low_f32x4 = (nk_vf32x4_t)vec_mergel(zero_u16x8, b_u16x8);
+    ab_f32x4 = vec_madd(a_high_f32x4, b_high_f32x4, ab_f32x4);
+    ab_f32x4 = vec_madd(a_low_f32x4, b_low_f32x4, ab_f32x4);
+    a2_f32x4 = vec_madd(a_high_f32x4, a_high_f32x4, a2_f32x4);
+    a2_f32x4 = vec_madd(a_low_f32x4, a_low_f32x4, a2_f32x4);
+    b2_f32x4 = vec_madd(b_high_f32x4, b_high_f32x4, b2_f32x4);
+    b2_f32x4 = vec_madd(b_low_f32x4, b_low_f32x4, b2_f32x4);
+    if (n) goto nk_angular_bf16_powervsx_cycle;
+    nk_f32_t ab = nk_hsum_f32x4_powervsx_(ab_f32x4);
+    nk_f32_t a2 = nk_hsum_f32x4_powervsx_(a2_f32x4);
+    nk_f32_t b2 = nk_hsum_f32x4_powervsx_(b2_f32x4);
+    *result = nk_angular_rescan_bf16_serial_(a_row, b_row, depth, a2, b2,
+                                             nk_angular_normalize_f32_powervsx_(ab, a2, b2));
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_sqeuclidean_f16_powervsx(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
+                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_squared_distance_f16_powervsx_(a, b, n, result);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_euclidean_f16_powervsx(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
+                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_squared_distance_f16_powervsx_(a, b, n, result);
+    *result = vec_extract(vec_sqrt(vec_splats(*result)), 0);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_angular_f16_powervsx(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
+                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    // f16 → f32 via POWER9 hardware XVCVHPSP
+    nk_vf32x4_t ab_f32x4 = vec_splats(0.0f);
+    nk_vf32x4_t a2_f32x4 = vec_splats(0.0f);
+    nk_vf32x4_t b2_f32x4 = vec_splats(0.0f);
+    nk_vu16x8_t a_u16x8, b_u16x8;
+    nk_size_t tail_bytes;
+
+nk_angular_f16_powervsx_cycle:
+    if (n < 8) {
+        tail_bytes = n * sizeof(nk_f16_t);
+        a_u16x8 = vec_xl_len((nk_u16_t *)a, tail_bytes);
+        b_u16x8 = vec_xl_len((nk_u16_t *)b, tail_bytes);
+        n = 0;
+    }
+    else {
+        a_u16x8 = vec_xl(0, (nk_u16_t const *)a);
+        b_u16x8 = vec_xl(0, (nk_u16_t const *)b);
+        a += 8, b += 8, n -= 8;
+    }
+    nk_vf32x4_t a_high_f32x4 = vec_extract_fp32_from_shorth(a_u16x8);
+    nk_vf32x4_t a_low_f32x4 = vec_extract_fp32_from_shortl(a_u16x8);
+    nk_vf32x4_t b_high_f32x4 = vec_extract_fp32_from_shorth(b_u16x8);
+    nk_vf32x4_t b_low_f32x4 = vec_extract_fp32_from_shortl(b_u16x8);
+    ab_f32x4 = vec_madd(a_high_f32x4, b_high_f32x4, ab_f32x4);
+    ab_f32x4 = vec_madd(a_low_f32x4, b_low_f32x4, ab_f32x4);
+    a2_f32x4 = vec_madd(a_high_f32x4, a_high_f32x4, a2_f32x4);
+    a2_f32x4 = vec_madd(a_low_f32x4, a_low_f32x4, a2_f32x4);
+    b2_f32x4 = vec_madd(b_high_f32x4, b_high_f32x4, b2_f32x4);
+    b2_f32x4 = vec_madd(b_low_f32x4, b_low_f32x4, b2_f32x4);
+    if (n) goto nk_angular_f16_powervsx_cycle;
+    nk_f32_t ab = nk_hsum_f32x4_powervsx_(ab_f32x4);
+    nk_f32_t a2 = nk_hsum_f32x4_powervsx_(a2_f32x4);
+    nk_f32_t b2 = nk_hsum_f32x4_powervsx_(b2_f32x4);
+    *result = nk_angular_normalize_f32_powervsx_(ab, a2, b2);
+    return nk_success_k;
+}
+
+#pragma endregion F16 and BF16 Floats
+
+#pragma region I8 and U8 Integers
+
+NUMKONG_API nk_status_t nk_sqeuclidean_i8_powervsx(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result,
+                                                   nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_squared_distance_i8_powervsx_(a, b, n, result);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_euclidean_i8_powervsx(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,
+                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_u32_t distance_sq_u32;
+    nk_squared_distance_i8_powervsx_(a, b, n, &distance_sq_u32);
+    *result = vec_extract(vec_sqrt(vec_splats((nk_f32_t)distance_sq_u32)), 0);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_angular_i8_powervsx(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,
+                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    // Hybrid approach for 3-accumulator i8 angular distance:
+    //   a · b: algebraic transform — VMSUMMBM(a, b⊕0x80) with correction −128 · Σa
+    //   a · a: abs-based unsigned   — VMSUMUBM(|a|, |a|), no correction needed
+    //   b · b: abs-based unsigned   — VMSUMUBM(|b|, |b|), no correction needed
+    // abs(-128)→-128 in i8 → 128 as u8 → 128²=16384=(-128)². Safe for all values.
+    // 3 independent MSUM chains → excellent ILP on POWER9's dual-issue p01.
+    nk_vu8x16_t const bias_u8x16 = vec_splats((nk_u8_t)0x80);
+    nk_vi8x16_t const zeros_i8x16 = vec_splats((nk_i8_t)0);
+    nk_vi32x4_t dot_product_i32x4 = vec_splats((nk_i32_t)0);
+    nk_vu32x4_t a_norm_sq_u32x4 = vec_splats((nk_u32_t)0);
+    nk_vu32x4_t b_norm_sq_u32x4 = vec_splats((nk_u32_t)0);
+    nk_vu32x4_t sum_a_biased_u32x4 = vec_splats((nk_u32_t)0);
+    nk_size_t count_padded = ((n + 15) / 16) * 16;
+    nk_vi8x16_t a_i8x16, b_i8x16;
+    nk_size_t tail_bytes;
+
+nk_angular_i8_powervsx_cycle:
+    if (n < 16) {
+        tail_bytes = n * sizeof(nk_i8_t);
+        a_i8x16 = vec_xl_len((nk_i8_t *)a, tail_bytes);
+        b_i8x16 = vec_xl_len((nk_i8_t *)b, tail_bytes);
+        n = 0;
+    }
+    else {
+        a_i8x16 = vec_xl(0, a);
+        b_i8x16 = vec_xl(0, b);
+        a += 16, b += 16, n -= 16;
+    }
+
+    // Dot product: algebraic via VMSUMMBM(i8 × u8 → i32)
+    nk_vu8x16_t b_biased_u8x16 = vec_xor((nk_vu8x16_t)b_i8x16, bias_u8x16);
+    dot_product_i32x4 = vec_msum(a_i8x16, b_biased_u8x16, dot_product_i32x4);
+    // Correction sum: Σ(a+128) via VSUM4UBS
+    sum_a_biased_u32x4 = vec_sum4s(vec_xor((nk_vu8x16_t)a_i8x16, bias_u8x16), sum_a_biased_u32x4);
+    // Norms: |a|² and |b|² via VMSUMUBM(u8 × u8 → u32) on absolute values
+    nk_vu8x16_t a_abs_u8x16 = (nk_vu8x16_t)vec_max(a_i8x16, vec_sub(zeros_i8x16, a_i8x16));
+    nk_vu8x16_t b_abs_u8x16 = (nk_vu8x16_t)vec_max(b_i8x16, vec_sub(zeros_i8x16, b_i8x16));
+    a_norm_sq_u32x4 = vec_msum(a_abs_u8x16, a_abs_u8x16, a_norm_sq_u32x4);
+    b_norm_sq_u32x4 = vec_msum(b_abs_u8x16, b_abs_u8x16, b_norm_sq_u32x4);
+
+    if (n) goto nk_angular_i8_powervsx_cycle;
+
+    // Correct the biased dot product: a · b = biased − 128 · Σa, which expands to
+    // biased − 128 · (Σ(a+128) − 128 · count_padded).
+    nk_i64_t correction = 128LL * (nk_i64_t)nk_hsum_u32x4_powervsx_(sum_a_biased_u32x4) -
+                          16384LL * (nk_i64_t)count_padded;
+    nk_i32_t dot_product_i32 = (nk_i32_t)((nk_u32_t)nk_hsum_i32x4_powervsx_(dot_product_i32x4) - (nk_u32_t)correction);
+    nk_u32_t a_norm_sq_u32 = nk_hsum_u32x4_powervsx_(a_norm_sq_u32x4);
+    nk_u32_t b_norm_sq_u32 = nk_hsum_u32x4_powervsx_(b_norm_sq_u32x4);
+    *result = nk_angular_normalize_f32_powervsx_((nk_f32_t)dot_product_i32, (nk_f32_t)a_norm_sq_u32,
+                                                 (nk_f32_t)b_norm_sq_u32);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_sqeuclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
+                                                   nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_squared_distance_u8_powervsx_(a, b, n, result);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_euclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_f32_t *result,
+                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_u32_t distance_sq_u32;
+    nk_squared_distance_u8_powervsx_(a, b, n, &distance_sq_u32);
+    *result = vec_extract(vec_sqrt(vec_splats((nk_f32_t)distance_sq_u32)), 0);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_angular_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_f32_t *result,
+                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    // Triple accumulator in u32 using vec_msum(u8, u8, u32) → VMSUMUBM
+    nk_vu32x4_t ab_u32x4 = vec_splats((nk_u32_t)0);
+    nk_vu32x4_t aa_u32x4 = vec_splats((nk_u32_t)0);
+    nk_vu32x4_t bb_u32x4 = vec_splats((nk_u32_t)0);
+    nk_vu8x16_t a_u8x16, b_u8x16;
+    nk_size_t tail_bytes;
+
+nk_angular_u8_powervsx_cycle:
+    if (n < 16) {
+        tail_bytes = n * sizeof(nk_u8_t);
+        a_u8x16 = vec_xl_len((nk_u8_t *)a, tail_bytes);
+        b_u8x16 = vec_xl_len((nk_u8_t *)b, tail_bytes);
+        n = 0;
+    }
+    else {
+        a_u8x16 = vec_xl(0, a);
+        b_u8x16 = vec_xl(0, b);
+        a += 16, b += 16, n -= 16;
+    }
+    // VMSUMUBM: u8 × u8 → u32 accumulate
+    ab_u32x4 = vec_msum(a_u8x16, b_u8x16, ab_u32x4);
+    aa_u32x4 = vec_msum(a_u8x16, a_u8x16, aa_u32x4);
+    bb_u32x4 = vec_msum(b_u8x16, b_u8x16, bb_u32x4);
+    if (n) goto nk_angular_u8_powervsx_cycle;
+
+    nk_u32_t ab = nk_hsum_u32x4_powervsx_(ab_u32x4);
+    nk_u32_t aa = nk_hsum_u32x4_powervsx_(aa_u32x4);
+    nk_u32_t bb = nk_hsum_u32x4_powervsx_(bb_u32x4);
+    *result = nk_angular_normalize_f32_powervsx_((nk_f32_t)ab, (nk_f32_t)aa, (nk_f32_t)bb);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_sqeuclidean_u1_powervsx(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n,
+                                                   nk_u32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
+    nk_vu64x2_t differences_u64x2 = vec_splats((nk_u64_t)0);
+    nk_size_t i = 0;
+    // Process 16 bytes at a time using doubleword popcount (vpopcntd)
+    for (; i + 16 <= n_bytes; i += 16) {
+        nk_vu8x16_t a_u8x16 = vec_xl(0, (nk_u8_t const *)(a + i));
+        nk_vu8x16_t b_u8x16 = vec_xl(0, (nk_u8_t const *)(b + i));
+        nk_vu8x16_t xor_u8x16 = vec_xor(a_u8x16, b_u8x16);
+        nk_vu64x2_t popcnt_u64x2 = vec_popcnt((nk_vu64x2_t)xor_u8x16);
+        differences_u64x2 = vec_add(differences_u64x2, popcnt_u64x2);
+    }
+    // Branchless tail: vec_xl_len zero-fills beyond remaining_bytes
+    nk_size_t remaining_bytes = n_bytes - i;
+    nk_vu8x16_t a_u8x16 = vec_xl_len((nk_u8_t *)(a + i), remaining_bytes);
+    nk_vu8x16_t b_u8x16 = vec_xl_len((nk_u8_t *)(b + i), remaining_bytes);
+    nk_vu8x16_t xor_u8x16 = vec_xor(a_u8x16, b_u8x16);
+    nk_vu64x2_t popcnt_u64x2 = vec_popcnt((nk_vu64x2_t)xor_u8x16);
+    differences_u64x2 = vec_add(differences_u64x2, popcnt_u64x2);
+    *result = (nk_u32_t)nk_hsum_u64x2_powervsx_(differences_u64x2);
+    return nk_success_k;
+}
+
+#pragma endregion I8 and U8 Integers
+
+NUMKONG_API nk_status_t nk_angular_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                                  nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_assert_dims_(n, nk_nvfp4_k);
+    nk_b128_vec_t dots_vec, b_norms_vec, results_vec;
+    nk_f32_t a_norm;
+    nk_dot_nvfp4_with_norms_powervsx_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_angular_through_f32_from_dot_powervsx_(&dots_vec, a_norm, &b_norms_vec, &results_vec);
+    *result = results_vec.f32s[0];
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_euclidean_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                                    nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_assert_dims_(n, nk_nvfp4_k);
+    // Three exact-block dots answer when certified; near-equal rows subtract first instead
+    nk_b128_vec_t dots_vec, b_norms_vec;
+    nk_f32_t a_norm;
+    nk_dot_nvfp4_with_norms_powervsx_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
+    nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
+    if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_powervsx_(a, b, n, &squares);
+    squares = squares < 0 ? 0 : squares;
+    *result = vec_extract(vec_sqrt(vec_splats(squares)), 0);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_sqeuclidean_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                                      nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_assert_dims_(n, nk_nvfp4_k);
+    // Three exact-block dots answer when certified; near-equal rows subtract first instead
+    nk_b128_vec_t dots_vec, b_norms_vec;
+    nk_f32_t a_norm;
+    nk_dot_nvfp4_with_norms_powervsx_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
+    nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
+    if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_powervsx_(a, b, n, &squares);
+    squares = squares < 0 ? 0 : squares;
+    *result = squares;
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_angular_mxfp4_powervsx(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                                   nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
@@ -1452,8 +1440,8 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e5m2_powervsx(nk_mxfp8e5m2_cref_t co
     *result = nk_sqeuclidean_from_wide_f32_powervsx_(&state, n, /*lift=*/0);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIAL
 
+#endif // NUMKONG_FAMILY_SPATIAL
 #endif // NUMKONG_TARGET_POWERVSX
 
 #if defined(__clang__)

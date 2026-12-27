@@ -359,9 +359,64 @@ NUMKONG_INLINE void nk_dot_e2m1x64_finalize_alder(                              
     results->xmm = _mm_castps_si128(_mm_mul_ps(_mm_cvtepi32_ps(sum_i32x4), _mm_set1_ps(0.25f)));
 }
 
-#if NUMKONG_TARGET_ALDER
+/*  Stateful element-sum helpers for compensated symmetric GEMM.
+ *  SAD runs on port 5 while DPBUSD runs on ports 0+1 — zero throughput cost when inlined. */
 
+/** Sums 32 I8 values as SADs of each XORed with 0x80, whose bias the finalizer removes. */
+typedef struct nk_sum_i8x32_state_alder_t {
+    __m256i biased_sum_u64x4;
+} nk_sum_i8x32_state_alder_t;
+
+NUMKONG_INLINE void nk_sum_i8x32_init_alder(nk_sum_i8x32_state_alder_t *state) {
+    state->biased_sum_u64x4 = _mm256_setzero_si256();
+}
+
+NUMKONG_INLINE void nk_sum_i8x32_update_alder(nk_sum_i8x32_state_alder_t *state, nk_b256_vec_t vector) {
+    // Convert signed → unsigned via XOR 0x80, then SAD against zero gives sum of unsigned values
+    __m256i vector_unsigned_u8x32 = _mm256_xor_si256(vector.ymm, _mm256_set1_epi8((char)0x80));
+    __m256i sad_result_u64x4 = _mm256_sad_epu8(vector_unsigned_u8x32, _mm256_setzero_si256());
+    state->biased_sum_u64x4 = _mm256_add_epi64(state->biased_sum_u64x4, sad_result_u64x4);
+}
+
+NUMKONG_INLINE nk_i32_t nk_sum_i8x32_finalize_alder(nk_sum_i8x32_state_alder_t const *state, nk_size_t count) {
+    // Horizontal reduce u64x4 → scalar
+    __m128i low_u64x2 = _mm256_castsi256_si128(state->biased_sum_u64x4);
+    __m128i high_u64x2 = _mm256_extracti128_si256(state->biased_sum_u64x4, 1);
+    __m128i paired_u64x2 = _mm_add_epi64(low_u64x2, high_u64x2);
+    __m128i shuffled_u64x2 = _mm_shuffle_epi32(paired_u64x2, _MM_SHUFFLE(1, 0, 3, 2));
+    __m128i total_u64x2 = _mm_add_epi64(paired_u64x2, shuffled_u64x2);
+    nk_u64_t unsigned_sum = (nk_u64_t)_mm_cvtsi128_si64(total_u64x2);
+    // Undo XOR bias: signed_sum = unsigned_sum - 128 * count
+    return (nk_i32_t)((nk_i64_t)unsigned_sum - 128 * (nk_i64_t)count);
+}
+
+/** Sums 32 U8 values as SADs, with no bias to remove. */
+typedef struct nk_sum_u8x32_state_alder_t {
+    __m256i sum_u64x4;
+} nk_sum_u8x32_state_alder_t;
+
+NUMKONG_INLINE void nk_sum_u8x32_init_alder(nk_sum_u8x32_state_alder_t *state) {
+    state->sum_u64x4 = _mm256_setzero_si256();
+}
+
+NUMKONG_INLINE void nk_sum_u8x32_update_alder(nk_sum_u8x32_state_alder_t *state, nk_b256_vec_t vector) {
+    __m256i sad_result_u64x4 = _mm256_sad_epu8(vector.ymm, _mm256_setzero_si256());
+    state->sum_u64x4 = _mm256_add_epi64(state->sum_u64x4, sad_result_u64x4);
+}
+
+NUMKONG_INLINE nk_u32_t nk_sum_u8x32_finalize_alder(nk_sum_u8x32_state_alder_t const *state, nk_size_t count) {
+    nk_unused_(count);
+    __m128i low_u64x2 = _mm256_castsi256_si128(state->sum_u64x4);
+    __m128i high_u64x2 = _mm256_extracti128_si256(state->sum_u64x4, 1);
+    __m128i paired_u64x2 = _mm_add_epi64(low_u64x2, high_u64x2);
+    __m128i shuffled_u64x2 = _mm_shuffle_epi32(paired_u64x2, _MM_SHUFFLE(1, 0, 3, 2));
+    __m128i total_u64x2 = _mm_add_epi64(paired_u64x2, shuffled_u64x2);
+    return (nk_u32_t)_mm_cvtsi128_si64(total_u64x2);
+}
+
+#if NUMKONG_TARGET_ALDER
 #if NUMKONG_FAMILY_DOT
+
 NUMKONG_API nk_status_t nk_dot_i8_alder(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
                                         nk_i32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
@@ -430,9 +485,7 @@ nk_dot_i8_alder_cycle:
     *result = (nk_i32_t)(ab_sum - correction);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_u8_alder(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
                                         nk_u32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
@@ -504,60 +557,7 @@ nk_dot_u8_alder_cycle:
     *result = (nk_u32_t)(ab_dot_signed + correction);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
-/*  Stateful element-sum helpers for compensated symmetric GEMM.
- *  SAD runs on port 5 while DPBUSD runs on ports 0+1 — zero throughput cost when inlined. */
-
-/** Sums 32 I8 values as SADs of each XORed with 0x80, whose bias the finalizer removes. */
-typedef struct nk_sum_i8x32_state_alder_t {
-    __m256i biased_sum_u64x4;
-} nk_sum_i8x32_state_alder_t;
-
-NUMKONG_INLINE void nk_sum_i8x32_init_alder(nk_sum_i8x32_state_alder_t *state) {
-    state->biased_sum_u64x4 = _mm256_setzero_si256();
-}
-NUMKONG_INLINE void nk_sum_i8x32_update_alder(nk_sum_i8x32_state_alder_t *state, nk_b256_vec_t vector) {
-    // Convert signed→unsigned via XOR 0x80, then SAD against zero gives sum of unsigned values
-    __m256i vector_unsigned_u8x32 = _mm256_xor_si256(vector.ymm, _mm256_set1_epi8((char)0x80));
-    __m256i sad_result_u64x4 = _mm256_sad_epu8(vector_unsigned_u8x32, _mm256_setzero_si256());
-    state->biased_sum_u64x4 = _mm256_add_epi64(state->biased_sum_u64x4, sad_result_u64x4);
-}
-NUMKONG_INLINE nk_i32_t nk_sum_i8x32_finalize_alder(nk_sum_i8x32_state_alder_t const *state, nk_size_t count) {
-    // Horizontal reduce u64x4 → scalar
-    __m128i low_u64x2 = _mm256_castsi256_si128(state->biased_sum_u64x4);
-    __m128i high_u64x2 = _mm256_extracti128_si256(state->biased_sum_u64x4, 1);
-    __m128i paired_u64x2 = _mm_add_epi64(low_u64x2, high_u64x2);
-    __m128i shuffled_u64x2 = _mm_shuffle_epi32(paired_u64x2, _MM_SHUFFLE(1, 0, 3, 2));
-    __m128i total_u64x2 = _mm_add_epi64(paired_u64x2, shuffled_u64x2);
-    nk_u64_t unsigned_sum = (nk_u64_t)_mm_cvtsi128_si64(total_u64x2);
-    // Undo XOR bias: signed_sum = unsigned_sum - 128 * count
-    return (nk_i32_t)((nk_i64_t)unsigned_sum - 128 * (nk_i64_t)count);
-}
-
-/** Sums 32 U8 values as SADs, with no bias to remove. */
-typedef struct nk_sum_u8x32_state_alder_t {
-    __m256i sum_u64x4;
-} nk_sum_u8x32_state_alder_t;
-
-NUMKONG_INLINE void nk_sum_u8x32_init_alder(nk_sum_u8x32_state_alder_t *state) {
-    state->sum_u64x4 = _mm256_setzero_si256();
-}
-NUMKONG_INLINE void nk_sum_u8x32_update_alder(nk_sum_u8x32_state_alder_t *state, nk_b256_vec_t vector) {
-    __m256i sad_result_u64x4 = _mm256_sad_epu8(vector.ymm, _mm256_setzero_si256());
-    state->sum_u64x4 = _mm256_add_epi64(state->sum_u64x4, sad_result_u64x4);
-}
-NUMKONG_INLINE nk_u32_t nk_sum_u8x32_finalize_alder(nk_sum_u8x32_state_alder_t const *state, nk_size_t count) {
-    nk_unused_(count);
-    __m128i low_u64x2 = _mm256_castsi256_si128(state->sum_u64x4);
-    __m128i high_u64x2 = _mm256_extracti128_si256(state->sum_u64x4, 1);
-    __m128i paired_u64x2 = _mm_add_epi64(low_u64x2, high_u64x2);
-    __m128i shuffled_u64x2 = _mm_shuffle_epi32(paired_u64x2, _MM_SHUFFLE(1, 0, 3, 2));
-    __m128i total_u64x2 = _mm_add_epi64(paired_u64x2, shuffled_u64x2);
-    return (nk_u32_t)_mm_cvtsi128_si64(total_u64x2);
-}
-
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m3_alder(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
                                           nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
@@ -628,9 +628,7 @@ nk_dot_e2m3_alder_cycle:
     *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(sum_i32x8) / 256.0f;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m1_alder(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n, nk_f32_t *result,
                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
@@ -651,6 +649,7 @@ NUMKONG_API nk_status_t nk_dot_e2m1_alder(nk_e2m1x2_t const *a, nk_e2m1x2_t cons
     *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(state.sum_i32x8) * 0.25f;
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_DOT
 
 #endif // NUMKONG_TARGET_ALDER

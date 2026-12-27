@@ -330,99 +330,6 @@ NUMKONG_OUTLINED void nk_dots_packed_tile_u1_smebi32_( //
 
 #pragma endregion Packed Tiles
 
-#if NUMKONG_TARGET_SMEBI32
-#if NUMKONG_FAMILY_DOTS
-NUMKONG_API nk_status_t nk_dots_pack_size_u1_smebi32(nk_size_t columns, nk_size_t depth_bits,
-                                                     nk_workspace_t *workspace) {
-    nk_size_t bytes = 0;
-    if (!NUMKONG_DTYPE_U1) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
-    nk_size_t const tile_dim = nk_tile_dim_smebi32_();        // 16 rows per tile
-    nk_size_t const depth_tile_size = nk_tile_dim_smebi32_(); // 16 u32 per depth tile = 512 bits
-
-    nk_size_t const depth_u32 = nk_size_divide_round_up_(depth_bits, 32);
-    nk_size_t const row_tile_count = nk_size_divide_round_up_(columns, tile_dim);
-    nk_size_t const depth_tile_count = nk_size_divide_round_up_(depth_u32, depth_tile_size);
-
-    nk_size_t const tile_elements = tile_dim * depth_tile_size; // 256 u32 per tile
-    nk_size_t size = sizeof(nk_dots_smebi32_packed_header_t);
-    size += row_tile_count * depth_tile_count * tile_elements * sizeof(nk_u32_t);
-    size += columns * sizeof(nk_u32_t); // per-row population counts
-
-    bytes = size;
-    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
-}
-
-NUMKONG_API nk_status_t nk_dots_packed_shape_u1_smebi32(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
-                                                        nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    return nk_cross_packed_shape_(b_packed, columns, depth);
-}
-
-NUMKONG_API nk_status_t nk_dots_pack_u1_smebi32(nk_u1x8_t const *b, nk_size_t columns, nk_size_t depth_bits,
-                                                nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
-                                                nk_size_t columns_end, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t const svl_bytes = nk_svl_bytes_smebi32_();
-    nk_size_t const tile_dim = nk_tile_dim_smebi32_();        // 16 rows per tile
-    nk_size_t const depth_tile_size = nk_tile_dim_smebi32_(); // 16 u32 per depth tile
-    nk_size_t const tile_elements = tile_dim * depth_tile_size;
-
-    // BMOPA processes binary data in 32-bit words: each svbmopa_za32_u32_m step
-    // handles one u32 (32 bits) across all row × column pairs simultaneously.
-    nk_size_t const depth_words = nk_size_divide_round_up_(depth_bits, 32);
-    nk_size_t const row_tile_count = nk_size_divide_round_up_(columns, tile_dim);
-    nk_size_t const depth_tile_count = nk_size_divide_round_up_(depth_words, depth_tile_size);
-    nk_size_t const total_tiles = row_tile_count * depth_tile_count;
-    nk_size_t const data_size = total_tiles * tile_elements * sizeof(nk_u32_t);
-
-    nk_size_t const norms_offset = sizeof(nk_dots_smebi32_packed_header_t) + data_size;
-    nk_dots_smebi32_packed_header_t *header = (nk_dots_smebi32_packed_header_t *)b_packed;
-    if (columns_begin == 0) {
-        nk_u32_t *header_words = (nk_u32_t *)header;
-        for (nk_size_t word_index = 0; word_index < sizeof(*header) / sizeof(nk_u32_t); word_index++)
-            header_words[word_index] = 0;
-        header->row_tile_count = (nk_u32_t)row_tile_count;
-        header->depth_tile_count = (nk_u32_t)depth_tile_count;
-        header->rows = (nk_u32_t)columns;
-        header->depth_bits = (nk_u32_t)depth_bits;
-        header->svl_bytes = (nk_u32_t)svl_bytes;
-        header->norms_offset = (nk_u32_t)norms_offset;
-    }
-
-    nk_byte_t *packed_bytes = (nk_byte_t *)b_packed;
-    nk_u32_t *tiles = (nk_u32_t *)(packed_bytes + sizeof(nk_dots_smebi32_packed_header_t));
-    nk_u32_t *norms = (nk_u32_t *)(packed_bytes + norms_offset);
-    nk_start_sme_streaming_();
-    nk_dots_pack_u1_smebi32_streaming_(b, columns, depth_bits, b_stride, tiles, norms, columns_begin, columns_end);
-    nk_stop_sme_streaming_();
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_dots_packed_workspace_u1_smebi32(nk_size_t rows, nk_size_t columns, nk_size_t depth,
-                                                            nk_workspace_t *workspace, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    nk_workspace_fill_device_(workspace, 0, 0, 0);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_dots_packed_u1_smebi32( //
-    nk_u1x8_t const *a, void const *b_packed, nk_u32_t *c, nk_size_t row_count_a, nk_size_t row_count_b,
-    nk_size_t depth_bits, nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,
-    nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_unused_(workspace), nk_unused_(workspace_bytes);
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_dots_smebi32_packed_header_t const *header = (nk_dots_smebi32_packed_header_t const *)b_packed;
-    if (header->rows != row_count_b || header->depth_bits != depth_bits) return nk_unexpected_dimensions_k;
-    nk_start_sme_streaming_();
-    nk_dots_packed_u1_smebi32_streaming_(a, b_packed, c, row_count_a, 0, row_count_b, depth_bits, a_stride, c_stride);
-    nk_stop_sme_streaming_();
-    return nk_success_k;
-}
-
 /** Symmetric u1 dot-product using ZA0 time-sharing and a 3-tile fast path. Same ZA transpose
  *  pattern as hammings_symmetric, but with dot extraction. */
 __arm_new("za") NUMKONG_OUTLINED void nk_dots_symmetric_u1_smebi32_streaming_( //
@@ -682,6 +589,100 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_symmetric_u1_smebi32_streaming_( /
     }
 }
 
+#if NUMKONG_TARGET_SMEBI32
+#if NUMKONG_FAMILY_DOTS
+
+NUMKONG_API nk_status_t nk_dots_pack_size_u1_smebi32(nk_size_t columns, nk_size_t depth_bits,
+                                                     nk_workspace_t *workspace) {
+    nk_size_t bytes = 0;
+    if (!NUMKONG_DTYPE_U1) return nk_workspace_fill_pack_(workspace, &bytes, nk_unsupported_k);
+    nk_size_t const tile_dim = nk_tile_dim_smebi32_();        // 16 rows per tile
+    nk_size_t const depth_tile_size = nk_tile_dim_smebi32_(); // 16 u32 per depth tile = 512 bits
+
+    nk_size_t const depth_u32 = nk_size_divide_round_up_(depth_bits, 32);
+    nk_size_t const row_tile_count = nk_size_divide_round_up_(columns, tile_dim);
+    nk_size_t const depth_tile_count = nk_size_divide_round_up_(depth_u32, depth_tile_size);
+
+    nk_size_t const tile_elements = tile_dim * depth_tile_size; // 256 u32 per tile
+    nk_size_t size = sizeof(nk_dots_smebi32_packed_header_t);
+    size += row_tile_count * depth_tile_count * tile_elements * sizeof(nk_u32_t);
+    size += columns * sizeof(nk_u32_t); // per-row population counts
+
+    bytes = size;
+    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_shape_u1_smebi32(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
+                                                        nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    return nk_cross_packed_shape_(b_packed, columns, depth);
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_u1_smebi32(nk_u1x8_t const *b, nk_size_t columns, nk_size_t depth_bits,
+                                                nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_size_t const svl_bytes = nk_svl_bytes_smebi32_();
+    nk_size_t const tile_dim = nk_tile_dim_smebi32_();        // 16 rows per tile
+    nk_size_t const depth_tile_size = nk_tile_dim_smebi32_(); // 16 u32 per depth tile
+    nk_size_t const tile_elements = tile_dim * depth_tile_size;
+
+    // BMOPA processes binary data in 32-bit words: each svbmopa_za32_u32_m step
+    // handles one u32 (32 bits) across all row × column pairs simultaneously.
+    nk_size_t const depth_words = nk_size_divide_round_up_(depth_bits, 32);
+    nk_size_t const row_tile_count = nk_size_divide_round_up_(columns, tile_dim);
+    nk_size_t const depth_tile_count = nk_size_divide_round_up_(depth_words, depth_tile_size);
+    nk_size_t const total_tiles = row_tile_count * depth_tile_count;
+    nk_size_t const data_size = total_tiles * tile_elements * sizeof(nk_u32_t);
+
+    nk_size_t const norms_offset = sizeof(nk_dots_smebi32_packed_header_t) + data_size;
+    nk_dots_smebi32_packed_header_t *header = (nk_dots_smebi32_packed_header_t *)b_packed;
+    if (columns_begin == 0) {
+        nk_u32_t *header_words = (nk_u32_t *)header;
+        for (nk_size_t word_index = 0; word_index < sizeof(*header) / sizeof(nk_u32_t); word_index++)
+            header_words[word_index] = 0;
+        header->row_tile_count = (nk_u32_t)row_tile_count;
+        header->depth_tile_count = (nk_u32_t)depth_tile_count;
+        header->rows = (nk_u32_t)columns;
+        header->depth_bits = (nk_u32_t)depth_bits;
+        header->svl_bytes = (nk_u32_t)svl_bytes;
+        header->norms_offset = (nk_u32_t)norms_offset;
+    }
+
+    nk_byte_t *packed_bytes = (nk_byte_t *)b_packed;
+    nk_u32_t *tiles = (nk_u32_t *)(packed_bytes + sizeof(nk_dots_smebi32_packed_header_t));
+    nk_u32_t *norms = (nk_u32_t *)(packed_bytes + norms_offset);
+    nk_start_sme_streaming_();
+    nk_dots_pack_u1_smebi32_streaming_(b, columns, depth_bits, b_stride, tiles, norms, columns_begin, columns_end);
+    nk_stop_sme_streaming_();
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_workspace_u1_smebi32(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                            nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_u1_smebi32( //
+    nk_u1x8_t const *a, void const *b_packed, nk_u32_t *c, nk_size_t row_count_a, nk_size_t row_count_b,
+    nk_size_t depth_bits, nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,
+    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_dots_smebi32_packed_header_t const *header = (nk_dots_smebi32_packed_header_t const *)b_packed;
+    if (header->rows != row_count_b || header->depth_bits != depth_bits) return nk_unexpected_dimensions_k;
+    nk_start_sme_streaming_();
+    nk_dots_packed_u1_smebi32_streaming_(a, b_packed, c, row_count_a, 0, row_count_b, depth_bits, a_stride, c_stride);
+    nk_stop_sme_streaming_();
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_dots_symmetric_workspace_u1_smebi32(nk_size_t vector_count, nk_size_t depth,
                                                                nk_size_t rows_begin, nk_size_t rows_end,
                                                                nk_workspace_t *workspace, nk_stream_t stream) {
@@ -705,6 +706,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_u1_smebi32( //
     nk_stop_sme_streaming_();
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_DOTS
 
 #endif // NUMKONG_TARGET_SMEBI32

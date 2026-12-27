@@ -33,7 +33,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SMEBI32_
 
-#include "numkong/types.h" // `nk_u8_t`
+#include "numkong/types.h"       // `nk_u8_t`
 #include "numkong/set/serial.h"  // `nk_u8_t`
 #include "numkong/sets/serial.h" // `nk_u8_t`
 #include "numkong/dots/smebi32.h" // `nk_dots_pack_u1_smebi32`, `nk_zero_za32_sme_*`
@@ -218,31 +218,6 @@ __arm_new("za") NUMKONG_OUTLINED void nk_hammings_packed_u1_smebi32_streaming_( 
             }
         }
     }
-}
-
-#if NUMKONG_TARGET_SMEBI32
-#if NUMKONG_FAMILY_SETS
-NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_smebi32(nk_size_t rows, nk_size_t columns, nk_size_t depth_bits,
-                                                                nk_workspace_t *workspace, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth_bits), nk_unused_(stream);
-    nk_workspace_fill_device_(workspace, 0, 0, 0);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_hammings_packed_u1_smebi32( //
-    nk_u1x8_t const *a, void const *b_packed, nk_u32_t *c, nk_size_t row_count_a, nk_size_t row_count_b,
-    nk_size_t depth_bits, nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,
-    nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_unused_(workspace), nk_unused_(workspace_bytes);
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_dots_smebi32_packed_header_t const *header = (nk_dots_smebi32_packed_header_t const *)b_packed;
-    if (header->rows != row_count_b || header->depth_bits != depth_bits) return nk_unexpected_dimensions_k;
-    nk_start_sme_streaming_();
-    nk_hammings_packed_u1_smebi32_streaming_(a, b_packed, c, row_count_a, row_count_b, depth_bits, a_stride, c_stride);
-    nk_stop_sme_streaming_();
-    return nk_success_k;
 }
 
 /** Symmetric Hamming using ZA0 time-sharing and a 3-tile fast path. ZA0.S stages A rows, loaded
@@ -457,31 +432,9 @@ __arm_new("za") NUMKONG_OUTLINED void nk_hammings_symmetric_u1_smebi32_streaming
     }
 }
 
-NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_u1_smebi32(nk_size_t vector_count, nk_size_t depth_bits,
-                                                                   nk_size_t rows_begin, nk_size_t rows_end,
-                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_unused_(vector_count), nk_unused_(depth_bits), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
-    nk_workspace_fill_device_(workspace, 0, 0, 0);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_hammings_symmetric_u1_smebi32( //
-    nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t depth_bits, nk_size_t stride, nk_u32_t *result,
-    nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes,
-    nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_unused_(workspace), nk_unused_(workspace_bytes);
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_assert_(stride % sizeof(*vectors) == 0 && stride >= nk_size_divide_round_up_(depth_bits, 8) * sizeof(*vectors));
-    nk_start_sme_streaming_();
-    nk_hammings_symmetric_u1_smebi32_streaming_(vectors, vector_count, depth_bits, stride, result, result_stride,
-                                                rows_begin, rows_end);
-    nk_stop_sme_streaming_();
-    return nk_success_k;
-}
-
 #pragma endregion Hamming Distance
+
+#pragma region Jaccard Distance
 
 /*
  *  Jaccard distance via BMOPA matching counts and algebraic normalization, where BMOPA gives the
@@ -498,8 +451,6 @@ NUMKONG_API nk_status_t nk_hammings_symmetric_u1_smebi32( //
  *  The inner BMOPA loop is identical to Hamming, and only the extraction phase differs. The packed
  *  format shares the Hamming tile layout for the B operand, plus per-row norms.
  */
-
-#pragma region Jaccard Distance
 
 /**
  *  @brief SME Jaccard kernel using BMOPA for matching-bit counts.
@@ -731,29 +682,6 @@ __arm_new("za") NUMKONG_OUTLINED void nk_jaccards_packed_u1_smebi32_streaming_( 
             }
         }
     }
-}
-
-NUMKONG_API nk_status_t nk_jaccards_packed_workspace_u1_smebi32(nk_size_t rows, nk_size_t columns, nk_size_t depth_bits,
-                                                                nk_workspace_t *workspace, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth_bits), nk_unused_(stream);
-    nk_workspace_fill_device_(workspace, 0, 0, 0);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_jaccards_packed_u1_smebi32( //
-    nk_u1x8_t const *a, void const *b_packed, nk_f32_t *c, nk_size_t row_count_a, nk_size_t row_count_b,
-    nk_size_t depth_bits, nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,
-    nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_unused_(workspace), nk_unused_(workspace_bytes);
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_dots_smebi32_packed_header_t const *header = (nk_dots_smebi32_packed_header_t const *)b_packed;
-    if (header->rows != row_count_b || header->depth_bits != depth_bits) return nk_unexpected_dimensions_k;
-    nk_start_sme_streaming_();
-    nk_jaccards_packed_u1_smebi32_streaming_(a, b_packed, c, row_count_a, row_count_b, depth_bits, a_stride, c_stride);
-    nk_stop_sme_streaming_();
-    return nk_success_k;
 }
 
 /** Symmetric Jaccard kernel using ZA0 time-sharing and a 3-tile fast path. Fills the upper triangle
@@ -1076,6 +1004,87 @@ __arm_new("za") NUMKONG_OUTLINED void nk_jaccards_symmetric_u1_smebi32_streaming
     }
 }
 
+#pragma endregion Jaccard Distance
+
+#if NUMKONG_TARGET_SMEBI32
+#if NUMKONG_FAMILY_SETS
+
+#pragma region Hamming Distance
+
+NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_smebi32(nk_size_t rows, nk_size_t columns, nk_size_t depth_bits,
+                                                                nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth_bits), nk_unused_(stream);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_hammings_packed_u1_smebi32( //
+    nk_u1x8_t const *a, void const *b_packed, nk_u32_t *c, nk_size_t row_count_a, nk_size_t row_count_b,
+    nk_size_t depth_bits, nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,
+    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_dots_smebi32_packed_header_t const *header = (nk_dots_smebi32_packed_header_t const *)b_packed;
+    if (header->rows != row_count_b || header->depth_bits != depth_bits) return nk_unexpected_dimensions_k;
+    nk_start_sme_streaming_();
+    nk_hammings_packed_u1_smebi32_streaming_(a, b_packed, c, row_count_a, row_count_b, depth_bits, a_stride, c_stride);
+    nk_stop_sme_streaming_();
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_u1_smebi32(nk_size_t vector_count, nk_size_t depth_bits,
+                                                                   nk_size_t rows_begin, nk_size_t rows_end,
+                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth_bits), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_hammings_symmetric_u1_smebi32( //
+    nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t depth_bits, nk_size_t stride, nk_u32_t *result,
+    nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes,
+    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_assert_(stride % sizeof(*vectors) == 0 && stride >= nk_size_divide_round_up_(depth_bits, 8) * sizeof(*vectors));
+    nk_start_sme_streaming_();
+    nk_hammings_symmetric_u1_smebi32_streaming_(vectors, vector_count, depth_bits, stride, result, result_stride,
+                                                rows_begin, rows_end);
+    nk_stop_sme_streaming_();
+    return nk_success_k;
+}
+
+#pragma endregion Hamming Distance
+
+#pragma region Jaccard Distance
+
+NUMKONG_API nk_status_t nk_jaccards_packed_workspace_u1_smebi32(nk_size_t rows, nk_size_t columns, nk_size_t depth_bits,
+                                                                nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth_bits), nk_unused_(stream);
+    nk_workspace_fill_device_(workspace, 0, 0, 0);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_jaccards_packed_u1_smebi32( //
+    nk_u1x8_t const *a, void const *b_packed, nk_f32_t *c, nk_size_t row_count_a, nk_size_t row_count_b,
+    nk_size_t depth_bits, nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,
+    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_dots_smebi32_packed_header_t const *header = (nk_dots_smebi32_packed_header_t const *)b_packed;
+    if (header->rows != row_count_b || header->depth_bits != depth_bits) return nk_unexpected_dimensions_k;
+    nk_start_sme_streaming_();
+    nk_jaccards_packed_u1_smebi32_streaming_(a, b_packed, c, row_count_a, row_count_b, depth_bits, a_stride, c_stride);
+    nk_stop_sme_streaming_();
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_u1_smebi32(nk_size_t vector_count, nk_size_t depth_bits,
                                                                    nk_size_t rows_begin, nk_size_t rows_end,
                                                                    nk_workspace_t *workspace, nk_stream_t stream) {
@@ -1101,8 +1110,8 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_smebi32( //
 }
 
 #pragma endregion Jaccard Distance
-#endif // NUMKONG_FAMILY_SETS
 
+#endif // NUMKONG_FAMILY_SETS
 #endif // NUMKONG_TARGET_SMEBI32
 
 #if defined(__clang__)

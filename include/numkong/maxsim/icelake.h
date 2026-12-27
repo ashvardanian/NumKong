@@ -461,11 +461,43 @@ NUMKONG_INLINE void nk_maxsim_pack_vector_f32_icelake_(nk_f32_t const *source, n
 
 #pragma endregion Packing
 
+/** Refines the screened @p candidates of one query, numbered from @p document_start , against
+ *  their F32 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_f32_icelake_(nk_maxsim_packed_regions_f64_t const *regions,
+                                                             nk_size_t query_index, nk_size_t document_start,
+                                                             nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                             nk_size_t depth, nk_f64_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = document_start + candidates[candidate_index];
+        nk_f64_t const dot = nk_maxsim_refine_f32_icelake_(
+            regions->query_originals + query_index * regions->query_original_stride,
+            regions->document_originals + document_index * regions->document_original_stride, depth);
+        nk_maxsim_best_cosine_update_f64_serial_(dot, regions->query_metadata[query_index].inverse_norm,
+                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
+    }
+}
+
+/** Refines the screened @p candidates of one query, numbered from @p document_start , against
+ *  their F16 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_f16_icelake_(nk_maxsim_packed_regions_f32_t const *regions,
+                                                             nk_size_t query_index, nk_size_t document_start,
+                                                             nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                             nk_size_t depth, nk_f32_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = document_start + candidates[candidate_index];
+        nk_f32_t const dot = nk_maxsim_refine_f16_icelake_(
+            regions->query_originals + query_index * regions->query_original_stride,
+            regions->document_originals + document_index * regions->document_original_stride, depth);
+        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
+                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
+    }
+}
+
 #if NUMKONG_TARGET_ICELAKE
+#if NUMKONG_FAMILY_MAXSIM
 
 #pragma region F32 Floats
 
-#if NUMKONG_FAMILY_MAXSIM
 NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_icelake(nk_size_t vector_count, nk_size_t depth,
                                                         nk_workspace_t *workspace) {
     nk_size_t bytes = 0;
@@ -553,22 +585,6 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_icelake( //
 
 #pragma region Compute Functions
 
-/** Refines the screened @p candidates of one query, numbered from @p document_start , against
- *  their F32 originals and raises @p best_cosine to the best of them. */
-NUMKONG_INLINE void nk_maxsim_refine_candidates_f32_icelake_(nk_maxsim_packed_regions_f64_t const *regions,
-                                                             nk_size_t query_index, nk_size_t document_start,
-                                                             nk_u32_t const *candidates, nk_size_t candidate_count,
-                                                             nk_size_t depth, nk_f64_t *best_cosine) {
-    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-        nk_size_t const document_index = document_start + candidates[candidate_index];
-        nk_f64_t const dot = nk_maxsim_refine_f32_icelake_(
-            regions->query_originals + query_index * regions->query_original_stride,
-            regions->document_originals + document_index * regions->document_original_stride, depth);
-        nk_maxsim_best_cosine_update_f64_serial_(dot, regions->query_metadata[query_index].inverse_norm,
-                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
-    }
-}
-
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_icelake( //
     void const *query_packed, void const *document_packed, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
@@ -630,22 +646,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_icelake( //
     return nk_success_k;
 }
 
-/** Refines the screened @p candidates of one query, numbered from @p document_start , against
- *  their F16 originals and raises @p best_cosine to the best of them. */
-NUMKONG_INLINE void nk_maxsim_refine_candidates_f16_icelake_(nk_maxsim_packed_regions_f32_t const *regions,
-                                                             nk_size_t query_index, nk_size_t document_start,
-                                                             nk_u32_t const *candidates, nk_size_t candidate_count,
-                                                             nk_size_t depth, nk_f32_t *best_cosine) {
-    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-        nk_size_t const document_index = document_start + candidates[candidate_index];
-        nk_f32_t const dot = nk_maxsim_refine_f16_icelake_(
-            regions->query_originals + query_index * regions->query_original_stride,
-            regions->document_originals + document_index * regions->document_original_stride, depth);
-        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
-                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
-    }
-}
-
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_icelake( //
     void const *query_packed, void const *document_packed, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
@@ -704,10 +704,10 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_icelake( //
     *result = total_angular_distance;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_MAXSIM
 
 #pragma endregion Compute Functions
 
+#endif // NUMKONG_FAMILY_MAXSIM
 #endif // NUMKONG_TARGET_ICELAKE
 
 #if defined(__clang__)

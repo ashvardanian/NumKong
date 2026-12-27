@@ -49,7 +49,6 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_V128RELAXED // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("relaxed-simd"))), apply_to = function)
 #endif
@@ -1012,6 +1011,7 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_v128relaxed_(                      
     }
 }
 
+#if NUMKONG_TARGET_V128RELAXED
 #if NUMKONG_FAMILY_ATTENTION
 
 NUMKONG_API nk_status_t nk_attention_pack_size_bf16_v128relaxed(nk_size_t key_value_head_count, nk_size_t depth,
@@ -1549,12 +1549,14 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_v128relaxed(
     }
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_ATTENTION
+
+#endif // NUMKONG_TARGET_V128RELAXED
 
 #if defined(__clang__)
 #pragma clang attribute pop
 #endif
-#endif // NUMKONG_TARGET_V128RELAXED
 
 #if defined(__cplusplus)
 } // extern "C"

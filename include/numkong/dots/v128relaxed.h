@@ -16,9 +16,9 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128RELAXED_
 
-#include "numkong/dot/v128relaxed.h" // `nk_dot_nvfp4x128_state_v128relaxed_t`
-#include "numkong/dots/v128.h" // `nk_dots_reduce_sumsq_i8_v128_`
-#include "numkong/dots/serial.h"        // `nk_cross_packed_buffer_header_t`, `nk_define_cross_packed_shape_`
+#include "numkong/dot/v128relaxed.h"    // `nk_dot_nvfp4x128_state_v128relaxed_t`
+#include "numkong/dots/v128.h"          // `nk_dots_reduce_sumsq_i8_v128_`
+#include "numkong/dots/serial.h"        // `nk_cross_packed_buffer_header_t`, `nk_define_cross_pack_`
 #include "numkong/reduce/v128relaxed.h" // `nk_reduce_moments_contiguous_f32_v128relaxed_`
 
 #if defined(__cplusplus)
@@ -717,7 +717,6 @@ nk_define_cross_scaled_packed_tile_(dots, mxfp8e5m2, v128relaxed, bf16, nk_dot_s
 
 #pragma endregion Packed Tiles
 
-#if NUMKONG_TARGET_V128RELAXED
 #pragma region Norms
 
 NUMKONG_INLINE nk_f64_t nk_dots_reduce_sumsq_f64_v128relaxed_(nk_f64_t const *data, nk_size_t count, nk_size_t stride) {
@@ -798,35 +797,46 @@ NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_widened_f16_v128relaxed_(nk_f32_t c
 
 #pragma endregion Norms
 
+#if NUMKONG_TARGET_V128RELAXED
 #if NUMKONG_FAMILY_DOTS
+
 #if NUMKONG_DTYPE_I8
+
 /* I8 GEMM: depth_simd_dimensions=16 — standard (correction depends on both A and B) */
 nk_define_cross_pack_size_(dots, i8, v128relaxed, i8, i8, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, i8, v128relaxed)
+
 nk_define_cross_pack_(dots, i8, v128relaxed, i8, i8, /*norm_value_type=*/u32, nk_dots_reduce_sumsq_i8_v128_,
                       /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
+
 nk_define_cross_symmetric_(dots, i8, v128relaxed, i8, i32, nk_b128_vec_t, nk_dot_i8x16_state_v128relaxed_t,
                            nk_b128_vec_t, nk_dot_i8x16_init_v128relaxed, nk_load_b128_v128_,
                            nk_partial_load_b8x16_serial_, nk_dot_i8x16_update_v128relaxed,
                            nk_dot_i8x16_finalize_v128relaxed, nk_store_b128_v128_, nk_partial_store_b32x4_serial_,
                            /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+
 nk_define_cross_packed_(dots, i8, v128relaxed, i8, i32, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+
 #endif
 
 #if NUMKONG_DTYPE_U8
+
 /*  U8 GEMM: depth_simd_dimensions = 16, compensated by 2 relaxed_dot calls with a bit split and a
  *  b_sums correction. */
 nk_define_cross_packed_shape_(dots, u8, v128relaxed)
+
 nk_define_cross_compensated_pack_size_(dots, u8, v128relaxed, u8, u8,
                                        /*sum_value_type=*/u32, /*norm_value_type=*/u32,
                                        /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+
 nk_define_cross_compensated_pack_(dots, u8, v128relaxed, u8, u8, nk_b128_vec_t, nk_load_b128_v128_,
                                   nk_partial_load_b8x16_serial_, nk_store_b128_v128_, nk_partial_store_b8x16_serial_,
                                   /*simd_width=*/16, /*sum_value_type=*/u32,
                                   /*norm_value_type=*/u32, nk_dots_reduce_moments_u8_v128_,
                                   /*depth_simd_dimensions=*/16,
                                   /*dimensions_per_value=*/1)
+
 nk_define_cross_compensated_symmetric_(dots, u8, v128relaxed, u8, u32,
                                        /*sum_value_type=*/u32, /*norm_value_type=*/u32, nk_b128_vec_t,
                                        nk_dot_u8x16_state_v128relaxed_t, nk_b128_vec_t, nk_dot_u8x16_init_v128relaxed,
@@ -837,76 +847,98 @@ nk_define_cross_compensated_symmetric_(dots, u8, v128relaxed, u8, u32,
                                        nk_sum_u8x16_init_v128, //
                                        nk_sum_u8x16_update_v128, nk_sum_u8x16_finalize_v128,
                                        /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+
 nk_define_cross_compensated_packed_(dots, u8, v128relaxed, u8, u32, /*depth_simd_dimensions=*/16)
+
 #endif
 
 #if NUMKONG_DTYPE_E2M3
+
 /* E2M3 GEMM: depth_simd_dimensions=16 — standard (magnitudes fit u7, no correction) */
 nk_define_cross_pack_size_(dots, e2m3, v128relaxed, e2m3, e2m3, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, e2m3, v128relaxed)
+
 nk_define_cross_pack_(dots, e2m3, v128relaxed, e2m3, e2m3, /*norm_value_type=*/f32,
                       nk_dots_reduce_sumsq_e2m3_v128relaxed_, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1,
                       /*scale_bytes=*/1)
+
 nk_define_cross_symmetric_(dots, e2m3, v128relaxed, e2m3, f32, nk_b128_vec_t, nk_dot_e2m3x16_state_v128relaxed_t,
                            nk_b128_vec_t, nk_dot_e2m3x16_init_v128relaxed, nk_load_b128_v128_,
                            nk_partial_load_b8x16_serial_, nk_dot_e2m3x16_update_v128relaxed,
                            nk_dot_e2m3x16_finalize_v128relaxed, nk_store_b128_v128_, nk_partial_store_b32x4_serial_,
                            /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+
 nk_define_cross_packed_(dots, e2m3, v128relaxed, e2m3, f32, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+
 #endif
 
 #if NUMKONG_DTYPE_E2M1
+
 /*  E2M1 GEMM: depth_simd_dimensions = 32, as 32 nibbles span 16 bytes, with B magnitudes and signed
  *  A for relaxed_dot. */
 nk_define_cross_pack_size_(dots, e2m1, v128relaxed, e2m1x2, e2m1x2, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/2, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, e2m1, v128relaxed)
+
 nk_define_cross_pack_(dots, e2m1, v128relaxed, e2m1x2, e2m1x2, /*norm_value_type=*/f32,
                       nk_dots_reduce_sumsq_e2m1_serial_, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2,
                       /*scale_bytes=*/1)
+
 nk_define_cross_symmetric_(dots, e2m1, v128relaxed, e2m1x2, f32, nk_b128_vec_t, nk_dot_e2m1x32_state_v128relaxed_t,
                            nk_b128_vec_t, nk_dot_e2m1x32_init_v128relaxed, nk_load_b128_v128_,
                            nk_partial_load_b4x32_serial_, nk_dot_e2m1x32_update_v128relaxed,
                            nk_dot_e2m1x32_finalize_v128relaxed, nk_store_b128_v128_, nk_partial_store_b32x4_serial_,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+
 nk_define_cross_packed_(dots, e2m1, v128relaxed, e2m1x2, f32, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+
 #endif
 
 #if NUMKONG_DTYPE_E3M2
+
 /* E3M2 GEMM: depth_simd_dimensions=16, B packed as exact signed halfwords times sixteen */
 nk_define_cross_pack_size_(dots, e3m2, v128relaxed, e3m2, i16, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, e3m2, v128relaxed)
+
 nk_define_cross_pack_(dots, e3m2, v128relaxed, e3m2, i16, /*norm_value_type=*/f32,
                       nk_dots_reduce_sumsq_e3m2_v128relaxed_, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1,
                       /*scale_bytes=*/1)
+
 nk_define_cross_symmetric_(dots, e3m2, v128relaxed, e3m2, f32, nk_b256_vec_t, nk_dot_e3m2x16_state_v128relaxed_t,
                            nk_b128_vec_t, nk_dot_e3m2x16_init_v128relaxed, nk_load_e3m2x16_to_i16x16_v128relaxed_,
                            nk_partial_load_e3m2x16_to_i16x16_v128relaxed_, nk_dot_e3m2x16_update_v128relaxed,
                            nk_dot_e3m2x16_finalize_v128relaxed, nk_store_b128_v128_, nk_partial_store_b32x4_serial_,
                            /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+
 nk_define_cross_packed_(dots, e3m2, v128relaxed, e3m2, f32, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+
 #endif
 
 #if NUMKONG_DTYPE_BF16
+
 /* BF16 GEMM: depth_simd_dimensions=8, raw bf16 storage, shift+mask even/odd → f32 inline */
 nk_define_cross_pack_size_(dots, bf16, v128relaxed, bf16, bf16, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/8,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, bf16, v128relaxed)
+
 nk_define_cross_pack_(dots, bf16, v128relaxed, bf16, bf16, /*norm_value_type=*/f32,
                       nk_dots_reduce_sumsq_bf16_v128relaxed_, /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1,
                       /*scale_bytes=*/1)
+
 nk_define_cross_symmetric_(dots, bf16, v128relaxed, bf16, f32, nk_b128_vec_t, nk_dot_bf16x8_state_v128relaxed_t,
                            nk_b128_vec_t, nk_dot_bf16x8_init_v128relaxed, nk_load_b128_v128_,
                            nk_partial_load_b16x8_serial_, nk_dot_bf16x8_update_v128relaxed,
                            nk_dot_bf16x8_finalize_v128relaxed, nk_store_b128_v128_, nk_partial_store_b32x4_serial_,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+
 nk_define_cross_packed_(dots, bf16, v128relaxed, bf16, f32, /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+
 #endif
 
 NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_v128relaxed(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
@@ -929,19 +961,24 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_v128relaxed(nk_bf16_t const
 }
 
 #if NUMKONG_DTYPE_F16
+
 /* F16 GEMM: depth_simd_dimensions=4 — upcast to f32x4 via nk_f16x4_to_f32x4_v128relaxed_ */
 nk_define_cross_pack_size_(dots, f16, v128relaxed, f16, f32, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/4,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, f16, v128relaxed)
+
 nk_define_cross_pack_(dots, f16, v128relaxed, f16, f32, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_f16_v128relaxed_,
                       /*depth_simd_dimensions=*/4, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
+
 nk_define_cross_symmetric_(dots, f16, v128relaxed, f16, f32, nk_b128_vec_t, nk_dot_through_f32x4_state_v128relaxed_t_,
                            nk_b128_vec_t, nk_dot_through_f32x4_init_v128relaxed_, nk_load_f16x4_to_f32x4_v128relaxed_,
                            nk_partial_load_f16x4_to_f32x4_v128relaxed_, nk_dot_through_f32x4_update_v128relaxed_,
                            nk_dot_through_f32x4_finalize_v128relaxed_, nk_store_b128_v128_,
                            nk_partial_store_b32x4_serial_,
                            /*depth_simd_dimensions=*/4, /*dimensions_per_value=*/1)
+
 nk_define_cross_packed_(dots, f16, v128relaxed, f16, f32, /*depth_simd_dimensions=*/4, /*dimensions_per_value=*/1)
+
 #endif
 
 NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_v128relaxed(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
@@ -963,17 +1000,22 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_v128relaxed(nk_f16_t const *
 }
 
 #if NUMKONG_DTYPE_F32
+
 nk_define_cross_pack_size_(dots, f32, v128relaxed, f32, f32, /*norm_value_type=*/f64, /*depth_simd_dimensions=*/2,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, f32, v128relaxed)
+
 nk_define_cross_pack_(dots, f32, v128relaxed, f32, f32, /*norm_value_type=*/f64, nk_dots_reduce_sumsq_f32_v128relaxed_,
                       /*depth_simd_dimensions=*/2, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
+
 nk_define_cross_symmetric_(dots, f32, v128relaxed, f32, f64, nk_b64_vec_t, nk_dot_f32x2_state_v128relaxed_t,
                            nk_b256_vec_t, nk_dot_f32x2_init_v128relaxed, nk_load_b64_serial_,
                            nk_partial_load_b32x2_serial_, nk_dot_f32x2_update_v128relaxed,
                            nk_dot_f32x2_finalize_v128relaxed, nk_store_b256_v128_, nk_partial_store_b64x4_serial_,
                            /*depth_simd_dimensions=*/2, /*dimensions_per_value=*/1)
+
 nk_define_cross_packed_(dots, f32, v128relaxed, f32, f64, /*depth_simd_dimensions=*/2, /*dimensions_per_value=*/1)
+
 #endif
 
 NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_v128relaxed(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
@@ -995,82 +1037,106 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_v128relaxed(nk_f32_t const *
 }
 
 #if NUMKONG_DTYPE_F64
+
 nk_define_cross_pack_size_(dots, f64, v128relaxed, f64, f64, /*norm_value_type=*/f64, /*depth_simd_dimensions=*/2,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, f64, v128relaxed)
+
 nk_define_cross_pack_(dots, f64, v128relaxed, f64, f64, /*norm_value_type=*/f64, nk_dots_reduce_sumsq_f64_v128relaxed_,
                       /*depth_simd_dimensions=*/2, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
+
 nk_define_cross_symmetric_(dots, f64, v128relaxed, f64, f64, nk_b128_vec_t, nk_dot_f64x2_state_v128relaxed_t,
                            nk_b256_vec_t, nk_dot_f64x2_init_v128relaxed, nk_load_b128_v128_,
                            nk_partial_load_b64x2_serial_, nk_dot_f64x2_update_v128relaxed,
                            nk_dot_f64x2_finalize_v128relaxed, nk_store_b256_v128_, nk_partial_store_b64x4_serial_,
                            /*depth_simd_dimensions=*/2, /*dimensions_per_value=*/1)
+
 nk_define_cross_packed_(dots, f64, v128relaxed, f64, f64, /*depth_simd_dimensions=*/2, /*dimensions_per_value=*/1)
+
 #endif
+
+#if NUMKONG_DTYPE_E4M3
 
 /* E4M3 GEMM: packed as BF16 at 2 bytes per value, which holds every E4M3 value exactly and
  * widens to F32 by a shift against A decoded to F32; symmetric dots decode both sides to F32 */
-#if NUMKONG_DTYPE_E4M3
 nk_define_cross_pack_size_(dots, e4m3, v128relaxed, e4m3, bf16, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, e4m3, v128relaxed)
+
 nk_define_cross_pack_(dots, e4m3, v128relaxed, e4m3, bf16, /*norm_value_type=*/f32,
                       nk_dots_reduce_sumsq_e4m3_v128relaxed_, /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1,
                       /*scale_bytes=*/1)
+
 nk_define_cross_symmetric_(dots, e4m3, v128relaxed, e4m3, f32, nk_b128_vec_t, nk_dot_e4m3x4_state_v128relaxed_t,
                            nk_b128_vec_t, nk_dot_through_f32x4_init_v128relaxed_, nk_load_e4m3x4_to_f32x4_v128relaxed_,
                            nk_partial_load_e4m3x4_to_f32x4_v128relaxed_, nk_dot_through_f32x4_update_v128relaxed_,
                            nk_dot_through_f32x4_finalize_v128relaxed_, nk_store_b128_v128_,
                            nk_partial_store_b32x4_serial_,
                            /*depth_simd_dimensions=*/4, /*dimensions_per_value=*/1)
+
 nk_define_cross_packed_(dots, e4m3, v128relaxed, e4m3, f32, /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+
 #endif
+
+#if NUMKONG_DTYPE_E5M2
 
 /* E5M2 GEMM: packed as BF16 at 2 bytes per value, which holds every E5M2 value exactly and
  * widens to F32 by a shift against A decoded to F32; symmetric dots decode both sides to F32 */
-#if NUMKONG_DTYPE_E5M2
 nk_define_cross_pack_size_(dots, e5m2, v128relaxed, e5m2, bf16, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, e5m2, v128relaxed)
+
 nk_define_cross_pack_(dots, e5m2, v128relaxed, e5m2, bf16, /*norm_value_type=*/f32,
                       nk_dots_reduce_sumsq_e5m2_v128relaxed_, /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1,
                       /*scale_bytes=*/1)
+
 nk_define_cross_symmetric_(dots, e5m2, v128relaxed, e5m2, f32, nk_b128_vec_t, nk_dot_e5m2x4_state_v128relaxed_t,
                            nk_b128_vec_t, nk_dot_through_f32x4_init_v128relaxed_, nk_load_e5m2x4_to_f32x4_v128_,
                            nk_partial_load_e5m2x4_to_f32x4_v128_, nk_dot_through_f32x4_update_v128relaxed_,
                            nk_dot_through_f32x4_finalize_v128relaxed_, nk_store_b128_v128_,
                            nk_partial_store_b32x4_serial_,
                            /*depth_simd_dimensions=*/4, /*dimensions_per_value=*/1)
+
 nk_define_cross_packed_(dots, e5m2, v128relaxed, e5m2, f32, /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+
 #endif
 
 #if NUMKONG_DTYPE_U4
+
 /* U4 GEMM: depth_simd_dimensions=32 — nibble extraction + relaxed_dot */
 nk_define_cross_pack_size_(dots, u4, v128relaxed, u4x2, u4x2, /*norm_value_type=*/u32,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, u4, v128relaxed)
+
 nk_define_cross_pack_(dots, u4, v128relaxed, u4x2, u4x2, /*norm_value_type=*/u32, nk_dots_reduce_sumsq_u4_serial_,
                       /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, /*scale_bytes=*/1)
+
 nk_define_cross_symmetric_(dots, u4, v128relaxed, u4x2, u32, nk_b128_vec_t, nk_dot_u4x32_state_v128relaxed_t,
                            nk_b128_vec_t, nk_dot_u4x32_init_v128relaxed, nk_load_b128_v128_,
                            nk_partial_load_b4x32_serial_, nk_dot_u4x32_update_v128relaxed,
                            nk_dot_u4x32_finalize_v128relaxed, nk_store_b128_v128_, nk_partial_store_b32x4_serial_,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+
 nk_define_cross_packed_(dots, u4, v128relaxed, u4x2, u32, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+
 #endif
 
 #if NUMKONG_DTYPE_I4
+
 /* I4 GEMM: depth_simd_dimensions=32, compensated (B sums precomputed in pack) */
 nk_define_cross_packed_shape_(dots, i4, v128relaxed)
+
 nk_define_cross_compensated_pack_size_(dots, i4, v128relaxed, i4x2, i4x2,
                                        /*sum_value_type=*/i32, /*norm_value_type=*/u32,
                                        /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+
 nk_define_cross_compensated_pack_(dots, i4, v128relaxed, i4x2, i4x2, nk_b128_vec_t, nk_load_b128_v128_,
                                   nk_partial_load_b8x16_serial_, nk_store_b128_v128_, nk_partial_store_b8x16_serial_,
                                   /*simd_width=*/16, /*sum_value_type=*/i32,
                                   /*norm_value_type=*/u32, nk_dots_reduce_moments_i4_serial_,
                                   /*depth_simd_dimensions=*/32,
                                   /*dimensions_per_value=*/2)
+
 nk_define_cross_compensated_symmetric_(dots, i4, v128relaxed, i4x2, i32,
                                        /*sum_value_type=*/i32, /*norm_value_type=*/u32, nk_b128_vec_t,
                                        nk_dot_i4x32_state_v128relaxed_t, nk_b128_vec_t, nk_dot_i4x32_init_v128relaxed,
@@ -1081,86 +1147,119 @@ nk_define_cross_compensated_symmetric_(dots, i4, v128relaxed, i4x2, i32,
                                        nk_sum_i4x32_init_v128, //
                                        nk_sum_i4x32_update_v128, nk_sum_i4x32_finalize_v128,
                                        /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+
 nk_define_cross_compensated_packed_(dots, i4, v128relaxed, i4x2, i32, /*depth_simd_dimensions=*/32)
+
 #endif
+
+#if NUMKONG_DTYPE_NVFP4
+
 /*  NVFP4 GEMM on the streaming kit: integer block partials, one F32 flush per 128-element step, and
  *  a 4 × 8 register tile, so each B load's scale decode serves four rows */
-#if NUMKONG_DTYPE_NVFP4
 nk_define_cross_pack_size_(dots, nvfp4, v128relaxed, e2m1x2, u16, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, nvfp4, v128relaxed)
+
 nk_define_cross_pack_(dots, nvfp4, v128relaxed, e2m1x2, u16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m1_serial_,
                       /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*scale_bytes=*/1)
+
 nk_define_cross_scaled_packed_(dots, nvfp4, v128relaxed, u16, /*scale_bytes=*/1)
+
 nk_define_cross_scaled_symmetric_(dots, nvfp4, v128relaxed, u16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
                                   /*prepare_norms=*/0, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
                                   /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/8)
+
 #endif
 
 /*  MX GEMMs: one rebased scale byte per block, staged per call, block partials exact in integers
  *  or summed in F32, one flush per block, 4 × 8 register tiles */
 #if NUMKONG_DTYPE_MXFP4
+
 nk_define_cross_pack_size_(dots, mxfp4, v128relaxed, e2m1x2, u16, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp4, v128relaxed)
+
 nk_define_cross_pack_(dots, mxfp4, v128relaxed, e2m1x2, u16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m1_serial_,
                       /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*scale_bytes=*/1)
+
 nk_define_cross_scaled_packed_(dots, mxfp4, v128relaxed, u16, /*scale_bytes=*/1)
+
 nk_define_cross_scaled_symmetric_(dots, mxfp4, v128relaxed, u16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
                                   /*prepare_norms=*/0, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
                                   /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/8)
+
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E2M3
+
 nk_define_cross_pack_size_(dots, mxfp6e2m3, v128relaxed, e2m3, i8, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp6e2m3, v128relaxed)
+
 nk_define_cross_pack_(dots, mxfp6e2m3, v128relaxed, e2m3, i8, /*norm_value_type=*/f32,
                       nk_dots_reduce_sumsq_e2m3_v128relaxed_, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
                       /*scale_bytes=*/1)
+
 nk_define_cross_scaled_packed_(dots, mxfp6e2m3, v128relaxed, i8, /*scale_bytes=*/1)
+
 nk_define_cross_scaled_symmetric_(dots, mxfp6e2m3, v128relaxed, i8, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
                                   /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
                                   /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/8)
+
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E3M2
+
 nk_define_cross_pack_size_(dots, mxfp6e3m2, v128relaxed, e3m2, i16, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp6e3m2, v128relaxed)
+
 nk_define_cross_pack_(dots, mxfp6e3m2, v128relaxed, e3m2, i16, /*norm_value_type=*/f32,
                       nk_dots_reduce_sumsq_e3m2_v128relaxed_, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
                       /*scale_bytes=*/1)
+
 nk_define_cross_scaled_packed_(dots, mxfp6e3m2, v128relaxed, i16, /*scale_bytes=*/1)
+
 nk_define_cross_scaled_symmetric_(dots, mxfp6e3m2, v128relaxed, i16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
                                   /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
                                   /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/8)
+
 #endif
 
 #if NUMKONG_DTYPE_MXFP8E4M3
+
 nk_define_cross_pack_size_(dots, mxfp8e4m3, v128relaxed, e4m3, bf16, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp8e4m3, v128relaxed)
+
 nk_define_cross_pack_(dots, mxfp8e4m3, v128relaxed, e4m3, bf16, /*norm_value_type=*/f32,
                       nk_dots_reduce_sumsq_e4m3_v128relaxed_, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
                       /*scale_bytes=*/1)
+
 nk_define_cross_scaled_packed_(dots, mxfp8e4m3, v128relaxed, bf16, /*scale_bytes=*/1)
+
 nk_define_cross_scaled_symmetric_(dots, mxfp8e4m3, v128relaxed, bf16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
                                   /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
                                   /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/8)
+
 #endif
 
 #if NUMKONG_DTYPE_MXFP8E5M2
+
 nk_define_cross_pack_size_(dots, mxfp8e5m2, v128relaxed, e5m2, bf16, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp8e5m2, v128relaxed)
+
 nk_define_cross_pack_(dots, mxfp8e5m2, v128relaxed, e5m2, bf16, /*norm_value_type=*/f32,
                       nk_dots_reduce_sumsq_e5m2_v128relaxed_, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
                       /*scale_bytes=*/1)
+
 nk_define_cross_scaled_packed_(dots, mxfp8e5m2, v128relaxed, bf16, /*scale_bytes=*/1)
+
 nk_define_cross_scaled_symmetric_(dots, mxfp8e5m2, v128relaxed, bf16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
                                   /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
                                   /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/8)
+
 #endif
 
 #endif // NUMKONG_FAMILY_DOTS

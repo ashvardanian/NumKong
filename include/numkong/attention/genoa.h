@@ -515,8 +515,6 @@ NUMKONG_INLINE void nk_attention_backward_keys_bf16x32x2_genoa_(
     }
 }
 
-#if NUMKONG_TARGET_GENOA
-#if NUMKONG_FAMILY_ATTENTION
 NUMKONG_INLINE void nk_attention_pack_bf16_genoa_(                                     //
     nk_bf16_t const *keys, nk_bf16_t const *values,                                    //
     nk_size_t key_value_head_count, nk_size_t depth,                                   //
@@ -1206,6 +1204,9 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_genoa_(                            
     }
 }
 
+#if NUMKONG_TARGET_GENOA
+#if NUMKONG_FAMILY_ATTENTION
+
 NUMKONG_API nk_status_t nk_attention_pack_size_bf16_genoa(nk_size_t key_value_head_count, nk_size_t depth,
                                                           nk_size_t token_count, nk_size_t segment_count,
                                                           nk_workspace_t *workspace) {
@@ -1401,6 +1402,7 @@ NUMKONG_API nk_status_t nk_attention_packed_e4m3_genoa(
                                     tasks_end);
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_ATTENTION
 
 #endif // NUMKONG_TARGET_GENOA

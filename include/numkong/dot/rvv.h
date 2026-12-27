@@ -176,8 +176,6 @@ NUMKONG_INLINE void nk_e2m1m1_to_i8m1x2_rvv_(vuint8m1_t codes_u8m1, vint8m1_t lu
     *high_i8m1 = __riscv_vrgather_vv_i8m1(lut_i8m1, __riscv_vsrl_vx_u8m1(codes_u8m1, 4, count), count);
 }
 
-#if NUMKONG_TARGET_RVV
-
 /** Adds one code byte of every block, of both rows, to the block partials of their dot and squares:
  *  at most 16 doubled products of 144 per block, so the partials stay exact in i16. */
 NUMKONG_INLINE void nk_nvfp4_byte_products_rvv_(vuint8m1_t a_codes_u8m1, vuint8m1_t b_codes_u8m1, vint8m1_t lut_i8m1,
@@ -377,6 +375,7 @@ NUMKONG_INLINE void nk_nvfp4_byte_moments_rvv_(vuint8m1_t codes_u8m1, vint8m1_t 
 /*  One-to-one MX kits, one lane per block: each block's partial is an exact integer for MXFP4, an
  *  exact F32 sum for MXFP6 and a rounded one for MXFP8, added to its lane as a wide sum: an F32 sum
  *  relative to two to the power of the lane's largest scale-code sum so far. */
+
 #pragma region MX One To One
 
 /** Lanes of two to the power of @p exponents_i32m4, each in [−126, 127]. */
@@ -825,7 +824,9 @@ NUMKONG_INLINE nk_f32_t nk_mxfp8e5m2_squared_differences_rvv_(nk_mxfp8e5m2_cref_
 
 #pragma endregion MX One To One
 
+#if NUMKONG_TARGET_RVV
 #if NUMKONG_FAMILY_DOT
+
 NUMKONG_API nk_status_t nk_dot_i8_rvv(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
                                       nk_i32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
@@ -1509,8 +1510,7 @@ NUMKONG_API nk_status_t nk_vdot_f64c_rvv(nk_f64c_t const *a_pairs, nk_f64c_t con
     results->imag = nk_dot_stable_sum_f64m1_rvv_(sum_imag_f64m1, comp_imag_f64m1);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
-#if NUMKONG_FAMILY_DOT
+
 NUMKONG_API nk_status_t nk_dot_nvfp4_rvv(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                          nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
@@ -1521,9 +1521,7 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_rvv(nk_nvfp4_cref_t const *a, nk_nvfp4_cref
     *result = nk_f32_tensor_scaled_serial_(ab, a->tensor_scale, b->tensor_scale);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_mxfp4_rvv(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                          nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
@@ -1583,9 +1581,11 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_rvv(nk_mxfp8e5m2_cref_t const *a, nk_mx
     *result = nk_f32_times_power_of_two_rvv_(sums[0], exponents[0]);
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_DOT
 
 #if NUMKONG_FAMILY_REDUCE
+
 NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_rvv(                //
     nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
@@ -1637,6 +1637,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_rvv(                //
     *sumsq_ptr = nk_f32_tensor_scaled_serial_(sumsq, data->tensor_scale, data->tensor_scale);
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_REDUCE
 
 #endif // NUMKONG_TARGET_RVV

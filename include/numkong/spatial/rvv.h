@@ -26,10 +26,10 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"      // `nk_u8_t`
-#include "numkong/scalar/rvv.h" // `nk_rsqrt_f32_rvv_`
-#include "numkong/cast/rvv.h"   // `nk_e4m3m1_to_f32m4_rvv_`
-#include "numkong/dot/rvv.h"    // `nk_dot_stable_sum_f64m1_rvv_`
+#include "numkong/types.h"          // `nk_u8_t`
+#include "numkong/scalar/rvv.h"     // `nk_rsqrt_f32_rvv_`
+#include "numkong/cast/rvv.h"       // `nk_e4m3m1_to_f32m4_rvv_`
+#include "numkong/dot/rvv.h"        // `nk_dot_stable_sum_f64m1_rvv_`
 #include "numkong/spatial/serial.h" // `nk_euclidean_rescan_f64_serial_`, `nk_euclidean_rescan_bf16_serial_`
 
 #if defined(__cplusplus)
@@ -410,6 +410,59 @@ NUMKONG_INLINE void nk_squared_distance_u4_rvv_(nk_u4x2_t const *a_scalars, nk_u
 }
 
 #pragma endregion I8 and U8 Integers
+
+#if NUMKONG_DTYPE_NVFP4
+
+/** The angular distance of two NVFP4 rows of @p depth dimensions, as @c nk_angular_nvfp4_rvv
+ *  finds it, from one pass over both. */
+NUMKONG_INLINE nk_f32_t nk_angular_nvfp4_pair_rvv_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b,
+                                                   nk_size_t depth) {
+    nk_f32_t ab, aa, bb;
+    nk_dot_nvfp4_with_norms_rvv_(a, b, depth / 16, &ab, &aa, &bb);
+    ab = nk_f32_tensor_scaled_serial_(ab, a->tensor_scale, b->tensor_scale);
+    aa = nk_f32_tensor_scaled_serial_(aa, a->tensor_scale, a->tensor_scale);
+    bb = nk_f32_tensor_scaled_serial_(bb, b->tensor_scale, b->tensor_scale);
+    if (aa == 0 && bb == 0) return 0;
+    if (ab == 0) return 1;
+    nk_f32_t const unclipped = 1.0f - ab * nk_rsqrt_f32_rvv_(aa) * nk_rsqrt_f32_rvv_(bb);
+    // NaNs fail the comparison and pass on
+    return unclipped < 0 ? 0 : unclipped;
+}
+
+/** The euclidean distance of two NVFP4 rows of @p depth dimensions, clamped at zero, NaNs kept. */
+NUMKONG_INLINE nk_f32_t nk_euclidean_nvfp4_pair_rvv_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b,
+                                                     nk_size_t depth) {
+    nk_f32_t ab, aa, bb;
+    nk_dot_nvfp4_with_norms_rvv_(a, b, depth / 16, &ab, &aa, &bb);
+    ab = nk_f32_tensor_scaled_serial_(ab, a->tensor_scale, b->tensor_scale);
+    aa = nk_f32_tensor_scaled_serial_(aa, a->tensor_scale, a->tensor_scale);
+    bb = nk_f32_tensor_scaled_serial_(bb, b->tensor_scale, b->tensor_scale);
+    nk_f32_t const squared = aa + bb - 2 * ab;
+    return nk_sqrt_f32_rvv_(squared < 0 ? 0 : squared);
+}
+
+#endif
+
+/*  The finisher of a dot and two squared norms, each @c sums[i] times two to the power of
+ *  @c exponents[i], where the norms' exponents are even. */
+
+/** The angular distance: 0 for two zero vectors, else 1 for a zero dot, else max(0, 1 − cosine);
+ *  NaNs propagate. */
+NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_rvv_(nk_f32_t const *sums, nk_i32_t const *exponents) {
+    if (sums[1] == 0 && sums[2] == 0) return 0;
+    if (sums[0] == 0 || sums[1] == 0 || sums[2] == 0) return sums[0] != sums[0] ? sums[0] : 1;
+    nk_f32_t const cosine = nk_f32_times_power_of_two_rvv_(
+        sums[0] / (nk_sqrt_f32_rvv_(sums[1]) * nk_sqrt_f32_rvv_(sums[2])),
+        exponents[0] - exponents[1] / 2 - exponents[2] / 2);
+    nk_f32_t const angular = 1 - cosine;
+    return angular < 0 ? 0 : angular;
+}
+
+/** The root of @p squares times two to the power of @p exponent, which is even, so the root halves
+ *  it exactly. */
+NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_rvv_(nk_f32_t squares, nk_i32_t exponent) {
+    return nk_f32_times_power_of_two_rvv_(nk_sqrt_f32_rvv_(squares), exponent / 2);
+}
 
 #if NUMKONG_TARGET_RVV
 #if NUMKONG_FAMILY_SPATIAL
@@ -1202,40 +1255,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u1_rvv(nk_u1x8_t const *a, nk_u1x8_t cons
 }
 
 #pragma endregion I8 and U8 Integers
-#endif // NUMKONG_FAMILY_SPATIAL
 
-#if NUMKONG_DTYPE_NVFP4
-
-/** The angular distance of two NVFP4 rows of @p depth dimensions, as @c nk_angular_nvfp4_rvv
- *  finds it, from one pass over both. */
-NUMKONG_INLINE nk_f32_t nk_angular_nvfp4_pair_rvv_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b,
-                                                   nk_size_t depth) {
-    nk_f32_t ab, aa, bb;
-    nk_dot_nvfp4_with_norms_rvv_(a, b, depth / 16, &ab, &aa, &bb);
-    ab = nk_f32_tensor_scaled_serial_(ab, a->tensor_scale, b->tensor_scale);
-    aa = nk_f32_tensor_scaled_serial_(aa, a->tensor_scale, a->tensor_scale);
-    bb = nk_f32_tensor_scaled_serial_(bb, b->tensor_scale, b->tensor_scale);
-    if (aa == 0 && bb == 0) return 0;
-    if (ab == 0) return 1;
-    nk_f32_t const unclipped = 1.0f - ab * nk_rsqrt_f32_rvv_(aa) * nk_rsqrt_f32_rvv_(bb);
-    // NaNs fail the comparison and pass on
-    return unclipped < 0 ? 0 : unclipped;
-}
-
-/** The euclidean distance of two NVFP4 rows of @p depth dimensions, clamped at zero, NaNs kept. */
-NUMKONG_INLINE nk_f32_t nk_euclidean_nvfp4_pair_rvv_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b,
-                                                     nk_size_t depth) {
-    nk_f32_t ab, aa, bb;
-    nk_dot_nvfp4_with_norms_rvv_(a, b, depth / 16, &ab, &aa, &bb);
-    ab = nk_f32_tensor_scaled_serial_(ab, a->tensor_scale, b->tensor_scale);
-    aa = nk_f32_tensor_scaled_serial_(aa, a->tensor_scale, a->tensor_scale);
-    bb = nk_f32_tensor_scaled_serial_(bb, b->tensor_scale, b->tensor_scale);
-    nk_f32_t const squared = aa + bb - 2 * ab;
-    return nk_sqrt_f32_rvv_(squared < 0 ? 0 : squared);
-}
-#endif
-
-#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_angular_nvfp4_rvv(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                              nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
@@ -1290,30 +1310,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_nvfp4_rvv(nk_nvfp4_cref_t const *a, nk_nv
     *result = squares;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIAL
 
-/*  The finisher of a dot and two squared norms, each @c sums[i] times two to the power of
- *  @c exponents[i], where the norms' exponents are even. */
-
-/** The angular distance: 0 for two zero vectors, else 1 for a zero dot, else max(0, 1 − cosine);
- *  NaNs propagate. */
-NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_rvv_(nk_f32_t const *sums, nk_i32_t const *exponents) {
-    if (sums[1] == 0 && sums[2] == 0) return 0;
-    if (sums[0] == 0 || sums[1] == 0 || sums[2] == 0) return sums[0] != sums[0] ? sums[0] : 1;
-    nk_f32_t const cosine = nk_f32_times_power_of_two_rvv_(
-        sums[0] / (nk_sqrt_f32_rvv_(sums[1]) * nk_sqrt_f32_rvv_(sums[2])),
-        exponents[0] - exponents[1] / 2 - exponents[2] / 2);
-    nk_f32_t const angular = 1 - cosine;
-    return angular < 0 ? 0 : angular;
-}
-
-/** The root of @p squares times two to the power of @p exponent, which is even, so the root halves
- *  it exactly. */
-NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_rvv_(nk_f32_t squares, nk_i32_t exponent) {
-    return nk_f32_times_power_of_two_rvv_(nk_sqrt_f32_rvv_(squares), exponent / 2);
-}
-
-#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_angular_mxfp4_rvv(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                              nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
@@ -1483,8 +1480,8 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e5m2_rvv(nk_mxfp8e5m2_cref_t const *
     *result = nk_f32_times_power_of_two_rvv_(squares, exponent);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIAL
 
+#endif // NUMKONG_FAMILY_SPATIAL
 #endif // NUMKONG_TARGET_RVV
 
 #if defined(__clang__)

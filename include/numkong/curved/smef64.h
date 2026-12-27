@@ -117,19 +117,6 @@ __arm_new("za") NUMKONG_OUTLINED void nk_bilinear_f32_smef64_streaming_( //
     *result = outer_sum_f64;
 }
 
-#if NUMKONG_TARGET_SMEF64
-#if NUMKONG_FAMILY_CURVED
-NUMKONG_API nk_status_t nk_bilinear_f32_smef64( //
-    nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, nk_size_t dimensions, nk_f64_t *result,
-    nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_start_sme_streaming_();
-    nk_bilinear_f32_smef64_streaming_(a, b, c, dimensions, result);
-    nk_stop_sme_streaming_();
-    return nk_success_k;
-}
-
 /** f32 Mahalanobis: GEMV v = C × d via FMOPA, where d = a − b (exact in f64). ZA0.D = C staging,
  *  ZA1.D = GEMV accumulator. */
 __arm_new("za") NUMKONG_OUTLINED nk_f64_t nk_mahalanobis_f32_smef64_streaming_( //
@@ -176,19 +163,6 @@ __arm_new("za") NUMKONG_OUTLINED nk_f64_t nk_mahalanobis_f32_smef64_streaming_( 
 
     return outer_sum_f64;
 }
-
-NUMKONG_API nk_status_t nk_mahalanobis_f32_smef64( //
-    nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, nk_size_t dimensions, nk_f64_t *result,
-    nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_start_sme_streaming_();
-    nk_f64_t quadratic = nk_mahalanobis_f32_smef64_streaming_(a, b, c, dimensions);
-    nk_stop_sme_streaming_();
-    *result = nk_sqrt_f64_serial_(quadratic);
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_CURVED
 
 /** f64 bilinear: row-by-row streaming SVE with Dot2 compensation. 4-row fast path shares b_f64x
  *  loads; 1-row tail for remainder. */
@@ -255,19 +229,6 @@ NUMKONG_OUTLINED void nk_bilinear_f64_smef64_streaming_( //
 
     *result = nk_f64_compensated_sum_(outer_sum, outer_comp);
 }
-
-#if NUMKONG_FAMILY_CURVED
-NUMKONG_API nk_status_t nk_bilinear_f64_smef64( //
-    nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t dimensions, nk_f64_t *result,
-    nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_start_sme_streaming_();
-    nk_bilinear_f64_smef64_streaming_(a, b, c, dimensions, result);
-    nk_stop_sme_streaming_();
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_CURVED
 
 /** Returns a - b as @p difference and its rounding error, by TwoSum. */
 NUMKONG_INLINE nk_f64_t nk_difference_error_f64_smef64_(nk_f64_t a, nk_f64_t b,
@@ -376,19 +337,6 @@ NUMKONG_OUTLINED nk_f64_t nk_mahalanobis_f64_smef64_streaming_( //
     return nk_f64_compensated_sum_(outer_sum, outer_comp);
 }
 
-#if NUMKONG_FAMILY_CURVED
-NUMKONG_API nk_status_t nk_mahalanobis_f64_smef64( //
-    nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t dimensions, nk_f64_t *result,
-    nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_start_sme_streaming_();
-    nk_f64_t quadratic = nk_mahalanobis_f64_smef64_streaming_(a, b, c, dimensions);
-    nk_stop_sme_streaming_();
-    *result = nk_sqrt_f64_serial_(quadratic);
-    return nk_success_k;
-}
-
 /** f32c bilinear: complex GEMV via FMOPA (widening f32 → f64). ZA0.D = C staging, ZA1.D = v_real
  *  accumulator, ZA2.D = v_imag accumulator. */
 __arm_new("za") NUMKONG_OUTLINED void nk_bilinear_f32c_smef64_streaming_( //
@@ -467,18 +415,6 @@ __arm_new("za") NUMKONG_OUTLINED void nk_bilinear_f32c_smef64_streaming_( //
     results->imag = outer_sum_imag_f64;
 }
 
-NUMKONG_API nk_status_t nk_bilinear_f32c_smef64( //
-    nk_f32c_t const *a_pairs, nk_f32c_t const *b_pairs, nk_f32c_t const *c_pairs, nk_size_t dimensions,
-    nk_f64c_t *results, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    nk_start_sme_streaming_();
-    nk_bilinear_f32c_smef64_streaming_(a_pairs, b_pairs, c_pairs, dimensions, results);
-    nk_stop_sme_streaming_();
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_CURVED
-
 /** f64c bilinear: interleaved Dot2 with permute + deferred XOR sign-flip. 2 accumulators instead of
  *  4, halving inner loop work (~15 vs ~28 SVE ops). */
 NUMKONG_OUTLINED void nk_bilinear_f64c_smef64_streaming_( //
@@ -542,7 +478,66 @@ NUMKONG_OUTLINED void nk_bilinear_f64c_smef64_streaming_( //
     results->imag = nk_f64_compensated_sum_(outer_sum_imag, outer_comp_imag);
 }
 
+#if NUMKONG_TARGET_SMEF64
 #if NUMKONG_FAMILY_CURVED
+
+NUMKONG_API nk_status_t nk_bilinear_f32_smef64( //
+    nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, nk_size_t dimensions, nk_f64_t *result,
+    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_start_sme_streaming_();
+    nk_bilinear_f32_smef64_streaming_(a, b, c, dimensions, result);
+    nk_stop_sme_streaming_();
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_mahalanobis_f32_smef64( //
+    nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, nk_size_t dimensions, nk_f64_t *result,
+    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_start_sme_streaming_();
+    nk_f64_t quadratic = nk_mahalanobis_f32_smef64_streaming_(a, b, c, dimensions);
+    nk_stop_sme_streaming_();
+    *result = nk_sqrt_f64_serial_(quadratic);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_bilinear_f64_smef64( //
+    nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t dimensions, nk_f64_t *result,
+    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_start_sme_streaming_();
+    nk_bilinear_f64_smef64_streaming_(a, b, c, dimensions, result);
+    nk_stop_sme_streaming_();
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_mahalanobis_f64_smef64( //
+    nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t dimensions, nk_f64_t *result,
+    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_start_sme_streaming_();
+    nk_f64_t quadratic = nk_mahalanobis_f64_smef64_streaming_(a, b, c, dimensions);
+    nk_stop_sme_streaming_();
+    *result = nk_sqrt_f64_serial_(quadratic);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_bilinear_f32c_smef64( //
+    nk_f32c_t const *a_pairs, nk_f32c_t const *b_pairs, nk_f32c_t const *c_pairs, nk_size_t dimensions,
+    nk_f64c_t *results, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    nk_start_sme_streaming_();
+    nk_bilinear_f32c_smef64_streaming_(a_pairs, b_pairs, c_pairs, dimensions, results);
+    nk_stop_sme_streaming_();
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_bilinear_f64c_smef64( //
     nk_f64c_t const *a_pairs, nk_f64c_t const *b_pairs, nk_f64c_t const *c_pairs, nk_size_t dimensions,
     nk_f64c_t *results, nk_stream_t stream) {
@@ -553,6 +548,7 @@ NUMKONG_API nk_status_t nk_bilinear_f64c_smef64( //
     nk_stop_sme_streaming_();
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_CURVED
 
 #endif // NUMKONG_TARGET_SMEF64

@@ -80,8 +80,41 @@ NUMKONG_INLINE void nk_squared_distance_f32_sve_(nk_f32_t const *a, nk_f32_t con
     *result = dist_sq_f64;
 }
 
+/** Sums the squared differences of @p n F64 pairs with Neumaier compensation. */
+NUMKONG_INLINE void nk_squared_distance_f64_sve_(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result) {
+    // Neumaier compensated summation for numerical stability
+    nk_size_t i = 0;
+    svfloat64_t sum_f64x = svdupq_n_f64(0.0, 0.0);
+    svfloat64_t compensation_f64x = svdupq_n_f64(0.0, 0.0);
+    svbool_t predicate_all_b64x = svptrue_b64();
+    do {
+        svbool_t predicate_b64x = svwhilelt_b64_u64(i, n);
+        svfloat64_t a_f64x = svld1_f64(predicate_b64x, a + i);
+        svfloat64_t b_f64x = svld1_f64(predicate_b64x, b + i);
+        svfloat64_t diff_f64x = svsub_f64_x(predicate_b64x, a_f64x, b_f64x);
+        svfloat64_t diff_sq_f64x = svmul_f64_x(predicate_b64x, diff_f64x, diff_f64x);
+        // Neumaier: t = sum + x
+        svfloat64_t t_f64x = svadd_f64_m(predicate_b64x, sum_f64x, diff_sq_f64x);
+        svfloat64_t abs_sum_f64x = svabs_f64_x(predicate_b64x, sum_f64x);
+        // diff_sq is already non-negative (it's a square), so svabs is unnecessary
+        svbool_t sum_ge_x_b64x = svcmpge_f64(predicate_b64x, abs_sum_f64x, diff_sq_f64x);
+        // When |sum| >= |x|: comp += (sum - t) + x; when |x| > |sum|: comp += (x - t) + sum
+        svfloat64_t comp_sum_large_f64x = svadd_f64_x(predicate_b64x, svsub_f64_x(predicate_b64x, sum_f64x, t_f64x),
+                                                      diff_sq_f64x);
+        svfloat64_t comp_x_large_f64x = svadd_f64_x(predicate_b64x, svsub_f64_x(predicate_b64x, diff_sq_f64x, t_f64x),
+                                                    sum_f64x);
+        svfloat64_t comp_update_f64x = svsel_f64(sum_ge_x_b64x, comp_sum_large_f64x, comp_x_large_f64x);
+        compensation_f64x = svadd_f64_m(predicate_b64x, compensation_f64x, comp_update_f64x);
+        sum_f64x = t_f64x;
+        i += svcntd();
+    } while (i < n);
+
+    *result = nk_dot_stable_sum_f64_sve_(predicate_all_b64x, sum_f64x, compensation_f64x);
+}
+
 #if NUMKONG_TARGET_SVE
 #if NUMKONG_FAMILY_SPATIAL
+
 NUMKONG_API nk_status_t nk_sqeuclidean_f32_sve(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
@@ -135,38 +168,6 @@ NUMKONG_API nk_status_t nk_angular_f32_sve(nk_f32_t const *a, nk_f32_t const *b,
     nk_f64_t b2_f64 = nk_svaddv_f64_(svptrue_b64(), b2_f64x);
     *result = nk_angular_normalize_f64_neon_(ab_f64, a2_f64, b2_f64);
     return nk_success_k;
-}
-
-/** Sums the squared differences of @p n F64 pairs with Neumaier compensation. */
-NUMKONG_INLINE void nk_squared_distance_f64_sve_(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result) {
-    // Neumaier compensated summation for numerical stability
-    nk_size_t i = 0;
-    svfloat64_t sum_f64x = svdupq_n_f64(0.0, 0.0);
-    svfloat64_t compensation_f64x = svdupq_n_f64(0.0, 0.0);
-    svbool_t predicate_all_b64x = svptrue_b64();
-    do {
-        svbool_t predicate_b64x = svwhilelt_b64_u64(i, n);
-        svfloat64_t a_f64x = svld1_f64(predicate_b64x, a + i);
-        svfloat64_t b_f64x = svld1_f64(predicate_b64x, b + i);
-        svfloat64_t diff_f64x = svsub_f64_x(predicate_b64x, a_f64x, b_f64x);
-        svfloat64_t diff_sq_f64x = svmul_f64_x(predicate_b64x, diff_f64x, diff_f64x);
-        // Neumaier: t = sum + x
-        svfloat64_t t_f64x = svadd_f64_m(predicate_b64x, sum_f64x, diff_sq_f64x);
-        svfloat64_t abs_sum_f64x = svabs_f64_x(predicate_b64x, sum_f64x);
-        // diff_sq is already non-negative (it's a square), so svabs is unnecessary
-        svbool_t sum_ge_x_b64x = svcmpge_f64(predicate_b64x, abs_sum_f64x, diff_sq_f64x);
-        // When |sum| >= |x|: comp += (sum - t) + x; when |x| > |sum|: comp += (x - t) + sum
-        svfloat64_t comp_sum_large_f64x = svadd_f64_x(predicate_b64x, svsub_f64_x(predicate_b64x, sum_f64x, t_f64x),
-                                                      diff_sq_f64x);
-        svfloat64_t comp_x_large_f64x = svadd_f64_x(predicate_b64x, svsub_f64_x(predicate_b64x, diff_sq_f64x, t_f64x),
-                                                    sum_f64x);
-        svfloat64_t comp_update_f64x = svsel_f64(sum_ge_x_b64x, comp_sum_large_f64x, comp_x_large_f64x);
-        compensation_f64x = svadd_f64_m(predicate_b64x, compensation_f64x, comp_update_f64x);
-        sum_f64x = t_f64x;
-        i += svcntd();
-    } while (i < n);
-
-    *result = nk_dot_stable_sum_f64_sve_(predicate_all_b64x, sum_f64x, compensation_f64x);
 }
 
 NUMKONG_API nk_status_t nk_sqeuclidean_f64_sve(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
@@ -258,7 +259,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u1_sve(nk_u1x8_t const *a, nk_u1x8_t cons
     *result = differences;
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_SPATIAL
+
 #endif // NUMKONG_TARGET_SVE
 
 #if defined(__clang__)

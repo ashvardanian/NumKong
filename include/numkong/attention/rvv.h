@@ -771,9 +771,6 @@ NUMKONG_INLINE void nk_attention_packed_i8_rvv_(                                
     }
 }
 
-#if NUMKONG_TARGET_RVV
-#if NUMKONG_FAMILY_ATTENTION
-
 /** Appends rows to an RVV BF16 pack through the pack's row writer, after each segment's keys. */
 NUMKONG_INLINE void nk_attention_append_bf16_rvv_(nk_bf16_t const *keys, nk_bf16_t const *values,
                                                   nk_u32_t const *append_counts, nk_size_t key_stride,
@@ -1518,6 +1515,9 @@ NUMKONG_INLINE void nk_attention_append_i8_rvv_(nk_i8_t const *keys, nk_i8_t con
     }
 }
 
+#if NUMKONG_TARGET_RVV
+#if NUMKONG_FAMILY_ATTENTION
+
 NUMKONG_API nk_status_t nk_attention_pack_size_bf16_rvv(nk_size_t key_value_head_count, nk_size_t depth,
                                                         nk_size_t token_count, nk_size_t segment_count,
                                                         nk_workspace_t *workspace) {
@@ -1799,6 +1799,7 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_rvv(nk_size_t head_count, nk_size
                                 query_offsets, query_stride, output_stride, scale, band, tasks_begin, tasks_end);
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_ATTENTION
 
 #endif // NUMKONG_TARGET_RVV

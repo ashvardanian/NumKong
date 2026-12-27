@@ -34,7 +34,6 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_NEONSDOT // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=armv8.2-a+dotprod"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -50,8 +49,6 @@ enum {
     /** Deepest head this backend handles in scratch; deeper heads route to the serial kernel. */
     nk_attention_max_depth_neonsdot_k = 256,
 };
-
-#if NUMKONG_FAMILY_ATTENTION
 
 /** Writes the K and V rows of positions @p position_begin up to @p position_end, @p key_stride and
  *  @p value_stride bytes apart from @p keys and @p values, then zeroes positions up to
@@ -137,6 +134,9 @@ NUMKONG_INLINE void nk_attention_append_i8_neonsdot_(nk_i8_t const *keys, nk_i8_
         nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
     }
 }
+
+#if NUMKONG_TARGET_NEONSDOT
+#if NUMKONG_FAMILY_ATTENTION
 
 NUMKONG_API nk_status_t nk_attention_pack_size_i8_neonsdot(nk_size_t key_value_head_count, nk_size_t depth,
                                                            nk_size_t token_count, nk_size_t segment_count,
@@ -461,14 +461,16 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_neonsdot(
     }
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_ATTENTION
+
+#endif // NUMKONG_TARGET_NEONSDOT
 
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_NEONSDOT
 
 #if defined(__cplusplus)
 } // extern "C"

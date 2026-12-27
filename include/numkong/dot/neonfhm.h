@@ -172,9 +172,188 @@ NUMKONG_INLINE void nk_dot_scaled_f16x32_update_neonfhm(nk_dot_scaled_f32_state_
     state->sum_f32x4 = vfmaq_f32(state->sum_f32x4, sums_f32x4, vmulq_f32(a.scales_f32x4, b.scales_f32x4));
 }
 
-#if NUMKONG_TARGET_NEONFHM
+typedef struct nk_dot_e4m3x16_state_neonfhm_t {
+    float32x4_t sum_f32x4;
+} nk_dot_e4m3x16_state_neonfhm_t;
 
+NUMKONG_INLINE void nk_dot_e4m3x16_init_neonfhm(nk_dot_e4m3x16_state_neonfhm_t *state) {
+    state->sum_f32x4 = vdupq_n_f32(0);
+}
+
+NUMKONG_INLINE void nk_dot_e4m3x16_update_neonfhm(nk_dot_e4m3x16_state_neonfhm_t *state, nk_b128_vec_t a,
+                                                  nk_b128_vec_t b, nk_size_t depth_offset,
+                                                  nk_size_t active_dimensions) {
+    nk_unused_(depth_offset);
+    nk_unused_(active_dimensions);
+    float16x8_t a_low_f16x8, a_high_f16x8, b_low_f16x8, b_high_f16x8;
+    nk_e4m3x16_to_f16x8x2_shifted_neon_(a.u8x16, &a_low_f16x8, &a_high_f16x8);
+    nk_e4m3x16_to_f16x8x2_shifted_neon_(b.u8x16, &b_low_f16x8, &b_high_f16x8);
+    // FMLAL: widening multiply-accumulate fp16 → f32
+    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_low_f16x8, b_low_f16x8);
+    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_low_f16x8, b_low_f16x8);
+    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_high_f16x8, b_high_f16x8);
+    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_high_f16x8, b_high_f16x8);
+}
+
+NUMKONG_INLINE void nk_dot_e4m3x16_finalize_neonfhm(                                              //
+    nk_dot_e4m3x16_state_neonfhm_t const *state_a, nk_dot_e4m3x16_state_neonfhm_t const *state_b, //
+    nk_dot_e4m3x16_state_neonfhm_t const *state_c, nk_dot_e4m3x16_state_neonfhm_t const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_unused_(total_dimensions);
+    float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
+    float32x4_t cd_f32x4 = vpaddq_f32(state_c->sum_f32x4, state_d->sum_f32x4);
+    // Both operands were decoded at 2⁻⁸ of their values
+    result->f32x4 = vmulq_n_f32(vpaddq_f32(ab_f32x4, cd_f32x4), 65536.0f);
+}
+
+typedef struct nk_dot_e5m2x16_state_neonfhm_t {
+    float32x4_t sum_f32x4;
+} nk_dot_e5m2x16_state_neonfhm_t;
+
+NUMKONG_INLINE void nk_dot_e5m2x16_init_neonfhm(nk_dot_e5m2x16_state_neonfhm_t *state) {
+    state->sum_f32x4 = vdupq_n_f32(0);
+}
+
+NUMKONG_INLINE void nk_dot_e5m2x16_update_neonfhm(nk_dot_e5m2x16_state_neonfhm_t *state, nk_b128_vec_t a,
+                                                  nk_b128_vec_t b, nk_size_t depth_offset,
+                                                  nk_size_t active_dimensions) {
+    nk_unused_(depth_offset);
+    nk_unused_(active_dimensions);
+    // Convert e5m2 → f16 via SHLL: widen u8 → u16 and shift left 8 in one instruction
+    float16x8_t a_low_f16x8 = vreinterpretq_f16_u16(vshll_n_u8(vget_low_u8(a.u8x16), 8));
+    float16x8_t a_high_f16x8 = vreinterpretq_f16_u16(vshll_high_n_u8(a.u8x16, 8));
+    float16x8_t b_low_f16x8 = vreinterpretq_f16_u16(vshll_n_u8(vget_low_u8(b.u8x16), 8));
+    float16x8_t b_high_f16x8 = vreinterpretq_f16_u16(vshll_high_n_u8(b.u8x16, 8));
+    // FMLAL: widening multiply-accumulate fp16 → f32
+    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_low_f16x8, b_low_f16x8);
+    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_low_f16x8, b_low_f16x8);
+    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_high_f16x8, b_high_f16x8);
+    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_high_f16x8, b_high_f16x8);
+}
+
+NUMKONG_INLINE void nk_dot_e5m2x16_finalize_neonfhm(                                              //
+    nk_dot_e5m2x16_state_neonfhm_t const *state_a, nk_dot_e5m2x16_state_neonfhm_t const *state_b, //
+    nk_dot_e5m2x16_state_neonfhm_t const *state_c, nk_dot_e5m2x16_state_neonfhm_t const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_unused_(total_dimensions);
+    float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
+    float32x4_t cd_f32x4 = vpaddq_f32(state_c->sum_f32x4, state_d->sum_f32x4);
+    result->f32x4 = vpaddq_f32(ab_f32x4, cd_f32x4);
+}
+
+/** FMLAL multiplies F16 pairs exactly into F32 lanes, 8 per lane per block, and two FADDP levels
+ *  leave block j's rounded F32 sum in lane j for one wide-sum flush. */
+NUMKONG_INLINE void nk_dot_ue8m0_f16x128_update_neonfhm(nk_dot_ue8m0_state_neon_t *state,
+                                                        nk_dot_ue8m0_f16x128_operand_neon_t a,
+                                                        nk_dot_ue8m0_f16x128_operand_neon_t b, nk_size_t depth_offset,
+                                                        nk_size_t active_dimensions) {
+    nk_unused_(depth_offset), nk_unused_(active_dimensions);
+    float32x4_t const zero_f32x4 = vdupq_n_f32(0);
+    float32x4_t first_f32x4 = vfmlalq_low_f16(zero_f32x4, a.values_f16x8[0], b.values_f16x8[0]);
+    float32x4_t second_f32x4 = vfmlalq_low_f16(zero_f32x4, a.values_f16x8[4], b.values_f16x8[4]);
+    float32x4_t third_f32x4 = vfmlalq_low_f16(zero_f32x4, a.values_f16x8[8], b.values_f16x8[8]);
+    float32x4_t fourth_f32x4 = vfmlalq_low_f16(zero_f32x4, a.values_f16x8[12], b.values_f16x8[12]);
+    first_f32x4 = vfmlalq_high_f16(first_f32x4, a.values_f16x8[0], b.values_f16x8[0]);
+    second_f32x4 = vfmlalq_high_f16(second_f32x4, a.values_f16x8[4], b.values_f16x8[4]);
+    third_f32x4 = vfmlalq_high_f16(third_f32x4, a.values_f16x8[8], b.values_f16x8[8]);
+    fourth_f32x4 = vfmlalq_high_f16(fourth_f32x4, a.values_f16x8[12], b.values_f16x8[12]);
+    first_f32x4 = vfmlalq_low_f16(first_f32x4, a.values_f16x8[1], b.values_f16x8[1]);
+    second_f32x4 = vfmlalq_low_f16(second_f32x4, a.values_f16x8[5], b.values_f16x8[5]);
+    third_f32x4 = vfmlalq_low_f16(third_f32x4, a.values_f16x8[9], b.values_f16x8[9]);
+    fourth_f32x4 = vfmlalq_low_f16(fourth_f32x4, a.values_f16x8[13], b.values_f16x8[13]);
+    first_f32x4 = vfmlalq_high_f16(first_f32x4, a.values_f16x8[1], b.values_f16x8[1]);
+    second_f32x4 = vfmlalq_high_f16(second_f32x4, a.values_f16x8[5], b.values_f16x8[5]);
+    third_f32x4 = vfmlalq_high_f16(third_f32x4, a.values_f16x8[9], b.values_f16x8[9]);
+    fourth_f32x4 = vfmlalq_high_f16(fourth_f32x4, a.values_f16x8[13], b.values_f16x8[13]);
+    first_f32x4 = vfmlalq_low_f16(first_f32x4, a.values_f16x8[2], b.values_f16x8[2]);
+    second_f32x4 = vfmlalq_low_f16(second_f32x4, a.values_f16x8[6], b.values_f16x8[6]);
+    third_f32x4 = vfmlalq_low_f16(third_f32x4, a.values_f16x8[10], b.values_f16x8[10]);
+    fourth_f32x4 = vfmlalq_low_f16(fourth_f32x4, a.values_f16x8[14], b.values_f16x8[14]);
+    first_f32x4 = vfmlalq_high_f16(first_f32x4, a.values_f16x8[2], b.values_f16x8[2]);
+    second_f32x4 = vfmlalq_high_f16(second_f32x4, a.values_f16x8[6], b.values_f16x8[6]);
+    third_f32x4 = vfmlalq_high_f16(third_f32x4, a.values_f16x8[10], b.values_f16x8[10]);
+    fourth_f32x4 = vfmlalq_high_f16(fourth_f32x4, a.values_f16x8[14], b.values_f16x8[14]);
+    first_f32x4 = vfmlalq_low_f16(first_f32x4, a.values_f16x8[3], b.values_f16x8[3]);
+    second_f32x4 = vfmlalq_low_f16(second_f32x4, a.values_f16x8[7], b.values_f16x8[7]);
+    third_f32x4 = vfmlalq_low_f16(third_f32x4, a.values_f16x8[11], b.values_f16x8[11]);
+    fourth_f32x4 = vfmlalq_low_f16(fourth_f32x4, a.values_f16x8[15], b.values_f16x8[15]);
+    first_f32x4 = vfmlalq_high_f16(first_f32x4, a.values_f16x8[3], b.values_f16x8[3]);
+    second_f32x4 = vfmlalq_high_f16(second_f32x4, a.values_f16x8[7], b.values_f16x8[7]);
+    third_f32x4 = vfmlalq_high_f16(third_f32x4, a.values_f16x8[11], b.values_f16x8[11]);
+    fourth_f32x4 = vfmlalq_high_f16(fourth_f32x4, a.values_f16x8[15], b.values_f16x8[15]);
+    nk_dot_ue8m0_flush_neon_(state,
+                             vpaddq_f32(vpaddq_f32(first_f32x4, second_f32x4), vpaddq_f32(third_f32x4, fourth_f32x4)),
+                             a.scales_i32x4, b.scales_i32x4);
+}
+
+/** Squared differences of four FP8 blocks held as F16: both blocks of each lane align to its
+ *  larger scale code before subtracting in F32, like the NEON F32 differences update. */
+NUMKONG_INLINE void nk_dot_ue8m0_f16x128_differences_update_neonfhm(nk_dot_ue8m0_state_neon_t *state,
+                                                                    nk_dot_ue8m0_f16x128_operand_neon_t a,
+                                                                    nk_dot_ue8m0_f16x128_operand_neon_t b,
+                                                                    nk_size_t depth_offset,
+                                                                    nk_size_t active_dimensions) {
+    nk_unused_(depth_offset), nk_unused_(active_dimensions);
+    int32x4_t const larger_i32x4 = vmaxq_s32(a.scales_i32x4, b.scales_i32x4);
+    int32x4_t const lowest_i32x4 = vdupq_n_s32(-126);
+    float32x4_t const a_factors_f32x4 = vbslq_f32(
+        vceqzq_s32(a.scales_i32x4), vdupq_n_f32(0),
+        nk_f32x4_powers_of_two_neon_(vmaxq_s32(vsubq_s32(a.scales_i32x4, larger_i32x4), lowest_i32x4)));
+    float32x4_t const b_factors_f32x4 = vbslq_f32(
+        vceqzq_s32(b.scales_i32x4), vdupq_n_f32(0),
+        nk_f32x4_powers_of_two_neon_(vmaxq_s32(vsubq_s32(b.scales_i32x4, larger_i32x4), lowest_i32x4)));
+    float32x4_t const a_first_factor_f32x4 = vdupq_laneq_f32(a_factors_f32x4, 0);
+    float32x4_t const b_first_factor_f32x4 = vdupq_laneq_f32(b_factors_f32x4, 0);
+    float32x4_t const a_second_factor_f32x4 = vdupq_laneq_f32(a_factors_f32x4, 1);
+    float32x4_t const b_second_factor_f32x4 = vdupq_laneq_f32(b_factors_f32x4, 1);
+    float32x4_t const a_third_factor_f32x4 = vdupq_laneq_f32(a_factors_f32x4, 2);
+    float32x4_t const b_third_factor_f32x4 = vdupq_laneq_f32(b_factors_f32x4, 2);
+    float32x4_t const a_fourth_factor_f32x4 = vdupq_laneq_f32(a_factors_f32x4, 3);
+    float32x4_t const b_fourth_factor_f32x4 = vdupq_laneq_f32(b_factors_f32x4, 3);
+    float32x4_t first_f32x4 = vdupq_n_f32(0), second_f32x4 = vdupq_n_f32(0);
+    float32x4_t third_f32x4 = vdupq_n_f32(0), fourth_f32x4 = vdupq_n_f32(0);
+    for (nk_size_t offset = 0; offset != 4; ++offset) {
+        float32x4_t const first_low_f32x4 = vfmsq_f32(
+            vmulq_f32(vcvt_f32_f16(vget_low_f16(a.values_f16x8[offset])), a_first_factor_f32x4),
+            vcvt_f32_f16(vget_low_f16(b.values_f16x8[offset])), b_first_factor_f32x4);
+        first_f32x4 = vfmaq_f32(first_f32x4, first_low_f32x4, first_low_f32x4);
+        float32x4_t const second_low_f32x4 = vfmsq_f32(
+            vmulq_f32(vcvt_f32_f16(vget_low_f16(a.values_f16x8[4 + offset])), a_second_factor_f32x4),
+            vcvt_f32_f16(vget_low_f16(b.values_f16x8[4 + offset])), b_second_factor_f32x4);
+        second_f32x4 = vfmaq_f32(second_f32x4, second_low_f32x4, second_low_f32x4);
+        float32x4_t const third_low_f32x4 = vfmsq_f32(
+            vmulq_f32(vcvt_f32_f16(vget_low_f16(a.values_f16x8[8 + offset])), a_third_factor_f32x4),
+            vcvt_f32_f16(vget_low_f16(b.values_f16x8[8 + offset])), b_third_factor_f32x4);
+        third_f32x4 = vfmaq_f32(third_f32x4, third_low_f32x4, third_low_f32x4);
+        float32x4_t const fourth_low_f32x4 = vfmsq_f32(
+            vmulq_f32(vcvt_f32_f16(vget_low_f16(a.values_f16x8[12 + offset])), a_fourth_factor_f32x4),
+            vcvt_f32_f16(vget_low_f16(b.values_f16x8[12 + offset])), b_fourth_factor_f32x4);
+        fourth_f32x4 = vfmaq_f32(fourth_f32x4, fourth_low_f32x4, fourth_low_f32x4);
+        float32x4_t const first_high_f32x4 = vfmsq_f32(
+            vmulq_f32(vcvt_high_f32_f16(a.values_f16x8[offset]), a_first_factor_f32x4),
+            vcvt_high_f32_f16(b.values_f16x8[offset]), b_first_factor_f32x4);
+        first_f32x4 = vfmaq_f32(first_f32x4, first_high_f32x4, first_high_f32x4);
+        float32x4_t const second_high_f32x4 = vfmsq_f32(
+            vmulq_f32(vcvt_high_f32_f16(a.values_f16x8[4 + offset]), a_second_factor_f32x4),
+            vcvt_high_f32_f16(b.values_f16x8[4 + offset]), b_second_factor_f32x4);
+        second_f32x4 = vfmaq_f32(second_f32x4, second_high_f32x4, second_high_f32x4);
+        float32x4_t const third_high_f32x4 = vfmsq_f32(
+            vmulq_f32(vcvt_high_f32_f16(a.values_f16x8[8 + offset]), a_third_factor_f32x4),
+            vcvt_high_f32_f16(b.values_f16x8[8 + offset]), b_third_factor_f32x4);
+        third_f32x4 = vfmaq_f32(third_f32x4, third_high_f32x4, third_high_f32x4);
+        float32x4_t const fourth_high_f32x4 = vfmsq_f32(
+            vmulq_f32(vcvt_high_f32_f16(a.values_f16x8[12 + offset]), a_fourth_factor_f32x4),
+            vcvt_high_f32_f16(b.values_f16x8[12 + offset]), b_fourth_factor_f32x4);
+        fourth_f32x4 = vfmaq_f32(fourth_f32x4, fourth_high_f32x4, fourth_high_f32x4);
+    }
+    nk_dot_ue8m0_flush_neon_(state,
+                             vpaddq_f32(vpaddq_f32(first_f32x4, second_f32x4), vpaddq_f32(third_f32x4, fourth_f32x4)),
+                             larger_i32x4, larger_i32x4);
+}
+
+#if NUMKONG_TARGET_NEONFHM
 #if NUMKONG_FAMILY_DOT
+
 NUMKONG_API nk_status_t nk_dot_f16_neonfhm(nk_f16_t const *a_scalars, nk_f16_t const *b_scalars,
                                            nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
@@ -203,9 +382,7 @@ nk_dot_f16_neonfhm_cycle:
     *result = vaddvq_f32(sum_f32x4);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_f16c_neonfhm(nk_f16c_t const *a_pairs, nk_f16c_t const *b_pairs, nk_size_t count_pairs,
                                             nk_f32c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16C) return nk_unsupported_k;
@@ -368,190 +545,9 @@ nk_dot_e5m2_neonfhm_cycle:
     *result = vaddvq_f32(vaddq_f32(vaddq_f32(first_f32x4, second_f32x4), vaddq_f32(third_f32x4, fourth_f32x4)));
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
-
-typedef struct nk_dot_e4m3x16_state_neonfhm_t {
-    float32x4_t sum_f32x4;
-} nk_dot_e4m3x16_state_neonfhm_t;
-
-NUMKONG_INLINE void nk_dot_e4m3x16_init_neonfhm(nk_dot_e4m3x16_state_neonfhm_t *state) {
-    state->sum_f32x4 = vdupq_n_f32(0);
-}
-
-NUMKONG_INLINE void nk_dot_e4m3x16_update_neonfhm(nk_dot_e4m3x16_state_neonfhm_t *state, nk_b128_vec_t a,
-                                                  nk_b128_vec_t b, nk_size_t depth_offset,
-                                                  nk_size_t active_dimensions) {
-    nk_unused_(depth_offset);
-    nk_unused_(active_dimensions);
-    float16x8_t a_low_f16x8, a_high_f16x8, b_low_f16x8, b_high_f16x8;
-    nk_e4m3x16_to_f16x8x2_shifted_neon_(a.u8x16, &a_low_f16x8, &a_high_f16x8);
-    nk_e4m3x16_to_f16x8x2_shifted_neon_(b.u8x16, &b_low_f16x8, &b_high_f16x8);
-    // FMLAL: widening multiply-accumulate fp16 → f32
-    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_low_f16x8, b_low_f16x8);
-    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_low_f16x8, b_low_f16x8);
-    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_high_f16x8, b_high_f16x8);
-    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_high_f16x8, b_high_f16x8);
-}
-
-NUMKONG_INLINE void nk_dot_e4m3x16_finalize_neonfhm(                                              //
-    nk_dot_e4m3x16_state_neonfhm_t const *state_a, nk_dot_e4m3x16_state_neonfhm_t const *state_b, //
-    nk_dot_e4m3x16_state_neonfhm_t const *state_c, nk_dot_e4m3x16_state_neonfhm_t const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_unused_(total_dimensions);
-    float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
-    float32x4_t cd_f32x4 = vpaddq_f32(state_c->sum_f32x4, state_d->sum_f32x4);
-    // Both operands were decoded at 2⁻⁸ of their values
-    result->f32x4 = vmulq_n_f32(vpaddq_f32(ab_f32x4, cd_f32x4), 65536.0f);
-}
-
-typedef struct nk_dot_e5m2x16_state_neonfhm_t {
-    float32x4_t sum_f32x4;
-} nk_dot_e5m2x16_state_neonfhm_t;
-
-NUMKONG_INLINE void nk_dot_e5m2x16_init_neonfhm(nk_dot_e5m2x16_state_neonfhm_t *state) {
-    state->sum_f32x4 = vdupq_n_f32(0);
-}
-
-NUMKONG_INLINE void nk_dot_e5m2x16_update_neonfhm(nk_dot_e5m2x16_state_neonfhm_t *state, nk_b128_vec_t a,
-                                                  nk_b128_vec_t b, nk_size_t depth_offset,
-                                                  nk_size_t active_dimensions) {
-    nk_unused_(depth_offset);
-    nk_unused_(active_dimensions);
-    // Convert e5m2 → f16 via SHLL: widen u8→u16 and shift left 8 in one instruction
-    float16x8_t a_low_f16x8 = vreinterpretq_f16_u16(vshll_n_u8(vget_low_u8(a.u8x16), 8));
-    float16x8_t a_high_f16x8 = vreinterpretq_f16_u16(vshll_high_n_u8(a.u8x16, 8));
-    float16x8_t b_low_f16x8 = vreinterpretq_f16_u16(vshll_n_u8(vget_low_u8(b.u8x16), 8));
-    float16x8_t b_high_f16x8 = vreinterpretq_f16_u16(vshll_high_n_u8(b.u8x16, 8));
-    // FMLAL: widening multiply-accumulate fp16 → f32
-    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_low_f16x8, b_low_f16x8);
-    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_low_f16x8, b_low_f16x8);
-    state->sum_f32x4 = vfmlalq_low_f16(state->sum_f32x4, a_high_f16x8, b_high_f16x8);
-    state->sum_f32x4 = vfmlalq_high_f16(state->sum_f32x4, a_high_f16x8, b_high_f16x8);
-}
-
-NUMKONG_INLINE void nk_dot_e5m2x16_finalize_neonfhm(                                              //
-    nk_dot_e5m2x16_state_neonfhm_t const *state_a, nk_dot_e5m2x16_state_neonfhm_t const *state_b, //
-    nk_dot_e5m2x16_state_neonfhm_t const *state_c, nk_dot_e5m2x16_state_neonfhm_t const *state_d, //
-    nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_unused_(total_dimensions);
-    float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
-    float32x4_t cd_f32x4 = vpaddq_f32(state_c->sum_f32x4, state_d->sum_f32x4);
-    result->f32x4 = vpaddq_f32(ab_f32x4, cd_f32x4);
-}
 
 #pragma region MX One To One
 
-/** FMLAL multiplies F16 pairs exactly into F32 lanes, 8 per lane per block, and two FADDP levels
- *  leave block j's rounded F32 sum in lane j for one wide-sum flush. */
-NUMKONG_INLINE void nk_dot_ue8m0_f16x128_update_neonfhm(nk_dot_ue8m0_state_neon_t *state,
-                                                        nk_dot_ue8m0_f16x128_operand_neon_t a,
-                                                        nk_dot_ue8m0_f16x128_operand_neon_t b, nk_size_t depth_offset,
-                                                        nk_size_t active_dimensions) {
-    nk_unused_(depth_offset), nk_unused_(active_dimensions);
-    float32x4_t const zero_f32x4 = vdupq_n_f32(0);
-    float32x4_t first_f32x4 = vfmlalq_low_f16(zero_f32x4, a.values_f16x8[0], b.values_f16x8[0]);
-    float32x4_t second_f32x4 = vfmlalq_low_f16(zero_f32x4, a.values_f16x8[4], b.values_f16x8[4]);
-    float32x4_t third_f32x4 = vfmlalq_low_f16(zero_f32x4, a.values_f16x8[8], b.values_f16x8[8]);
-    float32x4_t fourth_f32x4 = vfmlalq_low_f16(zero_f32x4, a.values_f16x8[12], b.values_f16x8[12]);
-    first_f32x4 = vfmlalq_high_f16(first_f32x4, a.values_f16x8[0], b.values_f16x8[0]);
-    second_f32x4 = vfmlalq_high_f16(second_f32x4, a.values_f16x8[4], b.values_f16x8[4]);
-    third_f32x4 = vfmlalq_high_f16(third_f32x4, a.values_f16x8[8], b.values_f16x8[8]);
-    fourth_f32x4 = vfmlalq_high_f16(fourth_f32x4, a.values_f16x8[12], b.values_f16x8[12]);
-    first_f32x4 = vfmlalq_low_f16(first_f32x4, a.values_f16x8[1], b.values_f16x8[1]);
-    second_f32x4 = vfmlalq_low_f16(second_f32x4, a.values_f16x8[5], b.values_f16x8[5]);
-    third_f32x4 = vfmlalq_low_f16(third_f32x4, a.values_f16x8[9], b.values_f16x8[9]);
-    fourth_f32x4 = vfmlalq_low_f16(fourth_f32x4, a.values_f16x8[13], b.values_f16x8[13]);
-    first_f32x4 = vfmlalq_high_f16(first_f32x4, a.values_f16x8[1], b.values_f16x8[1]);
-    second_f32x4 = vfmlalq_high_f16(second_f32x4, a.values_f16x8[5], b.values_f16x8[5]);
-    third_f32x4 = vfmlalq_high_f16(third_f32x4, a.values_f16x8[9], b.values_f16x8[9]);
-    fourth_f32x4 = vfmlalq_high_f16(fourth_f32x4, a.values_f16x8[13], b.values_f16x8[13]);
-    first_f32x4 = vfmlalq_low_f16(first_f32x4, a.values_f16x8[2], b.values_f16x8[2]);
-    second_f32x4 = vfmlalq_low_f16(second_f32x4, a.values_f16x8[6], b.values_f16x8[6]);
-    third_f32x4 = vfmlalq_low_f16(third_f32x4, a.values_f16x8[10], b.values_f16x8[10]);
-    fourth_f32x4 = vfmlalq_low_f16(fourth_f32x4, a.values_f16x8[14], b.values_f16x8[14]);
-    first_f32x4 = vfmlalq_high_f16(first_f32x4, a.values_f16x8[2], b.values_f16x8[2]);
-    second_f32x4 = vfmlalq_high_f16(second_f32x4, a.values_f16x8[6], b.values_f16x8[6]);
-    third_f32x4 = vfmlalq_high_f16(third_f32x4, a.values_f16x8[10], b.values_f16x8[10]);
-    fourth_f32x4 = vfmlalq_high_f16(fourth_f32x4, a.values_f16x8[14], b.values_f16x8[14]);
-    first_f32x4 = vfmlalq_low_f16(first_f32x4, a.values_f16x8[3], b.values_f16x8[3]);
-    second_f32x4 = vfmlalq_low_f16(second_f32x4, a.values_f16x8[7], b.values_f16x8[7]);
-    third_f32x4 = vfmlalq_low_f16(third_f32x4, a.values_f16x8[11], b.values_f16x8[11]);
-    fourth_f32x4 = vfmlalq_low_f16(fourth_f32x4, a.values_f16x8[15], b.values_f16x8[15]);
-    first_f32x4 = vfmlalq_high_f16(first_f32x4, a.values_f16x8[3], b.values_f16x8[3]);
-    second_f32x4 = vfmlalq_high_f16(second_f32x4, a.values_f16x8[7], b.values_f16x8[7]);
-    third_f32x4 = vfmlalq_high_f16(third_f32x4, a.values_f16x8[11], b.values_f16x8[11]);
-    fourth_f32x4 = vfmlalq_high_f16(fourth_f32x4, a.values_f16x8[15], b.values_f16x8[15]);
-    nk_dot_ue8m0_flush_neon_(state,
-                             vpaddq_f32(vpaddq_f32(first_f32x4, second_f32x4), vpaddq_f32(third_f32x4, fourth_f32x4)),
-                             a.scales_i32x4, b.scales_i32x4);
-}
-
-/** Squared differences of four FP8 blocks held as F16: both blocks of each lane align to its
- *  larger scale code before subtracting in F32, like the NEON F32 differences update. */
-NUMKONG_INLINE void nk_dot_ue8m0_f16x128_differences_update_neonfhm(nk_dot_ue8m0_state_neon_t *state,
-                                                                    nk_dot_ue8m0_f16x128_operand_neon_t a,
-                                                                    nk_dot_ue8m0_f16x128_operand_neon_t b,
-                                                                    nk_size_t depth_offset,
-                                                                    nk_size_t active_dimensions) {
-    nk_unused_(depth_offset), nk_unused_(active_dimensions);
-    int32x4_t const larger_i32x4 = vmaxq_s32(a.scales_i32x4, b.scales_i32x4);
-    int32x4_t const lowest_i32x4 = vdupq_n_s32(-126);
-    float32x4_t const a_factors_f32x4 = vbslq_f32(
-        vceqzq_s32(a.scales_i32x4), vdupq_n_f32(0),
-        nk_f32x4_powers_of_two_neon_(vmaxq_s32(vsubq_s32(a.scales_i32x4, larger_i32x4), lowest_i32x4)));
-    float32x4_t const b_factors_f32x4 = vbslq_f32(
-        vceqzq_s32(b.scales_i32x4), vdupq_n_f32(0),
-        nk_f32x4_powers_of_two_neon_(vmaxq_s32(vsubq_s32(b.scales_i32x4, larger_i32x4), lowest_i32x4)));
-    float32x4_t const a_first_factor_f32x4 = vdupq_laneq_f32(a_factors_f32x4, 0);
-    float32x4_t const b_first_factor_f32x4 = vdupq_laneq_f32(b_factors_f32x4, 0);
-    float32x4_t const a_second_factor_f32x4 = vdupq_laneq_f32(a_factors_f32x4, 1);
-    float32x4_t const b_second_factor_f32x4 = vdupq_laneq_f32(b_factors_f32x4, 1);
-    float32x4_t const a_third_factor_f32x4 = vdupq_laneq_f32(a_factors_f32x4, 2);
-    float32x4_t const b_third_factor_f32x4 = vdupq_laneq_f32(b_factors_f32x4, 2);
-    float32x4_t const a_fourth_factor_f32x4 = vdupq_laneq_f32(a_factors_f32x4, 3);
-    float32x4_t const b_fourth_factor_f32x4 = vdupq_laneq_f32(b_factors_f32x4, 3);
-    float32x4_t first_f32x4 = vdupq_n_f32(0), second_f32x4 = vdupq_n_f32(0);
-    float32x4_t third_f32x4 = vdupq_n_f32(0), fourth_f32x4 = vdupq_n_f32(0);
-    for (nk_size_t offset = 0; offset != 4; ++offset) {
-        float32x4_t const first_low_f32x4 = vfmsq_f32(
-            vmulq_f32(vcvt_f32_f16(vget_low_f16(a.values_f16x8[offset])), a_first_factor_f32x4),
-            vcvt_f32_f16(vget_low_f16(b.values_f16x8[offset])), b_first_factor_f32x4);
-        first_f32x4 = vfmaq_f32(first_f32x4, first_low_f32x4, first_low_f32x4);
-        float32x4_t const second_low_f32x4 = vfmsq_f32(
-            vmulq_f32(vcvt_f32_f16(vget_low_f16(a.values_f16x8[4 + offset])), a_second_factor_f32x4),
-            vcvt_f32_f16(vget_low_f16(b.values_f16x8[4 + offset])), b_second_factor_f32x4);
-        second_f32x4 = vfmaq_f32(second_f32x4, second_low_f32x4, second_low_f32x4);
-        float32x4_t const third_low_f32x4 = vfmsq_f32(
-            vmulq_f32(vcvt_f32_f16(vget_low_f16(a.values_f16x8[8 + offset])), a_third_factor_f32x4),
-            vcvt_f32_f16(vget_low_f16(b.values_f16x8[8 + offset])), b_third_factor_f32x4);
-        third_f32x4 = vfmaq_f32(third_f32x4, third_low_f32x4, third_low_f32x4);
-        float32x4_t const fourth_low_f32x4 = vfmsq_f32(
-            vmulq_f32(vcvt_f32_f16(vget_low_f16(a.values_f16x8[12 + offset])), a_fourth_factor_f32x4),
-            vcvt_f32_f16(vget_low_f16(b.values_f16x8[12 + offset])), b_fourth_factor_f32x4);
-        fourth_f32x4 = vfmaq_f32(fourth_f32x4, fourth_low_f32x4, fourth_low_f32x4);
-        float32x4_t const first_high_f32x4 = vfmsq_f32(
-            vmulq_f32(vcvt_high_f32_f16(a.values_f16x8[offset]), a_first_factor_f32x4),
-            vcvt_high_f32_f16(b.values_f16x8[offset]), b_first_factor_f32x4);
-        first_f32x4 = vfmaq_f32(first_f32x4, first_high_f32x4, first_high_f32x4);
-        float32x4_t const second_high_f32x4 = vfmsq_f32(
-            vmulq_f32(vcvt_high_f32_f16(a.values_f16x8[4 + offset]), a_second_factor_f32x4),
-            vcvt_high_f32_f16(b.values_f16x8[4 + offset]), b_second_factor_f32x4);
-        second_f32x4 = vfmaq_f32(second_f32x4, second_high_f32x4, second_high_f32x4);
-        float32x4_t const third_high_f32x4 = vfmsq_f32(
-            vmulq_f32(vcvt_high_f32_f16(a.values_f16x8[8 + offset]), a_third_factor_f32x4),
-            vcvt_high_f32_f16(b.values_f16x8[8 + offset]), b_third_factor_f32x4);
-        third_f32x4 = vfmaq_f32(third_f32x4, third_high_f32x4, third_high_f32x4);
-        float32x4_t const fourth_high_f32x4 = vfmsq_f32(
-            vmulq_f32(vcvt_high_f32_f16(a.values_f16x8[12 + offset]), a_fourth_factor_f32x4),
-            vcvt_high_f32_f16(b.values_f16x8[12 + offset]), b_fourth_factor_f32x4);
-        fourth_f32x4 = vfmaq_f32(fourth_f32x4, fourth_high_f32x4, fourth_high_f32x4);
-    }
-    nk_dot_ue8m0_flush_neon_(state,
-                             vpaddq_f32(vpaddq_f32(first_f32x4, second_f32x4), vpaddq_f32(third_f32x4, fourth_f32x4)),
-                             larger_i32x4, larger_i32x4);
-}
-
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_neonfhm(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
                                                  nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
@@ -603,14 +599,10 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_neonfhm(nk_mxfp8e5m2_cref_t const *a, n
     *result = nk_dot_from_wide_f32_neon_(&state, n, 0);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
 #pragma endregion MX One To One
 
-#pragma region Block Scaled Floats
-
-#pragma endregion Block Scaled Floats
-
+#endif // NUMKONG_FAMILY_DOT
 #endif // NUMKONG_TARGET_NEONFHM
 
 #if defined(__clang__)

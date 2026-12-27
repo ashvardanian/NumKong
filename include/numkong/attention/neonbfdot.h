@@ -1633,6 +1633,325 @@ NUMKONG_INLINE void nk_attention_backward_mxfp8e5m2_neonbfdot_(
     }
 }
 
+/** Attends the @p group_rows MXFP4 query rows of @p row_tokens and @p row_heads, whose heads
+ *  share one cached key and value plane pair, each token at key position @p position_offset past
+ *  its index: each 32-key tile widens to BF16 once for every row, then it stores the outputs and
+ *  log-sum-exps of every row. */
+NUMKONG_INLINE void nk_attention_group_mxfp4_neonbfdot_(
+    nk_u8_t const *query_codes, nk_u8_t const *query_scales, nk_size_t query_stride, nk_size_t query_scales_stride,
+    nk_size_t head_count, nk_size_t depth, nk_size_t const *row_tokens, nk_size_t const *row_heads,
+    nk_size_t group_rows, nk_byte_t const *keys_plane, nk_byte_t const *values_plane, nk_size_t row_bytes,
+    nk_i8_t key_exponent, nk_i8_t value_exponent, nk_f32_t scale2, nk_diagonal_band_t band, nk_i64_t position_offset,
+    nk_size_t position_count, nk_f32_t *output, nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
+    nk_size_t const tile_capacity = nk_attention_mx_tile_neon_k;
+    // The rebased query rows, then each tile's keys and values widened to BF16 once for every row
+    nk_align_(64) nk_f32_t rebased[nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t query_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_f32_t output_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t keys_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t values_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_f32_t scores[nk_attention_mx_tile_neon_k];
+    nk_u8_t const *query_row_codes[nk_attention_mx_rows_neon_k], *query_row_scales[nk_attention_mx_rows_neon_k];
+    nk_f32_t rebased_scale2[nk_attention_mx_rows_neon_k], running_max2[nk_attention_mx_rows_neon_k],
+        running_sum[nk_attention_mx_rows_neon_k];
+    nk_size_t key_begins[nk_attention_mx_rows_neon_k], key_ends[nk_attention_mx_rows_neon_k];
+    int rebased_scores[nk_attention_mx_rows_neon_k];
+    nk_i32_t const key_base = nk_attention_plane_base_serial_(key_exponent);
+    nk_i32_t const value_base = nk_attention_plane_base_serial_(value_exponent);
+    nk_size_t group_key_begin, group_key_end;
+    int const group_rebased = nk_attention_group_rows_mxfp4_neon_(
+        query_codes, query_scales, query_stride, query_scales_stride, depth, row_tokens, row_heads, group_rows,
+        key_exponent, key_base, scale2, band, position_offset, position_count, query_row_codes, query_row_scales,
+        rebased_scale2, rebased_scores, &rebased, query_rows, output_rows, running_max2, running_sum, key_begins,
+        key_ends, &group_key_begin, &group_key_end);
+    for (nk_size_t tile_start = group_key_begin; tile_start < group_key_end; tile_start += tile_capacity) {
+        nk_size_t const tile_length = nk_min_of_two(tile_capacity, group_key_end - tile_start);
+        nk_byte_t const *keys_rows = keys_plane + tile_start * row_bytes;
+        nk_byte_t const *values_rows = values_plane + tile_start * row_bytes;
+        // Each key and value tile widens once, then serves every query row of the group
+        if (group_rebased)
+            nk_attention_widen_rows_mxfp4_neon_(keys_rows, row_bytes, tile_length, depth, key_base, keys_tile);
+        if (value_exponent != nk_attention_raw_plane_k)
+            nk_attention_widen_rows_mxfp4_neon_(values_rows, row_bytes, tile_length, depth, value_base, values_tile);
+        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
+            nk_attention_tile_mxfp4_neonbfdot_(
+                query_rows[group_row], query_row_codes[group_row], query_row_scales[group_row],
+                rebased_scores[group_row], rebased_scale2[group_row], scale2, keys_rows, values_rows, keys_tile,
+                values_tile, tile_start, tile_length, key_begins[group_row], key_ends[group_row], key_exponent,
+                value_exponent, depth, row_bytes, scores, output_rows[group_row], &running_max2[group_row],
+                &running_sum[group_row]);
+    }
+    // BF16 value tiles left each row's channels in BFMLAL's even-odd order
+    if (value_exponent != nk_attention_raw_plane_k)
+        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
+            nk_attention_interleave_row_neonbfdot_(output_rows[group_row], depth);
+    for (nk_size_t group_row = 0; group_row < group_rows; group_row++) {
+        nk_size_t const token = row_tokens[group_row], head_idx = row_heads[group_row];
+        nk_attention_store_row_scaled_neon_(output + token * output_stride_floats + head_idx * depth,
+                                            output_rows[group_row], depth,
+                                            running_sum[group_row] > 0 ? 1 / running_sum[group_row] : 0, value_base);
+        if (log_sum_exp)
+            log_sum_exp[token * head_count + head_idx] = nk_attention_log_sum_exp_serial_(running_max2[group_row],
+                                                                                          running_sum[group_row]);
+    }
+}
+
+/** Attends the @p group_rows MXFP6E2M3 query rows of @p row_tokens and @p row_heads, whose heads
+ *  share one cached key and value plane pair, each token at key position @p position_offset past
+ *  its index: each 32-key tile widens to BF16 once for every row, then it stores the outputs and
+ *  log-sum-exps of every row. */
+NUMKONG_INLINE void nk_attention_group_mxfp6e2m3_neonbfdot_(
+    nk_u8_t const *query_codes, nk_u8_t const *query_scales, nk_size_t query_stride, nk_size_t query_scales_stride,
+    nk_size_t head_count, nk_size_t depth, nk_size_t const *row_tokens, nk_size_t const *row_heads,
+    nk_size_t group_rows, nk_byte_t const *keys_plane, nk_byte_t const *values_plane, nk_size_t row_bytes,
+    nk_i8_t key_exponent, nk_i8_t value_exponent, nk_f32_t scale2, nk_diagonal_band_t band, nk_i64_t position_offset,
+    nk_size_t position_count, nk_f32_t *output, nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
+    nk_size_t const tile_capacity = nk_attention_mx_tile_neon_k;
+    // The rebased query rows, then each tile's keys and values widened to BF16 once for every row
+    nk_align_(64) nk_f32_t rebased[nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t query_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_f32_t output_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t keys_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t values_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_f32_t scores[nk_attention_mx_tile_neon_k];
+    nk_u8_t const *query_row_codes[nk_attention_mx_rows_neon_k], *query_row_scales[nk_attention_mx_rows_neon_k];
+    nk_f32_t rebased_scale2[nk_attention_mx_rows_neon_k], running_max2[nk_attention_mx_rows_neon_k],
+        running_sum[nk_attention_mx_rows_neon_k];
+    nk_size_t key_begins[nk_attention_mx_rows_neon_k], key_ends[nk_attention_mx_rows_neon_k];
+    int rebased_scores[nk_attention_mx_rows_neon_k];
+    nk_i32_t const key_base = nk_attention_plane_base_serial_(key_exponent);
+    nk_i32_t const value_base = nk_attention_plane_base_serial_(value_exponent);
+    nk_size_t group_key_begin, group_key_end;
+    int const group_rebased = nk_attention_group_rows_mxfp6e2m3_neon_(
+        query_codes, query_scales, query_stride, query_scales_stride, depth, row_tokens, row_heads, group_rows,
+        key_exponent, key_base, scale2, band, position_offset, position_count, query_row_codes, query_row_scales,
+        rebased_scale2, rebased_scores, &rebased, query_rows, output_rows, running_max2, running_sum, key_begins,
+        key_ends, &group_key_begin, &group_key_end);
+    for (nk_size_t tile_start = group_key_begin; tile_start < group_key_end; tile_start += tile_capacity) {
+        nk_size_t const tile_length = nk_min_of_two(tile_capacity, group_key_end - tile_start);
+        nk_byte_t const *keys_rows = keys_plane + tile_start * row_bytes;
+        nk_byte_t const *values_rows = values_plane + tile_start * row_bytes;
+        // Each key and value tile widens once, then serves every query row of the group
+        if (group_rebased)
+            nk_attention_widen_rows_mxfp6e2m3_neon_(keys_rows, row_bytes, tile_length, depth, key_base, keys_tile);
+        if (value_exponent != nk_attention_raw_plane_k)
+            nk_attention_widen_rows_mxfp6e2m3_neon_(values_rows, row_bytes, tile_length, depth, value_base,
+                                                    values_tile);
+        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
+            nk_attention_tile_mxfp6e2m3_neonbfdot_(
+                query_rows[group_row], query_row_codes[group_row], query_row_scales[group_row],
+                rebased_scores[group_row], rebased_scale2[group_row], scale2, keys_rows, values_rows, keys_tile,
+                values_tile, tile_start, tile_length, key_begins[group_row], key_ends[group_row], key_exponent,
+                value_exponent, depth, row_bytes, scores, output_rows[group_row], &running_max2[group_row],
+                &running_sum[group_row]);
+    }
+    // BF16 value tiles left each row's channels in BFMLAL's even-odd order
+    if (value_exponent != nk_attention_raw_plane_k)
+        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
+            nk_attention_interleave_row_neonbfdot_(output_rows[group_row], depth);
+    for (nk_size_t group_row = 0; group_row < group_rows; group_row++) {
+        nk_size_t const token = row_tokens[group_row], head_idx = row_heads[group_row];
+        nk_attention_store_row_scaled_neon_(output + token * output_stride_floats + head_idx * depth,
+                                            output_rows[group_row], depth,
+                                            running_sum[group_row] > 0 ? 1 / running_sum[group_row] : 0, value_base);
+        if (log_sum_exp)
+            log_sum_exp[token * head_count + head_idx] = nk_attention_log_sum_exp_serial_(running_max2[group_row],
+                                                                                          running_sum[group_row]);
+    }
+}
+
+/** Attends the @p group_rows MXFP6E3M2 query rows of @p row_tokens and @p row_heads, whose heads
+ *  share one cached key and value plane pair, each token at key position @p position_offset past
+ *  its index: each 32-key tile widens to BF16 once for every row, then it stores the outputs and
+ *  log-sum-exps of every row. */
+NUMKONG_INLINE void nk_attention_group_mxfp6e3m2_neonbfdot_(
+    nk_u8_t const *query_codes, nk_u8_t const *query_scales, nk_size_t query_stride, nk_size_t query_scales_stride,
+    nk_size_t head_count, nk_size_t depth, nk_size_t const *row_tokens, nk_size_t const *row_heads,
+    nk_size_t group_rows, nk_byte_t const *keys_plane, nk_byte_t const *values_plane, nk_size_t row_bytes,
+    nk_i8_t key_exponent, nk_i8_t value_exponent, nk_f32_t scale2, nk_diagonal_band_t band, nk_i64_t position_offset,
+    nk_size_t position_count, nk_f32_t *output, nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
+    nk_size_t const tile_capacity = nk_attention_mx_tile_neon_k;
+    // The rebased query rows, then each tile's keys and values widened to BF16 once for every row
+    nk_align_(64) nk_f32_t rebased[nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t query_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_f32_t output_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t keys_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t values_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_f32_t scores[nk_attention_mx_tile_neon_k];
+    nk_u8_t const *query_row_codes[nk_attention_mx_rows_neon_k], *query_row_scales[nk_attention_mx_rows_neon_k];
+    nk_f32_t rebased_scale2[nk_attention_mx_rows_neon_k], running_max2[nk_attention_mx_rows_neon_k],
+        running_sum[nk_attention_mx_rows_neon_k];
+    nk_size_t key_begins[nk_attention_mx_rows_neon_k], key_ends[nk_attention_mx_rows_neon_k];
+    int rebased_scores[nk_attention_mx_rows_neon_k];
+    nk_i32_t const key_base = nk_attention_plane_base_serial_(key_exponent);
+    nk_i32_t const value_base = nk_attention_plane_base_serial_(value_exponent);
+    nk_size_t group_key_begin, group_key_end;
+    int const group_rebased = nk_attention_group_rows_mxfp6e3m2_neon_(
+        query_codes, query_scales, query_stride, query_scales_stride, depth, row_tokens, row_heads, group_rows,
+        key_exponent, key_base, scale2, band, position_offset, position_count, query_row_codes, query_row_scales,
+        rebased_scale2, rebased_scores, &rebased, query_rows, output_rows, running_max2, running_sum, key_begins,
+        key_ends, &group_key_begin, &group_key_end);
+    for (nk_size_t tile_start = group_key_begin; tile_start < group_key_end; tile_start += tile_capacity) {
+        nk_size_t const tile_length = nk_min_of_two(tile_capacity, group_key_end - tile_start);
+        nk_byte_t const *keys_rows = keys_plane + tile_start * row_bytes;
+        nk_byte_t const *values_rows = values_plane + tile_start * row_bytes;
+        // Each key and value tile widens once, then serves every query row of the group
+        if (group_rebased)
+            nk_attention_widen_rows_mxfp6e3m2_neon_(keys_rows, row_bytes, tile_length, depth, key_base, keys_tile);
+        if (value_exponent != nk_attention_raw_plane_k)
+            nk_attention_widen_rows_mxfp6e3m2_neon_(values_rows, row_bytes, tile_length, depth, value_base,
+                                                    values_tile);
+        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
+            nk_attention_tile_mxfp6e3m2_neonbfdot_(
+                query_rows[group_row], query_row_codes[group_row], query_row_scales[group_row],
+                rebased_scores[group_row], rebased_scale2[group_row], scale2, keys_rows, values_rows, keys_tile,
+                values_tile, tile_start, tile_length, key_begins[group_row], key_ends[group_row], key_exponent,
+                value_exponent, depth, row_bytes, scores, output_rows[group_row], &running_max2[group_row],
+                &running_sum[group_row]);
+    }
+    // BF16 value tiles left each row's channels in BFMLAL's even-odd order
+    if (value_exponent != nk_attention_raw_plane_k)
+        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
+            nk_attention_interleave_row_neonbfdot_(output_rows[group_row], depth);
+    for (nk_size_t group_row = 0; group_row < group_rows; group_row++) {
+        nk_size_t const token = row_tokens[group_row], head_idx = row_heads[group_row];
+        nk_attention_store_row_scaled_neon_(output + token * output_stride_floats + head_idx * depth,
+                                            output_rows[group_row], depth,
+                                            running_sum[group_row] > 0 ? 1 / running_sum[group_row] : 0, value_base);
+        if (log_sum_exp)
+            log_sum_exp[token * head_count + head_idx] = nk_attention_log_sum_exp_serial_(running_max2[group_row],
+                                                                                          running_sum[group_row]);
+    }
+}
+
+/** Attends the @p group_rows MXFP8E4M3 query rows of @p row_tokens and @p row_heads, whose heads
+ *  share one cached key and value plane pair, each token at key position @p position_offset past
+ *  its index: each 32-key tile widens to BF16 once for every row, then it stores the outputs and
+ *  log-sum-exps of every row. */
+NUMKONG_INLINE void nk_attention_group_mxfp8e4m3_neonbfdot_(
+    nk_u8_t const *query_codes, nk_u8_t const *query_scales, nk_size_t query_stride, nk_size_t query_scales_stride,
+    nk_size_t head_count, nk_size_t depth, nk_size_t const *row_tokens, nk_size_t const *row_heads,
+    nk_size_t group_rows, nk_byte_t const *keys_plane, nk_byte_t const *values_plane, nk_size_t row_bytes,
+    nk_i8_t key_exponent, nk_i8_t value_exponent, nk_f32_t scale2, nk_diagonal_band_t band, nk_i64_t position_offset,
+    nk_size_t position_count, nk_f32_t *output, nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
+    nk_size_t const tile_capacity = nk_attention_mx_tile_neon_k;
+    // The rebased query rows, then each tile's keys and values widened to BF16 once for every row
+    nk_align_(64) nk_f32_t rebased[nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t query_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_f32_t output_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t keys_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t values_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_f32_t scores[nk_attention_mx_tile_neon_k];
+    nk_u8_t const *query_row_codes[nk_attention_mx_rows_neon_k], *query_row_scales[nk_attention_mx_rows_neon_k];
+    nk_f32_t rebased_scale2[nk_attention_mx_rows_neon_k], running_max2[nk_attention_mx_rows_neon_k],
+        running_sum[nk_attention_mx_rows_neon_k];
+    nk_size_t key_begins[nk_attention_mx_rows_neon_k], key_ends[nk_attention_mx_rows_neon_k];
+    int rebased_scores[nk_attention_mx_rows_neon_k];
+    nk_i32_t const key_base = nk_attention_plane_base_serial_(key_exponent);
+    nk_i32_t const value_base = nk_attention_plane_base_serial_(value_exponent);
+    nk_size_t group_key_begin, group_key_end;
+    int const group_rebased = nk_attention_group_rows_mxfp8e4m3_neon_(
+        query_codes, query_scales, query_stride, query_scales_stride, depth, row_tokens, row_heads, group_rows,
+        key_exponent, key_base, scale2, band, position_offset, position_count, query_row_codes, query_row_scales,
+        rebased_scale2, rebased_scores, &rebased, query_rows, output_rows, running_max2, running_sum, key_begins,
+        key_ends, &group_key_begin, &group_key_end);
+    for (nk_size_t tile_start = group_key_begin; tile_start < group_key_end; tile_start += tile_capacity) {
+        nk_size_t const tile_length = nk_min_of_two(tile_capacity, group_key_end - tile_start);
+        nk_byte_t const *keys_rows = keys_plane + tile_start * row_bytes;
+        nk_byte_t const *values_rows = values_plane + tile_start * row_bytes;
+        // Each key and value tile widens once, then serves every query row of the group
+        if (group_rebased)
+            nk_attention_widen_rows_mxfp8e4m3_neon_(keys_rows, row_bytes, tile_length, depth, key_base, keys_tile);
+        if (value_exponent != nk_attention_raw_plane_k)
+            nk_attention_widen_rows_mxfp8e4m3_neon_(values_rows, row_bytes, tile_length, depth, value_base,
+                                                    values_tile);
+        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
+            nk_attention_tile_mxfp8e4m3_neonbfdot_(
+                query_rows[group_row], query_row_codes[group_row], query_row_scales[group_row],
+                rebased_scores[group_row], rebased_scale2[group_row], scale2, keys_rows, values_rows, keys_tile,
+                values_tile, tile_start, tile_length, key_begins[group_row], key_ends[group_row], key_exponent,
+                value_exponent, depth, row_bytes, scores, output_rows[group_row], &running_max2[group_row],
+                &running_sum[group_row]);
+    }
+    // BF16 value tiles left each row's channels in BFMLAL's even-odd order
+    if (value_exponent != nk_attention_raw_plane_k)
+        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
+            nk_attention_interleave_row_neonbfdot_(output_rows[group_row], depth);
+    for (nk_size_t group_row = 0; group_row < group_rows; group_row++) {
+        nk_size_t const token = row_tokens[group_row], head_idx = row_heads[group_row];
+        nk_attention_store_row_scaled_neon_(output + token * output_stride_floats + head_idx * depth,
+                                            output_rows[group_row], depth,
+                                            running_sum[group_row] > 0 ? 1 / running_sum[group_row] : 0, value_base);
+        if (log_sum_exp)
+            log_sum_exp[token * head_count + head_idx] = nk_attention_log_sum_exp_serial_(running_max2[group_row],
+                                                                                          running_sum[group_row]);
+    }
+}
+
+/** Attends the @p group_rows MXFP8E5M2 query rows of @p row_tokens and @p row_heads, whose heads
+ *  share one cached key and value plane pair, each token at key position @p position_offset past
+ *  its index: each 32-key tile widens to BF16 once for every row, then it stores the outputs and
+ *  log-sum-exps of every row. */
+NUMKONG_INLINE void nk_attention_group_mxfp8e5m2_neonbfdot_(
+    nk_u8_t const *query_codes, nk_u8_t const *query_scales, nk_size_t query_stride, nk_size_t query_scales_stride,
+    nk_size_t head_count, nk_size_t depth, nk_size_t const *row_tokens, nk_size_t const *row_heads,
+    nk_size_t group_rows, nk_byte_t const *keys_plane, nk_byte_t const *values_plane, nk_size_t row_bytes,
+    nk_i8_t key_exponent, nk_i8_t value_exponent, nk_f32_t scale2, nk_diagonal_band_t band, nk_i64_t position_offset,
+    nk_size_t position_count, nk_f32_t *output, nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
+    nk_size_t const tile_capacity = nk_attention_mx_tile_neon_k;
+    // The rebased query rows, then each tile's keys and values widened to BF16 once for every row
+    nk_align_(64) nk_f32_t rebased[nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t query_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_f32_t output_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t keys_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_u16_t values_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
+    nk_align_(64) nk_f32_t scores[nk_attention_mx_tile_neon_k];
+    nk_u8_t const *query_row_codes[nk_attention_mx_rows_neon_k], *query_row_scales[nk_attention_mx_rows_neon_k];
+    nk_f32_t rebased_scale2[nk_attention_mx_rows_neon_k], running_max2[nk_attention_mx_rows_neon_k],
+        running_sum[nk_attention_mx_rows_neon_k];
+    nk_size_t key_begins[nk_attention_mx_rows_neon_k], key_ends[nk_attention_mx_rows_neon_k];
+    int rebased_scores[nk_attention_mx_rows_neon_k];
+    nk_i32_t const key_base = nk_attention_plane_base_serial_(key_exponent);
+    nk_i32_t const value_base = nk_attention_plane_base_serial_(value_exponent);
+    nk_size_t group_key_begin, group_key_end;
+    int const group_rebased = nk_attention_group_rows_mxfp8e5m2_neon_(
+        query_codes, query_scales, query_stride, query_scales_stride, depth, row_tokens, row_heads, group_rows,
+        key_exponent, key_base, scale2, band, position_offset, position_count, query_row_codes, query_row_scales,
+        rebased_scale2, rebased_scores, &rebased, query_rows, output_rows, running_max2, running_sum, key_begins,
+        key_ends, &group_key_begin, &group_key_end);
+    for (nk_size_t tile_start = group_key_begin; tile_start < group_key_end; tile_start += tile_capacity) {
+        nk_size_t const tile_length = nk_min_of_two(tile_capacity, group_key_end - tile_start);
+        nk_byte_t const *keys_rows = keys_plane + tile_start * row_bytes;
+        nk_byte_t const *values_rows = values_plane + tile_start * row_bytes;
+        // Each key and value tile widens once, then serves every query row of the group
+        if (group_rebased)
+            nk_attention_widen_rows_mxfp8e5m2_neon_(keys_rows, row_bytes, tile_length, depth, key_base, keys_tile);
+        if (value_exponent != nk_attention_raw_plane_k)
+            nk_attention_widen_rows_mxfp8e5m2_neon_(values_rows, row_bytes, tile_length, depth, value_base,
+                                                    values_tile);
+        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
+            nk_attention_tile_mxfp8e5m2_neonbfdot_(
+                query_rows[group_row], query_row_codes[group_row], query_row_scales[group_row],
+                rebased_scores[group_row], rebased_scale2[group_row], scale2, keys_rows, values_rows, keys_tile,
+                values_tile, tile_start, tile_length, key_begins[group_row], key_ends[group_row], key_exponent,
+                value_exponent, depth, row_bytes, scores, output_rows[group_row], &running_max2[group_row],
+                &running_sum[group_row]);
+    }
+    // BF16 value tiles left each row's channels in BFMLAL's even-odd order
+    if (value_exponent != nk_attention_raw_plane_k)
+        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
+            nk_attention_interleave_row_neonbfdot_(output_rows[group_row], depth);
+    for (nk_size_t group_row = 0; group_row < group_rows; group_row++) {
+        nk_size_t const token = row_tokens[group_row], head_idx = row_heads[group_row];
+        nk_attention_store_row_scaled_neon_(output + token * output_stride_floats + head_idx * depth,
+                                            output_rows[group_row], depth,
+                                            running_sum[group_row] > 0 ? 1 / running_sum[group_row] : 0, value_base);
+        if (log_sum_exp)
+            log_sum_exp[token * head_count + head_idx] = nk_attention_log_sum_exp_serial_(running_max2[group_row],
+                                                                                          running_sum[group_row]);
+    }
+}
+
 #if NUMKONG_TARGET_NEONBFDOT
 #if NUMKONG_FAMILY_ATTENTION
 
@@ -1957,69 +2276,6 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp4_neonbfdot(nk_size_t 
     return nk_success_k;
 }
 
-/** Attends the @p group_rows MXFP4 query rows of @p row_tokens and @p row_heads, whose heads
- *  share one cached key and value plane pair, each token at key position @p position_offset past
- *  its index: each 32-key tile widens to BF16 once for every row, then it stores the outputs and
- *  log-sum-exps of every row. */
-NUMKONG_INLINE void nk_attention_group_mxfp4_neonbfdot_(
-    nk_u8_t const *query_codes, nk_u8_t const *query_scales, nk_size_t query_stride, nk_size_t query_scales_stride,
-    nk_size_t head_count, nk_size_t depth, nk_size_t const *row_tokens, nk_size_t const *row_heads,
-    nk_size_t group_rows, nk_byte_t const *keys_plane, nk_byte_t const *values_plane, nk_size_t row_bytes,
-    nk_i8_t key_exponent, nk_i8_t value_exponent, nk_f32_t scale2, nk_diagonal_band_t band, nk_i64_t position_offset,
-    nk_size_t position_count, nk_f32_t *output, nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
-    nk_size_t const tile_capacity = nk_attention_mx_tile_neon_k;
-    // The rebased query rows, then each tile's keys and values widened to BF16 once for every row
-    nk_align_(64) nk_f32_t rebased[nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t query_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_f32_t output_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t keys_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t values_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_f32_t scores[nk_attention_mx_tile_neon_k];
-    nk_u8_t const *query_row_codes[nk_attention_mx_rows_neon_k], *query_row_scales[nk_attention_mx_rows_neon_k];
-    nk_f32_t rebased_scale2[nk_attention_mx_rows_neon_k], running_max2[nk_attention_mx_rows_neon_k],
-        running_sum[nk_attention_mx_rows_neon_k];
-    nk_size_t key_begins[nk_attention_mx_rows_neon_k], key_ends[nk_attention_mx_rows_neon_k];
-    int rebased_scores[nk_attention_mx_rows_neon_k];
-    nk_i32_t const key_base = nk_attention_plane_base_serial_(key_exponent);
-    nk_i32_t const value_base = nk_attention_plane_base_serial_(value_exponent);
-    nk_size_t group_key_begin, group_key_end;
-    int const group_rebased = nk_attention_group_rows_mxfp4_neon_(
-        query_codes, query_scales, query_stride, query_scales_stride, depth, row_tokens, row_heads, group_rows,
-        key_exponent, key_base, scale2, band, position_offset, position_count, query_row_codes, query_row_scales,
-        rebased_scale2, rebased_scores, &rebased, query_rows, output_rows, running_max2, running_sum, key_begins,
-        key_ends, &group_key_begin, &group_key_end);
-    for (nk_size_t tile_start = group_key_begin; tile_start < group_key_end; tile_start += tile_capacity) {
-        nk_size_t const tile_length = nk_min_of_two(tile_capacity, group_key_end - tile_start);
-        nk_byte_t const *keys_rows = keys_plane + tile_start * row_bytes;
-        nk_byte_t const *values_rows = values_plane + tile_start * row_bytes;
-        // Each key and value tile widens once, then serves every query row of the group
-        if (group_rebased)
-            nk_attention_widen_rows_mxfp4_neon_(keys_rows, row_bytes, tile_length, depth, key_base, keys_tile);
-        if (value_exponent != nk_attention_raw_plane_k)
-            nk_attention_widen_rows_mxfp4_neon_(values_rows, row_bytes, tile_length, depth, value_base, values_tile);
-        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
-            nk_attention_tile_mxfp4_neonbfdot_(
-                query_rows[group_row], query_row_codes[group_row], query_row_scales[group_row],
-                rebased_scores[group_row], rebased_scale2[group_row], scale2, keys_rows, values_rows, keys_tile,
-                values_tile, tile_start, tile_length, key_begins[group_row], key_ends[group_row], key_exponent,
-                value_exponent, depth, row_bytes, scores, output_rows[group_row], &running_max2[group_row],
-                &running_sum[group_row]);
-    }
-    // BF16 value tiles left each row's channels in BFMLAL's even-odd order
-    if (value_exponent != nk_attention_raw_plane_k)
-        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
-            nk_attention_interleave_row_neonbfdot_(output_rows[group_row], depth);
-    for (nk_size_t group_row = 0; group_row < group_rows; group_row++) {
-        nk_size_t const token = row_tokens[group_row], head_idx = row_heads[group_row];
-        nk_attention_store_row_scaled_neon_(output + token * output_stride_floats + head_idx * depth,
-                                            output_rows[group_row], depth,
-                                            running_sum[group_row] > 0 ? 1 / running_sum[group_row] : 0, value_base);
-        if (log_sum_exp)
-            log_sum_exp[token * head_count + head_idx] = nk_attention_log_sum_exp_serial_(running_max2[group_row],
-                                                                                          running_sum[group_row]);
-    }
-}
-
 NUMKONG_API nk_status_t nk_attention_packed_mxfp4_neonbfdot(
     nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
     nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
@@ -2193,70 +2449,6 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e2m3_neonbfdot(
         nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
     nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
-}
-
-/** Attends the @p group_rows MXFP6E2M3 query rows of @p row_tokens and @p row_heads, whose heads
- *  share one cached key and value plane pair, each token at key position @p position_offset past
- *  its index: each 32-key tile widens to BF16 once for every row, then it stores the outputs and
- *  log-sum-exps of every row. */
-NUMKONG_INLINE void nk_attention_group_mxfp6e2m3_neonbfdot_(
-    nk_u8_t const *query_codes, nk_u8_t const *query_scales, nk_size_t query_stride, nk_size_t query_scales_stride,
-    nk_size_t head_count, nk_size_t depth, nk_size_t const *row_tokens, nk_size_t const *row_heads,
-    nk_size_t group_rows, nk_byte_t const *keys_plane, nk_byte_t const *values_plane, nk_size_t row_bytes,
-    nk_i8_t key_exponent, nk_i8_t value_exponent, nk_f32_t scale2, nk_diagonal_band_t band, nk_i64_t position_offset,
-    nk_size_t position_count, nk_f32_t *output, nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
-    nk_size_t const tile_capacity = nk_attention_mx_tile_neon_k;
-    // The rebased query rows, then each tile's keys and values widened to BF16 once for every row
-    nk_align_(64) nk_f32_t rebased[nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t query_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_f32_t output_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t keys_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t values_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_f32_t scores[nk_attention_mx_tile_neon_k];
-    nk_u8_t const *query_row_codes[nk_attention_mx_rows_neon_k], *query_row_scales[nk_attention_mx_rows_neon_k];
-    nk_f32_t rebased_scale2[nk_attention_mx_rows_neon_k], running_max2[nk_attention_mx_rows_neon_k],
-        running_sum[nk_attention_mx_rows_neon_k];
-    nk_size_t key_begins[nk_attention_mx_rows_neon_k], key_ends[nk_attention_mx_rows_neon_k];
-    int rebased_scores[nk_attention_mx_rows_neon_k];
-    nk_i32_t const key_base = nk_attention_plane_base_serial_(key_exponent);
-    nk_i32_t const value_base = nk_attention_plane_base_serial_(value_exponent);
-    nk_size_t group_key_begin, group_key_end;
-    int const group_rebased = nk_attention_group_rows_mxfp6e2m3_neon_(
-        query_codes, query_scales, query_stride, query_scales_stride, depth, row_tokens, row_heads, group_rows,
-        key_exponent, key_base, scale2, band, position_offset, position_count, query_row_codes, query_row_scales,
-        rebased_scale2, rebased_scores, &rebased, query_rows, output_rows, running_max2, running_sum, key_begins,
-        key_ends, &group_key_begin, &group_key_end);
-    for (nk_size_t tile_start = group_key_begin; tile_start < group_key_end; tile_start += tile_capacity) {
-        nk_size_t const tile_length = nk_min_of_two(tile_capacity, group_key_end - tile_start);
-        nk_byte_t const *keys_rows = keys_plane + tile_start * row_bytes;
-        nk_byte_t const *values_rows = values_plane + tile_start * row_bytes;
-        // Each key and value tile widens once, then serves every query row of the group
-        if (group_rebased)
-            nk_attention_widen_rows_mxfp6e2m3_neon_(keys_rows, row_bytes, tile_length, depth, key_base, keys_tile);
-        if (value_exponent != nk_attention_raw_plane_k)
-            nk_attention_widen_rows_mxfp6e2m3_neon_(values_rows, row_bytes, tile_length, depth, value_base,
-                                                    values_tile);
-        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
-            nk_attention_tile_mxfp6e2m3_neonbfdot_(
-                query_rows[group_row], query_row_codes[group_row], query_row_scales[group_row],
-                rebased_scores[group_row], rebased_scale2[group_row], scale2, keys_rows, values_rows, keys_tile,
-                values_tile, tile_start, tile_length, key_begins[group_row], key_ends[group_row], key_exponent,
-                value_exponent, depth, row_bytes, scores, output_rows[group_row], &running_max2[group_row],
-                &running_sum[group_row]);
-    }
-    // BF16 value tiles left each row's channels in BFMLAL's even-odd order
-    if (value_exponent != nk_attention_raw_plane_k)
-        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
-            nk_attention_interleave_row_neonbfdot_(output_rows[group_row], depth);
-    for (nk_size_t group_row = 0; group_row < group_rows; group_row++) {
-        nk_size_t const token = row_tokens[group_row], head_idx = row_heads[group_row];
-        nk_attention_store_row_scaled_neon_(output + token * output_stride_floats + head_idx * depth,
-                                            output_rows[group_row], depth,
-                                            running_sum[group_row] > 0 ? 1 / running_sum[group_row] : 0, value_base);
-        if (log_sum_exp)
-            log_sum_exp[token * head_count + head_idx] = nk_attention_log_sum_exp_serial_(running_max2[group_row],
-                                                                                          running_sum[group_row]);
-    }
 }
 
 NUMKONG_API nk_status_t nk_attention_packed_mxfp6e2m3_neonbfdot(
@@ -2434,70 +2626,6 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e3m2_neonbfdot(
     return nk_success_k;
 }
 
-/** Attends the @p group_rows MXFP6E3M2 query rows of @p row_tokens and @p row_heads, whose heads
- *  share one cached key and value plane pair, each token at key position @p position_offset past
- *  its index: each 32-key tile widens to BF16 once for every row, then it stores the outputs and
- *  log-sum-exps of every row. */
-NUMKONG_INLINE void nk_attention_group_mxfp6e3m2_neonbfdot_(
-    nk_u8_t const *query_codes, nk_u8_t const *query_scales, nk_size_t query_stride, nk_size_t query_scales_stride,
-    nk_size_t head_count, nk_size_t depth, nk_size_t const *row_tokens, nk_size_t const *row_heads,
-    nk_size_t group_rows, nk_byte_t const *keys_plane, nk_byte_t const *values_plane, nk_size_t row_bytes,
-    nk_i8_t key_exponent, nk_i8_t value_exponent, nk_f32_t scale2, nk_diagonal_band_t band, nk_i64_t position_offset,
-    nk_size_t position_count, nk_f32_t *output, nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
-    nk_size_t const tile_capacity = nk_attention_mx_tile_neon_k;
-    // The rebased query rows, then each tile's keys and values widened to BF16 once for every row
-    nk_align_(64) nk_f32_t rebased[nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t query_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_f32_t output_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t keys_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t values_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_f32_t scores[nk_attention_mx_tile_neon_k];
-    nk_u8_t const *query_row_codes[nk_attention_mx_rows_neon_k], *query_row_scales[nk_attention_mx_rows_neon_k];
-    nk_f32_t rebased_scale2[nk_attention_mx_rows_neon_k], running_max2[nk_attention_mx_rows_neon_k],
-        running_sum[nk_attention_mx_rows_neon_k];
-    nk_size_t key_begins[nk_attention_mx_rows_neon_k], key_ends[nk_attention_mx_rows_neon_k];
-    int rebased_scores[nk_attention_mx_rows_neon_k];
-    nk_i32_t const key_base = nk_attention_plane_base_serial_(key_exponent);
-    nk_i32_t const value_base = nk_attention_plane_base_serial_(value_exponent);
-    nk_size_t group_key_begin, group_key_end;
-    int const group_rebased = nk_attention_group_rows_mxfp6e3m2_neon_(
-        query_codes, query_scales, query_stride, query_scales_stride, depth, row_tokens, row_heads, group_rows,
-        key_exponent, key_base, scale2, band, position_offset, position_count, query_row_codes, query_row_scales,
-        rebased_scale2, rebased_scores, &rebased, query_rows, output_rows, running_max2, running_sum, key_begins,
-        key_ends, &group_key_begin, &group_key_end);
-    for (nk_size_t tile_start = group_key_begin; tile_start < group_key_end; tile_start += tile_capacity) {
-        nk_size_t const tile_length = nk_min_of_two(tile_capacity, group_key_end - tile_start);
-        nk_byte_t const *keys_rows = keys_plane + tile_start * row_bytes;
-        nk_byte_t const *values_rows = values_plane + tile_start * row_bytes;
-        // Each key and value tile widens once, then serves every query row of the group
-        if (group_rebased)
-            nk_attention_widen_rows_mxfp6e3m2_neon_(keys_rows, row_bytes, tile_length, depth, key_base, keys_tile);
-        if (value_exponent != nk_attention_raw_plane_k)
-            nk_attention_widen_rows_mxfp6e3m2_neon_(values_rows, row_bytes, tile_length, depth, value_base,
-                                                    values_tile);
-        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
-            nk_attention_tile_mxfp6e3m2_neonbfdot_(
-                query_rows[group_row], query_row_codes[group_row], query_row_scales[group_row],
-                rebased_scores[group_row], rebased_scale2[group_row], scale2, keys_rows, values_rows, keys_tile,
-                values_tile, tile_start, tile_length, key_begins[group_row], key_ends[group_row], key_exponent,
-                value_exponent, depth, row_bytes, scores, output_rows[group_row], &running_max2[group_row],
-                &running_sum[group_row]);
-    }
-    // BF16 value tiles left each row's channels in BFMLAL's even-odd order
-    if (value_exponent != nk_attention_raw_plane_k)
-        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
-            nk_attention_interleave_row_neonbfdot_(output_rows[group_row], depth);
-    for (nk_size_t group_row = 0; group_row < group_rows; group_row++) {
-        nk_size_t const token = row_tokens[group_row], head_idx = row_heads[group_row];
-        nk_attention_store_row_scaled_neon_(output + token * output_stride_floats + head_idx * depth,
-                                            output_rows[group_row], depth,
-                                            running_sum[group_row] > 0 ? 1 / running_sum[group_row] : 0, value_base);
-        if (log_sum_exp)
-            log_sum_exp[token * head_count + head_idx] = nk_attention_log_sum_exp_serial_(running_max2[group_row],
-                                                                                          running_sum[group_row]);
-    }
-}
-
 NUMKONG_API nk_status_t nk_attention_packed_mxfp6e3m2_neonbfdot(
     nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
     nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
@@ -2671,70 +2799,6 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e4m3_neonbfdot(
         nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
     nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_success_k;
-}
-
-/** Attends the @p group_rows MXFP8E4M3 query rows of @p row_tokens and @p row_heads, whose heads
- *  share one cached key and value plane pair, each token at key position @p position_offset past
- *  its index: each 32-key tile widens to BF16 once for every row, then it stores the outputs and
- *  log-sum-exps of every row. */
-NUMKONG_INLINE void nk_attention_group_mxfp8e4m3_neonbfdot_(
-    nk_u8_t const *query_codes, nk_u8_t const *query_scales, nk_size_t query_stride, nk_size_t query_scales_stride,
-    nk_size_t head_count, nk_size_t depth, nk_size_t const *row_tokens, nk_size_t const *row_heads,
-    nk_size_t group_rows, nk_byte_t const *keys_plane, nk_byte_t const *values_plane, nk_size_t row_bytes,
-    nk_i8_t key_exponent, nk_i8_t value_exponent, nk_f32_t scale2, nk_diagonal_band_t band, nk_i64_t position_offset,
-    nk_size_t position_count, nk_f32_t *output, nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
-    nk_size_t const tile_capacity = nk_attention_mx_tile_neon_k;
-    // The rebased query rows, then each tile's keys and values widened to BF16 once for every row
-    nk_align_(64) nk_f32_t rebased[nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t query_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_f32_t output_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t keys_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t values_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_f32_t scores[nk_attention_mx_tile_neon_k];
-    nk_u8_t const *query_row_codes[nk_attention_mx_rows_neon_k], *query_row_scales[nk_attention_mx_rows_neon_k];
-    nk_f32_t rebased_scale2[nk_attention_mx_rows_neon_k], running_max2[nk_attention_mx_rows_neon_k],
-        running_sum[nk_attention_mx_rows_neon_k];
-    nk_size_t key_begins[nk_attention_mx_rows_neon_k], key_ends[nk_attention_mx_rows_neon_k];
-    int rebased_scores[nk_attention_mx_rows_neon_k];
-    nk_i32_t const key_base = nk_attention_plane_base_serial_(key_exponent);
-    nk_i32_t const value_base = nk_attention_plane_base_serial_(value_exponent);
-    nk_size_t group_key_begin, group_key_end;
-    int const group_rebased = nk_attention_group_rows_mxfp8e4m3_neon_(
-        query_codes, query_scales, query_stride, query_scales_stride, depth, row_tokens, row_heads, group_rows,
-        key_exponent, key_base, scale2, band, position_offset, position_count, query_row_codes, query_row_scales,
-        rebased_scale2, rebased_scores, &rebased, query_rows, output_rows, running_max2, running_sum, key_begins,
-        key_ends, &group_key_begin, &group_key_end);
-    for (nk_size_t tile_start = group_key_begin; tile_start < group_key_end; tile_start += tile_capacity) {
-        nk_size_t const tile_length = nk_min_of_two(tile_capacity, group_key_end - tile_start);
-        nk_byte_t const *keys_rows = keys_plane + tile_start * row_bytes;
-        nk_byte_t const *values_rows = values_plane + tile_start * row_bytes;
-        // Each key and value tile widens once, then serves every query row of the group
-        if (group_rebased)
-            nk_attention_widen_rows_mxfp8e4m3_neon_(keys_rows, row_bytes, tile_length, depth, key_base, keys_tile);
-        if (value_exponent != nk_attention_raw_plane_k)
-            nk_attention_widen_rows_mxfp8e4m3_neon_(values_rows, row_bytes, tile_length, depth, value_base,
-                                                    values_tile);
-        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
-            nk_attention_tile_mxfp8e4m3_neonbfdot_(
-                query_rows[group_row], query_row_codes[group_row], query_row_scales[group_row],
-                rebased_scores[group_row], rebased_scale2[group_row], scale2, keys_rows, values_rows, keys_tile,
-                values_tile, tile_start, tile_length, key_begins[group_row], key_ends[group_row], key_exponent,
-                value_exponent, depth, row_bytes, scores, output_rows[group_row], &running_max2[group_row],
-                &running_sum[group_row]);
-    }
-    // BF16 value tiles left each row's channels in BFMLAL's even-odd order
-    if (value_exponent != nk_attention_raw_plane_k)
-        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
-            nk_attention_interleave_row_neonbfdot_(output_rows[group_row], depth);
-    for (nk_size_t group_row = 0; group_row < group_rows; group_row++) {
-        nk_size_t const token = row_tokens[group_row], head_idx = row_heads[group_row];
-        nk_attention_store_row_scaled_neon_(output + token * output_stride_floats + head_idx * depth,
-                                            output_rows[group_row], depth,
-                                            running_sum[group_row] > 0 ? 1 / running_sum[group_row] : 0, value_base);
-        if (log_sum_exp)
-            log_sum_exp[token * head_count + head_idx] = nk_attention_log_sum_exp_serial_(running_max2[group_row],
-                                                                                          running_sum[group_row]);
-    }
 }
 
 NUMKONG_API nk_status_t nk_attention_packed_mxfp8e4m3_neonbfdot(
@@ -2912,70 +2976,6 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e5m2_neonbfdot(
     return nk_success_k;
 }
 
-/** Attends the @p group_rows MXFP8E5M2 query rows of @p row_tokens and @p row_heads, whose heads
- *  share one cached key and value plane pair, each token at key position @p position_offset past
- *  its index: each 32-key tile widens to BF16 once for every row, then it stores the outputs and
- *  log-sum-exps of every row. */
-NUMKONG_INLINE void nk_attention_group_mxfp8e5m2_neonbfdot_(
-    nk_u8_t const *query_codes, nk_u8_t const *query_scales, nk_size_t query_stride, nk_size_t query_scales_stride,
-    nk_size_t head_count, nk_size_t depth, nk_size_t const *row_tokens, nk_size_t const *row_heads,
-    nk_size_t group_rows, nk_byte_t const *keys_plane, nk_byte_t const *values_plane, nk_size_t row_bytes,
-    nk_i8_t key_exponent, nk_i8_t value_exponent, nk_f32_t scale2, nk_diagonal_band_t band, nk_i64_t position_offset,
-    nk_size_t position_count, nk_f32_t *output, nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
-    nk_size_t const tile_capacity = nk_attention_mx_tile_neon_k;
-    // The rebased query rows, then each tile's keys and values widened to BF16 once for every row
-    nk_align_(64) nk_f32_t rebased[nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t query_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_f32_t output_rows[nk_attention_mx_rows_neon_k][nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t keys_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_u16_t values_tile[nk_attention_mx_tile_neon_k * nk_attention_max_depth_neonbfdot_k];
-    nk_align_(64) nk_f32_t scores[nk_attention_mx_tile_neon_k];
-    nk_u8_t const *query_row_codes[nk_attention_mx_rows_neon_k], *query_row_scales[nk_attention_mx_rows_neon_k];
-    nk_f32_t rebased_scale2[nk_attention_mx_rows_neon_k], running_max2[nk_attention_mx_rows_neon_k],
-        running_sum[nk_attention_mx_rows_neon_k];
-    nk_size_t key_begins[nk_attention_mx_rows_neon_k], key_ends[nk_attention_mx_rows_neon_k];
-    int rebased_scores[nk_attention_mx_rows_neon_k];
-    nk_i32_t const key_base = nk_attention_plane_base_serial_(key_exponent);
-    nk_i32_t const value_base = nk_attention_plane_base_serial_(value_exponent);
-    nk_size_t group_key_begin, group_key_end;
-    int const group_rebased = nk_attention_group_rows_mxfp8e5m2_neon_(
-        query_codes, query_scales, query_stride, query_scales_stride, depth, row_tokens, row_heads, group_rows,
-        key_exponent, key_base, scale2, band, position_offset, position_count, query_row_codes, query_row_scales,
-        rebased_scale2, rebased_scores, &rebased, query_rows, output_rows, running_max2, running_sum, key_begins,
-        key_ends, &group_key_begin, &group_key_end);
-    for (nk_size_t tile_start = group_key_begin; tile_start < group_key_end; tile_start += tile_capacity) {
-        nk_size_t const tile_length = nk_min_of_two(tile_capacity, group_key_end - tile_start);
-        nk_byte_t const *keys_rows = keys_plane + tile_start * row_bytes;
-        nk_byte_t const *values_rows = values_plane + tile_start * row_bytes;
-        // Each key and value tile widens once, then serves every query row of the group
-        if (group_rebased)
-            nk_attention_widen_rows_mxfp8e5m2_neon_(keys_rows, row_bytes, tile_length, depth, key_base, keys_tile);
-        if (value_exponent != nk_attention_raw_plane_k)
-            nk_attention_widen_rows_mxfp8e5m2_neon_(values_rows, row_bytes, tile_length, depth, value_base,
-                                                    values_tile);
-        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
-            nk_attention_tile_mxfp8e5m2_neonbfdot_(
-                query_rows[group_row], query_row_codes[group_row], query_row_scales[group_row],
-                rebased_scores[group_row], rebased_scale2[group_row], scale2, keys_rows, values_rows, keys_tile,
-                values_tile, tile_start, tile_length, key_begins[group_row], key_ends[group_row], key_exponent,
-                value_exponent, depth, row_bytes, scores, output_rows[group_row], &running_max2[group_row],
-                &running_sum[group_row]);
-    }
-    // BF16 value tiles left each row's channels in BFMLAL's even-odd order
-    if (value_exponent != nk_attention_raw_plane_k)
-        for (nk_size_t group_row = 0; group_row < group_rows; group_row++)
-            nk_attention_interleave_row_neonbfdot_(output_rows[group_row], depth);
-    for (nk_size_t group_row = 0; group_row < group_rows; group_row++) {
-        nk_size_t const token = row_tokens[group_row], head_idx = row_heads[group_row];
-        nk_attention_store_row_scaled_neon_(output + token * output_stride_floats + head_idx * depth,
-                                            output_rows[group_row], depth,
-                                            running_sum[group_row] > 0 ? 1 / running_sum[group_row] : 0, value_base);
-        if (log_sum_exp)
-            log_sum_exp[token * head_count + head_idx] = nk_attention_log_sum_exp_serial_(running_max2[group_row],
-                                                                                          running_sum[group_row]);
-    }
-}
-
 NUMKONG_API nk_status_t nk_attention_packed_mxfp8e5m2_neonbfdot(
     nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
     nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,
@@ -3088,6 +3088,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e5m2_neonbfdot(
         scale, band, tasks_begin, tasks_end, (nk_byte_t *)workspace);
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_ATTENTION
 
 #endif // NUMKONG_TARGET_NEONBFDOT

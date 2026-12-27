@@ -34,7 +34,6 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_SAPPHIRE // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(                                                                        \
     __attribute__((target("avx2,avx512f,avx512vl,avx512bw,avx512dq,avx512fp16,f16c,fma,bmi,bmi2"))), \
@@ -43,16 +42,6 @@ extern "C" {
 #pragma GCC push_options
 #pragma GCC target("avx2", "avx512f", "avx512vl", "avx512bw", "avx512dq", "avx512fp16", "f16c", "fma", "bmi", "bmi2")
 #endif
-
-NUMKONG_API void nk_f32_to_f16_sapphire(nk_f32_t const *from, nk_f16_t *to) {
-    *(nk_u16_t *)to = (nk_u16_t)_mm_cvtsi128_si32(_mm_castph_si128(_mm_cvtss_sh(_mm_setzero_ph(), _mm_set_ss(*from))));
-}
-
-NUMKONG_API void nk_f16_to_f32_sapphire(nk_f16_t const *from, nk_f32_t *to) {
-    *to = _mm_cvtss_f32(_mm_cvtsh_ss(_mm_setzero_ps(), _mm_castsi128_ph(_mm_cvtsi32_si128(*(nk_u16_t const *)from))));
-}
-
-#pragma region Vectorized Conversions
 
 /**
  *  @brief Convert 16x e4m3 → 16x f16 via bit manipulation (AVX-512 FP16).
@@ -228,9 +217,17 @@ NUMKONG_INLINE __m128i nk_f16x16_to_e5m2x16_sapphire_(__m256h f16x16) {
     return _mm256_cvtepi16_epi8(e5m2_i16x16);
 }
 
-#pragma endregion Vectorized Conversions
+#if NUMKONG_TARGET_SAPPHIRE
 
 #pragma region Public API
+
+NUMKONG_API void nk_f32_to_f16_sapphire(nk_f32_t const *from, nk_f16_t *to) {
+    *(nk_u16_t *)to = (nk_u16_t)_mm_cvtsi128_si32(_mm_castph_si128(_mm_cvtss_sh(_mm_setzero_ph(), _mm_set_ss(*from))));
+}
+
+NUMKONG_API void nk_f16_to_f32_sapphire(nk_f16_t const *from, nk_f32_t *to) {
+    *to = _mm_cvtss_f32(_mm_cvtsh_ss(_mm_setzero_ps(), _mm_castsi128_ph(_mm_cvtsi32_si128(*(nk_u16_t const *)from))));
+}
 
 NUMKONG_API nk_status_t nk_cast_sapphire(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                          nk_size_t count, nk_stream_t stream) {
@@ -339,12 +336,13 @@ NUMKONG_API nk_status_t nk_cast_sapphire(void const *from, nk_dtype_t from_dtype
 
 #pragma endregion Public API
 
+#endif // NUMKONG_TARGET_SAPPHIRE
+
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_SAPPHIRE
 
 #if defined(__cplusplus)
 } // extern "C"

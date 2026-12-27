@@ -29,11 +29,11 @@
 
 #include "numkong/types.h"    // `nk_u8_t`
 #include "numkong/dot/v128.h" // `nk_dot2_f64x2_v128_`, `nk_dot_stable_sum_f64x2_v128_`, `nk_load_e5m2x4_to_f32x4_v128_`
-#include "numkong/reduce/v128.h" // `nk_reduce_add_i32x4_v128_`
+#include "numkong/reduce/v128.h"        // `nk_reduce_add_i32x4_v128_`
 #include "numkong/reduce/v128relaxed.h" // `nk_reduce_add_i32x4_v128_`
-#include "numkong/cast/serial.h" // `nk_partial_load_b8x16_serial_`
-#include "numkong/cast/v128.h" // `nk_load_b128_v128_`
-#include "numkong/cast/v128relaxed.h" // `nk_e4m3x4_to_f32x4_v128relaxed_`
+#include "numkong/cast/serial.h"        // `nk_partial_load_b8x16_serial_`
+#include "numkong/cast/v128.h"          // `nk_load_b128_v128_`
+#include "numkong/cast/v128relaxed.h"   // `nk_e4m3x4_to_f32x4_v128relaxed_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -1299,6 +1299,9 @@ NUMKONG_INLINE void nk_dot_ue8m0_f32x128_differences_update_v128relaxed(nk_dot_u
 
 #pragma endregion MX One To One
 
+/*  Stateful GEMM kernels for batched dot products (4-way parallel accumulation).
+ *  Used by nk_define_cross_packed_ / nk_define_cross_compensated_packed_ macros. */
+
 typedef struct nk_dot_through_f32x4_state_v128relaxed_t_ {
     v128_t sum_f32x4;
 } nk_dot_through_f32x4_state_v128relaxed_t_;
@@ -1865,17 +1868,6 @@ NUMKONG_INLINE void nk_dot_i4x32_finalize_v128relaxed(                          
     result_vec->u32s[3] = nk_reduce_add_u32x4_v128_(state_d->biased_product_sum_i32x4) - 8 * b_sums_vec->u32s[3];
 }
 
-#if NUMKONG_TARGET_V128RELAXED
-#if NUMKONG_FAMILY_DOT
-NUMKONG_API nk_status_t nk_dot_f32_v128relaxed(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
-                                               nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    *result = nk_dot_f32_widened_v128relaxed_(a, b, n);
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_DOT
-
 /** Dot product of @p n F16 pairs, each widened to F32 before the fused multiply-add. */
 NUMKONG_INLINE nk_f32_t nk_dot_f16_widened_v128relaxed_(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n) {
     v128_t sum_f32x4 = wasm_f32x4_splat(0.0f);
@@ -1900,16 +1892,6 @@ nk_dot_f16_widened_v128relaxed_cycle:
     if (count_scalars) goto nk_dot_f16_widened_v128relaxed_cycle;
     return nk_reduce_add_f32x4_v128_(sum_f32x4);
 }
-
-#if NUMKONG_FAMILY_DOT
-NUMKONG_API nk_status_t nk_dot_f16_v128relaxed(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
-                                               nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    if (stream) return nk_device_memory_mismatch_k;
-    *result = nk_dot_f16_widened_v128relaxed_(a, b, n);
-    return nk_success_k;
-}
-#endif // NUMKONG_FAMILY_DOT
 
 /** Dot product of @p n BF16 pairs, each widened to F32 before the fused multiply-add. */
 NUMKONG_INLINE nk_f32_t nk_dot_bf16_widened_v128relaxed_(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n) {
@@ -1940,7 +1922,39 @@ nk_dot_bf16_widened_v128relaxed_cycle:
     return nk_reduce_add_f32x4_v128_(sum_f32x4);
 }
 
+NUMKONG_INLINE void nk_load_e4m3x4_to_f32x4_v128relaxed_(void const *src, nk_b128_vec_t *dst) {
+    nk_b32_vec_t src_e4m3_vec;
+    src_e4m3_vec.u32 = (nk_u32_t)wasm_i32x4_extract_lane(wasm_v128_load32_zero(src), 0);
+    *dst = nk_e4m3x4_to_f32x4_v128relaxed_(src_e4m3_vec);
+}
+
+NUMKONG_INLINE void nk_partial_load_e4m3x4_to_f32x4_v128relaxed_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
+    nk_b128_vec_t src_e4m3_vec;
+    nk_partial_load_b8x16_v128_(src, &src_e4m3_vec, n);
+    nk_b32_vec_t codes_vec;
+    codes_vec.u32 = src_e4m3_vec.u32s[0];
+    *dst = nk_e4m3x4_to_f32x4_v128relaxed_(codes_vec);
+}
+
+#if NUMKONG_TARGET_V128RELAXED
 #if NUMKONG_FAMILY_DOT
+
+NUMKONG_API nk_status_t nk_dot_f32_v128relaxed(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
+                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    *result = nk_dot_f32_widened_v128relaxed_(a, b, n);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dot_f16_v128relaxed(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
+                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    if (stream) return nk_device_memory_mismatch_k;
+    *result = nk_dot_f16_widened_v128relaxed_(a, b, n);
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_dot_bf16_v128relaxed(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
@@ -2251,12 +2265,7 @@ nk_dot_e3m2_v128relaxed_cycle:
     *result = (nk_f32_t)nk_reduce_add_i32x4_v128_(sum_i32x4) / 256.0f;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
-/*  Stateful GEMM kernels for batched dot products (4-way parallel accumulation).
- *  Used by nk_define_cross_packed_ / nk_define_cross_compensated_packed_ macros. */
-
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m1_v128relaxed(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
                                                 nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
@@ -2278,23 +2287,7 @@ NUMKONG_API nk_status_t nk_dot_e2m1_v128relaxed(nk_e2m1x2_t const *a, nk_e2m1x2_
     *result = (nk_f32_t)nk_reduce_add_i32x4_v128_(state.sum_i32x4) * 0.25f;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
-NUMKONG_INLINE void nk_load_e4m3x4_to_f32x4_v128relaxed_(void const *src, nk_b128_vec_t *dst) {
-    nk_b32_vec_t src_e4m3_vec;
-    src_e4m3_vec.u32 = (nk_u32_t)wasm_i32x4_extract_lane(wasm_v128_load32_zero(src), 0);
-    *dst = nk_e4m3x4_to_f32x4_v128relaxed_(src_e4m3_vec);
-}
-
-NUMKONG_INLINE void nk_partial_load_e4m3x4_to_f32x4_v128relaxed_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
-    nk_b128_vec_t src_e4m3_vec;
-    nk_partial_load_b8x16_v128_(src, &src_e4m3_vec, n);
-    nk_b32_vec_t codes_vec;
-    codes_vec.u32 = src_e4m3_vec.u32s[0];
-    *dst = nk_e4m3x4_to_f32x4_v128relaxed_(codes_vec);
-}
-
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e4m3_v128relaxed(nk_e4m3_t const *a_scalars, nk_e4m3_t const *b_scalars,
                                                 nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
@@ -2389,9 +2382,7 @@ nk_dot_u4_v128relaxed_cycle:
     *result = (nk_u32_t)nk_reduce_add_i32x4_v128_(sum_i32x4);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_i4_v128relaxed(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_i32_t *result,
                                               nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
@@ -2470,9 +2461,7 @@ NUMKONG_API nk_status_t nk_dot_i4_v128relaxed(nk_i4x2_t const *a, nk_i4x2_t cons
     *result = (nk_i32_t)(cd_total - 8 * (cx_total + dx_total) + 64 * n_simd_elements + tail_dot);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_f32c_v128relaxed(nk_f32c_t const *a_pairs, nk_f32c_t const *b_pairs,
                                                 nk_size_t count_pairs, nk_f64c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
@@ -2585,9 +2574,7 @@ NUMKONG_API nk_status_t nk_vdot_f64c_v128relaxed(nk_f64c_t const *a_pairs, nk_f6
     result->imag = nk_dot_stable_sum_f64x2_v128_(sum_imag_f64x2, compensation_imag_f64x2);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_nvfp4_v128relaxed(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                  nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
@@ -2613,9 +2600,7 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_v128relaxed(nk_nvfp4_cref_t const *a, nk_nv
     *result = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOT
 
-#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_mxfp4_v128relaxed(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                                  nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
@@ -2763,9 +2748,11 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_v128relaxed(nk_mxfp8e5m2_cref_t const *
     *result = sums_vec.f32s[0];
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_DOT
 
 #if NUMKONG_FAMILY_REDUCE
+
 NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_v128relaxed(        //
     nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
@@ -2794,6 +2781,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_v128relaxed(        //
     *sumsq_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], data->tensor_scale, data->tensor_scale);
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_REDUCE
 
 #endif // NUMKONG_TARGET_V128RELAXED

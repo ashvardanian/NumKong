@@ -3910,9 +3910,134 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u1_neon_( //
     *sum_ptr = sum, *sumsq_ptr = sum;
 }
 
-#if NUMKONG_TARGET_NEON
+/** Maps F16 or BF16 bits onto I16, so integer order follows the sign-magnitude float order. */
+NUMKONG_INLINE int16x8_t nk_fp16x8_to_comparable_i16x8_neon_(uint16x8_t raw_u16x8) {
+    uint16x8_t sign_u16x8 = vreinterpretq_u16_s16(vshrq_n_s16(vreinterpretq_s16_u16(raw_u16x8), 15));
 
+    return vreinterpretq_s16_u16(veorq_u16(raw_u16x8, vshrq_n_u16(sign_u16x8, 1)));
+}
+
+/** Finds the earliest position of @p value, from lane extrema and the cycles that set them. */
+NUMKONG_INLINE nk_size_t nk_reduce_earliest_i16x8_neon_(int16x8_t extrema_i16x8, uint16x8_t cycles_u16x8,
+                                                        nk_i16_t value) {
+    uint16x8_t value_match_u16x8 = vceqq_s16(extrema_i16x8, vdupq_n_s16(value));
+    nk_u16_t cycle = vminvq_u16(vbslq_u16(value_match_u16x8, cycles_u16x8, vdupq_n_u16(0xFFFF)));
+    uint16x8_t both_match_u16x8 = vandq_u16(value_match_u16x8, vceqq_u16(cycles_u16x8, vdupq_n_u16(cycle)));
+    uint16x8_t lane_indices_u16x8 = vcombine_u16(vreinterpret_u16_u64(vcreate_u64(0x0003000200010000ULL)),
+                                                 vreinterpret_u16_u64(vcreate_u64(0x0007000600050004ULL)));
+    nk_u16_t lane = vminvq_u16(vbslq_u16(both_match_u16x8, lane_indices_u16x8, vdupq_n_u16(0xFFFF)));
+
+    return (nk_size_t)cycle * 8 + (nk_size_t)lane;
+}
+
+/** Scans F16 or BF16 values, which differ only in where NaNs start, past @p infinity_bits . */
+NUMKONG_INLINE void nk_reduce_minmax_contiguous_fp16_neon_(            //
+    nk_u16_t const *data_ptr, nk_size_t count, nk_u16_t infinity_bits, //
+    nk_i16_t *min_value_ptr, nk_size_t *min_index_ptr,                 //
+    nk_i16_t *max_value_ptr, nk_size_t *max_index_ptr) {
+    int16x8_t min_i16x8 = vdupq_n_s16(NUMKONG_I16_MAX), max_i16x8 = vdupq_n_s16(NUMKONG_I16_MIN);
+    uint16x8_t min_iter_u16x8 = vdupq_n_u16(0), max_iter_u16x8 = vdupq_n_u16(0);
+    uint16x8_t iter_u16x8 = vdupq_n_u16(0), one_u16x8 = vdupq_n_u16(1);
+    uint16x8_t magnitude_mask_u16x8 = vdupq_n_u16(0x7FFF), infinity_u16x8 = vdupq_n_u16(infinity_bits);
+    uint16x8_t lane_indices_u16x8 = vcombine_u16(vreinterpret_u16_u64(vcreate_u64(0x0003000200010000ULL)),
+                                                 vreinterpret_u16_u64(vcreate_u64(0x0007000600050004ULL)));
+    for (nk_size_t idx = 0; idx < count; idx += 8) {
+        nk_size_t const remaining = count - idx;
+        uint16x8_t raw_u16x8, valid_u16x8;
+        if (remaining >= 8) raw_u16x8 = vld1q_u16(data_ptr + idx), valid_u16x8 = vdupq_n_u16(0xFFFF);
+        else {
+            nk_b128_vec_t tail_vec;
+            nk_partial_load_b16x8_neon_(data_ptr + idx, &tail_vec, remaining);
+            raw_u16x8 = tail_vec.u16x8, valid_u16x8 = vcltq_u16(lane_indices_u16x8, vdupq_n_u16((nk_u16_t)remaining));
+        }
+        valid_u16x8 = vandq_u16(valid_u16x8, vcleq_u16(vandq_u16(raw_u16x8, magnitude_mask_u16x8), infinity_u16x8));
+        int16x8_t data_i16x8 = nk_fp16x8_to_comparable_i16x8_neon_(raw_u16x8);
+        uint16x8_t less_u16x8 = vandq_u16(vcltq_s16(data_i16x8, min_i16x8), valid_u16x8);
+        uint16x8_t greater_u16x8 = vandq_u16(vcgtq_s16(data_i16x8, max_i16x8), valid_u16x8);
+        min_i16x8 = vbslq_s16(less_u16x8, data_i16x8, min_i16x8);
+        max_i16x8 = vbslq_s16(greater_u16x8, data_i16x8, max_i16x8);
+        min_iter_u16x8 = vbslq_u16(less_u16x8, iter_u16x8, min_iter_u16x8);
+        max_iter_u16x8 = vbslq_u16(greater_u16x8, iter_u16x8, max_iter_u16x8);
+        iter_u16x8 = vaddq_u16(iter_u16x8, one_u16x8);
+    }
+    nk_i16_t min_value = vminvq_s16(min_i16x8), max_value = vmaxvq_s16(max_i16x8);
+    *min_value_ptr = min_value, *max_value_ptr = max_value;
+    // Infinities map inside both sentinels, so a sentinel on both sides means every value was NaN
+    if (min_value == NUMKONG_I16_MAX && max_value == NUMKONG_I16_MIN) {
+        *min_index_ptr = NUMKONG_SIZE_MAX, *max_index_ptr = NUMKONG_SIZE_MAX;
+        return;
+    }
+    *min_index_ptr = nk_reduce_earliest_i16x8_neon_(min_i16x8, min_iter_u16x8, min_value);
+    *max_index_ptr = nk_reduce_earliest_i16x8_neon_(max_i16x8, max_iter_u16x8, max_value);
+}
+
+/** Folds chunks of nonzero @p count values, leaving comparable extrema and global indices. */
+NUMKONG_INLINE void nk_reduce_minmax_chunked_fp16_neon_(               //
+    nk_u16_t const *data_ptr, nk_size_t count, nk_u16_t infinity_bits, //
+    nk_i16_t *min_value_ptr, nk_size_t *min_index_ptr,                 //
+    nk_i16_t *max_value_ptr, nk_size_t *max_index_ptr) {
+    nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1) * 8;
+    *min_value_ptr = NUMKONG_I16_MAX, *min_index_ptr = NUMKONG_SIZE_MAX;
+    *max_value_ptr = NUMKONG_I16_MIN, *max_index_ptr = NUMKONG_SIZE_MAX;
+    for (nk_size_t start = 0; start < count; start += chunk_limit) {
+        nk_size_t const chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
+        nk_i16_t min_value, max_value;
+        nk_size_t min_index, max_index;
+        nk_reduce_minmax_contiguous_fp16_neon_(data_ptr + start, chunk_count, infinity_bits, &min_value, &min_index,
+                                               &max_value, &max_index);
+        if (min_index == NUMKONG_SIZE_MAX) continue;
+        if (*min_index_ptr == NUMKONG_SIZE_MAX || min_value < *min_value_ptr)
+            *min_value_ptr = min_value, *min_index_ptr = start + min_index;
+        if (*max_index_ptr == NUMKONG_SIZE_MAX || max_value > *max_value_ptr)
+            *max_value_ptr = max_value, *max_index_ptr = start + max_index;
+    }
+}
+
+/** Sums @c bf16 values and their squares in f32 lanes, four values per step. */
+NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_neon_( //
+    nk_bf16_t const *data_ptr, nk_size_t count,              //
+    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
+    float32x4_t sum_f32x4 = vdupq_n_f32(0), sumsq_f32x4 = vdupq_n_f32(0);
+    nk_size_t index = 0;
+    for (; index + 4 <= count; index += 4) {
+        float32x4_t const values_f32x4 = nk_load_bf16x4_as_f32_neon_(data_ptr + index);
+        sum_f32x4 = vaddq_f32(sum_f32x4, values_f32x4);
+        sumsq_f32x4 = vfmaq_f32(sumsq_f32x4, values_f32x4, values_f32x4);
+    }
+    if (index < count) {
+        nk_b64_vec_t tail_vec;
+        nk_partial_load_b16x4_neon_(data_ptr + index, &tail_vec, count - index);
+        float32x4_t const values_f32x4 = nk_bf16x4_to_f32x4_neon_(vcreate_u16(tail_vec.u64));
+        sum_f32x4 = vaddq_f32(sum_f32x4, values_f32x4);
+        sumsq_f32x4 = vfmaq_f32(sumsq_f32x4, values_f32x4, values_f32x4);
+    }
+    *sum_ptr = vaddvq_f32(sum_f32x4), *sumsq_ptr = vaddvq_f32(sumsq_f32x4);
+}
+
+/** Sums and squares @p count BF16 values @p stride apart, in chunks the accumulators hold. */
+NUMKONG_INLINE void nk_reduce_moments_chunked_bf16_neon_(         //
+    nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
+    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
+    nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1) * 8;
+    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+    for (nk_size_t start = 0; start < count; start += chunk_limit) {
+        nk_bf16_t const *chunk_ptr = (nk_bf16_t const *)nk_advance_bytes_const_(data_ptr, start * stride);
+        nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
+        nk_f32_t sum, sumsq;
+        if (stride == sizeof(nk_bf16_t)) nk_reduce_moments_contiguous_bf16_neon_(chunk_ptr, chunk_count, &sum, &sumsq);
+        else nk_reduce_moments_strided_bf16_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
+        if (chunk_count == count && nk_reduce_moments_in_range_bf16_serial_(sumsq, count)) {
+            *sum_ptr = sum, *sumsq_ptr = sumsq;
+            return;
+        }
+        nk_reduce_fixed_moments_add_chunk_bf16_serial_(&moments, chunk_ptr, chunk_count, stride, sum, sumsq);
+    }
+    nk_reduce_moments_finish_bf16_serial_(&moments, data_ptr, count, stride, sum_ptr, sumsq_ptr);
+}
+
+#if NUMKONG_TARGET_NEON
 #if NUMKONG_FAMILY_REDUCE
+
 NUMKONG_API nk_status_t nk_reduce_moments_f32_neon(              //
     nk_f32_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f64_t *sum_ptr, nk_f64_t *sumsq_ptr, nk_stream_t stream) {
@@ -4256,89 +4381,6 @@ NUMKONG_API nk_status_t nk_reduce_moments_f16_neon(              //
     return nk_success_k;
 }
 
-/** Maps F16 or BF16 bits onto I16, so integer order follows the sign-magnitude float order. */
-NUMKONG_INLINE int16x8_t nk_fp16x8_to_comparable_i16x8_neon_(uint16x8_t raw_u16x8) {
-    uint16x8_t sign_u16x8 = vreinterpretq_u16_s16(vshrq_n_s16(vreinterpretq_s16_u16(raw_u16x8), 15));
-
-    return vreinterpretq_s16_u16(veorq_u16(raw_u16x8, vshrq_n_u16(sign_u16x8, 1)));
-}
-
-/** Finds the earliest position of @p value, from lane extrema and the cycles that set them. */
-NUMKONG_INLINE nk_size_t nk_reduce_earliest_i16x8_neon_(int16x8_t extrema_i16x8, uint16x8_t cycles_u16x8,
-                                                        nk_i16_t value) {
-    uint16x8_t value_match_u16x8 = vceqq_s16(extrema_i16x8, vdupq_n_s16(value));
-    nk_u16_t cycle = vminvq_u16(vbslq_u16(value_match_u16x8, cycles_u16x8, vdupq_n_u16(0xFFFF)));
-    uint16x8_t both_match_u16x8 = vandq_u16(value_match_u16x8, vceqq_u16(cycles_u16x8, vdupq_n_u16(cycle)));
-    uint16x8_t lane_indices_u16x8 = vcombine_u16(vreinterpret_u16_u64(vcreate_u64(0x0003000200010000ULL)),
-                                                 vreinterpret_u16_u64(vcreate_u64(0x0007000600050004ULL)));
-    nk_u16_t lane = vminvq_u16(vbslq_u16(both_match_u16x8, lane_indices_u16x8, vdupq_n_u16(0xFFFF)));
-
-    return (nk_size_t)cycle * 8 + (nk_size_t)lane;
-}
-
-/** Scans F16 or BF16 values, which differ only in where NaNs start, past @p infinity_bits . */
-NUMKONG_INLINE void nk_reduce_minmax_contiguous_fp16_neon_(            //
-    nk_u16_t const *data_ptr, nk_size_t count, nk_u16_t infinity_bits, //
-    nk_i16_t *min_value_ptr, nk_size_t *min_index_ptr,                 //
-    nk_i16_t *max_value_ptr, nk_size_t *max_index_ptr) {
-    int16x8_t min_i16x8 = vdupq_n_s16(NUMKONG_I16_MAX), max_i16x8 = vdupq_n_s16(NUMKONG_I16_MIN);
-    uint16x8_t min_iter_u16x8 = vdupq_n_u16(0), max_iter_u16x8 = vdupq_n_u16(0);
-    uint16x8_t iter_u16x8 = vdupq_n_u16(0), one_u16x8 = vdupq_n_u16(1);
-    uint16x8_t magnitude_mask_u16x8 = vdupq_n_u16(0x7FFF), infinity_u16x8 = vdupq_n_u16(infinity_bits);
-    uint16x8_t lane_indices_u16x8 = vcombine_u16(vreinterpret_u16_u64(vcreate_u64(0x0003000200010000ULL)),
-                                                 vreinterpret_u16_u64(vcreate_u64(0x0007000600050004ULL)));
-    for (nk_size_t idx = 0; idx < count; idx += 8) {
-        nk_size_t const remaining = count - idx;
-        uint16x8_t raw_u16x8, valid_u16x8;
-        if (remaining >= 8) raw_u16x8 = vld1q_u16(data_ptr + idx), valid_u16x8 = vdupq_n_u16(0xFFFF);
-        else {
-            nk_b128_vec_t tail_vec;
-            nk_partial_load_b16x8_neon_(data_ptr + idx, &tail_vec, remaining);
-            raw_u16x8 = tail_vec.u16x8, valid_u16x8 = vcltq_u16(lane_indices_u16x8, vdupq_n_u16((nk_u16_t)remaining));
-        }
-        valid_u16x8 = vandq_u16(valid_u16x8, vcleq_u16(vandq_u16(raw_u16x8, magnitude_mask_u16x8), infinity_u16x8));
-        int16x8_t data_i16x8 = nk_fp16x8_to_comparable_i16x8_neon_(raw_u16x8);
-        uint16x8_t less_u16x8 = vandq_u16(vcltq_s16(data_i16x8, min_i16x8), valid_u16x8);
-        uint16x8_t greater_u16x8 = vandq_u16(vcgtq_s16(data_i16x8, max_i16x8), valid_u16x8);
-        min_i16x8 = vbslq_s16(less_u16x8, data_i16x8, min_i16x8);
-        max_i16x8 = vbslq_s16(greater_u16x8, data_i16x8, max_i16x8);
-        min_iter_u16x8 = vbslq_u16(less_u16x8, iter_u16x8, min_iter_u16x8);
-        max_iter_u16x8 = vbslq_u16(greater_u16x8, iter_u16x8, max_iter_u16x8);
-        iter_u16x8 = vaddq_u16(iter_u16x8, one_u16x8);
-    }
-    nk_i16_t min_value = vminvq_s16(min_i16x8), max_value = vmaxvq_s16(max_i16x8);
-    *min_value_ptr = min_value, *max_value_ptr = max_value;
-    // Infinities map inside both sentinels, so a sentinel on both sides means every value was NaN
-    if (min_value == NUMKONG_I16_MAX && max_value == NUMKONG_I16_MIN) {
-        *min_index_ptr = NUMKONG_SIZE_MAX, *max_index_ptr = NUMKONG_SIZE_MAX;
-        return;
-    }
-    *min_index_ptr = nk_reduce_earliest_i16x8_neon_(min_i16x8, min_iter_u16x8, min_value);
-    *max_index_ptr = nk_reduce_earliest_i16x8_neon_(max_i16x8, max_iter_u16x8, max_value);
-}
-
-/** Folds chunks of nonzero @p count values, leaving comparable extrema and global indices. */
-NUMKONG_INLINE void nk_reduce_minmax_chunked_fp16_neon_(               //
-    nk_u16_t const *data_ptr, nk_size_t count, nk_u16_t infinity_bits, //
-    nk_i16_t *min_value_ptr, nk_size_t *min_index_ptr,                 //
-    nk_i16_t *max_value_ptr, nk_size_t *max_index_ptr) {
-    nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1) * 8;
-    *min_value_ptr = NUMKONG_I16_MAX, *min_index_ptr = NUMKONG_SIZE_MAX;
-    *max_value_ptr = NUMKONG_I16_MIN, *max_index_ptr = NUMKONG_SIZE_MAX;
-    for (nk_size_t start = 0; start < count; start += chunk_limit) {
-        nk_size_t const chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
-        nk_i16_t min_value, max_value;
-        nk_size_t min_index, max_index;
-        nk_reduce_minmax_contiguous_fp16_neon_(data_ptr + start, chunk_count, infinity_bits, &min_value, &min_index,
-                                               &max_value, &max_index);
-        if (min_index == NUMKONG_SIZE_MAX) continue;
-        if (*min_index_ptr == NUMKONG_SIZE_MAX || min_value < *min_value_ptr)
-            *min_value_ptr = min_value, *min_index_ptr = start + min_index;
-        if (*max_index_ptr == NUMKONG_SIZE_MAX || max_value > *max_value_ptr)
-            *max_value_ptr = max_value, *max_index_ptr = start + max_index;
-    }
-}
-
 NUMKONG_API nk_status_t nk_reduce_minmax_f16_neon(               //
     nk_f16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f16_t *min_value_ptr, nk_size_t *min_index_ptr,           //
@@ -4382,51 +4424,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_bf16_neon(               //
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
-/** Sums @c bf16 values and their squares in f32 lanes, four values per step. */
-NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_neon_( //
-    nk_bf16_t const *data_ptr, nk_size_t count,              //
-    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    float32x4_t sum_f32x4 = vdupq_n_f32(0), sumsq_f32x4 = vdupq_n_f32(0);
-    nk_size_t index = 0;
-    for (; index + 4 <= count; index += 4) {
-        float32x4_t const values_f32x4 = nk_load_bf16x4_as_f32_neon_(data_ptr + index);
-        sum_f32x4 = vaddq_f32(sum_f32x4, values_f32x4);
-        sumsq_f32x4 = vfmaq_f32(sumsq_f32x4, values_f32x4, values_f32x4);
-    }
-    if (index < count) {
-        nk_b64_vec_t tail_vec;
-        nk_partial_load_b16x4_neon_(data_ptr + index, &tail_vec, count - index);
-        float32x4_t const values_f32x4 = nk_bf16x4_to_f32x4_neon_(vcreate_u16(tail_vec.u64));
-        sum_f32x4 = vaddq_f32(sum_f32x4, values_f32x4);
-        sumsq_f32x4 = vfmaq_f32(sumsq_f32x4, values_f32x4, values_f32x4);
-    }
-    *sum_ptr = vaddvq_f32(sum_f32x4), *sumsq_ptr = vaddvq_f32(sumsq_f32x4);
-}
-
-/** Sums and squares @p count BF16 values @p stride apart, in chunks the accumulators hold. */
-NUMKONG_INLINE void nk_reduce_moments_chunked_bf16_neon_(         //
-    nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
-    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1) * 8;
-    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
-    for (nk_size_t start = 0; start < count; start += chunk_limit) {
-        nk_bf16_t const *chunk_ptr = (nk_bf16_t const *)nk_advance_bytes_const_(data_ptr, start * stride);
-        nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
-        nk_f32_t sum, sumsq;
-        if (stride == sizeof(nk_bf16_t)) nk_reduce_moments_contiguous_bf16_neon_(chunk_ptr, chunk_count, &sum, &sumsq);
-        else nk_reduce_moments_strided_bf16_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
-        if (chunk_count == count && nk_reduce_moments_in_range_bf16_serial_(sumsq, count)) {
-            *sum_ptr = sum, *sumsq_ptr = sumsq;
-            return;
-        }
-        nk_reduce_fixed_moments_add_chunk_bf16_serial_(&moments, chunk_ptr, chunk_count, stride, sum, sumsq);
-    }
-    nk_reduce_moments_finish_bf16_serial_(&moments, data_ptr, count, stride, sum_ptr, sumsq_ptr);
-}
-
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_bf16_neon(              //
     nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
@@ -4446,6 +4444,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_u1_neon(                //
     else nk_reduce_moments_strided_u1_serial_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_REDUCE
 
 #endif // NUMKONG_TARGET_NEON

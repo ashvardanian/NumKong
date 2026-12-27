@@ -1389,7 +1389,7 @@ NUMKONG_INLINE nk_i32_t nk_sum_i4x32_finalize_serial(nk_sum_i4x32_state_serial_t
     return (nk_i32_t)state->sum;
 }
 
-#pragma endregion Stateful Element Sum Helpers
+#pragma endregion Stateful Element Sum Helpers for Compensated GEMM
 
 #if defined(__GNUC__) && !defined(__clang__) && NUMKONG_ARCH_ARM64_
 #pragma GCC pop_options

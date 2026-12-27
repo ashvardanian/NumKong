@@ -1416,9 +1416,33 @@ NUMKONG_INLINE void nk_each_crossentropy_chunk_bf16_skylake_(nk_bf16_t const *lo
     }
 }
 
-#if NUMKONG_TARGET_SKYLAKE
+/** Sums the squares of @p count F32 values, each multiplied by @p scale first, in F32 FMA lanes. */
+NUMKONG_INLINE nk_f32_t nk_each_sumsq_f32_skylake_(nk_f32_t const *data, nk_size_t count, nk_f32_t scale) {
+    __m512 sum_f32x16 = _mm512_setzero_ps();
 
+    for (nk_size_t i = 0; i < count; i += 16) {
+        __mmask16 const mask_m16 = (__mmask16)_bzhi_u32(0xFFFFu, (unsigned)(count - i < 16 ? count - i : 16));
+        __m512 const data_f32x16 = _mm512_mul_ps(_mm512_maskz_loadu_ps(mask_m16, data + i), _mm512_set1_ps(scale));
+        sum_f32x16 = _mm512_fmadd_ps(data_f32x16, data_f32x16, sum_f32x16);
+    }
+    return nk_reduce_add_f32x16_skylake_(sum_f32x16);
+}
+
+/** Sums the squares of @p count F64 values, each multiplied by @p scale first, in F64 FMA lanes. */
+NUMKONG_INLINE nk_f64_t nk_each_sumsq_f64_skylake_(nk_f64_t const *data, nk_size_t count, nk_f64_t scale) {
+    __m512d sum_f64x8 = _mm512_setzero_pd();
+
+    for (nk_size_t i = 0; i < count; i += 8) {
+        __mmask8 const mask_m8 = (__mmask8)_bzhi_u32(0xFFu, (unsigned)(count - i < 8 ? count - i : 8));
+        __m512d const data_f64x8 = _mm512_mul_pd(_mm512_maskz_loadu_pd(mask_m8, data + i), _mm512_set1_pd(scale));
+        sum_f64x8 = _mm512_fmadd_pd(data_f64x8, data_f64x8, sum_f64x8);
+    }
+    return nk_reduce_add_f64x8_skylake_(sum_f64x8);
+}
+
+#if NUMKONG_TARGET_SKYLAKE
 #if NUMKONG_FAMILY_EACH
+
 NUMKONG_API nk_status_t nk_each_sum_f64_skylake(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
@@ -3297,30 +3321,6 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_skylake(nk_e4m3_t const *x, nk_f32_
     return nk_success_k;
 }
 
-/** Sums the squares of @p count F32 values, each multiplied by @p scale first, in F32 FMA lanes. */
-NUMKONG_INLINE nk_f32_t nk_each_sumsq_f32_skylake_(nk_f32_t const *data, nk_size_t count, nk_f32_t scale) {
-    __m512 sum_f32x16 = _mm512_setzero_ps();
-
-    for (nk_size_t i = 0; i < count; i += 16) {
-        __mmask16 const mask_m16 = (__mmask16)_bzhi_u32(0xFFFFu, (unsigned)(count - i < 16 ? count - i : 16));
-        __m512 const data_f32x16 = _mm512_mul_ps(_mm512_maskz_loadu_ps(mask_m16, data + i), _mm512_set1_ps(scale));
-        sum_f32x16 = _mm512_fmadd_ps(data_f32x16, data_f32x16, sum_f32x16);
-    }
-    return nk_reduce_add_f32x16_skylake_(sum_f32x16);
-}
-
-/** Sums the squares of @p count F64 values, each multiplied by @p scale first, in F64 FMA lanes. */
-NUMKONG_INLINE nk_f64_t nk_each_sumsq_f64_skylake_(nk_f64_t const *data, nk_size_t count, nk_f64_t scale) {
-    __m512d sum_f64x8 = _mm512_setzero_pd();
-
-    for (nk_size_t i = 0; i < count; i += 8) {
-        __mmask8 const mask_m8 = (__mmask8)_bzhi_u32(0xFFu, (unsigned)(count - i < 8 ? count - i : 8));
-        __m512d const data_f64x8 = _mm512_mul_pd(_mm512_maskz_loadu_pd(mask_m8, data + i), _mm512_set1_pd(scale));
-        sum_f64x8 = _mm512_fmadd_pd(data_f64x8, data_f64x8, sum_f64x8);
-    }
-    return nk_reduce_add_f64x8_skylake_(sum_f64x8);
-}
-
 NUMKONG_API nk_status_t nk_each_rmscast_bf16_skylake(nk_f32_t const *x, nk_f32_t const *gamma, nk_bf16_t *y,
                                                      nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                      nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
@@ -3838,6 +3838,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_skylake(nk_bf16_t const *logit
     }
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_EACH
 
 #endif // NUMKONG_TARGET_SKYLAKE

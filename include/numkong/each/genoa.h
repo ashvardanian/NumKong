@@ -24,7 +24,6 @@
 extern "C" {
 #endif
 
-#if NUMKONG_TARGET_GENOA // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(                                                                        \
     __attribute__((target("avx2,avx512f,avx512vl,avx512bw,avx512dq,avx512bf16,f16c,fma,bmi,bmi2"))), \
@@ -184,7 +183,9 @@ NUMKONG_INLINE void nk_each_rmsnorm_gradients_block_bf16_genoa_(nk_bf16_t const 
     }
 }
 
+#if NUMKONG_TARGET_GENOA
 #if NUMKONG_FAMILY_EACH
+
 NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_genoa(nk_bf16_t const *x, nk_f32_t const *gamma,
                                                              nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
                                                              nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
@@ -267,14 +268,16 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_genoa(nk_e4m3_t const *x, nk_f32_t 
     }
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_EACH
+
+#endif // NUMKONG_TARGET_GENOA
 
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
-#endif // NUMKONG_TARGET_GENOA
 
 #if defined(__cplusplus)
 } // extern "C"

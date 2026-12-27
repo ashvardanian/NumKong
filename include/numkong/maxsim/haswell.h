@@ -518,9 +518,57 @@ NUMKONG_INLINE nk_f32_t nk_maxsim_refine_f16_haswell_(void const *query, void co
     return dot;
 }
 
-#if NUMKONG_TARGET_HASWELL
+/** Refines the screened @p candidates of one query, numbered from @p document_start , against
+ *  their BF16 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_bf16_haswell_(nk_maxsim_packed_regions_f32_t const *regions,
+                                                              nk_size_t query_index, nk_size_t document_start,
+                                                              nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                              nk_size_t depth, nk_f32_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = document_start + candidates[candidate_index];
+        nk_f32_t const dot = nk_maxsim_refine_bf16_haswell_(
+            regions->query_originals + query_index * regions->query_original_stride,
+            regions->document_originals + document_index * regions->document_original_stride, depth);
+        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
+                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
+    }
+}
 
+/** Refines the screened @p candidates of one query, numbered from @p document_start , against
+ *  their F32 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_f32_haswell_(nk_maxsim_packed_regions_f64_t const *regions,
+                                                             nk_size_t query_index, nk_size_t document_start,
+                                                             nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                             nk_size_t depth, nk_f64_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = document_start + candidates[candidate_index];
+        nk_f64_t const dot = nk_maxsim_refine_f32_haswell_(
+            regions->query_originals + query_index * regions->query_original_stride,
+            regions->document_originals + document_index * regions->document_original_stride, depth);
+        nk_maxsim_best_cosine_update_f64_serial_(dot, regions->query_metadata[query_index].inverse_norm,
+                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
+    }
+}
+
+/** Refines the screened @p candidates of one query, numbered from @p document_start , against
+ *  their F16 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_f16_haswell_(nk_maxsim_packed_regions_f32_t const *regions,
+                                                             nk_size_t query_index, nk_size_t document_start,
+                                                             nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                             nk_size_t depth, nk_f32_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = document_start + candidates[candidate_index];
+        nk_f32_t const dot = nk_maxsim_refine_f16_haswell_(
+            regions->query_originals + query_index * regions->query_original_stride,
+            regions->document_originals + document_index * regions->document_original_stride, depth);
+        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
+                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
+    }
+}
+
+#if NUMKONG_TARGET_HASWELL
 #if NUMKONG_FAMILY_MAXSIM
+
 NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_haswell(nk_size_t vector_count, nk_size_t depth,
                                                          nk_workspace_t *workspace) {
     nk_size_t bytes = 0;
@@ -636,22 +684,6 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_haswell( //
     return nk_success_k;
 }
 
-/** Refines the screened @p candidates of one query, numbered from @p document_start , against
- *  their BF16 originals and raises @p best_cosine to the best of them. */
-NUMKONG_INLINE void nk_maxsim_refine_candidates_bf16_haswell_(nk_maxsim_packed_regions_f32_t const *regions,
-                                                              nk_size_t query_index, nk_size_t document_start,
-                                                              nk_u32_t const *candidates, nk_size_t candidate_count,
-                                                              nk_size_t depth, nk_f32_t *best_cosine) {
-    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-        nk_size_t const document_index = document_start + candidates[candidate_index];
-        nk_f32_t const dot = nk_maxsim_refine_bf16_haswell_(
-            regions->query_originals + query_index * regions->query_original_stride,
-            regions->document_originals + document_index * regions->document_original_stride, depth);
-        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
-                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
-    }
-}
-
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_haswell( //
     void const *query_packed, void const *document_packed, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
@@ -710,22 +742,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_haswell( //
     *result = total_angular_distance;
 
     return nk_success_k;
-}
-
-/** Refines the screened @p candidates of one query, numbered from @p document_start , against
- *  their F32 originals and raises @p best_cosine to the best of them. */
-NUMKONG_INLINE void nk_maxsim_refine_candidates_f32_haswell_(nk_maxsim_packed_regions_f64_t const *regions,
-                                                             nk_size_t query_index, nk_size_t document_start,
-                                                             nk_u32_t const *candidates, nk_size_t candidate_count,
-                                                             nk_size_t depth, nk_f64_t *best_cosine) {
-    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-        nk_size_t const document_index = document_start + candidates[candidate_index];
-        nk_f64_t const dot = nk_maxsim_refine_f32_haswell_(
-            regions->query_originals + query_index * regions->query_original_stride,
-            regions->document_originals + document_index * regions->document_original_stride, depth);
-        nk_maxsim_best_cosine_update_f64_serial_(dot, regions->query_metadata[query_index].inverse_norm,
-                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
-    }
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_haswell( //
@@ -789,22 +805,6 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_haswell( //
     return nk_success_k;
 }
 
-/** Refines the screened @p candidates of one query, numbered from @p document_start , against
- *  their F16 originals and raises @p best_cosine to the best of them. */
-NUMKONG_INLINE void nk_maxsim_refine_candidates_f16_haswell_(nk_maxsim_packed_regions_f32_t const *regions,
-                                                             nk_size_t query_index, nk_size_t document_start,
-                                                             nk_u32_t const *candidates, nk_size_t candidate_count,
-                                                             nk_size_t depth, nk_f32_t *best_cosine) {
-    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-        nk_size_t const document_index = document_start + candidates[candidate_index];
-        nk_f32_t const dot = nk_maxsim_refine_f16_haswell_(
-            regions->query_originals + query_index * regions->query_original_stride,
-            regions->document_originals + document_index * regions->document_original_stride, depth);
-        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
-                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
-    }
-}
-
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_haswell( //
     void const *query_packed, void const *document_packed, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
@@ -863,6 +863,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_haswell( //
     *result = total_angular_distance;
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_MAXSIM
 
 #endif // NUMKONG_TARGET_HASWELL

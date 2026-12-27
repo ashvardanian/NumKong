@@ -118,9 +118,6 @@ NUMKONG_INLINE __m512 nk_attention_dequantize_e4m3x16_diamondamx_(__m128i weight
     return _mm512_cvtxph_ps(_mm256_cvthf8_ph(weights_e4m3x16));
 }
 
-#if NUMKONG_TARGET_DIAMONDAMX
-#if NUMKONG_FAMILY_ATTENTION
-
 /** Stores a transposed 1 KB K B-tile, whose 64-byte rows hold one 32-bit lane per position, with
  *  its positions moved up by @p first_position, keeping the output tile's positions below that. */
 NUMKONG_INLINE void nk_attention_store_key_tile_diamondamx_(void const *transposed_tile, void *tile_output,
@@ -637,6 +634,9 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_diamondamx_(                       
     _tile_release();
 }
 
+#if NUMKONG_TARGET_DIAMONDAMX
+#if NUMKONG_FAMILY_ATTENTION
+
 NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_diamondamx(nk_size_t key_value_head_count, nk_size_t depth,
                                                                nk_size_t token_count, nk_size_t segment_count,
                                                                nk_workspace_t *workspace) {
@@ -737,6 +737,7 @@ NUMKONG_API nk_status_t nk_attention_packed_e4m3_diamondamx(
                                              scale, band, tasks_begin, tasks_end);
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_ATTENTION
 
 #endif // NUMKONG_TARGET_DIAMONDAMX

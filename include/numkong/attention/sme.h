@@ -7364,9 +7364,6 @@ __arm_new("za") NUMKONG_OUTLINED void nk_attention_backward_mxfp8e5m2_sme_stream
     }
 }
 
-#if NUMKONG_TARGET_SME
-#if NUMKONG_FAMILY_ATTENTION
-
 /** Appends rows to an SME BF16 pack through the pack's tile layouts, one position tile at a time,
  *  storing only the new positions' lanes. */
 NUMKONG_INLINE void nk_attention_append_bf16_sme_(nk_bf16_t const *keys, nk_bf16_t const *values,
@@ -8030,6 +8027,9 @@ NUMKONG_INLINE void nk_attention_append_i8_sme_(nk_i8_t const *keys, nk_i8_t con
         nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
     }
 }
+
+#if NUMKONG_TARGET_SME
+#if NUMKONG_FAMILY_ATTENTION
 
 NUMKONG_API nk_status_t nk_attention_pack_size_bf16_sme(nk_size_t key_value_head_count, nk_size_t depth,
                                                         nk_size_t token_count, nk_size_t segment_count,
@@ -9565,6 +9565,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e5m2_sme(
     nk_stop_sme_streaming_();
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_ATTENTION
 
 #endif // NUMKONG_TARGET_SME

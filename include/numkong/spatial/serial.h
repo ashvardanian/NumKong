@@ -610,8 +610,6 @@ NUMKONG_INLINE void nk_euclidean_through_f32_from_dot_serial_(nk_b128_vec_t cons
     }
 }
 
-#if NUMKONG_TARGET_SERIAL
-
 /** One pass over two NVFP4 rows: their dot in every lane of @p dots_vec, the first's squared norm
  *  in @p a_norm and the second's in every lane of @p b_norms_vec, each times its tensor scales. */
 NUMKONG_INLINE void nk_dot_nvfp4_with_norms_serial_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
@@ -667,6 +665,7 @@ NUMKONG_INLINE int nk_nvfp4_squared_differences_serial_(nk_nvfp4_cref_t const *a
     return mode;
 }
 
+#if NUMKONG_TARGET_SERIAL
 #if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_angular_nvfp4_serial(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                 nk_f32_t *result, nk_stream_t stream) {
@@ -808,8 +807,6 @@ NUMKONG_INLINE void nk_euclidean_through_u32_from_dot_serial_(nk_b128_vec_t cons
     }
 }
 
-#if NUMKONG_TARGET_SERIAL
-
 /** The squared differences of two MXFP4 rows as a wide sum, subtracting before squaring. */
 NUMKONG_INLINE nk_cross_wide_sum_t nk_mxfp4_squared_differences_serial_(nk_mxfp4_cref_t const *a,
                                                                         nk_mxfp4_cref_t const *b, nk_size_t n) {
@@ -880,6 +877,7 @@ NUMKONG_INLINE nk_cross_wide_sum_t nk_mxfp8e5m2_squared_differences_serial_(nk_m
     return squares;
 }
 
+#if NUMKONG_TARGET_SERIAL
 #if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_angular_mxfp4_serial(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                                 nk_f32_t *result, nk_stream_t stream) {

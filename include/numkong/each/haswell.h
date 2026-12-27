@@ -1614,9 +1614,50 @@ NUMKONG_INLINE void nk_each_crossentropy_chunk_bf16_haswell_(nk_bf16_t const *lo
                                log2e_f32x8)));
 }
 
-#if NUMKONG_TARGET_HASWELL
+/** Sums the squares of @p columns BF16 values, each multiplied by @p scale first. */
+NUMKONG_INLINE nk_f32_t nk_each_sumsq_bf16_haswell_(nk_bf16_t const *input, nk_size_t columns, nk_f32_t scale) {
+    __m256 sum_f32x8 = _mm256_setzero_ps();
+    for (nk_size_t c = 0; c < columns; c += 8) {
+        nk_b256_vec_t input_vec;
+        if (columns - c >= 8) nk_load_bf16x8_to_f32x8_haswell_(input + c, &input_vec);
+        else nk_partial_load_bf16x8_to_f32x8_haswell_(input + c, &input_vec, columns - c);
+        __m256 const value_f32x8 = _mm256_mul_ps(input_vec.ymm_ps, _mm256_set1_ps(scale));
+        sum_f32x8 = _mm256_fmadd_ps(value_f32x8, value_f32x8, sum_f32x8);
+    }
+    return nk_reduce_add_f32x8_haswell_(sum_f32x8);
+}
 
+/** Sums the squares of @p count F32 values, each multiplied by @p scale first, in F32 FMA lanes. */
+NUMKONG_INLINE nk_f32_t nk_each_sumsq_f32_haswell_(nk_f32_t const *data, nk_size_t count, nk_f32_t scale) {
+    __m256 sum_f32x8 = _mm256_setzero_ps();
+    nk_size_t i = 0;
+
+    for (; i + 8 <= count; i += 8) {
+        __m256 const data_f32x8 = _mm256_mul_ps(_mm256_loadu_ps(data + i), _mm256_set1_ps(scale));
+        sum_f32x8 = _mm256_fmadd_ps(data_f32x8, data_f32x8, sum_f32x8);
+    }
+    nk_f32_t sum = nk_reduce_add_f32x8_haswell_(sum_f32x8);
+
+    for (; i < count; ++i) sum += (data[i] * scale) * (data[i] * scale);
+    return sum;
+}
+
+/** Sums the squares of @p count F64 values, each multiplied by @p scale first, in F64 FMA lanes. */
+NUMKONG_INLINE nk_f64_t nk_each_sumsq_f64_haswell_(nk_f64_t const *data, nk_size_t count, nk_f64_t scale) {
+    __m256d sum_f64x4 = _mm256_setzero_pd();
+    nk_size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        __m256d const data_f64x4 = _mm256_mul_pd(_mm256_loadu_pd(data + i), _mm256_set1_pd(scale));
+        sum_f64x4 = _mm256_fmadd_pd(data_f64x4, data_f64x4, sum_f64x4);
+    }
+    nk_f64_t sum = nk_reduce_add_f64x4_haswell_(sum_f64x4);
+    for (; i < count; ++i) sum += (data[i] * scale) * (data[i] * scale);
+    return sum;
+}
+
+#if NUMKONG_TARGET_HASWELL
 #if NUMKONG_FAMILY_EACH
+
 NUMKONG_API nk_status_t nk_each_sum_f32_haswell(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f32_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
@@ -3239,19 +3280,6 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f16_haswell(nk_f16_t const *x, nk_f32_t 
     return nk_success_k;
 }
 
-/** Sums the squares of @p columns BF16 values, each multiplied by @p scale first. */
-NUMKONG_INLINE nk_f32_t nk_each_sumsq_bf16_haswell_(nk_bf16_t const *input, nk_size_t columns, nk_f32_t scale) {
-    __m256 sum_f32x8 = _mm256_setzero_ps();
-    for (nk_size_t c = 0; c < columns; c += 8) {
-        nk_b256_vec_t input_vec;
-        if (columns - c >= 8) nk_load_bf16x8_to_f32x8_haswell_(input + c, &input_vec);
-        else nk_partial_load_bf16x8_to_f32x8_haswell_(input + c, &input_vec, columns - c);
-        __m256 const value_f32x8 = _mm256_mul_ps(input_vec.ymm_ps, _mm256_set1_ps(scale));
-        sum_f32x8 = _mm256_fmadd_ps(value_f32x8, value_f32x8, sum_f32x8);
-    }
-    return nk_reduce_add_f32x8_haswell_(sum_f32x8);
-}
-
 NUMKONG_API nk_status_t nk_each_rmsnorm_bf16_haswell(nk_bf16_t const *x, nk_f32_t const *gamma, nk_bf16_t *y,
                                                      nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                      nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
@@ -3343,34 +3371,6 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_haswell(nk_e4m3_t const *x, nk_f32_
         }
     }
     return nk_success_k;
-}
-
-/** Sums the squares of @p count F32 values, each multiplied by @p scale first, in F32 FMA lanes. */
-NUMKONG_INLINE nk_f32_t nk_each_sumsq_f32_haswell_(nk_f32_t const *data, nk_size_t count, nk_f32_t scale) {
-    __m256 sum_f32x8 = _mm256_setzero_ps();
-    nk_size_t i = 0;
-
-    for (; i + 8 <= count; i += 8) {
-        __m256 const data_f32x8 = _mm256_mul_ps(_mm256_loadu_ps(data + i), _mm256_set1_ps(scale));
-        sum_f32x8 = _mm256_fmadd_ps(data_f32x8, data_f32x8, sum_f32x8);
-    }
-    nk_f32_t sum = nk_reduce_add_f32x8_haswell_(sum_f32x8);
-
-    for (; i < count; ++i) sum += (data[i] * scale) * (data[i] * scale);
-    return sum;
-}
-
-/** Sums the squares of @p count F64 values, each multiplied by @p scale first, in F64 FMA lanes. */
-NUMKONG_INLINE nk_f64_t nk_each_sumsq_f64_haswell_(nk_f64_t const *data, nk_size_t count, nk_f64_t scale) {
-    __m256d sum_f64x4 = _mm256_setzero_pd();
-    nk_size_t i = 0;
-    for (; i + 4 <= count; i += 4) {
-        __m256d const data_f64x4 = _mm256_mul_pd(_mm256_loadu_pd(data + i), _mm256_set1_pd(scale));
-        sum_f64x4 = _mm256_fmadd_pd(data_f64x4, data_f64x4, sum_f64x4);
-    }
-    nk_f64_t sum = nk_reduce_add_f64x4_haswell_(sum_f64x4);
-    for (; i < count; ++i) sum += (data[i] * scale) * (data[i] * scale);
-    return sum;
 }
 
 NUMKONG_API nk_status_t nk_each_rmscast_bf16_haswell(nk_f32_t const *x, nk_f32_t const *gamma, nk_bf16_t *y,
@@ -3918,6 +3918,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_haswell(nk_bf16_t const *logit
     }
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_EACH
 
 #endif // NUMKONG_TARGET_HASWELL

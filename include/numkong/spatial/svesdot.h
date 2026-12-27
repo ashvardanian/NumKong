@@ -65,8 +65,25 @@ NUMKONG_INLINE void nk_squared_distance_i8_svesdot_(nk_i8_t const *a, nk_i8_t co
     *result = (nk_u32_t)nk_svaddv_u32_(svptrue_b32(), distance_sq_u32x);
 }
 
+/** Sums the squared differences of @p n U8 pairs. */
+NUMKONG_INLINE void nk_squared_distance_u8_svesdot_(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result) {
+    nk_size_t i = 0;
+    svuint32_t distance_sq_u32x = svdup_u32(0);
+    do {
+        svbool_t predicate_b8x = svwhilelt_b8_u64(i, n);
+        svuint8_t a_u8x = svld1_u8(predicate_b8x, a + i);
+        svuint8_t b_u8x = svld1_u8(predicate_b8x, b + i);
+        svuint8_t diff_u8x = svabd_u8_x(predicate_b8x, a_u8x, b_u8x);
+        distance_sq_u32x = svdot_u32(distance_sq_u32x, diff_u8x, diff_u8x);
+        i += svcntb();
+    } while (i < n);
+
+    *result = (nk_u32_t)nk_svaddv_u32_(svptrue_b32(), distance_sq_u32x);
+}
+
 #if NUMKONG_TARGET_SVESDOT
 #if NUMKONG_FAMILY_SPATIAL
+
 NUMKONG_API nk_status_t nk_sqeuclidean_i8_svesdot(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
@@ -111,22 +128,6 @@ NUMKONG_API nk_status_t nk_angular_i8_svesdot(nk_i8_t const *a, nk_i8_t const *b
     return nk_success_k;
 }
 
-/** Sums the squared differences of @p n U8 pairs. */
-NUMKONG_INLINE void nk_squared_distance_u8_svesdot_(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result) {
-    nk_size_t i = 0;
-    svuint32_t distance_sq_u32x = svdup_u32(0);
-    do {
-        svbool_t predicate_b8x = svwhilelt_b8_u64(i, n);
-        svuint8_t a_u8x = svld1_u8(predicate_b8x, a + i);
-        svuint8_t b_u8x = svld1_u8(predicate_b8x, b + i);
-        svuint8_t diff_u8x = svabd_u8_x(predicate_b8x, a_u8x, b_u8x);
-        distance_sq_u32x = svdot_u32(distance_sq_u32x, diff_u8x, diff_u8x);
-        i += svcntb();
-    } while (i < n);
-
-    *result = (nk_u32_t)nk_svaddv_u32_(svptrue_b32(), distance_sq_u32x);
-}
-
 NUMKONG_API nk_status_t nk_sqeuclidean_u8_svesdot(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
@@ -169,6 +170,7 @@ NUMKONG_API nk_status_t nk_angular_u8_svesdot(nk_u8_t const *a, nk_u8_t const *b
     *result = nk_angular_normalize_f32_neon_((nk_f32_t)ab, (nk_f32_t)a2, (nk_f32_t)b2);
     return nk_success_k;
 }
+
 #endif // NUMKONG_FAMILY_SPATIAL
 
 #endif // NUMKONG_TARGET_SVESDOT

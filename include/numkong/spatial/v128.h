@@ -99,6 +99,80 @@ nk_sqeuclidean_bf16_v128_cycle:
     *result = nk_reduce_add_f32x4_v128_(sum_f32x4);
 }
 
+#pragma endregion BF16 Floats
+#pragma region I8 and U8 Integers
+
+/** Squared Euclidean distance between @p n U8 values of @p a and @p b, exact in U32. */
+NUMKONG_INLINE void nk_squared_distance_u8_v128_(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result) {
+    v128_t sum_u32x4 = wasm_u32x4_splat(0);
+    nk_u8_t const *a_scalars = a, *b_scalars = b;
+    nk_size_t count_scalars = n;
+    v128_t a_u8x16, b_u8x16;
+
+nk_sqeuclidean_u8_v128_cycle:
+    if (count_scalars < 16) {
+        nk_b128_vec_t a_vec = {0}, b_vec = {0};
+        nk_partial_load_b8x16_serial_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x16_serial_(b_scalars, &b_vec, count_scalars);
+        a_u8x16 = a_vec.v128;
+        b_u8x16 = b_vec.v128;
+        count_scalars = 0;
+    }
+    else {
+        a_u8x16 = wasm_v128_load(a_scalars);
+        b_u8x16 = wasm_v128_load(b_scalars);
+        a_scalars += 16, b_scalars += 16, count_scalars -= 16;
+    }
+
+    v128_t a_minus_b_u8x16 = wasm_u8x16_sub_sat(a_u8x16, b_u8x16);
+    v128_t b_minus_a_u8x16 = wasm_u8x16_sub_sat(b_u8x16, a_u8x16);
+    v128_t diff_u8x16 = wasm_v128_or(a_minus_b_u8x16, b_minus_a_u8x16); // |a-b|, one side saturates to zero
+    v128_t diff_low_u16x8 = wasm_u16x8_extend_low_u8x16(diff_u8x16);
+    v128_t diff_high_u16x8 = wasm_u16x8_extend_high_u8x16(diff_u8x16);
+    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_low_i16x8(diff_low_u16x8, diff_low_u16x8));
+    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_high_i16x8(diff_low_u16x8, diff_low_u16x8));
+    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_low_i16x8(diff_high_u16x8, diff_high_u16x8));
+    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_high_i16x8(diff_high_u16x8, diff_high_u16x8));
+    if (count_scalars) goto nk_sqeuclidean_u8_v128_cycle;
+
+    *result = nk_reduce_add_u32x4_v128_(sum_u32x4);
+}
+
+/** Squared Euclidean distance between @p n I8 values of @p a and @p b, exact in U32. */
+NUMKONG_INLINE void nk_squared_distance_i8_v128_(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result) {
+    v128_t sum_u32x4 = wasm_u32x4_splat(0);
+    v128_t bias_u8x16 = wasm_u8x16_splat(0x80); // XOR flips i8 to u8, and |a-b|² is invariant under the shared offset
+    nk_i8_t const *a_scalars = a, *b_scalars = b;
+    nk_size_t count_scalars = n;
+    v128_t a_u8x16, b_u8x16;
+
+nk_sqeuclidean_i8_v128_cycle:
+    if (count_scalars < 16) {
+        nk_b128_vec_t a_vec = {0}, b_vec = {0};
+        nk_partial_load_b8x16_serial_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x16_serial_(b_scalars, &b_vec, count_scalars);
+        a_u8x16 = wasm_v128_xor(a_vec.v128, bias_u8x16);
+        b_u8x16 = wasm_v128_xor(b_vec.v128, bias_u8x16);
+        count_scalars = 0;
+    }
+    else {
+        a_u8x16 = wasm_v128_xor(wasm_v128_load(a_scalars), bias_u8x16);
+        b_u8x16 = wasm_v128_xor(wasm_v128_load(b_scalars), bias_u8x16);
+        a_scalars += 16, b_scalars += 16, count_scalars -= 16;
+    }
+
+    v128_t diff_u8x16 = wasm_v128_or(wasm_u8x16_sub_sat(a_u8x16, b_u8x16), wasm_u8x16_sub_sat(b_u8x16, a_u8x16));
+    v128_t diff_low_u16x8 = wasm_u16x8_extend_low_u8x16(diff_u8x16);
+    v128_t diff_high_u16x8 = wasm_u16x8_extend_high_u8x16(diff_u8x16);
+    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_low_i16x8(diff_low_u16x8, diff_low_u16x8));
+    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_high_i16x8(diff_low_u16x8, diff_low_u16x8));
+    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_low_i16x8(diff_high_u16x8, diff_high_u16x8));
+    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_high_i16x8(diff_high_u16x8, diff_high_u16x8));
+    if (count_scalars) goto nk_sqeuclidean_i8_v128_cycle;
+
+    *result = nk_reduce_add_u32x4_v128_(sum_u32x4);
+}
+
 #pragma endregion I8 and U8 Integers
 #pragma region Spatial From Dot Helpers
 
@@ -255,6 +329,8 @@ NUMKONG_INLINE void nk_euclidean_through_u32_from_dot_v128_(nk_b128_vec_t const 
 
 #if NUMKONG_TARGET_V128
 #if NUMKONG_FAMILY_SPATIAL
+#pragma region BF16 Floats
+
 NUMKONG_API nk_status_t nk_sqeuclidean_bf16_v128(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
@@ -319,77 +395,6 @@ nk_angular_bf16_v128_cycle:
 
 #pragma endregion BF16 Floats
 #pragma region I8 and U8 Integers
-
-/** Squared Euclidean distance between @p n U8 values of @p a and @p b, exact in U32. */
-NUMKONG_INLINE void nk_squared_distance_u8_v128_(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result) {
-    v128_t sum_u32x4 = wasm_u32x4_splat(0);
-    nk_u8_t const *a_scalars = a, *b_scalars = b;
-    nk_size_t count_scalars = n;
-    v128_t a_u8x16, b_u8x16;
-
-nk_sqeuclidean_u8_v128_cycle:
-    if (count_scalars < 16) {
-        nk_b128_vec_t a_vec = {0}, b_vec = {0};
-        nk_partial_load_b8x16_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x16_serial_(b_scalars, &b_vec, count_scalars);
-        a_u8x16 = a_vec.v128;
-        b_u8x16 = b_vec.v128;
-        count_scalars = 0;
-    }
-    else {
-        a_u8x16 = wasm_v128_load(a_scalars);
-        b_u8x16 = wasm_v128_load(b_scalars);
-        a_scalars += 16, b_scalars += 16, count_scalars -= 16;
-    }
-
-    v128_t a_minus_b_u8x16 = wasm_u8x16_sub_sat(a_u8x16, b_u8x16);
-    v128_t b_minus_a_u8x16 = wasm_u8x16_sub_sat(b_u8x16, a_u8x16);
-    v128_t diff_u8x16 = wasm_v128_or(a_minus_b_u8x16, b_minus_a_u8x16); // |a-b|, one side saturates to zero
-    v128_t diff_low_u16x8 = wasm_u16x8_extend_low_u8x16(diff_u8x16);
-    v128_t diff_high_u16x8 = wasm_u16x8_extend_high_u8x16(diff_u8x16);
-    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_low_i16x8(diff_low_u16x8, diff_low_u16x8));
-    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_high_i16x8(diff_low_u16x8, diff_low_u16x8));
-    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_low_i16x8(diff_high_u16x8, diff_high_u16x8));
-    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_high_i16x8(diff_high_u16x8, diff_high_u16x8));
-    if (count_scalars) goto nk_sqeuclidean_u8_v128_cycle;
-
-    *result = nk_reduce_add_u32x4_v128_(sum_u32x4);
-}
-
-/** Squared Euclidean distance between @p n I8 values of @p a and @p b, exact in U32. */
-NUMKONG_INLINE void nk_squared_distance_i8_v128_(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result) {
-    v128_t sum_u32x4 = wasm_u32x4_splat(0);
-    v128_t bias_u8x16 = wasm_u8x16_splat(0x80); // XOR flips i8 to u8, and |a-b|² is invariant under the shared offset
-    nk_i8_t const *a_scalars = a, *b_scalars = b;
-    nk_size_t count_scalars = n;
-    v128_t a_u8x16, b_u8x16;
-
-nk_sqeuclidean_i8_v128_cycle:
-    if (count_scalars < 16) {
-        nk_b128_vec_t a_vec = {0}, b_vec = {0};
-        nk_partial_load_b8x16_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x16_serial_(b_scalars, &b_vec, count_scalars);
-        a_u8x16 = wasm_v128_xor(a_vec.v128, bias_u8x16);
-        b_u8x16 = wasm_v128_xor(b_vec.v128, bias_u8x16);
-        count_scalars = 0;
-    }
-    else {
-        a_u8x16 = wasm_v128_xor(wasm_v128_load(a_scalars), bias_u8x16);
-        b_u8x16 = wasm_v128_xor(wasm_v128_load(b_scalars), bias_u8x16);
-        a_scalars += 16, b_scalars += 16, count_scalars -= 16;
-    }
-
-    v128_t diff_u8x16 = wasm_v128_or(wasm_u8x16_sub_sat(a_u8x16, b_u8x16), wasm_u8x16_sub_sat(b_u8x16, a_u8x16));
-    v128_t diff_low_u16x8 = wasm_u16x8_extend_low_u8x16(diff_u8x16);
-    v128_t diff_high_u16x8 = wasm_u16x8_extend_high_u8x16(diff_u8x16);
-    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_low_i16x8(diff_low_u16x8, diff_low_u16x8));
-    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_high_i16x8(diff_low_u16x8, diff_low_u16x8));
-    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_low_i16x8(diff_high_u16x8, diff_high_u16x8));
-    sum_u32x4 = wasm_i32x4_add(sum_u32x4, wasm_i32x4_extmul_high_i16x8(diff_high_u16x8, diff_high_u16x8));
-    if (count_scalars) goto nk_sqeuclidean_i8_v128_cycle;
-
-    *result = nk_reduce_add_u32x4_v128_(sum_u32x4);
-}
 
 NUMKONG_API nk_status_t nk_sqeuclidean_u8_v128(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                                nk_stream_t stream) {
@@ -550,6 +555,8 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u1_v128(nk_u1x8_t const *a, nk_u1x8_t con
     *result = differences;
     return nk_success_k;
 }
+
+#pragma endregion I8 and U8 Integers
 #endif // NUMKONG_FAMILY_SPATIAL
 #endif // NUMKONG_TARGET_V128
 
