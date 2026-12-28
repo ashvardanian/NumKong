@@ -23,39 +23,19 @@
 
 namespace ashvardanian::numkong {
 
-/** Dimensions of one contiguous vector filling whole values, in both planes when block-scaled. */
-template <a_numeric_dtype value_type_>
-constexpr expected<std::size_t> pairwise_dimensions_(a_vector_of<value_type_> auto const &input) noexcept {
-    using input_t = std::remove_cvref_t<decltype(input)>;
-    if constexpr (!a_block_scaled_dtype<value_type_> || !a_tensor_layout<input_t>) {
-        auto const [values, status] = values_of<value_type_ const>(input);
-        if (values.size() && !values.data()) return {{}, status_t::unexpected_dimensions_k};
-        return {values.size() * dimensions_per_value<value_type_>(), status};
-    }
-    else if (input.rank() != 1 || !(input.is_packed() || (input.empty() && input.block_scales().empty())))
+/** The one result of @p kernel over two equally long vectors, plain or block-scaled. */
+template <a_numeric_dtype dtype_, typename result_type_, nk_capability_t vendor_>
+expected<result_type_> invoke_pairwise_(an_operand_of<dtype_> auto const &a, an_operand_of<dtype_> auto const &b,
+                                        auto kernel, stream<vendor_> const &stream) noexcept {
+    auto const [a_view, a_status] = view_of<dtype_, 1>(a);
+    auto const [b_view, b_status] = view_of<dtype_, 1>(b);
+    if (failed(a_status) || failed(b_status) || !a_view.is_packed() || !b_view.is_packed() ||
+        a_view.extent(0) != b_view.extent(0) || (a_view.size() && (!a_view.data() || !b_view.data())))
         return {{}, status_t::unexpected_dimensions_k};
-    else return {input.extent(0), status_t::success_k};
-}
-
-template <a_numeric_dtype value_type_, typename result_type_, nk_capability_t vendor_>
-expected<result_type_> invoke_pairwise_(auto const &a, auto const &b, auto kernel,
-                                        stream<vendor_> const &stream) noexcept {
-    auto const [depth, a_status] = pairwise_dimensions_<value_type_>(a);
-    auto const [b_depth, b_status] = pairwise_dimensions_<value_type_>(b);
-    if (failed(a_status) || failed(b_status) || depth != b_depth) return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&](auto const *a_first, auto const *b_first) -> expected<result_type_> {
-        result_type_ result {};
-        nk_status_t const status = kernel(a_first, b_first, depth, &result.raw_, stream.capabilities(), stream.get());
-        return {result, static_cast<status_t>(status)};
-    };
-    if constexpr (a_block_scaled_dtype<value_type_>) {
-        typename value_type_::cref_t const a_first = a.cref(), b_first = b.cref();
-        return call(&a_first, &b_first);
-    }
-    else {
-        using raw_t = typename value_type_::raw_t;
-        return call(reinterpret_cast<raw_t const *>(std::data(a)), reinterpret_cast<raw_t const *>(std::data(b)));
-    }
+    result_type_ result {};
+    nk_status_t const status = kernel(a_view.raw_values_data(), b_view.raw_values_data(), a_view.extent(0),
+                                      &result.raw_, stream.capabilities(), stream.get());
+    return {result, static_cast<status_t>(status)};
 }
 
 /**
@@ -70,7 +50,7 @@ expected<result_type_> invoke_pairwise_(auto const &a, auto const &b, auto kerne
  */
 template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::dot_result_t> dot(a_type_ const &a, a_vector_of<value_type_> auto const &b,
+expected<typename value_type_::dot_result_t> dot(a_type_ const &a, an_operand_of<value_type_> auto const &b,
                                                  stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
         return invoke_pairwise_<value_type_, typename value_type_::dot_result_t>(a, b, kernel, stream);
@@ -113,7 +93,7 @@ expected<typename value_type_::dot_result_t> dot(a_type_ const &a, a_vector_of<v
  */
 template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::dot_result_t> vdot(a_type_ const &a, a_vector_of<value_type_> auto const &b,
+expected<typename value_type_::dot_result_t> vdot(a_type_ const &a, an_operand_of<value_type_> auto const &b,
                                                   stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
         return invoke_pairwise_<value_type_, typename value_type_::dot_result_t>(a, b, kernel, stream);

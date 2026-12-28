@@ -2337,7 +2337,8 @@ static int parse_reduce_options(PyObject *const *args, Py_ssize_t nargs, PyObjec
         else if (PyUnicode_CompareWithASCIIString(name, "dtype") == 0) {
             if (value != Py_None) {
                 parsed->dtype_override = py_object_to_nk_dtype(value);
-                if (parsed->dtype_override == nk_dtype_unknown_k) return -1;
+                if (parsed->dtype_override == nk_dtype_unknown_k || !check_plain_dtype(parsed->dtype_override))
+                    return -1;
             }
         }
         else if (!parse_dispatch_keyword(name, value, &parsed->capabilities, &parsed->stream)) return -1;
@@ -3153,7 +3154,7 @@ PyObject *api_astype(PyObject *self, PyObject *const *args, Py_ssize_t const nar
         goto cleanup;
     }
     nk_dtype_t const output_dtype = py_object_to_nk_dtype(args[1]);
-    if (output_dtype == nk_dtype_unknown_k) goto cleanup;
+    if (output_dtype == nk_dtype_unknown_k || !check_plain_dtype(output_dtype)) goto cleanup;
 
     nk_byte_t *result_data = NULL;
     if (!out_obj) {
@@ -3717,7 +3718,7 @@ static PyObject *Tensor_tp_new(PyTypeObject *type, PyObject *args, PyObject *kwd
     }
 
     nk_dtype_t dtype;
-    if (dtype_obj) {
+    if (dtype_obj && dtype_obj != Py_None) {
         dtype = py_object_to_nk_dtype(dtype_obj);
         if (dtype == nk_dtype_unknown_k) {
             PyBuffer_Release(&view);
@@ -4492,7 +4493,7 @@ PyObject *api_from_pointer(PyObject *self, PyObject *const *args, Py_ssize_t con
 
     // Parse dtype
     nk_dtype_t dtype = py_object_to_nk_dtype(dtype_obj);
-    if (dtype == nk_dtype_unknown_k) return NULL;
+    if (dtype == nk_dtype_unknown_k || !check_plain_dtype(dtype)) return NULL;
     if (!validate_packed_dimensions(dtype, rank, shape)) return NULL;
 
     // Compute or parse strides
@@ -4538,7 +4539,7 @@ static Tensor *tensor_from_keywords(char const *verb, PyObject *shape_obj, PyObj
         PyObject *name = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(name, "dtype") == 0) {
             dtype = py_object_to_nk_dtype(values[i]);
-            if (dtype == nk_dtype_unknown_k) return NULL;
+            if (dtype == nk_dtype_unknown_k || !check_plain_dtype(dtype)) return NULL;
         }
         else if (PyUnicode_CompareWithASCIIString(name, "memory") == 0) {
             if (!parse_memory_keyword(values[i], &initialize)) return NULL;
@@ -4716,7 +4717,7 @@ PyObject *api_iota(PyObject *self, PyObject *const *args, Py_ssize_t const nargs
     nk_dtype_t dtype = nk_f32_k;
     if (dtype_obj) {
         dtype = py_object_to_nk_dtype(dtype_obj);
-        if (dtype == nk_dtype_unknown_k) return NULL;
+        if (dtype == nk_dtype_unknown_k || !check_plain_dtype(dtype)) return NULL;
     }
 
     Tensor *result = Tensor_new(dtype, rank, shape);
@@ -4770,7 +4771,7 @@ PyObject *api_diagonal(PyObject *self, PyObject *const *args, Py_ssize_t const n
     nk_dtype_t dtype = nk_f32_k;
     if (dtype_obj) {
         dtype = py_object_to_nk_dtype(dtype_obj);
-        if (dtype == nk_dtype_unknown_k) return NULL;
+        if (dtype == nk_dtype_unknown_k || !check_plain_dtype(dtype)) return NULL;
     }
 
     Py_ssize_t shape[2] = {n, n};
@@ -4861,7 +4862,7 @@ PyObject *api_hash(PyObject *self, PyObject *const *args, Py_ssize_t const nargs
     nk_dtype_t dtype = nk_f32_k;
     if (dtype_obj) {
         dtype = py_object_to_nk_dtype(dtype_obj);
-        if (dtype == nk_dtype_unknown_k) return NULL;
+        if (dtype == nk_dtype_unknown_k || !check_plain_dtype(dtype)) return NULL;
     }
 
     Tensor *result = Tensor_new(dtype, rank, shape);

@@ -51,7 +51,7 @@ template <typename from_dtype_ = void, typename to_dtype_ = void, an_operand_of<
           a_numeric_dtype to_value_type_ = dtype_of<std::remove_cvref_t<to_type_>, to_dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
     requires a_mutable_vector_of<to_type_, to_value_type_> &&
-             (!a_block_scaled_dtype<from_value_type_> && !a_block_scaled_dtype<to_value_type_>)
+             (a_plain_dtype<from_value_type_> && a_plain_dtype<to_value_type_>)
 status_t cast(from_type_ const &from, to_type_ &&to, stream<vendor_> const &stream = {}) noexcept {
     auto const [from_view, from_status] = view_of<from_value_type_>(from);
     auto const [to_span, to_status] = span_of<to_value_type_>(to);

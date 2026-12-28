@@ -398,7 +398,7 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
     }
 
     // Convert `dtype_obj` to `dtype`
-    if (dtype_obj) {
+    if (dtype_obj && dtype_obj != Py_None) {
         dtype = py_object_to_nk_dtype(dtype_obj);
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
@@ -571,7 +571,7 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
     }
 
     // Convert `dtype_obj` to `dtype`
-    if (dtype_obj) {
+    if (dtype_obj && dtype_obj != Py_None) {
         dtype = py_object_to_nk_dtype(dtype_obj);
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
@@ -737,7 +737,7 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
     }
 
     // Convert `dtype_obj` to `dtype`
-    if (dtype_obj) {
+    if (dtype_obj && dtype_obj != Py_None) {
         dtype = py_object_to_nk_dtype(dtype_obj);
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
@@ -1383,7 +1383,7 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
     if (out_obj && !buffers_shapes_match(&a_buffer, &out_buffer)) goto cleanup;
 
     nk_dtype_t dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
-    if (out_dtype_obj) { dtype = py_object_to_nk_dtype(out_dtype_obj); }
+    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = py_object_to_nk_dtype(out_dtype_obj); }
     if (dtype == nk_dtype_unknown_k) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");
@@ -1521,7 +1521,7 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
         }
     }
 
-    if (out_dtype_obj) { dtype = py_object_to_nk_dtype(out_dtype_obj); }
+    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = py_object_to_nk_dtype(out_dtype_obj); }
     if (dtype == nk_dtype_unknown_k) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");
@@ -1727,7 +1727,7 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
     if (out_obj && !buffers_shapes_match(&a_buffer, &out_buffer)) goto cleanup;
 
     nk_dtype_t dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
-    if (out_dtype_obj) { dtype = py_object_to_nk_dtype(out_dtype_obj); }
+    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = py_object_to_nk_dtype(out_dtype_obj); }
     if (dtype == nk_dtype_unknown_k) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");
@@ -1872,7 +1872,7 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
         }
     }
 
-    if (out_dtype_obj) { dtype = py_object_to_nk_dtype(out_dtype_obj); }
+    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = py_object_to_nk_dtype(out_dtype_obj); }
     if (dtype == nk_dtype_unknown_k) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");

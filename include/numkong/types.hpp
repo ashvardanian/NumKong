@@ -269,6 +269,10 @@ concept a_nan_capable_dtype = a_numeric_dtype<scalar_type_> && scalar_type_::has
 template <typename scalar_type_>
 concept a_block_scaled_dtype = a_numeric_dtype<scalar_type_> && (nk_dtype_is_block_scaled(scalar_type_::dtype()) != 0);
 
+/** Dtypes whose values stand alone, packed sub-byte ones included. */
+template <typename scalar_type_>
+concept a_plain_dtype = a_numeric_dtype<scalar_type_> && !a_block_scaled_dtype<scalar_type_>;
+
 /** A NumKong dtype that can hold both infinities. */
 template <typename scalar_type_>
 concept an_infinity_capable_dtype = a_numeric_dtype<scalar_type_> && scalar_type_::has_infinity();
@@ -6393,7 +6397,7 @@ template <typename value_type_>
 constexpr decltype(auto) dimension_at_(void const *value, std::size_t sub_index) noexcept {
     if constexpr (dimensions_per_value<value_type_>() == 1) return *static_cast<value_type_ const *>(value);
     else {
-        static_assert(!a_block_scaled_dtype<value_type_>,
+        static_assert(a_plain_dtype<value_type_>,
                       "a container of block-scaled values holds planar rows; read them through cref()");
         using raw_type = typename raw_pod_type<value_type_>::type;
         return dimension_proxy<value_type_>(const_cast<raw_type *>(static_cast<raw_type const *>(value)), sub_index)
@@ -6406,7 +6410,7 @@ template <typename value_type_>
 constexpr dimension_ref<value_type_> dimension_ref_at_(void *value, std::size_t sub_index) noexcept {
     if constexpr (dimensions_per_value<value_type_>() == 1) return *static_cast<value_type_ *>(value);
     else {
-        static_assert(!a_block_scaled_dtype<value_type_>,
+        static_assert(a_plain_dtype<value_type_>,
                       "a container of block-scaled values holds planar rows; write them through ref()");
         return {static_cast<typename raw_pod_type<value_type_>::type *>(value), sub_index};
     }
@@ -6418,7 +6422,7 @@ struct dimension_copy_ {
 };
 
 template <typename value_type_>
-    requires(dimensions_per_value<value_type_>() > 1 && !a_block_scaled_dtype<value_type_>)
+    requires(dimensions_per_value<value_type_>() > 1 && a_plain_dtype<value_type_>)
 struct dimension_copy_<value_type_> {
     using type = std::conditional_t<value_type_::bits_per_dimension() == 1, bool, typename value_type_::component_t>;
 };
@@ -6513,9 +6517,7 @@ concept a_tensor_layout = requires(tensor_type_ const &tensor, std::size_t axis)
 /** A pointer that reads @p value_type_, its raw storage, or the planes of a block-scaled one. */
 template <typename pointer_type_, typename value_type_>
 concept a_reading_pointer_to_ = std::convertible_to<pointer_type_, value_type_ const *> ||
-                                std::convertible_to<pointer_type_, typename value_type_::raw_t const *> ||
-                                (a_block_scaled_dtype<value_type_> &&
-                                 std::convertible_to<pointer_type_, typename value_type_::cref_t const *>);
+                                std::convertible_to<pointer_type_, typename value_type_::raw_t const *>;
 
 /** A pointer that writes @p value_type_ or its raw storage. */
 template <typename pointer_type_, typename value_type_>

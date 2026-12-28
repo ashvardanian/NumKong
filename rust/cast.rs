@@ -18,7 +18,7 @@ use crate::{
     capabilities::{
         Capabilities, CpuStream, Scope, StatusCode, Stream, Vendor, nk_capability_t, nk_dtype_t, nk_size_t, nk_status_t,
     },
-    types::{PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c},
+    types::{DType, PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c},
 };
 
 #[link(name = "numkong")]
@@ -373,7 +373,7 @@ pub(crate) mod ffi {
     use crate::types::{Ue4m3, Ue8m0, e2m1x2, e2m3, e3m2, e4m3, e5m2};
 
     #[repr(C)]
-    pub(crate) struct nk_nvfp4_cref_t {
+    pub struct nk_nvfp4_cref_t {
         pub(crate) elements: *const e2m1x2,
         pub(crate) scales: *const Ue4m3,
         pub(crate) tensor_scale: *const f32,
@@ -387,7 +387,7 @@ pub(crate) mod ffi {
     }
 
     #[repr(C)]
-    pub(crate) struct nk_mxfp4_cref_t {
+    pub struct nk_mxfp4_cref_t {
         pub(crate) elements: *const e2m1x2,
         pub(crate) scales: *const Ue8m0,
     }
@@ -399,7 +399,7 @@ pub(crate) mod ffi {
     }
 
     #[repr(C)]
-    pub(crate) struct nk_mxfp6e2m3_cref_t {
+    pub struct nk_mxfp6e2m3_cref_t {
         pub(crate) elements: *const e2m3,
         pub(crate) scales: *const Ue8m0,
     }
@@ -411,7 +411,7 @@ pub(crate) mod ffi {
     }
 
     #[repr(C)]
-    pub(crate) struct nk_mxfp6e3m2_cref_t {
+    pub struct nk_mxfp6e3m2_cref_t {
         pub(crate) elements: *const e3m2,
         pub(crate) scales: *const Ue8m0,
     }
@@ -423,7 +423,7 @@ pub(crate) mod ffi {
     }
 
     #[repr(C)]
-    pub(crate) struct nk_mxfp8e4m3_cref_t {
+    pub struct nk_mxfp8e4m3_cref_t {
         pub(crate) elements: *const e4m3,
         pub(crate) scales: *const Ue8m0,
     }
@@ -435,7 +435,7 @@ pub(crate) mod ffi {
     }
 
     #[repr(C)]
-    pub(crate) struct nk_mxfp8e5m2_cref_t {
+    pub struct nk_mxfp8e5m2_cref_t {
         pub(crate) elements: *const e5m2,
         pub(crate) scales: *const Ue8m0,
     }
@@ -447,7 +447,7 @@ pub(crate) mod ffi {
     }
 
     #[repr(C)]
-    pub(crate) struct nk_mxint8_cref_t {
+    pub struct nk_mxint8_cref_t {
         pub(crate) elements: *const i8,
         pub(crate) scales: *const Ue8m0,
     }
@@ -574,7 +574,7 @@ pub(crate) mod ffi {
 /// Each implementor is a zero-sized tag (`Nvfp4`, `Mxfp4`, …). The associated types name the
 /// storage scalars of the two composed tensors: `Element` for the packed values and `Scale` for the
 /// per-block scale bytes.
-pub trait BlockScaledDType {
+pub trait BlockScaledDType: for<'a> DType<View<'a> = BlockScaledTensorView<'a, Self>> {
     /// Storage scalar of the `elements` tensor, e.g. [`e2m1x2`], `e4m3`, `i8`.
     type Element: PlainDType + Clone;
     /// Storage scalar of the `block_scales` tensor ([`Ue4m3`] or [`Ue8m0`]).
@@ -585,11 +585,18 @@ pub trait BlockScaledDType {
     const HAS_TENSOR_SCALE: bool;
     /// The C descriptor literal for this format.
     fn descriptor() -> BlockScaledDescriptor;
+    /// The operand struct kernels take a pointer to.
+    #[doc(hidden)]
+    fn raw(elements: *const Self::Element, scales: *const Self::Scale, tensor_scale: *const f32) -> Self::Raw;
 }
 
 /// NVIDIA NVFP4: E2M1 elements, UE4M3 block scale (block=16), per-tensor f32 scale.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Nvfp4;
+impl DType for Nvfp4 {
+    type View<'a> = BlockScaledTensorView<'a, Self>;
+    type Raw = ffi::nk_nvfp4_cref_t;
+}
 impl BlockScaledDType for Nvfp4 {
     type Element = e2m1x2;
     type Scale = Ue4m3;
@@ -603,11 +610,18 @@ impl BlockScaledDType for Nvfp4 {
             block_size: 16,
         }
     }
+    fn raw(elements: *const Self::Element, scales: *const Self::Scale, tensor_scale: *const f32) -> Self::Raw {
+        ffi::nk_nvfp4_cref_t { elements, scales, tensor_scale }
+    }
 }
 
 /// OCP MXFP4: E2M1 elements, UE8M0 block scale (block=32), no tensor scale.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mxfp4;
+impl DType for Mxfp4 {
+    type View<'a> = BlockScaledTensorView<'a, Self>;
+    type Raw = ffi::nk_mxfp4_cref_t;
+}
 impl BlockScaledDType for Mxfp4 {
     type Element = e2m1x2;
     type Scale = Ue8m0;
@@ -621,11 +635,18 @@ impl BlockScaledDType for Mxfp4 {
             block_size: 32,
         }
     }
+    fn raw(elements: *const Self::Element, scales: *const Self::Scale, _: *const f32) -> Self::Raw {
+        ffi::nk_mxfp4_cref_t { elements, scales }
+    }
 }
 
 /// OCP MXFP6 (E2M3 variant): E2M3 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mxfp6E2m3;
+impl DType for Mxfp6E2m3 {
+    type View<'a> = BlockScaledTensorView<'a, Self>;
+    type Raw = ffi::nk_mxfp6e2m3_cref_t;
+}
 impl BlockScaledDType for Mxfp6E2m3 {
     type Element = e2m3;
     type Scale = Ue8m0;
@@ -639,11 +660,18 @@ impl BlockScaledDType for Mxfp6E2m3 {
             block_size: 32,
         }
     }
+    fn raw(elements: *const Self::Element, scales: *const Self::Scale, _: *const f32) -> Self::Raw {
+        ffi::nk_mxfp6e2m3_cref_t { elements, scales }
+    }
 }
 
 /// OCP MXFP6 (E3M2 variant): E3M2 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mxfp6E3m2;
+impl DType for Mxfp6E3m2 {
+    type View<'a> = BlockScaledTensorView<'a, Self>;
+    type Raw = ffi::nk_mxfp6e3m2_cref_t;
+}
 impl BlockScaledDType for Mxfp6E3m2 {
     type Element = e3m2;
     type Scale = Ue8m0;
@@ -657,11 +685,18 @@ impl BlockScaledDType for Mxfp6E3m2 {
             block_size: 32,
         }
     }
+    fn raw(elements: *const Self::Element, scales: *const Self::Scale, _: *const f32) -> Self::Raw {
+        ffi::nk_mxfp6e3m2_cref_t { elements, scales }
+    }
 }
 
 /// OCP MXFP8 (E4M3 variant): E4M3 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mxfp8E4m3;
+impl DType for Mxfp8E4m3 {
+    type View<'a> = BlockScaledTensorView<'a, Self>;
+    type Raw = ffi::nk_mxfp8e4m3_cref_t;
+}
 impl BlockScaledDType for Mxfp8E4m3 {
     type Element = e4m3;
     type Scale = Ue8m0;
@@ -675,11 +710,18 @@ impl BlockScaledDType for Mxfp8E4m3 {
             block_size: 32,
         }
     }
+    fn raw(elements: *const Self::Element, scales: *const Self::Scale, _: *const f32) -> Self::Raw {
+        ffi::nk_mxfp8e4m3_cref_t { elements, scales }
+    }
 }
 
 /// OCP MXFP8 (E5M2 variant): E5M2 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mxfp8E5m2;
+impl DType for Mxfp8E5m2 {
+    type View<'a> = BlockScaledTensorView<'a, Self>;
+    type Raw = ffi::nk_mxfp8e5m2_cref_t;
+}
 impl BlockScaledDType for Mxfp8E5m2 {
     type Element = e5m2;
     type Scale = Ue8m0;
@@ -693,11 +735,18 @@ impl BlockScaledDType for Mxfp8E5m2 {
             block_size: 32,
         }
     }
+    fn raw(elements: *const Self::Element, scales: *const Self::Scale, _: *const f32) -> Self::Raw {
+        ffi::nk_mxfp8e5m2_cref_t { elements, scales }
+    }
 }
 
 /// OCP MXINT8: i8 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mxint8;
+impl DType for Mxint8 {
+    type View<'a> = BlockScaledTensorView<'a, Self>;
+    type Raw = ffi::nk_mxint8_cref_t;
+}
 impl BlockScaledDType for Mxint8 {
     type Element = i8;
     type Scale = Ue8m0;
@@ -710,6 +759,9 @@ impl BlockScaledDType for Mxint8 {
             tensor_scale_dtype: dtype::UNKNOWN,
             block_size: 32,
         }
+    }
+    fn raw(elements: *const Self::Element, scales: *const Self::Scale, _: *const f32) -> Self::Raw {
+        ffi::nk_mxint8_cref_t { elements, scales }
     }
 }
 

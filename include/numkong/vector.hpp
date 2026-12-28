@@ -1149,9 +1149,7 @@ concept a_readable_vector = requires(vector_type_ const &vector) {
     vector.raw_values_data();
     vector.values();
     vector.rev();
-} && (!a_block_scaled_dtype<typename vector_type_::value_type> || requires(vector_type_ const &vector) {
-                                vector.cref();
-                            });
+} && (a_plain_dtype<typename vector_type_::value_type> || requires(vector_type_ const &vector) { vector.cref(); });
 
 /** Write members every mutable vector handle offers, spans and owners alike. */
 template <typename vector_type_>
@@ -1162,7 +1160,7 @@ concept a_writable_vector = a_readable_vector<vector_type_> &&
                                 vector.fill(value);
                                 vector.copy_from(input);
                             } &&
-                            (!a_block_scaled_dtype<typename vector_type_::value_type> ||
+                            (a_plain_dtype<typename vector_type_::value_type> ||
                              requires(vector_type_ &vector) { vector.ref(); });
 
 static_assert(a_readable_vector<vector_view<f32_t>> && a_writable_vector<vector_span<f32_t>> &&

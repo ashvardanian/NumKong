@@ -217,10 +217,16 @@ type _MiniFloatType = (
     type[bfloat16] | type[float16] | type[float8_e4m3] | type[float8_e5m2] | type[float6_e2m3] | type[float6_e3m2]
 )
 
+type _PlainTypeName = _IntegralTypeName | _FloatTypeName | _ComplexTypeName
+"""Names of the dtypes whose values stand alone, beside `_BlockScaledTypeName`."""
+type _PlainDTypeLike = _PlainTypeName | _MiniFloatType
+"""What `dtype=` takes for plain operands."""
+type _BlockScaledDTypeLike = _BlockScaledTypeName
+"""What `dtype=` takes for block-scaled operands."""
 type _PlainTensorLike = NDArray[Any] | Buffer
-"""Buffer-compatible tensor inputs accepted by most functions."""
-type _BufferOrScaledType = _PlainTensorLike | BlockScaledTensor
-"""Plain or block-scaled inputs of the dot products and spatial distances."""
+"""Plain operands and outputs: anything that exports a buffer."""
+type _BlockScaledTensorLike = BlockScaledTensor
+"""Block-scaled operands, whose codes and scales no one buffer holds."""
 
 class MemoryKind(IntEnum):
     """The memory a copy or a new Tensor takes for a GPU mask, or the heap for a CPU one."""
@@ -251,7 +257,7 @@ class Tensor:
         ...
 
     @property
-    def dtype(self) -> _IntegralTypeName | _FloatTypeName | _ComplexTypeName:
+    def dtype(self) -> _PlainTypeName:
         """Data type of the tensor elements (e.g., 'float64')."""
         ...
 
@@ -403,15 +409,25 @@ class Tensor:
         """Remove the given size-1 dimensions, or every size-1 dimension when `axes` is empty."""
         ...
 
+    @overload
     def astype(
         self,
-        dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | _BlockScaledTypeName,
+        dtype: _BlockScaledDTypeLike,
+        /,
+        *,
+        capabilities: Capability | int | None = None,
+        stream: Stream | int | None = None,
+    ) -> BlockScaledTensor: ...
+    @overload
+    def astype(
+        self,
+        dtype: _PlainDTypeLike,
         /,
         *,
         out: Tensor | None = None,
         capabilities: Capability | int | None = None,
         stream: Stream | int | None = None,
-    ) -> Tensor | BlockScaledTensor:
+    ) -> Tensor:
         """Return a copy cast to the given dtype, quantizing to a BlockScaledTensor for a block-scaled target.
 
         A GPU mask, or a CUDA or ROCm tensor, casts on that GPU into `out=`, both C-contiguous, and returns
@@ -576,11 +592,10 @@ class BlockScaledTensor:
         """Allocated element capacity of the packed elements buffer."""
         ...
 
-    def astype(
-        self,
-        dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | _BlockScaledTypeName,
-        /,
-    ) -> Tensor | BlockScaledTensor:
+    @overload
+    def astype(self, dtype: _BlockScaledDTypeLike, /) -> BlockScaledTensor: ...
+    @overload
+    def astype(self, dtype: _PlainDTypeLike, /) -> Tensor:
         """Materialize to a dense dtype, or transcode to another block-scaled dtype."""
         ...
 
@@ -615,7 +630,7 @@ class DotsPackedMatrix:
     """
 
     @property
-    def dtype(self) -> _IntegralTypeName | _FloatTypeName | _ComplexTypeName:
+    def dtype(self) -> _PlainTypeName:
         """Data type of the packed matrix (like 'bf16' or 'i8')."""
         ...
 
@@ -635,7 +650,7 @@ class DotsPackedMatrix:
         columns: int,
         depth: int,
         /,
-        dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType,
+        dtype: _PlainDTypeLike,
         capabilities: Capability | int | None = None,
     ) -> int:
         """Return packed buffer size in bytes for given dimensions, dtype and capabilities, GPU ones included."""
@@ -723,7 +738,7 @@ class MaxSimPackedMatrix:
     """Opaque pre-packed matrix for MaxSim late-interaction scoring."""
 
     @property
-    def dtype(self) -> _IntegralTypeName | _FloatTypeName | _ComplexTypeName:
+    def dtype(self) -> _PlainTypeName:
         """Data type of the packed vectors."""
         ...
 
@@ -771,7 +786,7 @@ class AttentionPackedMatrix:
         ...
 
     @property
-    def dtype(self) -> _IntegralTypeName | _FloatTypeName | _ComplexTypeName:
+    def dtype(self) -> _PlainTypeName:
         """Data type of the packed KV-cache."""
         ...
 
@@ -1056,7 +1071,7 @@ def cdist(
     metric: _MetricName = "euclidean",
     *,
     threads: int = 1,
-    dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
+    dtype: _PlainDTypeLike | None = None,
     out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
@@ -1084,11 +1099,23 @@ def cdist(
 # region Vector Dot Products
 # Vector-vector dot products for real and complex numbers.
 
+@overload
 def inner(
-    a: _BufferOrScaledType,
-    b: _BufferOrScaledType,
+    a: _BlockScaledTensorLike,
+    b: _BlockScaledTensorLike,
     /,
-    dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
+    dtype: _BlockScaledDTypeLike | None = None,
+    *,
+    out: _PlainTensorLike | None = None,
+    out_dtype: _FloatTypeName | _MiniFloatType | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> float | Tensor | None: ...
+@overload
+def inner(
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
+    /,
+    dtype: _PlainDTypeLike | None = None,
     *,
     out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
@@ -1109,11 +1136,23 @@ def inner(
     """
     ...
 
+@overload
 def dot(
-    a: _BufferOrScaledType,
-    b: _BufferOrScaledType,
+    a: _BlockScaledTensorLike,
+    b: _BlockScaledTensorLike,
     /,
-    dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
+    dtype: _BlockScaledDTypeLike | None = None,
+    *,
+    out: _PlainTensorLike | None = None,
+    out_dtype: _FloatTypeName | _MiniFloatType | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> float | Tensor | None: ...
+@overload
+def dot(
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
+    /,
+    dtype: _PlainDTypeLike | None = None,
     *,
     out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
@@ -1164,11 +1203,23 @@ def vdot(
 # region Spatial Distance Metrics
 # Vector-vector spatial distance metrics for real and integer numbers.
 
+@overload
 def sqeuclidean(
-    a: _BufferOrScaledType,
-    b: _BufferOrScaledType,
+    a: _BlockScaledTensorLike,
+    b: _BlockScaledTensorLike,
     /,
-    dtype: _IntegralTypeName | _FloatTypeName | _MiniFloatType | None = None,
+    dtype: _BlockScaledDTypeLike | None = None,
+    *,
+    out: _PlainTensorLike | None = None,
+    out_dtype: _FloatTypeName | _MiniFloatType | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> float | Tensor | None: ...
+@overload
+def sqeuclidean(
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
+    /,
+    dtype: _PlainDTypeLike | None = None,
     *,
     out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _MiniFloatType | None = None,
@@ -1189,11 +1240,23 @@ def sqeuclidean(
     """
     ...
 
+@overload
 def angular(
-    a: _BufferOrScaledType,
-    b: _BufferOrScaledType,
+    a: _BlockScaledTensorLike,
+    b: _BlockScaledTensorLike,
     /,
-    dtype: _IntegralTypeName | _FloatTypeName | _MiniFloatType | None = None,
+    dtype: _BlockScaledDTypeLike | None = None,
+    *,
+    out: _PlainTensorLike | None = None,
+    out_dtype: _FloatTypeName | _MiniFloatType | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> float | Tensor | None: ...
+@overload
+def angular(
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
+    /,
+    dtype: _PlainDTypeLike | None = None,
     *,
     out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _MiniFloatType | None = None,
@@ -1214,11 +1277,23 @@ def angular(
     """
     ...
 
+@overload
 def euclidean(
-    a: _BufferOrScaledType,
-    b: _BufferOrScaledType,
+    a: _BlockScaledTensorLike,
+    b: _BlockScaledTensorLike,
     /,
-    dtype: _IntegralTypeName | _FloatTypeName | _MiniFloatType | None = None,
+    dtype: _BlockScaledDTypeLike | None = None,
+    *,
+    out: _PlainTensorLike | None = None,
+    out_dtype: _FloatTypeName | _MiniFloatType | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> float | Tensor | None: ...
+@overload
+def euclidean(
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
+    /,
+    dtype: _PlainDTypeLike | None = None,
     *,
     out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _MiniFloatType | None = None,
@@ -1586,7 +1661,6 @@ def sparse_dot(
 # endregion Sparse Similarity
 
 # region Tensor Constructors
-type _PlainDTypeLike = _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType
 
 def from_pointer(
     address: int,
@@ -1621,7 +1695,7 @@ def empty(
     shape: int | tuple[int, ...],
     /,
     *,
-    dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType = "float32",
+    dtype: _PlainDTypeLike = "float32",
     capabilities: Capability | int | None = None,
     memory: MemoryKind | None = MemoryKind.PINNED,
     stream: Stream | int | None = None,
@@ -1637,7 +1711,7 @@ def zeros(
     shape: int | tuple[int, ...],
     /,
     *,
-    dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType = "float32",
+    dtype: _PlainDTypeLike = "float32",
     capabilities: Capability | int | None = None,
     memory: MemoryKind | None = MemoryKind.PINNED,
     stream: Stream | int | None = None,
@@ -1653,7 +1727,7 @@ def ones(
     shape: int | tuple[int, ...],
     /,
     *,
-    dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType = "float32",
+    dtype: _PlainDTypeLike = "float32",
     capabilities: Capability | int | None = None,
     memory: MemoryKind | None = MemoryKind.PINNED,
     stream: Stream | int | None = None,
@@ -1670,7 +1744,7 @@ def full(
     fill_value: int | float,
     /,
     *,
-    dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType = "float32",
+    dtype: _PlainDTypeLike = "float32",
     capabilities: Capability | int | None = None,
     memory: MemoryKind | None = MemoryKind.PINNED,
     stream: Stream | int | None = None,
@@ -1687,7 +1761,7 @@ def iota(
     /,
     seed: int | float = 0,
     *,
-    dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType = "float32",
+    dtype: _PlainDTypeLike = "float32",
 ) -> Tensor:
     """Tensor filled with ``seed, seed+1, seed+2, ...`` reshaped to ``shape``."""
     ...
@@ -1697,7 +1771,7 @@ def diagonal(
     /,
     seed: int | float = 1,
     *,
-    dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType = "float32",
+    dtype: _PlainDTypeLike = "float32",
 ) -> Tensor:
     """Square ``n x n`` tensor with ``seed`` on the main diagonal and zeros elsewhere."""
     ...
@@ -1707,7 +1781,7 @@ def hash(
     /,
     seed: int = 0,
     *,
-    dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType = "float32",
+    dtype: _PlainDTypeLike = "float32",
 ) -> Tensor:
     """Tensor filled with deterministic pseudo-random bits (shape, dtype, seed → reproducible bytes)."""
     ...
@@ -2570,7 +2644,7 @@ def euclideans_symmetric_workspace(
 def dots_pack(
     b: _PlainTensorLike,
     /,
-    dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
+    dtype: _PlainDTypeLike | None = None,
     *,
     out: Tensor | None = None,
     transposed: bool = False,
@@ -2684,7 +2758,7 @@ def dots_packed_gradients_workspace(
 def hammings_pack(
     b: _PlainTensorLike,
     /,
-    dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
+    dtype: _PlainDTypeLike | None = None,
     *,
     out: Tensor | None = None,
     threads: int = 1,

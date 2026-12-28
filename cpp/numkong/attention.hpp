@@ -87,15 +87,6 @@ constexpr bool attention_rows_supported_(block_scaled_tensor_view<format_, max_r
     return tokens.rank() == 3 && tokens.is_packed() && attention_rows_supported_(tokens.block_scales());
 }
 
-/** Keys, values or queries the attention kernels read: a view of a plain dtype, or a holder of a
- *  block-scaled format's code and scale planes. */
-template <typename tokens_type_, typename value_type_>
-concept a_attention_tokens_of_ = (!a_block_scaled_dtype<value_type_> && a_const_matrix_of<tokens_type_, value_type_>) ||
-                                 (a_block_scaled_dtype<value_type_> && requires(tokens_type_ const &tokens) {
-                                     { tokens.cref() } -> std::same_as<typename value_type_::cref_t>;
-                                     { tokens.is_packed() } -> std::same_as<bool>;
-                                 });
-
 struct attention_packed_shape_t {
     nk_size_t heads, depth, segments;
     nk_u32_t const *key_offsets, *key_lengths;
@@ -120,8 +111,7 @@ class attention_packed_matrix {
     vector<byte_t, byte_allocator_t> storage_;
 
     template <a_numeric_dtype pack_value_type_, typename pack_allocator_type_,
-              a_attention_tokens_of_<pack_value_type_> keys_type_,
-              a_attention_tokens_of_<pack_value_type_> values_type_>
+              a_tensor_operand_of<pack_value_type_> keys_type_, a_tensor_operand_of<pack_value_type_> values_type_>
     friend status_t attention_pack(keys_type_ const &, values_type_ const &, vector_view<std::uint32_t>,
                                    vector_view<std::uint32_t>,
                                    attention_packed_matrix<pack_value_type_, pack_allocator_type_> &) noexcept;
@@ -220,11 +210,15 @@ expected<attention_packed_shape_t> attention_packed_shape(
  *  - A failed allocation returns its status and preserves the previous cache.
  *  - A pack kernel failure empties the owner while retaining its storage.
  */
-template <a_numeric_dtype value_type_, typename allocator_type_, a_attention_tokens_of_<value_type_> keys_type_,
-          a_attention_tokens_of_<value_type_> values_type_>
-status_t attention_pack(keys_type_ const &keys, values_type_ const &values, vector_view<std::uint32_t> key_offsets,
-                        vector_view<std::uint32_t> key_lengths,
+template <a_numeric_dtype value_type_, typename allocator_type_, a_tensor_operand_of<value_type_> keys_type_,
+          a_tensor_operand_of<value_type_> values_type_>
+status_t attention_pack(keys_type_ const &keys_operand, values_type_ const &values_operand,
+                        vector_view<std::uint32_t> key_offsets, vector_view<std::uint32_t> key_lengths,
                         attention_packed_matrix<value_type_, allocator_type_> &packed) noexcept {
+    auto const [keys, keys_status] = view_of<value_type_, 3>(keys_operand);
+    if (failed(keys_status)) return keys_status;
+    auto const [values, values_status] = view_of<value_type_, 3>(values_operand);
+    if (failed(values_status)) return values_status;
     auto const stream = allocator_stream_(packed.get_allocator());
     if (!attention_rows_supported_(keys) || !attention_rows_supported_(values) || key_offsets.empty() ||
         !key_offsets.data() || !key_offsets.is_contiguous())
@@ -290,15 +284,17 @@ status_t attention_pack(keys_type_ const &keys, values_type_ const &values, vect
  *  alive until the stream finishes.
  */
 template <a_numeric_dtype value_type_, std::size_t max_rank_, typename allocator_type_,
-          a_attention_tokens_of_<value_type_> queries_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
+          a_tensor_operand_of<value_type_> queries_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
     requires(vendor_ == allocator_vendor_<allocator_type_>())
-status_t attention_packed(queries_type_ const &queries,
+status_t attention_packed(queries_type_ const &queries_operand,
                           attention_packed_matrix<value_type_, allocator_type_> const &key_value_packed,
                           vector_view<std::uint32_t> query_offsets,
                           tensor_span<typename value_type_::attention_result_t, max_rank_> output,
                           matrix_span<f32_t> log_sum_exp, std::size_t key_value_head_count, f32_t scale,
                           std::size_t keys_before, std::size_t keys_after, std::span<byte_t> workspace,
                           stream<vendor_> const &stream = {}) noexcept {
+    auto const [queries, queries_status] = view_of<value_type_, 3>(queries_operand);
+    if (failed(queries_status)) return queries_status;
     if (key_value_packed.empty() || !attention_rows_supported_(queries) || !attention_rows_supported_(output) ||
         !key_value_head_count || queries.extent(1) % key_value_head_count || query_offsets.empty() ||
         !query_offsets.data() || !query_offsets.is_contiguous())
@@ -401,10 +397,10 @@ expected<nk_workspace_t> attention_packed_workspace(std::size_t head_count, std:
  *  of other capabilities is @c missing_kernel_k, since each tier's backward reads its own layout.
  */
 template <a_numeric_dtype value_type_, std::size_t max_rank_, typename allocator_type_,
-          a_attention_tokens_of_<value_type_> queries_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
+          a_tensor_operand_of<value_type_> queries_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
     requires(vendor_ == allocator_vendor_<allocator_type_>())
 status_t attention_packed_gradients(
-    queries_type_ const &queries, attention_packed_matrix<value_type_, allocator_type_> const &key_value_packed,
+    queries_type_ const &queries_operand, attention_packed_matrix<value_type_, allocator_type_> const &key_value_packed,
     vector_view<std::uint32_t> query_offsets, tensor_view<typename value_type_::attention_result_t, max_rank_> output,
     tensor_view<typename value_type_::gradient_t, max_rank_> output_gradient, matrix_view<f32_t> log_sum_exp,
     tensor_span<typename value_type_::gradient_t, max_rank_> query_gradient,
@@ -412,6 +408,8 @@ status_t attention_packed_gradients(
     tensor_span<typename value_type_::gradient_t, max_rank_> value_gradient, std::size_t key_value_head_count,
     f32_t scale, std::size_t keys_before, std::size_t keys_after, std::span<byte_t> workspace,
     stream<vendor_> const &stream = {}) noexcept {
+    auto const [queries, queries_status] = view_of<value_type_, 3>(queries_operand);
+    if (failed(queries_status)) return queries_status;
     if (key_value_packed.empty() || !attention_rows_supported_(queries) || !key_value_head_count ||
         queries.extent(1) % key_value_head_count || query_offsets.empty() || !query_offsets.data() ||
         !query_offsets.is_contiguous() || log_sum_exp.rank() != 2 || !log_sum_exp.is_contiguous() ||

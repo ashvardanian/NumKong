@@ -241,14 +241,14 @@ println!("{distance}");
 ```
 
 `e2m1x2` and `u1x8` implement only `SqEuclidean`.
-Block-scaled formats implement `Dot` and all three distances too, over views that carry their codes and scales together:
+Block-scaled formats implement `Dot` and all three distances too, over tensors, spans or views that carry their codes and scales together:
 
 ```rust
 use numkong::{Angular, Nvfp4, PlainToBlockScaledOps, Tensor};
 
 let a = Tensor::<f32>::full(&[64], 1.0).unwrap().cast_to_block_scaled::<Nvfp4>().unwrap();
 let b = Tensor::<f32>::full(&[64], 2.0).unwrap().cast_to_block_scaled::<Nvfp4>().unwrap();
-let distance = Nvfp4::angular(&a.view(), &b.view()).unwrap();
+let distance = Nvfp4::angular(&a, &b).unwrap();
 ```
 
 ## Scalar Types

@@ -44,7 +44,10 @@
 
 #![allow(non_camel_case_types)]
 
-use crate::capabilities::{Capabilities, nk_capability_t};
+use crate::{
+    capabilities::{Capabilities, nk_capability_t},
+    tensor::{TensorView, operand::LendsRaw},
+};
 
 #[link(name = "numkong")]
 unsafe extern "C" {
@@ -1837,11 +1840,119 @@ impl core::fmt::Debug for e2m1x2 {
 
 // region: PlainDType + NumberLike + FloatLike Traits
 
+/// Any dtype kernels take, plain or block-scaled.
+pub trait DType: Sized + 'static {
+    /// How its values are borrowed, a [`TensorView`] or a [`crate::BlockScaledTensorView`].
+    type View<'a>: LendsRaw<Self::Raw>;
+    /// What a kernel's operand pointer points to, like `raw_t` and `cref_t` in C++.
+    #[doc(hidden)]
+    type Raw;
+}
+
+impl DType for f32 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = f32;
+}
+impl DType for f64 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = f64;
+}
+impl DType for f16 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u16;
+}
+impl DType for bf16 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u16;
+}
+impl DType for e4m3 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u8;
+}
+impl DType for e5m2 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u8;
+}
+impl DType for e2m3 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u8;
+}
+impl DType for e3m2 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u8;
+}
+impl DType for i8 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = i8;
+}
+impl DType for u8 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u8;
+}
+impl DType for i32 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = i32;
+}
+impl DType for u32 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u32;
+}
+impl DType for i16 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = i16;
+}
+impl DType for u16 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u16;
+}
+impl DType for i64 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = i64;
+}
+impl DType for u64 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u64;
+}
+impl DType for usize {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = usize;
+}
+impl DType for i4x2 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u8;
+}
+impl DType for u4x2 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u8;
+}
+impl DType for e2m1x2 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u8;
+}
+impl DType for u1x8 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u8;
+}
+impl DType for Ue4m3 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u8;
+}
+impl DType for Ue8m0 {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = u8;
+}
+impl<Component: ComplexComponent + 'static> DType for complex<Component> {
+    type View<'a> = TensorView<'a, Self>;
+    type Raw = Self;
+}
+
 /// Minimal trait for types that can be stored in vectors and tensors.
 ///
 /// Provides identity elements (`zero`, `one`) and sub-byte packing metadata.
 /// Does not require numeric conversion — use [`NumberLike`] for that.
-pub trait PlainDType: Sized + Copy + Clone + Default + core::fmt::Debug {
+pub trait PlainDType:
+    for<'a> DType<View<'a> = TensorView<'a, Self>> + Sized + Copy + Clone + Default + core::fmt::Debug
+{
     /// The additive identity.
     fn zero() -> Self;
     /// The multiplicative identity.

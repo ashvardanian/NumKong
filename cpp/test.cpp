@@ -138,6 +138,14 @@ static void check_scaled_pairwise() noexcept {
     expect_true(nk::succeeded(angle_status) && angle.raw() == 1);
     auto [zero_angle, zero_status] = nk::angular(zeros.view(), zeros.view());
     expect_true(nk::succeeded(zero_status) && zero_angle.raw() == 0);
+    // Owners, spans and views read as one operand, and vectors of no values are zero apart.
+    auto [mixed, mixed_status] = nk::dot(a, b.span());
+    expect_true(nk::succeeded(mixed_status) && mixed.raw() == 2 * depth);
+    auto [none, none_status] = tensor_t::uninitialized({0});
+    auto const [nothing, nothing_status] = nk::sqeuclidean(none, none);
+    expect_true(nk::succeeded(none_status) && nk::succeeded(nothing_status) && nothing.raw() == 0);
+    static_assert(!nk::an_operand_of<tensor_t, nk::f32_t>, "codes read as plain values would lose their scales");
+    static_assert(!nk::a_tensor_operand_of<nk::vector<format_>>, "matrix kernels need a pitch vectors do not have");
     typename tensor_t::view_type const missing_scales {a.view().elements(), {}};
     expect_true(nk::sqeuclidean(missing_scales, b.view()).status == nk::status_t::unexpected_dimensions_k);
 }

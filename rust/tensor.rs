@@ -91,7 +91,7 @@ use crate::{
     reduce::{ReduceMinMax, ReduceMoments, SumSqToF64, minmax_strided, moments_strided},
     scalar::Roots,
     trigonometry::{TrigAtan, TrigCos, TrigSin},
-    types::{DimLocation, DimMut, DimRef, FloatConvertible, PlainDType},
+    types::{DType, DimLocation, DimMut, DimRef, FloatConvertible, PlainDType},
     vector::{Vector, VectorIndex},
 };
 
@@ -2351,6 +2351,11 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize> TensorView<'a, Scalar, MAX_R
 }
 
 impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
+    /// Reborrow the view itself, which generic code takes from [`TensorRef`] or [`Operand`].
+    pub fn view(&self) -> TensorView<'a, Scalar, MAX_RANK, Alloc> {
+        *self
+    }
+
     /// Like [`TensorView::from_raw_parts`], reporting `allocator` to the operations that allocate.
     ///
     /// # Safety
@@ -2809,6 +2814,11 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
     /// Returns a mutable pointer to the first element.
     pub fn as_mut_ptr(&mut self) -> *mut Scalar {
         self.data
+    }
+
+    /// Borrow the span as an immutable view, like [`Tensor::view`].
+    pub fn view(&self) -> TensorView<'_, Scalar, MAX_RANK, Alloc> {
+        self.as_view()
     }
 
     /// Reborrow as immutable view.
@@ -6442,7 +6452,8 @@ where
 
 // region: Block-Scaled Tensor
 
-use crate::cast::{BlockScaledDType, ffi::Cref};
+use self::operand::LendsRaw;
+use crate::cast::BlockScaledDType;
 
 /// An owning block-scaled tensor: two composed [`Tensor`]s plus an optional per-tensor scale.
 ///
@@ -6641,49 +6652,11 @@ impl<'a, F: BlockScaledDType, A: Allocator> BlockScaledTensorView<'a, F, A> {
     }
 
     /// Dot product with another vector of this format, like [`crate::DotOps`] of plain tensors.
-    pub fn dot<'b, B: Allocator>(
-        &self,
-        other: &BlockScaledTensorView<'b, F, B>,
-    ) -> Result<<F as Dot<Self, BlockScaledTensorView<'b, F, B>>>::Output, Error>
+    pub fn dot(&self, other: &(impl Operand<F> + ?Sized)) -> Result<F::Output, Error>
     where
-        F: Dot<Self, BlockScaledTensorView<'b, F, B>>,
+        F: Dot,
     {
         F::dot(self, other)
-    }
-
-    /// The planes and dimensions of the one vector this view holds, as pairwise kernels take them.
-    fn as_vector(&self) -> Result<(Cref, usize), Error> {
-        // A row `[1, D]` passes, a matrix would be flattened
-        let shape = self.shape();
-        if let Some((axis, &size)) = shape.iter().enumerate().rev().skip(1).find(|&(_, &extent)| extent != 1) {
-            return Err(Error::InvalidShape { axis, size, reason: "distances take one vector each" });
-        }
-        let elements = self.elements.as_packed_slice().ok_or(Error::NonContiguousRows)?.as_ptr();
-        let scales = self.block_scales.as_packed_slice().ok_or(Error::NonContiguousRows)?.as_ptr();
-        let tensor_scale = self.tensor_scale.as_ref().map_or(null(), |scale| scale as *const f32);
-        let planes = Cref::new(&F::descriptor(), elements.cast(), scales.cast(), tensor_scale);
-        Ok((planes, shape.iter().product()))
-    }
-
-    /// What `kernel` of this format computes over this vector and `other`, on the CPU.
-    pub(crate) fn pairwise<B: Allocator>(
-        &self,
-        other: &BlockScaledTensorView<'_, F, B>,
-        kernel: unsafe extern "C" fn(
-            *const c_void,
-            *const c_void,
-            nk_size_t,
-            *mut f32,
-            nk_capability_t,
-            *mut c_void,
-        ) -> nk_status_t,
-    ) -> Result<f32, Error> {
-        let ((a, dimensions), (b, b_dimensions)) = (self.as_vector()?, other.as_vector()?);
-        check_len(dimensions, b_dimensions)?;
-        let mut result = 0.0;
-        unsafe { kernel(a.as_ptr(), b.as_ptr(), dimensions, &mut result, Capabilities::CPUS.bits(), null_mut()) }
-            .check()?;
-        Ok(result)
     }
 
     /// Borrow leading-axis index `i` as a new [`BlockScaledTensorView`], slicing both sub-tensors
@@ -6750,14 +6723,213 @@ impl<'a, F: BlockScaledDType, A: Allocator> BlockScaledTensorSpan<'a, F, A> {
 
 // endregion: Block-Scaled Tensor
 
+// region: Operand
+
+pub(crate) mod operand {
+    use super::Error;
+
+    pub trait Sealed {}
+
+    /// A view that lends a kernel the pointer to the one vector it holds, and its dimensions.
+    pub trait LendsRaw<Raw> {
+        fn with_raw<Output>(
+            &self,
+            kernel: impl FnOnce(*const Raw, usize) -> Result<Output, Error>,
+        ) -> Result<Output, Error>;
+    }
+}
+
+/// Anything that holds values of `D`: slices, arrays, `Vec` and `Box` of plain dtypes, and the
+/// owners, spans and views of both tensor families.
+pub trait Operand<D: DType>: operand::Sealed {
+    /// Borrow the whole operand, as [`Tensor::view`] and [`BlockScaledTensor::view`] do.
+    fn view(&self) -> D::View<'_>;
+}
+
+pub(crate) type PairwiseKernel<Raw, Output> =
+    unsafe extern "C" fn(*const Raw, *const Raw, nk_size_t, *mut Output, nk_capability_t, *mut c_void) -> nk_status_t;
+
+/// What `kernel` computes over two equally long vectors, on the CPU.
+#[inline]
+pub(crate) fn pairwise<D: DType, Output: Default>(
+    a: &(impl Operand<D> + ?Sized),
+    b: &(impl Operand<D> + ?Sized),
+    kernel: PairwiseKernel<D::Raw, Output>,
+) -> Result<Output, Error> {
+    a.view().with_raw(|a, a_dimensions| {
+        b.view().with_raw(|b, b_dimensions| {
+            check_len(a_dimensions, b_dimensions)?;
+            let mut result = Output::default();
+            unsafe { kernel(a, b, a_dimensions, &mut result, Capabilities::CPUS.bits(), null_mut()) }.check()?;
+            Ok(result)
+        })
+    })
+}
+
+/// A row `[1, D]` passes, a matrix would be flattened.
+#[inline]
+fn check_one_vector(shape: &[usize]) -> Result<(), Error> {
+    match shape.iter().enumerate().rev().skip(1).find(|&(_, &extent)| extent != 1) {
+        Some((axis, &size)) => Err(Error::InvalidShape { axis, size, reason: "distances take one vector each" }),
+        None => Ok(()),
+    }
+}
+
+impl<'a, S, A, const R: usize> TensorView<'a, S, R, A> {
+    /// The same values with the default rank ceiling and allocator, as [`DType::View`] names them.
+    #[inline]
+    fn as_default(&self) -> TensorView<'a, S> {
+        const { assert!(R <= DEFAULT_MAX_RANK, "operands have at most `DEFAULT_MAX_RANK` dimensions") };
+        TensorView {
+            data: self.data,
+            shape: core::array::from_fn(|axis| if axis < R { self.shape[axis] } else { 0 }),
+            strides: core::array::from_fn(|axis| if axis < R { self.strides[axis] } else { 0 }),
+            ndim: self.ndim,
+            allocator: &GLOBAL,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<S: PlainDType> operand::LendsRaw<S::Raw> for TensorView<'_, S> {
+    #[inline]
+    fn with_raw<Output>(
+        &self,
+        kernel: impl FnOnce(*const S::Raw, usize) -> Result<Output, Error>,
+    ) -> Result<Output, Error> {
+        check_one_vector(self.shape())?;
+        kernel(self.as_packed_slice().ok_or(Error::NonContiguousRows)?.as_ptr().cast(), self.numel())
+    }
+}
+
+impl<F: BlockScaledDType> operand::LendsRaw<F::Raw> for BlockScaledTensorView<'_, F> {
+    #[inline]
+    fn with_raw<Output>(
+        &self,
+        kernel: impl FnOnce(*const F::Raw, usize) -> Result<Output, Error>,
+    ) -> Result<Output, Error> {
+        check_one_vector(self.shape())?;
+        let elements = self.elements.as_packed_slice().ok_or(Error::NonContiguousRows)?.as_ptr();
+        let scales = self.block_scales.as_packed_slice().ok_or(Error::NonContiguousRows)?.as_ptr();
+        let tensor_scale = self.tensor_scale.as_ref().map_or(null(), |scale| scale as *const f32);
+        kernel(&F::raw(elements, scales, tensor_scale), self.shape().iter().product())
+    }
+}
+
+impl<S> operand::Sealed for [S] {}
+impl<S: PlainDType> Operand<S> for [S] {
+    #[inline]
+    fn view(&self) -> TensorView<'_, S> {
+        let mut view = TensorView {
+            data: self.as_ptr(),
+            shape: [0; DEFAULT_MAX_RANK],
+            strides: [0; DEFAULT_MAX_RANK],
+            ndim: 1,
+            allocator: &GLOBAL,
+            _marker: PhantomData,
+        };
+        view.shape[0] = self.len() * S::dimensions_per_value();
+        view.strides[0] = core::mem::size_of::<S>() as isize;
+        view
+    }
+}
+impl<S, const N: usize> operand::Sealed for [S; N] {}
+impl<S: PlainDType, const N: usize> Operand<S> for [S; N] {
+    #[inline]
+    fn view(&self) -> TensorView<'_, S> {
+        self.as_slice().view()
+    }
+}
+#[cfg(feature = "alloc")]
+impl<S, A: core::alloc::Allocator> operand::Sealed for alloc::vec::Vec<S, A> {}
+#[cfg(feature = "alloc")]
+impl<S: PlainDType, A: core::alloc::Allocator> Operand<S> for alloc::vec::Vec<S, A> {
+    #[inline]
+    fn view(&self) -> TensorView<'_, S> {
+        self.as_slice().view()
+    }
+}
+#[cfg(feature = "alloc")]
+impl<S: ?Sized, A: core::alloc::Allocator> operand::Sealed for alloc::boxed::Box<S, A> {}
+#[cfg(feature = "alloc")]
+impl<S: PlainDType, A: core::alloc::Allocator> Operand<S> for alloc::boxed::Box<[S], A> {
+    #[inline]
+    fn view(&self) -> TensorView<'_, S> {
+        (**self).view()
+    }
+}
+impl<T: operand::Sealed + ?Sized> operand::Sealed for &T {}
+impl<D: DType, T: Operand<D> + ?Sized> Operand<D> for &T {
+    #[inline]
+    fn view(&self) -> D::View<'_> {
+        (**self).view()
+    }
+}
+impl<S, A, const R: usize> operand::Sealed for TensorView<'_, S, R, A> {}
+impl<S: PlainDType, A: Allocator, const R: usize> Operand<S> for TensorView<'_, S, R, A> {
+    #[inline]
+    fn view(&self) -> TensorView<'_, S> {
+        self.as_default()
+    }
+}
+impl<S: PlainDType, A: Allocator, const R: usize> operand::Sealed for Tensor<S, A, R> {}
+impl<S: PlainDType, A: Allocator, const R: usize> Operand<S> for Tensor<S, A, R> {
+    #[inline]
+    fn view(&self) -> TensorView<'_, S> {
+        TensorRef::view(self).as_default()
+    }
+}
+impl<S, A, const R: usize> operand::Sealed for TensorSpan<'_, S, R, A> {}
+impl<S: PlainDType, A: Allocator, const R: usize> Operand<S> for TensorSpan<'_, S, R, A> {
+    #[inline]
+    fn view(&self) -> TensorView<'_, S> {
+        self.as_view().as_default()
+    }
+}
+impl<F: BlockScaledDType, A> operand::Sealed for BlockScaledTensorView<'_, F, A> {}
+impl<F: BlockScaledDType, A: Allocator> Operand<F> for BlockScaledTensorView<'_, F, A> {
+    #[inline]
+    fn view(&self) -> BlockScaledTensorView<'_, F> {
+        BlockScaledTensorView {
+            elements: self.elements.as_default(),
+            block_scales: self.block_scales.as_default(),
+            tensor_scale: self.tensor_scale,
+        }
+    }
+}
+impl<F: BlockScaledDType, A> operand::Sealed for BlockScaledTensorSpan<'_, F, A> {}
+impl<F: BlockScaledDType, A: Allocator> Operand<F> for BlockScaledTensorSpan<'_, F, A> {
+    #[inline]
+    fn view(&self) -> BlockScaledTensorView<'_, F> {
+        BlockScaledTensorView {
+            elements: self.elements.as_view().as_default(),
+            block_scales: self.block_scales.as_view().as_default(),
+            tensor_scale: self.tensor_scale,
+        }
+    }
+}
+impl<F: BlockScaledDType, A: Allocator> operand::Sealed for BlockScaledTensor<F, A> {}
+impl<F: BlockScaledDType, A: Allocator> Operand<F> for BlockScaledTensor<F, A> {
+    #[inline]
+    fn view(&self) -> BlockScaledTensorView<'_, F> {
+        BlockScaledTensorView {
+            elements: self.elements.view().as_default(),
+            block_scales: self.block_scales.view().as_default(),
+            tensor_scale: self.tensor_scale,
+        }
+    }
+}
+
+// endregion: Operand
+
 // region: Tests
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        cast::{CastOps, PlainToBlockScaledOps},
-        dot::DotOps,
+        cast::{CastOps, Nvfp4, PlainToBlockScaledOps},
+        dot::{Dot, DotOps},
         each::{AllCloseOps, ScaleOps, SumOps},
         reduce::MomentsOps,
         testing::{TestableType, assert_close, assert_slices_close},
@@ -6767,6 +6939,23 @@ mod tests {
 
     /// Property test: a materialized random slice of a random iota tensor holds exactly the source
     /// elements its strides address, exercising stride, offset, and slice math on random shapes.
+    #[test]
+    fn operands_of_every_container_agree() {
+        let (values, row) = (vec![2.0f32; 32], Tensor::<f32>::full(&[1, 32], 1.0).unwrap());
+        assert_eq!(f32::dot(&values, &row), Ok(64.0));
+        assert_eq!(f32::dot(&values[..], &row.view()), Ok(64.0));
+        assert_eq!(f32::dot(&[2.0f32; 32], &&row), Ok(64.0));
+        assert_eq!(row.view().view().shape(), [1, 32]);
+
+        let matrix = Tensor::<f32>::full(&[2, 16], 1.0).unwrap();
+        assert!(matches!(f32::dot(&values, &matrix), Err(Error::InvalidShape { axis: 0, size: 2, .. })));
+
+        let scaled = row.cast_to_block_scaled::<Nvfp4>().unwrap();
+        let mut copy = row.cast_to_block_scaled::<Nvfp4>().unwrap();
+        assert_eq!(Nvfp4::dot(&scaled, &scaled.view()), Ok(32.0));
+        assert_eq!(Nvfp4::dot(&copy.span(), &scaled), Ok(32.0));
+    }
+
     #[test]
     fn random_slices_materialize_the_elements_they_address() {
         // A xorshift64 stream keyed by this test, so `NUMKONG_SEED` replays a failing shape.

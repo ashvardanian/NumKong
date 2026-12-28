@@ -1793,6 +1793,57 @@ def test_block_scaled_tensor_copy_keeps_codes_scales_and_tensor_scale(np_rng: np
         source.copy(capabilities=nk.capabilities_enabled_cpu, memory="device")
 
 
+@pytest.mark.parametrize(
+    ("call", "keyword"),
+    [
+        pytest.param(lambda rows, **dtype: nk.dot(rows[0], rows[0], **dtype), "dtype", id="dot-dtype"),
+        pytest.param(lambda rows, **dtype: nk.dot(rows[0], rows[0], **dtype), "out_dtype", id="dot-out_dtype"),
+        pytest.param(lambda rows, **dtype: nk.cdist(rows, rows, "dot", **dtype)[0, 0], "dtype", id="cdist-dtype"),
+        pytest.param(lambda rows, **dtype: nk.add(rows, rows, **dtype)[0, 0], "out_dtype", id="add-out_dtype"),
+        pytest.param(lambda rows, **dtype: nk.sin(rows, **dtype)[0, 0], "dtype", id="sin-dtype"),
+    ],
+)
+def test_dtype_of_none_reads_as_omitted(call: Callable, keyword: str):
+    """`None`, the default the stub names for `dtype` and `out_dtype`, gives what leaving the keyword out gives."""
+    rows = nk.ones((4, 32), dtype="float32")
+    assert call(rows, **{keyword: None}) == call(rows)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda rows, dtype: nk.dot(rows[0], rows[0], dtype=dtype), id="dot"),
+        pytest.param(lambda rows, dtype: nk.angular(rows[0], rows[0], dtype=dtype), id="angular"),
+        pytest.param(lambda rows, dtype: nk.cdist(rows, rows, "dot", dtype=dtype), id="cdist"),
+        pytest.param(lambda rows, dtype: nk.dots_symmetric(rows, dtype=dtype), id="dots_symmetric"),
+        pytest.param(lambda rows, dtype: nk.dots_symmetric_workspace(rows, dtype=dtype), id="dots_symmetric_workspace"),
+        pytest.param(lambda rows, dtype: nk.moments(rows, dtype=dtype), id="moments"),
+        pytest.param(lambda rows, dtype: nk.astype(rows, dtype), id="astype"),
+        pytest.param(lambda rows, dtype: nk.empty((4, 32), dtype=dtype), id="empty"),
+        pytest.param(lambda rows, dtype: nk.iota((4, 32), dtype=dtype), id="iota"),
+        pytest.param(lambda rows, dtype: nk.diagonal(32, dtype=dtype), id="diagonal"),
+        pytest.param(lambda rows, dtype: nk.hash((4, 32), dtype=dtype), id="hash"),
+        pytest.param(lambda rows, dtype: nk.from_pointer(rows.data_ptr, (4, 32), dtype), id="from_pointer"),
+    ],
+)
+def test_plain_buffers_refuse_block_scaled_dtypes(call: Callable):
+    """A plain buffer has no block scales, so naming a block-scaled dtype for it raises instead of crashing."""
+    rows = nk.ones((4, 32), dtype="float32")
+    call(rows, "float32")
+    for dtype in ("nvfp4", "mxint8"):
+        with pytest.raises(TypeError):
+            call(rows, dtype)
+
+
+def test_distances_refuse_operands_of_both_families():
+    """One operand with block scales and one without share no kernel, in either order."""
+    plain = nk.ones(32, dtype="float32")
+    scaled = plain.astype("nvfp4")
+    for a, b in ((plain, scaled), (scaled, plain)):
+        with pytest.raises(TypeError):
+            nk.dot(a, b)
+
+
 # endregion Block-Scaled — BlockScaledTensor
 
 

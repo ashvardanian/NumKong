@@ -458,6 +458,16 @@ struct tensor_view {
     /** Check if the tensor is contiguous in memory. */
     constexpr bool is_contiguous() const noexcept { return is_tensor_contiguous_<value_type>(shape_); }
 
+    /** Whether the last axis holds whole values side by side and no other axis runs backwards, as
+     *  kernels take rows. */
+    constexpr bool is_packed() const noexcept {
+        if (!rank()) return false;
+        size_type const last = rank() - 1;
+        for (size_type axis = 0; axis != last; ++axis)
+            if (stride_bytes(axis) < 0) return false;
+        return stride_bytes(last) == sizeof(value_type) && fills_whole_values_<value_type>(extent(last));
+    }
+
     /** Storage values as a contiguous span; @c unexpected_dimensions_k for a strided view, one
      *  whose last extent ends mid-value, or one past the largest @c std::ptrdiff_t in bytes. */
     constexpr expected<std::span<value_type const>> values() const noexcept {
@@ -2037,15 +2047,15 @@ static_assert(a_readable_tensor<tensor_view<f32_t>> && a_writable_tensor<tensor_
 
 #pragma region Operands
 
+template <typename format_, std::size_t max_rank_ = 8>
+struct block_scaled_tensor_view;
+template <typename format_, std::size_t max_rank_ = 8>
+struct block_scaled_tensor_span;
+
 /** The dtype an operand stores, or @p explicit_type_ when raw storage needs one named. */
 template <typename operand_type_, typename explicit_type_ = void>
 using dtype_of = typename std::indirectly_readable_traits<std::conditional_t<
     std::is_void_v<explicit_type_>, std::remove_cvref_t<operand_type_>, explicit_type_ *>>::value_type;
-
-/** An operand whose storage reads as @p dtype_, or as its own value type when @p dtype_ is void. */
-template <typename vector_type_, typename dtype_ = void>
-concept an_operand_of = a_numeric_dtype<dtype_of<vector_type_, dtype_>> &&
-                        a_vector_of<vector_type_, dtype_of<vector_type_, dtype_>>;
 
 /** Containers that hand out their storage values as one checked span, like the tensors. */
 template <typename operand_type_>
@@ -2058,6 +2068,10 @@ concept a_storage_counter_ = requires(operand_type_ &operand) { operand.size_val
 /** Runs with one stride between neighbours, chosen at runtime, like vector views and spans. */
 template <typename operand_type_>
 concept a_strided_run_ = requires(operand_type_ &operand) { operand.stride_bytes(); };
+
+/** Tensors that lend a view of themselves, owners and spans. */
+template <typename operand_type_>
+concept a_view_lender_ = requires(operand_type_ const &operand) { operand.view(); };
 
 /** The storage values of a run, or of a rank-1 tensor, as one span; strided views and tensors of
  *  other ranks refuse with @c unexpected_dimensions_k. */
@@ -2075,15 +2089,15 @@ constexpr expected<std::span<value_type_>> values_of(vector_type_ &&vector) noex
 }
 
 /** The body of @c view_of and @c span_of: a view of a const operand, a span of a mutable one. */
-template <typename value_type_, typename operand_type_,
-          typename tensor_type_ =
-              std::conditional_t<std::is_const_v<operand_type_>, tensor_view<value_type_>, tensor_span<value_type_>>>
+template <typename value_type_, std::size_t max_rank_, typename operand_type_,
+          typename tensor_type_ = std::conditional_t<
+              std::is_const_v<operand_type_>, tensor_view<value_type_, max_rank_>, tensor_span<value_type_, max_rank_>>>
 constexpr expected<tensor_type_> tensor_of_(operand_type_ &operand) noexcept {
     using byte_pointer_t = std::conditional_t<std::is_const_v<operand_type_>, byte_t const *, byte_t *>;
     using element_t = std::conditional_t<std::is_const_v<operand_type_>, value_type_ const, value_type_>;
-    shape_storage_<8> shape;
+    shape_storage_<max_rank_> shape;
     if constexpr (a_tensor_layout<std::remove_const_t<operand_type_>>) {
-        if (operand.rank() > 8) return {{}, status_t::unexpected_dimensions_k};
+        if (operand.rank() > max_rank_) return {{}, status_t::unexpected_dimensions_k};
         shape.rank = operand.rank();
         for (std::size_t axis = 0; axis != shape.rank; ++axis)
             shape.extents[axis] = operand.extent(axis), shape.strides[axis] = operand.stride_bytes(axis);
@@ -2107,16 +2121,46 @@ constexpr expected<tensor_type_> tensor_of_(operand_type_ &operand) noexcept {
 
 /** An operand as a tensor view: NumKong's tensors and vector views keep their shape and strides,
  *  every other run becomes a rank-1 tensor of its contiguous values. */
-template <typename value_type_, typename operand_type_>
-constexpr expected<tensor_view<value_type_>> view_of(operand_type_ const &operand) noexcept {
-    return tensor_of_<value_type_>(operand);
+template <a_plain_dtype dtype_, std::size_t max_rank_ = 8, a_vector_of<dtype_> operand_type_>
+constexpr expected<tensor_view<dtype_, max_rank_>> view_of(operand_type_ const &operand) noexcept {
+    return tensor_of_<dtype_, max_rank_>(operand);
 }
+
+/** A block-scaled operand as a view of both planes, codes and scales. */
+template <a_block_scaled_dtype dtype_, std::size_t max_rank_ = 8, typename operand_type_>
+    requires std::same_as<typename operand_type_::value_type, dtype_> &&
+             (requires(operand_type_ const &operand) { operand.block_scales(); } ||
+              requires(operand_type_ const &operand) { operand.cref(); })
+constexpr expected<block_scaled_tensor_view<dtype_, max_rank_>> view_of(operand_type_ const &operand) noexcept {
+    if constexpr (!a_tensor_layout<operand_type_>) {
+        if (!operand.is_contiguous() || !fills_whole_values_<dtype_>(operand.size()))
+            return {{}, status_t::unexpected_dimensions_k};
+        auto const row = operand.cref();
+        using code_t = typename dtype_::element_t;
+        using scale_t = typename dtype_::scale_t;
+        return {{{reinterpret_cast<code_t const *>(row.elements), operand.size()},
+                 {reinterpret_cast<scale_t const *>(row.scales), operand.size() / dimensions_per_value<dtype_>()}},
+                status_t::success_k};
+    }
+    else if (operand.rank() > max_rank_) return {{}, status_t::unexpected_dimensions_k};
+    else if constexpr (a_view_lender_<operand_type_>)
+        return {operand.view().template with_max_rank<max_rank_>(), status_t::success_k};
+    else return {operand.template with_max_rank<max_rank_>(), status_t::success_k};
+}
+
+/** Whatever @c view_of reads as @p dtype_, or as its own value type when @p dtype_ is void. */
+template <typename operand_type_, typename dtype_ = void>
+concept an_operand_of = requires(operand_type_ const &operand) { view_of<dtype_of<operand_type_, dtype_>>(operand); };
+
+/** An operand with a rank, extents and strides of its own, as matrix verbs take. */
+template <typename operand_type_, typename dtype_ = void>
+concept a_tensor_operand_of = a_tensor_layout<operand_type_> && an_operand_of<operand_type_, dtype_>;
 
 /** The writable twin of @c view_of. */
 template <typename value_type_, typename operand_type_>
     requires(!std::is_const_v<operand_type_>)
 constexpr expected<tensor_span<value_type_>> span_of(operand_type_ &operand) noexcept {
-    return tensor_of_<value_type_>(operand);
+    return tensor_of_<value_type_, 8>(operand);
 }
 
 /** Whether a matrix holds one value per cell in rows, possibly separated by padding, so a kernel
@@ -2162,10 +2206,8 @@ constexpr bool is_row_major(matrix_type_ const &matrix) noexcept {
  *
  *  @tparam format_ Block-scaled format tag of @c types.hpp: @c nvfp4_t, @c mxfp4_t, … @c mxint8_t.
  */
-template <typename format_, std::size_t max_rank_ = 8>
-struct block_scaled_tensor_view;
-template <typename format_, std::size_t max_rank_ = 8>
-struct block_scaled_tensor_span;
+template <typename format_, typename element_allocator_, typename scale_allocator_, std::size_t max_rank_>
+struct block_scaled_tensor;
 
 /** Non-owning, immutable view of a block-scaled tensor. */
 template <typename format_, std::size_t max_rank_>
@@ -2182,6 +2224,9 @@ struct block_scaled_tensor_view {
     static constexpr size_type block_size = format_::dimensions_per_value();
 
   private:
+    template <typename, std::size_t>
+    friend struct block_scaled_tensor_view;
+
     cref_type operand_ {};
     shape_storage_<max_rank_> elements_shape_ {};
     shape_storage_<max_rank_> block_scales_shape_ {};
@@ -2240,7 +2285,7 @@ struct block_scaled_tensor_view {
     constexpr bool is_packed() const noexcept {
         element_view_type const codes = elements();
         scale_view_type const scales = block_scales();
-        if (!rank() || empty() || scales.empty() || scales.rank() != rank()) return false;
+        if (!rank() || scales.rank() != rank()) return false;
         constexpr difference_type block_bytes = block_size / dimensions_per_value<code_type>() * sizeof(code_type);
         size_type const last = rank() - 1;
         if (extent(last) % block_size || scales.extent(last) != extent(last) / block_size ||
@@ -2269,6 +2314,13 @@ struct block_scaled_tensor_view {
         requires(format_::has_tensor_scale())
     {
         return operand_.tensor_scale ? f32_t(*operand_.tensor_scale) : f32_t(1.0f);
+    }
+
+    /** The same view with another rank ceiling, which its rank must fit. */
+    template <std::size_t out_rank_>
+    constexpr block_scaled_tensor_view<format_, out_rank_> with_max_rank() const noexcept {
+        return {operand_, elements().template with_max_rank<out_rank_>(),
+                block_scales().template with_max_rank<out_rank_>()};
     }
 
     /** Slice along the leading axis, rank-reducing; shares the per-tensor scale. */
@@ -2337,7 +2389,7 @@ struct block_scaled_tensor_view {
 /** Non-owning, mutable span of a block-scaled tensor, a write target for <tt>cast()</tt>. */
 template <typename format_, std::size_t max_rank_>
 struct block_scaled_tensor_span {
-    using format_type = format_;
+    using value_type = format_;
     using code_type = typename format_::element_t;
     using scale_type = typename format_::scale_t;
     using element_span_type = tensor_span<code_type, max_rank_>;
@@ -2360,6 +2412,7 @@ struct block_scaled_tensor_span {
 
     constexpr size_type rank() const noexcept { return elements_.rank(); }
     constexpr size_type extent(size_type i) const noexcept { return elements_.extent(i); }
+    constexpr std::ptrdiff_t stride_bytes(size_type i) const noexcept { return elements_.stride_bytes(i); }
     constexpr size_type numel() const noexcept { return elements_.numel(); }
     constexpr bool empty() const noexcept { return elements_.empty(); }
 
@@ -2409,7 +2462,7 @@ struct block_scaled_tensor_span {
 template <typename format_, typename element_allocator_ = aligned_allocator<typename format_::element_t>,
           typename scale_allocator_ = aligned_allocator<typename format_::scale_t>, std::size_t max_rank_ = 8>
 struct block_scaled_tensor {
-    using format_type = format_;
+    using value_type = format_;
     using code_type = typename format_::element_t;
     using scale_type = typename format_::scale_t;
     using element_tensor_type = tensor<code_type, element_allocator_, max_rank_>;
@@ -2494,6 +2547,7 @@ struct block_scaled_tensor {
 
     constexpr size_type rank() const noexcept { return elements_.rank(); }
     constexpr size_type extent(size_type i) const noexcept { return elements_.extent(i); }
+    constexpr std::ptrdiff_t stride_bytes(size_type i) const noexcept { return elements_.stride_bytes(i); }
     constexpr size_type numel() const noexcept { return elements_.numel(); }
     constexpr bool empty() const noexcept { return elements_.empty(); }
 

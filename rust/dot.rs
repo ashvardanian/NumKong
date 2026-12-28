@@ -48,60 +48,66 @@
 //! Author: Ash Vardanian
 //! Date: July 20, 2026
 
-use core::{ffi::c_void, ptr::null_mut};
+use core::ffi::c_void;
 
 use crate::{
-    capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
-    cast::{Mxfp4, Mxfp6E2m3, Mxfp6E3m2, Mxfp8E4m3, Mxfp8E5m2, Nvfp4},
-    tensor::{Allocator, BlockScaledTensorView, Error, TensorRef, check_len},
-    types::{PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, u1x8, u4x2},
+    capabilities::{nk_capability_t, nk_size_t, nk_status_t},
+    cast::{
+        Mxfp4, Mxfp6E2m3, Mxfp6E3m2, Mxfp8E4m3, Mxfp8E5m2, Nvfp4,
+        ffi::{
+            nk_mxfp4_cref_t, nk_mxfp6e2m3_cref_t, nk_mxfp6e3m2_cref_t, nk_mxfp8e4m3_cref_t, nk_mxfp8e5m2_cref_t,
+            nk_nvfp4_cref_t,
+        },
+    },
+    tensor::{Error, Operand, PairwiseKernel, TensorRef, pairwise},
+    types::{DType, PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, u1x8, u4x2},
 };
 
 #[link(name = "numkong")]
 unsafe extern "C" {
     fn nk_dot_nvfp4_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_nvfp4_cref_t,
+        b: *const nk_nvfp4_cref_t,
         c: nk_size_t,
         d: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_dot_mxfp4_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp4_cref_t,
+        b: *const nk_mxfp4_cref_t,
         c: nk_size_t,
         d: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_dot_mxfp6e2m3_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp6e2m3_cref_t,
+        b: *const nk_mxfp6e2m3_cref_t,
         c: nk_size_t,
         d: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_dot_mxfp6e3m2_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp6e3m2_cref_t,
+        b: *const nk_mxfp6e3m2_cref_t,
         c: nk_size_t,
         d: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_dot_mxfp8e4m3_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp8e4m3_cref_t,
+        b: *const nk_mxfp8e4m3_cref_t,
         c: nk_size_t,
         d: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_dot_mxfp8e5m2_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp8e5m2_cref_t,
+        b: *const nk_mxfp8e5m2_cref_t,
         c: nk_size_t,
         d: *mut f32,
         capabilities: nk_capability_t,
@@ -191,67 +197,67 @@ unsafe extern "C" {
     ) -> nk_status_t;
 
     fn nk_dot_f16c_best(
-        a: *const u16,
-        b: *const u16,
+        a: *const f16c,
+        b: *const f16c,
         c: nk_size_t,
-        d: *mut f32,
+        d: *mut f32c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_dot_bf16c_best(
-        a: *const u16,
-        b: *const u16,
+        a: *const bf16c,
+        b: *const bf16c,
         c: nk_size_t,
-        d: *mut f32,
+        d: *mut f32c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_dot_f32c_best(
-        a: *const f32,
-        b: *const f32,
+        a: *const f32c,
+        b: *const f32c,
         c: nk_size_t,
-        d: *mut f64,
+        d: *mut f64c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_dot_f64c_best(
-        a: *const f64,
-        b: *const f64,
+        a: *const f64c,
+        b: *const f64c,
         c: nk_size_t,
-        d: *mut f64,
+        d: *mut f64c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
 
     fn nk_vdot_f16c_best(
-        a: *const u16,
-        b: *const u16,
+        a: *const f16c,
+        b: *const f16c,
         c: nk_size_t,
-        d: *mut f32,
+        d: *mut f32c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_vdot_bf16c_best(
-        a: *const u16,
-        b: *const u16,
+        a: *const bf16c,
+        b: *const bf16c,
         c: nk_size_t,
-        d: *mut f32,
+        d: *mut f32c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_vdot_f32c_best(
-        a: *const f32,
-        b: *const f32,
+        a: *const f32c,
+        b: *const f32c,
         c: nk_size_t,
-        d: *mut f64,
+        d: *mut f64c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_vdot_f64c_best(
-        a: *const f64,
-        b: *const f64,
+        a: *const f64c,
+        b: *const f64c,
         c: nk_size_t,
-        d: *mut f64,
+        d: *mut f64c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -293,8 +299,7 @@ unsafe extern "C" {
 /// [`Error::KernelFailed`] carrying the kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `e4m3`, `e5m2`, `e2m3`, `e3m2`,
-/// `i4x2`, `u4x2`, `u1x8`, and the block-scaled formats over a [`BlockScaledTensorView`] of each
-/// vector.
+/// `i4x2`, `u4x2`, `u1x8`, and the block-scaled formats.
 ///
 /// On `u1x8` this is the binary inner product — the number of positions where both bits are set —
 /// which is the intersection count that Tanimoto similarity divides by the union. Use
@@ -308,15 +313,19 @@ unsafe extern "C" {
 /// let result = f32::dot(&first, &second).unwrap();
 /// assert!((result - 32.0).abs() < 1e-5);
 /// ```
-pub trait Dot<First: ?Sized = [Self], Second: ?Sized = First>: Sized {
+pub trait Dot: DType {
     /// Result type of the dot product.
-    type Output;
+    type Output: Default;
+    #[doc(hidden)]
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output>;
     /// Computes the dot product of two equally long vectors.
-    fn dot(first: &First, second: &Second) -> Result<Self::Output, Error>;
+    fn dot<A: Operand<Self> + ?Sized, B: Operand<Self> + ?Sized>(a: &A, b: &B) -> Result<Self::Output, Error> {
+        pairwise::<Self, _>(a, b, Self::KERNEL)
+    }
 
     /// Alias for `dot`.
-    fn inner(first: &First, second: &Second) -> Result<Self::Output, Error> {
-        Self::dot(first, second)
+    fn inner<A: Operand<Self> + ?Sized, B: Operand<Self> + ?Sized>(a: &A, b: &B) -> Result<Self::Output, Error> {
+        Self::dot(a, b)
     }
 }
 
@@ -350,413 +359,117 @@ impl<Scalar: Dot + PlainDType, const R: usize, Input: TensorRef<Scalar, R> + ?Si
 
 impl Dot for f64 {
     type Output = f64;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_dot_f64_best(
-                first.as_ptr(),
-                second.as_ptr(),
-                first.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_f64_best;
 }
 
 impl Dot for f32 {
     type Output = f64;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_dot_f32_best(
-                first.as_ptr(),
-                second.as_ptr(),
-                first.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_f32_best;
 }
 
 impl Dot for f16 {
     type Output = f32;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_dot_f16_best(
-                first.as_ptr() as *const u16,
-                second.as_ptr() as *const u16,
-                first.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_f16_best;
 }
 
 impl Dot for bf16 {
     type Output = f32;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_dot_bf16_best(
-                first.as_ptr() as *const u16,
-                second.as_ptr() as *const u16,
-                first.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_bf16_best;
 }
 
 impl Dot for i8 {
     type Output = i32;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0;
-        unsafe {
-            nk_dot_i8_best(
-                first.as_ptr(),
-                second.as_ptr(),
-                first.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_i8_best;
 }
 
 impl Dot for u8 {
     type Output = u32;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0;
-        unsafe {
-            nk_dot_u8_best(
-                first.as_ptr(),
-                second.as_ptr(),
-                first.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_u8_best;
 }
 
 impl Dot for e4m3 {
     type Output = f32;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_dot_e4m3_best(
-                first.as_ptr() as *const u8,
-                second.as_ptr() as *const u8,
-                first.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_e4m3_best;
 }
 
 impl Dot for e5m2 {
     type Output = f32;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_dot_e5m2_best(
-                first.as_ptr() as *const u8,
-                second.as_ptr() as *const u8,
-                first.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_e5m2_best;
 }
 
 impl Dot for e2m3 {
     type Output = f32;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_dot_e2m3_best(
-                first.as_ptr() as *const u8,
-                second.as_ptr() as *const u8,
-                first.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_e2m3_best;
 }
 
 impl Dot for e3m2 {
     type Output = f32;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_dot_e3m2_best(
-                first.as_ptr() as *const u8,
-                second.as_ptr() as *const u8,
-                first.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_e3m2_best;
 }
 
 impl Dot for i4x2 {
     type Output = i32;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0;
-        let element_count = first.len() * Self::dimensions_per_value();
-        unsafe {
-            nk_dot_i4_best(
-                first.as_ptr() as *const u8,
-                second.as_ptr() as *const u8,
-                element_count,
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_i4_best;
 }
 
 impl Dot for u4x2 {
     type Output = u32;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0;
-        let element_count = first.len() * Self::dimensions_per_value();
-        unsafe {
-            nk_dot_u4_best(
-                first.as_ptr() as *const u8,
-                second.as_ptr() as *const u8,
-                element_count,
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_u4_best;
 }
 
 impl Dot for u1x8 {
     type Output = u32;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result: Self::Output = 0;
-        let n = first.len() * Self::dimensions_per_value();
-        unsafe {
-            nk_dot_u1_best(
-                first.as_ptr() as *const u8,
-                second.as_ptr() as *const u8,
-                n,
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_u1_best;
 }
 
 impl Dot for f16c {
     type Output = f32c;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result = [0.0f32; 2];
-        unsafe {
-            nk_dot_f16c_best(
-                first.as_ptr() as *const u16,
-                second.as_ptr() as *const u16,
-                first.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(f32c { re: result[0], im: result[1] })
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_f16c_best;
 }
 
 impl Dot for bf16c {
     type Output = f32c;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result = [0.0f32; 2];
-        unsafe {
-            nk_dot_bf16c_best(
-                first.as_ptr() as *const u16,
-                second.as_ptr() as *const u16,
-                first.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(f32c { re: result[0], im: result[1] })
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_bf16c_best;
 }
 
 impl Dot for f32c {
     type Output = f64c;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result = [0.0f64; 2];
-        unsafe {
-            nk_dot_f32c_best(
-                first.as_ptr() as *const f32,
-                second.as_ptr() as *const f32,
-                first.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(f64c { re: result[0], im: result[1] })
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_f32c_best;
 }
 
 impl Dot for f64c {
     type Output = f64c;
-    fn dot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result = [0.0f64; 2];
-        unsafe {
-            nk_dot_f64c_best(
-                first.as_ptr() as *const f64,
-                second.as_ptr() as *const f64,
-                first.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(f64c { re: result[0], im: result[1] })
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_f64c_best;
 }
 
-impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>> for Nvfp4 {
+impl Dot for Nvfp4 {
     type Output = f32;
-    fn dot(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::Output, Error> {
-        a.pairwise(b, nk_dot_nvfp4_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_nvfp4_best;
 }
 
-impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>> for Mxfp4 {
+impl Dot for Mxfp4 {
     type Output = f32;
-    fn dot(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::Output, Error> {
-        a.pairwise(b, nk_dot_mxfp4_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_mxfp4_best;
 }
 
-impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp6E2m3
-{
+impl Dot for Mxfp6E2m3 {
     type Output = f32;
-    fn dot(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::Output, Error> {
-        a.pairwise(b, nk_dot_mxfp6e2m3_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_mxfp6e2m3_best;
 }
 
-impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp6E3m2
-{
+impl Dot for Mxfp6E3m2 {
     type Output = f32;
-    fn dot(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::Output, Error> {
-        a.pairwise(b, nk_dot_mxfp6e3m2_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_mxfp6e3m2_best;
 }
 
-impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp8E4m3
-{
+impl Dot for Mxfp8E4m3 {
     type Output = f32;
-    fn dot(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::Output, Error> {
-        a.pairwise(b, nk_dot_mxfp8e4m3_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_mxfp8e4m3_best;
 }
 
-impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp8E5m2
-{
+impl Dot for Mxfp8E5m2 {
     type Output = f32;
-    fn dot(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::Output, Error> {
-        a.pairwise(b, nk_dot_mxfp8e5m2_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_mxfp8e5m2_best;
 }
 
 // endregion: Dot
@@ -774,11 +487,13 @@ impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockSc
 /// `conj(vdot(y, x))` up to rounding. This matters in retrieval and signal-processing pipelines
 /// where cancellation between a vector and its conjugate should leave the norm intact.
 pub trait VDot: Dot {
+    #[doc(hidden)]
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = <Self as Dot>::KERNEL;
     /// Hermitian inner product. On real-valued types this falls back to `Dot::dot`; on complex
     /// types it returns ∑ᵢ conj(aᵢ) × bᵢ computed in the widened accumulator described by
     /// `Dot::Output`.
-    fn vdot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        Self::dot(first, second)
+    fn vdot<A: Operand<Self> + ?Sized, B: Operand<Self> + ?Sized>(a: &A, b: &B) -> Result<Self::Output, Error> {
+        pairwise::<Self, _>(a, b, <Self as VDot>::KERNEL)
     }
 }
 
@@ -797,79 +512,19 @@ impl VDot for u4x2 {}
 impl VDot for u1x8 {}
 
 impl VDot for f16c {
-    fn vdot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result = [0.0f32; 2];
-        unsafe {
-            nk_vdot_f16c_best(
-                first.as_ptr() as *const u16,
-                second.as_ptr() as *const u16,
-                first.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(f32c { re: result[0], im: result[1] })
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_vdot_f16c_best;
 }
 
 impl VDot for bf16c {
-    fn vdot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result = [0.0f32; 2];
-        unsafe {
-            nk_vdot_bf16c_best(
-                first.as_ptr() as *const u16,
-                second.as_ptr() as *const u16,
-                first.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(f32c { re: result[0], im: result[1] })
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_vdot_bf16c_best;
 }
 
 impl VDot for f32c {
-    fn vdot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result = [0.0f64; 2];
-        unsafe {
-            nk_vdot_f32c_best(
-                first.as_ptr() as *const f32,
-                second.as_ptr() as *const f32,
-                first.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(f64c { re: result[0], im: result[1] })
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_vdot_f32c_best;
 }
 
 impl VDot for f64c {
-    fn vdot(first: &[Self], second: &[Self]) -> Result<Self::Output, Error> {
-        check_len(first.len(), second.len())?;
-        let mut result = [0.0f64; 2];
-        unsafe {
-            nk_vdot_f64c_best(
-                first.as_ptr() as *const f64,
-                second.as_ptr() as *const f64,
-                first.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(f64c { re: result[0], im: result[1] })
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_vdot_f64c_best;
 }
 
 // endregion: VDot
@@ -924,7 +579,7 @@ mod tests {
 
         // Self-overlap equals the population count, and length mismatch is rejected.
         assert_eq!(u1x8::dot(&left, &left).unwrap(), 8);
-        assert_eq!(u1x8::dot(&left, &right[..1]), Err(Error::ShapeMismatch { axis: 0, expected: 2, got: 1 }));
+        assert_eq!(u1x8::dot(&left, &right[..1]), Err(Error::ShapeMismatch { axis: 0, expected: 16, got: 8 }));
     }
 
     // endregion

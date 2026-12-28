@@ -97,7 +97,7 @@ static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *
     capabilities &= nk_cap_cpus_k;
 
     // Convert `dtype_obj` to `dtype`
-    if (dtype_obj) {
+    if (dtype_obj && dtype_obj != Py_None) {
         dtype = py_object_to_nk_dtype(dtype_obj);
         if (dtype == nk_dtype_unknown_k) return NULL;
     }

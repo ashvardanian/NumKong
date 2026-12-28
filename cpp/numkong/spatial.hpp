@@ -33,7 +33,7 @@ namespace ashvardanian::numkong {
  */
 template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a, a_vector_of<value_type_> auto const &b,
+expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a, an_operand_of<value_type_> auto const &b,
                                                              stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
         return invoke_pairwise_<value_type_, typename value_type_::euclidean_result_t>(a, b, kernel, stream);
@@ -72,7 +72,7 @@ expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a, a
 template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &a,
-                                                                 a_vector_of<value_type_> auto const &b,
+                                                                 an_operand_of<value_type_> auto const &b,
                                                                  stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
         return invoke_pairwise_<value_type_, typename value_type_::sqeuclidean_result_t>(a, b, kernel, stream);
@@ -111,7 +111,7 @@ expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &
  */
 template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::angular_result_t> angular(a_type_ const &a, a_vector_of<value_type_> auto const &b,
+expected<typename value_type_::angular_result_t> angular(a_type_ const &a, an_operand_of<value_type_> auto const &b,
                                                          stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
         return invoke_pairwise_<value_type_, typename value_type_::angular_result_t>(a, b, kernel, stream);

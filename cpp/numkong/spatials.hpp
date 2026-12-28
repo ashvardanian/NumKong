@@ -193,11 +193,13 @@ expected<nk_workspace_t> euclideans_packed_workspace(std::size_t rows, std::size
 template <typename dtype_ = void, typename input_matrix_, a_numeric_dtype value_type_ = dtype_of<input_matrix_, dtype_>,
           a_mutable_matrix_of<typename value_type_::angular_result_t> output_matrix_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-    requires a_dots_matrix_of_<input_matrix_, value_type_>
-status_t angulars_symmetric(input_matrix_ const &input, output_matrix_ &&output, std::size_t rows_begin,
+    requires a_tensor_operand_of<input_matrix_, value_type_>
+status_t angulars_symmetric(input_matrix_ const &input_operand, output_matrix_ &&output, std::size_t rows_begin,
                             std::size_t rows_end, std::span<byte_t> workspace,
                             stream<vendor_> const &stream = {}) noexcept {
-    if (!dots_rows_supported_<value_type_>(input) || !is_row_major(output) || output.extent(0) != input.extent(0) ||
+    auto const [input, input_status] = view_of<value_type_, 2>(input_operand);
+    if (failed(input_status)) return input_status;
+    if (input.rank() != 2 || !input.is_packed() || !is_row_major(output) || output.extent(0) != input.extent(0) ||
         output.extent(1) != input.extent(0))
         return status_t::unexpected_dimensions_k;
     auto const call = [&input, &output, rows_begin, rows_end, &workspace, &stream](auto kernel) {
@@ -247,11 +249,13 @@ status_t angulars_symmetric(input_matrix_ const &input, output_matrix_ &&output,
 template <typename dtype_ = void, typename input_matrix_, a_numeric_dtype value_type_ = dtype_of<input_matrix_, dtype_>,
           a_mutable_matrix_of<typename value_type_::euclidean_result_t> output_matrix_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-    requires a_dots_matrix_of_<input_matrix_, value_type_>
-status_t euclideans_symmetric(input_matrix_ const &input, output_matrix_ &&output, std::size_t rows_begin,
+    requires a_tensor_operand_of<input_matrix_, value_type_>
+status_t euclideans_symmetric(input_matrix_ const &input_operand, output_matrix_ &&output, std::size_t rows_begin,
                               std::size_t rows_end, std::span<byte_t> workspace,
                               stream<vendor_> const &stream = {}) noexcept {
-    if (!dots_rows_supported_<value_type_>(input) || !is_row_major(output) || output.extent(0) != input.extent(0) ||
+    auto const [input, input_status] = view_of<value_type_, 2>(input_operand);
+    if (failed(input_status)) return input_status;
+    if (input.rank() != 2 || !input.is_packed() || !is_row_major(output) || output.extent(0) != input.extent(0) ||
         output.extent(1) != input.extent(0))
         return status_t::unexpected_dimensions_k;
     auto const call = [&input, &output, rows_begin, rows_end, &workspace, &stream](auto kernel) {
@@ -298,14 +302,16 @@ status_t euclideans_symmetric(input_matrix_ const &input, output_matrix_ &&outpu
  *      another device's capabilities; the kernel refuses a pack of another shape on the CPU, and a
  *      GPU launch trusts it.
  */
-template <a_numeric_dtype value_type_, typename packed_allocator_type_, a_dots_matrix_of_<value_type_> input_matrix_,
+template <a_numeric_dtype value_type_, typename packed_allocator_type_, a_tensor_operand_of<value_type_> input_matrix_,
           a_mutable_matrix_of<typename value_type_::angular_result_t> output_matrix_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
     requires(vendor_ == allocator_vendor_<packed_allocator_type_>())
-status_t angulars_packed(input_matrix_ const &a,
+status_t angulars_packed(input_matrix_ const &a_operand,
                          dots_packed_matrix<value_type_, packed_allocator_type_> const &packed_b, output_matrix_ &&c,
                          std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
-    if (packed_b.empty() || !dots_rows_supported_<value_type_>(a) || !is_row_major(c) || c.extent(0) != a.extent(0))
+    auto const [a, a_status] = view_of<value_type_, 2>(a_operand);
+    if (failed(a_status)) return a_status;
+    if (packed_b.empty() || a.rank() != 2 || !a.is_packed() || !is_row_major(c) || c.extent(0) != a.extent(0))
         return status_t::unexpected_dimensions_k;
     if (stream.capabilities() != allocator_stream_(packed_b.get_allocator()).capabilities())
         return status_t::missing_kernel_k;
@@ -348,14 +354,16 @@ status_t angulars_packed(input_matrix_ const &a,
  *      another device's capabilities; the kernel refuses a pack of another shape on the CPU, and a
  *      GPU launch trusts it.
  */
-template <a_numeric_dtype value_type_, typename packed_allocator_type_, a_dots_matrix_of_<value_type_> input_matrix_,
+template <a_numeric_dtype value_type_, typename packed_allocator_type_, a_tensor_operand_of<value_type_> input_matrix_,
           a_mutable_matrix_of<typename value_type_::euclidean_result_t> output_matrix_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
     requires(vendor_ == allocator_vendor_<packed_allocator_type_>())
-status_t euclideans_packed(input_matrix_ const &a,
+status_t euclideans_packed(input_matrix_ const &a_operand,
                            dots_packed_matrix<value_type_, packed_allocator_type_> const &packed_b, output_matrix_ &&c,
                            std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
-    if (packed_b.empty() || !dots_rows_supported_<value_type_>(a) || !is_row_major(c) || c.extent(0) != a.extent(0))
+    auto const [a, a_status] = view_of<value_type_, 2>(a_operand);
+    if (failed(a_status)) return a_status;
+    if (packed_b.empty() || a.rank() != 2 || !a.is_packed() || !is_row_major(c) || c.extent(0) != a.extent(0))
         return status_t::unexpected_dimensions_k;
     if (stream.capabilities() != allocator_stream_(packed_b.get_allocator()).capabilities())
         return status_t::missing_kernel_k;

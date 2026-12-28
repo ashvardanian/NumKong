@@ -35,7 +35,7 @@ namespace ashvardanian::numkong {
  */
 template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::hamming_result_t> hamming(a_type_ const &a, a_vector_of<value_type_> auto const &b,
+expected<typename value_type_::hamming_result_t> hamming(a_type_ const &a, an_operand_of<value_type_> auto const &b,
                                                          stream<vendor_> const &stream = {}) noexcept {
     using result_t = typename value_type_::hamming_result_t;
     auto const [a_values, a_status] = values_of<value_type_ const>(a);
@@ -68,7 +68,7 @@ expected<typename value_type_::hamming_result_t> hamming(a_type_ const &a, a_vec
  */
 template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::jaccard_result_t> jaccard(a_type_ const &a, a_vector_of<value_type_> auto const &b,
+expected<typename value_type_::jaccard_result_t> jaccard(a_type_ const &a, an_operand_of<value_type_> auto const &b,
                                                          stream<vendor_> const &stream = {}) noexcept {
     using result_t = typename value_type_::jaccard_result_t;
     auto const [a_values, a_status] = values_of<value_type_ const>(a);

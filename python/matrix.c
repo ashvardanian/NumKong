@@ -655,9 +655,9 @@ static PyObject *api_symmetric_common( //
         goto cleanup;
     }
 
-    if (dtype_obj) {
+    if (dtype_obj && dtype_obj != Py_None) {
         dtype = py_object_to_nk_dtype(dtype_obj);
-        if (dtype == nk_dtype_unknown_k) goto cleanup;
+        if (dtype == nk_dtype_unknown_k || !check_plain_dtype(dtype)) goto cleanup;
     }
 
     nk_dots_symmetric_punned_t kernel = NULL;
@@ -891,6 +891,7 @@ static PyObject *symmetric_workspace_common( //
         return NULL;
     }
     if (dtype_obj && (dtype = py_object_to_nk_dtype(dtype_obj)) == nk_dtype_unknown_k) return NULL;
+    if (!check_plain_dtype(dtype)) return NULL;
     depth *= nk_dimensions_per_value(dtype);
 
     nk_size_t const window_begin = rows_begin >= 0 ? (nk_size_t)rows_begin : 0;

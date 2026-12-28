@@ -202,6 +202,7 @@ PyObject *api_maxsim_pack(PyObject *self, PyObject *const *args, Py_ssize_t narg
     }
     capabilities &= nk_cap_cpus_k;
     if (nargs >= 2) dtype_obj = args[1];
+    if (dtype_obj == Py_None) dtype_obj = NULL;
 
     nk_dtype_t target_dtype = dtype_obj ? py_object_to_nk_dtype(dtype_obj) : nk_dtype_unknown_k;
     if (dtype_obj && target_dtype == nk_dtype_unknown_k) return NULL;
@@ -439,6 +440,7 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
     }
     capabilities &= nk_cap_cpus_k;
     if (nargs >= 3) dtype_obj = args[2];
+    if (dtype_obj == Py_None) dtype_obj = NULL;
 
     nk_dtype_t target_dtype = dtype_obj ? py_object_to_nk_dtype(dtype_obj) : nk_dtype_unknown_k;
     if (dtype_obj && target_dtype == nk_dtype_unknown_k) return NULL;

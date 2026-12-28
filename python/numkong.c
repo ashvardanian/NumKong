@@ -534,6 +534,12 @@ nk_dtype_t py_object_to_nk_dtype(PyObject *obj) {
     return nk_dtype_unknown_k;
 }
 
+int check_plain_dtype(nk_dtype_t dtype) {
+    if (!nk_dtype_is_block_scaled(dtype)) return 1;
+    PyErr_SetString(PyExc_TypeError, "a plain buffer has no block scales, use Tensor.astype() for a BlockScaledTensor");
+    return 0;
+}
+
 nk_kernel_kind_t py_string_to_nk_kernel_kind(char const *name, Py_ssize_t len) {
     switch (len) {
     case 3:

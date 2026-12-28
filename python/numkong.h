@@ -175,6 +175,10 @@ nk_dtype_t py_string_to_nk_dtype(char const *name, Py_ssize_t len);
  */
 nk_dtype_t py_object_to_nk_dtype(PyObject *obj);
 
+/** Whether a plain buffer can hold @p dtype, raising @c TypeError for a block-scaled one, whose
+ *  kernels read scales the buffer does not have. */
+int check_plain_dtype(nk_dtype_t dtype);
+
 /** Resolve dtype from a Py_buffer, preferring the Tensor's dtype over the PEP 3118 format string,
  *  which may be a placeholder for exotic types. */
 nk_dtype_t resolve_nk_dtype_in_py_buffer(Py_buffer const *buffer);

@@ -15,7 +15,7 @@
 static int parse_rows(PyObject *object, Py_buffer *buffer, nk_matrix_or_vector_view_t *parsed,
                       nk_buffer_backing_t *backing, nk_dtype_t dtype_hint) {
     if (!PyObject_TypeCheck(object, BlockScaledTensorType))
-        return parse_tensor(object, buffer, parsed, backing, dtype_hint);
+        return check_plain_dtype(dtype_hint) && parse_tensor(object, buffer, parsed, backing, dtype_hint);
     BlockScaledTensor const *const scaled = (BlockScaledTensor const *)object;
     Tensor const *const elements = scaled->elements, *const scales = scaled->block_scales;
     if (!tensor_on_host(elements) || !tensor_on_host(scales)) return 0;
@@ -99,13 +99,13 @@ static PyObject *implement_dense_metric( //
     capabilities &= nk_cap_cpus_k;
 
     // Convert `dtype_obj` to `dtype`
-    if (dtype_obj) {
+    if (dtype_obj && dtype_obj != Py_None) {
         dtype = py_object_to_nk_dtype(dtype_obj);
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
 
     // Convert `out_dtype_obj` to `out_dtype`
-    if (out_dtype_obj) {
+    if (out_dtype_obj && out_dtype_obj != Py_None) {
         out_dtype = py_object_to_nk_dtype(out_dtype_obj);
         if (out_dtype == nk_dtype_unknown_k) return NULL;
     }
@@ -906,13 +906,13 @@ PyObject *api_cdist( //
     }
 
     // Convert `dtype_obj` to `dtype`
-    if (dtype_obj) {
+    if (dtype_obj && dtype_obj != Py_None) {
         dtype = py_object_to_nk_dtype(dtype_obj);
-        if (dtype == nk_dtype_unknown_k) return NULL;
+        if (dtype == nk_dtype_unknown_k || !check_plain_dtype(dtype)) return NULL;
     }
 
     // Convert `out_dtype_obj` to `out_dtype`
-    if (out_dtype_obj) {
+    if (out_dtype_obj && out_dtype_obj != Py_None) {
         out_dtype = py_object_to_nk_dtype(out_dtype_obj);
         if (out_dtype == nk_dtype_unknown_k) return NULL;
     }

@@ -40,14 +40,20 @@
 //! Date: March 8, 2026
 
 // Supplies the `Dot` supertrait bound for the `SpatialSimilarity` bundle below.
-use core::{ffi::c_void, ptr::null_mut};
+use core::ffi::c_void;
 
 use crate::{
-    capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
-    cast::{Mxfp4, Mxfp6E2m3, Mxfp6E3m2, Mxfp8E4m3, Mxfp8E5m2, Nvfp4},
+    capabilities::{nk_capability_t, nk_size_t, nk_status_t},
+    cast::{
+        Mxfp4, Mxfp6E2m3, Mxfp6E3m2, Mxfp8E4m3, Mxfp8E5m2, Nvfp4,
+        ffi::{
+            nk_mxfp4_cref_t, nk_mxfp6e2m3_cref_t, nk_mxfp6e3m2_cref_t, nk_mxfp8e4m3_cref_t, nk_mxfp8e5m2_cref_t,
+            nk_nvfp4_cref_t,
+        },
+    },
     dot::Dot,
-    tensor::{Allocator, BlockScaledTensorView, Error, check_len},
-    types::{PlainDType, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
+    tensor::{Error, Operand, PairwiseKernel, pairwise},
+    types::{DType, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
 };
 
 #[link(name = "numkong")]
@@ -365,144 +371,144 @@ unsafe extern "C" {
 
     // Untyped, as each block-scaled kernel reads its vectors through its own `nk_<format>_cref_t`
     fn nk_angular_nvfp4_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_nvfp4_cref_t,
+        b: *const nk_nvfp4_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_angular_mxfp4_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp4_cref_t,
+        b: *const nk_mxfp4_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_angular_mxfp6e2m3_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp6e2m3_cref_t,
+        b: *const nk_mxfp6e2m3_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_angular_mxfp6e3m2_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp6e3m2_cref_t,
+        b: *const nk_mxfp6e3m2_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_angular_mxfp8e4m3_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp8e4m3_cref_t,
+        b: *const nk_mxfp8e4m3_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_angular_mxfp8e5m2_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp8e5m2_cref_t,
+        b: *const nk_mxfp8e5m2_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_euclidean_nvfp4_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_nvfp4_cref_t,
+        b: *const nk_nvfp4_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_euclidean_mxfp4_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp4_cref_t,
+        b: *const nk_mxfp4_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_euclidean_mxfp6e2m3_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp6e2m3_cref_t,
+        b: *const nk_mxfp6e2m3_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_euclidean_mxfp6e3m2_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp6e3m2_cref_t,
+        b: *const nk_mxfp6e3m2_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_euclidean_mxfp8e4m3_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp8e4m3_cref_t,
+        b: *const nk_mxfp8e4m3_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_euclidean_mxfp8e5m2_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp8e5m2_cref_t,
+        b: *const nk_mxfp8e5m2_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_sqeuclidean_nvfp4_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_nvfp4_cref_t,
+        b: *const nk_nvfp4_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_sqeuclidean_mxfp4_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp4_cref_t,
+        b: *const nk_mxfp4_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_sqeuclidean_mxfp6e2m3_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp6e2m3_cref_t,
+        b: *const nk_mxfp6e2m3_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_sqeuclidean_mxfp6e3m2_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp6e3m2_cref_t,
+        b: *const nk_mxfp6e3m2_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_sqeuclidean_mxfp8e4m3_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp8e4m3_cref_t,
+        b: *const nk_mxfp8e4m3_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_sqeuclidean_mxfp8e5m2_best(
-        a: *const c_void,
-        b: *const c_void,
+        a: *const nk_mxfp8e5m2_cref_t,
+        b: *const nk_mxfp8e5m2_cref_t,
         n: nk_size_t,
         result: *mut f32,
         capabilities: nk_capability_t,
@@ -520,226 +526,76 @@ unsafe extern "C" {
 /// [`Error::KernelFailed`] carrying the kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `e4m3`, `e5m2`, `e2m3`, `e3m2`,
-/// `i4x2`, `u4x2`, and the block-scaled formats over a [`BlockScaledTensorView`] of each vector.
-pub trait Angular<First: ?Sized = [Self], Second: ?Sized = First>: Sized {
+/// `i4x2`, `u4x2`, and the block-scaled formats.
+pub trait Angular: DType {
     /// Result type of the angular distance.
-    type Output;
+    type Output: Default;
+    #[doc(hidden)]
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output>;
     /// Computes the angular distance between two equally long vectors.
-    fn angular(a: &First, b: &Second) -> Result<Self::Output, Error>;
+    fn angular<A: Operand<Self> + ?Sized, B: Operand<Self> + ?Sized>(a: &A, b: &B) -> Result<Self::Output, Error> {
+        pairwise::<Self, _>(a, b, Self::KERNEL)
+    }
 }
 
 impl Angular for f64 {
     type Output = f64;
-    fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_angular_f64_best(a.as_ptr(), b.as_ptr(), a.len(), &mut result, Capabilities::CPUS.bits(), null_mut())
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_f64_best;
 }
 
 impl Angular for f32 {
     type Output = f64;
-    fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_angular_f32_best(a.as_ptr(), b.as_ptr(), a.len(), &mut result, Capabilities::CPUS.bits(), null_mut())
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_f32_best;
 }
 
 impl Angular for f16 {
     type Output = f32;
-    fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_angular_f16_best(
-                a.as_ptr() as *const u16,
-                b.as_ptr() as *const u16,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_f16_best;
 }
 
 impl Angular for bf16 {
     type Output = f32;
-    fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_angular_bf16_best(
-                a.as_ptr() as *const u16,
-                b.as_ptr() as *const u16,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_bf16_best;
 }
 
 impl Angular for i8 {
     type Output = f32;
-    fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_angular_i8_best(a.as_ptr(), b.as_ptr(), a.len(), &mut result, Capabilities::CPUS.bits(), null_mut())
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_i8_best;
 }
 
 impl Angular for u8 {
     type Output = f32;
-    fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_angular_u8_best(a.as_ptr(), b.as_ptr(), a.len(), &mut result, Capabilities::CPUS.bits(), null_mut())
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_u8_best;
 }
 
 impl Angular for e4m3 {
     type Output = f32;
-    fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_angular_e4m3_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_e4m3_best;
 }
 
 impl Angular for e5m2 {
     type Output = f32;
-    fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_angular_e5m2_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_e5m2_best;
 }
 
 impl Angular for e2m3 {
     type Output = f32;
-    fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_angular_e2m3_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_e2m3_best;
 }
 
 impl Angular for e3m2 {
     type Output = f32;
-    fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::Output = 0.0;
-        unsafe {
-            nk_angular_e3m2_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_e3m2_best;
 }
 
 impl Angular for i4x2 {
     type Output = f32;
-    fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::Output = 0.0;
-        let element_count = a.len() * Self::dimensions_per_value();
-        unsafe {
-            nk_angular_i4_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                element_count,
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_i4_best;
 }
 
 impl Angular for u4x2 {
     type Output = f32;
-    fn angular(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::Output = 0.0;
-        let element_count = a.len() * Self::dimensions_per_value();
-        unsafe {
-            nk_angular_u4_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                element_count,
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_u4_best;
 }
 
 // endregion: Angular
@@ -756,12 +612,19 @@ impl Angular for u4x2 {
 ///
 /// Implemented for every [`Euclidean`] type, and for `e2m1x2` and `u1x8`, which have no Euclidean
 /// kernel. On `u1x8` it counts the differing bits.
-pub trait SqEuclidean<First: ?Sized = [Self], Second: ?Sized = First>: Sized {
+pub trait SqEuclidean: DType {
     /// Result type of the squared Euclidean distance.
-    type SqEuclideanOutput;
+    type SqEuclideanOutput: Default;
+    #[doc(hidden)]
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput>;
 
     /// Squared Euclidean distance, i.e. L2². Faster than `euclidean` for comparisons.
-    fn sqeuclidean(a: &First, b: &Second) -> Result<Self::SqEuclideanOutput, Error>;
+    fn sqeuclidean<A: Operand<Self> + ?Sized, B: Operand<Self> + ?Sized>(
+        a: &A,
+        b: &B,
+    ) -> Result<Self::SqEuclideanOutput, Error> {
+        pairwise::<Self, _>(a, b, Self::KERNEL)
+    }
 }
 
 /// Computes the __Euclidean distance__, the L2 norm of the difference, between two vectors.
@@ -772,740 +635,249 @@ pub trait SqEuclidean<First: ?Sized = [Self], Second: ?Sized = First>: Sized {
 /// [`Error::KernelFailed`] carrying the kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `e4m3`, `e5m2`, `e2m3`, `e3m2`,
-/// `i4x2`, `u4x2`, and the block-scaled formats over a [`BlockScaledTensorView`] of each vector.
-pub trait Euclidean<First: ?Sized = [Self], Second: ?Sized = First>: SqEuclidean<First, Second> {
+/// `i4x2`, `u4x2`, and the block-scaled formats.
+pub trait Euclidean: SqEuclidean {
     /// Result type of the Euclidean distance.
-    type EuclideanOutput;
+    type EuclideanOutput: Default;
+    #[doc(hidden)]
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput>;
 
     /// Euclidean distance, i.e. L2. True metric distance.
-    fn euclidean(a: &First, b: &Second) -> Result<Self::EuclideanOutput, Error>;
+    fn euclidean<A: Operand<Self> + ?Sized, B: Operand<Self> + ?Sized>(
+        a: &A,
+        b: &B,
+    ) -> Result<Self::EuclideanOutput, Error> {
+        pairwise::<Self, _>(a, b, <Self as Euclidean>::KERNEL)
+    }
 }
 
 impl SqEuclidean for f64 {
     type SqEuclideanOutput = f64;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0.0;
-        unsafe {
-            nk_sqeuclidean_f64_best(a.as_ptr(), b.as_ptr(), a.len(), &mut result, Capabilities::CPUS.bits(), null_mut())
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_f64_best;
 }
 
 impl Euclidean for f64 {
     type EuclideanOutput = f64;
-
-    fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::EuclideanOutput = 0.0;
-        unsafe {
-            nk_euclidean_f64_best(a.as_ptr(), b.as_ptr(), a.len(), &mut result, Capabilities::CPUS.bits(), null_mut())
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_f64_best;
 }
 
 impl SqEuclidean for f32 {
     type SqEuclideanOutput = f64;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0.0;
-        unsafe {
-            nk_sqeuclidean_f32_best(a.as_ptr(), b.as_ptr(), a.len(), &mut result, Capabilities::CPUS.bits(), null_mut())
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_f32_best;
 }
 
 impl Euclidean for f32 {
     type EuclideanOutput = f64;
-
-    fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::EuclideanOutput = 0.0;
-        unsafe {
-            nk_euclidean_f32_best(a.as_ptr(), b.as_ptr(), a.len(), &mut result, Capabilities::CPUS.bits(), null_mut())
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_f32_best;
 }
 
 impl SqEuclidean for f16 {
     type SqEuclideanOutput = f32;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0.0;
-        unsafe {
-            nk_sqeuclidean_f16_best(
-                a.as_ptr() as *const u16,
-                b.as_ptr() as *const u16,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_f16_best;
 }
 
 impl Euclidean for f16 {
     type EuclideanOutput = f32;
-
-    fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::EuclideanOutput = 0.0;
-        unsafe {
-            nk_euclidean_f16_best(
-                a.as_ptr() as *const u16,
-                b.as_ptr() as *const u16,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_f16_best;
 }
 
 impl SqEuclidean for bf16 {
     type SqEuclideanOutput = f32;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0.0;
-        unsafe {
-            nk_sqeuclidean_bf16_best(
-                a.as_ptr() as *const u16,
-                b.as_ptr() as *const u16,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_bf16_best;
 }
 
 impl Euclidean for bf16 {
     type EuclideanOutput = f32;
-
-    fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::EuclideanOutput = 0.0;
-        unsafe {
-            nk_euclidean_bf16_best(
-                a.as_ptr() as *const u16,
-                b.as_ptr() as *const u16,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_bf16_best;
 }
 
 impl SqEuclidean for i8 {
     type SqEuclideanOutput = u32;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0;
-        unsafe {
-            nk_sqeuclidean_i8_best(a.as_ptr(), b.as_ptr(), a.len(), &mut result, Capabilities::CPUS.bits(), null_mut())
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_i8_best;
 }
 
 impl Euclidean for i8 {
     type EuclideanOutput = f32;
-
-    fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::EuclideanOutput = 0.0;
-        unsafe {
-            nk_euclidean_i8_best(a.as_ptr(), b.as_ptr(), a.len(), &mut result, Capabilities::CPUS.bits(), null_mut())
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_i8_best;
 }
 
 impl SqEuclidean for u8 {
     type SqEuclideanOutput = u32;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0;
-        unsafe {
-            nk_sqeuclidean_u8_best(a.as_ptr(), b.as_ptr(), a.len(), &mut result, Capabilities::CPUS.bits(), null_mut())
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_u8_best;
 }
 
 impl Euclidean for u8 {
     type EuclideanOutput = f32;
-
-    fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::EuclideanOutput = 0.0;
-        unsafe {
-            nk_euclidean_u8_best(a.as_ptr(), b.as_ptr(), a.len(), &mut result, Capabilities::CPUS.bits(), null_mut())
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_u8_best;
 }
 
 impl SqEuclidean for e4m3 {
     type SqEuclideanOutput = f32;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0.0;
-        unsafe {
-            nk_sqeuclidean_e4m3_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_e4m3_best;
 }
 
 impl Euclidean for e4m3 {
     type EuclideanOutput = f32;
-
-    fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::EuclideanOutput = 0.0;
-        unsafe {
-            nk_euclidean_e4m3_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_e4m3_best;
 }
 
 impl SqEuclidean for e5m2 {
     type SqEuclideanOutput = f32;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0.0;
-        unsafe {
-            nk_sqeuclidean_e5m2_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_e5m2_best;
 }
 
 impl Euclidean for e5m2 {
     type EuclideanOutput = f32;
-
-    fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::EuclideanOutput = 0.0;
-        unsafe {
-            nk_euclidean_e5m2_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_e5m2_best;
 }
 
 impl SqEuclidean for e2m3 {
     type SqEuclideanOutput = f32;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0.0;
-        unsafe {
-            nk_sqeuclidean_e2m3_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_e2m3_best;
 }
 
 impl Euclidean for e2m3 {
     type EuclideanOutput = f32;
-
-    fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::EuclideanOutput = 0.0;
-        unsafe {
-            nk_euclidean_e2m3_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_e2m3_best;
 }
 
 impl SqEuclidean for e3m2 {
     type SqEuclideanOutput = f32;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0.0;
-        unsafe {
-            nk_sqeuclidean_e3m2_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_e3m2_best;
 }
 
 impl Euclidean for e3m2 {
     type EuclideanOutput = f32;
-
-    fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::EuclideanOutput = 0.0;
-        unsafe {
-            nk_euclidean_e3m2_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_e3m2_best;
 }
 
 impl SqEuclidean for i4x2 {
     type SqEuclideanOutput = u32;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0;
-        let element_count = a.len() * Self::dimensions_per_value();
-        unsafe {
-            nk_sqeuclidean_i4_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                element_count,
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_i4_best;
 }
 
 impl Euclidean for i4x2 {
     type EuclideanOutput = f32;
-
-    fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::EuclideanOutput = 0.0;
-        let element_count = a.len() * Self::dimensions_per_value();
-        unsafe {
-            nk_euclidean_i4_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                element_count,
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_i4_best;
 }
 
 impl SqEuclidean for u4x2 {
     type SqEuclideanOutput = u32;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0;
-        let element_count = a.len() * Self::dimensions_per_value();
-        unsafe {
-            nk_sqeuclidean_u4_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                element_count,
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_u4_best;
 }
 
 impl Euclidean for u4x2 {
     type EuclideanOutput = f32;
-
-    fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::EuclideanOutput = 0.0;
-        let element_count = a.len() * Self::dimensions_per_value();
-        unsafe {
-            nk_euclidean_u4_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                element_count,
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_u4_best;
 }
 
 impl SqEuclidean for e2m1x2 {
     type SqEuclideanOutput = f32;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0.0;
-        let element_count = a.len() * Self::dimensions_per_value();
-        unsafe {
-            nk_sqeuclidean_e2m1_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                element_count,
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_e2m1_best;
 }
 
 impl SqEuclidean for u1x8 {
     type SqEuclideanOutput = u32;
-
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
-        check_len(a.len(), b.len())?;
-        let mut result: Self::SqEuclideanOutput = 0;
-        let element_count = a.len() * Self::dimensions_per_value();
-        unsafe {
-            nk_sqeuclidean_u1_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                element_count,
-                &mut result,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok(result)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_u1_best;
 }
 
 // endregion: Euclidean
 
 // region: Block-Scaled
 
-impl<A: Allocator, B: Allocator> Angular<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Nvfp4
-{
+impl Angular for Nvfp4 {
     type Output = f32;
-    fn angular(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::Output, Error> {
-        a.pairwise(b, nk_angular_nvfp4_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_nvfp4_best;
 }
 
-impl<A: Allocator, B: Allocator> SqEuclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Nvfp4
-{
+impl SqEuclidean for Nvfp4 {
     type SqEuclideanOutput = f32;
-    fn sqeuclidean(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::SqEuclideanOutput, Error> {
-        a.pairwise(b, nk_sqeuclidean_nvfp4_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_nvfp4_best;
 }
 
-impl<A: Allocator, B: Allocator> Euclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Nvfp4
-{
+impl Euclidean for Nvfp4 {
     type EuclideanOutput = f32;
-    fn euclidean(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::EuclideanOutput, Error> {
-        a.pairwise(b, nk_euclidean_nvfp4_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_nvfp4_best;
 }
 
-impl<A: Allocator, B: Allocator> Angular<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp4
-{
+impl Angular for Mxfp4 {
     type Output = f32;
-    fn angular(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::Output, Error> {
-        a.pairwise(b, nk_angular_mxfp4_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_mxfp4_best;
 }
 
-impl<A: Allocator, B: Allocator> SqEuclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp4
-{
+impl SqEuclidean for Mxfp4 {
     type SqEuclideanOutput = f32;
-    fn sqeuclidean(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::SqEuclideanOutput, Error> {
-        a.pairwise(b, nk_sqeuclidean_mxfp4_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_mxfp4_best;
 }
 
-impl<A: Allocator, B: Allocator> Euclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp4
-{
+impl Euclidean for Mxfp4 {
     type EuclideanOutput = f32;
-    fn euclidean(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::EuclideanOutput, Error> {
-        a.pairwise(b, nk_euclidean_mxfp4_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_mxfp4_best;
 }
 
-impl<A: Allocator, B: Allocator> Angular<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp6E2m3
-{
+impl Angular for Mxfp6E2m3 {
     type Output = f32;
-    fn angular(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::Output, Error> {
-        a.pairwise(b, nk_angular_mxfp6e2m3_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_mxfp6e2m3_best;
 }
 
-impl<A: Allocator, B: Allocator> SqEuclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp6E2m3
-{
+impl SqEuclidean for Mxfp6E2m3 {
     type SqEuclideanOutput = f32;
-    fn sqeuclidean(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::SqEuclideanOutput, Error> {
-        a.pairwise(b, nk_sqeuclidean_mxfp6e2m3_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_mxfp6e2m3_best;
 }
 
-impl<A: Allocator, B: Allocator> Euclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp6E2m3
-{
+impl Euclidean for Mxfp6E2m3 {
     type EuclideanOutput = f32;
-    fn euclidean(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::EuclideanOutput, Error> {
-        a.pairwise(b, nk_euclidean_mxfp6e2m3_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_mxfp6e2m3_best;
 }
 
-impl<A: Allocator, B: Allocator> Angular<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp6E3m2
-{
+impl Angular for Mxfp6E3m2 {
     type Output = f32;
-    fn angular(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::Output, Error> {
-        a.pairwise(b, nk_angular_mxfp6e3m2_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_mxfp6e3m2_best;
 }
 
-impl<A: Allocator, B: Allocator> SqEuclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp6E3m2
-{
+impl SqEuclidean for Mxfp6E3m2 {
     type SqEuclideanOutput = f32;
-    fn sqeuclidean(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::SqEuclideanOutput, Error> {
-        a.pairwise(b, nk_sqeuclidean_mxfp6e3m2_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_mxfp6e3m2_best;
 }
 
-impl<A: Allocator, B: Allocator> Euclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp6E3m2
-{
+impl Euclidean for Mxfp6E3m2 {
     type EuclideanOutput = f32;
-    fn euclidean(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::EuclideanOutput, Error> {
-        a.pairwise(b, nk_euclidean_mxfp6e3m2_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_mxfp6e3m2_best;
 }
 
-impl<A: Allocator, B: Allocator> Angular<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp8E4m3
-{
+impl Angular for Mxfp8E4m3 {
     type Output = f32;
-    fn angular(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::Output, Error> {
-        a.pairwise(b, nk_angular_mxfp8e4m3_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_mxfp8e4m3_best;
 }
 
-impl<A: Allocator, B: Allocator> SqEuclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp8E4m3
-{
+impl SqEuclidean for Mxfp8E4m3 {
     type SqEuclideanOutput = f32;
-    fn sqeuclidean(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::SqEuclideanOutput, Error> {
-        a.pairwise(b, nk_sqeuclidean_mxfp8e4m3_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_mxfp8e4m3_best;
 }
 
-impl<A: Allocator, B: Allocator> Euclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp8E4m3
-{
+impl Euclidean for Mxfp8E4m3 {
     type EuclideanOutput = f32;
-    fn euclidean(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::EuclideanOutput, Error> {
-        a.pairwise(b, nk_euclidean_mxfp8e4m3_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_mxfp8e4m3_best;
 }
 
-impl<A: Allocator, B: Allocator> Angular<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp8E5m2
-{
+impl Angular for Mxfp8E5m2 {
     type Output = f32;
-    fn angular(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::Output, Error> {
-        a.pairwise(b, nk_angular_mxfp8e5m2_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_mxfp8e5m2_best;
 }
 
-impl<A: Allocator, B: Allocator> SqEuclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp8E5m2
-{
+impl SqEuclidean for Mxfp8E5m2 {
     type SqEuclideanOutput = f32;
-    fn sqeuclidean(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::SqEuclideanOutput, Error> {
-        a.pairwise(b, nk_sqeuclidean_mxfp8e5m2_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_mxfp8e5m2_best;
 }
 
-impl<A: Allocator, B: Allocator> Euclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
-    for Mxfp8E5m2
-{
+impl Euclidean for Mxfp8E5m2 {
     type EuclideanOutput = f32;
-    fn euclidean(
-        a: &BlockScaledTensorView<'_, Self, A>,
-        b: &BlockScaledTensorView<'_, Self, B>,
-    ) -> Result<Self::EuclideanOutput, Error> {
-        a.pairwise(b, nk_euclidean_mxfp8e5m2_best)
-    }
+    const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_mxfp8e5m2_best;
 }
 
 /// `SpatialSimilarity` bundles spatial distance metrics: Dot, Angular, and Euclidean.
-pub trait SpatialSimilarity<First: ?Sized = [Self], Second: ?Sized = First>:
-    Dot<First, Second> + Angular<First, Second> + Euclidean<First, Second>
-{
-}
-impl<First: ?Sized, Second: ?Sized, Type> SpatialSimilarity<First, Second> for Type where
-    Type: Dot<First, Second> + Angular<First, Second> + Euclidean<First, Second>
-{
-}
+pub trait SpatialSimilarity: Dot + Angular + Euclidean {}
+impl<Type: Dot + Angular + Euclidean> SpatialSimilarity for Type {}
 
 #[cfg(test)]
 mod tests {
@@ -1608,16 +980,14 @@ mod tests {
         // E2M1 codes 0x7 and 0xF are 6 and -6, so both nibbles differ by 12.
         assert_eq!(e2m1x2::sqeuclidean(&[e2m1x2(0xFF)], &[e2m1x2(0x77)]).unwrap(), 2.0 * 12.0 * 12.0);
         assert_eq!(u1x8::sqeuclidean(&[u1x8(0x00)], &[u1x8(0xFF)]).unwrap(), 8);
-        assert_eq!(u1x8::sqeuclidean(&[u1x8(0x00)], &[]), Err(Error::ShapeMismatch { axis: 0, expected: 1, got: 0 }));
+        assert_eq!(u1x8::sqeuclidean(&[u1x8(0x00)], &[]), Err(Error::ShapeMismatch { axis: 0, expected: 8, got: 0 }));
     }
 
     /// Ones and twos can share all their codes and differ only in scale.
     fn check_scaled_distances<F>()
     where
         F: BlockScaledDType,
-        F: for<'a> Dot<BlockScaledTensorView<'a, F>, Output = f32>,
-        F: for<'a> Angular<BlockScaledTensorView<'a, F>, Output = f32>,
-        F: for<'a> Euclidean<BlockScaledTensorView<'a, F>, SqEuclideanOutput = f32, EuclideanOutput = f32>,
+        F: Dot<Output = f32> + Angular<Output = f32> + Euclidean<SqEuclideanOutput = f32, EuclideanOutput = f32>,
     {
         let ones = Tensor::<f32>::full(&[64], 1.0).unwrap().cast_to_block_scaled::<F>().unwrap();
         let twos = Tensor::<f32>::full(&[64], 2.0).unwrap().cast_to_block_scaled::<F>().unwrap();

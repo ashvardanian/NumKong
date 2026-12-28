@@ -155,8 +155,8 @@ mod testing;
 
 // Re-export scalar types at crate root
 pub use types::{
-    DimMut, DimRef, FloatConvertible, FloatLike, NumberLike, PlainDType, Ue4m3, Ue8m0, bf16, bf16c, e2m1x2, e2m3, e3m2,
-    e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, is_close, u1x8, u4x2,
+    DType, DimMut, DimRef, FloatConvertible, FloatLike, NumberLike, PlainDType, Ue4m3, Ue8m0, bf16, bf16c, e2m1x2,
+    e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, is_close, u1x8, u4x2,
 };
 
 // Re-export scalar-math traits
@@ -214,7 +214,7 @@ pub use capabilities::{
 pub use tensor::{
     AllocError, Allocator, AxisIterator, AxisIteratorMut, BlockScaledTensor, BlockScaledTensorSpan,
     BlockScaledTensorView, CopyFrom, DEFAULT_ALIGNMENT, DEFAULT_MAX_RANK, Error, Fill, Global, KeepDims, Matrix,
-    MatrixSpan, MatrixView, MinMaxResult, RangeStep, SliceArg, SliceRange, SliceSpec, Tensor, TensorDims,
+    MatrixSpan, MatrixView, MinMaxResult, Operand, RangeStep, SliceArg, SliceRange, SliceSpec, Tensor, TensorDims,
     TensorIterator, TensorMut, TensorRef, TensorSpan, TensorSpanDims, TensorSpanIterator, TensorView, TensorViewDims,
     TensorViewIterator,
 };
