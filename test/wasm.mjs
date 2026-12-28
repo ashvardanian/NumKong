@@ -17,7 +17,7 @@ import test from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { WASI } from "node:wasi";
-import { DType, Matrix, DotsPackedMatrix } from "../javascript/dist/esm/types.js";
+import { DType, Matrix, DotsPackedMatrix, VectorView, E4M3Array, BinaryArray } from "../javascript/dist/esm/types.js";
 import { Random, streamKey } from "./random.mjs";
 
 function resolveModule(candidates) {
@@ -198,6 +198,28 @@ test(`[${runtime}] Euclidean distance`, () => {
 
   assertAlmostEqual(numkong.euclidean(a, b), 5.0, 0.01);
   assertAlmostEqual(numkong.sqeuclidean(a, b), 25.0, 0.01);
+});
+
+// C writes F32 angular and Euclidean distances and U32 squared distances of integer inputs.
+test(`[${runtime}] Integer and packed distances keep their result types`, () => {
+  assertAlmostEqual(numkong.euclidean(new Int8Array([0, 0, 0]), new Int8Array([3, 4, 0])), 5.0, 0.01);
+  assertAlmostEqual(numkong.angular(new Uint8Array([1, 0]), new Uint8Array([0, 1])), 1.0, 0.01);
+  // Past 33,025 dimensions, squares of 255 sum past the largest signed word.
+  const dimensions = 33100;
+  const low = new Int8Array(dimensions).fill(-128), high = new Int8Array(dimensions).fill(127);
+  assert.strictEqual(numkong.sqeuclidean(low, high), dimensions * 255 * 255);
+  const packed = (byte, dtype) => new VectorView(new Uint8Array([byte]).buffer, 0, 1, dtype);
+  assert.strictEqual(numkong.sqeuclidean(packed(0x00, DType.U1), packed(0xff, DType.U1)), 8);
+  assert.strictEqual(numkong.sqeuclidean(packed(0x00, DType.U4), packed(0xff, DType.U4)), 2 * 15 * 15);
+  // E2M1 codes 0x7 and 0xF are 6 and -6, so both nibbles differ by 12.
+  assert.strictEqual(numkong.sqeuclidean(packed(0xff, DType.E2M1), packed(0x77, DType.E2M1)), 2 * 12 * 12);
+  // E4M3 codes 0x38 and 0x40 are 1 and 2, which read as U8 would be 64 apart.
+  const e4m3 = (byte) => new E4M3Array(new Uint8Array([byte]).buffer);
+  assert.strictEqual(numkong.sqeuclidean(e4m3(0x38), e4m3(0x40)), 1);
+  assert.throws(() => numkong.sqeuclidean(new Uint8Array([0x38]), e4m3(0x40)), TypeError);
+  const clear = new BinaryArray(8), set = new BinaryArray(8);
+  set[0] = 0xff;
+  assert.strictEqual(numkong.sqeuclidean(clear, set), 8);
 });
 
 test(`[${runtime}] Capability detection`, () => {

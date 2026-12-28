@@ -191,11 +191,9 @@ function detectType(arr: any): TypeInfo {
     return { dtype: DType.F32, bytesPerElement: 4, heapView: 'HEAPF32', resultType: 'f64' };
   } else if (arr instanceof Int8Array) {
     return { dtype: DType.I8, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'i32' };
-  } else if (arr instanceof Uint8Array) {
-    return { dtype: DType.U8, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'u32' };
   }
 
-  // Check for custom typed arrays from types.ts
+  // E4M3Array, E5M2Array and BinaryArray extend Uint8Array, so they are told apart first
   const constructorName = arr.constructor.name;
 
   if (constructorName === 'Float16Array') {
@@ -203,11 +201,13 @@ function detectType(arr: any): TypeInfo {
   } else if (constructorName === 'BFloat16Array') {
     return { dtype: DType.BF16, bytesPerElement: 2, heapView: 'HEAPU8', resultType: 'f32' };
   } else if (constructorName === 'E4M3Array') {
-    throw new Error('E4M3 not yet supported in WASM backend');
+    return { dtype: DType.E4M3, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'f32' };
   } else if (constructorName === 'E5M2Array') {
-    throw new Error('E5M2 not yet supported in WASM backend');
+    return { dtype: DType.E5M2, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'f32' };
   } else if (constructorName === 'BinaryArray') {
     return { dtype: DType.U1, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'u32' };
+  } else if (arr instanceof Uint8Array) {
+    return { dtype: DType.U8, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'u32' };
   }
 
   throw new Error(`Unsupported array type: ${constructorName}`);
@@ -220,8 +220,10 @@ function typeInfoFromDType(dtype: DType): TypeInfo {
     case DType.F32: return { dtype, bytesPerElement: 4, heapView: 'HEAPF32', resultType: 'f64' };
     case DType.F16: return { dtype, bytesPerElement: 2, heapView: 'HEAPU8', resultType: 'f32' };
     case DType.BF16: return { dtype, bytesPerElement: 2, heapView: 'HEAPU8', resultType: 'f32' };
-    case DType.I8: return { dtype, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'i32' };
-    case DType.U8: return { dtype, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'u32' };
+    case DType.E4M3: case DType.E5M2: case DType.E2M3: case DType.E3M2: case DType.E2M1:
+      return { dtype, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'f32' };
+    case DType.I8: case DType.I4: return { dtype, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'i32' };
+    case DType.U8: case DType.U4: return { dtype, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'u32' };
     case DType.U1: return { dtype, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'u32' };
     default: throw new Error(`Unsupported dtype: ${dtype}`);
   }
@@ -295,7 +297,11 @@ function distance(metric: string, a: TensorBase | any, b: TensorBase | any): num
     throw new Error(`Array length mismatch: ${resolvedA.length} !== ${resolvedB.length}`);
   }
 
-  const n = resolvedA.length;
+  if (resolvedA.typeInfo.dtype !== resolvedB.typeInfo.dtype) {
+    throw new TypeError('Input arrays must have the same dtype');
+  }
+
+  const n = resolvedA.length * dimensionsPerValue(resolvedA.typeInfo.dtype);
 
   // Zero-copy: if the buffer IS the WASM memory, byteOffset is the pointer (number)
   const isOnHeapA = resolvedA.buffer === Module.wasmMemory.buffer;
@@ -314,8 +320,11 @@ function distance(metric: string, a: TensorBase | any, b: TensorBase | any): num
 
     checkStatus(fn(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(n), toWasmWord(resultPtr), cpus, toWasmWord(0)));
 
-    // Read result
-    return readResult(resultPtr, resolvedA.typeInfo.resultType);
+    // C writes F32 angular and Euclidean distances and U32 squared distances of integer inputs
+    const { resultType } = resolvedA.typeInfo;
+    const integer = resultType === 'i32' || resultType === 'u32';
+    if (!integer || metric === 'dot') return readResult(resultPtr, resultType);
+    return readResult(resultPtr, metric === 'sqeuclidean' ? 'u32' : 'f32');
   } finally {
     // _free is Emscripten-wrapped: always takes number
     if (!isOnHeapA) Module._free(aOff);

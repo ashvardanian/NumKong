@@ -167,6 +167,7 @@ console.log(angular(a, b));
 ```
 
 When the storage type is one of the standard JS typed arrays, dtype inference is automatic.
+Other formats, like `DType.E4M3` or the packed `DType.I4`, `DType.U4`, `DType.E2M1` and `DType.U1`, take a `Uint8Array` and the dtype as the third argument natively, and a `VectorView` of that dtype in WASM.
 
 ## Set Similarity
 

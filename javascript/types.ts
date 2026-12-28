@@ -47,8 +47,11 @@ export enum DType {
   E5M2 = 1 << 15,
   E2M3 = 1 << 18,
   E3M2 = 1 << 19,
+  E2M1 = 1 << 24,
   I8 = 1 << 2,
   U8 = 1 << 6,
+  I4 = 1 << 16,
+  U4 = 1 << 17,
   U1 = 1 << 1,
   I32 = 1 << 4,
   U32 = 1 << 8,
@@ -57,15 +60,19 @@ export enum DType {
 /** Lowercase dtype names, as the WASM kernel symbols spell them. */
 const dtypeNames: Readonly<Record<DType, string>> = {
   [DType.F64]: 'f64', [DType.F32]: 'f32', [DType.F16]: 'f16', [DType.BF16]: 'bf16',
-  [DType.E4M3]: 'e4m3', [DType.E5M2]: 'e5m2', [DType.E2M3]: 'e2m3', [DType.E3M2]: 'e3m2',
-  [DType.I8]: 'i8', [DType.U8]: 'u8', [DType.U1]: 'u1', [DType.I32]: 'i32', [DType.U32]: 'u32',
+  [DType.E4M3]: 'e4m3', [DType.E5M2]: 'e5m2', [DType.E2M3]: 'e2m3', [DType.E3M2]: 'e3m2', [DType.E2M1]: 'e2m1',
+  [DType.I8]: 'i8', [DType.U8]: 'u8', [DType.I4]: 'i4', [DType.U4]: 'u4', [DType.U1]: 'u1', [DType.I32]: 'i32',
+  [DType.U32]: 'u32',
 };
 
 /** Convert a DType enum value to its string representation. */
 export function dtypeToString(d: DType): string { return dtypeNames[d]; }
 
 /** Logical dimensions packed into one storage value, mirroring `nk_dimensions_per_value`. */
-export function dimensionsPerValue(dtype: DType): number { return dtype === DType.U1 ? 8 : 1; }
+export function dimensionsPerValue(dtype: DType): number {
+  if (dtype === DType.U1) return 8;
+  return dtype === DType.I4 || dtype === DType.U4 || dtype === DType.E2M1 ? 2 : 1;
+}
 
 /** Storage values holding `dimensions`, which must be a multiple of {@link dimensionsPerValue}. */
 export function dimensionsToValues(dtype: DType, dimensions: number): number {
@@ -426,9 +433,10 @@ export function outputDType(family: KernelFamily, input: DType): DType {
     case DType.F64: return DType.F64;
     case DType.F32: return DType.F64;
     case DType.F16: case DType.BF16: case DType.E4M3: case DType.E5M2: case DType.E2M3: case DType.E3M2:
+    case DType.E2M1:
       return DType.F32;
-    case DType.I8: return family === 'dots' ? DType.I32 : DType.F32;
-    case DType.U8: return family === 'dots' ? DType.U32 : DType.F32;
+    case DType.I8: case DType.I4: return family === 'dots' ? DType.I32 : DType.F32;
+    case DType.U8: case DType.U4: case DType.U1: return family === 'dots' ? DType.U32 : DType.F32;
     default: return DType.F32;
   }
 }

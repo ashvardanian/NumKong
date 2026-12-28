@@ -225,6 +225,27 @@ export class Device {
  *  `cpus`, `gpus` and `any` groups to theirs. */
 export const Capability: Readonly<Record<string, bigint>> = Object.freeze(addon.Capability);
 
+/** Both tensors unwrapped, as one dtype names the kernel that reads them. */
+function unwrapTensorPair(a: TensorBase, b: TensorBase) {
+  if (a.dtype !== b.dtype) throw new TypeError('Input arrays must have the same dtype');
+  return [unwrapTensor(a), unwrapTensor(b)] as const;
+}
+
+/** The dtype of the custom arrays, which extend `Uint8Array` and would read as U8. */
+function narrowDType(array: DistanceArray): DType | undefined {
+  if (array instanceof E4M3Array) return DType.E4M3;
+  if (array instanceof E5M2Array) return DType.E5M2;
+  if (array instanceof BinaryArray) return DType.U1;
+  return undefined;
+}
+
+/** The dtype both inputs share when a custom array names one. */
+function sharedNarrowDType(a: DistanceArray, b: DistanceArray): DType | undefined {
+  const dtype = narrowDType(a);
+  if (dtype !== narrowDType(b)) throw new TypeError('Input arrays must have the same dtype');
+  return dtype;
+}
+
 /**
  *  Computes the squared Euclidean distance between two vectors.
  *  @param a - The first vector, as TypedArray or TensorBase.
@@ -236,7 +257,8 @@ export function sqeuclidean(a: NumericArray, b: NumericArray): number;
 export function sqeuclidean(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function sqeuclidean(a: TensorBase, b: TensorBase): number;
 export function sqeuclidean(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.sqeuclidean(u.arr, v.arr, u.dtype); }
+  if (a instanceof TensorBase) { const [u, v] = unwrapTensorPair(a, b as TensorBase); return addon.sqeuclidean(u.arr, v.arr, u.dtype); }
+  dtype ??= sharedNarrowDType(a, b as DistanceArray);
   return dtype !== undefined ? addon.sqeuclidean(a, b, dtype) : addon.sqeuclidean(a, b);
 }
 
@@ -251,7 +273,8 @@ export function euclidean(a: NumericArray, b: NumericArray): number;
 export function euclidean(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function euclidean(a: TensorBase, b: TensorBase): number;
 export function euclidean(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.euclidean(u.arr, v.arr, u.dtype); }
+  if (a instanceof TensorBase) { const [u, v] = unwrapTensorPair(a, b as TensorBase); return addon.euclidean(u.arr, v.arr, u.dtype); }
+  dtype ??= sharedNarrowDType(a, b as DistanceArray);
   return dtype !== undefined ? addon.euclidean(a, b, dtype) : addon.euclidean(a, b);
 }
 
@@ -266,7 +289,8 @@ export function angular(a: NumericArray, b: NumericArray): number;
 export function angular(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function angular(a: TensorBase, b: TensorBase): number;
 export function angular(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.angular(u.arr, v.arr, u.dtype); }
+  if (a instanceof TensorBase) { const [u, v] = unwrapTensorPair(a, b as TensorBase); return addon.angular(u.arr, v.arr, u.dtype); }
+  dtype ??= sharedNarrowDType(a, b as DistanceArray);
   return dtype !== undefined ? addon.angular(a, b, dtype) : addon.angular(a, b);
 }
 
@@ -281,7 +305,8 @@ export function inner(a: NumericArray, b: NumericArray): number;
 export function inner(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function inner(a: TensorBase, b: TensorBase): number;
 export function inner(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.inner(u.arr, v.arr, u.dtype); }
+  if (a instanceof TensorBase) { const [u, v] = unwrapTensorPair(a, b as TensorBase); return addon.inner(u.arr, v.arr, u.dtype); }
+  dtype ??= sharedNarrowDType(a, b as DistanceArray);
   return dtype !== undefined ? addon.inner(a, b, dtype) : addon.inner(a, b);
 }
 
@@ -296,7 +321,8 @@ export function dot(a: NumericArray, b: NumericArray): number;
 export function dot(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function dot(a: TensorBase, b: TensorBase): number;
 export function dot(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.dot(u.arr, v.arr, u.dtype); }
+  if (a instanceof TensorBase) { const [u, v] = unwrapTensorPair(a, b as TensorBase); return addon.dot(u.arr, v.arr, u.dtype); }
+  dtype ??= sharedNarrowDType(a, b as DistanceArray);
   return dtype !== undefined ? addon.dot(a, b, dtype) : addon.dot(a, b);
 }
 

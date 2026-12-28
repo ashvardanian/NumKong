@@ -98,6 +98,25 @@ test("Squared Euclidean Distance", () => {
   assertAlmostEqual(numkong.sqeuclidean(i8sOne, i8sTwo), 27.0, 0.01);
 });
 
+test("Narrow Arrays & Packed Dtypes", () => {
+  // E4M3 codes 0x38 and 0x40 are 1 and 2, which read as U8 would be 64 apart.
+  const e4m3 = (byte) => new numkong.E4M3Array(new Uint8Array([byte]).buffer);
+  assert.strictEqual(numkong.sqeuclidean(e4m3(0x38), e4m3(0x40)), 1);
+  assert.throws(() => numkong.sqeuclidean(new Uint8Array([0x38]), e4m3(0x40)), TypeError);
+  const vector = (byte, dtype) => new numkong.VectorView(new Uint8Array([byte]).buffer, 0, 1, dtype);
+  const { E4M3, U8 } = numkong.DType;
+  assert.strictEqual(numkong.sqeuclidean(vector(0x38, E4M3), vector(0x40, E4M3)), 1);
+  assert.throws(() => numkong.sqeuclidean(vector(0x38, U8), vector(0x40, E4M3)), TypeError);
+  assert.strictEqual(numkong.outputDType("dots", numkong.DType.U1), numkong.DType.U32);
+  const clear = new numkong.BinaryArray(8), set = new numkong.BinaryArray(8);
+  set[0] = 0xff;
+  assert.strictEqual(numkong.sqeuclidean(clear, set), 8);
+  const packed = (byte) => new Uint8Array([byte]);
+  assert.strictEqual(numkong.sqeuclidean(packed(0x00), packed(0xff), numkong.DType.U4), 2 * 15 * 15);
+  // E2M1 codes 0x7 and 0xF are 6 and -6, so both nibbles differ by 12.
+  assert.strictEqual(numkong.sqeuclidean(packed(0xff), packed(0x77), numkong.DType.E2M1), 2 * 12 * 12);
+});
+
 test("Euclidean Distance", () => {
   const f64sOne = new Float64Array([1.0, 2.0, 3.0]);
   const f64sTwo = new Float64Array([4.0, 5.0, 6.0]);

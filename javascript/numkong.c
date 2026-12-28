@@ -46,7 +46,10 @@ static int is_compatible_napi_type(napi_typedarray_type napi_type, nk_dtype_t dt
     case nk_e5m2_k:
     case nk_e2m3_k:
     case nk_e3m2_k:
+    case nk_e2m1_k:
     case nk_u8_k:
+    case nk_i4_k:
+    case nk_u4_k:
     case nk_u1_k: return napi_type == napi_uint8_array;
     case nk_i8_k: return napi_type == napi_int8_array;
     case nk_i16_k: return napi_type == napi_int16_array;
