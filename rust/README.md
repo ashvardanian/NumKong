@@ -244,10 +244,10 @@ println!("{distance}");
 Block-scaled formats implement `Dot` and all three distances too, over views that carry their codes and scales together:
 
 ```rust
-use numkong::{Angular, DenseToScaledOps, Nvfp4, Tensor};
+use numkong::{Angular, Nvfp4, PlainToBlockScaledOps, Tensor};
 
-let a = Tensor::<f32>::full(&[64], 1.0).unwrap().cast_to_scaled::<Nvfp4>().unwrap();
-let b = Tensor::<f32>::full(&[64], 2.0).unwrap().cast_to_scaled::<Nvfp4>().unwrap();
+let a = Tensor::<f32>::full(&[64], 1.0).unwrap().cast_to_block_scaled::<Nvfp4>().unwrap();
+let b = Tensor::<f32>::full(&[64], 2.0).unwrap().cast_to_block_scaled::<Nvfp4>().unwrap();
 let distance = Nvfp4::angular(&a.view(), &b.view()).unwrap();
 ```
 
@@ -270,7 +270,7 @@ They are not decorative aliases over `f32`.
 
 The trait hierarchy documents intent:
 
-- `StorageElement` — raw storable element type.
+- `PlainDType` — raw storable element type.
 - `NumberLike` — adds numeric conversion and ordering.
 - `FloatConvertible` — adds unpacking and float-domain conversion.
 
@@ -418,7 +418,7 @@ Owned containers are fixed-capacity resizable.
 `capacity()` reports the allocated storage-value ceiling.
 `resize()` reshapes within that ceiling without moving storage, so an outstanding `as_slice`/`view`/`span` is never invalidated — the borrow checker rejects a `&mut self` resize while any borrow is alive, so this is enforced at compile time.
 `reserve()` is the explicit opt-in that may reallocate and move storage to grow, and `clear()` empties the logical shape while keeping capacity.
-`ScaledTensor` resizes its packed elements and per-block scales in lockstep.
+`BlockScaledTensor` resizes its packed elements and per-block scales in lockstep.
 
 ```rust
 use numkong::{RangeStep, SliceRange, Tensor};

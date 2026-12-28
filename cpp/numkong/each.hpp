@@ -17,7 +17,7 @@
 
 #include "numkong/each.h" // `nk_each_scale_f64_best`
 
-#include "numkong/tensor.hpp"  // `a_vector_operand`
+#include "numkong/tensor.hpp" // `an_operand_of`
 #include "numkong/types.hpp"   // `f32_t`
 #include "numkong/devices.hpp" // `stream`
 
@@ -35,8 +35,8 @@ namespace ashvardanian::numkong {
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> lhs_type_,
-          typename value_type_ = dtype_of<lhs_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <typename dtype_ = void, an_operand_of<dtype_> lhs_type_, typename value_type_ = dtype_of<lhs_type_, dtype_>,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t add(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
              a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
     auto const [lhs_view, lhs_status] = view_of<value_type_>(lhs);
@@ -79,7 +79,7 @@ status_t add(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t scale(input_type_ const &input, typename value_type_::scale_t alpha, typename value_type_::scale_t beta,
                a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
@@ -123,8 +123,8 @@ status_t scale(input_type_ const &input, typename value_type_::scale_t alpha, ty
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> lhs_type_,
-          typename value_type_ = dtype_of<lhs_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <typename dtype_ = void, an_operand_of<dtype_> lhs_type_, typename value_type_ = dtype_of<lhs_type_, dtype_>,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t blend(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs, typename value_type_::scale_t alpha,
                typename value_type_::scale_t beta, a_mutable_vector_of<value_type_> auto &&output,
                stream<vendor_> const &stream = {}) noexcept {
@@ -170,8 +170,8 @@ status_t blend(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs, t
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> lhs_type_,
-          typename value_type_ = dtype_of<lhs_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <typename dtype_ = void, an_operand_of<dtype_> lhs_type_, typename value_type_ = dtype_of<lhs_type_, dtype_>,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t fma(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
              a_vector_of<value_type_> auto const &addend, typename value_type_::scale_t alpha,
              typename value_type_::scale_t beta, a_mutable_vector_of<value_type_> auto &&output,
@@ -208,7 +208,7 @@ status_t fma(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
 }
 
 /** Elementwise add scalar: outputᵢ = inputᵢ + scalar, refusing as @c scale. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t add(input_type_ const &input, typename value_type_::scale_t scalar,
              a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
@@ -216,8 +216,8 @@ status_t add(input_type_ const &input, typename value_type_::scale_t scalar,
 }
 
 /** Elementwise subtraction: cᵢ = aᵢ − bᵢ, refusing as @c add. */
-template <typename dtype_ = void, a_vector_operand<dtype_> lhs_type_,
-          typename value_type_ = dtype_of<lhs_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <typename dtype_ = void, an_operand_of<dtype_> lhs_type_, typename value_type_ = dtype_of<lhs_type_, dtype_>,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t sub(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
              a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
     return blend<value_type_>(lhs, rhs, typename value_type_::scale_t {1}, typename value_type_::scale_t {-1}, output,
@@ -225,7 +225,7 @@ status_t sub(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
 }
 
 /** Elementwise sub scalar: outputᵢ = inputᵢ − scalar, refusing as @c scale. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t sub(input_type_ const &input, typename value_type_::scale_t scalar,
              a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
@@ -233,8 +233,8 @@ status_t sub(input_type_ const &input, typename value_type_::scale_t scalar,
 }
 
 /** Elementwise multiplication: cᵢ = aᵢ × bᵢ, refusing as @c add. */
-template <typename dtype_ = void, a_vector_operand<dtype_> lhs_type_,
-          typename value_type_ = dtype_of<lhs_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <typename dtype_ = void, an_operand_of<dtype_> lhs_type_, typename value_type_ = dtype_of<lhs_type_, dtype_>,
+          nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t mul(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
              a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
     return fma<value_type_>(lhs, rhs, output, typename value_type_::scale_t {1}, typename value_type_::scale_t {0},
@@ -242,7 +242,7 @@ status_t mul(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
 }
 
 /** Elementwise multiply by scalar: outputᵢ = inputᵢ × scalar, refusing as @c scale. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t mul(input_type_ const &input, typename value_type_::scale_t scalar,
              a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {

@@ -23,7 +23,7 @@ use core::{ffi::c_void, mem::size_of, ptr::null_mut};
 use crate::{
     capabilities::{Capabilities, Scope, StatusCode, Vendor, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Error, KeepDims, MinMaxAxisResult, MinMaxResult, MomentsAxisResult, Tensor, TensorMut, TensorRef},
-    types::{StorageElement, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
+    types::{PlainDType, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
     vector::VectorIndex,
 };
 
@@ -464,12 +464,12 @@ mod private {
 /// [`Error::InvalidShape`] for a stride wider than an element, and [`Error::KernelFailed`] when no
 /// capability of the current [`Capabilities`] has the kernel.
 pub trait ReduceMoments:
-    StorageElement + private::Moments<<Self as ReduceMoments>::SumOutput, <Self as ReduceMoments>::SumSqOutput>
+    PlainDType + private::Moments<<Self as ReduceMoments>::SumOutput, <Self as ReduceMoments>::SumSqOutput>
 {
     /// Type for the sum output.
-    type SumOutput: StorageElement;
+    type SumOutput: PlainDType;
     /// Type for the sum-of-squares output.
-    type SumSqOutput: StorageElement;
+    type SumSqOutput: PlainDType;
 
     /// Compute `(sum, sum_of_squares)` for `data` with the given stride in bytes.
     ///
@@ -704,9 +704,9 @@ impl private::Moments<u64, u64> for u1x8 {
 /// Returns `Ok(Some(MinMaxResult))` for all elements in a slice, or `Ok(None)` if all elements are
 /// NaN, for NaN-masking formats. The output value type matches the logical reduced scalar type. A
 /// refusing kernel fails with [`Error::KernelFailed`].
-pub trait ReduceMinMax: StorageElement + private::MinMax<<Self as ReduceMinMax>::Output> {
+pub trait ReduceMinMax: PlainDType + private::MinMax<<Self as ReduceMinMax>::Output> {
     /// Output type for the min/max values — matches the C layer's native type.
-    type Output: StorageElement;
+    type Output: PlainDType;
 
     /// Returns `Ok(Some(MinMaxResult))` for the given data with the specified stride, or `Ok(None)`
     /// if all elements are NaN.

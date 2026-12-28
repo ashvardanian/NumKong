@@ -22,7 +22,7 @@ use crate::{
         Capabilities, Cpu, PackAllocator, Scope, StatusCode, Vendor, nk_capability_t, nk_size_t, nk_status_t,
     },
     tensor::{Allocator, Error, Tensor, TensorMut, TensorRef, TensorView},
-    types::{StorageElement, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2},
+    types::{PlainDType, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2},
 };
 
 #[cfg(feature = "parallel")]
@@ -789,7 +789,7 @@ unsafe extern "C" {
 /// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
 pub trait Angulars: Dots {
     /// Result type for angular distances.
-    type SpatialResult: StorageElement;
+    type SpatialResult: PlainDType;
 
     /// Computes angular distances between A rows and packed B columns.
     ///
@@ -852,7 +852,7 @@ pub trait Angulars: Dots {
 /// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
 pub trait Euclideans: Dots {
     /// Result type for euclidean distances.
-    type SpatialResult: StorageElement;
+    type SpatialResult: PlainDType;
 
     /// Computes euclidean distances between A rows and packed B columns.
     ///

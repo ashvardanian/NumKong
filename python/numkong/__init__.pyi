@@ -217,9 +217,9 @@ type _MiniFloatType = (
     type[bfloat16] | type[float16] | type[float8_e4m3] | type[float8_e5m2] | type[float6_e2m3] | type[float6_e3m2]
 )
 
-type _BufferType = NDArray[Any] | Buffer
+type _PlainTensorLike = NDArray[Any] | Buffer
 """Buffer-compatible tensor inputs accepted by most functions."""
-type _BufferOrScaledType = _BufferType | ScaledTensor
+type _BufferOrScaledType = _PlainTensorLike | BlockScaledTensor
 """Plain or block-scaled inputs of the dot products and spatial distances."""
 
 class MemoryKind(IntEnum):
@@ -241,7 +241,7 @@ class Tensor:
     `__array_interface__`, `nbytes`, and DLPack expose whole bytes.
     """
 
-    def __new__(cls, array_like: _BufferType, /, *, dtype: str | _MiniFloatType | None = None) -> Tensor:
+    def __new__(cls, array_like: _PlainTensorLike, /, *, dtype: str | _MiniFloatType | None = None) -> Tensor:
         """Construct a Tensor by copying data from a buffer-protocol object; packed dtypes read its bytes."""
         ...
 
@@ -411,8 +411,8 @@ class Tensor:
         out: Tensor | None = None,
         capabilities: Capability | int | None = None,
         stream: Stream | int | None = None,
-    ) -> Tensor | ScaledTensor:
-        """Return a copy cast to the given dtype, quantizing to a ScaledTensor for a block-scaled target.
+    ) -> Tensor | BlockScaledTensor:
+        """Return a copy cast to the given dtype, quantizing to a BlockScaledTensor for a block-scaled target.
 
         A GPU mask, or a CUDA or ROCm tensor, casts on that GPU into `out=`, both C-contiguous, and returns
         before the cast finishes.
@@ -534,7 +534,7 @@ class Tensor:
         """Return the index of the maximum element, or None if all elements are NaN."""
         ...
 
-class ScaledTensor:
+class BlockScaledTensor:
     """Block-scaled tensor: the OCP MX family plus NVIDIA NVFP4.
 
     Holds packed elements, per-block scales, and an optional per-tensor scale.
@@ -580,7 +580,7 @@ class ScaledTensor:
         self,
         dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | _BlockScaledTypeName,
         /,
-    ) -> Tensor | ScaledTensor:
+    ) -> Tensor | BlockScaledTensor:
         """Materialize to a dense dtype, or transcode to another block-scaled dtype."""
         ...
 
@@ -590,15 +590,15 @@ class ScaledTensor:
         capabilities: Capability | int | None = None,
         memory: MemoryKind | None = MemoryKind.PINNED,
         stream: Stream | int | None = None,
-    ) -> ScaledTensor:
+    ) -> BlockScaledTensor:
         """Return a deep copy, its elements and block scales copied as Tensor.copy() copies each."""
         ...
 
-    def resize(self, *shape: int) -> ScaledTensor:
+    def resize(self, *shape: int) -> BlockScaledTensor:
         """Resize the packed elements and block scales in lockstep, within capacity; returns self."""
         ...
 
-    def __getitem__(self, key: int | slice | tuple[int | slice, ...]) -> ScaledTensor:
+    def __getitem__(self, key: int | slice | tuple[int | slice, ...]) -> BlockScaledTensor:
         """Slice elements and block_scales in lockstep; the last axis must stay block-aligned."""
         ...
 
@@ -1050,14 +1050,14 @@ def pointer_to_kullbackleibler(dtype: _FloatTypeName | _MiniFloatType, /) -> int
 # region Pairwise Distances
 
 def cdist(
-    a: _BufferType,
-    b: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
     /,
     metric: _MetricName = "euclidean",
     *,
     threads: int = 1,
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> float | complex | Tensor | None:
@@ -1090,7 +1090,7 @@ def inner(
     /,
     dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> float | complex | Tensor | None:
@@ -1115,7 +1115,7 @@ def dot(
     /,
     dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> float | complex | Tensor | None:
@@ -1135,12 +1135,12 @@ def dot(
     ...
 
 def vdot(
-    a: _BufferType,
-    b: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
     /,
     dtype: _ComplexTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _ComplexTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> complex | Tensor | None:
@@ -1170,7 +1170,7 @@ def sqeuclidean(
     /,
     dtype: _IntegralTypeName | _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> float | Tensor | None:
@@ -1195,7 +1195,7 @@ def angular(
     /,
     dtype: _IntegralTypeName | _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> float | Tensor | None:
@@ -1220,7 +1220,7 @@ def euclidean(
     /,
     dtype: _IntegralTypeName | _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> float | Tensor | None:
@@ -1245,12 +1245,12 @@ def euclidean(
 # Vector-vector similarity functions for binary vectors.
 
 def hamming(
-    a: _BufferType,
-    b: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
     /,
     dtype: _IntegralTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> float | Tensor | None:
@@ -1270,12 +1270,12 @@ def hamming(
     ...
 
 def jaccard(
-    a: _BufferType,
-    b: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
     /,
     dtype: _IntegralTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> float | Tensor | None:
@@ -1300,12 +1300,12 @@ def jaccard(
 # Vector-vector similarity between probability distributions.
 
 def jensenshannon(
-    a: _BufferType,
-    b: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> float | Tensor | None:
@@ -1325,12 +1325,12 @@ def jensenshannon(
     ...
 
 def jsd(
-    a: _BufferType,
-    b: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> float | Tensor | None:
@@ -1338,12 +1338,12 @@ def jsd(
     ...
 
 def kullbackleibler(
-    a: _BufferType,
-    b: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> float | Tensor | None:
@@ -1363,12 +1363,12 @@ def kullbackleibler(
     ...
 
 def kld(
-    a: _BufferType,
-    b: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> float | Tensor | None:
@@ -1381,9 +1381,9 @@ def kld(
 # Vector-vector similarity between vectors in curved spaces.
 
 def bilinear(
-    a: _BufferType,
-    b: _BufferType,
-    metric_tensor: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
+    metric_tensor: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
@@ -1402,9 +1402,9 @@ def bilinear(
     ...
 
 def mahalanobis(
-    a: _BufferType,
-    b: _BufferType,
-    inverse_covariance: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
+    inverse_covariance: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
@@ -1427,7 +1427,9 @@ def mahalanobis(
 
 # Squared distances between every row and every column point in 3D, exact on int32 whenever every
 # axis difference fits 32 bits, as Earth-fixed centimetres below 4,359 km of altitude do.
-def sqeuclideans3d(a: _BufferType, b: _BufferType, /, *, threads: int = 1, **dispatch: Unpack[_Dispatch]) -> Tensor:
+def sqeuclideans3d(
+    a: _PlainTensorLike, b: _PlainTensorLike, /, *, threads: int = 1, **dispatch: Unpack[_Dispatch]
+) -> Tensor:
     """Compute [rows,columns] squared distances of [rows,3] and [columns,3] points, both int32 or both float64."""
     ...
 
@@ -1502,7 +1504,7 @@ class VincentysPackedMatrix:
 # Pack [points] latitudes and longitudes in radians, cast to float64, in the same layout on every
 # machine.
 def haversines_pack(
-    latitudes: _BufferType, longitudes: _BufferType, /, **dispatch: Unpack[_Dispatch]
+    latitudes: _PlainTensorLike, longitudes: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]
 ) -> HaversinesPackedMatrix:
     """Pack every point as a unit vector on the mean sphere, for haversines_packed().
 
@@ -1512,7 +1514,7 @@ def haversines_pack(
     ...
 
 def vincentys_pack(
-    latitudes: _BufferType, longitudes: _BufferType, /, **dispatch: Unpack[_Dispatch]
+    latitudes: _PlainTensorLike, longitudes: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]
 ) -> VincentysPackedMatrix:
     """Pack every point as its longitude and reduced latitude on the WGS-84 ellipsoid, for vincentys_packed().
 
@@ -1526,7 +1528,7 @@ def haversines_packed(
     b: HaversinesPackedMatrix,
     /,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute great-circle distances on the sphere of the IUGG mean Earth radius, 6,371,008.8 m.
@@ -1541,7 +1543,7 @@ def vincentys_packed(
     b: VincentysPackedMatrix,
     /,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute geodesic distances on the WGS-84 ellipsoid with Vincenty's inverse formula.
@@ -1556,7 +1558,7 @@ def vincentys_packed(
 # region Sparse Similarity
 # Vector-vector similarity between sparse vectors.
 
-def intersect(a: _BufferType, b: _BufferType, /, **dispatch: Unpack[_Dispatch]) -> int:
+def intersect(a: _PlainTensorLike, b: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]) -> int:
     """Count the elements two sorted integer arrays share.
 
     Similar to `numpy.intersect1d`, returning the size of the intersection rather than its elements.
@@ -1564,10 +1566,10 @@ def intersect(a: _BufferType, b: _BufferType, /, **dispatch: Unpack[_Dispatch]) 
     ...
 
 def sparse_dot(
-    a_indices: _BufferType,
-    a_values: _BufferType,
-    b_indices: _BufferType,
-    b_values: _BufferType,
+    a_indices: _PlainTensorLike,
+    a_values: _PlainTensorLike,
+    b_indices: _PlainTensorLike,
+    b_values: _PlainTensorLike,
     /,
     **dispatch: Unpack[_Dispatch],
 ) -> float:
@@ -1584,12 +1586,12 @@ def sparse_dot(
 # endregion Sparse Similarity
 
 # region Tensor Constructors
-type _DTypeLike = _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType
+type _PlainDTypeLike = _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType
 
 def from_pointer(
     address: int,
     shape: int | tuple[int, ...],
-    dtype: _DTypeLike,
+    dtype: _PlainDTypeLike,
     /,
     *,
     strides: tuple[int, ...] | None = None,
@@ -1711,11 +1713,11 @@ def hash(
     ...
 
 def astype(
-    a: _BufferType,
-    dtype: _DTypeLike,
+    a: _PlainTensorLike,
+    dtype: _PlainDTypeLike,
     /,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Cast an N-D buffer to ``dtype`` without first copying it into a Tensor.
@@ -1733,7 +1735,7 @@ def astype(
 # region Reductions
 
 def moments(
-    a: _BufferType,
+    a: _PlainTensorLike,
     /,
     axis: int | tuple[int, ...] | None = None,
     *,
@@ -1756,7 +1758,7 @@ def moments(
     ...
 
 def minmax(
-    a: _BufferType,
+    a: _PlainTensorLike,
     /,
     axis: int | tuple[int, ...] | None = None,
     *,
@@ -1784,7 +1786,7 @@ def minmax(
     ...
 
 def sum(
-    a: _BufferType,
+    a: _PlainTensorLike,
     /,
     axis: int | tuple[int, ...] | None = None,
     *,
@@ -1805,7 +1807,7 @@ def sum(
     ...
 
 def norm(
-    a: _BufferType,
+    a: _PlainTensorLike,
     /,
     axis: int | tuple[int, ...] | None = None,
     *,
@@ -1826,7 +1828,7 @@ def norm(
     ...
 
 def min(
-    a: _BufferType,
+    a: _PlainTensorLike,
     /,
     axis: int | tuple[int, ...] | None = None,
     *,
@@ -1849,7 +1851,7 @@ def min(
     ...
 
 def max(
-    a: _BufferType,
+    a: _PlainTensorLike,
     /,
     axis: int | tuple[int, ...] | None = None,
     *,
@@ -1872,7 +1874,7 @@ def max(
     ...
 
 def argmin(
-    a: _BufferType,
+    a: _PlainTensorLike,
     /,
     axis: int | None = None,
     *,
@@ -1895,7 +1897,7 @@ def argmin(
     ...
 
 def argmax(
-    a: _BufferType,
+    a: _PlainTensorLike,
     /,
     axis: int | None = None,
     *,
@@ -1922,15 +1924,15 @@ def argmax(
 # region Vector Math
 
 def fma(
-    a: _BufferType,
-    b: _BufferType,
-    c: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
+    c: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     *,
     alpha: float | Tensor = 1,
     beta: float | Tensor = 1,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
@@ -1953,14 +1955,14 @@ def fma(
     ...
 
 def blend(
-    a: _BufferType,
-    b: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     *,
     alpha: float | Tensor = 1,
     beta: float | Tensor = 1,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
@@ -1986,11 +1988,11 @@ def blend(
 # region Trigonometry
 
 def sin(
-    a: _BufferType,
+    a: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Compute the sine of every element.
@@ -2005,11 +2007,11 @@ def sin(
     ...
 
 def cos(
-    a: _BufferType,
+    a: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Compute the cosine of every element.
@@ -2024,11 +2026,11 @@ def cos(
     ...
 
 def atan(
-    a: _BufferType,
+    a: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Compute the arctangent of every element, in radians.
@@ -2047,13 +2049,13 @@ def atan(
 # region Elementwise Arithmetic
 
 def scale(
-    a: _BufferType,
+    a: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     *,
     alpha: float | Tensor = 1,
     beta: float | Tensor = 0,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
@@ -2074,11 +2076,11 @@ def scale(
     ...
 
 def add(
-    a: _BufferType | float | int,
-    b: _BufferType | float | int,
+    a: _PlainTensorLike | float | int,
+    b: _PlainTensorLike | float | int,
     /,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     a_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     b_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
@@ -2103,11 +2105,11 @@ def add(
     ...
 
 def multiply(
-    a: _BufferType | float | int,
-    b: _BufferType | float | int,
+    a: _PlainTensorLike | float | int,
+    b: _PlainTensorLike | float | int,
     /,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     a_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     b_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
@@ -2134,11 +2136,11 @@ def multiply(
 # region Fused Neural Primitives
 
 def rmsnorm(
-    x: _BufferType,
+    x: _PlainTensorLike,
     /,
-    gamma: _BufferType | None = None,
+    gamma: _PlainTensorLike | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     groups: int = 1,
     epsilon: float = 1e-6,
     threads: int = 1,
@@ -2162,12 +2164,12 @@ def rmsnorm(
     ...
 
 def rmscast(
-    x: _BufferType,
+    x: _PlainTensorLike,
     /,
-    gamma: _BufferType | None = None,
+    gamma: _PlainTensorLike | None = None,
     *,
     dtype: _IntegralTypeName | _FloatTypeName | _MiniFloatType,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     groups: int = 1,
     epsilon: float = 1e-6,
     threads: int = 1,
@@ -2196,11 +2198,11 @@ def rmscast(
     ...
 
 def swiglu(
-    gate: _BufferType,
+    gate: _PlainTensorLike,
     /,
-    up: _BufferType | None = None,
+    up: _PlainTensorLike | None = None,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     gate_scale: float = 1.0,
     output_scale: float = 1.0,
     threads: int = 1,
@@ -2224,13 +2226,13 @@ def swiglu(
     ...
 
 def swiglu_gradients(
-    gate: _BufferType,
-    up: _BufferType | None,
-    y_gradient: _BufferType,
+    gate: _PlainTensorLike,
+    up: _PlainTensorLike | None,
+    y_gradient: _PlainTensorLike,
     /,
     *,
-    gate_gradient: _BufferType | None = None,
-    up_gradient: _BufferType | None = None,
+    gate_gradient: _PlainTensorLike | None = None,
+    up_gradient: _PlainTensorLike | None = None,
     gate_scale: float = 1.0,
     output_scale: float = 1.0,
     threads: int = 1,
@@ -2254,13 +2256,13 @@ def swiglu_gradients(
     ...
 
 def rmsnorm_gradients(
-    x: _BufferType,
-    gamma: _BufferType | None,
-    y_gradient: _BufferType,
+    x: _PlainTensorLike,
+    gamma: _PlainTensorLike | None,
+    y_gradient: _PlainTensorLike,
     /,
     *,
-    out: _BufferType | None = None,
-    gamma_gradient: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    gamma_gradient: _PlainTensorLike | None = None,
     groups: int = 1,
     epsilon: float = 1e-6,
     threads: int = 1,
@@ -2287,12 +2289,12 @@ def rmsnorm_gradients(
     ...
 
 def cross_entropy(
-    logits: _BufferType,
-    targets: _BufferType,
+    logits: _PlainTensorLike,
+    targets: _PlainTensorLike,
     /,
     *,
-    out: _BufferType | None = None,
-    log_sum_exp: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    log_sum_exp: _PlainTensorLike | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
@@ -2309,13 +2311,13 @@ def cross_entropy(
     ...
 
 def cross_entropy_gradients(
-    logits: _BufferType,
-    targets: _BufferType,
+    logits: _PlainTensorLike,
+    targets: _PlainTensorLike,
     /,
     *,
-    out: _BufferType | None = None,
-    losses: _BufferType | None = None,
-    log_sum_exp: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    losses: _PlainTensorLike | None = None,
+    log_sum_exp: _PlainTensorLike | None = None,
     scale: float = 1.0,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
@@ -2339,12 +2341,12 @@ def cross_entropy_gradients(
 
 # region Symmetric Pairwise Operations
 def dots_symmetric(
-    vectors: _BufferType,
+    vectors: _PlainTensorLike,
     /,
     *,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
-    out: _BufferType | None = None,
-    workspace: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2372,12 +2374,12 @@ def dots_symmetric(
     ...
 
 def hammings_symmetric(
-    vectors: _BufferType,
+    vectors: _PlainTensorLike,
     /,
     *,
     dtype: _IntegralTypeName | _MiniFloatType | None = None,
-    out: _BufferType | None = None,
-    workspace: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2404,12 +2406,12 @@ def hammings_symmetric(
     ...
 
 def jaccards_symmetric(
-    vectors: _BufferType,
+    vectors: _PlainTensorLike,
     /,
     *,
     dtype: _IntegralTypeName | _MiniFloatType | None = None,
-    out: _BufferType | None = None,
-    workspace: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2436,12 +2438,12 @@ def jaccards_symmetric(
     ...
 
 def angulars_symmetric(
-    vectors: _BufferType,
+    vectors: _PlainTensorLike,
     /,
     *,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
-    out: _BufferType | None = None,
-    workspace: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2469,12 +2471,12 @@ def angulars_symmetric(
     ...
 
 def euclideans_symmetric(
-    vectors: _BufferType,
+    vectors: _PlainTensorLike,
     /,
     *,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
-    out: _BufferType | None = None,
-    workspace: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2502,7 +2504,7 @@ def euclideans_symmetric(
     ...
 
 def dots_symmetric_workspace(
-    vectors: _BufferType,
+    vectors: _PlainTensorLike,
     /,
     *,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
@@ -2514,7 +2516,7 @@ def dots_symmetric_workspace(
     ...
 
 def hammings_symmetric_workspace(
-    vectors: _BufferType,
+    vectors: _PlainTensorLike,
     /,
     *,
     dtype: _IntegralTypeName | _MiniFloatType | None = None,
@@ -2526,7 +2528,7 @@ def hammings_symmetric_workspace(
     ...
 
 def jaccards_symmetric_workspace(
-    vectors: _BufferType,
+    vectors: _PlainTensorLike,
     /,
     *,
     dtype: _IntegralTypeName | _MiniFloatType | None = None,
@@ -2538,7 +2540,7 @@ def jaccards_symmetric_workspace(
     ...
 
 def angulars_symmetric_workspace(
-    vectors: _BufferType,
+    vectors: _PlainTensorLike,
     /,
     *,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
@@ -2550,7 +2552,7 @@ def angulars_symmetric_workspace(
     ...
 
 def euclideans_symmetric_workspace(
-    vectors: _BufferType,
+    vectors: _PlainTensorLike,
     /,
     *,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
@@ -2566,7 +2568,7 @@ def euclideans_symmetric_workspace(
 # region Packed Matrix Operations
 
 def dots_pack(
-    b: _BufferType,
+    b: _PlainTensorLike,
     /,
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     *,
@@ -2593,12 +2595,12 @@ def dots_pack(
     ...
 
 def dots_packed(
-    a: _BufferType,
+    a: _PlainTensorLike,
     b: DotsPackedMatrix,
     /,
     *,
-    out: _BufferType | None = None,
-    workspace: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2624,14 +2626,14 @@ def dots_packed(
     ...
 
 def dots_packed_gradients(
-    a: _BufferType,
+    a: _PlainTensorLike,
     b_transposed: DotsPackedMatrix,
-    c_gradient: _BufferType,
+    c_gradient: _PlainTensorLike,
     /,
     *,
-    a_gradient: _BufferType | None = None,
-    b_gradient: _BufferType | None = None,
-    workspace: _BufferType | None = None,
+    a_gradient: _PlainTensorLike | None = None,
+    b_gradient: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> tuple[Tensor, Tensor]:
@@ -2669,7 +2671,7 @@ def dots_packed_gradients(
     ...
 
 def dots_packed_gradients_workspace(
-    a: _BufferType,
+    a: _PlainTensorLike,
     b_transposed: DotsPackedMatrix,
     /,
     *,
@@ -2680,7 +2682,7 @@ def dots_packed_gradients_workspace(
     ...
 
 def hammings_pack(
-    b: _BufferType,
+    b: _PlainTensorLike,
     /,
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     *,
@@ -2702,12 +2704,12 @@ def hammings_pack(
     ...
 
 def hammings_packed(
-    a: _BufferType,
+    a: _PlainTensorLike,
     b: DotsPackedMatrix,
     /,
     *,
-    out: _BufferType | None = None,
-    workspace: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2732,12 +2734,12 @@ def hammings_packed(
     ...
 
 def jaccards_packed(
-    a: _BufferType,
+    a: _PlainTensorLike,
     b: DotsPackedMatrix,
     /,
     *,
-    out: _BufferType | None = None,
-    workspace: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2762,12 +2764,12 @@ def jaccards_packed(
     ...
 
 def angulars_packed(
-    a: _BufferType,
+    a: _PlainTensorLike,
     b: DotsPackedMatrix,
     /,
     *,
-    out: _BufferType | None = None,
-    workspace: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2793,12 +2795,12 @@ def angulars_packed(
     ...
 
 def euclideans_packed(
-    a: _BufferType,
+    a: _PlainTensorLike,
     b: DotsPackedMatrix,
     /,
     *,
-    out: _BufferType | None = None,
-    workspace: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2824,7 +2826,7 @@ def euclideans_packed(
     ...
 
 def dots_packed_workspace(
-    a: _BufferType,
+    a: _PlainTensorLike,
     b: DotsPackedMatrix,
     /,
     *,
@@ -2840,7 +2842,7 @@ def dots_packed_workspace(
     ...
 
 def hammings_packed_workspace(
-    a: _BufferType,
+    a: _PlainTensorLike,
     b: DotsPackedMatrix,
     /,
     *,
@@ -2856,7 +2858,7 @@ def hammings_packed_workspace(
     ...
 
 def jaccards_packed_workspace(
-    a: _BufferType,
+    a: _PlainTensorLike,
     b: DotsPackedMatrix,
     /,
     *,
@@ -2872,7 +2874,7 @@ def jaccards_packed_workspace(
     ...
 
 def angulars_packed_workspace(
-    a: _BufferType,
+    a: _PlainTensorLike,
     b: DotsPackedMatrix,
     /,
     *,
@@ -2888,7 +2890,7 @@ def angulars_packed_workspace(
     ...
 
 def euclideans_packed_workspace(
-    a: _BufferType,
+    a: _PlainTensorLike,
     b: DotsPackedMatrix,
     /,
     *,
@@ -2907,7 +2909,7 @@ def euclideans_packed_workspace(
 
 # region MaxSim
 def maxsim_pack(
-    b: _BufferType, /, dtype: _FloatTypeName | _MiniFloatType | None = None, **dispatch: Unpack[_Dispatch]
+    b: _PlainTensorLike, /, dtype: _FloatTypeName | _MiniFloatType | None = None, **dispatch: Unpack[_Dispatch]
 ) -> MaxSimPackedMatrix:
     """Pack a matrix for MaxSim late-interaction scoring with maxsim_packed().
 
@@ -2933,11 +2935,11 @@ def maxsim_packed(
     ...
 
 def attention_pack(
-    k: _BufferType,
-    v: _BufferType,
+    k: _PlainTensorLike,
+    v: _PlainTensorLike,
     /,
-    key_offsets: _BufferType,
-    key_lengths: _BufferType | None = None,
+    key_offsets: _PlainTensorLike,
+    key_lengths: _PlainTensorLike | None = None,
     depth: int | None = None,
     out: Tensor | None = None,
     threads: int = 1,
@@ -2951,18 +2953,18 @@ def attention_pack(
     ...
 
 def attention_packed(
-    q: _BufferType,
+    q: _PlainTensorLike,
     kv: AttentionPackedMatrix,
     /,
-    query_offsets: _BufferType,
+    query_offsets: _PlainTensorLike,
     key_value_head_count: int,
     depth: int | None = None,
     out: Tensor | None = None,
     scale: float | None = None,
     keys_before: int | None = None,
     keys_after: int | None = None,
-    log_sum_exp: _BufferType | None = None,
-    workspace: _BufferType | None = None,
+    log_sum_exp: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
@@ -2982,10 +2984,10 @@ def attention_packed(
     ...
 
 def attention_packed_workspace(
-    q: _BufferType,
+    q: _PlainTensorLike,
     kv: AttentionPackedMatrix,
     /,
-    query_offsets: _BufferType,
+    query_offsets: _PlainTensorLike,
     key_value_head_count: int,
     depth: int | None = None,
     keys_before: int | None = None,
@@ -2997,23 +2999,23 @@ def attention_packed_workspace(
     ...
 
 def attention_packed_gradients(
-    q: _BufferType,
+    q: _PlainTensorLike,
     kv: AttentionPackedMatrix,
     /,
     *,
-    query_offsets: _BufferType,
+    query_offsets: _PlainTensorLike,
     key_value_head_count: int,
     depth: int | None = None,
-    output: _BufferType,
-    output_gradient: _BufferType,
-    log_sum_exp: _BufferType,
+    output: _PlainTensorLike,
+    output_gradient: _PlainTensorLike,
+    log_sum_exp: _PlainTensorLike,
     scale: float | None = None,
     keys_before: int | None = None,
     keys_after: int | None = None,
     query_gradient: Tensor | None = None,
     key_gradient: Tensor | None = None,
     value_gradient: Tensor | None = None,
-    workspace: _BufferType | None = None,
+    workspace: _PlainTensorLike | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> tuple[Tensor, Tensor, Tensor]:
@@ -3031,10 +3033,10 @@ def attention_packed_gradients(
     ...
 
 def attention_packed_gradients_workspace(
-    q: _BufferType,
+    q: _PlainTensorLike,
     kv: AttentionPackedMatrix,
     /,
-    query_offsets: _BufferType,
+    query_offsets: _PlainTensorLike,
     key_value_head_count: int,
     depth: int | None = None,
     keys_before: int | None = None,
@@ -3047,14 +3049,14 @@ def attention_packed_gradients_workspace(
 
 # NeoX split-half rotary position embedding.
 def attention_rope(
-    x: _BufferType,
-    cos: _BufferType,
-    sin: _BufferType,
+    x: _PlainTensorLike,
+    cos: _PlainTensorLike,
+    sin: _PlainTensorLike,
     /,
     head_count: int,
     depth: int,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> None:
     """Rotate every channel pair of each head by the per-token angle grids, in place unless `out` is given.
@@ -3072,8 +3074,8 @@ def attention_rope(
     ...
 
 def maxsim(
-    queries: _BufferType,
-    documents: _BufferType,
+    queries: _PlainTensorLike,
+    documents: _PlainTensorLike,
     /,
     dtype: _FloatTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
@@ -3169,8 +3171,8 @@ class ShapesPackedMatrix:
 
 # Pack the clouds `offsets` cuts the [points,3] rows into, one more offset than clouds, from 0 up.
 def shapes_pack(
-    points: _BufferType,
-    offsets: _BufferType,
+    points: _PlainTensorLike,
+    offsets: _PlainTensorLike,
     /,
     dtype: Literal["f16", "float16", "f32", "float32", "f64", "float64"] | type[float16] | None = None,
     *,
@@ -3183,8 +3185,8 @@ def shapes_pack(
 
 # Pack like shapes_pack(), dividing each cloud by its RMS radius, which `scales` keeps.
 def shapes_pack_normalized(
-    points: _BufferType,
-    offsets: _BufferType,
+    points: _PlainTensorLike,
+    offsets: _PlainTensorLike,
     /,
     dtype: Literal["f16", "float16", "f32", "float32", "f64", "float64"] | type[float16] | None = None,
     *,
@@ -3203,7 +3205,7 @@ def rmsds_packed(
     b: ShapesPackedMatrix,
     /,
     *,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     rows_begin: int = 0,
     rows_end: int | None = None,
     threads: int = 1,
@@ -3217,9 +3219,9 @@ def hausdorffs_packed(
     b: ShapesPackedMatrix,
     /,
     *,
-    rotations: _BufferType | None = None,
+    rotations: _PlainTensorLike | None = None,
     limit: float | None = None,
-    out: _BufferType | None = None,
+    out: _PlainTensorLike | None = None,
     rows_begin: int = 0,
     rows_end: int | None = None,
     threads: int = 1,
@@ -3233,10 +3235,10 @@ def chamfers_packed(
     b: ShapesPackedMatrix,
     /,
     *,
-    rotations: _BufferType | None = None,
+    rotations: _PlainTensorLike | None = None,
     limit: float | None = None,
-    workspace: _BufferType | None = None,
-    out: _BufferType | None = None,
+    workspace: _PlainTensorLike | None = None,
+    out: _PlainTensorLike | None = None,
     rows_begin: int = 0,
     rows_end: int | None = None,
     threads: int = 1,
@@ -3257,9 +3259,9 @@ def wassersteinprocrustes_packed(
     b: ShapesPackedMatrix,
     /,
     *,
-    rotations: _BufferType | None = None,
-    workspace: _BufferType | None = None,
-    out: _BufferType | None = None,
+    rotations: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
+    out: _PlainTensorLike | None = None,
     rows_begin: int = 0,
     rows_end: int | None = None,
     threads: int = 1,
@@ -3280,9 +3282,9 @@ def gromovwassersteins_packed(
     b: ShapesPackedMatrix,
     /,
     *,
-    rotations: _BufferType | None = None,
-    workspace: _BufferType | None = None,
-    out: _BufferType | None = None,
+    rotations: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
+    out: _PlainTensorLike | None = None,
     rows_begin: int = 0,
     rows_end: int | None = None,
     threads: int = 1,
@@ -3303,9 +3305,9 @@ def warpingprocrustes_packed(
     b: ShapesPackedMatrix,
     /,
     *,
-    rotations: _BufferType | None = None,
-    workspace: _BufferType | None = None,
-    out: _BufferType | None = None,
+    rotations: _PlainTensorLike | None = None,
+    workspace: _PlainTensorLike | None = None,
+    out: _PlainTensorLike | None = None,
     rows_begin: int = 0,
     rows_end: int | None = None,
     threads: int = 1,
@@ -3370,15 +3372,15 @@ def warpingprocrustes_packed_workspace(
 # region Alignments
 
 def alignment(
-    similarities: _BufferType,
+    similarities: _PlainTensorLike,
     /,
     *,
     gap_open: float = 0.0,
     gap_extend: float = 0.0,
-    out: tuple[_BufferType, _BufferType, _BufferType, _BufferType] | None = None,
-    workspace: _BufferType | None = None,
+    out: tuple[_PlainTensorLike, _PlainTensorLike, _PlainTensorLike, _PlainTensorLike] | None = None,
+    workspace: _PlainTensorLike | None = None,
     **dispatch: Unpack[_Dispatch],
-) -> tuple[Tensor, Tensor, float] | tuple[_BufferType, _BufferType, _BufferType, _BufferType]:
+) -> tuple[Tensor, Tensor, float] | tuple[_PlainTensorLike, _PlainTensorLike, _PlainTensorLike, _PlainTensorLike]:
     """Align the rows and columns of a similarity matrix semiglobally, with affine gaps and free end gaps.
 
     Ties prefer the diagonal, then the row gap, then the column gap.
@@ -3403,13 +3405,13 @@ def alignment(
     ...
 
 def warping(
-    costs: _BufferType,
+    costs: _PlainTensorLike,
     /,
     *,
-    out: tuple[_BufferType, _BufferType, _BufferType, _BufferType] | None = None,
-    workspace: _BufferType | None = None,
+    out: tuple[_PlainTensorLike, _PlainTensorLike, _PlainTensorLike, _PlainTensorLike] | None = None,
+    workspace: _PlainTensorLike | None = None,
     **dispatch: Unpack[_Dispatch],
-) -> tuple[Tensor, Tensor, float] | tuple[_BufferType, _BufferType, _BufferType, _BufferType]:
+) -> tuple[Tensor, Tensor, float] | tuple[_PlainTensorLike, _PlainTensorLike, _PlainTensorLike, _PlainTensorLike]:
     """Warp the rows onto the columns of a cost matrix, anchored at both corners.
 
     Args:
@@ -3437,15 +3439,15 @@ def alignment_workspace(
     ...
 
 def superposition(
-    a: _BufferType,
-    b: _BufferType,
-    pairs_a: _BufferType,
-    pairs_b: _BufferType,
+    a: _PlainTensorLike,
+    b: _PlainTensorLike,
+    pairs_a: _PlainTensorLike,
+    pairs_b: _PlainTensorLike,
     /,
     *,
-    out: tuple[_BufferType, _BufferType, _BufferType] | None = None,
+    out: tuple[_PlainTensorLike, _PlainTensorLike, _PlainTensorLike] | None = None,
     **dispatch: Unpack[_Dispatch],
-) -> tuple[Tensor, Tensor, float] | tuple[_BufferType, _BufferType, _BufferType]:
+) -> tuple[Tensor, Tensor, float] | tuple[_PlainTensorLike, _PlainTensorLike, _PlainTensorLike]:
     """Fit the proper rotation and translation taking the paired points of `a` onto `b`, b ≈ R × a + t.
 
     Args:

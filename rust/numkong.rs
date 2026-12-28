@@ -155,8 +155,8 @@ mod testing;
 
 // Re-export scalar types at crate root
 pub use types::{
-    DimMut, DimRef, FloatConvertible, FloatLike, NumberLike, StorageElement, Ue4m3, Ue8m0, bf16, bf16c, e2m1x2, e2m3,
-    e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, is_close, u1x8, u4x2,
+    DimMut, DimRef, FloatConvertible, FloatLike, NumberLike, PlainDType, Ue4m3, Ue8m0, bf16, bf16c, e2m1x2, e2m3, e3m2,
+    e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, is_close, u1x8, u4x2,
 };
 
 // Re-export scalar-math traits
@@ -195,11 +195,11 @@ pub use geospatial::{GeospatialPackedShape, HaversinesPackedMatrix, SqEuclideans
 pub use sparse::{SparseDot, SparseIntersect};
 
 // Re-export cast operations
-pub use cast::{CastDType, CastOps, DenseToScaledOps, cast, cast_on};
+pub use cast::{CastDType, CastOps, PlainToBlockScaledOps, cast, cast_on};
 
 // Re-export block-scaled formats and casts
 pub use cast::{
-    BlockScaledDescriptor, BlockScaledFormat, Mxfp4, Mxfp6E2m3, Mxfp6E3m2, Mxfp8E4m3, Mxfp8E5m2, Mxint8, Nvfp4,
+    BlockScaledDType, BlockScaledDescriptor, Mxfp4, Mxfp6E2m3, Mxfp6E3m2, Mxfp8E4m3, Mxfp8E5m2, Mxint8, Nvfp4,
 };
 
 // Re-export capabilities
@@ -212,10 +212,11 @@ pub use capabilities::{
 
 // Re-export tensor types
 pub use tensor::{
-    AllocError, Allocator, AxisIterator, AxisIteratorMut, CopyFrom, DEFAULT_ALIGNMENT, DEFAULT_MAX_RANK, Error, Fill,
-    Global, KeepDims, Matrix, MatrixSpan, MatrixView, MinMaxResult, RangeStep, ScaledTensor, ScaledTensorSpan,
-    ScaledTensorView, SliceArg, SliceRange, SliceSpec, Tensor, TensorDims, TensorIterator, TensorMut, TensorRef,
-    TensorSpan, TensorSpanDims, TensorSpanIterator, TensorView, TensorViewDims, TensorViewIterator,
+    AllocError, Allocator, AxisIterator, AxisIteratorMut, BlockScaledTensor, BlockScaledTensorSpan,
+    BlockScaledTensorView, CopyFrom, DEFAULT_ALIGNMENT, DEFAULT_MAX_RANK, Error, Fill, Global, KeepDims, Matrix,
+    MatrixSpan, MatrixView, MinMaxResult, RangeStep, SliceArg, SliceRange, SliceSpec, Tensor, TensorDims,
+    TensorIterator, TensorMut, TensorRef, TensorSpan, TensorSpanDims, TensorSpanIterator, TensorView, TensorViewDims,
+    TensorViewIterator,
 };
 
 // Re-export batched GEMM types
@@ -253,12 +254,12 @@ pub use maxsim::{MaxSim, MaxSimPackedMatrix, MaxSimPackedShape};
 /// name.
 pub mod prelude {
     pub use crate::{
-        AllCloseOps, AngularsPackedOps, AttentionPackedOps, AttentionRope, BitwiseReductionsOps, BlendOps, CastOps,
-        DenseToScaledOps, DotOps, DotsPackedGradientsOps, DotsPackedMatrix, DotsPackedOps, EachRmsCast, EachRmsNorm,
-        EachSwiGlu, EuclideansPackedOps, FmaOps, HammingsPackedOps, JaccardsPackedOps, Matrix, MinMaxOps, MomentsOps,
-        Reductions, ScaleOps, ScaledTensor, SumOps, SymmetricAngularsOps, SymmetricDotsOps, SymmetricEuclideansOps,
-        SymmetricHammingsOps, SymmetricJaccardsOps, Tensor, TensorMut, TensorRef, TensorSpan, TensorView, TrigAtanOps,
-        TrigCosOps, TrigSinOps, Vector, VectorSpan, VectorView,
+        AllCloseOps, AngularsPackedOps, AttentionPackedOps, AttentionRope, BitwiseReductionsOps, BlendOps,
+        BlockScaledTensor, CastOps, DotOps, DotsPackedGradientsOps, DotsPackedMatrix, DotsPackedOps, EachRmsCast,
+        EachRmsNorm, EachSwiGlu, EuclideansPackedOps, FmaOps, HammingsPackedOps, JaccardsPackedOps, Matrix, MinMaxOps,
+        MomentsOps, PlainToBlockScaledOps, Reductions, ScaleOps, SumOps, SymmetricAngularsOps, SymmetricDotsOps,
+        SymmetricEuclideansOps, SymmetricHammingsOps, SymmetricJaccardsOps, Tensor, TensorMut, TensorRef, TensorSpan,
+        TensorView, TrigAtanOps, TrigCosOps, TrigSinOps, Vector, VectorSpan, VectorView,
     };
 
     #[cfg(feature = "parallel")]

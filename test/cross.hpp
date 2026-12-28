@@ -80,8 +80,8 @@ template <typename scalar_type_, typename backend_type_, typename pack_size_kern
           typename dots_kernel_type_, typename output_vector_type_>
 bool multiply_packed(error_stats_t &stats, backend_type_ &backend, pack_size_kernel_type_ packed_size_fn,
                      pack_kernel_type_ pack_fn, dots_kernel_type_ dots_fn,
-                     nk::scaled_matrix_view<scalar_type_> const &a, nk::scaled_matrix_view<scalar_type_> const &b,
-                     output_vector_type_ &c, std::size_t c_pitch) {
+                     nk::block_scaled_matrix_view<scalar_type_> const &a,
+                     nk::block_scaled_matrix_view<scalar_type_> const &b, output_vector_type_ &c, std::size_t c_pitch) {
     // A padded output pitch need not be a multiple of the result, so outputs may arrive as bytes
     auto *const output = reinterpret_cast<typename scalar_type_::dot_result_t::raw_t *>(c.raw_values_data());
     auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, b.rows(), b.columns()));
@@ -747,7 +747,8 @@ struct operand_scales {
     /** The rows of @p codes, @p stride bytes apart, as the reference reads them with these
      *  scales. */
     template <typename element_type_>
-    std::conditional_t<format.block_size != 0, nk::scaled_matrix_view<scalar_type_>, nk::matrix_view<scalar_type_>>
+    std::conditional_t<format.block_size != 0, nk::block_scaled_matrix_view<scalar_type_>,
+                       nk::matrix_view<scalar_type_>>
     view(element_type_ const *codes, std::size_t rows, std::size_t depth, std::size_t stride) const noexcept {
         if constexpr (format.block_size) return {cref_for(codes), rows, depth, stride};
         else
@@ -854,8 +855,8 @@ result_type_ dot_rows_reference(nk::matrix_view<in_type_> a, std::size_t row, nk
 /** Σᵢ aᵢ · bᵢ over block-scaled rows, each element multiplied by its block's scale and the
  *  operand's tensor scale, a missing one reading as 1, before they are multiplied and summed. */
 template <typename result_type_, typename in_type_>
-result_type_ dot_rows_reference(nk::scaled_matrix_view<in_type_> a, std::size_t row, nk::scaled_matrix_view<in_type_> b,
-                                std::size_t column) noexcept {
+result_type_ dot_rows_reference(nk::block_scaled_matrix_view<in_type_> a, std::size_t row,
+                                nk::block_scaled_matrix_view<in_type_> b, std::size_t column) noexcept {
     auto const left = a.row(row), right = b.row(column);
     result_type_ sum {};
     for (std::size_t i = 0; i < a.columns(); ++i)
@@ -1341,7 +1342,7 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
         tensor[0] = f32_t(std::numeric_limits<float>::infinity());
         typename scalar_type_::cref_t const first {codes.raw_values_data(), scales.raw_values_data(),
                                                    tensor.raw_values_data()};
-        nk::scaled_matrix_view<scalar_type_> const a {first, rows, 0, 0}, b {first, columns, 0, 0};
+        nk::block_scaled_matrix_view<scalar_type_> const a {first, rows, 0, 0}, b {first, columns, 0, 0};
         backend_vector<nk::byte_t, backend_type_> result = make_vector<nk::byte_t>(backend, rows * pitch);
         fill_padding_canary(result, rows, row_bytes, pitch);
         if (!multiply_packed(stats, backend, packed_size_fn, pack_fn, dots_fn, a, b, result, pitch)) return;
@@ -1365,11 +1366,11 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
         auto codes = make_vector<scalar_t>(backend, (rows + columns) * depth);
         auto scales = make_vector<scale_t>(backend, (rows + columns) * blocks);
         typename scalar_type_::ref_t target {codes.raw_values_data(), scales.raw_values_data()};
-        nk::scaled_matrix_view<scalar_type_> const operands {{codes.raw_values_data(), scales.raw_values_data()},
-                                                             rows + columns,
-                                                             depth,
-                                                             row_bytes};
-        nk::scaled_matrix_view<scalar_type_> const a {operands.cref(), rows, depth, row_bytes},
+        nk::block_scaled_matrix_view<scalar_type_> const operands {{codes.raw_values_data(), scales.raw_values_data()},
+                                                                   rows + columns,
+                                                                   depth,
+                                                                   row_bytes};
+        nk::block_scaled_matrix_view<scalar_type_> const a {operands.cref(), rows, depth, row_bytes},
             b {operands.row(rows), columns, depth, row_bytes};
         auto result = make_vector<result_t>(backend, rows * columns);
         nk::matrix<nk_f32_t> values;
@@ -1434,8 +1435,8 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
         }
         typename scalar_type_::cref_t first {codes.raw_values_data(), scales.raw_values_data()};
         if constexpr (format.tensor_scale_dtype == nk_f32_k) first.tensor_scale = tensor.raw_values_data();
-        nk::scaled_matrix_view<scalar_type_> const operands {first, 2, depth, row_bytes};
-        nk::scaled_matrix_view<scalar_type_> const a {operands.row(0), 1, depth, row_bytes},
+        nk::block_scaled_matrix_view<scalar_type_> const operands {first, 2, depth, row_bytes};
+        nk::block_scaled_matrix_view<scalar_type_> const a {operands.row(0), 1, depth, row_bytes},
             b {operands.row(1), 1, depth, row_bytes};
         auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, 1, depth));
         nk_workspace_t const workspace = workspace_of(stats, backend, dots_fn, 1, 1, depth);
@@ -1469,11 +1470,11 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
         block_scaled_encode_reference<scalar_type_>(values.data(), values.numel(), target.elements, target.scales,
                                                     nullptr);
         scales[0] = scale_t::zero();
-        nk::scaled_matrix_view<scalar_type_> const operands {{codes.raw_values_data(), scales.raw_values_data()},
-                                                             2,
-                                                             depth,
-                                                             row_bytes};
-        nk::scaled_matrix_view<scalar_type_> const a {operands.cref(), 1, depth, row_bytes},
+        nk::block_scaled_matrix_view<scalar_type_> const operands {{codes.raw_values_data(), scales.raw_values_data()},
+                                                                   2,
+                                                                   depth,
+                                                                   row_bytes};
+        nk::block_scaled_matrix_view<scalar_type_> const a {operands.cref(), 1, depth, row_bytes},
             b {operands.row(1), 1, depth, row_bytes};
         auto result = make_vector<result_t>(backend, 1);
         if (!multiply_packed(stats, backend, packed_size_fn, pack_fn, dots_fn, a, b, result, sizeof(result_t))) return;
@@ -1498,8 +1499,8 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
         first.elements = reinterpret_cast<typename scalar_type_::element_t::raw_t const *>(codes.raw_values_data());
         first.scales = reinterpret_cast<typename scalar_type_::scale_t::raw_t const *>(raw_scales);
         if constexpr (format.tensor_scale_dtype == nk_f32_k) first.tensor_scale = tensor.raw_values_data();
-        nk::scaled_matrix_view<scalar_type_> const operands {first, 4, depth, row_bytes};
-        nk::scaled_matrix_view<scalar_type_> const a {operands.row(0), 1, depth, row_bytes},
+        nk::block_scaled_matrix_view<scalar_type_> const operands {first, 4, depth, row_bytes};
+        nk::block_scaled_matrix_view<scalar_type_> const a {operands.row(0), 1, depth, row_bytes},
             b {operands.row(1), columns, depth, row_bytes};
         auto result = make_vector<result_t>(backend, columns);
         if (!multiply_packed(stats, backend, packed_size_fn, pack_fn, dots_fn, a, b, result,

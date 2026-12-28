@@ -15,7 +15,7 @@ use core::{ffi::c_void, ptr::null_mut};
 use crate::{
     capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Error, check_len},
-    types::{StorageElement, u1x8},
+    types::{PlainDType, u1x8},
 };
 
 #[link(name = "numkong")]
@@ -72,7 +72,7 @@ unsafe extern "C" {
 /// [`Error::KernelFailed`] carrying the kernel's status.
 ///
 /// Implemented for: `u1x8`, `u8`.
-pub trait Hamming: StorageElement {
+pub trait Hamming: PlainDType {
     /// Result type of the Hamming distance.
     type Output;
     /// Computes the Hamming distance between two equally long slices.
@@ -125,7 +125,7 @@ impl Hamming for u8 {
 /// [`Error::KernelFailed`] carrying the kernel's status.
 ///
 /// Implemented for: `u1x8`, `u16`, `u32`.
-pub trait Jaccard: StorageElement {
+pub trait Jaccard: PlainDType {
     /// Result type of the Jaccard distance.
     type Output;
     /// Computes the Jaccard distance between two equally long slices.

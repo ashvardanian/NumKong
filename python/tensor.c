@@ -2926,7 +2926,7 @@ static void *block_scaled_target_(nk_dtype_t dtype, void *elements, void *scales
 }
 
 /**
- *  @brief Build a @c ScaledTensor by quantizing a dense tensor into @p target_dtype.
+ *  @brief Build a @c BlockScaledTensor by quantizing a dense tensor into @p target_dtype.
  *
  *  The dense source is linearized into a contiguous f32 staging buffer — quantization is on the
  *  last axis, the last dim must be a multiple of the format's block size. The element and scale
@@ -2970,7 +2970,8 @@ static PyObject *Tensor_encode_block_scaled(Tensor *tensor, nk_dtype_t target_dt
 
     Tensor *elements = Tensor_new(to_format.element_dtype, tensor->rank, tensor->shape);
     Tensor *block_scales = Tensor_new(to_format.scale_dtype, tensor->rank, scales_shape);
-    ScaledTensor *result = elements && block_scales ? PyObject_New(ScaledTensor, ScaledTensorType) : NULL;
+    BlockScaledTensor *result = elements && block_scales ? PyObject_New(BlockScaledTensor, BlockScaledTensorType)
+                                                         : NULL;
     if (!result) {
         Py_XDECREF((PyObject *)elements);
         Py_XDECREF((PyObject *)block_scales);
@@ -3009,7 +3010,7 @@ char const doc_method_astype[] =                                                
     "Args:\n"                                                                              //
     "  dtype (str): Target data type. Standard dtypes, such as 'float32' or 'bf16',\n"     //
     "    return a Tensor; block-scaled dtypes ('nvfp4', 'mxfp4', 'mxfp8e4m3',\n"           //
-    "    ...) quantize along the last axis and return a ScaledTensor.\n"                   //
+    "    ...) quantize along the last axis and return a BlockScaledTensor.\n"              //
     "  out (Tensor, optional): Pre-allocated destination. When given, conversion writes\n" //
     "    into it with no allocation; must match the target dtype and source shape.\n"      //
     "    Unsupported for block-scaled targets; returns `out`.\n"                           //
@@ -3019,7 +3020,7 @@ char const doc_method_astype[] =                                                
     "    in memory the device reaches. The call returns before the cast finishes.\n"       //
     "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0.\n\n"    //
     "Returns:\n"                                                                           //
-    "  Tensor or ScaledTensor: Converted result, or `out` when provided.\n\n"              //
+    "  Tensor or BlockScaledTensor: Converted result, or `out` when provided.\n\n"         //
     "Signature:\n"                                                                         //
     "  >>> def astype(self, dtype, /, *, out=None, capabilities=None, stream=None): ...";
 
@@ -3076,7 +3077,7 @@ PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
         return out_obj;
     }
 
-    // Block-scaled target → quantize into a ScaledTensor.
+    // Block-scaled target → quantize into a BlockScaledTensor.
     if (nk_dtype_is_block_scaled(target_dtype)) return Tensor_encode_block_scaled(tensor, target_dtype);
 
     // Same dtype → return copy
@@ -3802,38 +3803,38 @@ PyType_Spec Tensor_spec = {
 
 #pragma region Block Scaled Tensor
 
-static void ScaledTensor_dealloc(PyObject *self) {
-    ScaledTensor *scaled = (ScaledTensor *)self;
+static void BlockScaledTensor_dealloc(PyObject *self) {
+    BlockScaledTensor *scaled = (BlockScaledTensor *)self;
     Py_XDECREF((PyObject *)scaled->elements);
     Py_XDECREF((PyObject *)scaled->block_scales);
     Py_DECREF(Py_TYPE(self));
     PyObject_Free(self);
 }
 
-static PyObject *ScaledTensor_get_elements(PyObject *self, void *closure) {
+static PyObject *BlockScaledTensor_get_elements(PyObject *self, void *closure) {
     nk_unused_(closure);
-    ScaledTensor *scaled = (ScaledTensor *)self;
+    BlockScaledTensor *scaled = (BlockScaledTensor *)self;
     Py_INCREF((PyObject *)scaled->elements);
     return (PyObject *)scaled->elements;
 }
 
-static PyObject *ScaledTensor_get_block_scales(PyObject *self, void *closure) {
+static PyObject *BlockScaledTensor_get_block_scales(PyObject *self, void *closure) {
     nk_unused_(closure);
-    ScaledTensor *scaled = (ScaledTensor *)self;
+    BlockScaledTensor *scaled = (BlockScaledTensor *)self;
     Py_INCREF((PyObject *)scaled->block_scales);
     return (PyObject *)scaled->block_scales;
 }
 
-static PyObject *ScaledTensor_get_tensor_scale(PyObject *self, void *closure) {
+static PyObject *BlockScaledTensor_get_tensor_scale(PyObject *self, void *closure) {
     nk_unused_(closure);
-    ScaledTensor *scaled = (ScaledTensor *)self;
+    BlockScaledTensor *scaled = (BlockScaledTensor *)self;
     if (!scaled->has_tensor_scale) Py_RETURN_NONE;
     return PyFloat_FromDouble((double)scaled->tensor_scale);
 }
 
-static PyObject *ScaledTensor_get_block_size(PyObject *self, void *closure) {
+static PyObject *BlockScaledTensor_get_block_size(PyObject *self, void *closure) {
     nk_unused_(closure);
-    return PyLong_FromSize_t(((ScaledTensor *)self)->block_size);
+    return PyLong_FromSize_t(((BlockScaledTensor *)self)->block_size);
 }
 
 /** Canonical name for a composite block-scaled dtype, the parser-accepted spelling. */
@@ -3850,14 +3851,14 @@ static char const *scaled_dtype_name(nk_dtype_t dtype) {
     }
 }
 
-static PyObject *ScaledTensor_get_dtype(PyObject *self, void *closure) {
+static PyObject *BlockScaledTensor_get_dtype(PyObject *self, void *closure) {
     nk_unused_(closure);
-    return PyUnicode_FromString(scaled_dtype_name(((ScaledTensor *)self)->dtype));
+    return PyUnicode_FromString(scaled_dtype_name(((BlockScaledTensor *)self)->dtype));
 }
 
-static PyObject *ScaledTensor_get_shape(PyObject *self, void *closure) {
+static PyObject *BlockScaledTensor_get_shape(PyObject *self, void *closure) {
     nk_unused_(closure);
-    ScaledTensor *scaled = (ScaledTensor *)self;
+    BlockScaledTensor *scaled = (BlockScaledTensor *)self;
     Tensor *block_scales = scaled->block_scales;
     PyObject *shape_tuple = PyTuple_New(block_scales->rank);
     if (!shape_tuple) return NULL;
@@ -3870,9 +3871,9 @@ static PyObject *ScaledTensor_get_shape(PyObject *self, void *closure) {
     return shape_tuple;
 }
 
-static PyObject *ScaledTensor_get_capacity(PyObject *self, void *closure) {
+static PyObject *BlockScaledTensor_get_capacity(PyObject *self, void *closure) {
     nk_unused_(closure);
-    return PyLong_FromSize_t(((ScaledTensor *)self)->elements->capacity);
+    return PyLong_FromSize_t(((BlockScaledTensor *)self)->elements->capacity);
 }
 
 char const doc_method_scaled_resize[] =                                                                 //
@@ -3883,12 +3884,12 @@ char const doc_method_scaled_resize[] =                                         
     "Args:\n"                                                                                           //
     "  *shape: New logical dimensions, ints or a single shape tuple.\n\n"                               //
     "Returns:\n"                                                                                        //
-    "  ScaledTensor: self.\n\n"                                                                         //
+    "  BlockScaledTensor: self.\n\n"                                                                    //
     "Signature:\n"                                                                                      //
-    "  >>> def resize(self, *shape: int) -> 'ScaledTensor': ...\n";
+    "  >>> def resize(self, *shape: int) -> 'BlockScaledTensor': ...\n";
 
-static PyObject *ScaledTensor_resize(PyObject *self, PyObject *const *args, Py_ssize_t nargs) {
-    ScaledTensor *scaled = (ScaledTensor *)self;
+static PyObject *BlockScaledTensor_resize(PyObject *self, PyObject *const *args, Py_ssize_t nargs) {
+    BlockScaledTensor *scaled = (BlockScaledTensor *)self;
     Tensor *elements = scaled->elements;
     Tensor *block_scales = scaled->block_scales;
     if (elements->exports != 0 || block_scales->exports != 0) {
@@ -3924,14 +3925,16 @@ static PyObject *ScaledTensor_resize(PyObject *self, PyObject *const *args, Py_s
     return Py_NewRef(self);
 }
 
-static PyGetSetDef ScaledTensor_getset[] = {
-    {"elements", ScaledTensor_get_elements, NULL, "Packed sub-byte element Tensor (DLPack-exportable)", NULL},
-    {"block_scales", ScaledTensor_get_block_scales, NULL, "Per-block scale Tensor (DLPack-exportable)", NULL},
-    {"tensor_scale", ScaledTensor_get_tensor_scale, NULL, "Per-tensor float multiplier (None for MX formats)", NULL},
-    {"block_size", ScaledTensor_get_block_size, NULL, "Number of elements per block", NULL},
-    {"dtype", ScaledTensor_get_dtype, NULL, "Composite block-scaled dtype name", NULL},
-    {"shape", ScaledTensor_get_shape, NULL, "Logical (dense) shape of the quantized tensor", NULL},
-    {"capacity", ScaledTensor_get_capacity, NULL, "Allocated element capacity of the packed elements buffer", NULL},
+static PyGetSetDef BlockScaledTensor_getset[] = {
+    {"elements", BlockScaledTensor_get_elements, NULL, "Packed sub-byte element Tensor (DLPack-exportable)", NULL},
+    {"block_scales", BlockScaledTensor_get_block_scales, NULL, "Per-block scale Tensor (DLPack-exportable)", NULL},
+    {"tensor_scale", BlockScaledTensor_get_tensor_scale, NULL, "Per-tensor float multiplier (None for MX formats)",
+     NULL},
+    {"block_size", BlockScaledTensor_get_block_size, NULL, "Number of elements per block", NULL},
+    {"dtype", BlockScaledTensor_get_dtype, NULL, "Composite block-scaled dtype name", NULL},
+    {"shape", BlockScaledTensor_get_shape, NULL, "Logical (dense) shape of the quantized tensor", NULL},
+    {"capacity", BlockScaledTensor_get_capacity, NULL, "Allocated element capacity of the packed elements buffer",
+     NULL},
     {NULL, NULL, NULL, NULL, NULL},
 };
 
@@ -3944,8 +3947,8 @@ char const doc_method_scaled_astype[] =                                         
     "Signature:\n"                                                                       //
     "  >>> def astype(self, dtype, /): ...";
 
-/** Transcode a @c ScaledTensor into another block-scaled format, e.g. NVFP4 → MXFP8. */
-static PyObject *ScaledTensor_transcode(ScaledTensor *scaled, nk_dtype_t target_dtype) {
+/** Transcode a @c BlockScaledTensor into another block-scaled format, e.g. NVFP4 → MXFP8. */
+static PyObject *BlockScaledTensor_transcode(BlockScaledTensor *scaled, nk_dtype_t target_dtype) {
     nk_block_scaled_format_t to_format = nk_block_scaled_format_of_dtype(target_dtype);
     size_t to_block_size = to_format.block_size;
 
@@ -3995,7 +3998,8 @@ static PyObject *ScaledTensor_transcode(ScaledTensor *scaled, nk_dtype_t target_
 
     Tensor *dst_elements = Tensor_new(to_format.element_dtype, rank, out_shape);
     Tensor *dst_scales = Tensor_new(to_format.scale_dtype, rank, dst_scales_shape);
-    ScaledTensor *result = dst_elements && dst_scales ? PyObject_New(ScaledTensor, ScaledTensorType) : NULL;
+    BlockScaledTensor *result = dst_elements && dst_scales ? PyObject_New(BlockScaledTensor, BlockScaledTensorType)
+                                                           : NULL;
     if (!result) {
         Py_XDECREF((PyObject *)dst_elements);
         Py_XDECREF((PyObject *)dst_scales);
@@ -4034,15 +4038,15 @@ static PyObject *ScaledTensor_transcode(ScaledTensor *scaled, nk_dtype_t target_
     return (PyObject *)result;
 }
 
-/** Decode a @c ScaledTensor into a dense @c Tensor of @p target_dtype, or transcode to another
+/** Decode a @c BlockScaledTensor into a dense @c Tensor of @p target_dtype, or transcode to another
  *  block-scaled format when @p target_dtype is itself block-scaled. */
-static PyObject *ScaledTensor_astype(PyObject *self, PyObject *dtype_arg) {
-    ScaledTensor *scaled = (ScaledTensor *)self;
+static PyObject *BlockScaledTensor_astype(PyObject *self, PyObject *dtype_arg) {
+    BlockScaledTensor *scaled = (BlockScaledTensor *)self;
 
     nk_dtype_t target_dtype = py_object_to_nk_dtype(dtype_arg);
     if (target_dtype == nk_dtype_unknown_k) return NULL;
     if (!tensor_on_host(scaled->elements) || !tensor_on_host(scaled->block_scales)) return NULL;
-    if (nk_dtype_is_block_scaled(target_dtype)) return ScaledTensor_transcode(scaled, target_dtype);
+    if (nk_dtype_is_block_scaled(target_dtype)) return BlockScaledTensor_transcode(scaled, target_dtype);
 
     Tensor *elements = scaled->elements;
     Tensor *block_scales = scaled->block_scales;
@@ -4118,9 +4122,10 @@ static PyObject *ScaledTensor_astype(PyObject *self, PyObject *dtype_arg) {
     return (PyObject *)result;
 }
 
-/** Build a sliced @c ScaledTensor view sharing @p source's metadata. */
-static PyObject *ScaledTensor_view_from(ScaledTensor *source, Tensor *elements_view, Tensor *block_scales_view) {
-    ScaledTensor *view = PyObject_New(ScaledTensor, ScaledTensorType);
+/** Build a sliced @c BlockScaledTensor view sharing @p source's metadata. */
+static PyObject *BlockScaledTensor_view_from(BlockScaledTensor *source, Tensor *elements_view,
+                                             Tensor *block_scales_view) {
+    BlockScaledTensor *view = PyObject_New(BlockScaledTensor, BlockScaledTensorType);
     if (!view) {
         Py_XDECREF((PyObject *)elements_view);
         Py_XDECREF((PyObject *)block_scales_view);
@@ -4140,11 +4145,11 @@ static PyObject *ScaledTensor_view_from(ScaledTensor *source, Tensor *elements_v
  *
  *  Integer / slice indices address logical, dense, positions. The last-axis slice must be
  *  block-aligned, start and stop multiples of @c block_size, so it maps cleanly onto both the
- *  packed element bytes and the per-block scale bytes. The result is a ScaledTensor view sharing
- *  storage with the source.
+ *  packed element bytes and the per-block scale bytes. The result is a BlockScaledTensor view
+ *  sharing storage with the source.
  */
-static PyObject *ScaledTensor_subscript(PyObject *self, PyObject *key) {
-    ScaledTensor *scaled = (ScaledTensor *)self;
+static PyObject *BlockScaledTensor_subscript(PyObject *self, PyObject *key) {
+    BlockScaledTensor *scaled = (BlockScaledTensor *)self;
     Tensor *elements = scaled->elements;
     Tensor *block_scales = scaled->block_scales;
     size_t rank = block_scales->rank;
@@ -4168,7 +4173,7 @@ static PyObject *ScaledTensor_subscript(PyObject *self, PyObject *key) {
     }
     if ((size_t)nkeys > rank) {
         Py_DECREF(owned_tuple);
-        PyErr_SetString(PyExc_IndexError, "too many indices for ScaledTensor");
+        PyErr_SetString(PyExc_IndexError, "too many indices for BlockScaledTensor");
         return NULL;
     }
 
@@ -4228,7 +4233,7 @@ static PyObject *ScaledTensor_subscript(PyObject *self, PyObject *key) {
             }
             if (step != 1) {
                 Py_DECREF(owned_tuple);
-                PyErr_SetString(PyExc_IndexError, "ScaledTensor slicing requires step == 1");
+                PyErr_SetString(PyExc_IndexError, "BlockScaledTensor slicing requires step == 1");
                 return NULL;
             }
             if (is_last) {
@@ -4261,7 +4266,7 @@ static PyObject *ScaledTensor_subscript(PyObject *self, PyObject *key) {
         }
 
         Py_DECREF(owned_tuple);
-        PyErr_SetString(PyExc_TypeError, "ScaledTensor indices must be integers or slices");
+        PyErr_SetString(PyExc_TypeError, "BlockScaledTensor indices must be integers or slices");
         return NULL;
     }
     Py_DECREF(owned_tuple);
@@ -4274,7 +4279,7 @@ static PyObject *ScaledTensor_subscript(PyObject *self, PyObject *key) {
         Py_DECREF(elem_view);
         return NULL;
     }
-    return ScaledTensor_view_from(scaled, elem_view, scale_view);
+    return BlockScaledTensor_view_from(scaled, elem_view, scale_view);
 }
 
 char const doc_method_scaled_copy[] =                                                           //
@@ -4288,17 +4293,18 @@ char const doc_method_scaled_copy[] =                                           
     "  stream (Stream | int, optional): A stream of that vendor, naming the device,\n"          //
     "    or None for the default.\n\n"                                                          //
     "Returns:\n"                                                                                //
-    "  ScaledTensor: Independent copy.\n\n"                                                     //
+    "  BlockScaledTensor: Independent copy.\n\n"                                                //
     "Signature:\n"                                                                              //
     "  >>> def copy(self, /, *, capabilities=None, memory=MemoryKind.PINNED,\n"                 //
-    "  ...          stream=None) -> 'ScaledTensor': ...";
+    "  ...          stream=None) -> 'BlockScaledTensor': ...";
 
-static PyObject *ScaledTensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
-    ScaledTensor *scaled = (ScaledTensor *)self;
+static PyObject *BlockScaledTensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
+    BlockScaledTensor *scaled = (BlockScaledTensor *)self;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++)
         if (PyUnicode_CompareWithASCIIString(PyTuple_GetItem(kwnames, i), "out") == 0) {
-            PyErr_SetString(PyExc_TypeError, "ScaledTensor.copy() takes no `out`, as one cannot hold codes and scales");
+            PyErr_SetString(PyExc_TypeError,
+                            "BlockScaledTensor.copy() takes no `out`, as one cannot hold codes and scales");
             return NULL;
         }
     PyObject *elements = Tensor_copy((PyObject *)scaled->elements, args, nargs, kwnames);
@@ -4307,50 +4313,50 @@ static PyObject *ScaledTensor_copy(PyObject *self, PyObject *const *args, Py_ssi
         Py_XDECREF(elements);
         return NULL;
     }
-    return ScaledTensor_view_from(scaled, (Tensor *)elements, (Tensor *)block_scales);
+    return BlockScaledTensor_view_from(scaled, (Tensor *)elements, (Tensor *)block_scales);
 }
 
-static PyObject *ScaledTensor_repr(PyObject *self) {
-    ScaledTensor *scaled = (ScaledTensor *)self;
-    PyObject *shape = ScaledTensor_get_shape(self, NULL);
+static PyObject *BlockScaledTensor_repr(PyObject *self) {
+    BlockScaledTensor *scaled = (BlockScaledTensor *)self;
+    PyObject *shape = BlockScaledTensor_get_shape(self, NULL);
     if (!shape) return NULL;
-    PyObject *tensor_scale = ScaledTensor_get_tensor_scale(self, NULL); // float or None
+    PyObject *tensor_scale = BlockScaledTensor_get_tensor_scale(self, NULL); // float or None
     if (!tensor_scale) {
         Py_DECREF(shape);
         return NULL;
     }
-    PyObject *repr = PyUnicode_FromFormat("ScaledTensor(shape=%R, dtype='%s', block_size=%zu, tensor_scale=%R)", shape,
-                                          scaled_dtype_name(scaled->dtype), scaled->block_size, tensor_scale);
+    PyObject *repr = PyUnicode_FromFormat("BlockScaledTensor(shape=%R, dtype='%s', block_size=%zu, tensor_scale=%R)",
+                                          shape, scaled_dtype_name(scaled->dtype), scaled->block_size, tensor_scale);
     Py_DECREF(shape);
     Py_DECREF(tensor_scale);
     return repr;
 }
 
-static PyMethodDef ScaledTensor_methods[] = {
-    {"astype", ScaledTensor_astype, METH_O, doc_method_scaled_astype},
-    {"copy", (PyCFunction)ScaledTensor_copy, METH_FASTCALL | METH_KEYWORDS, doc_method_scaled_copy},
-    {"resize", (PyCFunction)ScaledTensor_resize, METH_FASTCALL, doc_method_scaled_resize},
+static PyMethodDef BlockScaledTensor_methods[] = {
+    {"astype", BlockScaledTensor_astype, METH_O, doc_method_scaled_astype},
+    {"copy", (PyCFunction)BlockScaledTensor_copy, METH_FASTCALL | METH_KEYWORDS, doc_method_scaled_copy},
+    {"resize", (PyCFunction)BlockScaledTensor_resize, METH_FASTCALL, doc_method_scaled_resize},
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject *ScaledTensorType;
+PyTypeObject *BlockScaledTensorType;
 
-static PyType_Slot ScaledTensor_slots[] = {
+static PyType_Slot BlockScaledTensor_slots[] = {
     {Py_tp_doc, (void *)"Block-scaled tensor (OCP MX family + NVIDIA NVFP4): packed elements, per-block scales, " //
                         "optional per-tensor scale. Produced by Tensor.astype('nvfp4'/'mxfp4'/...)."},
-    {Py_tp_dealloc, (void *)ScaledTensor_dealloc},
-    {Py_mp_subscript, (void *)ScaledTensor_subscript},
-    {Py_tp_getset, ScaledTensor_getset},
-    {Py_tp_methods, ScaledTensor_methods},
-    {Py_tp_repr, (void *)ScaledTensor_repr},
+    {Py_tp_dealloc, (void *)BlockScaledTensor_dealloc},
+    {Py_mp_subscript, (void *)BlockScaledTensor_subscript},
+    {Py_tp_getset, BlockScaledTensor_getset},
+    {Py_tp_methods, BlockScaledTensor_methods},
+    {Py_tp_repr, (void *)BlockScaledTensor_repr},
     {0, NULL},
 };
 
-PyType_Spec ScaledTensor_spec = {
-    .name = "numkong.ScaledTensor",
-    .basicsize = sizeof(ScaledTensor),
+PyType_Spec BlockScaledTensor_spec = {
+    .name = "numkong.BlockScaledTensor",
+    .basicsize = sizeof(BlockScaledTensor),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
-    .slots = ScaledTensor_slots,
+    .slots = BlockScaledTensor_slots,
 };
 
 #pragma endregion Block Scaled Tensor

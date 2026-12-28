@@ -1855,7 +1855,7 @@ PyMODINIT_FUNC PyInit__numkong(void) {
 
     if (!(TensorType = (PyTypeObject *)PyType_FromSpec(&Tensor_spec))) return NULL;
     if (!(StreamType = (PyTypeObject *)PyType_FromSpec(&Stream_spec))) return NULL;
-    if (!(ScaledTensorType = (PyTypeObject *)PyType_FromSpec(&ScaledTensor_spec))) return NULL;
+    if (!(BlockScaledTensorType = (PyTypeObject *)PyType_FromSpec(&BlockScaledTensor_spec))) return NULL;
     if (!(TensorIterType = (PyTypeObject *)PyType_FromSpec(&TensorIter_spec))) return NULL;
     if (!(DotsPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&DotsPackedMatrix_spec))) return NULL;
     if (!(MaxSimPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&MaxSimPackedMatrix_spec))) return NULL;
@@ -1892,10 +1892,10 @@ PyMODINIT_FUNC PyInit__numkong(void) {
         return NULL;
     }
 
-    // Register ScaledTensor type
-    Py_INCREF((PyObject *)ScaledTensorType);
-    if (PyModule_AddObject(m, "ScaledTensor", (PyObject *)ScaledTensorType) < 0) {
-        Py_XDECREF((PyObject *)ScaledTensorType);
+    // Register BlockScaledTensor type
+    Py_INCREF((PyObject *)BlockScaledTensorType);
+    if (PyModule_AddObject(m, "BlockScaledTensor", (PyObject *)BlockScaledTensorType) < 0) {
+        Py_XDECREF((PyObject *)BlockScaledTensorType);
         Py_XDECREF(m);
         return NULL;
     }

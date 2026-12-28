@@ -347,7 +347,7 @@ void check_rmsnorm_group(error_stats_t &stats, nk::matrix_view<scalar_type_> y, 
 }
 
 template <typename block_type_, typename normalized_type_>
-void check_rmsnorm_group(error_stats_t &stats, nk::scaled_matrix_view<block_type_> y, std::size_t row,
+void check_rmsnorm_group(error_stats_t &stats, nk::block_scaled_matrix_view<block_type_> y, std::size_t row,
                          std::size_t first, std::size_t columns, normalized_type_ normalized, double bound) {
     using element_t = typename block_type_::element_t;
     constexpr std::size_t block_size = block_type_::dimensions_per_value();
@@ -473,7 +473,7 @@ void check_rmsnorm_case(error_stats_t &stats, backend_type_ &backend, rmsnorm_ke
         backend.call(kernel, x.raw_values_data(), gains.raw_values_data(), &destination, rows, groups, columns,
                      stride * sizeof(input_t), pitch, epsilon);
         if (!stats.expect_status(backend.synchronize())) return;
-        nk::scaled_matrix_view<scalar_t> const outputs {y.cref(), rows, width, pitch};
+        nk::block_scaled_matrix_view<scalar_t> const outputs {y.cref(), rows, width, pitch};
         check_rmsnorm_rows(stats, inputs, gains, outputs, columns, epsilon, bound);
     }
     else {

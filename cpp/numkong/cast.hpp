@@ -46,7 +46,7 @@ namespace ashvardanian::numkong {
  *  @tparam from_dtype_ The source type, when the storage is raw.
  *  @tparam to_dtype_ The destination type, when the storage is raw.
  */
-template <typename from_dtype_ = void, typename to_dtype_ = void, a_vector_operand<from_dtype_> from_type_,
+template <typename from_dtype_ = void, typename to_dtype_ = void, an_operand_of<from_dtype_> from_type_,
           typename to_type_, typename from_value_type_ = dtype_of<from_type_, from_dtype_>,
           a_numeric_dtype to_value_type_ = dtype_of<std::remove_cvref_t<to_type_>, to_dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
@@ -228,13 +228,13 @@ nvfp4_t encode_from(std::span<float const, 16> source, float tensor_scale) noexc
  *
  *  Derives the per-tensor scale (NVFP4) over the whole tensor in one contiguous pass and writes it
  *  back through the destination's scale slot. Allocate the destination with
- *  <tt>scaled_tensor<format_>::uninitialized(...)</tt>, which reports the allocation's own status.
+ *  <tt>block_scaled_tensor<format_>::uninitialized(...)</tt>, which reports the allocation's own status.
  *  For GPU work keep every plane and scale slot device-accessible until the stream finishes.
  *  Supply a zeroed tensor scale there to derive it, or a nonzero scale to use it unchanged.
  */
-template <a_vector_operand<f32_t> from_type_, a_block_scaled_dtype format_, std::size_t max_rank_,
+template <an_operand_of<f32_t> from_type_, a_block_scaled_dtype format_, std::size_t max_rank_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-status_t cast(from_type_ const &from, scaled_tensor_span<format_, max_rank_> to,
+status_t cast(from_type_ const &from, block_scaled_tensor_span<format_, max_rank_> to,
               stream<vendor_> const &stream = {}) noexcept {
     auto const [from_view, from_status] = view_of<f32_t>(from);
     if (failed(from_status) || !shapes_match_out_(from_view, to.elements()) || !to.is_packed())
@@ -261,7 +261,8 @@ status_t cast(from_type_ const &from, scaled_tensor_span<format_, max_rank_> to,
 template <a_block_scaled_dtype format_, typename to_type_, std::size_t max_rank_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
     requires a_mutable_vector_of<to_type_, f32_t>
-status_t cast(scaled_tensor_view<format_, max_rank_> from, to_type_ &&to, stream<vendor_> const &stream = {}) noexcept {
+status_t cast(block_scaled_tensor_view<format_, max_rank_> from, to_type_ &&to,
+              stream<vendor_> const &stream = {}) noexcept {
     auto const [to_span, to_status] = span_of<f32_t>(to);
     if (failed(to_status) || !shapes_match_out_(from.elements(), to_span) || !from.is_packed())
         return status_t::unexpected_dimensions_k;
@@ -288,8 +289,8 @@ status_t cast(scaled_tensor_view<format_, max_rank_> from, to_type_ &&to, stream
  */
 template <a_block_scaled_dtype from_format_, a_block_scaled_dtype to_format_, std::size_t from_max_rank_,
           std::size_t to_max_rank_, nk_capability_t vendor_ = nk_cap_cpus_k>
-status_t cast(scaled_tensor_view<from_format_, from_max_rank_> from, scaled_tensor_span<to_format_, to_max_rank_> to,
-              stream<vendor_> const &stream = {}) noexcept {
+status_t cast(block_scaled_tensor_view<from_format_, from_max_rank_> from,
+              block_scaled_tensor_span<to_format_, to_max_rank_> to, stream<vendor_> const &stream = {}) noexcept {
     if (!shapes_match_out_(from.elements(), to.elements()) || !from.is_packed() || !to.is_packed())
         return status_t::unexpected_dimensions_k;
     if (!from.elements().is_contiguous() || !from.block_scales().is_contiguous() || !to.elements().is_contiguous() ||

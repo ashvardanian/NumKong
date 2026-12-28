@@ -9,7 +9,7 @@ use core::{ffi::c_void, ptr::null_mut};
 use crate::{
     capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Allocator, Error, Tensor, TensorMut, TensorRef, check_len},
-    types::{StorageElement, f16},
+    types::{PlainDType, f16},
 };
 
 #[link(name = "numkong")]
@@ -85,7 +85,7 @@ unsafe extern "C" {
 ///
 /// Fails with [`Error::ShapeMismatch`] if lengths differ, or [`Error::KernelFailed`]
 /// carrying the kernel's status.
-pub trait TrigSin: Sized + StorageElement {
+pub trait TrigSin: Sized + PlainDType {
     /// Writes the sine of every input element, in radians, into the output slice.
     fn sin(inputs: &[Self], outputs: &mut [Self]) -> Result<(), Error>;
 
@@ -171,7 +171,7 @@ impl TrigSin for f16 {
 ///
 /// Fails with [`Error::ShapeMismatch`] if lengths differ, or [`Error::KernelFailed`]
 /// carrying the kernel's status.
-pub trait TrigCos: Sized + StorageElement {
+pub trait TrigCos: Sized + PlainDType {
     /// Writes the cosine of every input element, in radians, into the output slice.
     fn cos(inputs: &[Self], outputs: &mut [Self]) -> Result<(), Error>;
 
@@ -257,7 +257,7 @@ impl TrigCos for f16 {
 ///
 /// Fails with [`Error::ShapeMismatch`] if lengths differ, or [`Error::KernelFailed`]
 /// carrying the kernel's status.
-pub trait TrigAtan: Sized + StorageElement {
+pub trait TrigAtan: Sized + PlainDType {
     /// Writes the arctangent of every input element, in radians, into the output slice.
     fn atan(inputs: &[Self], outputs: &mut [Self]) -> Result<(), Error>;
 

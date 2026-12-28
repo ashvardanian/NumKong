@@ -14,7 +14,7 @@ use core::{ffi::c_void, ptr::null_mut};
 use crate::{
     capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Error, check_len},
-    types::{StorageElement, bf16, bf16c, f16, f16c, f32c, f64c},
+    types::{PlainDType, bf16, bf16c, f16, f16c, f32c, f64c},
 };
 
 #[link(name = "numkong")]
@@ -135,7 +135,7 @@ unsafe extern "C" {
 ///
 /// Computes the bilinear form of two vectors `a` and `b` with respect to a symmetric matrix `C`,
 /// given in row-major order as a flat slice of length n².
-pub trait Bilinear: StorageElement {
+pub trait Bilinear: PlainDType {
     /// Output type for results. `f32` widens to `f64`; f16/bf16 use f32.
     type Output;
 
@@ -373,7 +373,7 @@ impl Bilinear for bf16c {
 ///
 /// Computes the Mahalanobis distance between two vectors `a` and `b` with respect to an inverse
 /// covariance matrix `C`, given in row-major order as a flat slice of length n².
-pub trait Mahalanobis: StorageElement {
+pub trait Mahalanobis: PlainDType {
     /// Output type for results. `f32` widens to `f64`; f16/bf16 use f32.
     type Output;
 

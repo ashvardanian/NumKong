@@ -938,10 +938,11 @@ error_stats_t test_custom_allocator_factories() {
     stats.expect_true(shape.columns == 1 && shape.depth == 8, "repacking kept the old shape");
 
     using mx_t = nk::mxfp8e4m3_t;
-    using mx_tensor_t = nk::scaled_tensor<mx_t, counting_allocator<mx_t::element_t>, counting_allocator<mx_t::scale_t>>;
+    using mx_tensor_t =
+        nk::block_scaled_tensor<mx_t, counting_allocator<mx_t::element_t>, counting_allocator<mx_t::scale_t>>;
     auto mx = mx_tensor_t::uninitialized({4, 64}, counting_allocator<mx_t::element_t>(counting),
                                          counting_allocator<mx_t::scale_t>(counting));
-    stats.expect_true(mx && allocations == 5, "scaled_tensor ignored the allocator instances");
+    stats.expect_true(mx && allocations == 5, "block_scaled_tensor ignored the allocator instances");
     return stats;
 }
 
@@ -1110,9 +1111,9 @@ error_stats_t test_operator_bool() {
     stats.expect_true(static_cast<bool>(v) && !ve, "vector bool");
     stats.expect_true(static_cast<bool>(v.view()) && static_cast<bool>(v.span()), "vector view/span bool");
 
-    auto [q, q_status] = nk::scaled_tensor<nk::nvfp4_t>::uninitialized({2, 32});
-    nk::scaled_tensor<nk::nvfp4_t> qe {};
-    stats.expect_true(nk::succeeded(q_status) && static_cast<bool>(q) && !qe, "scaled_tensor bool");
+    auto [q, q_status] = nk::block_scaled_tensor<nk::nvfp4_t>::uninitialized({2, 32});
+    nk::block_scaled_tensor<nk::nvfp4_t> qe {};
+    stats.expect_true(nk::succeeded(q_status) && static_cast<bool>(q) && !qe, "block_scaled_tensor bool");
     stats.expect_true(static_cast<bool>(q.view()) && static_cast<bool>(q.span()), "scaled view/span bool");
     return stats;
 }
@@ -1154,7 +1155,7 @@ error_stats_t test_resize_capacity() {
     nk::tensor<nk::f32_t> t3 = std::move(t2);
     stats.expect_true(t3.capacity() == cap, "move preserves capacity");
 
-    auto [q, q_status] = nk::scaled_tensor<nk::nvfp4_t>::uninitialized({2, 32}); // block_size 16
+    auto [q, q_status] = nk::block_scaled_tensor<nk::nvfp4_t>::uninitialized({2, 32}); // block_size 16
     stats.expect_true(nk::succeeded(q_status), "scaled tensor allocation");
     stats.expect_true(nk::succeeded(q.resize({2, 16})) && q.extent(1) == 16, "scaled coordinated resize");
     stats.expect_true(q.resize({2, 20}) == nk::status_t::unexpected_dimensions_k,

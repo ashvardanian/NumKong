@@ -186,7 +186,7 @@ expected<nk_workspace_t> euclideans_packed_workspace(std::size_t rows, std::size
  *  @return @c unexpected_dimensions_k unless the output is square over the input rows.
  *
  *  Writes the upper triangle of rows from @p rows_begin up to @p rows_end, leaving other cells as
- *  they are. Block-scaled inputs use a @c scaled_tensor_view as for @c dots_pack.
+ *  they are. Block-scaled inputs use a @c block_scaled_tensor_view as for @c dots_pack.
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
@@ -240,7 +240,7 @@ status_t angulars_symmetric(input_matrix_ const &input, output_matrix_ &&output,
  *  @return @c unexpected_dimensions_k unless the output is square over the input rows.
  *
  *  Writes the upper triangle of rows from @p rows_begin up to @p rows_end, leaving other cells as
- *  they are. Block-scaled inputs use a @c scaled_tensor_view as for @c dots_pack.
+ *  they are. Block-scaled inputs use a @c block_scaled_tensor_view as for @c dots_pack.
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */

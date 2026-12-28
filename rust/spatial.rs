@@ -46,8 +46,8 @@ use crate::{
     capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
     cast::{Mxfp4, Mxfp6E2m3, Mxfp6E3m2, Mxfp8E4m3, Mxfp8E5m2, Nvfp4},
     dot::Dot,
-    tensor::{Allocator, Error, ScaledTensorView, check_len},
-    types::{StorageElement, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
+    tensor::{Allocator, BlockScaledTensorView, Error, check_len},
+    types::{PlainDType, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
 };
 
 #[link(name = "numkong")]
@@ -520,7 +520,7 @@ unsafe extern "C" {
 /// [`Error::KernelFailed`] carrying the kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `e4m3`, `e5m2`, `e2m3`, `e3m2`,
-/// `i4x2`, `u4x2`, and the block-scaled formats over a [`ScaledTensorView`] of each vector.
+/// `i4x2`, `u4x2`, and the block-scaled formats over a [`BlockScaledTensorView`] of each vector.
 pub trait Angular<First: ?Sized = [Self], Second: ?Sized = First>: Sized {
     /// Result type of the angular distance.
     type Output;
@@ -772,7 +772,7 @@ pub trait SqEuclidean<First: ?Sized = [Self], Second: ?Sized = First>: Sized {
 /// [`Error::KernelFailed`] carrying the kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `e4m3`, `e5m2`, `e2m3`, `e3m2`,
-/// `i4x2`, `u4x2`, and the block-scaled formats over a [`ScaledTensorView`] of each vector.
+/// `i4x2`, `u4x2`, and the block-scaled formats over a [`BlockScaledTensorView`] of each vector.
 pub trait Euclidean<First: ?Sized = [Self], Second: ?Sized = First>: SqEuclidean<First, Second> {
     /// Result type of the Euclidean distance.
     type EuclideanOutput;
@@ -1281,171 +1281,217 @@ impl SqEuclidean for u1x8 {
 
 // region: Block-Scaled
 
-impl<A: Allocator, B: Allocator> Angular<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Nvfp4 {
+impl<A: Allocator, B: Allocator> Angular<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Nvfp4
+{
     type Output = f32;
-    fn angular(a: &ScaledTensorView<'_, Self, A>, b: &ScaledTensorView<'_, Self, B>) -> Result<Self::Output, Error> {
+    fn angular(
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
+    ) -> Result<Self::Output, Error> {
         a.pairwise(b, nk_angular_nvfp4_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> SqEuclidean<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Nvfp4 {
+impl<A: Allocator, B: Allocator> SqEuclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Nvfp4
+{
     type SqEuclideanOutput = f32;
     fn sqeuclidean(
-        a: &ScaledTensorView<'_, Self, A>,
-        b: &ScaledTensorView<'_, Self, B>,
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
     ) -> Result<Self::SqEuclideanOutput, Error> {
         a.pairwise(b, nk_sqeuclidean_nvfp4_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Euclidean<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Nvfp4 {
+impl<A: Allocator, B: Allocator> Euclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Nvfp4
+{
     type EuclideanOutput = f32;
     fn euclidean(
-        a: &ScaledTensorView<'_, Self, A>,
-        b: &ScaledTensorView<'_, Self, B>,
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
     ) -> Result<Self::EuclideanOutput, Error> {
         a.pairwise(b, nk_euclidean_nvfp4_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Angular<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp4 {
+impl<A: Allocator, B: Allocator> Angular<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp4
+{
     type Output = f32;
-    fn angular(a: &ScaledTensorView<'_, Self, A>, b: &ScaledTensorView<'_, Self, B>) -> Result<Self::Output, Error> {
+    fn angular(
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
+    ) -> Result<Self::Output, Error> {
         a.pairwise(b, nk_angular_mxfp4_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> SqEuclidean<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp4 {
+impl<A: Allocator, B: Allocator> SqEuclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp4
+{
     type SqEuclideanOutput = f32;
     fn sqeuclidean(
-        a: &ScaledTensorView<'_, Self, A>,
-        b: &ScaledTensorView<'_, Self, B>,
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
     ) -> Result<Self::SqEuclideanOutput, Error> {
         a.pairwise(b, nk_sqeuclidean_mxfp4_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Euclidean<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp4 {
+impl<A: Allocator, B: Allocator> Euclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp4
+{
     type EuclideanOutput = f32;
     fn euclidean(
-        a: &ScaledTensorView<'_, Self, A>,
-        b: &ScaledTensorView<'_, Self, B>,
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
     ) -> Result<Self::EuclideanOutput, Error> {
         a.pairwise(b, nk_euclidean_mxfp4_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Angular<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp6E2m3 {
+impl<A: Allocator, B: Allocator> Angular<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp6E2m3
+{
     type Output = f32;
-    fn angular(a: &ScaledTensorView<'_, Self, A>, b: &ScaledTensorView<'_, Self, B>) -> Result<Self::Output, Error> {
+    fn angular(
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
+    ) -> Result<Self::Output, Error> {
         a.pairwise(b, nk_angular_mxfp6e2m3_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> SqEuclidean<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>>
+impl<A: Allocator, B: Allocator> SqEuclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
     for Mxfp6E2m3
 {
     type SqEuclideanOutput = f32;
     fn sqeuclidean(
-        a: &ScaledTensorView<'_, Self, A>,
-        b: &ScaledTensorView<'_, Self, B>,
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
     ) -> Result<Self::SqEuclideanOutput, Error> {
         a.pairwise(b, nk_sqeuclidean_mxfp6e2m3_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Euclidean<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp6E2m3 {
+impl<A: Allocator, B: Allocator> Euclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp6E2m3
+{
     type EuclideanOutput = f32;
     fn euclidean(
-        a: &ScaledTensorView<'_, Self, A>,
-        b: &ScaledTensorView<'_, Self, B>,
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
     ) -> Result<Self::EuclideanOutput, Error> {
         a.pairwise(b, nk_euclidean_mxfp6e2m3_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Angular<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp6E3m2 {
+impl<A: Allocator, B: Allocator> Angular<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp6E3m2
+{
     type Output = f32;
-    fn angular(a: &ScaledTensorView<'_, Self, A>, b: &ScaledTensorView<'_, Self, B>) -> Result<Self::Output, Error> {
+    fn angular(
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
+    ) -> Result<Self::Output, Error> {
         a.pairwise(b, nk_angular_mxfp6e3m2_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> SqEuclidean<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>>
+impl<A: Allocator, B: Allocator> SqEuclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
     for Mxfp6E3m2
 {
     type SqEuclideanOutput = f32;
     fn sqeuclidean(
-        a: &ScaledTensorView<'_, Self, A>,
-        b: &ScaledTensorView<'_, Self, B>,
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
     ) -> Result<Self::SqEuclideanOutput, Error> {
         a.pairwise(b, nk_sqeuclidean_mxfp6e3m2_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Euclidean<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp6E3m2 {
+impl<A: Allocator, B: Allocator> Euclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp6E3m2
+{
     type EuclideanOutput = f32;
     fn euclidean(
-        a: &ScaledTensorView<'_, Self, A>,
-        b: &ScaledTensorView<'_, Self, B>,
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
     ) -> Result<Self::EuclideanOutput, Error> {
         a.pairwise(b, nk_euclidean_mxfp6e3m2_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Angular<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp8E4m3 {
+impl<A: Allocator, B: Allocator> Angular<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp8E4m3
+{
     type Output = f32;
-    fn angular(a: &ScaledTensorView<'_, Self, A>, b: &ScaledTensorView<'_, Self, B>) -> Result<Self::Output, Error> {
+    fn angular(
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
+    ) -> Result<Self::Output, Error> {
         a.pairwise(b, nk_angular_mxfp8e4m3_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> SqEuclidean<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>>
+impl<A: Allocator, B: Allocator> SqEuclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
     for Mxfp8E4m3
 {
     type SqEuclideanOutput = f32;
     fn sqeuclidean(
-        a: &ScaledTensorView<'_, Self, A>,
-        b: &ScaledTensorView<'_, Self, B>,
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
     ) -> Result<Self::SqEuclideanOutput, Error> {
         a.pairwise(b, nk_sqeuclidean_mxfp8e4m3_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Euclidean<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp8E4m3 {
+impl<A: Allocator, B: Allocator> Euclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp8E4m3
+{
     type EuclideanOutput = f32;
     fn euclidean(
-        a: &ScaledTensorView<'_, Self, A>,
-        b: &ScaledTensorView<'_, Self, B>,
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
     ) -> Result<Self::EuclideanOutput, Error> {
         a.pairwise(b, nk_euclidean_mxfp8e4m3_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Angular<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp8E5m2 {
+impl<A: Allocator, B: Allocator> Angular<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp8E5m2
+{
     type Output = f32;
-    fn angular(a: &ScaledTensorView<'_, Self, A>, b: &ScaledTensorView<'_, Self, B>) -> Result<Self::Output, Error> {
+    fn angular(
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
+    ) -> Result<Self::Output, Error> {
         a.pairwise(b, nk_angular_mxfp8e5m2_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> SqEuclidean<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>>
+impl<A: Allocator, B: Allocator> SqEuclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
     for Mxfp8E5m2
 {
     type SqEuclideanOutput = f32;
     fn sqeuclidean(
-        a: &ScaledTensorView<'_, Self, A>,
-        b: &ScaledTensorView<'_, Self, B>,
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
     ) -> Result<Self::SqEuclideanOutput, Error> {
         a.pairwise(b, nk_sqeuclidean_mxfp8e5m2_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Euclidean<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp8E5m2 {
+impl<A: Allocator, B: Allocator> Euclidean<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp8E5m2
+{
     type EuclideanOutput = f32;
     fn euclidean(
-        a: &ScaledTensorView<'_, Self, A>,
-        b: &ScaledTensorView<'_, Self, B>,
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
     ) -> Result<Self::EuclideanOutput, Error> {
         a.pairwise(b, nk_euclidean_mxfp8e5m2_best)
     }
@@ -1464,7 +1510,7 @@ impl<First: ?Sized, Second: ?Sized, Type> SpatialSimilarity<First, Second> for T
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cast::{BlockScaledFormat, DenseToScaledOps};
+    use crate::cast::{BlockScaledDType, PlainToBlockScaledOps};
     use crate::tensor::Tensor;
     use crate::testing::{TestableType, assert_close, check_binary};
     use crate::types::{FloatLike, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2};
@@ -1568,14 +1614,14 @@ mod tests {
     /// Ones and twos can share all their codes and differ only in scale.
     fn check_scaled_distances<F>()
     where
-        F: BlockScaledFormat,
-        F: for<'a> Dot<ScaledTensorView<'a, F>, Output = f32>,
-        F: for<'a> Angular<ScaledTensorView<'a, F>, Output = f32>,
-        F: for<'a> Euclidean<ScaledTensorView<'a, F>, SqEuclideanOutput = f32, EuclideanOutput = f32>,
+        F: BlockScaledDType,
+        F: for<'a> Dot<BlockScaledTensorView<'a, F>, Output = f32>,
+        F: for<'a> Angular<BlockScaledTensorView<'a, F>, Output = f32>,
+        F: for<'a> Euclidean<BlockScaledTensorView<'a, F>, SqEuclideanOutput = f32, EuclideanOutput = f32>,
     {
-        let ones = Tensor::<f32>::full(&[64], 1.0).unwrap().cast_to_scaled::<F>().unwrap();
-        let twos = Tensor::<f32>::full(&[64], 2.0).unwrap().cast_to_scaled::<F>().unwrap();
-        let half = Tensor::<f32>::full(&[32], 2.0).unwrap().cast_to_scaled::<F>().unwrap();
+        let ones = Tensor::<f32>::full(&[64], 1.0).unwrap().cast_to_block_scaled::<F>().unwrap();
+        let twos = Tensor::<f32>::full(&[64], 2.0).unwrap().cast_to_block_scaled::<F>().unwrap();
+        let half = Tensor::<f32>::full(&[32], 2.0).unwrap().cast_to_block_scaled::<F>().unwrap();
         let (ones, twos, half) = (ones.view(), twos.view(), half.view());
         assert_eq!(ones.dot(&twos).unwrap(), 128.0);
         assert_eq!(F::sqeuclidean(&ones, &twos).unwrap(), 64.0);
@@ -1583,7 +1629,7 @@ mod tests {
         assert_close(F::angular(&ones, &twos).unwrap() as f64, 0.0, 1e-6, 0.0, "scaled angular");
         assert_eq!(F::sqeuclidean(&ones, &half), Err(Error::ShapeMismatch { axis: 0, expected: 64, got: 32 }));
         // Two rows of 32 hold as many codes as one vector of 64, yet are a matrix
-        let rows = Tensor::<f32>::full(&[2, 32], 1.0).unwrap().cast_to_scaled::<F>().unwrap();
+        let rows = Tensor::<f32>::full(&[2, 32], 1.0).unwrap().cast_to_block_scaled::<F>().unwrap();
         assert!(matches!(F::sqeuclidean(&ones, &rows.view()), Err(Error::InvalidShape { size: 2, .. })));
         assert_eq!(F::sqeuclidean(&rows.view().row(1).unwrap(), &half).unwrap(), 32.0);
     }

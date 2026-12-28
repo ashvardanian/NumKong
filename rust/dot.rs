@@ -53,8 +53,8 @@ use core::{ffi::c_void, ptr::null_mut};
 use crate::{
     capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
     cast::{Mxfp4, Mxfp6E2m3, Mxfp6E3m2, Mxfp8E4m3, Mxfp8E5m2, Nvfp4},
-    tensor::{Allocator, Error, ScaledTensorView, TensorRef, check_len},
-    types::{StorageElement, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, u1x8, u4x2},
+    tensor::{Allocator, BlockScaledTensorView, Error, TensorRef, check_len},
+    types::{PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, u1x8, u4x2},
 };
 
 #[link(name = "numkong")]
@@ -293,7 +293,8 @@ unsafe extern "C" {
 /// [`Error::KernelFailed`] carrying the kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `e4m3`, `e5m2`, `e2m3`, `e3m2`,
-/// `i4x2`, `u4x2`, `u1x8`, and the block-scaled formats over a [`ScaledTensorView`] of each vector.
+/// `i4x2`, `u4x2`, `u1x8`, and the block-scaled formats over a [`BlockScaledTensorView`] of each
+/// vector.
 ///
 /// On `u1x8` this is the binary inner product — the number of positions where both bits are set —
 /// which is the intersection count that Tanimoto similarity divides by the union. Use
@@ -320,7 +321,7 @@ pub trait Dot<First: ?Sized = [Self], Second: ?Sized = First>: Sized {
 }
 
 /// Dot products of rank-one tensors, views and spans.
-pub trait DotOps<Scalar: Dot + StorageElement, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+pub trait DotOps<Scalar: Dot + PlainDType, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
     /// Multiply corresponding elements and sum them in the accumulator of [`Dot`].
     ///
     /// Both inputs must be contiguous vectors of the same logical length. A strided slice
@@ -345,7 +346,7 @@ pub trait DotOps<Scalar: Dot + StorageElement, const MAX_RANK: usize>: TensorRef
     }
 }
 
-impl<Scalar: Dot + StorageElement, const R: usize, Input: TensorRef<Scalar, R> + ?Sized> DotOps<Scalar, R> for Input {}
+impl<Scalar: Dot + PlainDType, const R: usize, Input: TensorRef<Scalar, R> + ?Sized> DotOps<Scalar, R> for Input {}
 
 impl Dot for f64 {
     type Output = f64;
@@ -690,44 +691,70 @@ impl Dot for f64c {
     }
 }
 
-impl<A: Allocator, B: Allocator> Dot<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Nvfp4 {
+impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>> for Nvfp4 {
     type Output = f32;
-    fn dot(a: &ScaledTensorView<'_, Self, A>, b: &ScaledTensorView<'_, Self, B>) -> Result<Self::Output, Error> {
+    fn dot(
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
+    ) -> Result<Self::Output, Error> {
         a.pairwise(b, nk_dot_nvfp4_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Dot<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp4 {
+impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>> for Mxfp4 {
     type Output = f32;
-    fn dot(a: &ScaledTensorView<'_, Self, A>, b: &ScaledTensorView<'_, Self, B>) -> Result<Self::Output, Error> {
+    fn dot(
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
+    ) -> Result<Self::Output, Error> {
         a.pairwise(b, nk_dot_mxfp4_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Dot<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp6E2m3 {
+impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp6E2m3
+{
     type Output = f32;
-    fn dot(a: &ScaledTensorView<'_, Self, A>, b: &ScaledTensorView<'_, Self, B>) -> Result<Self::Output, Error> {
+    fn dot(
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
+    ) -> Result<Self::Output, Error> {
         a.pairwise(b, nk_dot_mxfp6e2m3_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Dot<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp6E3m2 {
+impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp6E3m2
+{
     type Output = f32;
-    fn dot(a: &ScaledTensorView<'_, Self, A>, b: &ScaledTensorView<'_, Self, B>) -> Result<Self::Output, Error> {
+    fn dot(
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
+    ) -> Result<Self::Output, Error> {
         a.pairwise(b, nk_dot_mxfp6e3m2_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Dot<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp8E4m3 {
+impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp8E4m3
+{
     type Output = f32;
-    fn dot(a: &ScaledTensorView<'_, Self, A>, b: &ScaledTensorView<'_, Self, B>) -> Result<Self::Output, Error> {
+    fn dot(
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
+    ) -> Result<Self::Output, Error> {
         a.pairwise(b, nk_dot_mxfp8e4m3_best)
     }
 }
 
-impl<A: Allocator, B: Allocator> Dot<ScaledTensorView<'_, Self, A>, ScaledTensorView<'_, Self, B>> for Mxfp8E5m2 {
+impl<A: Allocator, B: Allocator> Dot<BlockScaledTensorView<'_, Self, A>, BlockScaledTensorView<'_, Self, B>>
+    for Mxfp8E5m2
+{
     type Output = f32;
-    fn dot(a: &ScaledTensorView<'_, Self, A>, b: &ScaledTensorView<'_, Self, B>) -> Result<Self::Output, Error> {
+    fn dot(
+        a: &BlockScaledTensorView<'_, Self, A>,
+        b: &BlockScaledTensorView<'_, Self, B>,
+    ) -> Result<Self::Output, Error> {
         a.pairwise(b, nk_dot_mxfp8e5m2_best)
     }
 }
@@ -854,8 +881,8 @@ mod tests {
         curved::Bilinear,
         testing::{TestableType, assert_close, check_binary},
         types::{
-            FloatLike, NumberLike, StorageElement, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2,
-            u1x8, u4x2,
+            FloatLike, NumberLike, PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, u1x8,
+            u4x2,
         },
     };
 
@@ -925,7 +952,7 @@ mod tests {
         }
     }
 
-    trait ComplexSample: Copy + StorageElement + Dot + VDot + Bilinear {
+    trait ComplexSample: Copy + PlainDType + Dot + VDot + Bilinear {
         fn from_real_imag(re: f32, im: f32) -> Self;
         fn atol() -> f64;
         fn rtol() -> f64;

@@ -513,7 +513,7 @@ def test_resize_refuses_views():
         v.resize(3, 2)
 
 
-def test_scaled_tensors_resize_blocks_and_scales_together():
+def test_block_scaled_tensors_resize_blocks_and_scales_together():
     """A block-scaled tensor resizes its elements and scales together, within capacity and whole blocks only."""
     dense = nk.iota((2, 32), 1, dtype="float32")
     s = dense.astype("nvfp4")
@@ -1664,7 +1664,7 @@ def test_gil_free_dots_symmetric_row_ranges_run_concurrently(np_rng: np.random.G
     )
 
 
-# region Block-Scaled — ScaledTensor
+# region Block-Scaled — BlockScaledTensor
 
 _SCALED_FORMATS = [
     ("nvfp4", 16, 0.5),
@@ -1680,7 +1680,7 @@ _SCALED_FORMATS = [
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize(("dtype_name", "block_size", "relative_bound"), _SCALED_FORMATS)
-def test_scaled_tensors_round_trip_within_their_bound(dtype_name, block_size, relative_bound):
+def test_block_scaled_tensors_round_trip_within_their_bound(dtype_name, block_size, relative_bound):
     """`astype` quantize/dequantize: powers of two are near-exact and a narrow range stays within
     the element resolution (the OCP MX scale never clips a block whose amax mantissa fits the
     element format). Also checks the read-only attribute surface."""
@@ -1714,7 +1714,7 @@ def test_scaled_tensors_round_trip_within_their_bound(dtype_name, block_size, re
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize(("dtype_name", "block_size", "relative_bound"), _SCALED_FORMATS)
-def test_scaled_tensor_slices_decode_like_the_whole(dtype_name, block_size, relative_bound):
+def test_block_scaled_tensor_slices_decode_like_the_whole(dtype_name, block_size, relative_bound):
     """Row and block-aligned column slices materialize to the same values as the full decode;
     a sub-block (misaligned) column range is rejected rather than silently truncated."""
     rows, columns = 4, 4 * block_size
@@ -1740,7 +1740,7 @@ def test_scaled_tensor_slices_decode_like_the_whole(dtype_name, block_size, rela
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize(("dtype_name", "block_size", "relative_bound"), _SCALED_FORMATS)
-def test_scaled_tensors_contain_degenerate_blocks(dtype_name, block_size, relative_bound):
+def test_block_scaled_tensors_contain_degenerate_blocks(dtype_name, block_size, relative_bound):
     """Degenerate inputs stay contained: an all-zero block decodes to exact zero (no divide-by-zero),
     and a NaN poisons only its own block — a clean block in another row is left untouched."""
     # All-zero block → zero scale → exact zero decode.
@@ -1757,7 +1757,7 @@ def test_scaled_tensors_contain_degenerate_blocks(dtype_name, block_size, relati
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
-def test_scaled_tensor_components_export_without_a_copy(np_rng: np.random.Generator):
+def test_block_scaled_tensor_components_export_without_a_copy(np_rng: np.random.Generator):
     """The struct-of-arrays components export zero-copy (the GPU-interop contract): both
     `block_scales` and the packed `elements` round-trip through DLPack preserving shape. (NumPy
     can't reinterpret the custom 'ue4m3'/'ue8m0'/'e2m1' buffer formats, so the contract is asserted
@@ -1772,8 +1772,8 @@ def test_scaled_tensor_components_export_without_a_copy(np_rng: np.random.Genera
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
-def test_scaled_tensor_copy_keeps_codes_scales_and_tensor_scale(np_rng: np.random.Generator):
-    """`ScaledTensor.copy(capabilities=)` gives fresh codes and block scales that decode as the source, and no `out=`."""
+def test_block_scaled_tensor_copy_keeps_codes_scales_and_tensor_scale(np_rng: np.random.Generator):
+    """`BlockScaledTensor.copy(capabilities=)` gives fresh codes and block scales that decode as the source, and no `out=`."""
     source = nk.Tensor(np_rng.standard_normal((4, 64)).astype(np.float32)).astype("nvfp4")
     copied = source.copy(capabilities=nk.capabilities_enabled_cpu)
     assert copied.elements.data_ptr != source.elements.data_ptr
@@ -1793,7 +1793,7 @@ def test_scaled_tensor_copy_keeps_codes_scales_and_tensor_scale(np_rng: np.rando
         source.copy(capabilities=nk.capabilities_enabled_cpu, memory="device")
 
 
-# endregion Block-Scaled — ScaledTensor
+# endregion Block-Scaled — BlockScaledTensor
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -1826,8 +1826,8 @@ def test_tensors_construct_from_non_contiguous_buffers(order):
         ("mxfp8e5m2", "mxint8"),
     ],
 )
-def test_scaled_tensors_transcode_like_decode_then_encode(src_dtype, dst_dtype):
-    """`ScaledTensor.astype("<block-scaled>")` transcodes between block-scaled formats and must equal
+def test_block_scaled_tensors_transcode_like_decode_then_encode(src_dtype, dst_dtype):
+    """`BlockScaledTensor.astype("<block-scaled>")` transcodes between block-scaled formats and must equal
     decoding the source to dense and re-encoding to the destination (the kernel does exactly that)."""
     dense = np.asarray([[1.0 + 0.5 * (((r + c) % 7) / 7.0) for c in range(64)] for r in range(3)], dtype=np.float32)
     scaled = nk.Tensor(dense).astype(src_dtype)

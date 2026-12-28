@@ -26,7 +26,7 @@ use crate::{
     },
     shapes::with_workspace,
     tensor::{Allocator, Error, Global, PackedBuffer, Tensor, TensorMut, TensorRef, TensorView},
-    types::{StorageElement, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
+    types::{PlainDType, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
 };
 
 #[cfg(feature = "parallel")]
@@ -903,9 +903,9 @@ mod private {
 /// # Errors
 ///
 /// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
-pub trait Dots: StorageElement + private::Sealed {
+pub trait Dots: PlainDType + private::Sealed {
     /// Accumulator type for the multiplication.
-    type Accumulator: StorageElement;
+    type Accumulator: PlainDType;
 
     /// Returns the size in bytes needed for the packed B matrix buffer.
     fn dots_pack_size(columns: usize, depth: usize, capabilities: Capabilities) -> Result<usize, Error>;
@@ -3225,7 +3225,7 @@ type PackKernel<Scalar> = unsafe fn(
 #[inline]
 fn matrix_shape<Scalar, Matrix, const MAX_RANK: usize>(matrix: &Matrix) -> Result<(usize, usize), Error>
 where
-    Scalar: StorageElement,
+    Scalar: PlainDType,
     Matrix: TensorRef<Scalar, MAX_RANK> + ?Sized,
 {
     if matrix.ndim() != 2 {
@@ -3251,7 +3251,7 @@ pub(crate) fn validate_matrix_output<R, OutputTensor, const OUTPUT_MAX_RANK: usi
     columns: usize,
 ) -> Result<(), Error>
 where
-    R: StorageElement,
+    R: PlainDType,
     OutputTensor: TensorRef<R, OUTPUT_MAX_RANK> + ?Sized,
 {
     if output.shape() != [rows, columns] {
@@ -3281,7 +3281,7 @@ pub(crate) fn validate_matrix_input<Scalar, InputTensor, const MAX_RANK: usize>(
     queries: &InputTensor,
 ) -> Result<(usize, usize), Error>
 where
-    Scalar: StorageElement,
+    Scalar: PlainDType,
     InputTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
 {
     if queries.ndim() != 2 {

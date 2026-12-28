@@ -17,7 +17,7 @@
 
 #include "numkong/sparse.h" // `nk_sparse_intersect_u16_best`
 
-#include "numkong/tensor.hpp"  // `size`, `a_vector_operand`
+#include "numkong/tensor.hpp" // `size`, `an_operand_of`
 #include "numkong/types.hpp"   // `a_vector_of`
 #include "numkong/devices.hpp" // `stream`
 
@@ -32,7 +32,7 @@ namespace ashvardanian::numkong {
  *
  *  @tparam dtype_ The index type, @c u16_t, @c u32_t or @c u64_t, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename index_type_ = dtype_of<a_type_, dtype_>,
+template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename index_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<std::size_t> sparse_intersect(a_type_ const &a, a_vector_of<index_type_> auto const &b,
                                        stream<vendor_> const &stream = {}) noexcept {
@@ -61,7 +61,7 @@ expected<std::size_t> sparse_intersect(a_type_ const &a, a_vector_of<index_type_
  *  @return The count written, or @c unexpected_dimensions_k before writing when a run is strided or
  *      @p output is too short.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename index_type_ = dtype_of<a_type_, dtype_>,
+template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename index_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<std::size_t> sparse_intersect(a_type_ const &a, a_vector_of<index_type_> auto const &b,
                                        vector_span<index_type_> output, stream<vendor_> const &stream = {}) noexcept {
@@ -100,8 +100,8 @@ expected<std::size_t> sparse_intersect(a_type_ const &a, a_vector_of<index_type_
  *      ones, when the storage is raw.
  *  @tparam weight_dtype_ The weight type, when the storage is raw.
  */
-template <typename index_dtype_ = void, typename weight_dtype_ = void, a_vector_operand<index_dtype_> a_type_,
-          a_vector_operand<weight_dtype_> a_weights_type_, typename index_type_ = dtype_of<a_type_, index_dtype_>,
+template <typename index_dtype_ = void, typename weight_dtype_ = void, an_operand_of<index_dtype_> a_type_,
+          an_operand_of<weight_dtype_> a_weights_type_, typename index_type_ = dtype_of<a_type_, index_dtype_>,
           typename weight_type_ = dtype_of<a_weights_type_, weight_dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename weight_type_::dot_result_t> sparse_dot(a_type_ const &a, a_vector_of<index_type_> auto const &b,
                                                          a_weights_type_ const &a_weights,

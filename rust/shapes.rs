@@ -64,7 +64,7 @@ use crate::{
         Capabilities, CpuStream, Scope, StatusCode, Stream, Vendor, Workspace, nk_capability_t, nk_size_t, nk_status_t,
     },
     tensor::{Allocator, DEFAULT_ALIGNMENT, Error, Global, PackedBuffer, check_len},
-    types::{StorageElement, f16},
+    types::{PlainDType, f16},
 };
 
 #[cfg(feature = "parallel")]
@@ -588,7 +588,7 @@ mod private {
 /// # Errors
 ///
 /// [`Error::KernelFailed`] when the kernel refuses to run, like on a misaligned workspace.
-pub trait Shapes: private::Sealed + StorageElement {
+pub trait Shapes: private::Sealed + PlainDType {
     /// Distance type and pose type: `f32` for `f16` clouds, `f64` for the others.
     type Distance: Copy + Default + Send + Sync;
 

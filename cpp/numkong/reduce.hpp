@@ -19,7 +19,7 @@
 
 #include "numkong/reduce.h" // `nk_reduce_moments_f64_best`
 
-#include "numkong/tensor.hpp" // `a_vector_operand`
+#include "numkong/tensor.hpp" // `an_operand_of`
 #include "numkong/types.hpp"  // `failed`
 #include "numkong/vector.hpp" // `view`
 #include "numkong/devices.hpp" // `stream`
@@ -156,7 +156,7 @@ expected<sum_type_> saturating_sum_(sum_type_ a, sum_type_ b) noexcept {
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<moments_result<typename value_type_::reduce_moments_sum_t, typename value_type_::reduce_moments_sumsq_t>>
 moments(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
@@ -232,7 +232,7 @@ moments(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<minmax_result<typename value_type_::reduce_minmax_value_t>> minmax(
     input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
@@ -320,7 +320,7 @@ expected<minmax_result<typename value_type_::reduce_minmax_value_t>> minmax(
 }
 
 /** Σ of all elements; fails like @c moments. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::reduce_moments_sum_t> sum(input_type_ const &input,
                                                          stream<vendor_> const &stream = {}) noexcept {
@@ -329,7 +329,7 @@ expected<typename value_type_::reduce_moments_sum_t> sum(input_type_ const &inpu
 }
 
 /** The minimum element value; fails like @c moments. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::reduce_minmax_value_t>(min)(input_type_ const &input,
                                                            stream<vendor_> const &stream = {}) noexcept {
@@ -338,7 +338,7 @@ expected<typename value_type_::reduce_minmax_value_t>(min)(input_type_ const &in
 }
 
 /** The maximum element value; fails like @c moments. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::reduce_minmax_value_t>(max)(input_type_ const &input,
                                                            stream<vendor_> const &stream = {}) noexcept {
@@ -347,7 +347,7 @@ expected<typename value_type_::reduce_minmax_value_t>(max)(input_type_ const &in
 }
 
 /** Flat index of the minimum element; fails like @c moments. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<std::size_t> argmin(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
     auto const [result, status] = minmax<value_type_>(input, stream);
@@ -355,7 +355,7 @@ expected<std::size_t> argmin(input_type_ const &input, stream<vendor_> const &st
 }
 
 /** Flat index of the maximum element; fails like @c moments. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<std::size_t> argmax(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
     auto const [result, status] = minmax<value_type_>(input, stream);
@@ -363,7 +363,7 @@ expected<std::size_t> argmax(input_type_ const &input, stream<vendor_> const &st
 }
 
 /** Population count of packed bits by @c nk_reduce_moments_u1_best, or 0 for an empty @p input. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
     requires std::is_same_v<value_type_, u1x8_t>
 expected<u64_t> popcount(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
@@ -372,7 +372,7 @@ expected<u64_t> popcount(input_type_ const &input, stream<vendor_> const &stream
 
 /** Whether any packed bit is set, suffixed @c _set to avoid the @c all slice marker of
  *  <tt>vector.hpp</tt>. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
     requires std::is_same_v<value_type_, u1x8_t>
 expected<bool> any_set(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
@@ -381,7 +381,7 @@ expected<bool> any_set(input_type_ const &input, stream<vendor_> const &stream =
 }
 
 /** Whether no packed bit is set. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
     requires std::is_same_v<value_type_, u1x8_t>
 expected<bool> none_set(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
@@ -390,7 +390,7 @@ expected<bool> none_set(input_type_ const &input, stream<vendor_> const &stream 
 }
 
 /** Whether every packed bit is set. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
     requires std::is_same_v<value_type_, u1x8_t>
 expected<bool> all_set(input_type_ const &input, stream<vendor_> const &stream = {}) noexcept {
@@ -453,7 +453,7 @@ status_t reduce_axis_(tensor_view<value_type_, max_rank_> input, std::size_t axi
  *  An invalid axis or shape returns @c unexpected_dimensions_k.
  *  An unsupported layout returns @c misaligned_k.
  *  Sub-byte inputs reduce only along the last axis. An empty input requires an empty output. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t sum(input_type_ const &input, std::size_t axis,
@@ -466,7 +466,7 @@ status_t sum(input_type_ const &input, std::size_t axis,
 }
 
 /** Σxᵢ and Σxᵢ² per slice into matching spans. Fails like the axis @c sum. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t moments(input_type_ const &input, std::size_t axis,
@@ -481,7 +481,7 @@ status_t moments(input_type_ const &input, std::size_t axis,
 }
 
 /** Min and max values along an axis into matching spans. Fails like the axis @c sum. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t minmax(input_type_ const &input, std::size_t axis,
@@ -496,7 +496,7 @@ status_t minmax(input_type_ const &input, std::size_t axis,
 }
 
 /** Argmin along an axis. Fails like @c sum, with @c missing_kernel_k for sub-byte inputs. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t argmin(input_type_ const &input, std::size_t axis, tensor_span<std::size_t, output_rank_> indices,
@@ -512,7 +512,7 @@ status_t argmin(input_type_ const &input, std::size_t axis, tensor_span<std::siz
 }
 
 /** Argmax along an axis. Fails like @c argmin. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t argmax(input_type_ const &input, std::size_t axis, tensor_span<std::size_t, output_rank_> indices,
@@ -528,7 +528,7 @@ status_t argmax(input_type_ const &input, std::size_t axis, tensor_span<std::siz
 }
 
 /** Min along an axis. Fails like the axis @c minmax. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t(min)(input_type_ const &input, std::size_t axis,
@@ -541,7 +541,7 @@ status_t(min)(input_type_ const &input, std::size_t axis,
 }
 
 /** Max along an axis. Fails like the axis @c minmax. */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, std::size_t output_rank_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t(max)(input_type_ const &input, std::size_t axis,

@@ -31,7 +31,7 @@ namespace ashvardanian::numkong {
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
+template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a, a_vector_of<value_type_> auto const &b,
                                                              stream<vendor_> const &stream = {}) noexcept {
@@ -69,7 +69,7 @@ expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a, a
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
+template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &a,
                                                                  a_vector_of<value_type_> auto const &b,
@@ -109,7 +109,7 @@ expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
+template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::angular_result_t> angular(a_type_ const &a, a_vector_of<value_type_> auto const &b,
                                                          stream<vendor_> const &stream = {}) noexcept {

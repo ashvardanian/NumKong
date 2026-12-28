@@ -45,7 +45,7 @@ use core::{ffi::c_void, marker::PhantomData, ptr::null_mut};
 use crate::{
     capabilities::{Capabilities, StatusCode, Workspace, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Allocator, Error, Global, PackedBuffer, TensorRef},
-    types::{StorageElement, bf16, f16},
+    types::{PlainDType, bf16, f16},
 };
 
 // region: FFI
@@ -153,7 +153,7 @@ unsafe extern "C" {
 /// # Errors
 ///
 /// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
-pub trait MaxSim: StorageElement + Clone {
+pub trait MaxSim: PlainDType + Clone {
     /// Score type returned by MaxSim scoring.
     type Score: Clone + Default;
 
@@ -449,7 +449,7 @@ impl<Scalar: MaxSim, Alloc: Allocator> MaxSimPackedMatrix<Scalar, Alloc> {
 
 fn validate_maxsim_view<Scalar, Vectors, const MAX_RANK: usize>(data: &Vectors) -> Result<(usize, usize, usize), Error>
 where
-    Scalar: StorageElement,
+    Scalar: PlainDType,
     Vectors: TensorRef<Scalar, MAX_RANK> + ?Sized,
 {
     let &[rows, columns] = data.shape() else {

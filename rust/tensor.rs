@@ -91,7 +91,7 @@ use crate::{
     reduce::{ReduceMinMax, ReduceMoments, SumSqToF64, minmax_strided, moments_strided},
     scalar::Roots,
     trigonometry::{TrigAtan, TrigCos, TrigSin},
-    types::{DimLocation, DimMut, DimRef, FloatConvertible, StorageElement},
+    types::{DimLocation, DimMut, DimRef, FloatConvertible, PlainDType},
     vector::{Vector, VectorIndex},
 };
 
@@ -222,9 +222,9 @@ unsafe impl Allocator for Global {
 /// repeating byte is zero can skip the write entirely by asking the allocator for zeroed memory.
 /// Reading the bytes rather than asking the type keeps the sub-byte and mini-float formats honest:
 /// `Ue8m0`'s all-zero encoding is 2^-127, not zero, so a "zero is all-zero-bits" marker on
-/// [`StorageElement`] would be wrong for it. `StorageElement: Copy` and every implementor wraps a
+/// [`PlainDType`] would be wrong for it. `PlainDType: Copy` and every implementor wraps a
 /// single primitive, so there is no padding to observe.
-fn repeating_byte<Scalar: StorageElement>(value: &Scalar) -> Option<u8> {
+fn repeating_byte<Scalar: PlainDType>(value: &Scalar) -> Option<u8> {
     // SAFETY: `Scalar` is `Copy` over a single primitive — no padding, no interior references.
     let bytes =
         unsafe { core::slice::from_raw_parts((value as *const Scalar).cast::<u8>(), core::mem::size_of::<Scalar>()) };
@@ -238,7 +238,7 @@ fn repeating_byte<Scalar: StorageElement>(value: &Scalar) -> Option<u8> {
 ///
 /// Returns the block and its actual byte size. Picks the cheapest initialization the value allows:
 /// zeroed pages from the allocator, a `memset`, or a typed loop.
-pub(crate) fn alloc_filled<Scalar: StorageElement, A: Allocator>(
+pub(crate) fn alloc_filled<Scalar: PlainDType, A: Allocator>(
     alloc: &A,
     count: usize,
     value: Scalar,
@@ -623,7 +623,7 @@ pub struct MinMaxResult<Value, AnyIndex = usize> {
 /// let b_packed = DotsPackedMatrix::new(&b).unwrap();
 /// let c = a.dots_packed(&b_packed).unwrap(); // Returns (1024 × 256)
 /// ```
-pub struct Tensor<Scalar: StorageElement, Alloc: Allocator = Global, const MAX_RANK: usize = DEFAULT_MAX_RANK> {
+pub struct Tensor<Scalar: PlainDType, Alloc: Allocator = Global, const MAX_RANK: usize = DEFAULT_MAX_RANK> {
     /// Raw pointer to data buffer.
     data: NonNull<Scalar>,
     /// Shape dimensions, always logical.
@@ -640,17 +640,17 @@ pub struct Tensor<Scalar: StorageElement, Alloc: Allocator = Global, const MAX_R
 }
 
 // Safety: Tensor owns its data and Scalar: Send implies the array is Send
-unsafe impl<Scalar: StorageElement + Send, Alloc: Allocator + Send, const MAX_RANK: usize> Send
+unsafe impl<Scalar: PlainDType + Send, Alloc: Allocator + Send, const MAX_RANK: usize> Send
     for Tensor<Scalar, Alloc, MAX_RANK>
 {
 }
 // Safety: Tensor has no interior mutability, &Tensor<Scalar> is safe to share if Scalar: Sync
-unsafe impl<Scalar: StorageElement + Sync, Alloc: Allocator + Sync, const MAX_RANK: usize> Sync
+unsafe impl<Scalar: PlainDType + Sync, Alloc: Allocator + Sync, const MAX_RANK: usize> Sync
     for Tensor<Scalar, Alloc, MAX_RANK>
 {
 }
 
-impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Drop for Tensor<Scalar, Alloc, MAX_RANK> {
+impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Drop for Tensor<Scalar, Alloc, MAX_RANK> {
     fn drop(&mut self) {
         // Mirror construction's storage sizing exactly: the product of a rank-0 shape is the
         // empty product, 1, so a rank-0 tensor owns one storage element and must be freed here.
@@ -658,7 +658,7 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Drop for T
         if self.capacity == 0 {
             return;
         }
-        // `StorageElement: Copy`, so there is nothing to drop in place — only the block to free.
+        // `PlainDType: Copy`, so there is nothing to drop in place — only the block to free.
         // `capacity` came from a layout that succeeded, so rebuilding it cannot fail.
         if let Ok(layout) = layout_for::<Scalar>(self.capacity) {
             unsafe { self.alloc.deallocate(self.data.cast(), layout) };
@@ -666,7 +666,7 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Drop for T
     }
 }
 
-impl<Scalar: StorageElement, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
+impl<Scalar: PlainDType, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Clone this tensor, returning an error on allocation failure.
     #[allow(clippy::should_implement_trait)]
     pub fn clone(&self) -> Result<Self, Error> {
@@ -675,7 +675,7 @@ impl<Scalar: StorageElement, Alloc: Allocator + Clone, const MAX_RANK: usize> Te
 }
 
 // Generic allocator-aware methods
-impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
+impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Creates a new Tensor filled with a value using a custom allocator.
     ///
     /// The `shape` specifies logical dimensions. For sub-byte types the innermost extent counts
@@ -937,7 +937,7 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Sca
 }
 
 // Methods that don't require Clone
-impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
+impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Construct a tensor from raw parts, taking ownership of the allocation.
     ///
     /// # Safety
@@ -1122,7 +1122,7 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Sca
 }
 
 // Convenience methods using Global allocator
-impl<Scalar: StorageElement + Clone, const MAX_RANK: usize> Tensor<Scalar, Global, MAX_RANK> {
+impl<Scalar: PlainDType + Clone, const MAX_RANK: usize> Tensor<Scalar, Global, MAX_RANK> {
     /// Creates a new Tensor filled with a value using the global allocator.
     ///
     /// Returns `Err` if allocation fails or shape is invalid.
@@ -2333,7 +2333,7 @@ impl<Scalar, const MAX_RANK: usize, Alloc> core::fmt::Debug for TensorView<'_, S
 unsafe impl<Scalar: Sync, const MAX_RANK: usize, Alloc: Sync> Send for TensorView<'_, Scalar, MAX_RANK, Alloc> {}
 unsafe impl<Scalar: Sync, const MAX_RANK: usize, Alloc: Sync> Sync for TensorView<'_, Scalar, MAX_RANK, Alloc> {}
 
-impl<'a, Scalar: StorageElement, const MAX_RANK: usize> TensorView<'a, Scalar, MAX_RANK> {
+impl<'a, Scalar: PlainDType, const MAX_RANK: usize> TensorView<'a, Scalar, MAX_RANK> {
     /// Create a view from a raw pointer, shape, and byte strides, reporting [`Global`] as its
     /// allocator.
     ///
@@ -2350,7 +2350,7 @@ impl<'a, Scalar: StorageElement, const MAX_RANK: usize> TensorView<'a, Scalar, M
     }
 }
 
-impl<'a, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
     /// Like [`TensorView::from_raw_parts`], reporting `allocator` to the operations that allocate.
     ///
     /// # Safety
@@ -2489,9 +2489,7 @@ impl<'a, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator> Tensor
     }
 }
 
-impl<'a, Scalar: Clone + StorageElement, const MAX_RANK: usize, Alloc: Allocator>
-    TensorView<'a, Scalar, MAX_RANK, Alloc>
-{
+impl<'a, Scalar: Clone + PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
     /// Copy the view contents to a new owned Tensor.
     pub fn to_owned(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
     where
@@ -2647,7 +2645,7 @@ impl<Scalar, const MAX_RANK: usize, Alloc> core::fmt::Debug for TensorSpan<'_, S
 unsafe impl<Scalar: Send, const MAX_RANK: usize, Alloc: Sync> Send for TensorSpan<'_, Scalar, MAX_RANK, Alloc> {}
 unsafe impl<Scalar: Sync, const MAX_RANK: usize, Alloc: Sync> Sync for TensorSpan<'_, Scalar, MAX_RANK, Alloc> {}
 
-impl<'a, Scalar: StorageElement, const MAX_RANK: usize> TensorSpan<'a, Scalar, MAX_RANK> {
+impl<'a, Scalar: PlainDType, const MAX_RANK: usize> TensorSpan<'a, Scalar, MAX_RANK> {
     /// Create a mutable view from a raw pointer, shape, and byte strides, reporting [`Global`] as
     /// its allocator.
     ///
@@ -2768,7 +2766,7 @@ impl<'a, Scalar: StorageElement, const MAX_RANK: usize> TensorSpan<'a, Scalar, M
     }
 }
 
-impl<'a, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// Like [`TensorSpan::from_raw_parts`], reporting `allocator` to the operations that allocate.
     ///
     /// # Safety
@@ -2954,7 +2952,7 @@ impl<'a, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator> Tensor
     }
 }
 
-impl<'a, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// Number of storage values — for sub-byte types, less than numel.
     pub fn storage_len(&self) -> usize {
         self.numel() / Scalar::dimensions_per_value()
@@ -2992,7 +2990,7 @@ impl<'a, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator> Tensor
 /// The trait only exposes _structural_ accessors — shape, strides, pointer, and a borrow-as-view
 /// constructor. Element reads happen through the resulting [`TensorView`]. See [`TensorMut`] for
 /// the mutable counterpart.
-pub trait TensorRef<Scalar: StorageElement, const MAX_RANK: usize> {
+pub trait TensorRef<Scalar: PlainDType, const MAX_RANK: usize> {
     /// The allocator of the owning tensor, which allocating operations clone for their result.
     ///
     /// An arena that is not `Clone` works by reference: `&Arena` is itself a `Clone` allocator.
@@ -3093,7 +3091,7 @@ pub trait TensorRef<Scalar: StorageElement, const MAX_RANK: usize> {
 ///
 /// Generic write-access helpers accept `&mut (impl TensorMut<Scalar, R>)` so they work uniformly
 /// against owned tensors and span reborrows.
-pub trait TensorMut<Scalar: StorageElement, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+pub trait TensorMut<Scalar: PlainDType, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
     /// Raw mutable pointer to the first storage element.
     ///
     /// The pointer is valid for `numel()` divided by `dimensions_per_value()` writes and preserves
@@ -3108,8 +3106,8 @@ pub trait TensorMut<Scalar: StorageElement, const MAX_RANK: usize>: TensorRef<Sc
 /// [`crate::vector::VectorSpan`]. Mirrors `tensor_span::fill_zeros / fill` and
 /// `vector_span::fill_zeros / fill` from the C++ side. Both methods are infallible and operate on
 /// every storage byte the container owns or borrows.
-pub trait Fill<Scalar: StorageElement> {
-    /// Set every storage byte to zero. Works for every `StorageElement` since the binary-zero of
+pub trait Fill<Scalar: PlainDType> {
+    /// Set every storage byte to zero. Works for every `PlainDType` since the binary-zero of
     /// all NumKong scalar dtypes is the value-zero.
     fn fill_zeros(&mut self);
 
@@ -3132,7 +3130,7 @@ pub trait CopyFrom<Source> {
     fn copy_from(&mut self, source: Source) -> Result<(), Error>;
 }
 
-impl<Scalar: StorageElement, Alloc: Allocator, const R: usize> TensorRef<Scalar, R> for Tensor<Scalar, Alloc, R> {
+impl<Scalar: PlainDType, Alloc: Allocator, const R: usize> TensorRef<Scalar, R> for Tensor<Scalar, Alloc, R> {
     type Alloc = Alloc;
     fn allocator(&self) -> &Alloc {
         &self.alloc
@@ -3161,13 +3159,13 @@ impl<Scalar: StorageElement, Alloc: Allocator, const R: usize> TensorRef<Scalar,
     }
 }
 
-impl<Scalar: StorageElement, Alloc: Allocator, const R: usize> TensorMut<Scalar, R> for Tensor<Scalar, Alloc, R> {
+impl<Scalar: PlainDType, Alloc: Allocator, const R: usize> TensorMut<Scalar, R> for Tensor<Scalar, Alloc, R> {
     fn as_mut_ptr(&mut self) -> *mut Scalar {
         self.data.as_ptr()
     }
 }
 
-impl<'a, Scalar: StorageElement, const R: usize, Alloc: Allocator> TensorRef<Scalar, R>
+impl<'a, Scalar: PlainDType, const R: usize, Alloc: Allocator> TensorRef<Scalar, R>
     for TensorView<'a, Scalar, R, Alloc>
 {
     type Alloc = Alloc;
@@ -3191,7 +3189,7 @@ impl<'a, Scalar: StorageElement, const R: usize, Alloc: Allocator> TensorRef<Sca
     }
 }
 
-impl<'a, Scalar: StorageElement, const R: usize, Alloc: Allocator> TensorRef<Scalar, R>
+impl<'a, Scalar: PlainDType, const R: usize, Alloc: Allocator> TensorRef<Scalar, R>
     for TensorSpan<'a, Scalar, R, Alloc>
 {
     type Alloc = Alloc;
@@ -3215,7 +3213,7 @@ impl<'a, Scalar: StorageElement, const R: usize, Alloc: Allocator> TensorRef<Sca
     }
 }
 
-impl<'a, Scalar: StorageElement, const R: usize, Alloc: Allocator> TensorMut<Scalar, R>
+impl<'a, Scalar: PlainDType, const R: usize, Alloc: Allocator> TensorMut<Scalar, R>
     for TensorSpan<'a, Scalar, R, Alloc>
 {
     fn as_mut_ptr(&mut self) -> *mut Scalar {
@@ -3231,7 +3229,7 @@ impl<'a, Scalar: StorageElement, const R: usize, Alloc: Allocator> TensorMut<Sca
 /// post-`fill_zeros` overlay can be skipped. Treats `+0.0` and the default `Scalar::default()`
 /// representation as identical so a `fill(0.0)` on a freshly-defaulted buffer is a single memset.
 #[inline]
-fn value_is_default_bit_pattern<Scalar: StorageElement>(value: Scalar) -> bool {
+fn value_is_default_bit_pattern<Scalar: PlainDType>(value: Scalar) -> bool {
     let default_value = Scalar::default();
     let value_bytes =
         unsafe { core::slice::from_raw_parts((&value as *const Scalar) as *const u8, core::mem::size_of::<Scalar>()) };
@@ -3244,7 +3242,7 @@ fn value_is_default_bit_pattern<Scalar: StorageElement>(value: Scalar) -> bool {
 /// Body shared by every `Fill::fill` impl: zero the buffer, then a byte-pattern memset for 1-byte
 /// storage or a typed broadcast for multi-byte storage.
 #[inline]
-unsafe fn overlay_value_into_storage<Scalar: StorageElement>(
+unsafe fn overlay_value_into_storage<Scalar: PlainDType>(
     storage_ptr: *mut Scalar,
     storage_count: usize,
     value: Scalar,
@@ -3267,7 +3265,7 @@ unsafe fn overlay_value_into_storage<Scalar: StorageElement>(
     }
 }
 
-impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Fill<Scalar> for Tensor<Scalar, Alloc, MAX_RANK> {
+impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Fill<Scalar> for Tensor<Scalar, Alloc, MAX_RANK> {
     fn fill_zeros(&mut self) {
         let storage_count = self.numel() / Scalar::dimensions_per_value();
         if storage_count == 0 {
@@ -3287,7 +3285,7 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Fill<Scala
     }
 }
 
-impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> CopyFrom<&[Scalar]>
+impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> CopyFrom<&[Scalar]>
     for Tensor<Scalar, Alloc, MAX_RANK>
 {
     fn copy_from(&mut self, source: &[Scalar]) -> Result<(), Error> {
@@ -3305,7 +3303,7 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> CopyFrom<&
     }
 }
 
-impl<'a, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator> Fill<Scalar>
+impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> Fill<Scalar>
     for TensorSpan<'a, Scalar, MAX_RANK, Alloc>
 {
     fn fill_zeros(&mut self) {
@@ -3354,7 +3352,7 @@ impl<'a, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator> Fill<S
     }
 }
 
-impl<'a, 'b, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator, SourceAlloc: Allocator>
+impl<'a, 'b, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator, SourceAlloc: Allocator>
     CopyFrom<&'b TensorView<'_, Scalar, MAX_RANK, SourceAlloc>> for TensorSpan<'a, Scalar, MAX_RANK, Alloc>
 {
     fn copy_from(&mut self, source: &'b TensorView<'_, Scalar, MAX_RANK, SourceAlloc>) -> Result<(), Error> {
@@ -3540,7 +3538,7 @@ impl<'a, Scalar, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar,
     }
 }
 
-impl<'a, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
     /// Transpose — reverse all dimensions, no data copy.
     ///
     /// Returns an error for sub-byte types with ndim >= 2, since transposing would produce
@@ -3595,7 +3593,7 @@ impl<'a, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator> Tensor
     }
 }
 
-impl<'a, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// Transpose — reverse all dimensions, no data copy.
     ///
     /// Returns an error for sub-byte types with ndim >= 2.
@@ -3648,9 +3646,7 @@ impl<'a, Scalar: StorageElement, const MAX_RANK: usize, Alloc: Allocator> Tensor
     }
 }
 
-impl<'a, Scalar: Clone + StorageElement, const MAX_RANK: usize, Alloc: Allocator>
-    TensorSpan<'a, Scalar, MAX_RANK, Alloc>
-{
+impl<'a, Scalar: Clone + PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// Copy the span contents to a new owned Tensor.
     pub fn to_owned(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
     where
@@ -3685,7 +3681,7 @@ impl<'a, Scalar, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar,
     }
 }
 
-impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
+impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Iterate along the given axis, yielding sub-tensor views with rank-1.
     pub fn axis_views<AnyIndex: VectorIndex>(
         &self,
@@ -3722,7 +3718,7 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Sca
 
 // region: Debug
 
-impl<Scalar: StorageElement + core::fmt::Debug, Alloc: Allocator, const MAX_RANK: usize> core::fmt::Debug
+impl<Scalar: PlainDType + core::fmt::Debug, Alloc: Allocator, const MAX_RANK: usize> core::fmt::Debug
     for Tensor<Scalar, Alloc, MAX_RANK>
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -4131,7 +4127,7 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize, Alloc: Allocator> Into
 
 // region: PartialEq
 
-impl<Scalar: StorageElement + PartialEq, Alloc: Allocator, const MAX_RANK: usize> PartialEq
+impl<Scalar: PlainDType + PartialEq, Alloc: Allocator, const MAX_RANK: usize> PartialEq
     for Tensor<Scalar, Alloc, MAX_RANK>
 {
     fn eq(&self, other: &Self) -> bool {
@@ -4169,9 +4165,7 @@ where
 
 // region: AsRef
 
-impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> AsRef<[Scalar]>
-    for Tensor<Scalar, Alloc, MAX_RANK>
-{
+impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> AsRef<[Scalar]> for Tensor<Scalar, Alloc, MAX_RANK> {
     fn as_ref(&self) -> &[Scalar] {
         self.as_slice()
     }
@@ -4181,7 +4175,7 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> AsRef<[Sca
 
 // region: Tensor View and Slice Methods
 
-impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
+impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Create a view of the entire array.
     pub fn view(&self) -> TensorView<'_, Scalar, MAX_RANK, Alloc> {
         TensorView {
@@ -4346,7 +4340,7 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Sca
     }
 }
 
-impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
+impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Transpose — reverse all dimensions, no data copy.
     pub fn transpose(&self) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>, Error> {
         self.view().transpose()
@@ -4511,7 +4505,7 @@ fn resolve_index_for_size_<AnyIndex: VectorIndex>(index: AnyIndex, size: usize) 
 /// value — `dimensions_per_value()` logical dimensions for the sub-byte types. Locating the
 /// dimension first is what keeps the two in the same units; without it a `u1x8` coordinate produced
 /// an offset eight times too large, which the logical-count bounds check could not catch.
-fn offset_from_coords_<Scalar: StorageElement, const MAX_RANK: usize>(
+fn offset_from_coords_<Scalar: PlainDType, const MAX_RANK: usize>(
     strides: &[isize; MAX_RANK],
     coords: &[usize; MAX_RANK],
     ndim: usize,
@@ -4529,7 +4523,7 @@ fn offset_from_coords_<Scalar: StorageElement, const MAX_RANK: usize>(
 ///
 /// Decomposes into per-axis coordinates and then defers to [`offset_from_coords_`], so the sub-byte
 /// units are handled in exactly one place.
-fn offset_from_flat_<Scalar: StorageElement, const MAX_RANK: usize>(
+fn offset_from_flat_<Scalar: PlainDType, const MAX_RANK: usize>(
     shape: &[usize; MAX_RANK],
     strides: &[isize; MAX_RANK],
     ndim: usize,
@@ -5321,7 +5315,7 @@ fn alloc_output_like<Destination, Alloc, Kernel, const MAX_RANK: usize>(
     fill: Kernel,
 ) -> Result<Tensor<Destination, Alloc, MAX_RANK>, Error>
 where
-    Destination: Clone + StorageElement,
+    Destination: Clone + PlainDType,
     Alloc: Allocator,
     Kernel: FnOnce(&mut TensorSpan<'_, Destination, MAX_RANK, Alloc>) -> Result<(), Error>,
 {
@@ -5352,9 +5346,9 @@ fn unary_kernel_into<Source, SourceAlloc, Destination, OutputTensor, Kernel, con
     mut kernel: Kernel,
 ) -> Result<(), Error>
 where
-    Source: StorageElement,
+    Source: PlainDType,
     SourceAlloc: Allocator,
-    Destination: StorageElement,
+    Destination: PlainDType,
     OutputTensor: TensorMut<Destination, MAX_RANK> + ?Sized,
     Kernel: FnMut(&[Source], &mut [Destination]) -> Result<(), Error>,
 {
@@ -5397,11 +5391,11 @@ fn binary_kernel_into<
     mut kernel: Kernel,
 ) -> Result<(), Error>
 where
-    First: StorageElement,
+    First: PlainDType,
     FirstAlloc: Allocator,
-    Second: StorageElement,
+    Second: PlainDType,
     SecondAlloc: Allocator,
-    Destination: StorageElement,
+    Destination: PlainDType,
     OutputTensor: TensorMut<Destination, MAX_RANK> + ?Sized,
     Kernel: FnMut(&[First], &[Second], &mut [Destination]) -> Result<(), Error>,
 {
@@ -5451,13 +5445,13 @@ fn ternary_kernel_into<
     mut kernel: Kernel,
 ) -> Result<(), Error>
 where
-    First: StorageElement,
-    Second: StorageElement,
-    Third: StorageElement,
+    First: PlainDType,
+    Second: PlainDType,
+    Third: PlainDType,
     FirstAlloc: Allocator,
     SecondAlloc: Allocator,
     ThirdAlloc: Allocator,
-    Destination: StorageElement,
+    Destination: PlainDType,
     OutputTensor: TensorMut<Destination, MAX_RANK> + ?Sized,
     Kernel: FnMut(&[First], &[Second], &[Third], &mut [Destination]) -> Result<(), Error>,
 {
@@ -6090,7 +6084,7 @@ impl<'a, Scalar: Clone + TrigAtan, const MAX_RANK: usize, Alloc: Allocator> Tens
 
 // region: Tensor Reductions
 
-fn reduction_writer<Scalar: StorageElement, Out: TensorMut<Scalar, MAX_RANK> + ?Sized, const MAX_RANK: usize>(
+fn reduction_writer<Scalar: PlainDType, Out: TensorMut<Scalar, MAX_RANK> + ?Sized, const MAX_RANK: usize>(
     shape: &[usize],
     out: &mut Out,
 ) -> Result<impl FnMut(usize, Scalar), Error> {
@@ -6448,7 +6442,7 @@ where
 
 // region: Block-Scaled Tensor
 
-use crate::cast::{BlockScaledFormat, ffi::Cref};
+use crate::cast::{BlockScaledDType, ffi::Cref};
 
 /// An owning block-scaled tensor: two composed [`Tensor`]s plus an optional per-tensor scale.
 ///
@@ -6462,16 +6456,16 @@ use crate::cast::{BlockScaledFormat, ffi::Cref};
 ///
 /// This composes the existing tensor family rather than introducing a parallel hierarchy; the scale
 /// newtypes ([`crate::Ue4m3`] / [`crate::Ue8m0`]) and the packed element scalars are plain
-/// [`StorageElement`]s. Construct one with `dense.view().cast_to_scaled::<F>()` and decode it back
-/// with `scaled.view().cast::<f32>()`.
+/// [`PlainDType`]s. Construct one with `dense.view().cast_to_block_scaled::<F>()` and decode it
+/// back with `scaled.view().cast::<f32>()`.
 #[derive(Debug)]
-pub struct ScaledTensor<F: BlockScaledFormat, A: Allocator = Global> {
+pub struct BlockScaledTensor<F: BlockScaledDType, A: Allocator = Global> {
     elements: Tensor<F::Element, A>,
     block_scales: Tensor<F::Scale, A>,
     tensor_scale: Option<f32>,
 }
 
-impl<F: BlockScaledFormat, A: Allocator> ScaledTensor<F, A> {
+impl<F: BlockScaledDType, A: Allocator> BlockScaledTensor<F, A> {
     /// Assemble a block-scaled tensor from its two component tensors and an optional scale.
     ///
     /// The cast verbs in [`mod@crate::cast`] are the usual way to build these; this constructor is
@@ -6503,7 +6497,7 @@ impl<F: BlockScaledFormat, A: Allocator> ScaledTensor<F, A> {
                 reason: "per-tensor scale must be present exactly when the format defines one",
             });
         }
-        Ok(ScaledTensor { elements, block_scales, tensor_scale })
+        Ok(BlockScaledTensor { elements, block_scales, tensor_scale })
     }
 
     /// Borrow the packed element values.
@@ -6526,18 +6520,18 @@ impl<F: BlockScaledFormat, A: Allocator> ScaledTensor<F, A> {
         self.elements.shape()
     }
 
-    /// Borrow the whole tensor as a [`ScaledTensorView`].
-    pub fn view(&self) -> ScaledTensorView<'_, F, A> {
-        ScaledTensorView {
+    /// Borrow the whole tensor as a [`BlockScaledTensorView`].
+    pub fn view(&self) -> BlockScaledTensorView<'_, F, A> {
+        BlockScaledTensorView {
             elements: self.elements.view(),
             block_scales: self.block_scales.view(),
             tensor_scale: self.tensor_scale,
         }
     }
 
-    /// Borrow the whole tensor mutably as a [`ScaledTensorSpan`].
-    pub fn span(&mut self) -> ScaledTensorSpan<'_, F, A> {
-        ScaledTensorSpan {
+    /// Borrow the whole tensor mutably as a [`BlockScaledTensorSpan`].
+    pub fn span(&mut self) -> BlockScaledTensorSpan<'_, F, A> {
+        BlockScaledTensorSpan {
             elements: self.elements.span(),
             block_scales: self.block_scales.span(),
             tensor_scale: self.tensor_scale,
@@ -6608,23 +6602,24 @@ impl<F: BlockScaledFormat, A: Allocator> ScaledTensor<F, A> {
     }
 }
 
-/// A borrowed, read-only view into a [`ScaledTensor`] — composed [`TensorView`]s plus the scale.
+/// A borrowed, read-only view into a [`BlockScaledTensor`] — composed [`TensorView`]s plus the
+/// scale.
 #[derive(Debug)]
-pub struct ScaledTensorView<'a, F: BlockScaledFormat, A = Global> {
+pub struct BlockScaledTensorView<'a, F: BlockScaledDType, A = Global> {
     elements: TensorView<'a, F::Element, DEFAULT_MAX_RANK, A>,
     block_scales: TensorView<'a, F::Scale, DEFAULT_MAX_RANK, A>,
     tensor_scale: Option<f32>,
 }
 
-impl<F: BlockScaledFormat, A> Clone for ScaledTensorView<'_, F, A> {
+impl<F: BlockScaledDType, A> Clone for BlockScaledTensorView<'_, F, A> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<F: BlockScaledFormat, A> Copy for ScaledTensorView<'_, F, A> {}
+impl<F: BlockScaledDType, A> Copy for BlockScaledTensorView<'_, F, A> {}
 
-impl<'a, F: BlockScaledFormat, A: Allocator> ScaledTensorView<'a, F, A> {
+impl<'a, F: BlockScaledDType, A: Allocator> BlockScaledTensorView<'a, F, A> {
     /// Borrow the packed element values.
     pub fn elements(&self) -> TensorView<'_, F::Element, DEFAULT_MAX_RANK, A> {
         self.elements
@@ -6648,10 +6643,10 @@ impl<'a, F: BlockScaledFormat, A: Allocator> ScaledTensorView<'a, F, A> {
     /// Dot product with another vector of this format, like [`crate::DotOps`] of plain tensors.
     pub fn dot<'b, B: Allocator>(
         &self,
-        other: &ScaledTensorView<'b, F, B>,
-    ) -> Result<<F as Dot<Self, ScaledTensorView<'b, F, B>>>::Output, Error>
+        other: &BlockScaledTensorView<'b, F, B>,
+    ) -> Result<<F as Dot<Self, BlockScaledTensorView<'b, F, B>>>::Output, Error>
     where
-        F: Dot<Self, ScaledTensorView<'b, F, B>>,
+        F: Dot<Self, BlockScaledTensorView<'b, F, B>>,
     {
         F::dot(self, other)
     }
@@ -6673,7 +6668,7 @@ impl<'a, F: BlockScaledFormat, A: Allocator> ScaledTensorView<'a, F, A> {
     /// What `kernel` of this format computes over this vector and `other`, on the CPU.
     pub(crate) fn pairwise<B: Allocator>(
         &self,
-        other: &ScaledTensorView<'_, F, B>,
+        other: &BlockScaledTensorView<'_, F, B>,
         kernel: unsafe extern "C" fn(
             *const c_void,
             *const c_void,
@@ -6691,14 +6686,14 @@ impl<'a, F: BlockScaledFormat, A: Allocator> ScaledTensorView<'a, F, A> {
         Ok(result)
     }
 
-    /// Borrow leading-axis index `i` as a new [`ScaledTensorView`], slicing both sub-tensors in
-    /// lockstep and keeping the rank, with the leading extent reduced to 1 rather than dropped.
-    pub fn row(&self, i: usize) -> Result<ScaledTensorView<'a, F, A>, Error> {
+    /// Borrow leading-axis index `i` as a new [`BlockScaledTensorView`], slicing both sub-tensors
+    /// in lockstep and keeping the rank, with the leading extent reduced to 1 rather than dropped.
+    pub fn row(&self, i: usize) -> Result<BlockScaledTensorView<'a, F, A>, Error> {
         self.rows(i, i + 1)
     }
 
     /// Slice a contiguous leading-axis range `start..end`, slicing both sub-tensors in lockstep.
-    pub fn rows(&self, start: usize, end: usize) -> Result<ScaledTensorView<'a, F, A>, Error> {
+    pub fn rows(&self, start: usize, end: usize) -> Result<BlockScaledTensorView<'a, F, A>, Error> {
         let leading = self.elements.shape().first().copied().unwrap_or(0);
         if end > leading || start > end {
             return Err(Error::IndexOutOfBounds { index: end, size: leading });
@@ -6710,19 +6705,19 @@ impl<'a, F: BlockScaledFormat, A: Allocator> ScaledTensorView<'a, F, A> {
         // Trailing axes stay `SliceRange::Full` from the initializer.
         let elements = self.elements.slice(&spec[..ndim])?;
         let block_scales = self.block_scales.slice(&spec[..ndim])?;
-        Ok(ScaledTensorView { elements, block_scales, tensor_scale: self.tensor_scale })
+        Ok(BlockScaledTensorView { elements, block_scales, tensor_scale: self.tensor_scale })
     }
 }
 
-/// A borrowed, mutable view into a [`ScaledTensor`] — composed [`TensorSpan`]s plus the scale.
+/// A borrowed, mutable view into a [`BlockScaledTensor`] — composed [`TensorSpan`]s plus the scale.
 #[derive(Debug)]
-pub struct ScaledTensorSpan<'a, F: BlockScaledFormat, A = Global> {
+pub struct BlockScaledTensorSpan<'a, F: BlockScaledDType, A = Global> {
     elements: TensorSpan<'a, F::Element, DEFAULT_MAX_RANK, A>,
     block_scales: TensorSpan<'a, F::Scale, DEFAULT_MAX_RANK, A>,
     tensor_scale: Option<f32>,
 }
 
-impl<'a, F: BlockScaledFormat, A: Allocator> ScaledTensorSpan<'a, F, A> {
+impl<'a, F: BlockScaledDType, A: Allocator> BlockScaledTensorSpan<'a, F, A> {
     /// Mutably borrow the packed element values.
     pub fn elements(&mut self) -> &mut TensorSpan<'a, F::Element, DEFAULT_MAX_RANK, A> {
         &mut self.elements
@@ -6743,9 +6738,9 @@ impl<'a, F: BlockScaledFormat, A: Allocator> ScaledTensorSpan<'a, F, A> {
         self.elements.shape()
     }
 
-    /// Reborrow as a read-only [`ScaledTensorView`].
-    pub fn as_view(&self) -> ScaledTensorView<'_, F, A> {
-        ScaledTensorView {
+    /// Reborrow as a read-only [`BlockScaledTensorView`].
+    pub fn as_view(&self) -> BlockScaledTensorView<'_, F, A> {
+        BlockScaledTensorView {
             elements: self.elements.as_view(),
             block_scales: self.block_scales.as_view(),
             tensor_scale: self.tensor_scale,
@@ -6761,7 +6756,7 @@ impl<'a, F: BlockScaledFormat, A: Allocator> ScaledTensorSpan<'a, F, A> {
 mod tests {
     use super::*;
     use crate::{
-        cast::{CastOps, DenseToScaledOps},
+        cast::{CastOps, PlainToBlockScaledOps},
         dot::DotOps,
         each::{AllCloseOps, ScaleOps, SumOps},
         reduce::MomentsOps,
@@ -6843,10 +6838,10 @@ mod tests {
     }
 
     #[test]
-    fn scaled_tensors_resize_their_elements_and_scales() {
+    fn block_scaled_tensors_resize_their_elements_and_scales() {
         let data = vec![0.5f32; 2 * 32];
         let dense = Tensor::<f32>::from_slice(&data, &[2, 32]).unwrap();
-        let mut scaled = dense.cast_to_scaled::<crate::cast::Nvfp4>().unwrap();
+        let mut scaled = dense.cast_to_block_scaled::<crate::cast::Nvfp4>().unwrap();
         assert_eq!(scaled.shape(), &[2, 32]);
         let cap = scaled.capacity();
         // Shrink within capacity — elements and scales move in lockstep, neither buffer relocates.
@@ -7004,8 +6999,8 @@ mod tests {
     #[test]
     fn borrowed_views_are_shareable_across_threads() {
         // A view is a shared borrow and a span a unique one, so each is exactly as shareable as the
-        // borrow it stands for. `ScaledTensor`'s views hold only these plus an `Option<f32>`, so
-        // they pick both up by auto-derivation.
+        // borrow it stands for. `BlockScaledTensor`'s views hold only these plus an `Option<f32>`,
+        // so they pick both up by auto-derivation.
         fn assert_send<T: Send>() {}
         fn assert_sync<T: Sync>() {}
 
@@ -7017,8 +7012,8 @@ mod tests {
         assert_send::<MatrixView<'_, f32>>();
         assert_sync::<MatrixView<'_, f32>>();
         assert_send::<MatrixSpan<'_, f32>>();
-        assert_sync::<ScaledTensorView<'_, crate::cast::Mxfp4>>();
-        assert_send::<ScaledTensorSpan<'_, crate::cast::Mxfp4>>();
+        assert_sync::<BlockScaledTensorView<'_, crate::cast::Mxfp4>>();
+        assert_send::<BlockScaledTensorSpan<'_, crate::cast::Mxfp4>>();
     }
 
     #[test]
@@ -7063,21 +7058,21 @@ mod tests {
         // Decoding derives the scale count from the elements shape alone, so a short scale tensor
         // would be read past its end by the kernel.
         let dense = Tensor::<f32>::zeros(&[1, 64]).unwrap();
-        let scaled = dense.view().cast_to_scaled::<Mxfp4>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<Mxfp4>().unwrap();
         let (elements, scales) = (scaled.elements(), scaled.block_scales());
         assert_eq!(elements.shape(), &[1, 64]);
         assert_eq!(scales.shape(), &[1, 2]);
         let too_few = Tensor::<crate::types::Ue8m0>::zeros(&[1, 1]).unwrap();
         let elements_owned = Tensor::<crate::types::e2m1x2>::zeros(&[1, 64]).unwrap();
         assert!(matches!(
-            ScaledTensor::<Mxfp4>::from_parts(elements_owned, too_few, None).unwrap_err(),
+            BlockScaledTensor::<Mxfp4>::from_parts(elements_owned, too_few, None).unwrap_err(),
             Error::ShapeMismatch { .. }
         ));
 
         // A rank past `DEFAULT_MAX_RANK` overran the fixed scratch buffer instead of reporting.
         let deep = [1usize, 1, 1, 1, 1, 1, 1, 1, 32];
         assert_eq!(
-            ScaledTensor::<Mxfp4>::scales_shape_into(&deep, &mut [0usize; DEFAULT_MAX_RANK]).unwrap_err(),
+            BlockScaledTensor::<Mxfp4>::scales_shape_into(&deep, &mut [0usize; DEFAULT_MAX_RANK]).unwrap_err(),
             Error::TooManyRanks { got: 9 }
         );
     }
@@ -7433,7 +7428,7 @@ mod tests {
     }
     #[test]
     fn tensor_ref_reads_owners_and_views_alike() {
-        fn shape_of<Scalar: StorageElement, const R: usize>(t: &impl TensorRef<Scalar, R>) -> Vec<usize> {
+        fn shape_of<Scalar: PlainDType, const R: usize>(t: &impl TensorRef<Scalar, R>) -> Vec<usize> {
             t.shape().to_vec()
         }
         let t = Tensor::<f32>::full(&[3, 4], 1.0).unwrap();

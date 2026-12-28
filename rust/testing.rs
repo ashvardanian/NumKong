@@ -9,7 +9,7 @@
 
 use crate::{
     tensor::Error,
-    types::{FloatLike, StorageElement, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
+    types::{FloatLike, PlainDType, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
 };
 
 /// The variable [`seed`] reads, the one the C and C++ suites read.
@@ -179,7 +179,7 @@ pub(crate) fn init_thread() {
 pub(crate) const DIMS: &[(usize, usize, usize)] = &[(1, 1, 1), (1, 8, 3), (3, 1, 7), (7, 5, 3), (33, 17, 65)];
 
 /// Lifts a test `depth` to the next valid dimension count, a multiple of the values per byte.
-pub(crate) fn align_depth<Scalar: StorageElement>(depth: usize) -> usize {
+pub(crate) fn align_depth<Scalar: PlainDType>(depth: usize) -> usize {
     let dims_per_value = Scalar::dimensions_per_value();
     depth.div_ceil(dims_per_value) * dims_per_value
 }

@@ -17,7 +17,7 @@
 
 #include "numkong/probability.h" // `nk_kld_f16_best`
 
-#include "numkong/tensor.hpp"  // `a_vector_operand`
+#include "numkong/tensor.hpp" // `an_operand_of`
 #include "numkong/types.hpp"   // `f64_t`
 #include "numkong/devices.hpp" // `stream`
 
@@ -33,7 +33,7 @@ namespace ashvardanian::numkong {
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
+template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::probability_result_t> kld(a_type_ const &a, a_vector_of<value_type_> auto const &b,
                                                          stream<vendor_> const &stream = {}) noexcept {
@@ -65,7 +65,7 @@ expected<typename value_type_::probability_result_t> kld(a_type_ const &a, a_vec
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
+template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::probability_result_t> jsd(a_type_ const &a, a_vector_of<value_type_> auto const &b,
                                                          stream<vendor_> const &stream = {}) noexcept {

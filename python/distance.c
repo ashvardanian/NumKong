@@ -14,8 +14,9 @@
 /** @c parse_tensor for the rows of a pairwise kernel, which can also be block-scaled. */
 static int parse_rows(PyObject *object, Py_buffer *buffer, nk_matrix_or_vector_view_t *parsed,
                       nk_buffer_backing_t *backing, nk_dtype_t dtype_hint) {
-    if (!PyObject_TypeCheck(object, ScaledTensorType)) return parse_tensor(object, buffer, parsed, backing, dtype_hint);
-    ScaledTensor const *const scaled = (ScaledTensor const *)object;
+    if (!PyObject_TypeCheck(object, BlockScaledTensorType))
+        return parse_tensor(object, buffer, parsed, backing, dtype_hint);
+    BlockScaledTensor const *const scaled = (BlockScaledTensor const *)object;
     Tensor const *const elements = scaled->elements, *const scales = scaled->block_scales;
     if (!tensor_on_host(elements) || !tensor_on_host(scales)) return 0;
     if (elements->rank != 1 && elements->rank != 2) {
@@ -23,7 +24,7 @@ static int parse_rows(PyObject *object, Py_buffer *buffer, nk_matrix_or_vector_v
         return 0;
     }
     if (dtype_hint != nk_dtype_unknown_k && dtype_hint != scaled->dtype) {
-        PyErr_SetString(PyExc_TypeError, "dtype= cannot reinterpret a ScaledTensor");
+        PyErr_SetString(PyExc_TypeError, "dtype= cannot reinterpret a BlockScaledTensor");
         return 0;
     }
     int const matrix = elements->rank == 2;
@@ -959,8 +960,8 @@ PyObject *api_jaccard_pointer(PyObject *self, PyObject *dtype_obj) {
 char const doc_euclidean[] =                                                                         //
     "Compute Euclidean distances between two matrices.\n\n"                                          //
     "Args:\n"                                                                                        //
-    "  a (Union[Tensor, ScaledTensor]): First matrix or vector.\n"                                   //
-    "  b (Union[Tensor, ScaledTensor]): Second matrix or vector.\n"                                  //
+    "  a (Union[Tensor, BlockScaledTensor]): First matrix or vector.\n"                              //
+    "  b (Union[Tensor, BlockScaledTensor]): Second matrix or vector.\n"                             //
     "  dtype (Union[IntegralType, FloatType], optional): Override the presumed input type name.\n"   //
     "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"           //
     "    'i8', 'u8', 'i4', 'u4'.\n"                                                                  //
@@ -981,8 +982,8 @@ PyObject *api_euclidean(PyObject *self, PyObject *const *args, Py_ssize_t const 
 char const doc_sqeuclidean[] =                                                                       //
     "Compute squared Euclidean distances between two matrices.\n\n"                                  //
     "Args:\n"                                                                                        //
-    "  a (Union[Tensor, ScaledTensor]): First matrix or vector.\n"                                   //
-    "  b (Union[Tensor, ScaledTensor]): Second matrix or vector.\n"                                  //
+    "  a (Union[Tensor, BlockScaledTensor]): First matrix or vector.\n"                              //
+    "  b (Union[Tensor, BlockScaledTensor]): Second matrix or vector.\n"                             //
     "  dtype (Union[IntegralType, FloatType], optional): Override the presumed input type name.\n"   //
     "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"           //
     "    'e2m1', 'i8', 'u8', 'i4', 'u4', 'u1'.\n"                                                    //
@@ -1003,8 +1004,8 @@ PyObject *api_sqeuclidean(PyObject *self, PyObject *const *args, Py_ssize_t cons
 char const doc_angular[] =                                                                           //
     "Compute angular distances between two matrices.\n\n"                                            //
     "Args:\n"                                                                                        //
-    "  a (Union[Tensor, ScaledTensor]): First matrix or vector.\n"                                   //
-    "  b (Union[Tensor, ScaledTensor]): Second matrix or vector.\n"                                  //
+    "  a (Union[Tensor, BlockScaledTensor]): First matrix or vector.\n"                              //
+    "  b (Union[Tensor, BlockScaledTensor]): Second matrix or vector.\n"                             //
     "  dtype (Union[IntegralType, FloatType], optional): Override the presumed input type name.\n"   //
     "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"           //
     "    'i8', 'u8', 'i4', 'u4'.\n"                                                                  //
@@ -1025,8 +1026,8 @@ PyObject *api_angular(PyObject *self, PyObject *const *args, Py_ssize_t const po
 char const doc_dot[] =                                                                                 //
     "Compute the dot product between two matrices, real or complex.\n\n"                               //
     "Args:\n"                                                                                          //
-    "  a (Union[Tensor, ScaledTensor]): First matrix or vector.\n"                                     //
-    "  b (Union[Tensor, ScaledTensor]): Second matrix or vector.\n"                                    //
+    "  a (Union[Tensor, BlockScaledTensor]): First matrix or vector.\n"                                //
+    "  b (Union[Tensor, BlockScaledTensor]): Second matrix or vector.\n"                               //
     "  dtype (Union[IntegralType, FloatType, ComplexType], optional): Override the input type.\n"      //
     "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2', 'i8', 'u8',\n" //
     "    'e2m1', 'i4', 'u4', 'u1', 'complex64', 'complex128', 'complex32', 'bcomplex32'.\n"            //

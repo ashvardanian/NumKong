@@ -1,8 +1,8 @@
 //! Scalar types and conversion trait for mixed-precision computing.
 //!
 //! This module defines __numeric types__ spanning 1-bit packed storage to 128-bit complex. All of
-//! them implement [`StorageElement`] for containers and [`NumberLike`] for conversion to / from
-//! `f32` / `f64`, so generic code can treat them uniformly.
+//! them implement [`PlainDType`] for containers and [`NumberLike`] for conversion to / from `f32` /
+//! `f64`, so generic code can treat them uniformly.
 //!
 //! ## IEEE / Brain Floats
 //!
@@ -20,7 +20,7 @@
 //!
 //! ## Signed / Unsigned Integers
 //!
-//! `i8` / `u8`, `i16` / `u16`, `i32` / `u32`, `i64` / `u64` all implement [`StorageElement`] and
+//! `i8` / `u8`, `i16` / `u16`, `i32` / `u32`, `i64` / `u64` all implement [`PlainDType`] and
 //! [`NumberLike`] via the primitive blanket impls below.
 //!
 //! ## Sub-byte Packed Types
@@ -1344,7 +1344,7 @@ impl core::fmt::Debug for Ue4m3 {
     }
 }
 
-impl StorageElement for Ue4m3 {
+impl PlainDType for Ue4m3 {
     fn zero() -> Self {
         Ue4m3(0)
     }
@@ -1424,7 +1424,7 @@ impl core::fmt::Debug for Ue8m0 {
     }
 }
 
-impl StorageElement for Ue8m0 {
+impl PlainDType for Ue8m0 {
     fn zero() -> Self {
         Ue8m0(0)
     }
@@ -1835,13 +1835,13 @@ impl core::fmt::Debug for e2m1x2 {
 
 // endregion: e2m1x2 Type
 
-// region: StorageElement + NumberLike + FloatLike Traits
+// region: PlainDType + NumberLike + FloatLike Traits
 
 /// Minimal trait for types that can be stored in vectors and tensors.
 ///
 /// Provides identity elements (`zero`, `one`) and sub-byte packing metadata.
 /// Does not require numeric conversion — use [`NumberLike`] for that.
-pub trait StorageElement: Sized + Copy + Clone + Default + core::fmt::Debug {
+pub trait PlainDType: Sized + Copy + Clone + Default + core::fmt::Debug {
     /// The additive identity.
     fn zero() -> Self;
     /// The multiplicative identity.
@@ -1879,7 +1879,7 @@ pub trait StorageElement: Sized + Copy + Clone + Default + core::fmt::Debug {
 
 /// Where one logical dimension lives inside packed storage.
 ///
-/// Produced by [`StorageElement::locate_dim`]. For the full-byte types both fields degenerate —
+/// Produced by [`PlainDType::locate_dim`]. For the full-byte types both fields degenerate —
 /// `value_index` is the dimension index and `sub_index` is always zero — so code written against
 /// this stays correct for every scalar without branching on the packing factor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1924,7 +1924,7 @@ impl DimLocation {
 ///
 /// Provides a unified interface for all numeric types used in NumKong, including half-precision
 /// floats, mini-floats, integers, and packed types.
-pub trait NumberLike: StorageElement {
+pub trait NumberLike: PlainDType {
     /// Convert from f32 to this type.
     fn from_f32(v: f32) -> Self;
     /// Convert from this type to f32.
@@ -1981,7 +1981,7 @@ pub trait NumberLike: StorageElement {
 pub trait FloatLike: NumberLike {}
 impl<Scalar: NumberLike> FloatLike for Scalar {}
 
-impl StorageElement for f32 {
+impl PlainDType for f32 {
     fn zero() -> Self {
         0.0
     }
@@ -2032,7 +2032,7 @@ impl NumberLike for f32 {
     }
 }
 
-impl StorageElement for f64 {
+impl PlainDType for f64 {
     fn zero() -> Self {
         0.0
     }
@@ -2083,7 +2083,7 @@ impl NumberLike for f64 {
     }
 }
 
-impl StorageElement for f16 {
+impl PlainDType for f16 {
     fn zero() -> Self {
         f16(0)
     }
@@ -2128,7 +2128,7 @@ impl NumberLike for f16 {
     }
 }
 
-impl StorageElement for bf16 {
+impl PlainDType for bf16 {
     fn zero() -> Self {
         bf16(0)
     }
@@ -2173,7 +2173,7 @@ impl NumberLike for bf16 {
     }
 }
 
-impl StorageElement for e4m3 {
+impl PlainDType for e4m3 {
     fn zero() -> Self {
         e4m3(0)
     }
@@ -2215,7 +2215,7 @@ impl NumberLike for e4m3 {
     }
 }
 
-impl StorageElement for e5m2 {
+impl PlainDType for e5m2 {
     fn zero() -> Self {
         e5m2(0)
     }
@@ -2260,7 +2260,7 @@ impl NumberLike for e5m2 {
     }
 }
 
-impl StorageElement for e2m3 {
+impl PlainDType for e2m3 {
     fn zero() -> Self {
         e2m3(0)
     }
@@ -2299,7 +2299,7 @@ impl NumberLike for e2m3 {
     }
 }
 
-impl StorageElement for e3m2 {
+impl PlainDType for e3m2 {
     fn zero() -> Self {
         e3m2(0)
     }
@@ -2338,7 +2338,7 @@ impl NumberLike for e3m2 {
     }
 }
 
-impl StorageElement for i8 {
+impl PlainDType for i8 {
     fn zero() -> Self {
         0
     }
@@ -2362,7 +2362,7 @@ impl NumberLike for i8 {
     }
 }
 
-impl StorageElement for u8 {
+impl PlainDType for u8 {
     fn zero() -> Self {
         0
     }
@@ -2388,7 +2388,7 @@ impl NumberLike for u8 {
     }
 }
 
-impl StorageElement for i32 {
+impl PlainDType for i32 {
     fn zero() -> Self {
         0
     }
@@ -2412,7 +2412,7 @@ impl NumberLike for i32 {
     }
 }
 
-impl StorageElement for u32 {
+impl PlainDType for u32 {
     fn zero() -> Self {
         0
     }
@@ -2438,7 +2438,7 @@ impl NumberLike for u32 {
     }
 }
 
-impl StorageElement for i16 {
+impl PlainDType for i16 {
     fn zero() -> Self {
         0
     }
@@ -2462,7 +2462,7 @@ impl NumberLike for i16 {
     }
 }
 
-impl StorageElement for u16 {
+impl PlainDType for u16 {
     fn zero() -> Self {
         0
     }
@@ -2488,7 +2488,7 @@ impl NumberLike for u16 {
     }
 }
 
-impl StorageElement for i64 {
+impl PlainDType for i64 {
     fn zero() -> Self {
         0
     }
@@ -2512,7 +2512,7 @@ impl NumberLike for i64 {
     }
 }
 
-impl StorageElement for u64 {
+impl PlainDType for u64 {
     fn zero() -> Self {
         0
     }
@@ -2538,7 +2538,7 @@ impl NumberLike for u64 {
     }
 }
 
-impl StorageElement for usize {
+impl PlainDType for usize {
     fn zero() -> Self {
         0
     }
@@ -2547,7 +2547,7 @@ impl StorageElement for usize {
     }
 }
 
-impl StorageElement for i4x2 {
+impl PlainDType for i4x2 {
     fn zero() -> Self {
         i4x2::from((0i8, 0i8))
     }
@@ -2570,7 +2570,7 @@ impl NumberLike for i4x2 {
     }
 }
 
-impl StorageElement for u4x2 {
+impl PlainDType for u4x2 {
     fn zero() -> Self {
         u4x2::from((0u8, 0u8))
     }
@@ -2594,7 +2594,7 @@ impl NumberLike for u4x2 {
     }
 }
 
-impl StorageElement for e2m1x2 {
+impl PlainDType for e2m1x2 {
     fn zero() -> Self {
         e2m1x2(0)
     }
@@ -2607,7 +2607,7 @@ impl StorageElement for e2m1x2 {
     }
 }
 
-impl StorageElement for u1x8 {
+impl PlainDType for u1x8 {
     fn zero() -> Self {
         u1x8(0x00)
     }
@@ -2628,7 +2628,7 @@ impl NumberLike for u1x8 {
     }
 }
 
-// endregion: StorageElement + NumberLike + FloatLike Traits
+// endregion: PlainDType + NumberLike + FloatLike Traits
 
 // region: Complex Types
 
@@ -2837,7 +2837,7 @@ impl<Scalar: NumberLike> core::fmt::Display for complex<Scalar> {
     }
 }
 
-impl<Scalar: ComplexComponent> StorageElement for complex<Scalar> {
+impl<Scalar: ComplexComponent> PlainDType for complex<Scalar> {
     fn zero() -> Self {
         Self { re: Scalar::zero(), im: Scalar::zero() }
     }

@@ -364,9 +364,9 @@ Type name mapping between the two libraries:
 | `ml_dtypes.float8_e4m3fnuz`    | …                            | Rejected: different bias, NaN, and zero   |
 | `ml_dtypes.float8_e5m2fnuz`    | …                            | Rejected: different NaN and zero encoding |
 | `ml_dtypes.float8_e4m3b11fnuz` | …                            | Rejected: bias=11, incompatible encoding  |
-| `ml_dtypes.float8_e8m0fnu`     | `"float8_e8m0"` / `"e8m0"`   | MX block scale byte (see `ScaledTensor`)  |
+| `ml_dtypes.float8_e8m0fnu`     | `"float8_e8m0"` / `"e8m0"`   | MX block scale byte (see `BlockScaledTensor`)  |
 | `ml_dtypes.float8_e3m4`        | …                            | Not supported: no NumKong kernel          |
-| `ml_dtypes.float4_e2m1fn`      | `"float4_e2m1"` / `"e2m1"`   | NVFP4/MXFP4 element (see `ScaledTensor`)  |
+| `ml_dtypes.float4_e2m1fn`      | `"float4_e2m1"` / `"e2m1"`   | NVFP4/MXFP4 element (see `BlockScaledTensor`)  |
 | `ml_dtypes.int4`               | `"int4"`                     | Compatible via buffer protocol            |
 | `ml_dtypes.uint4`              | `"uint4"`                    | Compatible via buffer protocol            |
 | `ml_dtypes.int2`               | …                            | Not supported                             |
@@ -387,10 +387,10 @@ Block-scaled formats group elements into fixed-size blocks, each carrying its ow
 | `"mxint8"`    |    32 | `i8`    | `ue8m0` | …         |
 
 Quantization happens through the same `astype` verb used for dense casts.
-Passing a block-scaled dtype name to a dense `Tensor.astype(...)` returns a `ScaledTensor`; calling `astype(...)` on a `ScaledTensor` with a dense dtype materializes it back.
+Passing a block-scaled dtype name to a dense `Tensor.astype(...)` returns a `BlockScaledTensor`; calling `astype(...)` on a `BlockScaledTensor` with a dense dtype materializes it back.
 Quantization is always along the __last axis__, which must be a whole multiple of the block size.
 
-A `ScaledTensor` exposes plain read attributes, but no getter/setter methods:
+A `BlockScaledTensor` exposes plain read attributes, but no getter/setter methods:
 
 | Attribute       | Type             | Meaning                                                               |
 | :-------------- | :--------------- | :-------------------------------------------------------------------- |
@@ -407,7 +407,7 @@ import numkong, numpy as np
 x = np.random.randn(64).astype(np.float32)
 t = numkong.Tensor(x)
 
-# Encode → ScaledTensor. For NVFP4 the per-tensor scale is auto-derived and surfaced as `.tensor_scale`.
+# Encode → BlockScaledTensor. For NVFP4 the per-tensor scale is auto-derived and surfaced as `.tensor_scale`.
 q = t.astype("nvfp4")
 assert q.dtype == "nvfp4" and q.block_size == 16
 assert isinstance(q.tensor_scale, float)          # NVFP4 carries a per-tensor float
@@ -420,10 +420,10 @@ out = q.astype("float32")                          # also "float16", "bf16", ...
 qm = t.astype("mxfp4")
 assert qm.tensor_scale is None and qm.block_size == 32
 
-# Block-aligned slicing returns a ScaledTensor view sharing storage; both children slice in lockstep.
+# Block-aligned slicing returns a BlockScaledTensor view sharing storage; both children slice in lockstep.
 X = numkong.Tensor(np.random.randn(3, 64).astype(np.float32)).astype("nvfp4")
-row = X[1]             # → ScaledTensor of shape (64,)
-columns = X[:, 16:48]  # → ScaledTensor of shape (3, 32); start/stop must be block-aligned
+row = X[1]             # → BlockScaledTensor of shape (64,)
+columns = X[:, 16:48]  # → BlockScaledTensor of shape (3, 32); start/stop must be block-aligned
 materialized = row.astype("float32")
 ```
 
@@ -986,7 +986,7 @@ Metal and the CPU address all three from the host, and anything else, a string i
 A pinned or unified tensor passes beside device ones of its vendor, so `nk.dots_packed(a, packed, out=out)` takes `a` in device memory and `out` in pinned.
 A copy that a GPU's tensor takes part in is queued on `stream=`, so keep its source and target alive until `nk.synchronize`, then read it.
 One of strides, or into a tensor without `capabilities=`, finishes before it returns.
-`ScaledTensor.copy(capabilities=gpu)` copies its codes and block scales the same way.
+`BlockScaledTensor.copy(capabilities=gpu)` copies its codes and block scales the same way.
 A GPU call queues one launch on `stream=`, a `Stream` or an integer handle, `None` for the legacy stream, and returns before it finishes, as PyTorch does, and `nk.synchronize(capabilities, stream=stream)` waits for it.
 `nk.stream_init_cuda(ordinal)` makes such a handle on any device by its ordinal, and `nk.stream_free_cuda(stream)` frees it once synchronized, with `rocm_` and `metal_` twins.
 Metal tensors are host-readable and keep running on the CPU kernels, except where the mask picks Metal, over blocks of its allocator.

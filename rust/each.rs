@@ -62,7 +62,7 @@ use crate::{
         Capabilities, CpuStream, Scope, Status, StatusCode, Stream, Vendor, nk_capability_t, nk_size_t, nk_status_t,
     },
     tensor::{Allocator, Error, Tensor, TensorMut, TensorRef, check_len},
-    types::{StorageElement, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c},
+    types::{PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c},
 };
 
 #[link(name = "numkong")]
@@ -1160,7 +1160,7 @@ unsafe extern "C" fn complex_fma<Scalar: Copy + Add<Output = Scalar> + Mul<Outpu
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`,
 /// `u64`, `e4m3`, `e5m2`, `e2m3`, and `e3m2`.
-pub trait EachScale: Sized + StorageElement + private::Scale<<Self as EachScale>::Scalar> {
+pub trait EachScale: Sized + PlainDType + private::Scale<<Self as EachScale>::Scalar> {
     /// Type of the scale and shift coefficients.
     type Scalar;
 
@@ -1385,7 +1385,7 @@ impl private::Scale<bf16c> for bf16c {
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`,
 /// `u64`, `e4m3`, `e5m2`, `e2m3`, and `e3m2`.
-pub trait EachSum: Sized + StorageElement + private::Sum {
+pub trait EachSum: Sized + PlainDType + private::Sum {
     /// Writes resultᵢ = aᵢ + bᵢ into the pre-sized output slice.
     fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
         check_len(a.len(), b.len())?;
@@ -1555,7 +1555,7 @@ impl private::Sum for bf16c {
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`,
 /// `u64`, `e4m3`, `e5m2`, `e2m3`, and `e3m2`.
-pub trait EachBlend: Sized + StorageElement + private::Blend<<Self as EachBlend>::Scalar> {
+pub trait EachBlend: Sized + PlainDType + private::Blend<<Self as EachBlend>::Scalar> {
     /// Type of the blend coefficients.
     type Scalar;
 
@@ -1782,7 +1782,7 @@ impl private::Blend<bf16c> for bf16c {
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`,
 /// `u64`, `e4m3`, `e5m2`, `e2m3`, and `e3m2`.
-pub trait EachFma: Sized + StorageElement + private::Fma<<Self as EachFma>::Scalar> {
+pub trait EachFma: Sized + PlainDType + private::Fma<<Self as EachFma>::Scalar> {
     /// Type of the fused multiply-add coefficients.
     type Scalar;
 
@@ -2300,7 +2300,7 @@ where
 
 /// Fused SwiGLU of a row-major __\[rows,columns\]__ slice, where `up = None` reduces it to plain
 /// SiLU over `gate.len() / rows` columns: y = silu(gate_scale × gate) × up × output_scale.
-pub trait EachSwiGlu: Sized + StorageElement + private::SwiGlu {
+pub trait EachSwiGlu: Sized + PlainDType + private::SwiGlu {
     /// Fused SwiGLU of 2D tensors: y = silu(gate_scale × gate) × up × output_scale.
     ///
     /// Strides are read from the tensors, so `gate`, `up`, and `y` may be independent strided
@@ -2441,7 +2441,7 @@ impl private::SwiGlu for e4m3 {
 /// where each row holds `groups` independent `columns`-vectors, normalized separately, with
 /// `columns` equal to `x.len() / rows / groups`. `gamma` is an optional per-column gain of length
 /// `columns`, which defaults to unit scale when `None`.
-pub trait EachRmsNorm: Sized + StorageElement + private::RmsNorm {
+pub trait EachRmsNorm: Sized + PlainDType + private::RmsNorm {
     /// Grouped RMSNorm of a 2D __[rows,groups×columns]__ tensor into `y` of the same shape.
     ///
     /// Row strides are read from the tensors, so `x` and `y` may be non-contiguous sub-spans, for
@@ -2493,8 +2493,8 @@ fn rmsnorm_with<Input, Output, XIn, YOut, const RX: usize, const RY: usize>(
     stream: &Stream<impl Vendor>,
 ) -> Result<(), Error>
 where
-    Input: StorageElement,
-    Output: StorageElement,
+    Input: PlainDType,
+    Output: PlainDType,
     XIn: TensorRef<Input, RX> + ?Sized,
     YOut: TensorMut<Output, RY> + ?Sized,
 {
@@ -2573,10 +2573,10 @@ impl private::RmsNorm for e4m3 {
 /// cast into `Self`, so a GEMM output becomes the next GEMM's input in one pass. Integer outputs
 /// round to nearest even and saturate, with `gamma` carrying the quantization scale, and `u8` suits
 /// only non-negative activations.
-pub trait EachRmsCast: Sized + StorageElement + private::RmsCast<<Self as EachRmsCast>::Input> {
+pub trait EachRmsCast: Sized + PlainDType + private::RmsCast<<Self as EachRmsCast>::Input> {
     /// What dot products of `Self` write: `f32` for the narrow floats, `f64` for `f32`, and `i32`
     /// or `u32` for `i8` or `u8`.
-    type Input: StorageElement;
+    type Input: PlainDType;
 
     /// Grouped RMSNorm of a 2D __[rows,groups×columns]__ tensor of `Self::Input` into `y`, a tensor
     /// of `Self` of the same shape, with ε added to the mean square of the raw input. Returns `Err`

@@ -151,11 +151,11 @@ typedef struct TensorIter {
  *  Quantization is always along the last axis: @ref elements keeps the logical dense shape, and the
  *  last dimension of @ref block_scales counts blocks, last_dim ÷ block_size. Leading dimensions
  *  match the dense source. Both child tensors own their storage and DLPack-export zero-copy
- *  (e2m1/e8m0/ue4m3 codes), so a ScaledTensor is fully self-contained and caller-free.
+ *  (e2m1/e8m0/ue4m3 codes), so a BlockScaledTensor is fully self-contained and caller-free.
  *
  *  Produced by `dense_tensor.astype("nvfp4")` and materialized back via `scaled.astype("float32")`.
  */
-typedef struct ScaledTensor {
+typedef struct BlockScaledTensor {
     PyObject_HEAD
 
     /** Packed sub-byte element bytes (Tensor of element dtype, e.g. e2m1). */
@@ -176,7 +176,7 @@ typedef struct ScaledTensor {
     /** 1 when @ref tensor_scale is meaningful (NVFP4); 0 for the MX family, where
      *  `.tensor_scale is None`. */
     int has_tensor_scale;
-} ScaledTensor;
+} BlockScaledTensor;
 
 /** Room for the reference of any block-scaled dtype, which cast kernels read by its own type. */
 typedef union {
@@ -205,8 +205,8 @@ extern PyTypeObject *TensorType;
 extern PyType_Spec Tensor_spec;
 
 /** Block-scaled tensor Python type object. */
-extern PyTypeObject *ScaledTensorType;
-extern PyType_Spec ScaledTensor_spec;
+extern PyTypeObject *BlockScaledTensorType;
+extern PyType_Spec BlockScaledTensor_spec;
 
 /** Tensor iterator Python type object. */
 extern PyTypeObject *TensorIterType;

@@ -17,7 +17,7 @@
 
 #include "numkong/trigonometry.h" // `nk_trig_sin_f64_best`
 
-#include "numkong/tensor.hpp"  // `a_vector_operand`
+#include "numkong/tensor.hpp" // `an_operand_of`
 #include "numkong/types.hpp"   // `f64_t`
 #include "numkong/devices.hpp" // `stream`
 
@@ -33,7 +33,7 @@ namespace ashvardanian::numkong {
  *
  *  @tparam dtype_ The input type, @c f32_t, @c f64_t or @c f16_t, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t sin(input_type_ const &input, a_mutable_vector_of<value_type_> auto &&output,
              stream<vendor_> const &stream = {}) noexcept {
@@ -59,7 +59,7 @@ status_t sin(input_type_ const &input, a_mutable_vector_of<value_type_> auto &&o
  *
  *  @tparam dtype_ The input type, @c f32_t, @c f64_t or @c f16_t, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t cos(input_type_ const &input, a_mutable_vector_of<value_type_> auto &&output,
              stream<vendor_> const &stream = {}) noexcept {
@@ -85,7 +85,7 @@ status_t cos(input_type_ const &input, a_mutable_vector_of<value_type_> auto &&o
  *
  *  @tparam dtype_ The input type, @c f32_t, @c f64_t or @c f16_t, when the storage is raw.
  */
-template <typename dtype_ = void, a_vector_operand<dtype_> input_type_,
+template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
           typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t atan(input_type_ const &input, a_mutable_vector_of<value_type_> auto &&output,
               stream<vendor_> const &stream = {}) noexcept {

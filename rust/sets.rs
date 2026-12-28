@@ -20,7 +20,7 @@ use forkunion as fu;
 use crate::{
     capabilities::{Capabilities, Cpu, PackAllocator, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Allocator, Error, Tensor, TensorMut, TensorRef, TensorView},
-    types::{StorageElement, u1x8},
+    types::{PlainDType, u1x8},
 };
 
 #[cfg(feature = "parallel")]
@@ -227,7 +227,7 @@ impl Hammings for u1x8 {
 /// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
 pub trait Jaccards: Dots {
     /// Result type for Jaccard distances.
-    type JaccardResult: StorageElement;
+    type JaccardResult: PlainDType;
 
     /// Computes Jaccard distances between values matrix rows and packed query rows.
     ///

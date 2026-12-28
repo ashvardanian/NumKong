@@ -18,7 +18,7 @@ use crate::{
     capabilities::{
         Capabilities, CpuStream, Scope, StatusCode, Stream, Vendor, nk_capability_t, nk_dtype_t, nk_size_t, nk_status_t,
     },
-    types::{StorageElement, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c},
+    types::{PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c},
 };
 
 #[link(name = "numkong")]
@@ -100,7 +100,7 @@ mod private {
 /// Trait for types that can participate in cast operations.
 ///
 /// This trait is sealed - users cannot implement it for their own types.
-pub trait CastDType: private::Sealed + StorageElement {
+pub trait CastDType: private::Sealed + PlainDType {
     #[doc(hidden)]
     fn dtype_code() -> u32;
 }
@@ -296,7 +296,7 @@ impl<Source: Clone + CastDType, const R: usize, C: TensorRef<Source, R>> CastOps
 // region: Block-Scaled Formats (OCP MX family + NVIDIA NVFP4)
 
 use crate::{
-    tensor::{ScaledTensor, ScaledTensorView},
+    tensor::{BlockScaledTensor, BlockScaledTensorView},
     types::{Ue4m3, Ue8m0, e2m1x2},
 };
 
@@ -574,11 +574,11 @@ pub(crate) mod ffi {
 /// Each implementor is a zero-sized tag (`Nvfp4`, `Mxfp4`, …). The associated types name the
 /// storage scalars of the two composed tensors: `Element` for the packed values and `Scale` for the
 /// per-block scale bytes.
-pub trait BlockScaledFormat {
+pub trait BlockScaledDType {
     /// Storage scalar of the `elements` tensor, e.g. [`e2m1x2`], `e4m3`, `i8`.
-    type Element: StorageElement + Clone;
+    type Element: PlainDType + Clone;
     /// Storage scalar of the `block_scales` tensor ([`Ue4m3`] or [`Ue8m0`]).
-    type Scale: StorageElement + Clone;
+    type Scale: PlainDType + Clone;
     /// Logical elements per block; quantization is on the last axis.
     const BLOCK_SIZE: usize;
     /// Whether this format carries a per-tensor f32 multiplier (`tensor_scale`).
@@ -590,7 +590,7 @@ pub trait BlockScaledFormat {
 /// NVIDIA NVFP4: E2M1 elements, UE4M3 block scale (block=16), per-tensor f32 scale.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Nvfp4;
-impl BlockScaledFormat for Nvfp4 {
+impl BlockScaledDType for Nvfp4 {
     type Element = e2m1x2;
     type Scale = Ue4m3;
     const BLOCK_SIZE: usize = 16;
@@ -608,7 +608,7 @@ impl BlockScaledFormat for Nvfp4 {
 /// OCP MXFP4: E2M1 elements, UE8M0 block scale (block=32), no tensor scale.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mxfp4;
-impl BlockScaledFormat for Mxfp4 {
+impl BlockScaledDType for Mxfp4 {
     type Element = e2m1x2;
     type Scale = Ue8m0;
     const BLOCK_SIZE: usize = 32;
@@ -626,7 +626,7 @@ impl BlockScaledFormat for Mxfp4 {
 /// OCP MXFP6 (E2M3 variant): E2M3 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mxfp6E2m3;
-impl BlockScaledFormat for Mxfp6E2m3 {
+impl BlockScaledDType for Mxfp6E2m3 {
     type Element = e2m3;
     type Scale = Ue8m0;
     const BLOCK_SIZE: usize = 32;
@@ -644,7 +644,7 @@ impl BlockScaledFormat for Mxfp6E2m3 {
 /// OCP MXFP6 (E3M2 variant): E3M2 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mxfp6E3m2;
-impl BlockScaledFormat for Mxfp6E3m2 {
+impl BlockScaledDType for Mxfp6E3m2 {
     type Element = e3m2;
     type Scale = Ue8m0;
     const BLOCK_SIZE: usize = 32;
@@ -662,7 +662,7 @@ impl BlockScaledFormat for Mxfp6E3m2 {
 /// OCP MXFP8 (E4M3 variant): E4M3 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mxfp8E4m3;
-impl BlockScaledFormat for Mxfp8E4m3 {
+impl BlockScaledDType for Mxfp8E4m3 {
     type Element = e4m3;
     type Scale = Ue8m0;
     const BLOCK_SIZE: usize = 32;
@@ -680,7 +680,7 @@ impl BlockScaledFormat for Mxfp8E4m3 {
 /// OCP MXFP8 (E5M2 variant): E5M2 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mxfp8E5m2;
-impl BlockScaledFormat for Mxfp8E5m2 {
+impl BlockScaledDType for Mxfp8E5m2 {
     type Element = e5m2;
     type Scale = Ue8m0;
     const BLOCK_SIZE: usize = 32;
@@ -698,7 +698,7 @@ impl BlockScaledFormat for Mxfp8E5m2 {
 /// OCP MXINT8: i8 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mxint8;
-impl BlockScaledFormat for Mxint8 {
+impl BlockScaledDType for Mxint8 {
     type Element = i8;
     type Scale = Ue8m0;
     const BLOCK_SIZE: usize = 32;
@@ -778,18 +778,18 @@ fn block_scaled_cast_(
     Ok(to_derives_scale.then_some(to_scale))
 }
 
-/// Encode a dense `f32` matrix into a [`ScaledTensor`].
+/// Encode a dense `f32` matrix into a [`BlockScaledTensor`].
 ///
 /// The source must be a contiguous 2D __\[rows,columns\]__ view with `columns` divisible by
 /// `F::BLOCK_SIZE`. For formats with a per-tensor scale, such as NVFP4, the multiplier is derived
 /// from the tensor amax by the kernel — we seed the buffer with `0.0` and read it back. Extension
-/// trait: encode any dense `f32` tensor into a block-scaled [`ScaledTensor`].
+/// trait: encode any dense `f32` tensor into a block-scaled [`BlockScaledTensor`].
 ///
-/// Blanket-implemented for every [`TensorRef<f32, MAX_RANK>`], so `Tensor<f32>`, `TensorView<f32>`,
-/// and `TensorSpan<f32>` all expose `.cast_to_scaled::<F>()` without an intervening `.view()`.
-pub trait DenseToScaledOps<const MAX_RANK: usize>: TensorRef<f32, MAX_RANK> {
+/// Blanket-implemented for every [`TensorRef<f32, MAX_RANK>`], so `Tensor<f32>`, `TensorView<f32>`
+/// and `TensorSpan<f32>` all expose `.cast_to_block_scaled::<F>()` with no `.view()` in between.
+pub trait PlainToBlockScaledOps<const MAX_RANK: usize>: TensorRef<f32, MAX_RANK> {
     /// Encodes the tensor into the block-scaled format `F`.
-    fn cast_to_scaled<F: BlockScaledFormat>(&self) -> Result<ScaledTensor<F, Self::Alloc>, Error>
+    fn cast_to_block_scaled<F: BlockScaledDType>(&self) -> Result<BlockScaledTensor<F, Self::Alloc>, Error>
     where
         Self::Alloc: Clone,
     {
@@ -814,15 +814,15 @@ pub trait DenseToScaledOps<const MAX_RANK: usize>: TensorRef<f32, MAX_RANK> {
             &F::descriptor(),
             count,
         )?;
-        ScaledTensor::from_parts(elements, block_scales, tensor_scale)
+        BlockScaledTensor::from_parts(elements, block_scales, tensor_scale)
     }
 }
 
-impl<const R: usize, C: TensorRef<f32, R> + ?Sized> DenseToScaledOps<R> for C {}
+impl<const R: usize, C: TensorRef<f32, R> + ?Sized> PlainToBlockScaledOps<R> for C {}
 
-/// Decode / materialize: a [`ScaledTensorView`] → a dense `Tensor<T>`, e.g. `f32`.
-/// Transcode: a [`ScaledTensorView`] → another [`ScaledTensor`].
-impl<'a, F: BlockScaledFormat, A: Allocator + Clone> ScaledTensorView<'a, F, A> {
+/// Decode / materialize: a [`BlockScaledTensorView`] → a dense `Tensor<T>`, e.g. `f32`.
+/// Transcode: a [`BlockScaledTensorView`] → another [`BlockScaledTensor`].
+impl<'a, F: BlockScaledDType, A: Allocator + Clone> BlockScaledTensorView<'a, F, A> {
     /// Materialize this block-scaled view into a dense `Tensor<T>` of the same shape.
     pub fn cast<T: Clone + CastDType>(&self) -> Result<Tensor<T, A>, Error> {
         let shape = self.shape();
@@ -848,7 +848,7 @@ impl<'a, F: BlockScaledFormat, A: Allocator + Clone> ScaledTensorView<'a, F, A> 
     }
 
     /// Transcode this block-scaled view into a different block-scaled format.
-    pub fn cast_to_scaled<G: BlockScaledFormat>(&self) -> Result<ScaledTensor<G, A>, Error> {
+    pub fn cast_to_block_scaled<G: BlockScaledDType>(&self) -> Result<BlockScaledTensor<G, A>, Error> {
         let shape = self.shape();
         let mut scales_buf = [0usize; DEFAULT_MAX_RANK];
         let scales_ndim = blocked_scales_shape_into(shape, G::BLOCK_SIZE, &mut scales_buf)?;
@@ -873,7 +873,7 @@ impl<'a, F: BlockScaledFormat, A: Allocator + Clone> ScaledTensorView<'a, F, A> 
             &G::descriptor(),
             count,
         )?;
-        ScaledTensor::from_parts(elements, block_scales, tensor_scale)
+        BlockScaledTensor::from_parts(elements, block_scales, tensor_scale)
     }
 }
 
@@ -883,7 +883,7 @@ impl<'a, F: BlockScaledFormat, A: Allocator + Clone> ScaledTensorView<'a, F, A> 
 mod tests {
     use super::*;
     use crate::testing::{TestableType, assert_close};
-    use crate::types::{FloatLike, StorageElement, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c};
+    use crate::types::{FloatLike, PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c};
 
     fn check_cast_round_trip<T: FloatLike + TestableType + CastDType>(values: &[f32]) {
         let src: Vec<T> = values.iter().map(|&v| T::from_f32(v)).collect();
@@ -1050,10 +1050,10 @@ mod tests {
 
     /// Encode then decode `sample_matrix` through format `F`; assert the dense round trip error
     /// stays within `rel_bound` × amax — the per-format element resolution.
-    fn check_round_trip<F: BlockScaledFormat>(rel_bound: f32) {
+    fn check_round_trip<F: BlockScaledDType>(rel_bound: f32) {
         let (data, shape) = sample_matrix();
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
-        let scaled = dense.view().cast_to_scaled::<F>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<F>().unwrap();
         assert_eq!(scaled.shape(), &shape[..]);
         assert_eq!(scaled.block_scales().shape(), &[shape[0], shape[1] / F::BLOCK_SIZE]);
 
@@ -1084,7 +1084,7 @@ mod tests {
         let block = Mxfp8E4m3::BLOCK_SIZE;
         // An all-zero block has zero amax → zero scale → all-zero decode — no division by zero / NaN.
         let zeros = Tensor::<f32>::zeros(&[1, block]).unwrap();
-        let scaled = zeros.view().cast_to_scaled::<Mxfp8E4m3>().unwrap();
+        let scaled = zeros.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
         let decoded = scaled.view().cast::<f32>().unwrap();
         assert!(decoded.as_slice().iter().all(|&x| x == 0.0), "all-zero block did not decode to zero");
 
@@ -1092,7 +1092,7 @@ mod tests {
         let mut data = vec![1.5f32; 2 * block];
         data[3] = f32::NAN;
         let dense = Tensor::<f32>::from_slice(&data, &[2, block]).unwrap();
-        let scaled = dense.view().cast_to_scaled::<Mxfp8E4m3>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
         let decoded = scaled.view().cast::<f32>().unwrap();
         let mut clean_row = decoded.as_slice().iter().skip(block);
         assert!(clean_row.all(|&x| (x - 1.5).abs() <= 0.2), "clean block corrupted by a NaN in another block");
@@ -1103,12 +1103,12 @@ mod tests {
         let (data, shape) = sample_matrix();
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
 
-        let nvfp4 = dense.view().cast_to_scaled::<Nvfp4>().unwrap();
+        let nvfp4 = dense.view().cast_to_block_scaled::<Nvfp4>().unwrap();
         let ts = nvfp4.tensor_scale();
         assert!(ts.is_some(), "NVFP4 must carry a per-tensor scale");
         assert!(ts.unwrap() > 0.0, "derived tensor_scale must be positive");
 
-        let mxfp8e4m3 = dense.view().cast_to_scaled::<Mxfp8E4m3>().unwrap();
+        let mxfp8e4m3 = dense.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
         assert!(mxfp8e4m3.tensor_scale().is_none(), "MX formats must not carry a per-tensor scale");
     }
 
@@ -1116,7 +1116,7 @@ mod tests {
     fn a_sliced_row_materializes_its_own_blocks() {
         let (data, shape) = sample_matrix();
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
-        let scaled = dense.view().cast_to_scaled::<Nvfp4>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<Nvfp4>().unwrap();
 
         let view = scaled.view();
         let row1 = view.row(1).unwrap();
@@ -1142,10 +1142,10 @@ mod tests {
         let (data, shape) = sample_matrix();
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
 
-        let mxfp8e4m3 = dense.view().cast_to_scaled::<Mxfp8E4m3>().unwrap();
+        let mxfp8e4m3 = dense.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
         assert!(mxfp8e4m3.tensor_scale().is_none());
 
-        let nvfp4 = mxfp8e4m3.view().cast_to_scaled::<Nvfp4>().unwrap();
+        let nvfp4 = mxfp8e4m3.view().cast_to_block_scaled::<Nvfp4>().unwrap();
         assert_eq!(nvfp4.shape(), &[2, 32]);
         assert!(nvfp4.tensor_scale().is_some());
 
@@ -1166,11 +1166,11 @@ mod tests {
         // kernel does exactly that. Destination is MX, with no per-tensor scale, so it's byte-exact.
         let (data, shape) = sample_matrix();
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
-        let nvfp4 = dense.view().cast_to_scaled::<Nvfp4>().unwrap();
+        let nvfp4 = dense.view().cast_to_block_scaled::<Nvfp4>().unwrap();
 
-        let direct = nvfp4.view().cast_to_scaled::<Mxfp8E4m3>().unwrap();
+        let direct = nvfp4.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
         let decoded = nvfp4.view().cast::<f32>().unwrap();
-        let two_step = decoded.view().cast_to_scaled::<Mxfp8E4m3>().unwrap();
+        let two_step = decoded.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
 
         let direct_elements = direct.elements();
         let two_step_elements = two_step.elements();
@@ -1195,7 +1195,7 @@ mod tests {
         let data: Vec<f32> = (0..columns).map(|c| (c as f32 - 16.0) * 0.25).collect();
         let dense = Tensor::<f32>::from_slice(&data, &[columns]).unwrap();
 
-        let scaled = dense.view().cast_to_scaled::<Nvfp4>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<Nvfp4>().unwrap();
         assert_eq!(scaled.shape(), &[columns]);
         assert_eq!(scaled.block_scales().shape(), &[columns / 16]);
 
@@ -1218,7 +1218,7 @@ mod tests {
         let data: Vec<f32> = (0..batch * rows * columns).map(|i| (i % 31) as f32 - 15.0).collect();
         let dense = Tensor::<f32>::from_slice(&data, &[batch, rows, columns]).unwrap();
 
-        let scaled = dense.view().cast_to_scaled::<Mxfp8E4m3>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
         assert_eq!(scaled.shape(), &[batch, rows, columns]);
         assert_eq!(scaled.block_scales().shape(), &[batch, rows, columns / 32]);
 
@@ -1237,7 +1237,7 @@ mod tests {
     fn block_scales_index_by_block_coordinates() {
         let (data, shape) = sample_matrix();
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
-        let scaled = dense.view().cast_to_scaled::<Nvfp4>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<Nvfp4>().unwrap();
 
         let scales = scaled.block_scales();
         // (2, 2) UE4M3 scale bytes; each must decode to a positive multiplier for a nonzero block.
@@ -1271,14 +1271,14 @@ mod tests {
         unsafe { core::slice::from_raw_parts(slice.as_ptr() as *const u8, slice.len()) }
     }
 
-    fn check_byte_match_c<F: BlockScaledFormat>() {
+    fn check_byte_match_c<F: BlockScaledDType>() {
         // Byte-match the C kernel: encode the same f32 buffer through the FFI directly with this
         // format's descriptor and compare element + scale bytes against the Rust verb's output.
         let ty = core::any::type_name::<F>();
         let (data, shape) = sample_matrix();
         let count = shape[0] * shape[1];
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
-        let scaled = dense.view().cast_to_scaled::<F>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<F>().unwrap();
         let has_tensor_scale = scaled.tensor_scale().is_some();
 
         let to_format = F::descriptor();
@@ -1325,13 +1325,13 @@ mod tests {
         check_byte_match_c::<Mxint8>();
     }
 
-    fn check_encode_idempotent<F: BlockScaledFormat>() {
+    fn check_encode_idempotent<F: BlockScaledDType>() {
         // Re-encoding decoded values reproduces them exactly: the quantizer is a projection, so a
         // second encode/decode pass over already-representable values must not drift.
         let (data, shape) = sample_matrix();
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
-        let decoded_once = dense.view().cast_to_scaled::<F>().unwrap().view().cast::<f32>().unwrap();
-        let decoded_twice = decoded_once.view().cast_to_scaled::<F>().unwrap().view().cast::<f32>().unwrap();
+        let decoded_once = dense.view().cast_to_block_scaled::<F>().unwrap().view().cast::<f32>().unwrap();
+        let decoded_twice = decoded_once.view().cast_to_block_scaled::<F>().unwrap().view().cast::<f32>().unwrap();
         assert_eq!(
             decoded_twice.as_slice(),
             decoded_once.as_slice(),

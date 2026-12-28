@@ -23,11 +23,11 @@
 
 namespace nk = ashvardanian::numkong;
 
-static_assert(nk::a_vector_operand<std::vector<nk::f32_t>>, "Standard vectors pass to every verb as themselves");
-static_assert(nk::a_vector_operand<std::array<nk::f32_t, 4>>, "Standard arrays pass to every verb as themselves");
-static_assert(nk::a_vector_operand<std::span<nk::f32_t const>>, "Spans pass to every verb as themselves");
-static_assert(nk::a_vector_operand<nk::f32_t[4]>, "C arrays pass to every verb as themselves");
-static_assert(nk::a_vector_operand<nk::vector<nk::u4x2_t>>, "Owning sub-byte vectors pass to every verb as themselves");
+static_assert(nk::an_operand_of<std::vector<nk::f32_t>>, "Standard vectors pass to every verb as themselves");
+static_assert(nk::an_operand_of<std::array<nk::f32_t, 4>>, "Standard arrays pass to every verb as themselves");
+static_assert(nk::an_operand_of<std::span<nk::f32_t const>>, "Spans pass to every verb as themselves");
+static_assert(nk::an_operand_of<nk::f32_t[4]>, "C arrays pass to every verb as themselves");
+static_assert(nk::an_operand_of<nk::vector<nk::u4x2_t>>, "Owning sub-byte vectors pass to every verb as themselves");
 
 #pragma region Run
 
@@ -109,7 +109,7 @@ static void check_packed_sqeuclidean(nk::vector_view<format_> input) noexcept {
 /** Ones and twos can share all their codes and differ only in scale. */
 template <nk::a_block_scaled_dtype format_>
 static void check_scaled_pairwise() noexcept {
-    using tensor_t = nk::scaled_tensor<format_>;
+    using tensor_t = nk::block_scaled_tensor<format_>;
     constexpr std::size_t depth = format_::dimensions_per_value();
     auto [a, a_status] = tensor_t::uninitialized({depth});
     auto [b, b_status] = tensor_t::uninitialized({depth});
@@ -199,10 +199,10 @@ static void test_cast() noexcept {
     for (std::size_t index = 0; index != source.size(); ++index)
         expect_true(float(wide[index]) == float(source[index]) && nk::to_f32(narrow[index]) == float(source[index]) &&
                     raw_narrow[index] == narrow[index].to_bits());
-    using mxfp8_rank2_t = nk::scaled_tensor<nk::mxfp8e4m3_t, nk::aligned_allocator<nk::mxfp8e4m3_t::element_t>,
-                                            nk::aligned_allocator<nk::mxfp8e4m3_t::scale_t>, 2>;
-    using mxfp4_rank2_t = nk::scaled_tensor<nk::mxfp4_t, nk::aligned_allocator<nk::mxfp4_t::element_t>,
-                                            nk::aligned_allocator<nk::mxfp4_t::scale_t>, 2>;
+    using mxfp8_rank2_t = nk::block_scaled_tensor<nk::mxfp8e4m3_t, nk::aligned_allocator<nk::mxfp8e4m3_t::element_t>,
+                                                  nk::aligned_allocator<nk::mxfp8e4m3_t::scale_t>, 2>;
+    using mxfp4_rank2_t = nk::block_scaled_tensor<nk::mxfp4_t, nk::aligned_allocator<nk::mxfp4_t::element_t>,
+                                                  nk::aligned_allocator<nk::mxfp4_t::scale_t>, 2>;
     std::vector<nk::f32_t> const ones(32, nk::f32_t {1});
     std::vector<nk::f32_t> decoded(ones.size());
     auto [mxfp8, mxfp8_status] = mxfp8_rank2_t::uninitialized({ones.size()});

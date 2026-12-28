@@ -199,8 +199,8 @@ expected<dots_packed_shape_t> dots_packed_shape(
  *
  *  Rows must have contiguous values and a nonnegative pitch, or for @c f32_t, @c f16_t and
  *  @c bf16_t the columns may, which packs through @c nk_dots_pack_transposed_* without a copy.
- *  Pass a @c scaled_tensor_view for block-scaled formats, with one scale per block and matching
- *  padding on both planes.
+ *  Pass a @c block_scaled_tensor_view for block-scaled formats, with one scale per block and
+ *  matching padding on both planes.
  *  For asynchronous packing, keep B and every scale device-accessible until the read completes.
  *
  *  Finish all reads of the previous contents before overwriting them. A failed allocation
@@ -398,7 +398,7 @@ expected<nk_workspace_t> jaccards_symmetric_workspace(std::size_t vector_count, 
  *  @return @c unexpected_dimensions_k unless the output is square over the input rows.
  *
  *  Writes the upper triangle of rows from @p rows_begin up to @p rows_end, leaving other cells as
- *  they are. Block-scaled inputs use a @c scaled_tensor_view as for @c dots_pack.
+ *  they are. Block-scaled inputs use a @c block_scaled_tensor_view as for @c dots_pack.
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
@@ -528,7 +528,7 @@ status_t jaccards_symmetric(input_matrix_ const &input, output_matrix_ &&output,
  *      another device's capabilities; the kernel refuses a pack of another shape on the CPU, and a
  *      GPU launch trusts it.
  *
- *  Supply a @c scaled_tensor_view for block-scaled A, just as for B in @c dots_pack.
+ *  Supply a @c block_scaled_tensor_view for block-scaled A, just as for B in @c dots_pack.
  */
 template <a_numeric_dtype value_type_, typename packed_allocator_type_, a_dots_matrix_of_<value_type_> input_matrix_,
           a_mutable_matrix_of<typename value_type_::dot_result_t> output_matrix_,

@@ -45,7 +45,7 @@ use crate::{
     },
     scalar::Roots,
     tensor::{Allocator, Error, Global, PackedBuffer, Tensor, TensorMut, TensorRef},
-    types::{StorageElement, bf16, e4m3, f16},
+    types::{PlainDType, bf16, e4m3, f16},
 };
 
 #[cfg(feature = "parallel")]
@@ -472,7 +472,7 @@ impl<'pack> AttentionPackedShape<'pack> {
 /// # Errors
 ///
 /// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
-pub trait Attention: StorageElement + Clone {
+pub trait Attention: PlainDType + Clone {
     /// Returns bytes enough to pack `segment_count` segments whose slots span `token_count` rows,
     /// spare rows included, however split.
     fn attention_pack_size(
@@ -1408,7 +1408,7 @@ fn validate_token_view<Scalar, View, const MAX_RANK: usize>(
     depth: usize,
 ) -> Result<(usize, usize, usize), Error>
 where
-    Scalar: StorageElement,
+    Scalar: PlainDType,
     View: TensorRef<Scalar, MAX_RANK> + ?Sized,
 {
     let &[rows, width] = view.shape() else {
@@ -1442,7 +1442,7 @@ fn validate_attention_views<Scalar, Keys, Values, const MAX_RANK: usize>(
     depth: usize,
 ) -> Result<(usize, usize, usize, usize), Error>
 where
-    Scalar: StorageElement,
+    Scalar: PlainDType,
     Keys: TensorRef<Scalar, MAX_RANK> + ?Sized,
     Values: TensorRef<Scalar, MAX_RANK> + ?Sized,
 {
@@ -2350,7 +2350,7 @@ mod private {
 }
 
 /// In-place NeoX split-half RoPE over a row-major __[rows,head_count × depth]__ tensor.
-pub trait AttentionRope: Sized + StorageElement + private::Rope {
+pub trait AttentionRope: Sized + PlainDType + private::Rope {
     /// Rotates a 2D __[rows,head_count × depth]__ tensor in place using the __[rows,depth/2]__
     /// `cos`/`sin` angle grids, shared across heads, for an even `depth` of channels per head.
     ///

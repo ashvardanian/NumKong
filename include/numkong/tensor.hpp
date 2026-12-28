@@ -10,7 +10,7 @@
  *  - <tt>nk::tensor_view<T, max_rank></tt>: Non-owning, const
  *  - <tt>nk::tensor_span<T, max_rank></tt>: Non-owning, mutable
  *  - <tt>nk::matrix<T, A></tt>, @c nk::matrix_view<T>, @c nk::matrix_span<T>: rank-2 aliases
- *  - @c nk::scaled_matrix_view<F>: Non-owning, const, block-scaled rows as kernels take them
+ *  - @c nk::block_scaled_matrix_view<F>: Non-owning, const, block-scaled rows as kernels take them
  *
  *  Tensor-level free functions:
  *  - Non-allocating scalar results: <tt>sum(view)</tt>, <tt>min(view)</tt>, <tt>max(view)</tt>, etc.
@@ -2044,8 +2044,8 @@ using dtype_of = typename std::indirectly_readable_traits<std::conditional_t<
 
 /** An operand whose storage reads as @p dtype_, or as its own value type when @p dtype_ is void. */
 template <typename vector_type_, typename dtype_ = void>
-concept a_vector_operand = a_numeric_dtype<dtype_of<vector_type_, dtype_>> &&
-                           a_vector_of<vector_type_, dtype_of<vector_type_, dtype_>>;
+concept an_operand_of = a_numeric_dtype<dtype_of<vector_type_, dtype_>> &&
+                        a_vector_of<vector_type_, dtype_of<vector_type_, dtype_>>;
 
 /** Containers that hand out their storage values as one checked span, like the tensors. */
 template <typename operand_type_>
@@ -2148,28 +2148,28 @@ constexpr bool is_row_major(matrix_type_ const &matrix) noexcept {
  *
  *  Because the scales are a real reduced-shape tensor, slicing reuses the tensor machinery and
  *  slices both components in lockstep; a last-axis, column, range is divided by @c block_size.
- *  Encode / decode / transcode all go through <tt>cast()</tt> in <tt>cast.hpp</tt>; @c scaled_tensor itself is
- *  pure storage and never calls a kernel. The struct-of-arrays layout is exactly the NVFP4/MXFP8
- *  GPU representation — <tt>elements()</tt> and <tt>block_scales()</tt> each export a DLPack / CUDA-array
- *  interface for zero-copy access.
+ *  Encode / decode / transcode all go through <tt>cast()</tt> in <tt>cast.hpp</tt>;
+ *  @c block_scaled_tensor itself is pure storage and never calls a kernel.
+ *  The struct-of-arrays layout is exactly the NVFP4/MXFP8 GPU representation — <tt>elements()</tt>
+ *  and <tt>block_scales()</tt> each export a DLPack / CUDA-array interface for zero-copy access.
  *
  *  Shape convention: <tt>elements()</tt> reports the @b logical shape @b [rows,columns] because its value
  *  type is the sub-byte-aware packed scalar, e.g. @c e2m1x2_t, so <tt>extent(last)</tt> is the element
  *  count even though storage is packed. Array-protocol bindings without a sub-byte scalar — the
- *  Python <tt>ScaledTensor.elements</tt> ndarray, Rust's packed slice — instead expose the @b packed byte
- *  shape @b [rows,columns] with the column extent scaled by element_bits/8, same bytes, reported
- *  per their type system.
+ *  Python <tt>BlockScaledTensor.elements</tt> ndarray, Rust's packed slice — instead expose the @b packed
+ *  byte shape @b [rows,columns] with the column extent scaled by element_bits/8, same bytes,
+ *  reported per their type system.
  *
  *  @tparam format_ Block-scaled format tag of @c types.hpp: @c nvfp4_t, @c mxfp4_t, … @c mxint8_t.
  */
 template <typename format_, std::size_t max_rank_ = 8>
-struct scaled_tensor_view;
+struct block_scaled_tensor_view;
 template <typename format_, std::size_t max_rank_ = 8>
-struct scaled_tensor_span;
+struct block_scaled_tensor_span;
 
 /** Non-owning, immutable view of a block-scaled tensor. */
 template <typename format_, std::size_t max_rank_>
-struct scaled_tensor_view {
+struct block_scaled_tensor_view {
     using value_type = format_;
     using code_type = typename format_::element_t;
     using scale_type = typename format_::scale_t;
@@ -2186,21 +2186,21 @@ struct scaled_tensor_view {
     shape_storage_<max_rank_> elements_shape_ {};
     shape_storage_<max_rank_> block_scales_shape_ {};
 
-    constexpr scaled_tensor_view(cref_type const &tensor, element_view_type elements,
-                                 scale_view_type block_scales) noexcept
+    constexpr block_scaled_tensor_view(cref_type const &tensor, element_view_type elements,
+                                       scale_view_type block_scales) noexcept
         : operand_(tensor), elements_shape_(elements.shape()), block_scales_shape_(block_scales.shape()) {
         operand_.elements = elements.raw_values_data();
         operand_.scales = block_scales.raw_values_data();
     }
 
   public:
-    constexpr scaled_tensor_view() noexcept = default;
+    constexpr block_scaled_tensor_view() noexcept = default;
 
     /** Borrows both planes and the optional NVFP4 multiplier for the lifetime of every queued use.
      *  A null multiplier denotes one. On a device, supply storage the device can read. */
-    constexpr scaled_tensor_view(element_view_type elements, scale_view_type block_scales,
-                                 f32_t const *tensor_scale = nullptr) noexcept
-        : scaled_tensor_view(cref_type {}, elements, block_scales) {
+    constexpr block_scaled_tensor_view(element_view_type elements, scale_view_type block_scales,
+                                       f32_t const *tensor_scale = nullptr) noexcept
+        : block_scaled_tensor_view(cref_type {}, elements, block_scales) {
         if constexpr (format_::has_tensor_scale()) operand_.tensor_scale = tensor_scale ? &tensor_scale->raw_ : nullptr;
     }
 
@@ -2273,13 +2273,13 @@ struct scaled_tensor_view {
 
     /** Slice along the leading axis, rank-reducing; shares the per-tensor scale. */
     template <std::integral index_type_>
-    constexpr scaled_tensor_view slice_leading(index_type_ i) const noexcept {
+    constexpr block_scaled_tensor_view slice_leading(index_type_ i) const noexcept {
         return {operand_, elements().slice_leading(i), block_scales().slice_leading(i)};
     }
 
     /** Row access, an alias for @c slice_leading. */
     template <std::integral index_type_>
-    constexpr scaled_tensor_view row(index_type_ i) const noexcept {
+    constexpr block_scaled_tensor_view row(index_type_ i) const noexcept {
         return slice_leading(i);
     }
 
@@ -2290,7 +2290,7 @@ struct scaled_tensor_view {
      *  offsets stay integral and land on container boundaries, essential for packed sub-byte
      *  elements. Returns an empty view otherwise; materialize sub-block ranges with <tt>cast()</tt> first.
      */
-    constexpr scaled_tensor_view columns(size_type start, size_type stop) const noexcept {
+    constexpr block_scaled_tensor_view columns(size_type start, size_type stop) const noexcept {
         auto r = rank();
         if (r == 0 || stop <= start || !fills_whole_values_<format_>(start) || !fills_whole_values_<format_>(stop))
             return {};
@@ -2314,9 +2314,9 @@ struct scaled_tensor_view {
 
     /** Forward iterator over leading-axis row views. */
     struct row_iterator_t {
-        scaled_tensor_view parent;
+        block_scaled_tensor_view parent;
         size_type index;
-        constexpr scaled_tensor_view operator*() const noexcept { return parent.row(index); }
+        constexpr block_scaled_tensor_view operator*() const noexcept { return parent.row(index); }
         constexpr row_iterator_t &operator++() noexcept {
             ++index;
             return *this;
@@ -2326,7 +2326,7 @@ struct scaled_tensor_view {
 
     /** Leading-axis rows borrow the same per-tensor scale. */
     struct rows_views_t {
-        scaled_tensor_view parent;
+        block_scaled_tensor_view parent;
         constexpr row_iterator_t begin() const noexcept { return {parent, 0}; }
         constexpr row_iterator_t end() const noexcept { return {parent, parent.extent(0)}; }
     };
@@ -2336,13 +2336,13 @@ struct scaled_tensor_view {
 
 /** Non-owning, mutable span of a block-scaled tensor, a write target for <tt>cast()</tt>. */
 template <typename format_, std::size_t max_rank_>
-struct scaled_tensor_span {
+struct block_scaled_tensor_span {
     using format_type = format_;
     using code_type = typename format_::element_t;
     using scale_type = typename format_::scale_t;
     using element_span_type = tensor_span<code_type, max_rank_>;
     using scale_span_type = tensor_span<scale_type, max_rank_>;
-    using view_type = scaled_tensor_view<format_, max_rank_>;
+    using view_type = block_scaled_tensor_view<format_, max_rank_>;
     using size_type = std::size_t;
 
     static constexpr size_type block_size = format_::dimensions_per_value();
@@ -2353,9 +2353,9 @@ struct scaled_tensor_span {
     f32_t *tensor_scale_ = nullptr;
 
   public:
-    constexpr scaled_tensor_span() noexcept = default;
-    constexpr scaled_tensor_span(element_span_type elements, scale_span_type block_scales,
-                                 f32_t *tensor_scale = nullptr) noexcept
+    constexpr block_scaled_tensor_span() noexcept = default;
+    constexpr block_scaled_tensor_span(element_span_type elements, scale_span_type block_scales,
+                                       f32_t *tensor_scale = nullptr) noexcept
         : elements_(elements), block_scales_(block_scales), tensor_scale_(tensor_scale) {}
 
     constexpr size_type rank() const noexcept { return elements_.rank(); }
@@ -2408,14 +2408,14 @@ struct scaled_tensor_span {
 /** Owning, allocating block-scaled tensor. */
 template <typename format_, typename element_allocator_ = aligned_allocator<typename format_::element_t>,
           typename scale_allocator_ = aligned_allocator<typename format_::scale_t>, std::size_t max_rank_ = 8>
-struct scaled_tensor {
+struct block_scaled_tensor {
     using format_type = format_;
     using code_type = typename format_::element_t;
     using scale_type = typename format_::scale_t;
     using element_tensor_type = tensor<code_type, element_allocator_, max_rank_>;
     using scale_tensor_type = tensor<scale_type, scale_allocator_, max_rank_>;
-    using view_type = scaled_tensor_view<format_, max_rank_>;
-    using span_type = scaled_tensor_span<format_, max_rank_>;
+    using view_type = block_scaled_tensor_view<format_, max_rank_>;
+    using span_type = block_scaled_tensor_span<format_, max_rank_>;
     using size_type = std::size_t;
 
     static constexpr size_type block_size = format_::dimensions_per_value();
@@ -2425,15 +2425,15 @@ struct scaled_tensor {
     scale_tensor_type block_scales_;
     f32_t tensor_scale_ = 1.0f;
 
-    scaled_tensor(element_tensor_type elements, scale_tensor_type block_scales, f32_t tensor_scale) noexcept
+    block_scaled_tensor(element_tensor_type elements, scale_tensor_type block_scales, f32_t tensor_scale) noexcept
         : elements_(std::move(elements)), block_scales_(std::move(block_scales)), tensor_scale_(tensor_scale) {}
 
   public:
-    scaled_tensor() noexcept = default;
-    scaled_tensor(scaled_tensor &&) noexcept = default;
-    scaled_tensor &operator=(scaled_tensor &&) noexcept = default;
-    scaled_tensor(scaled_tensor const &) = delete;
-    scaled_tensor &operator=(scaled_tensor const &) = delete;
+    block_scaled_tensor() noexcept = default;
+    block_scaled_tensor(block_scaled_tensor &&) noexcept = default;
+    block_scaled_tensor &operator=(block_scaled_tensor &&) noexcept = default;
+    block_scaled_tensor(block_scaled_tensor const &) = delete;
+    block_scaled_tensor &operator=(block_scaled_tensor const &) = delete;
 
     /**
      *  @brief Factory: allocate an uninitialized block-scaled tensor with the given extents.
@@ -2446,10 +2446,10 @@ struct scaled_tensor {
      *  @par Statuses:
      *  - @c unexpected_dimensions_k A bad rank or an unaligned last extent.
      */
-    static expected<scaled_tensor> uninitialized(size_type const *extents, size_type rank,
-                                                 element_allocator_ element_alloc = {},
-                                                 scale_allocator_ scale_alloc = {}) noexcept {
-        scaled_tensor failure(element_tensor_type(element_alloc), scale_tensor_type(scale_alloc), 1.0f);
+    static expected<block_scaled_tensor> uninitialized(size_type const *extents, size_type rank,
+                                                       element_allocator_ element_alloc = {},
+                                                       scale_allocator_ scale_alloc = {}) noexcept {
+        block_scaled_tensor failure(element_tensor_type(element_alloc), scale_tensor_type(scale_alloc), 1.0f);
         if (rank == 0 || rank > max_rank_ || !fills_whole_values_<format_>(extents[rank - 1]))
             return {std::move(failure), status_t::unexpected_dimensions_k};
         size_type scale_extents[max_rank_];
@@ -2460,13 +2460,14 @@ struct scaled_tensor {
         if (!elements) return {std::move(failure), elements.status};
         auto block_scales = scale_tensor_type::uninitialized(scale_extents, rank, scale_alloc);
         if (!block_scales) return {std::move(failure), block_scales.status};
-        return {scaled_tensor(std::move(elements.value), std::move(block_scales.value), 1.0f), status_t::success_k};
+        return {block_scaled_tensor(std::move(elements.value), std::move(block_scales.value), 1.0f),
+                status_t::success_k};
     }
 
     /** Allocate from an @p extents list; see the pointer overload for the failure statuses. */
-    static expected<scaled_tensor> uninitialized(std::initializer_list<size_type> extents,
-                                                 element_allocator_ element_alloc = {},
-                                                 scale_allocator_ scale_alloc = {}) noexcept {
+    static expected<block_scaled_tensor> uninitialized(std::initializer_list<size_type> extents,
+                                                       element_allocator_ element_alloc = {},
+                                                       scale_allocator_ scale_alloc = {}) noexcept {
         return uninitialized(extents.begin(), extents.size(), element_alloc, scale_alloc);
     }
 
@@ -2478,17 +2479,17 @@ struct scaled_tensor {
      *  - @c unexpected_dimensions_k @p block_scales isn't shaped like @p elements with the last
      *    extent divided by @c block_size.
      */
-    static expected<scaled_tensor> from_components(element_tensor_type elements, scale_tensor_type block_scales,
-                                                   f32_t tensor_scale = 1.0f) noexcept {
+    static expected<block_scaled_tensor> from_components(element_tensor_type elements, scale_tensor_type block_scales,
+                                                         f32_t tensor_scale = 1.0f) noexcept {
         size_type const rank = elements.rank();
         bool shaped = rank != 0 && block_scales.rank() == rank &&
                       elements.extent(rank - 1) == block_scales.extent(rank - 1) * block_size;
         for (size_type d = 0; shaped && d + 1 < rank; ++d) shaped = elements.extent(d) == block_scales.extent(d);
         if (!shaped)
-            return {scaled_tensor(element_tensor_type(elements.get_allocator()),
-                                  scale_tensor_type(block_scales.get_allocator()), 1.0f),
+            return {block_scaled_tensor(element_tensor_type(elements.get_allocator()),
+                                        scale_tensor_type(block_scales.get_allocator()), 1.0f),
                     status_t::unexpected_dimensions_k};
-        return {scaled_tensor(std::move(elements), std::move(block_scales), tensor_scale), status_t::success_k};
+        return {block_scaled_tensor(std::move(elements), std::move(block_scales), tensor_scale), status_t::success_k};
     }
 
     constexpr size_type rank() const noexcept { return elements_.rank(); }
@@ -2552,7 +2553,7 @@ struct scaled_tensor {
     }
 
     /** Swap contents: both component tensors and the per-tensor scale. */
-    constexpr void swap(scaled_tensor &other) noexcept {
+    constexpr void swap(block_scaled_tensor &other) noexcept {
         elements_.swap(other.elements_);
         block_scales_.swap(other.block_scales_);
         using std::swap;
@@ -2597,7 +2598,7 @@ struct scaled_tensor {
  *  @tparam block_scaled_type_ Block-scaled format tag of @c types.hpp, like @c nvfp4_t.
  */
 template <typename block_scaled_type_>
-struct scaled_matrix_view {
+struct block_scaled_matrix_view {
     using format_type = block_scaled_type_;
     using cref_type = typename block_scaled_type_::cref_t;
     using size_type = std::size_t;
@@ -2615,9 +2616,9 @@ struct scaled_matrix_view {
     size_type row_stride_bytes_ = 0;
 
   public:
-    constexpr scaled_matrix_view() noexcept = default;
-    constexpr scaled_matrix_view(cref_type first, size_type rows, size_type columns,
-                                 size_type row_stride_bytes) noexcept
+    constexpr block_scaled_matrix_view() noexcept = default;
+    constexpr block_scaled_matrix_view(cref_type first, size_type rows, size_type columns,
+                                       size_type row_stride_bytes) noexcept
         : first_(first), rows_(rows), columns_(columns), row_stride_bytes_(row_stride_bytes) {}
 
     /** The first row, as a kernel's operand pointer reads it. */

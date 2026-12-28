@@ -83,7 +83,7 @@ constexpr bool attention_rows_supported_(tokens_type_ const &tokens) noexcept {
 
 /** Block-scaled tokens may have padding between rows, but their heads are back to back. */
 template <a_block_scaled_dtype format_, std::size_t max_rank_>
-constexpr bool attention_rows_supported_(scaled_tensor_view<format_, max_rank_> const &tokens) noexcept {
+constexpr bool attention_rows_supported_(block_scaled_tensor_view<format_, max_rank_> const &tokens) noexcept {
     return tokens.rank() == 3 && tokens.is_packed() && attention_rows_supported_(tokens.block_scales());
 }
 

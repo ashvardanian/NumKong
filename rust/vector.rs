@@ -13,7 +13,7 @@
 //! `none_set` / `all_set` directly so the bit-reduction spelling matches the
 //! [`crate::reduce::BitwiseReductionsOps`] trait used on tensor containers.
 //!
-//! All types use [`StorageElement`] as their element bound, with sub-byte types such as i4x2, u4x2,
+//! All types use [`PlainDType`] as their element bound, with sub-byte types such as i4x2, u4x2,
 //! and u1x8 supported via `get`/`set` and iterators.
 //!
 //! # Python-style signed indexing
@@ -55,7 +55,7 @@ use core::{marker::PhantomData, ptr::NonNull};
 
 use crate::{
     tensor::{Allocator, CopyFrom, Error, Fill, GLOBAL, Global, Tensor, alloc_block, alloc_filled, layout_for},
-    types::{DimMut, DimRef, FloatConvertible, NumberLike, StorageElement},
+    types::{DimMut, DimRef, FloatConvertible, NumberLike, PlainDType},
 };
 
 // region: VectorIndex — Signed Indexing
@@ -288,11 +288,11 @@ impl<'a> BitRefMut<'a> {
 
 /// Owning, non-resizable, SIMD-aligned vector.
 ///
-/// Size is fixed at construction. Uses [`StorageElement`] for element types, including sub-byte
+/// Size is fixed at construction. Uses [`PlainDType`] for element types, including sub-byte
 /// packed types via `Scalar::dimensions_per_value()`.
 ///
 /// Read and write dimensions with `get`/`set`, which return errors rather than panic, or iterators.
-pub struct Vector<Scalar: StorageElement, Alloc: Allocator = Global> {
+pub struct Vector<Scalar: PlainDType, Alloc: Allocator = Global> {
     /// Pointer to the allocated buffer, typed as `Scalar` for alignment.
     data: NonNull<Scalar>,
     /// Number of logical dimensions. Storage size is derived as
@@ -305,10 +305,10 @@ pub struct Vector<Scalar: StorageElement, Alloc: Allocator = Global> {
     alloc: Alloc,
 }
 
-unsafe impl<Scalar: StorageElement + Send, Alloc: Allocator + Send> Send for Vector<Scalar, Alloc> {}
-unsafe impl<Scalar: StorageElement + Sync, Alloc: Allocator + Sync> Sync for Vector<Scalar, Alloc> {}
+unsafe impl<Scalar: PlainDType + Send, Alloc: Allocator + Send> Send for Vector<Scalar, Alloc> {}
+unsafe impl<Scalar: PlainDType + Sync, Alloc: Allocator + Sync> Sync for Vector<Scalar, Alloc> {}
 
-impl<Scalar: StorageElement, Alloc: Allocator> Drop for Vector<Scalar, Alloc> {
+impl<Scalar: PlainDType, Alloc: Allocator> Drop for Vector<Scalar, Alloc> {
     fn drop(&mut self) {
         if self.capacity == 0 {
             return;
@@ -322,7 +322,7 @@ impl<Scalar: StorageElement, Alloc: Allocator> Drop for Vector<Scalar, Alloc> {
 }
 
 /// Rejects `dims` unless it counts dimensions, a multiple of the values per byte.
-fn ensure_whole_values<Scalar: StorageElement>(dims: usize) -> Result<(), Error> {
+fn ensure_whole_values<Scalar: PlainDType>(dims: usize) -> Result<(), Error> {
     if !dims.is_multiple_of(Scalar::dimensions_per_value()) {
         return Err(Error::InvalidShape {
             axis: 0,
@@ -333,7 +333,7 @@ fn ensure_whole_values<Scalar: StorageElement>(dims: usize) -> Result<(), Error>
     Ok(())
 }
 
-impl<Scalar: StorageElement, Alloc: Allocator> Vector<Scalar, Alloc> {
+impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     /// Construct a vector from raw parts, taking ownership of the allocation.
     ///
     /// # Safety
@@ -658,7 +658,7 @@ impl<Scalar: StorageElement, Alloc: Allocator> Vector<Scalar, Alloc> {
     }
 }
 
-impl<Scalar: StorageElement, Alloc: Allocator> Vector<Scalar, Alloc> {
+impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     /// Convert this vector into a 1D tensor, transferring ownership without copying.
     pub fn into_tensor<const MAX_RANK: usize>(self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error> {
         if MAX_RANK == 0 {
@@ -678,7 +678,7 @@ impl<Scalar: StorageElement, Alloc: Allocator> Vector<Scalar, Alloc> {
     }
 }
 
-impl<Scalar: StorageElement> Vector<Scalar, Global> {
+impl<Scalar: PlainDType> Vector<Scalar, Global> {
     /// Create a zero-initialized vector with the global allocator.
     pub fn zeros(dims: usize) -> Result<Self, Error> {
         Self::zeros_in(dims, Global)
@@ -723,7 +723,7 @@ impl<Scalar: StorageElement> Vector<Scalar, Global> {
     }
 }
 
-impl<Scalar: StorageElement + Clone, Alloc: Allocator + Clone> Vector<Scalar, Alloc> {
+impl<Scalar: PlainDType + Clone, Alloc: Allocator + Clone> Vector<Scalar, Alloc> {
     /// Clone this vector, returning an error on allocation failure.
     #[allow(clippy::should_implement_trait)]
     pub fn clone(&self) -> Result<Self, Error> {
@@ -746,7 +746,7 @@ impl<Scalar: StorageElement + Clone, Alloc: Allocator + Clone> Vector<Scalar, Al
     }
 }
 
-impl<Scalar: StorageElement> Default for Vector<Scalar, Global> {
+impl<Scalar: PlainDType> Default for Vector<Scalar, Global> {
     fn default() -> Self {
         Self { data: NonNull::dangling(), dims: 0, capacity: 0, alloc: Global }
     }
@@ -771,7 +771,7 @@ impl<Scalar: StorageElement> Default for Vector<Scalar, Global> {
 /// which offers the same striding semantics plus element writes. Both types support the
 /// [`VectorIndex`] trait, so `view.get(0_usize)`, `view.get(-1_i32)`, and friends all resolve via
 /// the same Python-style rules.
-pub struct VectorView<'a, Scalar: StorageElement, Alloc = Global> {
+pub struct VectorView<'a, Scalar: PlainDType, Alloc = Global> {
     data: *const Scalar,
     dims: usize,
     stride: isize,
@@ -780,17 +780,17 @@ pub struct VectorView<'a, Scalar: StorageElement, Alloc = Global> {
     _marker: PhantomData<&'a Scalar>,
 }
 
-unsafe impl<'a, Scalar: StorageElement + Sync, Alloc: Sync> Send for VectorView<'a, Scalar, Alloc> {}
-unsafe impl<'a, Scalar: StorageElement + Sync, Alloc: Sync> Sync for VectorView<'a, Scalar, Alloc> {}
+unsafe impl<'a, Scalar: PlainDType + Sync, Alloc: Sync> Send for VectorView<'a, Scalar, Alloc> {}
+unsafe impl<'a, Scalar: PlainDType + Sync, Alloc: Sync> Sync for VectorView<'a, Scalar, Alloc> {}
 
-impl<'a, Scalar: StorageElement, Alloc> Clone for VectorView<'a, Scalar, Alloc> {
+impl<'a, Scalar: PlainDType, Alloc> Clone for VectorView<'a, Scalar, Alloc> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<'a, Scalar: StorageElement, Alloc> Copy for VectorView<'a, Scalar, Alloc> {}
+impl<'a, Scalar: PlainDType, Alloc> Copy for VectorView<'a, Scalar, Alloc> {}
 
-impl<'a, Scalar: StorageElement> VectorView<'a, Scalar> {
+impl<'a, Scalar: PlainDType> VectorView<'a, Scalar> {
     /// Create a view from a raw pointer, dimension count, and byte stride, reporting [`Global`]
     /// as its allocator.
     ///
@@ -804,7 +804,7 @@ impl<'a, Scalar: StorageElement> VectorView<'a, Scalar> {
     }
 }
 
-impl<'a, Scalar: StorageElement, Alloc: Allocator> VectorView<'a, Scalar, Alloc> {
+impl<'a, Scalar: PlainDType, Alloc: Allocator> VectorView<'a, Scalar, Alloc> {
     /// Like [`VectorView::from_raw_parts`], reporting `allocator` as the view's allocator.
     ///
     /// # Safety
@@ -951,7 +951,7 @@ impl<'a, Scalar: StorageElement, Alloc: Allocator> VectorView<'a, Scalar, Alloc>
 /// [`VectorSpan::as_view`] + [`VectorView::rev`], and Python-style slicing through their view
 /// projection. The `'a` lifetime mirrors the owner of the underlying memory, and Rust's borrow
 /// checker prevents aliasing a single span with any other reference for the duration of `'a`.
-pub struct VectorSpan<'a, Scalar: StorageElement, Alloc = Global> {
+pub struct VectorSpan<'a, Scalar: PlainDType, Alloc = Global> {
     data: *mut Scalar,
     dims: usize,
     stride: isize,
@@ -960,10 +960,10 @@ pub struct VectorSpan<'a, Scalar: StorageElement, Alloc = Global> {
     _marker: PhantomData<&'a mut Scalar>,
 }
 
-unsafe impl<'a, Scalar: StorageElement + Send, Alloc: Sync> Send for VectorSpan<'a, Scalar, Alloc> {}
-unsafe impl<'a, Scalar: StorageElement + Sync, Alloc: Sync> Sync for VectorSpan<'a, Scalar, Alloc> {}
+unsafe impl<'a, Scalar: PlainDType + Send, Alloc: Sync> Send for VectorSpan<'a, Scalar, Alloc> {}
+unsafe impl<'a, Scalar: PlainDType + Sync, Alloc: Sync> Sync for VectorSpan<'a, Scalar, Alloc> {}
 
-impl<'a, Scalar: StorageElement> VectorSpan<'a, Scalar> {
+impl<'a, Scalar: PlainDType> VectorSpan<'a, Scalar> {
     /// Create a mutable view from a raw pointer, dimension count, and byte stride, reporting
     /// [`Global`] as its allocator.
     ///
@@ -1039,7 +1039,7 @@ impl<'a, Scalar: StorageElement> VectorSpan<'a, Scalar> {
     }
 }
 
-impl<'a, Scalar: StorageElement, Alloc: Allocator> VectorSpan<'a, Scalar, Alloc> {
+impl<'a, Scalar: PlainDType, Alloc: Allocator> VectorSpan<'a, Scalar, Alloc> {
     /// Like [`VectorSpan::from_raw_parts`], reporting `allocator` as the span's allocator.
     ///
     /// # Safety
@@ -1266,7 +1266,7 @@ impl<'a, Alloc: Allocator> VectorSpan<'a, u1x8, Alloc> {
 
 // region: Fill / CopyFrom Implementations
 
-impl<Scalar: StorageElement, Alloc: Allocator> Fill<Scalar> for Vector<Scalar, Alloc> {
+impl<Scalar: PlainDType, Alloc: Allocator> Fill<Scalar> for Vector<Scalar, Alloc> {
     fn fill_zeros(&mut self) {
         let storage_count = Scalar::dimensions_to_values(self.dims);
         if storage_count == 0 {
@@ -1306,7 +1306,7 @@ impl<Scalar: StorageElement, Alloc: Allocator> Fill<Scalar> for Vector<Scalar, A
     }
 }
 
-impl<Scalar: StorageElement, Alloc: Allocator> CopyFrom<&[Scalar]> for Vector<Scalar, Alloc> {
+impl<Scalar: PlainDType, Alloc: Allocator> CopyFrom<&[Scalar]> for Vector<Scalar, Alloc> {
     fn copy_from(&mut self, source: &[Scalar]) -> Result<(), Error> {
         let storage_count = Scalar::dimensions_to_values(self.dims);
         if source.len() != storage_count {
@@ -1322,7 +1322,7 @@ impl<Scalar: StorageElement, Alloc: Allocator> CopyFrom<&[Scalar]> for Vector<Sc
     }
 }
 
-impl<'a, Scalar: StorageElement, Alloc: Allocator> Fill<Scalar> for VectorSpan<'a, Scalar, Alloc> {
+impl<'a, Scalar: PlainDType, Alloc: Allocator> Fill<Scalar> for VectorSpan<'a, Scalar, Alloc> {
     fn fill_zeros(&mut self) {
         let storage_count = Scalar::dimensions_to_values(self.dims);
         if storage_count == 0 {
@@ -1385,7 +1385,7 @@ impl<'a, Scalar: StorageElement, Alloc: Allocator> Fill<Scalar> for VectorSpan<'
     }
 }
 
-impl<'a, 'b, Scalar: StorageElement, Alloc: Allocator, SourceAlloc: Allocator>
+impl<'a, 'b, Scalar: PlainDType, Alloc: Allocator, SourceAlloc: Allocator>
     CopyFrom<&'b VectorView<'_, Scalar, SourceAlloc>> for VectorSpan<'a, Scalar, Alloc>
 {
     fn copy_from(&mut self, source: &'b VectorView<'_, Scalar, SourceAlloc>) -> Result<(), Error> {
@@ -1581,7 +1581,7 @@ impl<'a, Scalar: FloatConvertible, Alloc: Allocator> IntoIterator for &'a mut Ve
 
 // region: AsRef
 
-impl<Scalar: StorageElement, Alloc: Allocator> AsRef<[Scalar]> for Vector<Scalar, Alloc> {
+impl<Scalar: PlainDType, Alloc: Allocator> AsRef<[Scalar]> for Vector<Scalar, Alloc> {
     fn as_ref(&self) -> &[Scalar] {
         self.as_slice()
     }
