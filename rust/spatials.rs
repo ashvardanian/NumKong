@@ -3656,9 +3656,10 @@ mod tests {
             let stream = CpuStream::default();
             stream.scope(|scope| vectors.angulars_symmetric_into_on(&mut gram_matrix, scope)).unwrap();
             assert_eq!(gram_matrix.shape(), &[num_vectors, num_vectors]);
+            let gram_values = gram_matrix.as_slice();
             for i in 0..num_vectors {
                 for j in i..num_vectors {
-                    let value = gram_matrix.as_slice()[i * num_vectors + j];
+                    let value = gram_values[i * num_vectors + j];
                     assert!(value.to_f64().abs() <= tolerance, "angular symmetric [{i},{j}]: {}", value.to_f64());
                 }
             }
@@ -3704,9 +3705,10 @@ mod tests {
             let stream = CpuStream::default();
             stream.scope(|scope| vectors.euclideans_symmetric_into_on(&mut gram_matrix, scope)).unwrap();
             assert_eq!(gram_matrix.shape(), &[num_vectors, num_vectors]);
+            let gram_values = gram_matrix.as_slice();
             for i in 0..num_vectors {
                 for j in i..num_vectors {
-                    let value = gram_matrix.as_slice()[i * num_vectors + j];
+                    let value = gram_values[i * num_vectors + j];
                     assert!(value.to_f64().abs() <= tolerance, "euclidean symmetric [{i},{j}]: {}", value.to_f64());
                 }
             }

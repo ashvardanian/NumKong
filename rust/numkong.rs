@@ -483,7 +483,7 @@ mod tests {
         let packed_targets = DotsPackedMatrix::new(&targets).unwrap();
         let products = queries.dots_packed(&packed_targets).unwrap();
         assert_eq!(products.shape(), &[2, 3]);
-        assert!((products.as_slice()[0] - 4.0).abs() < 0.01);
+        assert!((products.flat(0_usize).unwrap() - 4.0).abs() < 0.01);
     }
 }
 

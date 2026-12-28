@@ -133,9 +133,9 @@ def test_trigonometry_holds_at_zero(capabilities, ndim: int, dtype: str):
     cos_values = list(nk.cos(zeros_vector, capabilities=capabilities))
     atan_values = list(nk.atan(zeros_vector, capabilities=capabilities))
     for i in range(ndim):
-        assert abs(sin_values[i]) < NUMKONG_ATOL, f"sin(0)[{i}]={sin_values[i]}"
-        assert abs(cos_values[i] - 1.0) < NUMKONG_ATOL, f"cos(0)[{i}]={cos_values[i]}"
-        assert abs(atan_values[i]) < NUMKONG_ATOL, f"atan(0)[{i}]={atan_values[i]}"
+        assert abs(sin_values[i]) < NUMKONG_ATOL, f"sin(0) at {i} = {sin_values[i]}"
+        assert abs(cos_values[i] - 1.0) < NUMKONG_ATOL, f"cos(0) at {i} = {cos_values[i]}"
+        assert abs(atan_values[i]) < NUMKONG_ATOL, f"atan(0) at {i} = {atan_values[i]}"
 
 
 @pytest.mark.parametrize("dtype", ALGEBRAIC_DTYPES)
@@ -148,9 +148,9 @@ def test_trigonometry_holds_at_right_angles(capabilities, ndim: int, dtype: str)
     cos_values = list(nk.cos(half_pi, capabilities=capabilities))
     atan_one = list(nk.atan(ones_vector, capabilities=capabilities))
     for i in range(ndim):
-        assert abs(sin_values[i] - 1.0) < NUMKONG_ATOL, f"sin(pi/2)[{i}]={sin_values[i]}"
-        assert abs(cos_values[i]) < NUMKONG_ATOL, f"cos(pi/2)[{i}]={cos_values[i]}"
-        assert abs(atan_one[i] - math.pi / 4) < NUMKONG_ATOL, f"atan(1)[{i}]={atan_one[i]}"
+        assert abs(sin_values[i] - 1.0) < NUMKONG_ATOL, f"sin(pi/2) at {i} = {sin_values[i]}"
+        assert abs(cos_values[i]) < NUMKONG_ATOL, f"cos(pi/2) at {i} = {cos_values[i]}"
+        assert abs(atan_one[i] - math.pi / 4) < NUMKONG_ATOL, f"atan(1) at {i} = {atan_one[i]}"
 
 
 @pytest.mark.parametrize("dtype", ALGEBRAIC_DTYPES)

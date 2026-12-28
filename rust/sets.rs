@@ -1107,18 +1107,18 @@ mod tests {
 
         let output = a.dots_packed(&b_packed).unwrap();
         assert_eq!(output.shape(), &[4, 16]);
-        assert_eq!(output.as_slice()[0], 64);
+        assert_eq!(*output.flat(0_usize).unwrap(), 64);
 
         let c_h = a.hammings_packed(&b_packed).unwrap();
         assert_eq!(c_h.shape(), &[4, 16]);
-        assert_eq!(c_h.as_slice()[0], 0);
+        assert_eq!(*c_h.flat(0_usize).unwrap(), 0);
         let mut c_h_into = Tensor::<u32>::full(&[4, 16], 0u32).unwrap();
         a.hammings_packed_into(&b_packed, &mut c_h_into.span()).unwrap();
         assert_eq!(c_h.as_slice(), c_h_into.as_slice());
 
         let c_j = a.jaccards_packed(&b_packed).unwrap();
         assert_eq!(c_j.shape(), &[4, 16]);
-        assert!(c_j.as_slice()[0].abs() < 1e-5);
+        assert!(c_j.flat(0_usize).unwrap().abs() < 1e-5);
         let mut c_j_into = Tensor::<f32>::full(&[4, 16], f32::NAN).unwrap();
         a.jaccards_packed_into(&b_packed, &mut c_j_into.span()).unwrap();
         assert_slices_close(c_j_into.as_slice(), c_j.as_slice(), "jaccards_packed_into");
@@ -1131,18 +1131,18 @@ mod tests {
 
         let gram = a.view().dots_symmetric().unwrap();
         assert_eq!(gram.shape(), &[4, 4]);
-        assert_eq!(gram.as_slice()[0], 64);
+        assert_eq!(*gram.flat(0_usize).unwrap(), 64);
 
         let gram_h = a.hammings_symmetric().unwrap();
         assert_eq!(gram_h.shape(), &[4, 4]);
-        assert_eq!(gram_h.as_slice()[0], 0);
+        assert_eq!(*gram_h.flat(0_usize).unwrap(), 0);
         let mut gram_h_into = Tensor::<u32>::full(&[4, 4], 0u32).unwrap();
         a.view().hammings_symmetric_into(&mut gram_h_into.span()).unwrap();
         assert_upper_triangle_close(gram_h_into.as_slice(), gram_h.as_slice(), 4, "hammings");
 
         let gram_j = a.jaccards_symmetric().unwrap();
         assert_eq!(gram_j.shape(), &[4, 4]);
-        assert!(gram_j.as_slice()[0].abs() < 1e-5);
+        assert!(gram_j.flat(0_usize).unwrap().abs() < 1e-5);
         let mut gram_j_into = Tensor::<f32>::full(&[4, 4], f32::NAN).unwrap();
         a.view().jaccards_symmetric_into(&mut gram_j_into.span()).unwrap();
         assert_upper_triangle_close(gram_j_into.as_slice(), gram_j.as_slice(), 4, "jaccards");

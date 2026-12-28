@@ -524,20 +524,20 @@ def test_add_and_multiply_follow_strides_and_shapes(
         return result_numkong
 
     # Vector-Vector
-    a = make_random((6,), first_dtype, np_rng)[0]
-    b = make_random((6,), second_dtype, np_rng)[0]
+    a, _ = make_random((6,), first_dtype, np_rng)
+    b, _ = make_random((6,), second_dtype, np_rng)
     o = np.zeros(6).astype(output_dtype)
     validate(a, b, o)
 
     # Larger Vector-Vector
-    a = make_random((47,), first_dtype, np_rng)[0]
-    b = make_random((47,), second_dtype, np_rng)[0]
+    a, _ = make_random((47,), first_dtype, np_rng)
+    b, _ = make_random((47,), second_dtype, np_rng)
     o = np.zeros(47).astype(output_dtype)
     validate(a, b, o)
 
     # Much larger Vector-Vector
-    a = make_random((247,), first_dtype, np_rng)[0]
-    b = make_random((247,), second_dtype, np_rng)[0]
+    a, _ = make_random((247,), first_dtype, np_rng)
+    b, _ = make_random((247,), second_dtype, np_rng)
     o = np.zeros(247).astype(output_dtype)
     validate(a, b, o)
 
@@ -554,45 +554,45 @@ def test_add_and_multiply_follow_strides_and_shapes(
     validate(second_np_dt.type(5), b, o)
 
     # Matrix-Matrix
-    a = make_random((10, 47), first_dtype, np_rng)[0]
-    b = make_random((10, 47), second_dtype, np_rng)[0]
+    a, _ = make_random((10, 47), first_dtype, np_rng)
+    b, _ = make_random((10, 47), second_dtype, np_rng)
     o = np.zeros((10, 47)).astype(output_dtype)
     validate(a, b, o)
 
     # Strided Matrix-Matrix
-    a_extended = make_random((10, 47), first_dtype, np_rng)[0]
-    b_extended = make_random((10, 47), second_dtype, np_rng)[0]
+    a_extended, _ = make_random((10, 47), first_dtype, np_rng)
+    b_extended, _ = make_random((10, 47), second_dtype, np_rng)
     a = a_extended[::2, 1:]
     b = b_extended[1::2, :-1]
     o = np.zeros((5, 46)).astype(output_dtype)
     validate(a, b, o)
 
     # Strided Matrix-Matrix with reverse order
-    a_extended = make_random((10, 47), first_dtype, np_rng)[0]
-    b_extended = make_random((10, 47), second_dtype, np_rng)[0]
+    a_extended, _ = make_random((10, 47), first_dtype, np_rng)
+    b_extended, _ = make_random((10, 47), second_dtype, np_rng)
     a = a_extended[::-2, 1:]
     b = b_extended[1::2, -2::-1]
     o = np.zeros((5, 46)).astype(output_dtype)
     validate(a, b, o)
 
     # Shape mismatch errors
-    a = make_random((10, 47), first_dtype, np_rng)[0]
-    b = make_random((10, 46), second_dtype, np_rng)[0]
+    a, _ = make_random((10, 47), first_dtype, np_rng)
+    b, _ = make_random((10, 46), second_dtype, np_rng)
     with pytest.raises(ValueError, match="could not be broadcast together"):
         baseline_kernel(a, b)
     with pytest.raises(ValueError, match="shapes don't match"):
         simd_kernel(a, b, capabilities=capabilities)
 
-    a = make_random((6, 2, 3), first_dtype, np_rng)[0]
-    b = make_random((6, 6), second_dtype, np_rng)[0]
+    a, _ = make_random((6, 2, 3), first_dtype, np_rng)
+    b, _ = make_random((6, 6), second_dtype, np_rng)
     with pytest.raises(ValueError, match="could not be broadcast together"):
         baseline_kernel(a, b)
     with pytest.raises(ValueError, match="ranks don't match"):
         simd_kernel(a, b, capabilities=capabilities)
 
     # Broadcasting not supported
-    a = make_random((4, 7, 5, 3), first_dtype, np_rng)[0]
-    b = make_random((1, 1, 1, 1), second_dtype, np_rng)[0]
+    a, _ = make_random((4, 7, 5, 3), first_dtype, np_rng)
+    b, _ = make_random((1, 1, 1, 1), second_dtype, np_rng)
     with pytest.raises(ValueError, match="shapes don't match"):
         simd_kernel(a, b, capabilities=capabilities)
 
@@ -625,7 +625,7 @@ def test_add_and_multiply_broadcast_scalars(capabilities, ndim: int, dtype: str,
     assert_allclose(result, expected, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
 
     # Scalar-Vector
-    a = np_rng.standard_normal(1).astype(first_dtype)[0]
+    a = np.dtype(first_dtype).type(np_rng.standard_normal())
     b = np_rng.standard_normal(ndim).astype(second_dtype)
     expected = baseline_kernel(a, b)
     result = np.array(simd_kernel(a, b, capabilities=capabilities))
@@ -633,7 +633,7 @@ def test_add_and_multiply_broadcast_scalars(capabilities, ndim: int, dtype: str,
 
     # Vector-Scalar
     a = np_rng.standard_normal(ndim).astype(first_dtype)
-    b = np_rng.standard_normal(1).astype(second_dtype)[0]
+    b = np.dtype(second_dtype).type(np_rng.standard_normal())
     expected = baseline_kernel(a, b)
     result = np.array(simd_kernel(a, b, capabilities=capabilities))
     assert_allclose(result, expected, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
@@ -715,7 +715,8 @@ def test_scale_holds_at_zero_and_negative_coefficients(
     # out= into a non-contiguous 1D buffer is written correctly — the N-D walker honors strides
     # (consistent with add/multiply). Stride only matters when there is more than one element.
     if ndim > 1:
-        strided_out = np.zeros(ndim * 2, dtype=dtype)[::2]
+        spaced_out = np.zeros(ndim * 2, dtype=dtype)
+        strided_out = spaced_out[::2]
         assert simd_kernel(a, alpha=alpha, beta=beta, out=strided_out, capabilities=capabilities) is None
         assert_allclose(
             strided_out,
@@ -853,7 +854,8 @@ def test_blend_reads_and_writes_numpy_buffers(dtype: str, np_rng: np.random.Gene
         nk.blend(a, b, alpha=alpha, beta=beta, out=np.zeros(49, dtype=dtype))
 
     # out= into a non-contiguous 1D buffer is written correctly — the N-D walker honors strides
-    strided_out = np.zeros(100, dtype=dtype)[::2]
+    spaced_out = np.zeros(100, dtype=dtype)
+    strided_out = spaced_out[::2]
     assert nk.blend(a, b, alpha=alpha, beta=beta, out=strided_out) is None
     assert_allclose(strided_out, expected)
 
@@ -866,7 +868,7 @@ def test_add_of_twos_and_threes_is_five(capabilities, ndim: int, dtype: str):
     b = nk.full((ndim,), 3.0, dtype=dtype)
     result = list(nk.add(a, b, capabilities=capabilities))
     for i in range(ndim):
-        assert abs(result[i] - 5.0) < NUMKONG_ATOL, f"add(2,3)[{i}] = {result[i]}"
+        assert abs(result[i] - 5.0) < NUMKONG_ATOL, f"add(2,3) at {i} = {result[i]}"
 
 
 @pytest.mark.parametrize("dtype", ALGEBRAIC_DTYPES)
@@ -877,7 +879,7 @@ def test_multiply_of_twos_and_threes_is_six(capabilities, ndim: int, dtype: str)
     b = nk.full((ndim,), 3.0, dtype=dtype)
     result = list(nk.multiply(a, b, capabilities=capabilities))
     for i in range(ndim):
-        assert abs(result[i] - 6.0) < NUMKONG_ATOL, f"multiply(2,3)[{i}] = {result[i]}"
+        assert abs(result[i] - 6.0) < NUMKONG_ATOL, f"multiply(2,3) at {i} = {result[i]}"
 
 
 @pytest.mark.parametrize("dtype", ALGEBRAIC_DTYPES)
@@ -887,7 +889,7 @@ def test_scale_by_one_is_the_identity(capabilities, ndim: int, dtype: str):
     input_vector = nk.full((ndim,), 7.5, dtype=dtype)
     result = list(nk.scale(input_vector, alpha=1.0, beta=0.0, capabilities=capabilities))
     for i in range(ndim):
-        assert abs(result[i] - 7.5) < NUMKONG_ATOL, f"scale(7.5, 1, 0)[{i}] = {result[i]}"
+        assert abs(result[i] - 7.5) < NUMKONG_ATOL, f"scale(7.5, 1, 0) at {i} = {result[i]}"
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -961,7 +963,7 @@ def test_rmsnorm_matches_the_float64_reference(
     columns = shape[1] // groups
     x_raw, x_base = make_random(shape, dtype, np_rng)
     nk_x = make_nk(x_raw, dtype)
-    gamma = make_random((columns,), "float32", np_rng)[0] if with_gamma else None
+    gamma, _ = make_random((columns,), "float32", np_rng) if with_gamma else (None, None)
 
     result = nk.rmsnorm(nk_x, gamma, groups=groups, epsilon=1e-6, capabilities=capabilities)
     y = np.asarray(result if dtype == "float32" else result.astype("float32"))
@@ -1049,7 +1051,7 @@ def test_strided_out_of_another_dtype_is_scattered(capabilities, kernel: str, se
     assert not surrounding[:, 1].any(), "writeback spilled into the neighbouring column"
 
     # Reversed view exercises the negative-stride path.
-    reversed_out = np.zeros(6, dtype=np.float64)[::-1]
+    reversed_out = np.flip(np.zeros(6, dtype=np.float64))
     simd_kernel(first, second, out=reversed_out, capabilities=capabilities)
     assert_allclose(reversed_out, expected.astype(np.float64), atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
 
@@ -1095,9 +1097,9 @@ def test_packed_out_must_be_contiguous(dtype: str, distinct_values: int):
     nk.add(first, 0, out=packed_out)
     assert_allclose(np.asarray(nk.astype(packed_out, "uint8")), first, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
 
-    rows = np.stack([first, first])
+    rows, spaced_out = np.stack([first, first]), nk.zeros((4, first.size), dtype=dtype)
     with pytest.raises(ValueError, match="C-contiguous"):
-        nk.add(rows, 0, out=nk.zeros((4, first.size), dtype=dtype)[::2])
+        nk.add(rows, 0, out=spaced_out[::2])
 
 
 def baseline_swiglu_gradients(gate, up, y_gradient, gate_scale, output_scale):
@@ -1119,7 +1121,9 @@ def test_swiglu_gradients_land_in_fused_slices(capabilities, dtype, with_up, thr
     rows, columns = 257, 72
     gate_raw, gate_base = make_random((rows, columns), dtype, np_rng)
     with pytest.raises(ValueError):  # strides reach the kernel as byte counts, never negative
-        nk.swiglu_gradients(np.zeros((rows, columns), np.float32)[::-1], None, np.zeros((rows, columns), np.float32))
+        nk.swiglu_gradients(
+            np.flipud(np.zeros((rows, columns), np.float32)), None, np.zeros((rows, columns), np.float32)
+        )
     up_raw, up_base = make_random((rows, columns), dtype, np_rng) if with_up else (None, None)
     y_gradient = np_rng.standard_normal((rows, columns)).astype(np.float32)
     fused = np.full((rows, 2 * columns), np.nan, dtype=np.float32)
@@ -1166,7 +1170,7 @@ def test_rmsnorm_gradients_match_the_float64_reference(
     rows, width = 600, 96
     columns = width // groups
     x_raw, x_base = make_random((rows, width), dtype, np_rng)
-    gamma = make_random((columns,), "float32", np_rng)[0] if with_gamma else None
+    gamma, _ = make_random((columns,), "float32", np_rng) if with_gamma else (None, None)
     y_gradient = np_rng.standard_normal((rows, width)).astype(np.float32)
     x_gradient, gamma_gradient = nk.rmsnorm_gradients(
         make_nk(x_raw, dtype), gamma, y_gradient, groups=groups, epsilon=1e-6, capabilities=capabilities
@@ -1231,7 +1235,7 @@ def test_cross_entropy_matches_the_float64_reference(capabilities, dtype, classe
     kept = targets >= 0
     expected_losses = np.where(kept, log_sum_exp - logits_base[np.arange(rows), np.maximum(targets, 0)], 0.0)
     expected_gradient = np.exp(logits_base - log_sum_exp[:, None])
-    expected_gradient[np.arange(rows)[kept], targets[kept]] -= 1.0
+    expected_gradient[np.flatnonzero(kept), targets[kept]] -= 1.0
     expected_gradient[~kept] = 0.0
     expected_gradient /= rows
 
@@ -1285,8 +1289,13 @@ def test_elementwise_threads_stay_within_tolerance(capabilities, kernel: str, np
         shared_storage = [np_rng.standard_normal(300 * 70 + 69).astype(np.float32)]
         shared_storage.append(shared_storage[0].copy())
         for storage, threads in zip(shared_storage, (1, 4)):
-            nk.scale(storage[:21000].reshape(300, 70)[:, ::-1], alpha=2.0, beta=1.0,
-                     out=storage[69:].reshape(300, 70), threads=threads)
+            nk.scale(
+                np.fliplr(storage[:21000].reshape(300, 70)),
+                alpha=2.0,
+                beta=1.0,
+                out=storage[69:].reshape(300, 70),
+                threads=threads,
+            )
         assert_allclose(shared_storage[1], shared_storage[0])
         read_only = np.zeros((300, 70), dtype=np.float32)
         read_only.flags.writeable = False
@@ -1368,7 +1377,7 @@ def cross_entropy_baseline(logits, targets):
     picked = np.where(kept, targets, 0).astype(np.int64)
     target_logits = logits[np.arange(rows), picked] if columns else np.zeros(rows)
     gradient = np.exp(logits - log_sum_exp[:, None])
-    gradient[np.arange(rows)[kept], picked[kept]] -= 1.0
+    gradient[np.flatnonzero(kept), picked[kept]] -= 1.0
     gradient[~kept] = 0.0
     return np.where(kept, log_sum_exp - target_logits, 0.0), gradient
 
@@ -1389,10 +1398,10 @@ def test_training_verbs_refuse_or_match_over_random_views(capabilities, verb: st
     floats = pool if dtype == "float32" else random_pool(rng, "float32")
     rows, columns = int(rng.choice([0, 1, 3, 7])), int(rng.choice([0, 1, 5, 16, 33]))
     first, second = random_view(rng, pool, rows, columns), random_view(rng, pool, rows, columns)
-    gradient, gain = random_view(rng, floats, rows, columns), random_view(rng, floats, 1, columns)[0]
+    gradient, (gain, *_) = random_view(rng, floats, rows, columns), random_view(rng, floats, 1, columns)
     out = first if rng.random() < 0.1 else random_view(rng, floats, rows, columns)
-    spare, gain_gradient = random_view(rng, floats, rows, columns), random_view(rng, floats, 1, columns)[0]
-    losses = random_view(rng, floats, 1, rows)[0]
+    spare, (gain_gradient, *_) = random_view(rng, floats, rows, columns), random_view(rng, floats, 1, columns)
+    losses, *_ = random_view(rng, floats, 1, rows)
     targets = rng.integers(-1, columns + 2, rows).astype(str(rng.choice(["int32", "uint32", "int64"])))
     up = second if verb == "swiglu" else None
     calls = {
@@ -1442,13 +1451,13 @@ def test_training_verbs_refuse_or_match_over_random_views(capabilities, verb: st
         assert_refused_or_matching(
             calls[verb],
             [first, targets],
-            lambda logits, targets: cross_entropy_baseline(logits, targets)[:1],
+            cross_entropy_baseline,
             lambda _: [losses],
         )
     else:
         assert_refused_or_matching(
             calls[verb],
             [first, targets],
-            lambda logits, targets: cross_entropy_baseline(logits, targets)[::-1],
+            lambda logits, targets: tuple(reversed(cross_entropy_baseline(logits, targets))),
             lambda _: [out, losses],
         )

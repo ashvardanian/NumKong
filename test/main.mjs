@@ -270,7 +270,7 @@ test("Packed GEMM (dotsPacked)", () => {
   const matB = numkong.Matrix.fromTypedArray(bData, 5, 3, numkong.DType.F32);
 
   const packed = numkong.dotsPack(matB);
-  assert.deepStrictEqual(packed.shape(), { columns: 5, depth: 3 });
+  assert.deepStrictEqual(packed.shape, { columns: 5, depth: 3 });
 
   const result = numkong.dotsPacked(matA, packed);
   assert.strictEqual(result.rows, 4);
@@ -318,7 +318,7 @@ test("Matmul gradients (dotsPackTransposed, dotsPackedGradients)", () => {
   const b = numkong.Matrix.fromTypedArray(new numkong.BFloat16Array([1, 0, 2, 0, 1, 1]), 2, 3, numkong.DType.BF16);
   const cGradient = numkong.Matrix.fromTypedArray(new Float32Array([1, 2, 3, 4]), 2, 2);
   const packed = numkong.dotsPackTransposed(b);
-  assert.deepStrictEqual(packed.shape(), { columns: 3, depth: 2 });
+  assert.deepStrictEqual(packed.shape, { columns: 3, depth: 2 });
   const { aGradient, bGradient } = numkong.dotsPackedGradients(a, packed, cGradient);
   assert.deepStrictEqual(Array.from(aGradient.toTypedArray()), [1, 2, 4, 3, 4, 10]);
   assert.deepStrictEqual(Array.from(bGradient.toTypedArray()), [13, 17, 21, 18, 24, 30]);

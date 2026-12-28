@@ -338,7 +338,7 @@ func dotsPackedGradients(dtype C.nk_dtype_t, a unsafe.Pointer, length int, bTran
 			return err
 		}
 		if workspace.device.fastest_bytes != 0 {
-			scratch = unsafe.Pointer(&alignedBytes(workspace.device.fastest_bytes)[0])
+			scratch = unsafe.Pointer(unsafe.SliceData(alignedBytes(workspace.device.fastest_bytes)))
 		}
 		return statusError(C.nk_dots_packed_gradients_bf16_best(cGradientValues, (*C.nk_bf16_t)(a), bGradientValues,
 			m, n, k, n*4, k*2, k*4, scratch, workspace.device.fastest_bytes, C.nk_cap_cpus_k, nil))
@@ -352,7 +352,7 @@ func dotsPackedGradients(dtype C.nk_dtype_t, a unsafe.Pointer, length int, bTran
 			return err
 		}
 		if workspace.device.fastest_bytes != 0 {
-			scratch = unsafe.Pointer(&alignedBytes(workspace.device.fastest_bytes)[0])
+			scratch = unsafe.Pointer(unsafe.SliceData(alignedBytes(workspace.device.fastest_bytes)))
 		}
 		return statusError(C.nk_dots_packed_gradients_f16_best(cGradientValues, (*C.nk_f16_t)(a), bGradientValues,
 			m, n, k, n*4, k*2, k*4, scratch, workspace.device.fastest_bytes, C.nk_cap_cpus_k, nil))

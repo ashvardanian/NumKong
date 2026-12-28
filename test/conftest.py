@@ -39,7 +39,7 @@ def pytest_report_header() -> list[str]:
     return [
         f"NumKong {nk.__version__} from {nk.__file__}",
         f"- Seed: {SETTINGS.seed}, scale: {SETTINGS.scale:g}",
-        f"- Capabilities: {nk.capabilities_enabled_cpu()!r}",
+        f"- Capabilities: {nk.capabilities_enabled_cpu!r}",
         f"- In QEMU: {str(SETTINGS.in_qemu).lower()}",
         f"- Repetitions: {SETTINGS.repetitions}",
         f"- Dims: {','.join(map(str, SETTINGS.dims))}",

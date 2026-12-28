@@ -188,7 +188,7 @@ func kernel(_ kernel: Kernel) throws {
     let a = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6], rows: 2, columns: 3)
     let b = try Tensor<Float32>.fromArray([7, 8, 9, 1, 0, 1], rows: 2, columns: 3)
     let packed = try b.packForDots()
-    #expect(try packed.shape() == DotsPackedShape(columns: 2, depth: 3))
+    #expect(try packed.shape == DotsPackedShape(columns: 2, depth: 3))
     #expect(packed.withBytes { $0.byteCount } > 0)
     let result = try a.dotsPacked(packed)
     #expect((result.rows, result.columns) == (2, 2))
@@ -222,8 +222,8 @@ func kernel(_ kernel: Kernel) throws {
     let packed = try Tensor<Float32>.zeros(rows: 2, columns: 3).packForDots()
     for (depth, columns) in [(4, 2), (3, 3)] {
         let a = try Tensor<Float32>.zeros(rows: 1, columns: depth)
-        var span = try Tensor<Float64>.zeros(rows: 1, columns: columns).span()
-        #expect { try dotsPacked(a.view(), packed, &span) } throws: {
+        var span = try Tensor<Float64>.zeros(rows: 1, columns: columns).span
+        #expect { try dotsPacked(a.view, packed, &span) } throws: {
             ($0 as? NumKong.Error)?.status == .unexpectedDimensions
         }
     }
@@ -270,7 +270,7 @@ func kernel(_ kernel: Kernel) throws {
 @Test func maxSimFloat32() throws {
     let t = try Tensor<Float32>.fromArray([1, 0, 0, 0, 0, 1, 0, 0], rows: 2, columns: 4)
     let packed = try t.maxSimPack()
-    #expect(try packed.shape() == MaxSimPackedShape(vectors: 2, depth: 4))
+    #expect(try packed.shape == MaxSimPackedShape(vectors: 2, depth: 4))
     #expect(packed.withBytes { $0.byteCount } > 0)
     #expect(try packed.score(packed).isFinite)
 }
@@ -279,11 +279,13 @@ func kernel(_ kernel: Kernel) throws {
     let c = newYorkLondon
     let newYork = try HaversinesPackedMatrix(latitudes: [c[0]].span, longitudes: [c[1]].span)
     let london = try HaversinesPackedMatrix(latitudes: [c[2]].span, longitudes: [c[3]].span)
-    #expect(try london.shape() == GeospatialPackedShape(points: 1))
-    #expect(abs(try newYork.haversinesPacked(london)[0, 0] - 5_570_000) <= 5_000)
+    #expect(try london.shape == GeospatialPackedShape(points: 1))
+    let greatCircle = try newYork.haversinesPacked(london)
+    #expect(abs(greatCircle[0, 0] - 5_570_000) <= 5_000)
     let newYorkEllipsoid = try VincentysPackedMatrix(latitudes: [c[0]].span, longitudes: [c[1]].span)
     let londonEllipsoid = try VincentysPackedMatrix(latitudes: [c[2]].span, longitudes: [c[3]].span)
-    #expect(abs(try newYorkEllipsoid.vincentysPacked(londonEllipsoid)[0, 0] - 5_585_000) <= 20_000)
+    let geodesic = try newYorkEllipsoid.vincentysPacked(londonEllipsoid)
+    #expect(abs(geodesic[0, 0] - 5_585_000) <= 20_000)
     var refused = false
     do { _ = try HaversinesPackedMatrix(latitudes: [c[0]].span, longitudes: [Float64]().span) } catch { refused = true }
     #expect(refused)

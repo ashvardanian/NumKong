@@ -279,9 +279,9 @@ NUMKONG_INLINE nk_attention_append_task_t nk_attention_append_task_serial_(
     nk_size_t const count = append_counts[task.segment], spare = task.slot_positions - task.length;
     task.rows = count < spare ? count : spare;
     nk_size_t const plane_bytes = nk_size_round_up_to_multiple_(task.slot_positions, position_multiple) * unit_bytes;
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_(key_value_packed);
     task.keys_plane = (nk_byte_t *)key_value_packed + sizeof(*header) +
-                      nk_attention_pack_directory_size_(segment_count) +
-                      nk_attention_packed_payload_offsets_(key_value_packed)[task.segment] +
+                      nk_attention_pack_directory_size_(segment_count) + payload_offsets[task.segment] +
                       task.key_value_head * plane_bytes;
     task.values_plane = task.keys_plane + key_value_head_count * plane_bytes;
     return task;

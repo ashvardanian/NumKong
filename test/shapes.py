@@ -119,7 +119,7 @@ def reference_hausdorff(a: np.ndarray, b: np.ndarray) -> float:
         return 0.0 if len(a) == len(b) else math.inf
     best = math.inf
     for signs in FLIP_SIGNS:
-        forward, backward = directed_hausdorff(a, b * signs)[0], directed_hausdorff(b * signs, a)[0]
+        (forward, *_), (backward, *_) = directed_hausdorff(a, b * signs), directed_hausdorff(b * signs, a)
         best = min(best, max(forward, backward))
     return best
 
@@ -306,7 +306,7 @@ def test_wassersteinprocrustes_equals_kabsch(capabilities, np_rng: np.random.Gen
     rotations = rotations_buffer(a_packed, b_packed)
     distances = nk.wassersteinprocrustes_packed(a_packed, b_packed, rotations=rotations, capabilities=capabilities)
     rotation, root_sum_squares = Rotation.align_vectors(a - a.mean(axis=0), b - b.mean(axis=0))
-    assert_allclose(float(np.asarray(distances)[0, 0]), root_sum_squares / math.sqrt(len(a)), atol=0, rtol=2e-5)
+    assert_allclose(float(distances[0, 0]), root_sum_squares / math.sqrt(len(a)), atol=0, rtol=2e-5)
     assert_allclose(rotations[0, 0], rotation.as_matrix(), atol=1e-6, rtol=0)
 
 
@@ -328,7 +328,7 @@ def test_wassersteinprocrustes_stays_below_rdkit_best_rms(capabilities, np_rng: 
         nk.shapes_pack(*concatenated(perturbed), dtype="float32"),
         capabilities=capabilities,
     )
-    assert float(np.asarray(distances)[0, 0]) <= best_rms + 1e-6
+    assert float(distances[0, 0]) <= best_rms + 1e-6
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -345,7 +345,7 @@ def test_gromovwassersteins_end_no_worse_than_pot(capabilities, np_rng: np.rando
     )
     weights = np.full(12, 1.0 / 12)
     loss = ot.gromov.gromov_wasserstein2(cdist(a, a), cdist(b, b), weights, weights, loss_fun="square_loss")
-    assert float(np.asarray(distances)[0, 0]) <= 0.5 * math.sqrt(max(loss, 0.0)) + 1e-6
+    assert float(distances[0, 0]) <= 0.5 * math.sqrt(max(loss, 0.0)) + 1e-6
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -412,8 +412,8 @@ def test_rotations_superpose_rigid_copies(capabilities, kind: str, dtype: str, n
     a_packed, b_packed = nk.shapes_pack(*concatenated(a), dtype=dtype), nk.shapes_pack(*concatenated(b), dtype=dtype)
     rotations = rotations_buffer(a_packed, b_packed)
     distances = KINDS[kind](a_packed, b_packed, rotations=rotations, capabilities=capabilities)
-    assert_allclose(float(np.asarray(distances)[0, 0]), 0.0, atol=INPUT_TOLERANCES[dtype], rtol=0)
-    a_centroid, b_centroid = np.asarray(a_packed.centroids)[0], np.asarray(b_packed.centroids)[0]
+    assert_allclose(float(distances[0, 0]), 0.0, atol=INPUT_TOLERANCES[dtype], rtol=0)
+    (a_centroid,), (b_centroid,) = np.asarray(a_packed.centroids), np.asarray(b_packed.centroids)
     superposed = (b - b_centroid) @ rotations[0, 0].T.astype(np.float64) + a_centroid
     assert_allclose(superposed, a[order], atol=INPUT_TOLERANCES[dtype], rtol=0)
 
@@ -436,8 +436,10 @@ def test_normalized_packs_ignore_size(capabilities, dtype: str, np_rng: np.rando
     )
     plain = nk.shapes_pack(*concatenated(a), dtype=dtype), nk.shapes_pack(*concatenated(b), dtype=dtype)
     for kind, kernel in KINDS.items():
-        assert float(np.asarray(kernel(*normalized, capabilities=capabilities))[0, 0]) <= tolerance, kind
-        assert float(np.asarray(kernel(*plain, capabilities=capabilities))[0, 0]) > tolerance * scales[1], kind
+        scaled_away = kernel(*normalized, capabilities=capabilities)
+        scaled_apart = kernel(*plain, capabilities=capabilities)
+        assert float(scaled_away[0, 0]) <= tolerance, kind
+        assert float(scaled_apart[0, 0]) > tolerance * scales[1], kind
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -475,7 +477,7 @@ def test_packed_poses_are_the_input_moments(dtype: str, np_rng: np.random.Genera
     ):
         assert_allclose(centroid, cloud.mean(axis=0), atol=tolerance, rtol=0)
         assert_allclose(np.linalg.norm(frame), 1.0, atol=1e-12 if dtype == "float32" else 1e-6, rtol=0)
-        moments = np.sort(np.linalg.eigvalsh(coordinates.T @ coordinates / len(coordinates)))[::-1]
+        moments = np.flip(np.linalg.eigvalsh(coordinates.T @ coordinates / len(coordinates)))
         assert_allclose(spread, moments, atol=tolerance, rtol=tolerance)
         assert np.all(np.diff(spread) <= 0)
         assert_allclose(max_radius, np.linalg.norm(coordinates, axis=1).max(), atol=tolerance, rtol=0)
@@ -506,7 +508,8 @@ def test_shapes_pack_picks_its_dtype(np_rng: np.random.Generator):
     assert nk.shapes_pack(*concatenated(cloud.astype(np.float16))).dtype == "float16"
     assert nk.shapes_pack(*concatenated(cloud.astype(np.float32)), dtype="float16").dtype == "float16"
     assert nk.shapes_pack(*concatenated(cloud.astype(np.float16), cloud), dtype="float32").dtype == "float32"
-    strided = np.repeat(cloud, 2, axis=0)[::2]
+    spaced = np.repeat(cloud, 2, axis=0)
+    strided = spaced[::2]
     strided_packed, contiguous_packed = (
         nk.shapes_pack(strided, np.array([0, 6], dtype=np.uint32)),
         nk.shapes_pack(*concatenated(cloud)),
@@ -550,11 +553,12 @@ def test_copy_keeps_the_distances(kind: str, np_rng: np.random.Generator):
     """`copy` moves the packs into unified memory that outlives its source, and it scores as it did."""
     packed = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, points) for points in (3, 8, 21)]))
     expected = np.asarray(KINDS[kind](packed, packed))
-    copied = packed.copy(capabilities=nk.capabilities_enabled_cpu())
+    copied = packed.copy(capabilities=nk.capabilities_enabled_cpu)
     del packed
     gc.collect()
     assert_allclose(np.asarray(KINDS[kind](copied, copied)), expected)
-    assert_allclose(np.asarray(KINDS[kind](copied, copied, rows_begin=1))[1:], expected[1:])
+    from_second_row = np.asarray(KINDS[kind](copied, copied, rows_begin=1))
+    assert_allclose(from_second_row[1:], expected[1:])
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -567,9 +571,9 @@ def test_copy_refuses_what_it_cannot_place(np_rng: np.random.Generator):
     with pytest.raises(TypeError):
         packed.copy()
     with pytest.raises(TypeError):
-        packed.copy(nk.capabilities_enabled_cpu(), capabilities=nk.capabilities_enabled_cpu())
+        packed.copy(nk.capabilities_enabled_cpu, capabilities=nk.capabilities_enabled_cpu)
     with pytest.raises(TypeError):
-        packed.copy(nk.capabilities_enabled_cpu(), 0)
+        packed.copy(nk.capabilities_enabled_cpu, 0)
     with pytest.raises(TypeError):
         packed.copy(capabilities="gpu")
 
@@ -578,20 +582,20 @@ def test_copy_refuses_what_it_cannot_place(np_rng: np.random.Generator):
 def test_unified_tensors_stay_fixed():
     """`copy(capabilities=)` keeps the values, its views keep the block alive, and its storage never moves."""
     source = nk.zeros((2, 3), dtype="float32")
-    np.asarray(source)[:] = 7.0
-    unified = source.copy(capabilities=nk.capabilities_enabled_cpu())
+    np.asarray(source).fill(7.0)
+    unified = source.copy(capabilities=nk.capabilities_enabled_cpu)
     view = unified[1]
     del source, unified
     gc.collect()
     np.testing.assert_array_equal(np.asarray(view), np.full(3, 7.0, dtype=np.float32))
 
-    unified = nk.zeros((2, 3), dtype="float32").copy(capabilities=nk.capabilities_enabled_cpu())
+    unified = nk.zeros((2, 3), dtype="float32").copy(capabilities=nk.capabilities_enabled_cpu)
     with pytest.raises(BufferError):
         unified.resize(3, 2)
     with pytest.raises(BufferError):
         unified.reserve(64)
     with pytest.raises(TypeError):
-        unified.copy(out=nk.zeros((2, 3), dtype="float32"), capabilities=nk.capabilities_enabled_cpu())
+        unified.copy(out=nk.zeros((2, 3), dtype="float32"), capabilities=nk.capabilities_enabled_cpu)
     with pytest.raises(RuntimeError):
         unified.copy(capabilities=1 << 59)
     assert unified.copy().reserve(64) is None
@@ -679,7 +683,7 @@ def test_metal_rotations_superpose(kind: str, np_rng: np.random.Generator):
     rotations = nk.zeros((1, 1, 3, 3), dtype="float32").copy(capabilities=gpu)
     KINDS[kind](a, b, out=out, rotations=rotations, capabilities=gpu, **metal_call_arguments(kind, a, gpu))
     nk.synchronize(gpu)
-    rotation_found = np.asarray(rotations)[0, 0].astype(np.float64)
+    rotation_found = np.asarray(rotations, dtype=np.float64).reshape(3, 3)
     centered_cloud, centered_moved = (
         points.astype(np.float64) - points.astype(np.float64).mean(0) for points in (cloud, moved)
     )
@@ -694,13 +698,13 @@ def test_metal_stream_joins_and_keeps_borrows(np_rng: np.random.Generator):
     stream = nk.stream_init_metal(0)
     _, heap, packs, out = metal_operands(np_rng, "chamfers", stream=stream)
     expected = np.asarray(nk.chamfers_packed(heap, heap, capabilities=nk.Capability.SERIAL))
-    np.asarray(out)[:] = -1.0
+    np.asarray(out).fill(-1.0)
     nk.chamfers_packed(packs, packs, out=out, capabilities=gpu, stream=stream)
     nk.synchronize(gpu, stream=stream)
     assert_allclose(np.asarray(out), expected, atol=METAL_TOLERANCES["chamfers"])
 
     # Metal retains what a command uses, so nothing here dangles before the join
-    np.asarray(out)[:] = -1.0
+    np.asarray(out).fill(-1.0)
     nk.chamfers_packed(packs, packs, out=out, capabilities=gpu, stream=stream)
     del packs
     gc.collect()
@@ -753,8 +757,9 @@ def test_shapes_refuse_malformed_inputs(np_rng: np.random.Generator):
         nk.chamfers_packed(single, single, rotations=np.zeros((1, 1, 3, 3)))
     with pytest.raises(ValueError, match="rotations must be a writable"):
         nk.chamfers_packed(single, single, rotations=np.zeros((1, 2, 3, 3), dtype=np.float32))
+    spaced = np.zeros((1, 1, 3, 6), dtype=np.float32)
     with pytest.raises(ValueError, match="rotations must be a writable"):
-        nk.chamfers_packed(single, single, rotations=np.zeros((1, 1, 3, 6), dtype=np.float32)[..., ::2])
+        nk.chamfers_packed(single, single, rotations=spaced[..., ::2])
     read_only = np.zeros((1, 1, 3, 3), dtype=np.float32)
     read_only.flags.writeable = False
     with pytest.raises(BufferError):
@@ -855,7 +860,7 @@ def test_rmsds_match_kabsch(capabilities, dtype: str, np_rng: np.random.Generato
     )
     _, root_sum_squares = Rotation.align_vectors(a - a.mean(axis=0), b - b.mean(axis=0))
     expected = root_sum_squares / math.sqrt(len(a))
-    assert_allclose(float(np.asarray(distances)[0, 0]), expected, atol=INPUT_TOLERANCES[dtype], rtol=0)
+    assert_allclose(float(distances[0, 0]), expected, atol=INPUT_TOLERANCES[dtype], rtol=0)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

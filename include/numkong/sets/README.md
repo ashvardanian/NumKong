@@ -25,15 +25,15 @@ import numpy as np
 def hammings_packed(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     dots = np.array([[np.unpackbits(np.bitwise_and(ai, bj)).sum()
                       for bj in b] for ai in a])
-    a_pop = np.array([np.unpackbits(ai).sum() for ai in a])[:, None]
-    b_pop = np.array([np.unpackbits(bj).sum() for bj in b])[None, :]
+    a_pop = np.expand_dims([np.unpackbits(ai).sum() for ai in a], 1)
+    b_pop = np.expand_dims([np.unpackbits(bj).sum() for bj in b], 0)
     return a_pop + b_pop - 2 * dots
 
 def jaccards_packed(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     dots = np.array([[np.unpackbits(np.bitwise_and(ai, bj)).sum()
                       for bj in b] for ai in a])
-    a_pop = np.array([np.unpackbits(ai).sum() for ai in a])[:, None]
-    b_pop = np.array([np.unpackbits(bj).sum() for bj in b])[None, :]
+    a_pop = np.expand_dims([np.unpackbits(ai).sum() for ai in a], 1)
+    b_pop = np.expand_dims([np.unpackbits(bj).sum() for bj in b], 0)
     union = a_pop + b_pop - dots
     return np.where(union > 0, 1.0 - dots / union, 0.0)
 ```

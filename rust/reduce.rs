@@ -1546,16 +1546,16 @@ mod tests {
 
         let (sum_axis0, sumsq_axis0) = a_even.moments_axis(0, KeepDims::Collapse).unwrap();
         assert_eq!(sum_axis0.shape(), &[2]);
-        assert!((sum_axis0.as_slice()[0] - 12.0).abs() < 1e-6);
-        assert!((sum_axis0.as_slice()[1] - 18.0).abs() < 1e-6);
-        assert!((sumsq_axis0.as_slice()[0] - 80.0).abs() < 1e-6);
-        assert!((sumsq_axis0.as_slice()[1] - 140.0).abs() < 1e-6);
+        assert!((sum_axis0.flat(0_usize).unwrap() - 12.0).abs() < 1e-6);
+        assert!((sum_axis0.flat(1_usize).unwrap() - 18.0).abs() < 1e-6);
+        assert!((sumsq_axis0.flat(0_usize).unwrap() - 80.0).abs() < 1e-6);
+        assert!((sumsq_axis0.flat(1_usize).unwrap() - 140.0).abs() < 1e-6);
 
         let sum_axis1_keep = a_even.sum_axis(-1_i32, KeepDims::Keep).unwrap();
         assert_eq!(sum_axis1_keep.shape(), &[3, 1]);
-        assert!((sum_axis1_keep.as_slice()[0] - 2.0).abs() < 1e-6);
-        assert!((sum_axis1_keep.as_slice()[1] - 10.0).abs() < 1e-6);
-        assert!((sum_axis1_keep.as_slice()[2] - 18.0).abs() < 1e-6);
+        assert!((sum_axis1_keep.flat(0_usize).unwrap() - 2.0).abs() < 1e-6);
+        assert!((sum_axis1_keep.flat(1_usize).unwrap() - 10.0).abs() < 1e-6);
+        assert!((sum_axis1_keep.flat(2_usize).unwrap() - 18.0).abs() < 1e-6);
 
         let MinMaxResult {
             min_value: min_axis0,

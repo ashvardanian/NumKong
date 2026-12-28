@@ -4127,9 +4127,10 @@ mod tests {
             assert_eq!(gram_matrix.shape(), &[num_vectors, num_vectors], "shape @ ({num_vectors},{depth})");
             let expected = depth as f64;
             let tolerance = Scalar::atol() + Scalar::rtol() * expected.abs();
+            let gram_values = gram_matrix.as_slice();
             for i in 0..num_vectors {
                 for j in i..num_vectors {
-                    let value = gram_matrix.as_slice()[i * num_vectors + j];
+                    let value = gram_values[i * num_vectors + j];
                     assert!(
                         (value.to_f64() - expected).abs() <= tolerance,
                         "({num_vectors},{depth})[{i},{j}]: {} vs {expected}",
@@ -4294,11 +4295,12 @@ mod tests {
         let c_gradient = Tensor::<f32>::from_slice(&c_data, &[rows, columns]).unwrap();
         let b_gradient = a.dots_packed_gradients(&c_gradient).unwrap();
         assert_eq!(b_gradient.shape(), &[columns, depth]);
+        let b_values = b_gradient.as_slice();
         for column in 0..columns {
             for index in 0..depth {
                 let expected: f32 =
                     (0..rows).map(|row| c_data[row * columns + column] * a_data[row * depth + index]).sum();
-                assert_eq!(b_gradient.as_slice()[column * depth + index], expected, "dB[{column}][{index}]");
+                assert_eq!(b_values[column * depth + index], expected, "dB[{column}][{index}]");
             }
         }
     }

@@ -654,12 +654,13 @@ def test_moments_along_axes_matches_numpy(dtype, result_dtype, shape, axes, keep
 def test_moments_with_strided_input(axis):
     """Accept signed input and negative strides, with distinct sum and square dtypes."""
     values = np.arange(-30, 30, dtype=np.int16).reshape(3, 4, 5)
-    view = values[:, ::-1, ::2]
+    tensor = nk.Tensor(values)
+    view, tensor_view = values[:, ::-1, ::2], tensor[:, ::-1, ::2]
     expected_sum = view.sum(axis=axis, dtype=np.int64)
     expected_squares = (view.astype(np.int64) ** 2).sum(axis=axis, dtype=np.uint64)
     for result in (
         nk.moments(view, axis=axis),
-        nk.Tensor(values)[:, ::-1, ::2].moments(axis=axis),
+        tensor_view.moments(axis=axis),
     ):
         sums, squares = map(np.asarray, result)
         assert sums.dtype == expected_sum.dtype

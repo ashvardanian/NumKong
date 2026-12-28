@@ -41,8 +41,8 @@ def haversines(a_latitudes, a_longitudes, b_latitudes, b_longitudes, R=6371008.8
     def unit(latitudes, longitudes):
         return np.stack([np.cos(latitudes) * np.cos(longitudes), np.cos(latitudes) * np.sin(longitudes), np.sin(latitudes)], axis=-1)
 
-    a = unit(a_latitudes, a_longitudes)[:, None, :]
-    b = unit(b_latitudes, b_longitudes)[None, :, :]
+    a = np.expand_dims(unit(a_latitudes, a_longitudes), 1)
+    b = np.expand_dims(unit(b_latitudes, b_longitudes), 0)
     return 2 * R * np.arctan2(np.linalg.norm(a - b, axis=-1), np.linalg.norm(a + b, axis=-1))
 ```
 

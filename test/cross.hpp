@@ -2239,7 +2239,7 @@ error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_
 
     // A NaN input reaches every sum it enters, however the capability widens its codes
     if constexpr (nk::a_nan_capable_dtype<scalar_t>) {
-        reinterpret_cast<scalar_t *>(rows.raw_values_data())[0] = scalar_t::quiet_nan();
+        *reinterpret_cast<scalar_t *>(rows.raw_values_data()) = scalar_t::quiet_nan();
         backend.call(symmetric_fn, scales.operand(aligned), count, depth, aligned_stride, cells, output_stride, 0,
                      count, nullptr, 0);
         if (!stats.expect_status(backend.synchronize())) return stats;

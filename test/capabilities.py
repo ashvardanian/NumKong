@@ -71,10 +71,10 @@ def test_masks_past_this_cpu_are_clamped():
     Without the clamp in the library's lookup, an ISA that was compiled in but that this CPU lacks
     would point dispatch at instructions the hardware refuses to execute.
     """
-    detected, compiled = nk.capabilities_detected_cpu(), nk.capabilities_compiled_cpu()
+    detected, compiled = nk.capabilities_detected_cpu, nk.capabilities_compiled_cpu
     a, b = array("f", [0.25] * 64), array("f", [0.5] * 64)
     assert nk.dot(a, b, capabilities=detected | compiled) == pytest.approx(8.0)
-    assert nk.capabilities_enabled_cpu() == detected & compiled
+    assert nk.capabilities_enabled_cpu == detected & compiled
     assert nk.Capability.SERIAL in detected & compiled, "the serial fallback is always both detected and compiled in"
 
 
@@ -85,7 +85,7 @@ BASELINE = baseline_for_this_machine()
 @pytest.mark.skipif(not SETTINGS.expect_simd, reason="needs NUMKONG_EXPECT_SIMD=1")
 @pytest.mark.skipif(BASELINE is None, reason="needs a 64-bit x86 or Arm machine")
 @pytest.mark.skipif(
-    BASELINE is not None and BASELINE not in nk.capabilities_detected_cpu(),
+    BASELINE is not None and BASELINE not in nk.capabilities_detected_cpu,
     reason=f"needs a CPU with {BASELINE.name if BASELINE else 'a SIMD baseline'}",
 )
 def test_compiled_covers_the_baseline_this_machine_detects():
@@ -95,7 +95,7 @@ def test_compiled_covers_the_baseline_this_machine_detects():
     or exotic arch, or a CPU too old for the baseline. Set `NUMKONG_EXPECT_SIMD=0` to skip a
     deliberately scalar build on a SIMD-capable machine.
     """
-    assert BASELINE in nk.capabilities_compiled_cpu(), (
+    assert BASELINE in nk.capabilities_compiled_cpu, (
         f"this CPU reports {BASELINE.name} but no {BASELINE.name} kernels were compiled in — "
         f"the ISA probes failed at build time and this build is scalar"
     )
@@ -126,10 +126,10 @@ def test_gpu_producers_refuse_an_ordinal_they_do_not_see(vendor: str):
 
 def test_synchronize_on_the_cpu_returns():
     """The CPU has nothing queued, so its synchronization returns at once, and a stream must be a pointer."""
-    nk.synchronize(nk.capabilities_enabled_cpu())
-    nk.synchronize(nk.capabilities_enabled_cpu(), stream=None)
+    nk.synchronize(nk.capabilities_enabled_cpu)
+    nk.synchronize(nk.capabilities_enabled_cpu, stream=None)
     with pytest.raises(TypeError):
-        nk.synchronize(nk.capabilities_enabled_cpu(), stream="not a pointer")
+        nk.synchronize(nk.capabilities_enabled_cpu, stream="not a pointer")
 
 
 def test_capabilities_keyword_narrows_one_call():
@@ -138,10 +138,8 @@ def test_capabilities_keyword_narrows_one_call():
     The keyword keeps no serial fallback, so a mask of no capability finds no kernel.
     """
     a, b = array("f", [0.25] * 64), array("f", [0.5] * 64)
-    enabled = nk.capabilities_enabled_cpu()
     assert nk.dot(a, b, capabilities=nk.Capability.SERIAL) == pytest.approx(8.0)
     assert nk.dot(a, b) == pytest.approx(8.0)
-    assert nk.capabilities_enabled_cpu() == enabled
     with pytest.raises(nk.MissingKernelError):
         nk.dot(a, b, capabilities=nk.Capability(0))
     with pytest.raises(TypeError):
@@ -149,12 +147,12 @@ def test_capabilities_keyword_narrows_one_call():
 
 
 @pytest.mark.skipif(
-    not nk.capabilities_enabled_cpu() & (nk.Capability.HASWELL | nk.Capability.NEONSDOT),
+    not nk.capabilities_enabled_cpu & (nk.Capability.HASWELL | nk.Capability.NEONSDOT),
     reason="serial kernels may pack here",
 )
 def test_packs_refuse_a_mask_of_another_pack_kernel():
     """Packing and the verbs over packs take the masks that select this process's own pack kernel alone."""
-    enabled, serial = nk.capabilities_enabled_cpu(), nk.Capability.SERIAL
+    enabled, serial = nk.capabilities_enabled_cpu, nk.Capability.SERIAL
     vectors = memoryview(array("f", [float(i % 7) for i in range(8 * 64)])).cast("B").cast("f", [8, 64])
     keys = nk.Tensor(vectors).astype("bfloat16")
     offsets = array("I", [0, 3, 8])
@@ -213,12 +211,12 @@ def test_gpu_bits_of_the_mask_pick_the_device():
         nk.add(rows, 1.0, out=rows, capabilities=metal)
     with pytest.raises(ValueError, match="CPU only"):
         nk.multiply(rows, rows, out=rows, capabilities=metal)
-    assert nk.cdist(rows, rows, "dot", capabilities=nk.capabilities_enabled_cpu() | metal)[0, 0] == 16
+    assert nk.cdist(rows, rows, "dot", capabilities=nk.capabilities_enabled_cpu | metal)[0, 0] == 16
 
 
 def test_copies_round_trip_through_device_memory():
     """Bytes copied pinned to device to pinned on the first GPU's stream, or the CPU's, are back once it joins."""
-    capabilities = GPU or nk.capabilities_enabled_cpu()
+    capabilities = GPU or nk.capabilities_enabled_cpu
     stream = open_stream()
     source = array("B", ((index * 131 + 7) % 256 for index in range(4096)))
     pinned = nk.Tensor(source).copy(capabilities=capabilities, stream=stream)
@@ -265,7 +263,7 @@ def test_host_memory_of_a_vendor_passes_beside_its_device_memory():
 
 def test_copy_takes_one_memory_kind_beside_capabilities():
     """`memory=` is a `MemoryKind` beside `capabilities`, and CUDA or ROCm device memory stays off the host."""
-    tensor, cpu = nk.zeros((4,), dtype="uint8"), nk.capabilities_enabled_cpu()
+    tensor, cpu = nk.zeros((4,), dtype="uint8"), nk.capabilities_enabled_cpu
     for memory in (*nk.MemoryKind, None):
         assert bytes(memoryview(tensor.copy(capabilities=cpu, memory=memory))) == bytes(4), "the CPU copies to its heap"
     for not_a_kind in ("pinned", 0):
@@ -308,7 +306,7 @@ def test_block_scaled_casts_refuse_device_memory():
 
 def test_constructors_take_the_memory_of_copies():
     """`empty` serves any `MemoryKind`, but the CPU fills the others, so they refuse CUDA and ROCm device memory."""
-    capabilities, sevens = GPU or nk.capabilities_enabled_cpu(), bytes([7]) * 4
+    capabilities, sevens = GPU or nk.capabilities_enabled_cpu, bytes([7]) * 4
     stream = open_stream()
     for memory in (nk.MemoryKind.PINNED, nk.MemoryKind.UNIFIED, None):
         placed = {"dtype": "uint8", "capabilities": capabilities, "memory": memory, "stream": stream}

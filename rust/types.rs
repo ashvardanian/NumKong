@@ -1898,7 +1898,9 @@ impl DimLocation {
     /// that is `base.add(self.value_index)`, and for a strided one the corresponding stride step.
     #[inline]
     pub unsafe fn read_from<Scalar: FloatConvertible>(self, slot: *const Scalar) -> Scalar::DimScalar {
-        unsafe { *slot }.unpack().as_ref()[self.sub_index]
+        let unpacked = unsafe { *slot }.unpack();
+        let dimensions: &[Scalar::DimScalar] = unpacked.as_ref();
+        dimensions[self.sub_index]
     }
 
     /// Write `value` into this dimension, leaving the others sharing the storage value untouched.
@@ -1912,7 +1914,8 @@ impl DimLocation {
     #[inline]
     pub unsafe fn write_into<Scalar: FloatConvertible>(self, slot: *mut Scalar, value: Scalar::DimScalar) {
         let mut unpacked = unsafe { *slot }.unpack();
-        unpacked.as_mut()[self.sub_index] = value;
+        let dimensions: &mut [Scalar::DimScalar] = unpacked.as_mut();
+        dimensions[self.sub_index] = value;
         unsafe { slot.write(Scalar::pack(unpacked)) };
     }
 }
@@ -3307,7 +3310,8 @@ impl<Scalar: FloatConvertible> core::ops::DerefMut for DimMut<'_, Scalar> {
 impl<Scalar: FloatConvertible> Drop for DimMut<'_, Scalar> {
     fn drop(&mut self) {
         let mut unpacked = unsafe { *self.ptr }.unpack();
-        unpacked.as_mut()[self.sub_index] = self.value;
+        let dimensions: &mut [Scalar::DimScalar] = unpacked.as_mut();
+        dimensions[self.sub_index] = self.value;
         unsafe { self.ptr.write(Scalar::pack(unpacked)) };
     }
 }

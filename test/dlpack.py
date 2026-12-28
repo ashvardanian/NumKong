@@ -162,7 +162,7 @@ def test_numpy_reads_tensors_without_a_copy(np_dtype, nk_dtype):
     assert tensor.dtype == nk_dtype
     np.testing.assert_array_equal(arr, source)
     arr[0, 0] = 99
-    assert np.asarray(tensor)[0, 0] == 99, "mutation through NumPy view not visible in NumKong tensor"
+    assert tensor[0, 0] == 99, "mutation through NumPy view not visible in NumKong tensor"
 
 
 @pytest.mark.parametrize(("np_dtype", "nk_dtype"), _NUMPY_DTYPES)
@@ -227,7 +227,7 @@ def test_torch_and_numkong_see_each_others_writes():
     tensor = nk.Tensor(source)
     pt = torch.from_dlpack(tensor)
     pt[0, 0] = 99
-    assert np.asarray(tensor)[0, 0] == 99, "mutation through PyTorch view not visible in NumKong tensor"
+    assert tensor[0, 0] == 99, "mutation through PyTorch view not visible in NumKong tensor"
 
 
 def test_strided_torch_tensors_keep_their_strides():

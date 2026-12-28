@@ -574,7 +574,7 @@ pip install --group test-oracles                    # optional reference librari
 python -X faulthandler -m pytest -x                 # to run tests
 
 # to check supported SIMD instructions:
-python -c "import numkong; print(repr(numkong.capabilities_enabled_cpu()))"
+python -c "import numkong; print(repr(numkong.capabilities_enabled_cpu))"
 ```
 
 Alternatively, use `uv` to create the virtual environment.

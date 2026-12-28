@@ -174,8 +174,8 @@ function deviceKindIndex(kind: DeviceKind): number {
  *  ```ts
  *  import { Device, Capability } from 'numkong';
  *
- *  const cpu = Device.cpu();
- *  if (cpu.capabilitiesEnabled() & Capability.haswell) console.log('AVX2 kernels in use');
+ *  const cpu = Device.cpu;
+ *  if (cpu.capabilitiesEnabled & Capability.haswell) console.log('AVX2 kernels in use');
  *  ```
  */
 export class Device {
@@ -190,7 +190,7 @@ export class Device {
   }
 
   /** The host CPU, which every build has. */
-  static cpu(): Device {
+  static get cpu(): Device {
     return new Device('cpu', 0);
   }
 
@@ -203,20 +203,20 @@ export class Device {
   }
 
   /** The capabilities this device runs, compiled in or not, as a bitmask. */
-  capabilitiesDetected(): bigint {
+  get capabilitiesDetected(): bigint {
     return addon.capabilitiesDetected(deviceKindIndex(this.kind), this.ordinal);
   }
 
   /** The capabilities compiled into this build, on a GPU only those whose code this device runs,
    *  as a bitmask. */
-  capabilitiesCompiled(): bigint {
+  get capabilitiesCompiled(): bigint {
     return addon.capabilitiesCompiled(deviceKindIndex(this.kind), this.ordinal);
   }
 
   /** The capabilities this device's kernel calls run within: detected and compiled at once, as a
    *  bitmask. On the CPU the library settles it as it loads, and it always includes
    *  `Capability.serial`. */
-  capabilitiesEnabled(): bigint {
+  get capabilitiesEnabled(): bigint {
     return addon.capabilitiesEnabled(deviceKindIndex(this.kind), this.ordinal);
   }
 }
@@ -497,7 +497,7 @@ export function dotsPackTransposed(matrix: Matrix): DotsPackedMatrix {
 function packedOperation(compiledName: string, family: KernelFamily, a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
   const outDType = outputDType(family, a.dtype);
   if (!out) {
-    out = new Matrix(a.rows, packed.shape().columns, outDType);
+    out = new Matrix(a.rows, packed.shape.columns, outDType);
   }
   if (packed.dtype !== a.dtype || out.dtype !== outDType || out.rows !== a.rows)
     throw new Error('Incompatible packed matrix dtype or output shape');
@@ -555,7 +555,7 @@ export function dotsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): M
  *  @returns The gradients of `a` and `b`: the given ones, otherwise newly allocated Matrices.
  */
 export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cGradient: Matrix, out?: { aGradient?: Matrix; bGradient?: Matrix }): { aGradient: Matrix; bGradient: Matrix } {
-  const { columns: depth, depth: columns } = bTransposed.shape();
+  const { columns: depth, depth: columns } = bTransposed.shape;
   if (a.dtype !== bTransposed.dtype || a.columns !== depth) {
     throw new Error(`a must have the dtype and ${depth} columns of the transposed pack`);
   }

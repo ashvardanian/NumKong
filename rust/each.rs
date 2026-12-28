@@ -2930,8 +2930,8 @@ mod tests {
 
         let mut out = Tensor::<f32>::full(&[3, 4], 0.0).unwrap();
         left.add_tensor_into(&right, &mut out).unwrap();
-        assert_close(out.as_slice()[0].into(), 2.0, f32::atol(), f32::rtol(), "add_tensor_into[0]");
-        assert_close(out.as_slice()[11].into(), 13.0, f32::atol(), f32::rtol(), "add_tensor_into[11]");
+        assert_close((*out.flat(0_usize).unwrap()).into(), 2.0, f32::atol(), f32::rtol(), "add_tensor_into[0]");
+        assert_close((*out.flat(11_usize).unwrap()).into(), 13.0, f32::atol(), f32::rtol(), "add_tensor_into[11]");
     }
 
     #[test]
@@ -2952,8 +2952,14 @@ mod tests {
         let data: Vec<f32> = (0..12).map(|i| i as f32).collect();
         let mut tensor = Tensor::<f32>::from_slice(&data, &[3, 4]).unwrap();
         tensor.add_scalar_inplace(1.0).unwrap();
-        assert_close(tensor.as_slice()[0].into(), 1.0, f32::atol(), f32::rtol(), "add_scalar_inplace[0]");
-        assert_close(tensor.as_slice()[11].into(), 12.0, f32::atol(), f32::rtol(), "add_scalar_inplace[11]");
+        assert_close((*tensor.flat(0_usize).unwrap()).into(), 1.0, f32::atol(), f32::rtol(), "add_scalar_inplace[0]");
+        assert_close(
+            (*tensor.flat(11_usize).unwrap()).into(),
+            12.0,
+            f32::atol(),
+            f32::rtol(),
+            "add_scalar_inplace[11]",
+        );
     }
 
     #[test]
@@ -2969,7 +2975,7 @@ mod tests {
             even.sin_into(&mut span).unwrap();
         }
         assert_eq!(sin_out.shape(), &[3, 2]);
-        assert_close(sin_out.as_slice()[0].into(), 0.0, f32::atol(), f32::rtol(), "sin(0)");
+        assert_close((*sin_out.flat(0_usize).unwrap()).into(), 0.0, f32::atol(), f32::rtol(), "sin(0)");
     }
 
     // endregion
@@ -3139,8 +3145,9 @@ mod tests {
         let mut y_ref = Tensor::<f32>::full(&[rows, columns], 0.0f32).unwrap();
         f32::swiglu_into(&gate_ct, Some(&up_ct), &mut y_ref, 1.0, 1.0).unwrap();
 
+        let (y_values, y_expected) = (y.as_slice(), y_ref.as_slice());
         for i in 0..rows * columns {
-            assert!((y.as_slice()[i] - y_ref.as_slice()[i]).abs() < 1e-5, "strided gate|up SwiGLU mismatch at {i}");
+            assert!((y_values[i] - y_expected[i]).abs() < 1e-5, "strided gate|up SwiGLU mismatch at {i}");
         }
     }
 

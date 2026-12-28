@@ -288,7 +288,6 @@ class Tensor:
 
     @overload
     def __getitem__(self, key: slice, /) -> Tensor: ...
-
     @overload
     def __getitem__(self, key: int | tuple[int | slice, ...], /) -> float | Tensor:
         """Get an element or sub-tensor by index or slice."""
@@ -921,17 +920,14 @@ class Stream:
         ...
 
 # Capabilities of the CPU and each GPU, and GPU streams, the only calls taking a device ordinal.
-def capabilities_detected_cpu() -> Capability:
-    """What this CPU can execute."""
-    ...
+capabilities_detected_cpu: Capability
+"""What this CPU can execute, whether or not its kernels were compiled in."""
 
-def capabilities_compiled_cpu() -> Capability:
-    """What this binary holds CPU kernels for."""
-    ...
+capabilities_compiled_cpu: Capability
+"""What this binary holds CPU kernels for, whether or not this CPU runs them."""
 
-def capabilities_enabled_cpu() -> Capability:
-    """What CPU kernels run within: both of the above, settled as the library loads."""
-    ...
+capabilities_enabled_cpu: Capability
+"""What CPU kernels run within: both of the above, settled as the library loads."""
 
 def configure_thread_cpu(capabilities: Capability, /) -> None:
     """Prepare the calling thread for the CPU kernels of `capabilities`."""

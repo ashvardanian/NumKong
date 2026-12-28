@@ -105,7 +105,8 @@ function toWasmWord(n: number): WasmWord {
 /** Read the `nk_size_t` a C function wrote at heap offset `ptr`. */
 function readWasmWord(ptr: number): number {
   const buffer = requireModule().wasmMemory.buffer;
-  return wasmWordBytes === 8 ? Number(new BigUint64Array(buffer, ptr, 1)[0]) : new Uint32Array(buffer, ptr, 1)[0];
+  const view = new DataView(buffer, ptr, wasmWordBytes);
+  return wasmWordBytes === 8 ? Number(view.getBigUint64(0, true)) : view.getUint32(0, true);
 }
 
 /** An `Error` with the `'ERR_MISSING_KERNEL'` code, for a call no kernel serves. */
@@ -127,7 +128,7 @@ function checkStatus(status: number): void {
 function queryCapabilities(fnName: string): bigint {
   const module = requireModule();
   checkStatus(module[fnName](toWasmWord(resultPtr)));
-  return new BigUint64Array(module.wasmMemory.buffer, resultPtr, 1)[0];
+  return new DataView(module.wasmMemory.buffer).getBigUint64(resultPtr, true);
 }
 
 /**
@@ -584,7 +585,7 @@ export class Device {
   }
 
   /** The host CPU, which every build has. */
-  static cpu(): Device {
+  static get cpu(): Device {
     return new Device('cpu', 0);
   }
 
@@ -599,18 +600,18 @@ export class Device {
 
   /** The SIMD capabilities the engine validated this module with, as a bitmask: it validates a
    *  module whole, so they equal {@link capabilitiesCompiled}. */
-  capabilitiesDetected(): bigint {
+  get capabilitiesDetected(): bigint {
     return queryCapabilities('_nk_capabilities_detected_cpu');
   }
 
   /** The SIMD capabilities compiled into this module, as a bitmask. */
-  capabilitiesCompiled(): bigint {
+  get capabilitiesCompiled(): bigint {
     return queryCapabilities('_nk_capabilities_compiled_cpu');
   }
 
   /** The SIMD capabilities every kernel call runs within: detected and compiled at once, which the
    *  library settles as it loads, as a bitmask. Always includes `Capability.serial`. */
-  capabilitiesEnabled(): bigint {
+  get capabilitiesEnabled(): bigint {
     return queryCapabilities('_nk_capabilities_enabled_cpu');
   }
 }
@@ -647,8 +648,8 @@ export class WasmDotsPackedMatrix {
     this.heapPointer = 0;
   }
 
-  /** Reads the packed columns and depth from the pack. */
-  shape(): DotsPackedShape { return dotsPackedShape(this); }
+  /** The packed columns and depth, read from the pack. */
+  get shape(): DotsPackedShape { return dotsPackedShape(this); }
 
   toString(): string {
     return `WasmDotsPackedMatrix(${dtypeToString(this.dtype)})`;
@@ -775,7 +776,7 @@ function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matr
 
   const outDType = outputDType(family, a.dtype);
   if (!out) {
-    out = new Matrix(a.rows, packed.shape().columns, outDType);
+    out = new Matrix(a.rows, packed.shape.columns, outDType);
   }
   if (packed.dtype !== a.dtype || out.dtype !== outDType || out.rows !== a.rows)
     throw new Error('Incompatible packed matrix dtype or output shape');
@@ -882,7 +883,7 @@ export function dotsPacked(a: Matrix, packed: WasmDotsPackedMatrix | DotsPackedM
  */
 export function dotsPackedGradients(a: Matrix, bTransposed: WasmDotsPackedMatrix | DotsPackedMatrix, cGradient: Matrix, out?: { aGradient?: Matrix; bGradient?: Matrix }): { aGradient: Matrix; bGradient: Matrix } {
   if (!Module) throw new Error('WASM module not initialized');
-  const { columns: depth, depth: columns } = bTransposed.shape();
+  const { columns: depth, depth: columns } = bTransposed.shape;
   if (a.dtype !== bTransposed.dtype || a.columns !== depth) {
     throw new Error(`a must have the dtype and ${depth} columns of the transposed pack`);
   }

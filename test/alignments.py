@@ -62,7 +62,8 @@ def test_warping_and_alignment_match_numpy(dtype: str, np_rng: np.random.Generat
         assert math.isclose(cost, _warping_reference(costs.astype(np.float64)), rel_tol=1e-12)
         assert (path_rows[0], path_columns[0]) == (0, 0)
         assert (path_rows[-1], path_columns[-1]) == (rows - 1, columns - 1)
-        assert math.isclose(float(costs.astype(np.float64)[path_rows, path_columns].sum()), cost, rel_tol=1e-12)
+        path_costs = costs[path_rows, path_columns]
+        assert math.isclose(float(path_costs.sum(dtype=np.float64)), cost, rel_tol=1e-12)
         similarities = (np_rng.random((rows, columns)) * 2 - 1).astype(dtype)
         for gap_open, gap_extend in [(0.6, 0.6), (0.6, 0.0), (0.5, 0.125)]:
             pairs_a, pairs_b, score = nk.alignment(similarities, gap_open=gap_open, gap_extend=gap_extend)
@@ -93,10 +94,11 @@ def test_alignments_fill_out_as_the_kernels_lay_it_out(capabilities, np_rng: np.
         for found, wanted in zip(allocated, out):
             np.testing.assert_array_equal(np.asarray(found), np.asarray(wanted))
         path_rows, path_columns, score = verb(matrix)
-        count = np.asarray(out[2]).item()
-        np.testing.assert_array_equal(np.asarray(out[0])[:count], np.asarray(path_rows))
-        np.testing.assert_array_equal(np.asarray(out[1])[:count], np.asarray(path_columns))
-        assert np.asarray(out[3]).item() == pytest.approx(score, rel=1e-12)
+        out_rows, out_columns, out_count, out_score = map(np.asarray, out)
+        count = out_count.item()
+        np.testing.assert_array_equal(out_rows[:count], np.asarray(path_rows))
+        np.testing.assert_array_equal(out_columns[:count], np.asarray(path_columns))
+        assert out_score.item() == pytest.approx(score, rel=1e-12)
     a, b, indices = np_rng.standard_normal((6, 3)), np_rng.standard_normal((6, 3)), np.arange(6, dtype=np.uint32)
     fit = tuple(place(nk.zeros(shape, dtype="float64")) for shape in ((3, 3), (3,), ()))
     pairs = place(nk.Tensor(indices))

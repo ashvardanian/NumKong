@@ -273,12 +273,14 @@ extension DotsPackedMatrix where Element: NumKongDotsMatrixElement {
             matrix.baseAddress, matrix.rows, matrix.columns, matrix.rowStrideBytes, storage.baseAddress!)
     }
 
-    /// Reads the packed columns and depth from the buffer's self-describing header.
-    public func shape() throws -> DotsPackedShape {
-        var columns = 0
-        var depth = 0
-        try Element._nkDotsPackedShape(storage.baseAddress!, &columns, &depth)
-        return DotsPackedShape(columns: columns, depth: depth)
+    /// The packed columns and depth, read from the buffer's self-describing header.
+    public var shape: DotsPackedShape {
+        get throws {
+            var columns = 0
+            var depth = 0
+            try Element._nkDotsPackedShape(storage.baseAddress!, &columns, &depth)
+            return DotsPackedShape(columns: columns, depth: depth)
+        }
     }
 }
 
@@ -340,7 +342,7 @@ public func dotsPackedGradients<Element: NumKongDotsGradientsMatrixElement>(
     try _nkValidateMatrixSpan(aGradient)
     try _nkValidateMatrixSpan(bGradient)
 
-    let shape = try bTransposed.shape()
+    let shape = try bTransposed.shape
     let (rows, columns, depth) = (a.rows, shape.depth, shape.columns)
     guard a.columns == depth && cGradient.rows == rows && cGradient.columns == columns else {
         throw fail(.unexpectedDimensions, "the operands do not match the transposed pack")

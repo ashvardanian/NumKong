@@ -54,18 +54,20 @@ public final class HaversinesPackedMatrix: @unchecked Sendable {
         }
     }
 
-    /// Reads the packed point count from the buffer's self-describing header.
-    public func shape() throws -> GeospatialPackedShape {
-        var points: nk_size_t = 0
-        try _nkCheck(nk_haversines_packed_shape_f64_best(storage.baseAddress, &points, Capabilities.cpus.native, nil))
-        return GeospatialPackedShape(points: Int(points))
+    /// The packed point count, read from the buffer's self-describing header.
+    public var shape: GeospatialPackedShape {
+        get throws {
+            var points: nk_size_t = 0
+            try _nkCheck(nk_haversines_packed_shape_f64_best(storage.baseAddress, &points, Capabilities.cpus.native, nil))
+            return GeospatialPackedShape(points: Int(points))
+        }
     }
 
     /// Computes great-circle distances in meters from every point of `self` to every point of
     /// `columns`, owning the result.
     public func haversinesPacked(_ columns: HaversinesPackedMatrix) throws -> Tensor<Float64> {
-        let result = try Tensor<Float64>._zeroInitialized(rows: shape().points, columns: columns.shape().points)
-        var resultSpan = result.span()
+        let result = try Tensor<Float64>._zeroInitialized(rows: shape.points, columns: columns.shape.points)
+        var resultSpan = result.span
         try NumKong.haversinesPacked(self, columns, &resultSpan)
         return result
     }
@@ -123,18 +125,20 @@ public final class VincentysPackedMatrix: @unchecked Sendable {
         }
     }
 
-    /// Reads the packed point count from the buffer's self-describing header.
-    public func shape() throws -> GeospatialPackedShape {
-        var points: nk_size_t = 0
-        try _nkCheck(nk_vincentys_packed_shape_f64_best(storage.baseAddress, &points, Capabilities.cpus.native, nil))
-        return GeospatialPackedShape(points: Int(points))
+    /// The packed point count, read from the buffer's self-describing header.
+    public var shape: GeospatialPackedShape {
+        get throws {
+            var points: nk_size_t = 0
+            try _nkCheck(nk_vincentys_packed_shape_f64_best(storage.baseAddress, &points, Capabilities.cpus.native, nil))
+            return GeospatialPackedShape(points: Int(points))
+        }
     }
 
     /// Computes Vincenty geodesic distances in meters from every point of `self` to every point of
     /// `columns`, owning the result.
     public func vincentysPacked(_ columns: VincentysPackedMatrix) throws -> Tensor<Float64> {
-        let result = try Tensor<Float64>._zeroInitialized(rows: shape().points, columns: columns.shape().points)
-        var resultSpan = result.span()
+        let result = try Tensor<Float64>._zeroInitialized(rows: shape.points, columns: columns.shape.points)
+        var resultSpan = result.span
         try NumKong.vincentysPacked(self, columns, &resultSpan)
         return result
     }

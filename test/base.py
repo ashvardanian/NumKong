@@ -579,7 +579,7 @@ def _make_random_numpy(shape: tuple[int, ...], dtype: DType, generator: np.rando
         lut = np.array(SUBBYTE_LOOKUP_TABLES[dtype])
         # Exclude NaN/±∞ entries from random generation
         finite_mask = np.isfinite(lut)
-        valid_bytes = np.where(finite_mask)[0].astype(np.uint8)
+        valid_bytes = np.flatnonzero(finite_mask).astype(np.uint8)
         # For types whose max representable value can cause FP32 accumulation
         # errors exceeding NUMKONG_ATOL through catastrophic cancellation, restrict
         # to values whose magnitude keeps products within FP32's reliable range.
@@ -598,7 +598,7 @@ def _make_random_numpy(shape: tuple[int, ...], dtype: DType, generator: np.rando
 
     if dtype == "e2m1":
         codes = generator.integers(0, 16, size=shape).astype(np.uint8)
-        baseline = np.array(LOOKUP_TABLE_E2M1)[codes.astype(int)]
+        baseline = np.take(LOOKUP_TABLE_E2M1, codes)
         return e2m1_codes_to_e2m1x2(codes), baseline
 
     if dtype == "int4":
@@ -662,7 +662,7 @@ def downcast_f32_to_dtype(f32_arr: np.ndarray, dtype: str) -> tuple[np.ndarray, 
 
 
 POSSIBLE_CAPABILITIES: list[str] = [
-    str(capability.name).lower() for capability in nk.Capability if capability in nk.capabilities_enabled_cpu()
+    str(capability.name).lower() for capability in nk.Capability if capability in nk.capabilities_enabled_cpu
 ]
 """Must be `enabled`, not `detected`: parametrizing over a capability this CPU has but this binary
 lacks silently tests the serial fallback while claiming to cover the SIMD kernel. A binary holds one

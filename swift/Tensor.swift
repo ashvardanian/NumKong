@@ -54,14 +54,14 @@ public final class Tensor<Element>: @unchecked Sendable {
     }
 
     @inlinable
-    /// Returns a non-owning immutable view of this tensor's storage.
-    public func view() -> MatrixView<Element> {
+    /// A non-owning immutable view of this tensor's storage.
+    public var view: MatrixView<Element> {
         MatrixView(baseAddress: UnsafePointer(rawPointer), rows: rows, columns: columns)
     }
 
     @inlinable
-    /// Returns a non-owning mutable view of this tensor's storage.
-    public func span() -> MatrixSpan<Element> {
+    /// A non-owning mutable view of this tensor's storage.
+    public var span: MatrixSpan<Element> {
         MatrixSpan(baseAddress: rawPointer, rows: rows, columns: columns)
     }
 
@@ -77,8 +77,8 @@ public final class Tensor<Element>: @unchecked Sendable {
         UnsafeBufferPointer(start: UnsafePointer(rawPointer) + i * columns, count: columns)
     }
 
-    /// Resizes within the allocated `capacity` without moving storage, so existing `view()`,
-    /// `span()`, and `row()` results stay valid.
+    /// Resizes within the allocated `capacity` without moving storage, so existing `view`,
+    /// `span`, and `row()` results stay valid.
     ///
     /// - Returns: `false`, leaving the tensor unchanged, if either extent is negative or
     ///   `rows * columns` exceeds `capacity`; call `reserve(_:)` first to grow.
@@ -93,7 +93,7 @@ public final class Tensor<Element>: @unchecked Sendable {
     /// Grows `capacity` to at least `minimumCapacity`, reallocating and copying the live elements.
     /// A no-op when already large enough.
     ///
-    /// - Warning: This may move storage, invalidating any outstanding `view()`, `span()`, or
+    /// - Warning: This may move storage, invalidating any outstanding `view`, `span`, or
     ///   `row()` pointers obtained before the call.
     public func reserve(_ minimumCapacity: Int) {
         guard minimumCapacity > capacity else { return }
@@ -137,22 +137,22 @@ extension Tensor where Element: ExpressibleByIntegerLiteral {
 extension Tensor where Element: NumKongDotsMatrixElement {
     /// Packs this tensor into a kernel-optimized layout for batch dot products.
     public func packForDots() throws -> DotsPackedMatrix<Element> {
-        try DotsPackedMatrix<Element>(packing: view())
+        try DotsPackedMatrix<Element>(packing: view)
     }
 
     /// Computes dot products between this tensor's rows and a packed matrix, owning the result.
     public func dotsPacked(_ packed: DotsPackedMatrix<Element>) throws -> Tensor<Element.DotsOutput> {
-        let result = try Tensor<Element.DotsOutput>._zeroInitialized(rows: rows, columns: packed.shape().columns)
-        var rSpan = result.span()
-        try NumKong.dotsPacked(view(), packed, &rSpan)
+        let result = try Tensor<Element.DotsOutput>._zeroInitialized(rows: rows, columns: packed.shape.columns)
+        var rSpan = result.span
+        try NumKong.dotsPacked(view, packed, &rSpan)
         return result
     }
 
     /// Computes the symmetric dot-product matrix for all row pairs, returning an owned result.
     public func dotsSymmetric(rowsBegin: Int = 0, rowsEnd: Int? = nil) throws -> Tensor<Element.DotsOutput> {
         let result = try Tensor<Element.DotsOutput>._zeroInitialized(rows: rows, columns: rows)
-        var rSpan = result.span()
-        try NumKong.dotsSymmetric(view(), &rSpan, rowsBegin: rowsBegin, rowsEnd: rowsEnd)
+        var rSpan = result.span
+        try NumKong.dotsSymmetric(view, &rSpan, rowsBegin: rowsBegin, rowsEnd: rowsEnd)
         return result
     }
 }
@@ -162,7 +162,7 @@ extension Tensor where Element: NumKongDotsMatrixElement {
 extension Tensor where Element: NumKongDotsTransposedMatrixElement {
     /// Packs the transpose of this tensor, read as __[depth,columns]__, for `dotsPackedGradients`.
     public func packTransposedForDots() throws -> DotsPackedMatrix<Element> {
-        try DotsPackedMatrix<Element>(packingTransposed: view())
+        try DotsPackedMatrix<Element>(packingTransposed: view)
     }
 }
 
@@ -172,10 +172,10 @@ extension Tensor where Element: NumKongDotsGradientsMatrixElement {
         aGradient: Tensor<Float32>, bGradient: Tensor<Float32>
     ) {
         let aGradient = try Tensor<Float32>._zeroInitialized(rows: rows, columns: columns)
-        let bGradient = try Tensor<Float32>._zeroInitialized(rows: bTransposed.shape().depth, columns: columns)
-        var aSpan = aGradient.span()
-        var bSpan = bGradient.span()
-        try NumKong.dotsPackedGradients(view(), bTransposed, cGradient.view(), &aSpan, &bSpan)
+        let bGradient = try Tensor<Float32>._zeroInitialized(rows: bTransposed.shape.depth, columns: columns)
+        var aSpan = aGradient.span
+        var bSpan = bGradient.span
+        try NumKong.dotsPackedGradients(view, bTransposed, cGradient.view, &aSpan, &bSpan)
         return (aGradient, bGradient)
     }
 }
@@ -185,33 +185,33 @@ extension Tensor where Element: NumKongDotsGradientsMatrixElement {
 extension Tensor where Element: NumKongSpatialsMatrixElement {
     /// Computes angular distances between this tensor's rows and a packed matrix.
     public func angularsPacked(_ packed: DotsPackedMatrix<Element>) throws -> Tensor<Element.SpatialOutput> {
-        let result = try Tensor<Element.SpatialOutput>._zeroInitialized(rows: rows, columns: packed.shape().columns)
-        var rSpan = result.span()
-        try NumKong.angularsPacked(view(), packed, &rSpan)
+        let result = try Tensor<Element.SpatialOutput>._zeroInitialized(rows: rows, columns: packed.shape.columns)
+        var rSpan = result.span
+        try NumKong.angularsPacked(view, packed, &rSpan)
         return result
     }
 
     /// Computes Euclidean distances between this tensor's rows and a packed matrix.
     public func euclideansPacked(_ packed: DotsPackedMatrix<Element>) throws -> Tensor<Element.SpatialOutput> {
-        let result = try Tensor<Element.SpatialOutput>._zeroInitialized(rows: rows, columns: packed.shape().columns)
-        var rSpan = result.span()
-        try NumKong.euclideansPacked(view(), packed, &rSpan)
+        let result = try Tensor<Element.SpatialOutput>._zeroInitialized(rows: rows, columns: packed.shape.columns)
+        var rSpan = result.span
+        try NumKong.euclideansPacked(view, packed, &rSpan)
         return result
     }
 
     /// Computes the symmetric angular-distance matrix for all row pairs.
     public func angularsSymmetric(rowsBegin: Int = 0, rowsEnd: Int? = nil) throws -> Tensor<Element.SpatialOutput> {
         let result = try Tensor<Element.SpatialOutput>._zeroInitialized(rows: rows, columns: rows)
-        var rSpan = result.span()
-        try NumKong.angularsSymmetric(view(), &rSpan, rowsBegin: rowsBegin, rowsEnd: rowsEnd)
+        var rSpan = result.span
+        try NumKong.angularsSymmetric(view, &rSpan, rowsBegin: rowsBegin, rowsEnd: rowsEnd)
         return result
     }
 
     /// Computes the symmetric Euclidean-distance matrix for all row pairs.
     public func euclideansSymmetric(rowsBegin: Int = 0, rowsEnd: Int? = nil) throws -> Tensor<Element.SpatialOutput> {
         let result = try Tensor<Element.SpatialOutput>._zeroInitialized(rows: rows, columns: rows)
-        var rSpan = result.span()
-        try NumKong.euclideansSymmetric(view(), &rSpan, rowsBegin: rowsBegin, rowsEnd: rowsEnd)
+        var rSpan = result.span
+        try NumKong.euclideansSymmetric(view, &rSpan, rowsBegin: rowsBegin, rowsEnd: rowsEnd)
         return result
     }
 }
@@ -221,33 +221,33 @@ extension Tensor where Element: NumKongSpatialsMatrixElement {
 extension Tensor where Element: NumKongSetsMatrixElement {
     /// Computes Hamming distances between this tensor's rows and a packed matrix.
     public func hammingsPacked(_ packed: DotsPackedMatrix<Element>) throws -> Tensor<Element.HammingOutput> {
-        let result = try Tensor<Element.HammingOutput>._zeroInitialized(rows: rows, columns: packed.shape().columns)
-        var rSpan = result.span()
-        try NumKong.hammingsPacked(view(), packed, &rSpan)
+        let result = try Tensor<Element.HammingOutput>._zeroInitialized(rows: rows, columns: packed.shape.columns)
+        var rSpan = result.span
+        try NumKong.hammingsPacked(view, packed, &rSpan)
         return result
     }
 
     /// Computes the symmetric Hamming-distance matrix for all row pairs.
     public func hammingsSymmetric(rowsBegin: Int = 0, rowsEnd: Int? = nil) throws -> Tensor<Element.HammingOutput> {
         let result = try Tensor<Element.HammingOutput>._zeroInitialized(rows: rows, columns: rows)
-        var rSpan = result.span()
-        try NumKong.hammingsSymmetric(view(), &rSpan, rowsBegin: rowsBegin, rowsEnd: rowsEnd)
+        var rSpan = result.span
+        try NumKong.hammingsSymmetric(view, &rSpan, rowsBegin: rowsBegin, rowsEnd: rowsEnd)
         return result
     }
 
     /// Computes Jaccard distances between this tensor's rows and a packed matrix.
     public func jaccardsPacked(_ packed: DotsPackedMatrix<Element>) throws -> Tensor<Element.JaccardOutput> {
-        let result = try Tensor<Element.JaccardOutput>._zeroInitialized(rows: rows, columns: packed.shape().columns)
-        var rSpan = result.span()
-        try NumKong.jaccardsPacked(view(), packed, &rSpan)
+        let result = try Tensor<Element.JaccardOutput>._zeroInitialized(rows: rows, columns: packed.shape.columns)
+        var rSpan = result.span
+        try NumKong.jaccardsPacked(view, packed, &rSpan)
         return result
     }
 
     /// Computes the symmetric Jaccard-distance matrix for all row pairs.
     public func jaccardsSymmetric(rowsBegin: Int = 0, rowsEnd: Int? = nil) throws -> Tensor<Element.JaccardOutput> {
         let result = try Tensor<Element.JaccardOutput>._zeroInitialized(rows: rows, columns: rows)
-        var rSpan = result.span()
-        try NumKong.jaccardsSymmetric(view(), &rSpan, rowsBegin: rowsBegin, rowsEnd: rowsEnd)
+        var rSpan = result.span
+        try NumKong.jaccardsSymmetric(view, &rSpan, rowsBegin: rowsBegin, rowsEnd: rowsEnd)
         return result
     }
 }
@@ -257,7 +257,7 @@ extension Tensor where Element: NumKongSetsMatrixElement {
 extension Tensor where Element: NumKongMaxSimElement {
     /// Packs this tensor into a MaxSim-optimized layout for late-interaction scoring.
     public func maxSimPack() throws -> MaxSimPackedMatrix<Element> {
-        try MaxSimPackedMatrix<Element>(packing: view())
+        try MaxSimPackedMatrix<Element>(packing: view)
     }
 }
 
@@ -266,6 +266,6 @@ extension Tensor where Element: NumKongMaxSimElement {
 extension DotsPackedMatrix where Element: NumKongDotsMatrixElement {
     /// Packs a tensor's storage into a kernel-optimized layout for batch dot products.
     public convenience init(packing tensor: Tensor<Element>) throws {
-        try self.init(packing: tensor.view())
+        try self.init(packing: tensor.view)
     }
 }

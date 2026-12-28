@@ -32,11 +32,11 @@
 #include <cstdint> // `std::uintptr_t`
 #include <cstring> // `std::memcpy`, `std::memcmp`, `std::memset`
 
-#include <array>    // `std::array`
-#include <iterator> // `std::data`, `std::size`, `std::indirectly_readable_traits`
-#include <memory>   // `std::align`
-#include <span>     // `std::span`
-#include <tuple>    // `std::tuple_element_t`
+#include <array>       // `std::array`
+#include <iterator>    // `std::data`, `std::size`, `std::indirectly_readable_traits`
+#include <memory>      // `std::align`
+#include <span>        // `std::span`
+#include <tuple>       // `std::tuple_element_t`
 #include <type_traits> // `std::remove_cvref_t`
 
 #include "numkong/vector.hpp" // `aligned_allocator`
@@ -1859,7 +1859,8 @@ struct tensor {
     constexpr dimension_ref<value_type_> operator[](index_type_ idx) noexcept
         requires(a_host_accessible_allocator<allocator_type_>)
     {
-        return span()[idx];
+        span_type const whole = span();
+        return whole[idx];
     }
 
     /** Const flat logical scalar access. */
@@ -1867,7 +1868,8 @@ struct tensor {
     constexpr dimension_cref<value_type_> operator[](index_type_ idx) const noexcept
         requires(a_host_accessible_allocator<allocator_type_>)
     {
-        return view()[idx];
+        view_type const whole = view();
+        return whole[idx];
     }
 
     /** Exact multi-dimensional scalar lookup, <tt>t[i, j, k]</tt>. */

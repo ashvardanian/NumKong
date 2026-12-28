@@ -170,9 +170,10 @@ f32_t scalar_at_2d_coordinate = t[1, -1];
 f32_t scalar_at_global_offset = t[5];
 assert(scalar_at_2d_coordinate == scalar_at_global_offset && "same value");
 
-auto scalar_as_tensor = t.view()[1, 1, slice];
-auto second_row = t.view()[1, slice];
-auto second_column = t.view()[all, 1, slice];
+auto view = t.view();
+auto scalar_as_tensor = view[1, 1, slice];
+auto second_row = view[1, slice];
+auto second_column = view[all, 1, slice];
 assert(second_row[1] == second_column[1] && "same value");
 ```
 
@@ -180,7 +181,7 @@ You can also use a more traditional syntax with member functions, also leveragin
 Similar to NumPy, but statically typed:
 
 ```cpp
-auto second_column = t.view()[all, 1, slice];             // strided column view → {2, 5, 8}
+auto second_column = view[all, 1, slice];                 // strided column view → {2, 5, 8}
 auto [minimum_index, argmin_status] = nk::argmin(second_column); // index of the minimum in the second column
 ```
 

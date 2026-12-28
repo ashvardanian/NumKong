@@ -224,10 +224,10 @@ test(`[${runtime}] Integer and packed distances keep their result types`, () => 
 
 test(`[${runtime}] Capability detection`, () => {
   const { Capability, Device } = numkong;
-  const cpu = Device.cpu();
-  const detected = cpu.capabilitiesDetected();
-  const compiled = cpu.capabilitiesCompiled();
-  const enabled = cpu.capabilitiesEnabled();
+  const cpu = Device.cpu;
+  const detected = cpu.capabilitiesDetected;
+  const compiled = cpu.capabilitiesCompiled;
+  const enabled = cpu.capabilitiesEnabled;
   console.log(`  Enabled capabilities: 0x${enabled.toString(16)}`);
   assert.strictEqual(enabled, detected & compiled, "enabled must be detected & compiled");
   assert.strictEqual(enabled & Capability.serial, Capability.serial, "serial must always be enabled");
@@ -248,7 +248,7 @@ test(`[${runtime}] Capability detection`, () => {
     try { count = Device.count(kind); } catch { continue; }
     assert.throws(() => new Device(kind, count));
     const gpu = new Device(kind, 0);
-    assert.strictEqual(gpu.capabilitiesCompiled() & Capability.cpus, 0n);
+    assert.strictEqual(gpu.capabilitiesCompiled & Capability.cpus, 0n);
   }
 
   // An engine validates a module whole, so a WASM module detects exactly what it carries.
@@ -263,7 +263,7 @@ test(`[${runtime}] Packed and symmetric dots`, () => {
   const matrix = Matrix.fromTypedArray(new Float32Array([1, 2, 3, 4, 5, 6]), 2, 3, DType.F32);
   const expected = [14, 32, 32, 77];
   const packed = numkong.dotsPack(matrix);
-  assert.deepStrictEqual(packed.shape(), { columns: 2, depth: 3 });
+  assert.deepStrictEqual(packed.shape, { columns: 2, depth: 3 });
   const dots = numkong.dotsPacked(matrix, packed).toTypedArray();
   for (const index of [0, 1, 2, 3]) assertAlmostEqual(dots[index], expected[index], 0.01);
   assert.throws(() => numkong.dotsPacked(new Matrix(1, 4, DType.F32), packed));
@@ -271,7 +271,7 @@ test(`[${runtime}] Packed and symmetric dots`, () => {
     ? packed.buffer.slice(0)
     : wasmMemory.buffer.slice(packed.heapPointer, packed.heapPointer + packed.byteLength);
   const imported = new DotsPackedMatrix(bytes, matrix.dtype);
-  assert.deepStrictEqual(imported.shape(), { columns: 2, depth: 3 });
+  assert.deepStrictEqual(imported.shape, { columns: 2, depth: 3 });
   assert.deepStrictEqual(numkong.dotsPacked(matrix, imported).toTypedArray(), dots);
   if (!(packed instanceof DotsPackedMatrix)) {
     packed.dispose();

@@ -69,12 +69,14 @@ public final class MaxSimPackedMatrix<Element: NumKongMaxSimElement>: @unchecked
         return score
     }
 
-    /// Reads the packed vector count and depth from the buffer's self-describing header.
-    public func shape() throws -> MaxSimPackedShape {
-        var vectors = 0
-        var depth = 0
-        try Element._nkMaxsimPackedShape(storage.baseAddress!, &vectors, &depth)
-        return MaxSimPackedShape(vectors: vectors, depth: depth)
+    /// The packed vector count and depth, read from the buffer's self-describing header.
+    public var shape: MaxSimPackedShape {
+        get throws {
+            var vectors = 0
+            var depth = 0
+            try Element._nkMaxsimPackedShape(storage.baseAddress!, &vectors, &depth)
+            return MaxSimPackedShape(vectors: vectors, depth: depth)
+        }
     }
 }
 

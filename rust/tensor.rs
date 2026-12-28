@@ -84,7 +84,7 @@ use crate::{
     reduce::{ReduceMinMax, ReduceMoments, SumSqToF64, minmax_strided, moments_strided},
     scalar::Roots,
     trigonometry::{TrigAtan, TrigCos, TrigSin},
-    types::{DimMut, DimRef, FloatConvertible, StorageElement},
+    types::{DimLocation, DimMut, DimRef, FloatConvertible, StorageElement},
     vector::{Vector, VectorIndex},
 };
 
@@ -1092,7 +1092,8 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Sca
         // storage values, so rows never straddle a storage value.
         let row_values = Scalar::dimensions_to_values(columns);
         let start = i * row_values;
-        Some(&self.as_slice()[start..start + row_values])
+        let values = self.as_slice();
+        Some(&values[start..start + row_values])
     }
 
     /// Returns a mutable row of a 2D array.
@@ -1108,7 +1109,8 @@ impl<Scalar: StorageElement, Alloc: Allocator, const MAX_RANK: usize> Tensor<Sca
         // storage values, so rows never straddle a storage value.
         let row_values = Scalar::dimensions_to_values(columns);
         let start = i * row_values;
-        Some(&mut self.as_mut_slice()[start..start + row_values])
+        let values = self.as_mut_slice();
+        Some(&mut values[start..start + row_values])
     }
 }
 
@@ -3063,13 +3065,12 @@ pub trait TensorRef<Scalar: StorageElement, const MAX_RANK: usize> {
         let dims_per_value = Scalar::dimensions_per_value();
         let elem_size = core::mem::size_of::<Scalar>() as isize;
         let mut expected = elem_size;
-        let ndim = self.ndim();
+        let (ndim, shape) = (self.ndim(), self.shape());
         for i in (0..ndim).rev() {
             if self.stride_bytes(i) != expected {
                 return false;
             }
-            let dim_storage =
-                if i == ndim - 1 && dims_per_value > 1 { self.shape()[i] / dims_per_value } else { self.shape()[i] };
+            let dim_storage = if i == ndim - 1 && dims_per_value > 1 { shape[i] / dims_per_value } else { shape[i] };
             expected *= dim_storage as isize;
         }
         true
@@ -3781,7 +3782,7 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorVie
             offset += storage_inner as isize * self.strides[self.ndim - 1];
             let sub_index = inner_logical % self.dims_per_value;
             let ptr = unsafe { (self.data as *const u8).offset(offset) as *const Scalar };
-            let scalar = unsafe { *ptr }.unpack().as_ref()[sub_index];
+            let scalar = unsafe { DimLocation { value_index: storage_inner, sub_index }.read_from(ptr) };
 
             // Advance indices
             self.remaining -= 1;
@@ -3797,7 +3798,7 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorVie
             // Scalar tensor (ndim == 0)
             self.remaining -= 1;
             let ptr = self.data;
-            let scalar = unsafe { *ptr }.unpack().as_ref()[0];
+            let scalar = unsafe { DimLocation { value_index: 0, sub_index: 0 }.read_from(ptr) };
             Some((pos, DimRef::new(scalar)))
         }
     }
@@ -3892,7 +3893,7 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorSpa
             offset += storage_inner as isize * self.strides[self.ndim - 1];
             let sub_index = inner_logical % self.dims_per_value;
             let ptr = unsafe { (self.data as *mut u8).offset(offset) as *mut Scalar };
-            let scalar = unsafe { *ptr }.unpack().as_ref()[sub_index];
+            let scalar = unsafe { DimLocation { value_index: storage_inner, sub_index }.read_from(ptr) };
 
             self.remaining -= 1;
             for d in (0..self.ndim).rev() {
@@ -3906,7 +3907,7 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorSpa
         } else {
             self.remaining -= 1;
             let ptr = self.data;
-            let scalar = unsafe { *ptr }.unpack().as_ref()[0];
+            let scalar = unsafe { DimLocation { value_index: 0, sub_index: 0 }.read_from(ptr) };
             Some((pos, unsafe { DimMut::new(ptr, 0, scalar) }))
         }
     }
@@ -6926,7 +6927,7 @@ mod tests {
         owner.view().sum_axis_into(1_usize, KeepDims::Collapse, &mut reversed).unwrap();
         owner.view().norm_axis_into(1_usize, KeepDims::Collapse, &mut norms).unwrap();
         assert_eq!(sums.as_slice(), &[3.0, 12.0, 3.0]);
-        assert!((norms.as_slice()[1] - 50.0_f64.sqrt()).abs() < 1e-9);
+        assert!((norms.flat(1_usize).unwrap() - 50.0_f64.sqrt()).abs() < 1e-9);
         assert_eq!(arena.allocations.load(Ordering::Relaxed), before + 5);
 
         // A view over static data borrows no tensor, so its results come from `Global`.
@@ -7278,20 +7279,20 @@ mod tests {
         let (sums_a0, _) = t.view().moments_axis(0, KeepDims::Collapse).unwrap();
         assert_eq!(sums_a0.shape(), &[3, 4]);
         // [0..4] + [12..16] = [12, 14, 16, 18]
-        assert!((sums_a0.as_slice()[0] - 12.0).abs() < 1e-6);
-        assert!((sums_a0.as_slice()[1] - 14.0).abs() < 1e-6);
+        assert!((sums_a0.flat(0_usize).unwrap() - 12.0).abs() < 1e-6);
+        assert!((sums_a0.flat(1_usize).unwrap() - 14.0).abs() < 1e-6);
 
         // axis=-1: sum over innermost → shape [2, 3]
         let (sums_last, _) = t.view().moments_axis(-1_i32, KeepDims::Collapse).unwrap();
         assert_eq!(sums_last.shape(), &[2, 3]);
         // First row: 0+1+2+3 = 6
-        assert!((sums_last.as_slice()[0] - 6.0).abs() < 1e-6);
+        assert!((sums_last.flat(0_usize).unwrap() - 6.0).abs() < 1e-6);
 
         // axis=1: sum over middle → shape [2, 4]
         let (sums_mid, _) = t.view().moments_axis(1, KeepDims::Collapse).unwrap();
         assert_eq!(sums_mid.shape(), &[2, 4]);
         // Column 0: 0+4+8 = 12
-        assert!((sums_mid.as_slice()[0] - 12.0).abs() < 1e-6);
+        assert!((sums_mid.flat(0_usize).unwrap() - 12.0).abs() < 1e-6);
 
         // Axis reduction on strided subview: [::2, :, :] on [4, 3, 4]
         let data48: Vec<f32> = (0..48).map(|i| i as f32).collect();
@@ -7301,7 +7302,7 @@ mod tests {
         let (sums_skip_last, _) = skipped.moments_axis(-1_i32, KeepDims::Collapse).unwrap();
         assert_eq!(sums_skip_last.shape(), &[2, 3]);
         // First lane: 0+1+2+3 = 6
-        assert!((sums_skip_last.as_slice()[0] - 6.0).abs() < 1e-6);
+        assert!((sums_skip_last.flat(0_usize).unwrap() - 6.0).abs() < 1e-6);
     }
 
     #[test]
@@ -7355,8 +7356,8 @@ mod tests {
         assert_slices_close(&parts(inplace.as_slice()), &parts(added.as_slice()), "add_tensor_inplace");
 
         let widened = left.cast::<bf16c>().unwrap();
-        assert_eq!(widened.as_slice()[0].re.to_f32(), 1.0);
-        assert_eq!(widened.as_slice()[0].im.to_f32(), 2.0);
+        let first = widened.flat(0_usize).unwrap();
+        assert_eq!((first.re.to_f32(), first.im.to_f32()), (1.0, 2.0));
 
         let strided = Tensor::<f16c>::from_slice(
             &[
@@ -7403,17 +7404,17 @@ mod tests {
         let r1 = ScaleOps::add_scalar(&t, 1.0).unwrap();
         let r2 = ScaleOps::add_scalar(&v, 1.0).unwrap();
         assert_slices_close(r2.as_slice(), r1.as_slice(), "add_scalar of a view");
-        assert!((r1.as_slice()[0] - 3.0).abs() < 0.01);
+        assert!((r1.flat(0_usize).unwrap() - 3.0).abs() < 0.01);
 
         // SumOps works on Tensor with TensorView as other
         let other = Tensor::<f32>::full(&[3, 4], 1.0).unwrap();
         let r3 = SumOps::add_tensor(&t, &other).unwrap();
-        assert!((r3.as_slice()[0] - 3.0).abs() < 0.01);
+        assert!((r3.flat(0_usize).unwrap() - 3.0).abs() < 0.01);
 
         // TrigSinOps works on both
         let small = Tensor::<f32>::full(&[4], 0.0).unwrap();
         let r4 = TrigSinOps::sin(&small).unwrap();
-        assert!((r4.as_slice()[0] - 0.0).abs() < 0.01);
+        assert!((r4.flat(0_usize).unwrap() - 0.0).abs() < 0.01);
 
         let row = t.slice((0_usize, ..)).unwrap();
         assert_eq!(row.dot(&row).unwrap(), 16.0);

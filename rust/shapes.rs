@@ -3259,7 +3259,8 @@ mod tests {
     #[test]
     fn shapes_parallel_matches_serial() {
         // Clouds of 5, 7, 0, 7 and 5 points as rows, and all but the first as columns
-        let points = [&CLOUD[..5], &moved_cloud([0.3, 0.0, -1.0])[..], &CLOUD[..], &CLOUD[2..]].concat();
+        let moved = moved_cloud([0.3, 0.0, -1.0]);
+        let points = [&CLOUD[..5], &moved[..], &CLOUD[..], &CLOUD[2..]].concat();
         let (offsets, columns_offsets) = ([0, 5, 12, 12, 19, 24], [0, 7, 7, 14, 19]);
         let topology = fu::Topology::new().unwrap();
         let mut pool = fu::ThreadPool::spawn(&topology, 4).unwrap();

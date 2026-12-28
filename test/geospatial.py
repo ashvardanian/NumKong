@@ -51,8 +51,8 @@ def reference_haversines(
     a_latitudes: np.ndarray, a_longitudes: np.ndarray, b_latitudes: np.ndarray, b_longitudes: np.ndarray
 ) -> np.ndarray:
     """2R · atan2(‖a − b‖, ‖a + b‖) between every row and every column unit vector."""
-    a = unit_vectors(a_latitudes, a_longitudes)[:, None, :]
-    b = unit_vectors(b_latitudes, b_longitudes)[None, :, :]
+    a = np.expand_dims(unit_vectors(a_latitudes, a_longitudes), 1)
+    b = np.expand_dims(unit_vectors(b_latitudes, b_longitudes), 0)
     return 2 * EARTH_MEAN_RADIUS * np.arctan2(np.linalg.norm(a - b, axis=-1), np.linalg.norm(a + b, axis=-1))
 
 
@@ -60,8 +60,8 @@ def reference_vincentys(
     a_latitudes: np.ndarray, a_longitudes: np.ndarray, b_latitudes: np.ndarray, b_longitudes: np.ndarray
 ) -> np.ndarray:
     """Vincenty's inverse formula on WGS-84 between every row and every column, iterated until every pair settles."""
-    a_reduced = np.arctan2((1 - FLATTENING) * np.sin(a_latitudes), np.cos(a_latitudes))[:, None]
-    b_reduced = np.arctan2((1 - FLATTENING) * np.sin(b_latitudes), np.cos(b_latitudes))[None, :]
+    a_reduced = np.arctan2((1 - FLATTENING) * np.sin(a_latitudes), np.cos(a_latitudes)).reshape(-1, 1)
+    b_reduced = np.arctan2((1 - FLATTENING) * np.sin(b_latitudes), np.cos(b_latitudes)).reshape(1, -1)
     a_sin, a_cos, b_sin, b_cos = np.sin(a_reduced), np.cos(a_reduced), np.sin(b_reduced), np.cos(b_reduced)
     longitude_difference = b_longitudes[None, :] - a_longitudes[:, None]
     auxiliary_longitude = longitude_difference
@@ -177,12 +177,13 @@ def test_sqeuclideans3d_square_coordinates_exactly(stats, capabilities, dtype: s
     """int32 squares exactly up to Earth-fixed centimetres at 4,359 km of altitude, the axis differences
     filling 31 bits, and float64 within 1e-12 relative, with strided rows."""
     if dtype == "int32":
-        a = np_rng.integers(-(2**30), 2**30, size=(2 * ROWS, 3), dtype=np.int32)[::2]
+        spaced = np_rng.integers(-(2**30), 2**30, size=(2 * ROWS, 3), dtype=np.int32)
         b = np_rng.integers(-(2**30), 2**30, size=(COLUMNS, 3), dtype=np.int32)
         b[0], b[1] = 2**30 - 1, -(2**30)
     else:
-        a = np_rng.normal(scale=EARTH_MEAN_RADIUS, size=(2 * ROWS, 3))[::2]
+        spaced = np_rng.normal(scale=EARTH_MEAN_RADIUS, size=(2 * ROWS, 3))
         b = np_rng.normal(scale=EARTH_MEAN_RADIUS, size=(COLUMNS, 3))
+    a = spaced[::2]
     result_ns, result = timed_call(nk.sqeuclideans3d, a, b, capabilities=capabilities)
     result = np.asarray(result)
     differences = a[:, None, :].astype(np.float64 if dtype == "float64" else np.int64) - b[None, :, :]
@@ -244,7 +245,7 @@ def test_geospatial_packs_report_their_shape(kind: str, np_rng: np.random.Genera
     assert packed.__sizeof__() >= packed_type.__basicsize__ + packed.nbytes
     assert single.nbytes == packed_type.pack_size(1)
     assert repr(packed) == f"<numkong.{packed_type.__name__} points=5 nbytes={packed.nbytes}>"
-    copied = packed.copy(nk.capabilities_enabled_cpu())
+    copied = packed.copy(nk.capabilities_enabled_cpu)
     assert type(copied) is packed_type
     assert copied.shape == (5,)
     assert copied.nbytes == packed.nbytes

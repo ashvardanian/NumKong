@@ -177,8 +177,8 @@ let v = t[0, 2] // row 0, col 2
 let row1 = t.row(1) // UnsafeBufferPointer<Float32>
 
 // Non-owning views:
-let view: MatrixView<Float32>  = t.view()  // immutable
-let span: MatrixSpan<Float32>  = t.span()  // mutable
+let view: MatrixView<Float32>  = t.view  // immutable
+let span: MatrixSpan<Float32>  = t.span  // mutable
 ```
 
 `Tensor<T>` is fixed-capacity resizable.
@@ -242,7 +242,7 @@ let a = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6], rows: 2, columns: 3)
 let b = try Tensor<Float32>.fromArray([7, 8, 9, 1, 0, 1], rows: 2, columns: 3)
 
 let packed = try b.packForDots()           // DotsPackedMatrix<Float32>, owned
-let shape  = try packed.shape()            // DotsPackedShape(columns: 2, depth: 3)
+let shape  = try packed.shape              // DotsPackedShape(columns: 2, depth: 3)
 let dots   = try a.dotsPacked(packed)      // Tensor<Float64>, 2x2
 let angs   = try a.angularsPacked(packed)  // Tensor<Float64>, 2x2
 let eucs   = try a.euclideansPacked(packed)// Tensor<Float64>, 2x2
@@ -303,7 +303,7 @@ let t = try rawBits.withUnsafeMutableBufferPointer { buf -> Tensor<U1x8> in
     return try Tensor<U1x8>.fromArray(data, rows: rows, columns: columns)
 }
 
-let packed = try DotsPackedMatrix<U1x8>(packing: t.view())
+let packed = try DotsPackedMatrix<U1x8>(packing: t.view)
 
 // Cross-matrix Hamming distances: shape [8, 8]
 let hammings = try t.hammingsPacked(packed)  // Tensor<UInt32>
@@ -351,7 +351,7 @@ assert(score.isFinite)
 `MaxSimPackedMatrix` can also be constructed directly from a `MatrixView`:
 
 ```swift
-let view = queries.view()
+let view = queries.view
 let packed = try MaxSimPackedMatrix<Float32>(packing: view)
 ```
 

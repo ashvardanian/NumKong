@@ -1004,8 +1004,8 @@ mod tests {
 
         let complexified = even_columns.cast::<f32c>().unwrap();
         assert_eq!(complexified.shape(), &[3, 2]);
-        assert_eq!(complexified.as_slice()[0], f32c::from_real_imag(0.0, 0.0));
-        assert_eq!(complexified.as_slice()[5], f32c::from_real_imag(10.0, 0.0));
+        assert_eq!(*complexified.flat(0_usize).unwrap(), f32c::from_real_imag(0.0, 0.0));
+        assert_eq!(*complexified.flat(5_usize).unwrap(), f32c::from_real_imag(10.0, 0.0));
     }
 
     /// `cast_on`, its slices in unified memory, writes what `cast` does, on the CPU's stream
@@ -1094,8 +1094,8 @@ mod tests {
         let dense = Tensor::<f32>::from_slice(&data, &[2, block]).unwrap();
         let scaled = dense.view().cast_to_scaled::<Mxfp8E4m3>().unwrap();
         let decoded = scaled.view().cast::<f32>().unwrap();
-        let clean_row = &decoded.as_slice()[block..];
-        assert!(clean_row.iter().all(|&x| (x - 1.5).abs() <= 0.2), "clean block corrupted by a NaN in another block");
+        let mut clean_row = decoded.as_slice().iter().skip(block);
+        assert!(clean_row.all(|&x| (x - 1.5).abs() <= 0.2), "clean block corrupted by a NaN in another block");
     }
 
     #[test]

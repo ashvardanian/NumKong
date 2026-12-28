@@ -129,7 +129,8 @@ def test_astype_writes_to_tensor_output(dtype):
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 def test_astype_linearizes_strided_input():
     """Top-level astype accepts a non-contiguous input buffer."""
-    source = np.arange(48, dtype=np.int16).reshape(2, 3, 8)[:, ::-1, ::2]
+    whole = np.arange(48, dtype=np.int16).reshape(2, 3, 8)
+    source = whole[:, ::-1, ::2]
 
     result = nk.astype(source, "float32")
 
@@ -1452,7 +1453,7 @@ def test_dots_packed_row_ranges_tile_the_result(np_rng: np.random.Generator):
     """Test dots_packed with rows_begin/rows_end splits land within tolerance of the full result."""
     rows, depth, columns = 100, 64, 50
     left_matrix, _ = make_random((rows, depth), "float32", np_rng)
-    right_matrix = np.ascontiguousarray(make_random((columns, depth), "float32", np_rng)[0])
+    right_matrix, _ = make_random((columns, depth), "float32", np_rng)
     right_packed = nk.dots_pack(right_matrix, dtype="float32")
 
     reference = np.array(nk.dots_packed(left_matrix, right_packed))
@@ -1497,7 +1498,8 @@ def test_dots_symmetric_row_ranges_tile_the_result(capabilities, np_rng: np.rand
     output = nk.zeros((count, count), dtype="float64")
     nk.dots_symmetric(vectors, out=output, rows_begin=0, rows_end=count, capabilities=capabilities)
 
-    assert_allclose(np.array(output)[mask], reference[mask], err_msg="Full-range dots_symmetric differs from default")
+    output_values = np.array(output)
+    assert_allclose(output_values[mask], reference[mask], err_msg="Full-range dots_symmetric differs from default")
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -1514,7 +1516,7 @@ def test_dots_packed_threads_match_serial(threads, count, np_rng: np.random.Gene
     """
     depth, columns = 64, count
     left_matrix, _ = make_random((count, depth), "float32", np_rng)
-    right_matrix = np.ascontiguousarray(make_random((columns, depth), "float32", np_rng)[0])
+    right_matrix, _ = make_random((columns, depth), "float32", np_rng)
     right_packed = nk.dots_pack(right_matrix, dtype="float32")
     right_packed_parallel = nk.dots_pack(right_matrix, dtype="float32", threads=threads)
 
@@ -1602,7 +1604,7 @@ def test_gil_free_dots_packed_row_ranges_run_concurrently(np_rng: np.random.Gene
     rows, depth, columns = 200, 64, 50
     num_threads = min(multiprocessing.cpu_count(), 4)
     left_matrix, _ = make_random((rows, depth), "float32", np_rng)
-    right_matrix = np.ascontiguousarray(make_random((columns, depth), "float32", np_rng)[0])
+    right_matrix, _ = make_random((columns, depth), "float32", np_rng)
     right_packed = nk.dots_pack(right_matrix, dtype="float32")
 
     # Single-threaded reference
@@ -1748,7 +1750,7 @@ def test_scaled_tensors_contain_degenerate_blocks(dtype_name, block_size, relati
     # NaN in row 0's block must not corrupt the clean block in row 1 (blocks are independent).
     data = np.full((2, block_size), 1.5, np.float32)
     data[0, 3] = np.nan
-    clean = np.asarray(nk.Tensor(data).astype(dtype_name).astype("float32"))[1]
+    _, clean = np.asarray(nk.Tensor(data).astype(dtype_name).astype("float32"))
     assert np.all(np.abs(clean - 1.5) <= relative_bound * 1.5 + 1e-3), (
         f"{dtype_name} clean block corrupted by a NaN in another block"
     )
@@ -1773,7 +1775,7 @@ def test_scaled_tensor_components_export_without_a_copy(np_rng: np.random.Genera
 def test_scaled_tensor_copy_keeps_codes_scales_and_tensor_scale(np_rng: np.random.Generator):
     """`ScaledTensor.copy(capabilities=)` gives fresh codes and block scales that decode as the source, and no `out=`."""
     source = nk.Tensor(np_rng.standard_normal((4, 64)).astype(np.float32)).astype("nvfp4")
-    copied = source.copy(capabilities=nk.capabilities_enabled_cpu())
+    copied = source.copy(capabilities=nk.capabilities_enabled_cpu)
     assert copied.elements.data_ptr != source.elements.data_ptr
     assert (copied.dtype, copied.block_size, copied.tensor_scale) == (
         source.dtype,
@@ -1782,13 +1784,13 @@ def test_scaled_tensor_copy_keeps_codes_scales_and_tensor_scale(np_rng: np.rando
     )
     np.testing.assert_array_equal(np.asarray(copied.astype("float32")), np.asarray(source.astype("float32")))
     with pytest.raises(TypeError):
-        source.copy(nk.capabilities_enabled_cpu())
+        source.copy(nk.capabilities_enabled_cpu)
     with pytest.raises(TypeError, match="no `out`"):
         source.copy(out=source.elements)
-    staged = source.copy(capabilities=nk.capabilities_enabled_cpu(), memory=nk.MemoryKind.DEVICE)
+    staged = source.copy(capabilities=nk.capabilities_enabled_cpu, memory=nk.MemoryKind.DEVICE)
     np.testing.assert_array_equal(np.asarray(staged.astype("float32")), np.asarray(source.astype("float32")))
     with pytest.raises(TypeError, match="MemoryKind"):
-        source.copy(capabilities=nk.capabilities_enabled_cpu(), memory="device")
+        source.copy(capabilities=nk.capabilities_enabled_cpu, memory="device")
 
 
 # endregion Block-Scaled — ScaledTensor

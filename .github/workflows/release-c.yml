@@ -260,7 +260,7 @@ jobs:
               .then(M => {
                 const out = M._malloc(8);
                 M._nk_capabilities_enabled_cpu(BigInt(out));
-                console.log('capabilities:', new BigUint64Array(M.wasmMemory.buffer, out, 1)[0]);
+                console.log('capabilities:', new DataView(M.wasmMemory.buffer).getBigUint64(out, true));
               })"
       - name: Upload WASM Module
         uses: actions/upload-artifact@v7

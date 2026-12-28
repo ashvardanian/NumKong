@@ -49,8 +49,8 @@ def visibility_mask(query_count, key_count, keys_before, keys_after):
     Row r sits at position p = r + key_count - query_count and sees key j iff
     p - keys_before <= j <= p + keys_after.
     """
-    positions = np.arange(query_count)[:, None] + key_count - query_count
-    keys = np.arange(key_count)[None, :]
+    positions = np.arange(query_count).reshape(-1, 1) + key_count - query_count
+    keys = np.arange(key_count).reshape(1, -1)
     visible = np.ones((query_count, key_count), dtype=bool)
     if keys_before is not None:
         visible &= keys >= positions - keys_before
@@ -353,7 +353,7 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
         for _ in range(2)
     )
     output_gradient = (np_rng.standard_normal((query_tokens, head_count * depth)) * 0.3).astype(np.float32)
-    cpu = nk.capabilities_enabled_cpu()
+    cpu = nk.capabilities_enabled_cpu
     kv = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, capabilities=cpu)
 
     log_sum_exp = np.empty((query_tokens, head_count), dtype=np.float32)
@@ -393,7 +393,8 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
     bf16_rounding = 3 * 2.0**-8
     for result, reference in zip(gradients, expected):
         assert_allclose(np.from_dlpack(result), reference, atol=bf16_rounding * max(1.0, np.abs(reference).max()))
-    assert np.isnan(np.from_dlpack(query_gradient_buffer)[:, head_count * depth :]).all()
+    query_gradients = np.from_dlpack(query_gradient_buffer)
+    assert np.isnan(query_gradients[:, head_count * depth :]).all()
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -409,7 +410,7 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
         for rows, heads in ((query_tokens, head_count), (key_tokens, key_value_head_count), (key_tokens, key_value_head_count))
     )
     output_gradient = nk.Tensor((np_rng.standard_normal((query_tokens, head_count * depth)) * 0.3).astype(np.float32))
-    cpu = nk.capabilities_enabled_cpu()
+    cpu = nk.capabilities_enabled_cpu
     cpu_pack = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, capabilities=cpu)
     log_sum_exp = np.empty((query_tokens, head_count), dtype=np.float32)
     out = nk.attention_packed(

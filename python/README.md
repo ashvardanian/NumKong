@@ -62,7 +62,7 @@ python -m pip install .
 Quick runtime check:
 
 ```sh
-python -c "import numkong as nk; print(repr(nk.capabilities_enabled_cpu()))"
+python -c "import numkong as nk; print(repr(nk.capabilities_enabled_cpu))"
 ```
 
 ## Wheel Compatibility and Building from Source
@@ -516,7 +516,7 @@ import numpy as np
 import numkong as nk
 
 a = np.arange(8, dtype=np.float32)
-b = np.arange(8, dtype=np.float32)[::-1].copy()
+b = np.flip(a).copy()
 
 scaled = nk.scale(a, alpha=2.0, beta=1.0)     # 2 * a + 1
 blended = nk.blend(a, b, alpha=0.25, beta=0.75)
@@ -586,7 +586,7 @@ assert float(np.asarray(mn)) == -1.0
 
 Fresh measurement for the rewritten docs:
 on an Apple M2 Pro, `np.argmin(matrix[:, 1])` on a row-major float32 array of 2,000,000 x 3 took about 1.63 ms median.
-The equivalent NumKong `Tensor(... )[:, 1].argmin()` took about `0.67 ms` median.
+The equivalent NumKong `matrix[:, 1].argmin()` took about `0.67 ms` median.
 That is about `2.45x` faster on this strided reduction case.
 
 Pass `axis` to get four tensors with the same reduced shape: minimums, their indices, maximums and their indices.
@@ -711,7 +711,7 @@ assert rows.shape == (3, 111) and columns.shape == (2, 91)  # clouds and total p
 rotations = np.empty((3, 2, 3, 3), dtype=np.float32)
 distances = nk.wassersteinprocrustes_packed(rows, columns, rotations=rotations)
 assert np.asarray(distances).shape == (3, 2)
-assert np.asarray(distances)[1, 0] < 1e-6, "a molecule against itself"
+assert distances[1, 0] < 1e-6, "a molecule against itself"
 
 chamfers = nk.chamfers_packed(rows, columns, rows_begin=0, rows_end=1)  # other rows stay zero
 assert np.asarray(chamfers).dtype == np.float64
@@ -719,7 +719,8 @@ assert np.allclose(np.asarray(rows.unpack(1)), molecules[1], atol=1e-5)  # the i
 
 grown = nk.shapes_pack_normalized(molecules[0] * 3.7 + 1.0, offsets[:2])  # divided by its RMS radius
 originals = nk.shapes_pack_normalized(points, offsets)
-assert np.asarray(nk.wassersteinprocrustes_packed(originals, grown))[0, 0] < 1e-5
+normalized = nk.wassersteinprocrustes_packed(originals, grown)
+assert normalized[0, 0] < 1e-5
 ```
 
 Each rotation takes column cloud `b` onto row cloud `a` through the centroids: `a ≈ (b - b.mean(0)) @ R.T + a.mean(0)`.
@@ -877,22 +878,22 @@ a_gradient, b_gradient = nk.dots_packed_gradients(a, nk.dots_pack(b, transposed=
 
 ## Parallelism
 
-Capability detection is explicit, through module functions named after each device group:
+Capability detection is explicit, through module attributes for the CPU and functions taking an ordinal for each GPU vendor:
 
 ```python
 import numpy as np
 import numkong as nk
 
 # `enabled` is what dispatch runs within: detected on this CPU AND compiled into the wheel, settled as the library loads.
-print(repr(nk.capabilities_enabled_cpu()))
-print(nk.Capability.SKYLAKE in nk.capabilities_enabled_cpu()) # will AVX-512 kernels run here?
+print(repr(nk.capabilities_enabled_cpu))
+print(nk.Capability.SKYLAKE in nk.capabilities_enabled_cpu) # will AVX-512 kernels run here?
 
 # The two raw axes, when you specifically mean one of them:
-print(repr(nk.capabilities_detected_cpu())) # this CPU
-print(repr(nk.capabilities_compiled_cpu())) # this build
+print(repr(nk.capabilities_detected_cpu)) # this CPU
+print(repr(nk.capabilities_compiled_cpu)) # this build
 
 # Prepare a thread that runs kernels, like Arm's FPCR; the library already asked for AMX tiles as it loaded.
-nk.configure_thread_cpu(nk.capabilities_enabled_cpu())
+nk.configure_thread_cpu(nk.capabilities_enabled_cpu)
 
 # Narrow a single call, e.g. to test one capability: what cannot run here is dropped.
 a = np.random.randn(1536).astype(np.float32)

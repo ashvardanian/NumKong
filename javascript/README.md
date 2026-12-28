@@ -247,7 +247,7 @@ The wrapper hierarchy exists to keep dtype and ownership explicit across addon a
 - `VectorBase` adds rank-1 semantics
 - `VectorView` is a zero-copy borrowed wrapper over existing memory
 - `Vector` owns its `ArrayBuffer`
-- `DotsPackedMatrix` holds the `ArrayBuffer` that `dotsPack` wrote, and its `shape()` reads `columns` and `depth` from the header
+- `DotsPackedMatrix` holds the `ArrayBuffer` that `dotsPack` wrote, and its `shape` reads `columns` and `depth` from the header
 
 ```ts
 import { VectorView, Vector, DType, dot } from "numkong";
@@ -283,22 +283,22 @@ Capability detection is explicit, one `Device` at a time:
 ```ts
 import { Capability, Device } from "numkong";
 
-const cpu = Device.cpu();
-console.log(cpu.capabilitiesEnabled()); // what dispatch runs within
-console.log((cpu.capabilitiesEnabled() & Capability.haswell) !== 0n);
+const cpu = Device.cpu;
+console.log(cpu.capabilitiesEnabled); // what dispatch runs within
+console.log((cpu.capabilitiesEnabled & Capability.haswell) !== 0n);
 
 const metal = new Device("metal", 0); // throws without that GPU
-console.log(metal.capabilitiesEnabled() & Capability.gpus);
+console.log(metal.capabilitiesEnabled & Capability.gpus);
 ```
 
-`Device.cpu()` is the host CPU, and `new Device(kind, ordinal)` any device `Device.count(kind)` counts, with `kind` one of `"cpu"`, `"cuda"`, `"rocm"` or `"metal"`.
-`capabilitiesEnabled()` is the one you usually want, and derives from two independent axes:
+`Device.cpu` is the host CPU, and `new Device(kind, ordinal)` any device `Device.count(kind)` counts, with `kind` one of `"cpu"`, `"cuda"`, `"rocm"` or `"metal"`.
+`capabilitiesEnabled` is the one you usually want, and derives from two independent axes:
 
-- `capabilitiesDetected()`: what the device, like this CPU or WASM host, can execute.
-- `capabilitiesCompiled()`: what this build contains, from the ISA probes at build time, and on a GPU only the code that device runs.
-- `capabilitiesEnabled()`: what dispatch runs within, both axes at once, which the library settles as it loads.
+- `capabilitiesDetected`: what the device, like this CPU or WASM host, can execute.
+- `capabilitiesCompiled`: what this build contains, from the ISA probes at build time, and on a GPU only the code that device runs.
+- `capabilitiesEnabled`: what dispatch runs within, both axes at once, which the library settles as it loads.
 
-`capabilitiesDetected()` describes the machine and says nothing about whether a kernel was compiled in, so a prebuild whose ISA probes failed still reports your CPU's full feature set while containing no SIMD kernels at all.
+`capabilitiesDetected` describes the machine and says nothing about whether a kernel was compiled in, so a prebuild whose ISA probes failed still reports your CPU's full feature set while containing no SIMD kernels at all.
 The enabled set always keeps the `serial` fallback, and the binding keeps no mask of its own: every kernel call passes `Capability.cpus`, which the library clamps to the enabled set.
 `Capability` maps each lowercase capability name, like `haswell`, `neon`, `v128relaxed` or `ampere`, to its bit, and is built at load from the C library's own names; `cpus`, `devices` and `any` group them.
 A WASM module has only the CPU, so `Device.count` throws for every GPU kind there.

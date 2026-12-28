@@ -144,7 +144,8 @@ def test_sqeuclidean_broadcasts_batches_strides_and_out_dtypes(
 
     # Transposed matrix
     a_matrix, _ = make_random((10, ndim), dtype, np_rng)
-    b_matrix = np.ascontiguousarray(make_random((ndim, 10), dtype, np_rng)[0].T)
+    b_transposed, _ = make_random((ndim, 10), dtype, np_rng)
+    b_matrix = np.ascontiguousarray(b_transposed.T)
     expected_distances = [spd.sqeuclidean(a_matrix[i], b_matrix[i]) for i in range(10)]
     simd_distances = np.array(nk.sqeuclidean(a_matrix, b_matrix, capabilities=capabilities)).astype(np.float64)
     assert_allclose(simd_distances, expected_distances, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
@@ -212,8 +213,9 @@ def test_dots_symmetric_matches_the_precise_upper_triangle(
     if dtype in PACKING_GRANULARITY:
         vectors_tensor = make_nk(vectors_raw, dtype)
         assert vectors_tensor.shape == (count, depth)
+        tensor_result = np.asarray(simd_kernel(vectors_tensor, capabilities=capabilities))
         assert_allclose(
-            np.asarray(simd_kernel(vectors_tensor, capabilities=capabilities))[mask],
+            tensor_result[mask],
             result[mask],
             atol=1e-10,
             rtol=1e-10,
@@ -224,7 +226,8 @@ def test_dots_symmetric_matches_the_precise_upper_triangle(
     out = nk.zeros((count, count), dtype=out_dtype)
     assert nk.dots_symmetric_workspace(vectors_raw, dtype=dtype, capabilities=capabilities) == (0, 0, 0)
     simd_kernel(vectors_raw, dtype=dtype, out=out, workspace=bytearray(1), capabilities=capabilities)
-    assert_allclose(np.asarray(out)[mask], result[mask], atol=1e-10, rtol=1e-10)
+    out_values = np.asarray(out)
+    assert_allclose(out_values[mask], result[mask], atol=1e-10, rtol=1e-10)
 
     collect_errors(
         "dots_symmetric",

@@ -549,7 +549,7 @@ static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk
 }
 
 /** Reads the sizes back from a pack's header:
- *  dotsPackedShape(packed, dtype) → { columns, depth }, behind @c DotsPackedMatrix.shape(). */
+ *  dotsPackedShape(packed, dtype) → { columns, depth }, behind @c DotsPackedMatrix.shape. */
 static napi_value api_dots_packed_shape(napi_env env, napi_callback_info info) {
     size_t argc = 2;
     napi_value args[2];

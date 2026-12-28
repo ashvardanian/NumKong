@@ -1295,43 +1295,6 @@ static PyObject *stream_freed(void (*release)(nk_stream_t stream), PyObject *str
     Py_RETURN_NONE;
 }
 
-static char const doc_capabilities_detected_cpu[] =                                                //
-    "Get the capabilities this CPU can execute, from CPUID or HWCAP.\n\n"                          //
-    "Says nothing about whether the kernels were compiled in, which `capabilities_compiled_cpu`\n" //
-    "reports.\n\n"                                                                                 //
-    "Signature:\n"                                                                                 //
-    "  >>> def capabilities_detected_cpu() -> Capability: ...";
-
-static PyObject *api_capabilities_detected_cpu(PyObject *self, PyObject *unused) {
-    nk_unused_(self), nk_unused_(unused);
-    return capabilities_reported(nk_capabilities_detected_cpu);
-}
-
-static char const doc_capabilities_compiled_cpu[] =                                                      //
-    "Get the CPU capabilities whose kernels were compiled into this binary.\n\n"                         //
-    "Decided at build time. Independent of the hardware: a binary built with a broken probe toolchain\n" //
-    "still detects this machine's full set while containing no SIMD kernels at all, which is what\n"     //
-    "makes a scalar build hard to spot.\n\n"                                                             //
-    "Signature:\n"                                                                                       //
-    "  >>> def capabilities_compiled_cpu() -> Capability: ...";
-
-static PyObject *api_capabilities_compiled_cpu(PyObject *self, PyObject *unused) {
-    nk_unused_(self), nk_unused_(unused);
-    return capabilities_reported(nk_capabilities_compiled_cpu);
-}
-
-static char const doc_capabilities_enabled_cpu[] =                                                      //
-    "Get the CPU capabilities kernels run within, unless a call passes a narrower `capabilities=`.\n\n" //
-    "`capabilities_detected_cpu() & capabilities_compiled_cpu()`, which the library settles as it\n"    //
-    "loads, always with SERIAL.\n\n"                                                                    //
-    "Signature:\n"                                                                                      //
-    "  >>> def capabilities_enabled_cpu() -> Capability: ...";
-
-static PyObject *api_capabilities_enabled_cpu(PyObject *self, PyObject *unused) {
-    nk_unused_(self), nk_unused_(unused);
-    return capabilities_reported(nk_capabilities_enabled_cpu);
-}
-
 static char const doc_configure_thread_cpu[] =                                                       //
     "Prepare the calling thread for kernels of `capabilities`, like Arm's FPCR or AMX tiles.\n\n"    //
     "The library already asks for AMX tiles for the whole process as it loads; call this on every\n" //
@@ -1755,9 +1718,6 @@ static PyMethodDef nk_methods[] = {
     {"attention_rope", (PyCFunction)api_attention_rope, METH_FASTCALL | METH_KEYWORDS, doc_attention_rope},
 
     // Capabilities of the CPU and each GPU, and GPU streams, the only calls taking a device ordinal
-    {"capabilities_detected_cpu", api_capabilities_detected_cpu, METH_NOARGS, doc_capabilities_detected_cpu},
-    {"capabilities_compiled_cpu", api_capabilities_compiled_cpu, METH_NOARGS, doc_capabilities_compiled_cpu},
-    {"capabilities_enabled_cpu", api_capabilities_enabled_cpu, METH_NOARGS, doc_capabilities_enabled_cpu},
     {"configure_thread_cpu", api_configure_thread_cpu, METH_O, doc_configure_thread_cpu},
     {"count_devices_cuda", api_count_devices_cuda, METH_NOARGS, doc_count_devices},
     {"capabilities_detected_cuda", api_capabilities_detected_cuda, METH_O, doc_capabilities_detected},
@@ -1810,7 +1770,7 @@ static char const doc_module[] =                                                
     "\n"                                                                                             //
     "Dispatch:\n"                                                                                    //
     " - Kernel-running functions take `capabilities=`, a `Capability` mask defaulting to\n"          //
-    "   `capabilities_enabled_cpu()`, which a packed operand must have been packed with.\n"          //
+    "   `capabilities_enabled_cpu`, which a packed operand must have been packed with.\n"            //
     " - They also take `stream=`, a GPU stream pointer as an integer, None on the CPU.\n"            //
     " - CUDA and ROCm tensors from `from_dlpack` run `dots_pack` and the dots, angulars and\n"       //
     "   euclideans `_packed` and `_symmetric` functions with `capabilities_enabled_cuda(ordinal)`\n" //
@@ -2000,6 +1960,24 @@ PyMODINIT_FUNC PyInit__numkong(void) {
         Py_XINCREF(*enums[i].type);
         if (!*enums[i].type || PyModule_AddObject(m, enums[i].name, *enums[i].type) < 0) {
             Py_XDECREF(*enums[i].type);
+            Py_XDECREF(m);
+            return NULL;
+        }
+    }
+
+    // Attributes, as the library settles them once, while it loads
+    struct {
+        char const *name;
+        nk_status_t (*query)(nk_capability_t *capabilities);
+    } const masks[] = {
+        {"capabilities_detected_cpu", nk_capabilities_detected_cpu},
+        {"capabilities_compiled_cpu", nk_capabilities_compiled_cpu},
+        {"capabilities_enabled_cpu", nk_capabilities_enabled_cpu},
+    };
+    for (size_t i = 0; i != sizeof(masks) / sizeof(masks[0]); ++i) {
+        PyObject *mask = capabilities_reported(masks[i].query);
+        if (!mask || PyModule_AddObject(m, masks[i].name, mask) < 0) {
+            Py_XDECREF(mask);
             Py_XDECREF(m);
             return NULL;
         }

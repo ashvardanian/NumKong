@@ -1843,7 +1843,8 @@ impl<Scalar: Attention, Alloc: PackAllocator> AttentionPackedMatrix<Scalar, Allo
         let key_value_packed = self.packed_for(stream.capabilities())?;
         let QueryPlan { query_head_count, query_stride, segment_count, scale } =
             Self::prepare_query(key_value_head_count, depth, queries, output, query_offsets, scale)?;
-        let query_token_count = output.shape()[0];
+        let output_shape = output.shape();
+        let query_token_count = output_shape[0];
         // A GPU kernel derives its rows from each offset as given, so the host checks them first
         if stream.capabilities().bits() & Capabilities::GPUS.bits() != 0 {
             if let Some(pair) = query_offsets.windows(2).find(|pair| pair[1] < pair[0]) {
@@ -2274,7 +2275,8 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
         let out_ptr = fu::SyncMutPtr::new(output.as_mut_ptr());
         let offsets_ptr = fu::SyncConstPtr::new(query_offsets.as_ptr());
 
-        let query_token_count = output.shape()[0];
+        let output_shape = output.shape();
+        let query_token_count = output_shape[0];
         let tasks_begin = query_offsets[0] as usize * query_head_count;
         let task_count = (query_offsets[segment_count] - query_offsets[0]) as usize * query_head_count;
         let threads = pool.threads_count();
@@ -2547,11 +2549,12 @@ mod tests {
         for (keys_before, keys_after) in bands {
             let outputs =
                 keys.view().attention(&cache, 1, depth, &[0u32, tokens as u32], None, keys_before, keys_after).unwrap();
+            let output_values = outputs.as_slice();
             for row in 0..tokens {
                 let first = row.saturating_sub(keys_before);
                 let last = row.saturating_add(keys_after).min(tokens - 1);
                 let expected = (first + last) as f32 / 2.0;
-                let got = outputs.as_slice()[row * depth];
+                let got = output_values[row * depth];
                 assert!(
                     (got - expected).abs() < 5e-2,
                     "band ({keys_before}, {keys_after}) row {row}: expected {expected}, got {got}"
@@ -2573,9 +2576,9 @@ mod tests {
         let query = Tensor::<bf16>::full(&[1, depth], bf16::from_f32(0.1)).unwrap();
 
         let causal = query.view().attention(&cache, 1, depth, &[0u32, 1], None, usize::MAX, 0).unwrap();
-        assert!((causal.as_slice()[0] - 3.5).abs() < 5e-2, "decode sees the whole cache");
+        assert!((causal.flat(0_usize).unwrap() - 3.5).abs() < 5e-2, "decode sees the whole cache");
         let latest = query.view().attention(&cache, 1, depth, &[0u32, 1], None, 0, 0).unwrap();
-        assert!((latest.as_slice()[0] - 7.0).abs() < 5e-2, "a one-key window sees the last key");
+        assert!((latest.flat(0_usize).unwrap() - 7.0).abs() < 5e-2, "a one-key window sees the last key");
     }
 
     /// Equal keys and values leave every score gradient zero and give each value gradient row the

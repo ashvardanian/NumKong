@@ -484,6 +484,17 @@ example(rejects = "call_chained_subscript", path = "include/numkong/probe.hpp", 
 example(accepts = "call_chained_subscript", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""inline int probe(matrix_t matrix, int *owner, int const(*rows)[4]) { return matrix(0, 1) + (*owner)[1] + rows[0][1]; }
 """))
 
+check("binding_call_subscript", paths = BINDING_SOURCES + ["*.md"], exclude = ["test/*", "*test.*", "*_test.go", "python/*.c"], view = "raw",
+      patterns = {"chained": r"[A-Za-z0-9_>\]]\(([^()]|\([^()]*\))*\)(\?|\.unwrap\(\))?\[($|[^\]^u]|u[^n])"},
+      message = "{path} subscripts a call result; add an accessor taking the position, like distances[row, column],\n" +
+                "            or name the result first:")
+example(rejects = "binding_call_subscript", path = "python/numkong/probe.py",
+        text = source_file("python/numkong/probe.py", "nearest = numkong.dots_packed(a, packed)[0, 1]\n"))
+example(accepts = "binding_call_subscript", path = "python/numkong/probe.py",
+        text = source_file("python/numkong/probe.py", "products = numkong.dots_packed(a, packed)\nnearest = products[0, 1]\n"))
+example(accepts = "binding_call_subscript", path = "README.md",
+        text = source_file("README.md", "[Packs](python/README.md)[^1] name their sizes as `packed.shape`.\n"))
+
 check("multi_argument_subscript", paths = ["test/*.hpp", "test/*.cu"],
       patterns = {"subscript": r"[A-Za-z0-9_\]]\[([^\]\[(),]|\([^()]*\)|\[[^\]\[]*\])*,"},
       message = "{path} subscripts with several arguments, which nvcc misreads; call matrix.operator[](row, column):")

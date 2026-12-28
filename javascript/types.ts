@@ -396,7 +396,7 @@ export interface DotsPackedShape {
   depth: number;
 }
 
-/** Opaque packed matrix container, whose sizes `shape()` reads from its header.
+/** Opaque packed matrix container, whose sizes `shape` reads from its header.
  *
  *  Packed layout is not indexable — this is a data container for packed GEMM kernels. `buffer` is
  *  a garbage-collected `ArrayBuffer`, exactly the pack's bytes. */
@@ -405,8 +405,8 @@ export class DotsPackedMatrix {
     if (buffer.byteLength < 64) throw new RangeError('Packed buffer is shorter than its header');
   }
 
-  /** Reads the packed columns and depth from the pack. */
-  shape(): DotsPackedShape { return packedShapeReader(this); }
+  /** The packed columns and depth, read from the pack. */
+  get shape(): DotsPackedShape { return packedShapeReader(this); }
 
   toString(): string {
     return `DotsPackedMatrix(${dtypeToString(this.dtype)})`;

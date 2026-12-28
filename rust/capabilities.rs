@@ -886,7 +886,7 @@ unsafe fn deallocate_from(policy: &nk_allocator_t, stream: &Stream<impl Gpu>, bl
 ///
 /// let Ok(stream) = CudaStream::new(0) else { return Ok(()) };
 /// let ones = Tensor::<f32, _>::ones_in(&[4, 4], CudaUnifiedAllocator::new(&stream)?)?;
-/// assert_eq!(ones.as_slice()[15], 1.0);
+/// assert_eq!(*ones.flat(15_usize)?, 1.0);
 /// # Ok::<(), numkong::Error>(())
 /// ```
 /// Like the other two kinds, it never takes the stream of another vendor:

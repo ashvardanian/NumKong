@@ -4787,9 +4787,11 @@ NUMKONG_API void nk_shapes_packed_shape(void const *packed_host, nk_size_t *clou
     nk_shapes_packed_host_t const *host = (nk_shapes_packed_host_t const *)packed_host;
     if (clouds) *clouds = (nk_size_t)host->clouds;
     if (largest_points) *largest_points = (nk_size_t)host->largest_points;
-    if (points)
-        *points = nk_shapes_head_offsets_serial_(nk_shapes_host_head_serial_(packed_host),
-                                                 (nk_size_t)host->clouds)[host->clouds];
+    if (points) {
+        nk_u32_t const *offsets = nk_shapes_head_offsets_serial_(nk_shapes_host_head_serial_(packed_host),
+                                                                 (nk_size_t)host->clouds);
+        *points = offsets[host->clouds];
+    }
 }
 
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f64_serial(void const *a_host, void const *a_device,
