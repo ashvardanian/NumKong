@@ -5,7 +5,7 @@
   <img alt="NumKong banner" src="https://github.com/ashvardanian/ashvardanian/blob/master/repositories/NumKong-v8.jpg?raw=true">
 </picture>
 
-Portable mixed-precision math, linear-algebra, & retrieval library with thousands of kernel symbols for x86, Arm, RISC-V, LoongArch, Power, & WebAssembly, leveraging rare algebraic transforms with both 1D & 2D registers like AMX & SME, covering numeric types from 4-bit integers & floats to 128-bit complex numbers, validated against 118-bit extended-precision baselines with saturation, casting, & rounding edge-case coverage, in a 5-100x smaller binary than other BLAS-like alternatives, co-designed with Tensor abstractions in C++, Python, Rust, JavaScript, GoLang, & Swift.
+Portable mixed-precision math, linear-algebra, & retrieval library with thousands of kernel symbols for x86, Arm, RISC-V, LoongArch, Power, & WebAssembly, leveraging rare algebraic transforms with both 1D & 2D registers like AMX & SME, covering numeric types from 4-bit integers & floats to 128-bit complex numbers, validated against 118-bit extended-precision baselines with saturation, casting, & rounding edge-case coverage, in a 5-100x smaller binary than other BLAS-like alternatives, co-designed with Tensor abstractions in C++, Python, Rust, JavaScript, GoLang, Swift, & Mojo.
 Its documentation lives at [www.unum.cloud/docs/numkong](https://www.unum.cloud/docs/numkong).
 
 ## Performance
@@ -77,6 +77,7 @@ A broader throughput comparison is maintained in [NumWars](https://github.com/as
 | JS       | `npm install` & `import`   | Node.js, Bun, Deno & browsers  | [javascript/README.md](https://github.com/ashvardanian/NumKong/blob/main/javascript/README.md) |
 | Swift    | Swift Package Manager      | Apple platforms & Linux        | [swift/README.md](https://github.com/ashvardanian/NumKong/blob/main/swift/README.md)           |
 | Go       | `go get`                   | Linux, macOS, Windows via cGo  | [golang/README.md](https://github.com/ashvardanian/NumKong/blob/main/golang/README.md)         |
+| Mojo     | Pixi, from source          | Linux & macOS on Apple silicon | [mojo/README.md](https://github.com/ashvardanian/NumKong/blob/main/mojo/README.md)             |
 
 ## What's Inside
 
@@ -84,30 +85,31 @@ NumKong covers numeric types — from 4-bit floats to 128-bit complex numbers �
 
 ### Language Bindings
 
-| Operation                   | [C 99][c] & [C++ 23][cpp] | [Python][py] | [Rust][rs] | [JavaScript][js] | [Swift][swift] | [GoLang][go] |
-| :-------------------------- | :-----------------------: | :----------: | :--------: | :--------------: | :------------: | :----------: |
-| __Vector Ops__              |                           |              |            |                  |                |              |
-| [Dot] Product               |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |
-| [Spatial] Metric            |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |
-| [Set] Similarity            |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |
-| [Geo]spatial                |             ●             |      ●       |     ●      |        ·         |       ●        |      ●       |
-| [Sparse] Products           |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
-| [Probability] Divergences   |             ●             |      ●       |     ●      |        ●         |       ·        |      ●       |
-| [Curved] Spaces             |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
-| Chain [Alignments]          |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
-| __Many-to-Many Vector Ops__ |                           |              |            |                  |                |              |
-| "[Dots]" Products           |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |
-| "[Spatials]" Metrics        |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |
-| "[Sets]" Similarities       |             ●             |      ●       |     ●      |        ·         |       ●        |      ●       |
-| [MaxSim] Scoring            |             ●             |      ●       |     ●      |        ·         |       ●        |      ●       |
-| "[Shapes]" Distances        |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
-| [Attention] SDPA            |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
-| Training [Gradients]        |             ●             |      ●       |     ·      |        ·         |       ·        |      ·       |
-| __Scalar Ops__              |                           |              |            |                  |                |              |
-| [Cast]                      |             ●             |      ●       |     ●      |        ●         |       ·        |      ·       |
-| [Reduce]                    |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
-| [Each]                      |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
-| [Trigonometry]              |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
+| Operation                   | [C 99][c] & [C++ 23][cpp] | [Python][py] | [Rust][rs] | [JavaScript][js] | [Swift][swift] | [GoLang][go] | [Mojo][mojo] |
+| :-------------------------- | :-----------------------: | :----------: | :--------: | :--------------: | :------------: | :----------: | :----------: |
+| __Vector Ops__              |                           |              |            |                  |                |              |              |
+| [Dot] Product               |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |      ●       |
+| [Spatial] Metric            |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |      ●       |
+| [Set] Similarity            |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |      ●       |
+| [Geo]spatial                |             ●             |      ●       |     ●      |        ·         |       ●        |      ●       |      ●       |
+| [Sparse] Products           |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |      ●       |
+| [Probability] Divergences   |             ●             |      ●       |     ●      |        ●         |       ·        |      ●       |      ●       |
+| [Curved] Spaces             |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |      ●       |
+| Chain [Alignments]          |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |      ●       |
+| __Many-to-Many Vector Ops__ |                           |              |            |                  |                |              |              |
+| "[Dots]" Products           |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |      ●       |
+| "[Spatials]" Metrics        |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |      ●       |
+| "[Sets]" Similarities       |             ●             |      ●       |     ●      |        ·         |       ●        |      ●       |      ●       |
+| [MaxSim] Scoring            |             ●             |      ●       |     ●      |        ·         |       ●        |      ●       |      ●       |
+| "[Shapes]" Distances        |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |      ●       |
+| [Attention] SDPA            |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |      ●       |
+| Training [Gradients]        |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |      ●       |
+| __Scalar Ops__              |                           |              |            |                  |                |              |              |
+| [Cast]                      |             ●             |      ●       |     ●      |        ●         |       ·        |      ·       |      ●       |
+| [Reduce]                    |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |      ●       |
+| [Each]                      |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |      ●       |
+| [Trigonometry]              |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |      ●       |
+| [Scalar] Math               |             ●             |      ·       |     ●      |        ·         |       ·        |      ·       |      ●       |
 
 [Dot]: https://github.com/ashvardanian/NumKong/blob/main/include/numkong/dot/README.md
 [Dots]: https://github.com/ashvardanian/NumKong/blob/main/include/numkong/dots/README.md
@@ -127,6 +129,7 @@ NumKong covers numeric types — from 4-bit floats to 128-bit complex numbers �
 [Curved]: https://github.com/ashvardanian/NumKong/blob/main/include/numkong/curved/README.md
 [Geo]: https://github.com/ashvardanian/NumKong/blob/main/include/numkong/geospatial/README.md
 [Alignments]: https://github.com/ashvardanian/NumKong/blob/main/include/numkong/alignments/README.md
+[Scalar]: https://github.com/ashvardanian/NumKong/blob/main/include/numkong/scalar/README.md
 [Gradients]: https://github.com/ashvardanian/NumKong/blob/main/c/README.md#training-gradients
 [c]: https://github.com/ashvardanian/NumKong/blob/main/c/README.md
 [cpp]: https://github.com/ashvardanian/NumKong/blob/main/cpp/README.md
@@ -135,6 +138,7 @@ NumKong covers numeric types — from 4-bit floats to 128-bit complex numbers �
 [rs]: https://github.com/ashvardanian/NumKong/blob/main/rust/README.md
 [swift]: https://github.com/ashvardanian/NumKong/blob/main/swift/README.md
 [go]: https://github.com/ashvardanian/NumKong/blob/main/golang/README.md
+[mojo]: https://github.com/ashvardanian/NumKong/blob/main/mojo/README.md
 
 ## Design Decisions
 
@@ -240,7 +244,7 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=num_threads) as pool:
     list(pool.map(compute_slice, range(num_threads)))
 ```
 
-For users who want a ready-made low-latency thread pool without the oversubscription baggage of OpenMP, we built [ForkUnion](https://github.com/ashvardanian/ForkUnion) — a minimalist fork-join library for C, C++, and Rust that avoids mutexes, CAS atomics, and dynamic allocations on the critical path, with optional NUMA pinning on Linux.
+For users who want a ready-made low-latency thread pool without the oversubscription baggage of OpenMP, we built [ForkUnion](https://github.com/ashvardanian/ForkUnion) — a minimalist fork-join library for C, C++, Rust, and Mojo that avoids mutexes, CAS atomics, and dynamic allocations on the critical path, with optional NUMA pinning on Linux.
 
 ### Memory Allocation & Management
 

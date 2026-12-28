@@ -23,7 +23,9 @@ gh run download "$run" --name swift-xcframework --name swift-artifactbundle --di
 IFS=. read -r major minor patch <<< "$core"
 export version core major minor patch
 echo "$version" > VERSION
-perl -pi -e 's/^(version = ")[^"]+/$1$ENV{version}/' Cargo.toml
+perl -pi -e 's/^(version = ")[^"]+/$1$ENV{version}/' Cargo.toml pixi.toml mojo/pixi.toml
+perl -pi -e 's/^(comptime BINDING_MAJOR = )[0-9]+$/$1$ENV{major}/' mojo/numkong/library.mojo
+perl -pi -e 's/(subdirectory = "mojo", tag = "v)[^"]+/$1$ENV{version}/' mojo/README.md
 perl -pi -e 's/^(  "version": ")[^"]+/$1$ENV{version}/' package.json javascript/@numkong-*/package.json
 perl -pi -e 's/("\@numkong\/[a-z0-9-]+": ")[^"]+/$1$ENV{version}/' package.json
 perl -pi -e 's/^(#define NUMKONG_VERSION_MAJOR )[0-9]+$/$1$ENV{major}/; s/^(#define NUMKONG_VERSION_MINOR )[0-9]+$/$1$ENV{minor}/; s/^(#define NUMKONG_VERSION_PATCH )[0-9]+$/$1$ENV{patch}/' c/numkong/types.h

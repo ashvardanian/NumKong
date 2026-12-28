@@ -15,6 +15,10 @@
 extern "C" {
 #endif
 
+NUMKONG_API int nk_version_major(void) { return NUMKONG_VERSION_MAJOR; }
+NUMKONG_API int nk_version_minor(void) { return NUMKONG_VERSION_MINOR; }
+NUMKONG_API int nk_version_patch(void) { return NUMKONG_VERSION_PATCH; }
+
 NUMKONG_API nk_status_t nk_find_kernel_punned(nk_kernel_kind_t kind, nk_dtype_t dtype, nk_capability_t capabilities,
                                               nk_kernel_punned_t *kernel, nk_capability_t *capability) {
     switch (kind) {

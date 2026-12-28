@@ -61,6 +61,11 @@ jobs:
     needs: hooks
     uses: ./.github/workflows/test-go.yml
 
+  test_mojo:
+    name: Test Mojo
+    needs: hooks
+    uses: ./.github/workflows/test-mojo.yml
+
   test_docs:
     name: Test Docs
     needs: hooks

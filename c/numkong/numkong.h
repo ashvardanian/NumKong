@@ -38,6 +38,21 @@
 extern "C" {
 #endif
 
+/** The major version of the linked library, for a loader to compare with the one it expects. */
+NUMKONG_API int nk_version_major(void);
+
+/** The minor version of the linked library. */
+NUMKONG_API int nk_version_minor(void);
+
+/** The patch version of the linked library. */
+NUMKONG_API int nk_version_patch(void);
+
+#if NUMKONG_HEADER_ONLY
+NUMKONG_API int nk_version_major(void) { return NUMKONG_VERSION_MAJOR; }
+NUMKONG_API int nk_version_minor(void) { return NUMKONG_VERSION_MINOR; }
+NUMKONG_API int nk_version_patch(void) { return NUMKONG_VERSION_PATCH; }
+#endif // NUMKONG_HEADER_ONLY
+
 /** Returns the output dtype for a given metric kind and input dtype. */
 NUMKONG_CONSTEXPR nk_dtype_t nk_kernel_output_dtype(nk_kernel_kind_t kind, nk_dtype_t input) {
     switch (kind) {

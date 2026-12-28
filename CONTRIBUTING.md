@@ -32,6 +32,7 @@ javascript/               Node.js native addon + Emscripten WASM + TypeScript AP
 rust/                     Rust FFI bindings
 swift/                    Swift Package Manager bindings
 golang/                   Go cgo bindings
+mojo/                     Mojo bindings, opening the shared library at run time
 cmake/                    The ISA probe module, the package config, and cross-compilation toolchain files
 ```
 
@@ -133,6 +134,7 @@ Each binding hands CMake its options its own way:
 | Node    | `NUMKONG_BUILD_NODE`, from `package.json`         | `npm run build-native -- --CDNUMKONG_MARCH=native`              |
 | Go      | `numkong_static`, built by hand for `cgo`         | `cmake -D NUMKONG_MARCH=native`, then `--target numkong_static` |
 | Swift   | `NUMKONG_BUILD_SWIFT`, from the `swift` preset    | `cmake --preset swift -D NUMKONG_MARCH=native`                  |
+| Mojo    | `numkong_shared`, from the root `pixi.toml`       | `pixi run configure -D NUMKONG_MARCH=native`                    |
 | WASM    | the `wasm*_emscripten` and `wasm32_wasi*` presets | `cmake --preset wasm32_wasi -D NUMKONG_MARCH=v128relaxed`       |
 
 A Python CUDA build that names its architecture in the environment, as `NUMKONG_CUDA_ARCH=all pip install .`, selects CMake 4.4 by itself.
@@ -746,6 +748,20 @@ Test the module and run its benchmarks from the repository root:
 go test ./golang/                                  # To test
 go test -run=^$ -bench=. -benchmem ./bench/golang/ # To benchmark
 ```
+
+## Mojo
+
+The binding under `mojo/` opens the shared library with `dlopen` rather than linking it, so a consumer needs no linker flags of its own.
+Pixi brings the compiler, builds the library with the `release_shared` preset in `build_pixi/`, and installs it into the environment:
+
+```sh
+pixi run configure -D NUMKONG_MARCH=native   # Optional, like any other CMake option
+pixi run test                                # To build the library and test
+pixi run mojo format -l 120 mojo             # To format
+```
+
+Mojo has no test discovery, so `main` of `mojo/test.mojo` registers every test by hand, and one that is missing there never runs.
+The GPU tests print why they were skipped when no CUDA device answers.
 
 ## Commits
 
