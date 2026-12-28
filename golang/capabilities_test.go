@@ -94,11 +94,17 @@ func TestDevices(t *testing.T) {
 	if count, err := numkong.CountDevices(numkong.DeviceCPU); count != 1 || err != nil {
 		t.Errorf("CountDevices(DeviceCPU) = %d, %v, expected one CPU", count, err)
 	}
+	if count, err := numkong.CountDevices(numkong.DeviceMetal + 1); err == nil {
+		t.Errorf("CountDevices of an unknown kind = %d, expected an error", count)
+	}
 	if _, err := (numkong.Device{Kind: numkong.DeviceCUDA}).ConfigureThread(numkong.CapAny); !errors.Is(err, numkong.ErrMissingKernel) {
 		t.Errorf("a CUDA device configured a CPU thread: %v, expected ErrMissingKernel", err)
 	}
 	for _, kind := range []numkong.DeviceKind{numkong.DeviceCPU, numkong.DeviceCUDA, numkong.DeviceROCm, numkong.DeviceMetal} {
-		count, _ := numkong.CountDevices(kind)
+		count, err := numkong.CountDevices(kind)
+		if err != nil {
+			t.Errorf("CountDevices(%d) = %v, expected zero without a device", kind, err)
+		}
 		if _, err := numkong.NewDevice(kind, count); err == nil {
 			t.Errorf("NewDevice(%d, %d) made a device past the last one", kind, count)
 		}

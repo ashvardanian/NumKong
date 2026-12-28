@@ -128,6 +128,7 @@ def test_synchronize_on_the_cpu_returns():
     """The CPU has nothing queued, so its synchronization returns at once, and a stream must be a pointer."""
     nk.synchronize(nk.capabilities_enabled_cpu)
     nk.synchronize(nk.capabilities_enabled_cpu, stream=None)
+    assert nk.synchronize(stream=None, capabilities=nk.capabilities_enabled_cpu) is None
     with pytest.raises(TypeError):
         nk.synchronize(nk.capabilities_enabled_cpu, stream="not a pointer")
 

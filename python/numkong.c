@@ -1442,22 +1442,30 @@ static char const doc_synchronize[] =                                           
     "  stream (Stream | int, optional): A `Stream`, or a `cudaStream_t`, `hipStream_t` or\n"           //
     "    `id<MTLCommandQueue>` pointer as an integer, None for the default stream and on the CPU.\n\n" //
     "Signature:\n"                                                                                     //
-    "  >>> def synchronize(capabilities, /, stream=None) -> None: ...";
+    "  >>> def synchronize(capabilities, stream=None) -> None: ...";
 
 static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize_t const positional_count,
                                  PyObject *keywords) {
     nk_unused_(self);
     Py_ssize_t const keywords_count = keywords ? PyTuple_Size(keywords) : 0;
-    int const stream_named = keywords_count == 1 &&
-                             PyUnicode_CompareWithASCIIString(PyTuple_GetItem(keywords, 0), "stream") == 0;
-    if (positional_count < 1 || positional_count + keywords_count > 2 || (keywords_count && !stream_named)) {
+    PyObject *capabilities_object = positional_count > 0 ? args[0] : NULL;
+    PyObject *stream_object = positional_count > 1 ? args[1] : NULL;
+    int accepted = positional_count <= 2;
+    for (Py_ssize_t index = 0; accepted && index < keywords_count; ++index) {
+        PyObject *const key = PyTuple_GetItem(keywords, index);
+        PyObject **const slot = PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
+                                : PyUnicode_CompareWithASCIIString(key, "stream") == 0     ? &stream_object
+                                                                                           : NULL;
+        accepted = slot && !*slot;
+        if (accepted) *slot = args[positional_count + index];
+    }
+    if (!accepted || !capabilities_object) {
         PyErr_SetString(PyExc_TypeError, "synchronize() takes `capabilities` and an optional `stream`");
         return NULL;
     }
-    unsigned long long const bits = PyLong_AsUnsignedLongLong(args[0]);
+    unsigned long long const bits = PyLong_AsUnsignedLongLong(capabilities_object);
     if (bits == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
-    PyObject *const stream_object = positional_count + keywords_count == 2 ? args[1] : Py_None;
-    void *const stream = stream_handle(stream_object);
+    void *const stream = stream_object ? stream_handle(stream_object) : NULL;
     if (PyErr_Occurred()) return NULL;
     nk_status_t status;
     Py_BEGIN_ALLOW_THREADS;

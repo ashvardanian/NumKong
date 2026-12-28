@@ -97,7 +97,7 @@ type Device struct {
 func CPU() Device { return Device{Kind: DeviceCPU} }
 
 // CountDevices returns how many devices of kind the process sees: one CPU, or the GPUs its runtime
-// counts, failing without one.
+// counts, zero without one.
 func CountDevices(kind DeviceKind) (int, error) {
 	count := C.nk_size_t(1)
 	var status C.nk_status_t = C.nk_success_k
@@ -110,7 +110,10 @@ func CountDevices(kind DeviceKind) (int, error) {
 	case DeviceMetal:
 		status = C.nk_count_devices_metal(&count)
 	default:
-		count, status = 0, C.nk_missing_gpu_k
+		return 0, statusError(C.nk_missing_gpu_k)
+	}
+	if status == C.nk_missing_gpu_k {
+		return 0, nil
 	}
 	return int(count), statusError(status)
 }

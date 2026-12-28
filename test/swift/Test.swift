@@ -117,7 +117,10 @@ let kernels: [Kernel] = {
     #expect(enabled.isSubset(of: try cpu.capabilitiesDetected.union(cpu.capabilitiesCompiled)))
     #expect(try Device.count(.cpu) == 1)
     #expect(throws: NumKong.Error.self) { try Device(kind: .cpu, ordinal: 1) }
-    #expect(throws: NumKong.Error.self) { try Device(kind: .metal, ordinal: (try? Device.count(.metal)) ?? 0) }
+    for kind in [DeviceKind.cuda, .rocm, .metal] {
+        let count = try Device.count(kind)
+        #expect(throws: NumKong.Error.self) { try Device(kind: kind, ordinal: count) }
+    }
 }
 
 @Test(arguments: kernels)

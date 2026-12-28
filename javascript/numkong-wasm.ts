@@ -568,9 +568,6 @@ function requireModule(): any {
 /** Which runtime a device belongs to, as the `nk_<kind>_*` C functions name it. */
 export type DeviceKind = 'cpu' | 'cuda' | 'rocm' | 'metal';
 
-/** `nk_missing_gpu_k`, the status GPU kinds report here. */
-const missingGpuStatus = -16;
-
 /** One device NumKong can run kernels on. A WebAssembly module has only the host CPU: every GPU
  *  kind counts none, and the constructor refuses them. */
 export class Device {
@@ -589,13 +586,9 @@ export class Device {
     return new Device('cpu', 0);
   }
 
-  /**
-   *  How many devices of `kind` the module sees: one CPU.
-   *  @throws For every GPU kind.
-   */
+  /** How many devices of `kind` the module sees: one CPU, and zero of every GPU kind. */
   static count(kind: DeviceKind): number {
-    if (kind !== 'cpu') checkStatus(missingGpuStatus);
-    return 1;
+    return kind === 'cpu' ? 1 : 0;
   }
 
   /** The SIMD capabilities the engine validated this module with, as a bitmask: it validates a

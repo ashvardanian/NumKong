@@ -1007,7 +1007,7 @@ def stream_free_metal(stream: int, /) -> None:
     """Free a stream `stream_init_metal` made, once `synchronize` joined its work."""
     ...
 
-def synchronize(capabilities: Capability | int, /, stream: Stream | int | None = None) -> None:
+def synchronize(capabilities: Capability | int, stream: Stream | int | None = None) -> None:
     """Wait for everything queued on `stream` of the device `capabilities` describes, None for its default."""
     ...
 

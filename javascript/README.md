@@ -301,7 +301,7 @@ console.log(metal.capabilitiesEnabled & Capability.gpus);
 `capabilitiesDetected` describes the machine and says nothing about whether a kernel was compiled in, so a prebuild whose ISA probes failed still reports your CPU's full feature set while containing no SIMD kernels at all.
 The enabled set always keeps the `serial` fallback, and the binding keeps no mask of its own: every kernel call passes `Capability.cpus`, which the library clamps to the enabled set.
 `Capability` maps each lowercase capability name, like `haswell`, `neon`, `v128relaxed` or `ampere`, to its bit, and is built at load from the C library's own names; `cpus`, `devices` and `any` group them.
-A WASM module has only the CPU, so `Device.count` throws for every GPU kind there.
+`Device.count` answers zero for a GPU kind this machine or build lacks, as a WASM module does for all of them.
 
 The exact bitmask depends on whether you are running the native addon or a WASM runtime.
 

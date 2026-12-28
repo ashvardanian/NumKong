@@ -244,9 +244,9 @@ test(`[${runtime}] Capability detection`, () => {
   assert.strictEqual(Device.count("cpu"), 1);
   assert.throws(() => new Device("cpu", 1));
   for (const kind of ["cuda", "rocm", "metal"]) {
-    let count = 0;
-    try { count = Device.count(kind); } catch { continue; }
-    assert.throws(() => new Device(kind, count));
+    const count = Device.count(kind);
+    assert.throws(() => new Device(kind, count), RangeError);
+    if (count === 0) continue;
     const gpu = new Device(kind, 0);
     assert.strictEqual(gpu.capabilitiesCompiled & Capability.cpus, 0n);
   }

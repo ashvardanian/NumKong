@@ -239,7 +239,7 @@ static napi_value capabilities_or_throw(napi_env env, nk_status_t status, nk_cap
     return result;
 }
 
-/** Counts the devices of a kind: one CPU, or the GPUs its runtime sees, throwing without one. */
+/** Counts the devices of a kind: one CPU, or the GPUs its runtime sees, zero without one. */
 napi_value api_device_count(napi_env env, napi_callback_info info) {
     uint32_t kind;
     if (!read_device_arguments(env, info, 1, &kind, NULL)) return NULL;
@@ -250,9 +250,10 @@ napi_value api_device_count(napi_env env, napi_callback_info info) {
     case device_cuda_k: status = nk_count_devices_cuda(&count); break;
     case device_rocm_k: status = nk_count_devices_rocm(&count); break;
     case device_metal_k: status = nk_count_devices_metal(&count); break;
-    default: status = nk_missing_gpu_k;
+    default: check_status(env, nk_missing_gpu_k); return NULL;
     }
-    if (!check_status(env, status)) return NULL;
+    if (status == nk_missing_gpu_k) count = 0;
+    else if (!check_status(env, status)) return NULL;
     napi_value result;
     if (napi_create_uint32(env, (uint32_t)count, &result) != napi_ok) return NULL;
     return result;
