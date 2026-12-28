@@ -3,7 +3,7 @@
 //! This module provides:
 //!
 //! - [`Hammings`] / [`Jaccards`]: Low-level per-scalar batched metric traits — FFI-backed
-//! - [`HammingsPackedOps`] / [`JaccardsPackedOps`]: `C = metric(A, Bᵀ)` for any [`TensorRef`]
+//! - [`HammingsPackedOps`] / [`JaccardsPackedOps`]: `C = metric(A, Bᵀ)` for any [`ReadableTensor`]
 //! - `HammingsPackedParallelOps` / `JaccardsPackedParallelOps`: the same over a thread pool
 //! - [`SymmetricHammingsOps`] / [`SymmetricJaccardsOps`]: self-metric upper triangle
 //!
@@ -18,8 +18,10 @@ use core::{ffi::c_void, ptr::null_mut};
 use forkunion as fu;
 
 use crate::{
-    capabilities::{Capabilities, Cpu, PackAllocator, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
-    tensor::{Allocator, Error, Tensor, TensorMut, TensorRef, TensorView},
+    capabilities::{
+        CPU, Capabilities, Result, Status, StatusCode, StreamAllocator, fail, nk_capability_t, nk_size_t, nk_status_t,
+    },
+    tensor::{Allocator, ReadableTensor, Tensor, TensorView, WritableTensor},
     types::{PlainDType, u1x8},
 };
 
@@ -109,7 +111,8 @@ unsafe extern "C" {
 ///
 /// # Errors
 ///
-/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
+/// The kernel's [`Status`] when it refuses to run, like on a buffer of another
+/// shape.
 pub trait Hammings: Dots {
     /// Computes Hamming distances between values matrix rows and packed query rows.
     ///
@@ -126,7 +129,7 @@ pub trait Hammings: Dots {
         depth: usize,
         v_stride: usize,
         r_stride: usize,
-    ) -> Result<(), Error>;
+    ) -> Result<()>;
 
     /// Computes symmetric Gram matrix of Hamming distances: C = A × Aᵀ.
     ///
@@ -142,7 +145,7 @@ pub trait Hammings: Dots {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
-    ) -> Result<(), Error>;
+    ) -> Result<()>;
 }
 
 impl Hammings for u1x8 {
@@ -155,7 +158,7 @@ impl Hammings for u1x8 {
         depth: usize,
         v_stride: usize,
         r_stride: usize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_hammings_packed_u1_best(
                 queries as *const u8,
@@ -184,7 +187,7 @@ impl Hammings for u1x8 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_hammings_symmetric_u1_best(
                 vectors as *const u8,
@@ -224,7 +227,8 @@ impl Hammings for u1x8 {
 ///
 /// # Errors
 ///
-/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
+/// The kernel's [`Status`] when it refuses to run, like on a buffer of another
+/// shape.
 pub trait Jaccards: Dots {
     /// Result type for Jaccard distances.
     type JaccardResult: PlainDType;
@@ -244,7 +248,7 @@ pub trait Jaccards: Dots {
         depth: usize,
         v_stride: usize,
         r_stride: usize,
-    ) -> Result<(), Error>;
+    ) -> Result<()>;
 
     /// Computes symmetric Gram matrix of Jaccard distances.
     ///
@@ -260,7 +264,7 @@ pub trait Jaccards: Dots {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
-    ) -> Result<(), Error>;
+    ) -> Result<()>;
 }
 
 impl Jaccards for u1x8 {
@@ -275,7 +279,7 @@ impl Jaccards for u1x8 {
         depth: usize,
         v_stride: usize,
         r_stride: usize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_jaccards_packed_u1_best(
                 queries as *const u8,
@@ -304,7 +308,7 @@ impl Jaccards for u1x8 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_jaccards_symmetric_u1_best(
                 vectors as *const u8,
@@ -331,10 +335,10 @@ impl Jaccards for u1x8 {
 
 impl<Scalar: Hammings, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Computes Hamming distances between rows of self and packed B matrix.
-    pub fn hammings_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    pub fn hammings_packed<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-    ) -> Result<Tensor<u32, Alloc, MAX_RANK>, Error> {
+    ) -> Result<Tensor<u32, Alloc, MAX_RANK>> {
         HammingsPackedOps::hammings_packed(self, packed_right)
     }
 }
@@ -342,10 +346,10 @@ impl<Scalar: Hammings, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<S
 /// Extension trait: packed Hamming distances (`C = hamming(A, Bᵀ)`) for any immutable tensor
 /// reference — owned [`Tensor`], borrowed [`TensorView`], or [`TensorSpan`](crate::TensorSpan).
 ///
-/// Blanket-implemented for every [`TensorRef`], so an `A` operand backed by an mmap'd view can
+/// Blanket-implemented for every [`ReadableTensor`], so an `A` operand backed by an mmap'd view can
 /// score against a pre-packed [`DotsPackedMatrix`] without first materializing an owned copy. The
 /// allocating entry point allocates its result through a clone of `self`'s allocator.
-pub trait HammingsPackedOps<Scalar: Hammings, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+pub trait HammingsPackedOps<Scalar: Hammings, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Hamming distances: C = self × packed_rightᵀ
     ///
     /// self must be 2D __\[m,k\]__ with contiguous rows. packed_right contains B __\[n,k\]__
@@ -357,10 +361,10 @@ pub trait HammingsPackedOps<Scalar: Hammings, const MAX_RANK: usize>: TensorRef<
     /// - inner dimensions don't match
     /// - output allocation fails
     /// - the kernel refuses `packed_right`, like one of another shape
-    fn hammings_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    fn hammings_packed<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-    ) -> Result<Tensor<u32, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<u32, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -373,21 +377,21 @@ pub trait HammingsPackedOps<Scalar: Hammings, const MAX_RANK: usize>: TensorRef<
 
     /// Hamming distances into an existing output, avoiding allocation.
     ///
-    /// Any [`TensorMut`] with contiguous rows works, including a mutable tensor or a span.
+    /// Any [`WritableTensor`] with contiguous rows works, including a mutable tensor or a span.
     /// Provide one row per query and one column per packed vector. The kernel overwrites
     /// every output element without reading its previous value.
     fn hammings_packed_into<PackedAlloc, OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         output: &mut OutputTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        PackedAlloc: PackAllocator<Vendor = Cpu>,
-        OutputTensor: TensorMut<u32, OUTPUT_MAX_RANK>,
+        PackedAlloc: StreamAllocator<Vendor = CPU>,
+        OutputTensor: WritableTensor<u32, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
         let &[_, columns] = output.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+            return Err(fail(Status::UnexpectedDimensions, "the output must have 2 dimensions"));
         };
         validate_matrix_output::<u32, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
         unsafe {
@@ -406,17 +410,17 @@ pub trait HammingsPackedOps<Scalar: Hammings, const MAX_RANK: usize>: TensorRef<
     }
 }
 
-impl<Scalar: Hammings, const MAX_RANK: usize, A: TensorRef<Scalar, MAX_RANK>> HammingsPackedOps<Scalar, MAX_RANK>
+impl<Scalar: Hammings, const MAX_RANK: usize, A: ReadableTensor<Scalar, MAX_RANK>> HammingsPackedOps<Scalar, MAX_RANK>
     for A
 {
 }
 
 impl<Scalar: Jaccards, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Computes Jaccard distances between rows of self and packed B matrix.
-    pub fn jaccards_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    pub fn jaccards_packed<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-    ) -> Result<Tensor<Scalar::JaccardResult, Alloc, MAX_RANK>, Error> {
+    ) -> Result<Tensor<Scalar::JaccardResult, Alloc, MAX_RANK>> {
         JaccardsPackedOps::jaccards_packed(self, packed_right)
     }
 }
@@ -424,10 +428,10 @@ impl<Scalar: Jaccards, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<S
 /// Extension trait: packed Jaccard distances (`C = jaccard(A, Bᵀ)`) for any immutable tensor
 /// reference — owned [`Tensor`], borrowed [`TensorView`], or [`TensorSpan`](crate::TensorSpan).
 ///
-/// Blanket-implemented for every [`TensorRef`], so an `A` operand backed by an mmap'd view can
+/// Blanket-implemented for every [`ReadableTensor`], so an `A` operand backed by an mmap'd view can
 /// score against a pre-packed [`DotsPackedMatrix`] without first materializing an owned copy. The
 /// allocating entry point allocates its result through a clone of `self`'s allocator.
-pub trait JaccardsPackedOps<Scalar: Jaccards, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+pub trait JaccardsPackedOps<Scalar: Jaccards, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Jaccard distances: C = self × packed_rightᵀ
     ///
     /// self must be 2D __\[m,k\]__ with contiguous rows. packed_right contains B __\[n,k\]__
@@ -439,10 +443,10 @@ pub trait JaccardsPackedOps<Scalar: Jaccards, const MAX_RANK: usize>: TensorRef<
     /// - inner dimensions don't match
     /// - output allocation fails
     /// - the kernel refuses `packed_right`, like one of another shape
-    fn jaccards_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    fn jaccards_packed<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-    ) -> Result<Tensor<Scalar::JaccardResult, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar::JaccardResult, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -455,21 +459,21 @@ pub trait JaccardsPackedOps<Scalar: Jaccards, const MAX_RANK: usize>: TensorRef<
 
     /// Jaccard distances into an existing output, avoiding allocation.
     ///
-    /// Any [`TensorMut`] with contiguous rows works, including a mutable tensor or a span.
+    /// Any [`WritableTensor`] with contiguous rows works, including a mutable tensor or a span.
     /// Provide one row per query and one column per packed vector. The kernel overwrites
     /// every output element without reading its previous value.
     fn jaccards_packed_into<PackedAlloc, OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         output: &mut OutputTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        PackedAlloc: PackAllocator<Vendor = Cpu>,
-        OutputTensor: TensorMut<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
+        PackedAlloc: StreamAllocator<Vendor = CPU>,
+        OutputTensor: WritableTensor<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
         let &[_, columns] = output.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+            return Err(fail(Status::UnexpectedDimensions, "the output must have 2 dimensions"));
         };
         validate_matrix_output::<Scalar::JaccardResult, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
         unsafe {
@@ -488,7 +492,7 @@ pub trait JaccardsPackedOps<Scalar: Jaccards, const MAX_RANK: usize>: TensorRef<
     }
 }
 
-impl<Scalar: Jaccards, const MAX_RANK: usize, A: TensorRef<Scalar, MAX_RANK>> JaccardsPackedOps<Scalar, MAX_RANK>
+impl<Scalar: Jaccards, const MAX_RANK: usize, A: ReadableTensor<Scalar, MAX_RANK>> JaccardsPackedOps<Scalar, MAX_RANK>
     for A
 {
 }
@@ -498,11 +502,11 @@ impl<Scalar: Jaccards, const MAX_RANK: usize, A: TensorRef<Scalar, MAX_RANK>> Ja
 // region: Parallel Hammings/Jaccards
 
 /// Extension trait: parallel packed Hamming distances over a [`fu::ThreadPool`], for any immutable
-/// tensor reference. Blanket-implemented for every [`TensorRef`] whose scalar is thread-shareable,
-/// so views and spans schedule across the pool without an owned copy.
+/// tensor reference. Blanket-implemented for every [`ReadableTensor`] whose scalar is
+/// thread-shareable, so views and spans schedule across the pool without an owned copy.
 #[cfg(feature = "parallel")]
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
-pub trait HammingsPackedParallelOps<Scalar, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK>
+pub trait HammingsPackedParallelOps<Scalar, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
     Scalar: Hammings + Clone + Send + Sync,
 {
@@ -514,14 +518,14 @@ where
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         output: &mut OutputTensor,
         pool: &mut fu::ThreadPool,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        PackedAlloc: PackAllocator<Vendor = Cpu>,
-        OutputTensor: TensorMut<u32, OUTPUT_MAX_RANK>,
+        PackedAlloc: StreamAllocator<Vendor = CPU>,
+        OutputTensor: WritableTensor<u32, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
         let &[_, columns] = output.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+            return Err(fail(Status::UnexpectedDimensions, "the output must have 2 dimensions"));
         };
         validate_matrix_output::<u32, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
 
@@ -564,11 +568,11 @@ where
     }
 
     /// Parallel Hamming distances with allocation.
-    fn hammings_packed_parallel<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    fn hammings_packed_parallel<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         pool: &mut fu::ThreadPool,
-    ) -> Result<Tensor<u32, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<u32, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -584,7 +588,7 @@ where
 impl<Scalar, const MAX_RANK: usize, A> HammingsPackedParallelOps<Scalar, MAX_RANK> for A
 where
     Scalar: Hammings + Clone + Send + Sync,
-    A: TensorRef<Scalar, MAX_RANK>,
+    A: ReadableTensor<Scalar, MAX_RANK>,
 {
 }
 
@@ -596,10 +600,7 @@ impl<Scalar: Hammings + Clone + Send + Sync, Alloc: Allocator + Clone, const MAX
     /// Parallel symmetric Hamming-distance matrix.
     ///
     /// Only the upper triangle of the result is guaranteed to be initialized.
-    pub fn hammings_symmetric_parallel(
-        &self,
-        pool: &mut fu::ThreadPool,
-    ) -> Result<Tensor<u32, Alloc, MAX_RANK>, Error> {
+    pub fn hammings_symmetric_parallel(&self, pool: &mut fu::ThreadPool) -> Result<Tensor<u32, Alloc, MAX_RANK>> {
         let (vector_count, _) = validate_matrix_input(self)?;
         let mut result = Tensor::full_in(&[vector_count, vector_count], 0u32, self.allocator().clone())?;
         self.hammings_symmetric_parallel_into(&mut result, pool)?;
@@ -612,9 +613,9 @@ impl<Scalar: Hammings + Clone + Send + Sync, Alloc: Allocator + Clone, const MAX
         &self,
         output: &mut OutputTensor,
         pool: &mut fu::ThreadPool,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        OutputTensor: TensorMut<u32, OUTPUT_MAX_RANK>,
+        OutputTensor: WritableTensor<u32, OUTPUT_MAX_RANK>,
     {
         let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<u32, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
@@ -650,11 +651,11 @@ impl<Scalar: Hammings + Clone + Send + Sync, Alloc: Allocator + Clone, const MAX
 }
 
 /// Extension trait: parallel packed Jaccard distances over a [`fu::ThreadPool`], for any immutable
-/// tensor reference. Blanket-implemented for every [`TensorRef`] whose scalar is thread-shareable,
-/// so views and spans schedule across the pool without an owned copy.
+/// tensor reference. Blanket-implemented for every [`ReadableTensor`] whose scalar is
+/// thread-shareable, so views and spans schedule across the pool without an owned copy.
 #[cfg(feature = "parallel")]
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
-pub trait JaccardsPackedParallelOps<Scalar, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK>
+pub trait JaccardsPackedParallelOps<Scalar, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
     Scalar: Jaccards + Clone + Send + Sync,
     Scalar::JaccardResult: Send + Sync,
@@ -667,14 +668,14 @@ where
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         output: &mut OutputTensor,
         pool: &mut fu::ThreadPool,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        PackedAlloc: PackAllocator<Vendor = Cpu>,
-        OutputTensor: TensorMut<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
+        PackedAlloc: StreamAllocator<Vendor = CPU>,
+        OutputTensor: WritableTensor<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
         let &[_, columns] = output.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+            return Err(fail(Status::UnexpectedDimensions, "the output must have 2 dimensions"));
         };
         validate_matrix_output::<Scalar::JaccardResult, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
 
@@ -718,11 +719,11 @@ where
     }
 
     /// Parallel Jaccard distances with allocation.
-    fn jaccards_packed_parallel<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    fn jaccards_packed_parallel<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         pool: &mut fu::ThreadPool,
-    ) -> Result<Tensor<Scalar::JaccardResult, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar::JaccardResult, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -739,7 +740,7 @@ impl<Scalar, const MAX_RANK: usize, A> JaccardsPackedParallelOps<Scalar, MAX_RAN
 where
     Scalar: Jaccards + Clone + Send + Sync,
     Scalar::JaccardResult: Send + Sync,
-    A: TensorRef<Scalar, MAX_RANK>,
+    A: ReadableTensor<Scalar, MAX_RANK>,
 {
 }
 
@@ -756,7 +757,7 @@ where
     pub fn jaccards_symmetric_parallel(
         &self,
         pool: &mut fu::ThreadPool,
-    ) -> Result<Tensor<Scalar::JaccardResult, Alloc, MAX_RANK>, Error> {
+    ) -> Result<Tensor<Scalar::JaccardResult, Alloc, MAX_RANK>> {
         let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
             Tensor::full_in(&[vector_count, vector_count], Scalar::JaccardResult::default(), self.allocator().clone())?;
@@ -770,9 +771,9 @@ where
         &self,
         output: &mut OutputTensor,
         pool: &mut fu::ThreadPool,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        OutputTensor: TensorMut<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
+        OutputTensor: WritableTensor<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
     {
         let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::JaccardResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
@@ -814,7 +815,7 @@ impl<'queries, Scalar: Hammings, const MAX_RANK: usize, Alloc: Allocator>
     TensorView<'queries, Scalar, MAX_RANK, Alloc>
 {
     /// Computes symmetric Hamming distance matrix for a set of binary vectors.
-    pub fn hammings_symmetric(&self) -> Result<Tensor<u32, Alloc, MAX_RANK>, Error>
+    pub fn hammings_symmetric(&self) -> Result<Tensor<u32, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -829,9 +830,9 @@ impl<'queries, Scalar: Hammings, const MAX_RANK: usize, Alloc: Allocator>
     pub fn hammings_symmetric_into<OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         output: &mut OutputTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        OutputTensor: TensorMut<u32, OUTPUT_MAX_RANK>,
+        OutputTensor: WritableTensor<u32, OUTPUT_MAX_RANK>,
     {
         let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<u32, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
@@ -855,7 +856,7 @@ impl<'queries, Scalar: Jaccards, const MAX_RANK: usize, Alloc: Allocator>
     TensorView<'queries, Scalar, MAX_RANK, Alloc>
 {
     /// Computes symmetric Jaccard distance matrix for a set of binary vectors.
-    pub fn jaccards_symmetric(&self) -> Result<Tensor<Scalar::JaccardResult, Alloc, MAX_RANK>, Error>
+    pub fn jaccards_symmetric(&self) -> Result<Tensor<Scalar::JaccardResult, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -871,9 +872,9 @@ impl<'queries, Scalar: Jaccards, const MAX_RANK: usize, Alloc: Allocator>
     pub fn jaccards_symmetric_into<OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         output: &mut OutputTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        OutputTensor: TensorMut<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
+        OutputTensor: WritableTensor<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
     {
         let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::JaccardResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
@@ -897,18 +898,19 @@ impl<'queries, Scalar: Jaccards, const MAX_RANK: usize, Alloc: Allocator>
 
 // region: Symmetric Extension Traits
 
-/// Extension trait: symmetric Hamming distance matrix for any [`TensorRef`] implementor.
+/// Extension trait: symmetric Hamming distance matrix for any [`ReadableTensor`] implementor.
 ///
-/// Blanket-implemented for every `TensorRef<Scalar, R>`, exposing `hammings_symmetric` on owned
-/// [`Tensor`] as well as borrowed views. The kernel writes only the upper triangle, including the
-/// diagonal — the lower triangle is not touched, so mirror it if you need a fully-populated matrix.
+/// Blanket-implemented for every `ReadableTensor<Scalar, R>`, exposing `hammings_symmetric` on
+/// owned [`Tensor`] as well as borrowed views. The kernel writes only the upper triangle, including
+/// the diagonal — the lower triangle is not touched, so mirror it if you need a fully-populated
+/// matrix.
 ///
-/// Prefer this trait when writing generic code over `TensorRef`; use the inherent
+/// Prefer this trait when writing generic code over `ReadableTensor`; use the inherent
 /// [`TensorView::hammings_symmetric`] when you already hold a view.
-pub trait SymmetricHammingsOps<Scalar: Hammings, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+pub trait SymmetricHammingsOps<Scalar: Hammings, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Computes the upper triangle of the symmetric Hamming-distance matrix of the rows
     /// with themselves.
-    fn hammings_symmetric(&self) -> Result<Tensor<u32, Self::Alloc, MAX_RANK>, Error>
+    fn hammings_symmetric(&self) -> Result<Tensor<u32, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -917,32 +919,32 @@ pub trait SymmetricHammingsOps<Scalar: Hammings, const MAX_RANK: usize>: TensorR
 
     /// Writes the symmetric Hamming-distance matrix into pre-allocated output, touching only the
     /// upper triangle of it.
-    fn hammings_symmetric_into<Out, const OUTPUT_MAX_RANK: usize>(&self, output: &mut Out) -> Result<(), Error>
+    fn hammings_symmetric_into<Out, const OUTPUT_MAX_RANK: usize>(&self, output: &mut Out) -> Result<()>
     where
-        Out: TensorMut<u32, OUTPUT_MAX_RANK>,
+        Out: WritableTensor<u32, OUTPUT_MAX_RANK>,
     {
         self.view().hammings_symmetric_into(output)
     }
 }
 
-impl<Scalar: Hammings, const R: usize, OutputTensor: TensorRef<Scalar, R>> SymmetricHammingsOps<Scalar, R>
+impl<Scalar: Hammings, const R: usize, OutputTensor: ReadableTensor<Scalar, R>> SymmetricHammingsOps<Scalar, R>
     for OutputTensor
 {
 }
 
-/// Extension trait: symmetric Jaccard distance matrix for any [`TensorRef`] implementor.
+/// Extension trait: symmetric Jaccard distance matrix for any [`ReadableTensor`] implementor.
 ///
-/// Blanket-implemented for every `TensorRef<Scalar, R>`, so `vectors.jaccards_symmetric()` is
+/// Blanket-implemented for every `ReadableTensor<Scalar, R>`, so `vectors.jaccards_symmetric()` is
 /// available on both owned [`Tensor`] and borrowed views. The kernel writes only the upper
 /// triangle, including the diagonal; mirror to the lower triangle yourself if a dense symmetric
 /// result is required.
 ///
-/// Prefer this trait when writing generic code over `TensorRef`; use the inherent
+/// Prefer this trait when writing generic code over `ReadableTensor`; use the inherent
 /// [`TensorView::jaccards_symmetric`] when you already hold a view.
-pub trait SymmetricJaccardsOps<Scalar: Jaccards, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+pub trait SymmetricJaccardsOps<Scalar: Jaccards, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Computes the upper triangle of the symmetric Jaccard-distance matrix of the rows
     /// with themselves.
-    fn jaccards_symmetric(&self) -> Result<Tensor<Scalar::JaccardResult, Self::Alloc, MAX_RANK>, Error>
+    fn jaccards_symmetric(&self) -> Result<Tensor<Scalar::JaccardResult, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -951,15 +953,15 @@ pub trait SymmetricJaccardsOps<Scalar: Jaccards, const MAX_RANK: usize>: TensorR
 
     /// Writes the symmetric Jaccard-distance matrix into pre-allocated output, touching only the
     /// upper triangle of it.
-    fn jaccards_symmetric_into<Out, const OUTPUT_MAX_RANK: usize>(&self, output: &mut Out) -> Result<(), Error>
+    fn jaccards_symmetric_into<Out, const OUTPUT_MAX_RANK: usize>(&self, output: &mut Out) -> Result<()>
     where
-        Out: TensorMut<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
+        Out: WritableTensor<Scalar::JaccardResult, OUTPUT_MAX_RANK>,
     {
         self.view().jaccards_symmetric_into(output)
     }
 }
 
-impl<Scalar: Jaccards, const R: usize, OutputTensor: TensorRef<Scalar, R>> SymmetricJaccardsOps<Scalar, R>
+impl<Scalar: Jaccards, const R: usize, OutputTensor: ReadableTensor<Scalar, R>> SymmetricJaccardsOps<Scalar, R>
     for OutputTensor
 {
 }

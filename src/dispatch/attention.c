@@ -153,7 +153,7 @@ static nk_capability_kernels_t const *nk_attention_pack_size_bf16_capabilities(v
 
 NUMKONG_API nk_status_t nk_attention_pack_size_bf16_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                          nk_size_t token_count, nk_size_t segment_count,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                         nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_attention_pack_size_bf16_capabilities();
     nk_attention_pack_size_punned_t const kernel = (nk_attention_pack_size_punned_t)nk_kernel_pick_(capabilities,
                                                                                                     lists);
@@ -254,7 +254,7 @@ static nk_capability_kernels_t const *nk_attention_pack_size_f16_capabilities(vo
 
 NUMKONG_API nk_status_t nk_attention_pack_size_f16_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                         nk_size_t token_count, nk_size_t segment_count,
-                                                        nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                        nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_attention_pack_size_f16_capabilities();
     nk_attention_pack_size_punned_t const kernel = (nk_attention_pack_size_punned_t)nk_kernel_pick_(capabilities,
                                                                                                     lists);
@@ -415,7 +415,7 @@ static nk_capability_kernels_t const *nk_attention_pack_size_e4m3_capabilities(v
 
 NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                          nk_size_t token_count, nk_size_t segment_count,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                         nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_attention_pack_size_e4m3_capabilities();
     nk_attention_pack_size_punned_t const kernel = (nk_attention_pack_size_punned_t)nk_kernel_pick_(capabilities,
                                                                                                     lists);
@@ -557,7 +557,7 @@ static nk_capability_kernels_t const *nk_attention_pack_size_i8_capabilities(voi
 
 NUMKONG_API nk_status_t nk_attention_pack_size_i8_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                        nk_size_t token_count, nk_size_t segment_count,
-                                                       nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                       nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_attention_pack_size_i8_capabilities();
     nk_attention_pack_size_punned_t const kernel = (nk_attention_pack_size_punned_t)nk_kernel_pick_(capabilities,
                                                                                                     lists);
@@ -690,7 +690,7 @@ static nk_capability_kernels_t const *nk_attention_pack_size_nvfp4_capabilities(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_nvfp4_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                           nk_size_t token_count, nk_size_t segment_count,
-                                                          nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                          nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_attention_pack_size_nvfp4_capabilities();
     nk_attention_pack_size_punned_t const kernel = (nk_attention_pack_size_punned_t)nk_kernel_pick_(capabilities,
                                                                                                     lists);
@@ -758,7 +758,7 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp4_capabilities(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp4_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                           nk_size_t token_count, nk_size_t segment_count,
-                                                          nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                          nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_attention_pack_size_mxfp4_capabilities();
     nk_attention_pack_size_punned_t const kernel = (nk_attention_pack_size_punned_t)nk_kernel_pick_(capabilities,
                                                                                                     lists);
@@ -829,7 +829,7 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp6e2m3_capabilit
 
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e2m3_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_size_t token_count, nk_size_t segment_count,
-                                                              nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_attention_pack_size_mxfp6e2m3_capabilities();
     nk_attention_pack_size_punned_t const kernel = (nk_attention_pack_size_punned_t)nk_kernel_pick_(capabilities,
                                                                                                     lists);
@@ -900,7 +900,7 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp6e3m2_capabilit
 
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e3m2_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_size_t token_count, nk_size_t segment_count,
-                                                              nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_attention_pack_size_mxfp6e3m2_capabilities();
     nk_attention_pack_size_punned_t const kernel = (nk_attention_pack_size_punned_t)nk_kernel_pick_(capabilities,
                                                                                                     lists);
@@ -971,7 +971,7 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp8e4m3_capabilit
 
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e4m3_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_size_t token_count, nk_size_t segment_count,
-                                                              nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_attention_pack_size_mxfp8e4m3_capabilities();
     nk_attention_pack_size_punned_t const kernel = (nk_attention_pack_size_punned_t)nk_kernel_pick_(capabilities,
                                                                                                     lists);
@@ -1042,7 +1042,7 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp8e5m2_capabilit
 
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e5m2_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_size_t token_count, nk_size_t segment_count,
-                                                              nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_attention_pack_size_mxfp8e5m2_capabilities();
     nk_attention_pack_size_punned_t const kernel = (nk_attention_pack_size_punned_t)nk_kernel_pick_(capabilities,
                                                                                                     lists);

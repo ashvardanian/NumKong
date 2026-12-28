@@ -364,7 +364,10 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
         keys_after=keys_after,
         capabilities=cpu,
     )
-    assert nk.attention_packed_workspace(q, kv, query_offsets=query_offsets, threads=3, **band_keywords) == (0, 0, 0)
+    assert nk.attention_packed_workspace(q, kv, query_offsets=query_offsets, threads=3, **band_keywords) == (
+        (0, 0, 0),
+        (0, 0, 0),
+    )
     gradients_workspace = nk.attention_packed_gradients_workspace(
         q, kv, query_offsets=query_offsets, threads=0, **band_keywords
     )
@@ -381,7 +384,7 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
         output_gradient=output_gradient,
         log_sum_exp=log_sum_exp,
         query_gradient=query_gradient_buffer[:, : head_count * depth],
-        workspace=bytearray(gradients_workspace.fastest_bytes),
+        workspace=bytearray(gradients_workspace.device.fastest_bytes),
         threads=0,
         **band_keywords,
     )
@@ -407,7 +410,11 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
     query_tokens, key_tokens = int(query_offsets[-1]), int(key_offsets[-1])
     q, k, v = (
         nk.Tensor((np_rng.standard_normal((rows, heads * depth)) * 0.3).astype(np.float32)).astype("bfloat16")
-        for rows, heads in ((query_tokens, head_count), (key_tokens, key_value_head_count), (key_tokens, key_value_head_count))
+        for rows, heads in (
+            (query_tokens, head_count),
+            (key_tokens, key_value_head_count),
+            (key_tokens, key_value_head_count),
+        )
     )
     output_gradient = nk.Tensor((np_rng.standard_normal((query_tokens, head_count * depth)) * 0.3).astype(np.float32))
     cpu = nk.capabilities_enabled_cpu
@@ -443,7 +450,12 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
     offsets = nk.Tensor(key_offsets).copy(capabilities=GPU)
     storage = nk.zeros((pack_bytes,), dtype="uint8").copy(capabilities=GPU)
     kv = nk.attention_pack(
-        k.copy(capabilities=GPU), v.copy(capabilities=GPU), key_offsets=offsets, depth=depth, out=storage, capabilities=GPU
+        k.copy(capabilities=GPU),
+        v.copy(capabilities=GPU),
+        key_offsets=offsets,
+        depth=depth,
+        out=storage,
+        capabilities=GPU,
     )
     # Device memory for one operand, beside pinned ones for the rest
     stream = open_stream()
@@ -461,8 +473,10 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
         log_sum_exp=device_log_sum_exp,
         capabilities=GPU,
     )
-    gradients = zeros(query_tokens, head_count * depth), zeros(key_tokens, key_value_head_count * depth), zeros(
-        key_tokens, key_value_head_count * depth
+    gradients = (
+        zeros(query_tokens, head_count * depth),
+        zeros(key_tokens, key_value_head_count * depth),
+        zeros(key_tokens, key_value_head_count * depth),
     )
     with pytest.raises(ValueError, match="key_gradient and value_gradient"):
         nk.attention_packed_gradients(
@@ -506,7 +520,7 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
         queries, kv, query_offsets=query_offsets, capabilities=GPU, **geometry
     )
     forward_scratch, backward_scratch = (
-        nk.zeros((max(record.fastest_bytes, 1),), dtype="uint8").copy(capabilities=GPU)
+        nk.zeros((max(record.device.fastest_bytes, 1),), dtype="uint8").copy(capabilities=GPU)
         for record in (forward_record, backward_record)
     )
     output_again = zeros(query_tokens, head_count * depth)
@@ -537,8 +551,8 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
         (forward_record, nk.attention_packed, forward_keywords),
         (backward_record, nk.attention_packed_gradients, backward_keywords),
     ):
-        if record.smallest_bytes:
-            short = nk.zeros((record.smallest_bytes - 1,), dtype="uint8").copy(capabilities=GPU)
+        if record.device.smallest_bytes:
+            short = nk.zeros((record.device.smallest_bytes - 1,), dtype="uint8").copy(capabilities=GPU)
             with pytest.raises(ValueError, match="workspace needs at least"):
                 verb(queries, kv, workspace=short, **keywords)
     for found, wanted in zip(gradients, expected):
@@ -677,7 +691,9 @@ def test_rope_on_a_gpu_rotates_in_place_as_the_cpu(np_rng: np.random.Generator):
     cos, sin = (nk.Tensor(np.ascontiguousarray(f(angles), dtype=np.float32)) for f in (np.cos, np.sin))
     x = nk.Tensor(np_rng.standard_normal((rows, head_count * depth)).astype(np.float32))
     device = x.copy(capabilities=GPU)
-    nk.attention_rope(device, cos.copy(capabilities=GPU), sin.copy(capabilities=GPU), head_count, depth, capabilities=GPU)
+    nk.attention_rope(
+        device, cos.copy(capabilities=GPU), sin.copy(capabilities=GPU), head_count, depth, capabilities=GPU
+    )
     nk.synchronize(GPU)
     nk.attention_rope(x, cos, sin, head_count, depth)
     assert_allclose(np.asarray(device), np.asarray(x), atol=1e-6, rtol=1e-6)

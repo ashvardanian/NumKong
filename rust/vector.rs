@@ -54,8 +54,9 @@
 use core::{marker::PhantomData, ptr::NonNull};
 
 use crate::{
-    tensor::{Allocator, CopyFrom, Error, Fill, GLOBAL, Global, Tensor, alloc_block, alloc_filled, layout_for},
-    types::{DimMut, DimRef, FloatConvertible, NumberLike, PlainDType},
+    capabilities::{Result, Status, fail},
+    tensor::{Allocator, CopyFrom, Fill, GLOBAL, Global, Tensor, alloc_block, alloc_filled, layout_for},
+    types::{DimensionMut, DimensionRef, FloatConvertible, NumberLike, PlainDType},
 };
 
 // region: VectorIndex — Signed Indexing
@@ -137,16 +138,7 @@ impl private::Sealed for i8 {}
 impl VectorIndex for i8 {
     #[inline]
     fn resolve(self, len: usize) -> Option<usize> {
-        let index = if self >= 0 {
-            self as usize
-        } else {
-            let negation = (-(self as isize)) as usize;
-            if negation > len {
-                return None;
-            }
-            len - negation
-        };
-        if index < len { Some(index) } else { None }
+        (self as isize).resolve(len)
     }
 }
 
@@ -154,16 +146,7 @@ impl private::Sealed for i16 {}
 impl VectorIndex for i16 {
     #[inline]
     fn resolve(self, len: usize) -> Option<usize> {
-        let index = if self >= 0 {
-            self as usize
-        } else {
-            let negation = (-(self as isize)) as usize;
-            if negation > len {
-                return None;
-            }
-            len - negation
-        };
-        if index < len { Some(index) } else { None }
+        (self as isize).resolve(len)
     }
 }
 
@@ -171,16 +154,7 @@ impl private::Sealed for i32 {}
 impl VectorIndex for i32 {
     #[inline]
     fn resolve(self, len: usize) -> Option<usize> {
-        let index = if self >= 0 {
-            self as usize
-        } else {
-            let negation = (-(self as isize)) as usize;
-            if negation > len {
-                return None;
-            }
-            len - negation
-        };
-        if index < len { Some(index) } else { None }
+        (self as isize).resolve(len)
     }
 }
 
@@ -188,16 +162,7 @@ impl private::Sealed for i64 {}
 impl VectorIndex for i64 {
     #[inline]
     fn resolve(self, len: usize) -> Option<usize> {
-        let index = if self >= 0 {
-            self as usize
-        } else {
-            let negation = (-(self as isize)) as usize;
-            if negation > len {
-                return None;
-            }
-            len - negation
-        };
-        if index < len { Some(index) } else { None }
+        (self as isize).resolve(len)
     }
 }
 
@@ -322,13 +287,9 @@ impl<Scalar: PlainDType, Alloc: Allocator> Drop for Vector<Scalar, Alloc> {
 }
 
 /// Rejects `dims` unless it counts dimensions, a multiple of the values per byte.
-fn ensure_whole_values<Scalar: PlainDType>(dims: usize) -> Result<(), Error> {
+fn ensure_whole_values<Scalar: PlainDType>(dims: usize) -> Result<()> {
     if !dims.is_multiple_of(Scalar::dimensions_per_value()) {
-        return Err(Error::InvalidShape {
-            axis: 0,
-            size: dims,
-            reason: "dimension count must be divisible by dimensions_per_value()",
-        });
+        return Err(fail(Status::UnexpectedDimensions, "the dimensions must fill whole values"));
     }
     Ok(())
 }
@@ -354,7 +315,7 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     }
 
     /// Create a zero-initialized vector with the given number of dimensions.
-    pub fn zeros_in(dims: usize, alloc: Alloc) -> Result<Self, Error> {
+    pub fn zeros_in(dims: usize, alloc: Alloc) -> Result<Self> {
         ensure_whole_values::<Scalar>(dims)?;
         let storage_count = Scalar::dimensions_to_values(dims);
         if storage_count == 0 {
@@ -365,7 +326,7 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     }
 
     /// Create a vector filled with `value`.
-    pub fn full_in(dims: usize, value: Scalar, alloc: Alloc) -> Result<Self, Error> {
+    pub fn full_in(dims: usize, value: Scalar, alloc: Alloc) -> Result<Self> {
         let v = Self::zeros_in(dims, alloc)?;
         let storage_count = Scalar::dimensions_to_values(v.dims);
         if storage_count > 0 {
@@ -378,7 +339,7 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     }
 
     /// Create a vector filled with ones.
-    pub fn ones_in(dims: usize, alloc: Alloc) -> Result<Self, Error>
+    pub fn ones_in(dims: usize, alloc: Alloc) -> Result<Self>
     where
         Scalar: NumberLike,
     {
@@ -390,7 +351,7 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     /// # Safety
     /// The returned vector's contents are uninitialized. Reading from it before writing is
     /// undefined behavior.
-    pub unsafe fn uninitialized_in(dims: usize, alloc: Alloc) -> Result<Self, Error> {
+    pub unsafe fn uninitialized_in(dims: usize, alloc: Alloc) -> Result<Self> {
         ensure_whole_values::<Scalar>(dims)?;
         let storage_count = Scalar::dimensions_to_values(dims);
         if storage_count == 0 {
@@ -404,15 +365,15 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
 
     /// Create a vector from a slice of scalars — f32 values.
     ///
-    /// Each f32 value is converted through `DimScalar::from_f32()` before storage.
-    pub fn from_scalars_in(scalars: &[f32], alloc: Alloc) -> Result<Self, Error>
+    /// Each f32 value is converted through `DimensionScalar::from_f32()` before storage.
+    pub fn from_scalars_in(scalars: &[f32], alloc: Alloc) -> Result<Self>
     where
         Scalar: FloatConvertible,
     {
         let element_count = scalars.len();
         let mut v = Self::zeros_in(element_count, alloc)?;
         for (i, &s) in scalars.iter().enumerate() {
-            v.set(i, Scalar::DimScalar::from_f32(s))?;
+            v.set(i, Scalar::DimensionScalar::from_f32(s))?;
         }
         Ok(v)
     }
@@ -420,7 +381,7 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     /// Create a vector from a slice of per-dimension scalars.
     ///
     /// Each element in `dim_values` corresponds to one logical dimension.
-    pub fn from_dims_in(dim_values: &[Scalar::DimScalar], alloc: Alloc) -> Result<Self, Error>
+    pub fn from_dims_in(dim_values: &[Scalar::DimensionScalar], alloc: Alloc) -> Result<Self>
     where
         Scalar: FloatConvertible,
     {
@@ -466,8 +427,8 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     /// Resize in place to `new_dims` dimensions without moving storage.
     ///
     /// Succeeds only when the packed storage fits `capacity()`, so `as_ptr()` stays stable — call
-    /// [`reserve`](Self::reserve) first to grow. Returns [`Error::CapacityExceeded`] otherwise,
-    /// leaving the vector unchanged.
+    /// [`reserve`](Self::reserve) first to grow. Returns [`Status::UnexpectedDimensions`]
+    /// otherwise, leaving the vector unchanged.
     ///
     /// # Example
     /// ```rust,ignore
@@ -476,11 +437,11 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     /// assert!(v.resize(9).is_err());        // beyond capacity
     /// ```
     #[inline]
-    pub fn resize(&mut self, new_dims: usize) -> Result<(), Error> {
+    pub fn resize(&mut self, new_dims: usize) -> Result<()> {
         ensure_whole_values::<Scalar>(new_dims)?;
         let needed = Scalar::dimensions_to_values(new_dims);
         if needed > self.capacity {
-            return Err(Error::CapacityExceeded { requested: needed, capacity: self.capacity });
+            return Err(fail(Status::UnexpectedDimensions, "the capacity is too small, so reserve first"));
         }
         self.dims = new_dims;
         Ok(())
@@ -489,8 +450,8 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     /// Grow the allocated `capacity()` to hold at least `new_dims` dimensions, reallocating and
     /// copying the live elements if needed. A no-op when already large enough. Unlike
     /// [`resize`](Self::resize) it may move storage, invalidating any raw pointer captured outside
-    /// the borrow system. Returns [`Error::AllocationFailed`] on failure, unchanged.
-    pub fn reserve(&mut self, new_dims: usize) -> Result<(), Error> {
+    /// the borrow system. Returns [`Status::BadAlloc`] on failure, unchanged.
+    pub fn reserve(&mut self, new_dims: usize) -> Result<()> {
         let needed = Scalar::dimensions_to_values(new_dims);
         if needed <= self.capacity {
             return Ok(());
@@ -507,7 +468,7 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
                 unsafe { self.alloc.grow(self.data.cast(), old_layout, new_layout) }
             }
         }
-        .map_err(|_| Error::AllocationFailed)?;
+        .map_err(|_| fail(Status::BadAlloc, "no memory for the block"))?;
         self.data = block.cast();
         self.capacity = block.len() / core::mem::size_of::<Scalar>();
         Ok(())
@@ -563,7 +524,7 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
 
     /// Get the logical dimension at `index`; supports signed indexing.
     ///
-    /// Returns the native `DimScalar` type, e.g. `f64` for `Vector<f64>` or `i8` for
+    /// Returns the native `DimensionScalar` type, e.g. `f64` for `Vector<f64>` or `i8` for
     /// `Vector<i4x2>`. For sub-byte types, unpacks the appropriate sub-dimension from the packed
     /// storage value.
     ///
@@ -582,11 +543,11 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     /// assert!(v.get(-6_i32).is_err());
     /// ```
     #[inline]
-    pub fn get<AnyIndex: VectorIndex>(&self, index: AnyIndex) -> Result<Scalar::DimScalar, Error>
+    pub fn get<AnyIndex: VectorIndex>(&self, index: AnyIndex) -> Result<Scalar::DimensionScalar>
     where
         Scalar: FloatConvertible,
     {
-        let i = index.resolve(self.dims).ok_or(Error::IndexOutOfBounds { index: 0, size: self.dims })?;
+        let i = index.resolve(self.dims).ok_or(fail(Status::UnexpectedDimensions, "the index is out of bounds"))?;
         let location = Scalar::locate_dim(i);
         // SAFETY: `i < self.dims` from the bounds check above, so the located value is in storage.
         Ok(unsafe { location.read_from(self.data.as_ptr().add(location.value_index)) })
@@ -594,8 +555,8 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
 
     /// Set the logical dimension at `index`.
     ///
-    /// Accepts the native `DimScalar` type. For sub-byte types, reads the current packed value,
-    /// updates the targeted sub-dimension, and writes back the modified packed value.
+    /// Accepts the native `DimensionScalar` type. For sub-byte types, reads the current packed
+    /// value, updates the targeted sub-dimension, and writes back the modified packed value.
     ///
     /// # Examples
     ///
@@ -609,11 +570,11 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     /// assert_eq!(v.get(3_usize).unwrap(), 4.0);
     /// ```
     #[inline]
-    pub fn set<AnyIndex: VectorIndex>(&mut self, index: AnyIndex, value: Scalar::DimScalar) -> Result<(), Error>
+    pub fn set<AnyIndex: VectorIndex>(&mut self, index: AnyIndex, value: Scalar::DimensionScalar) -> Result<()>
     where
         Scalar: FloatConvertible,
     {
-        let i = index.resolve(self.dims).ok_or(Error::IndexOutOfBounds { index: 0, size: self.dims })?;
+        let i = index.resolve(self.dims).ok_or(fail(Status::UnexpectedDimensions, "the index is out of bounds"))?;
         let location = Scalar::locate_dim(i);
         // SAFETY: `i < self.dims` from the bounds check above, so the located value is in storage.
         unsafe { location.write_into(self.data.as_ptr().add(location.value_index), value) };
@@ -635,7 +596,7 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
         unsafe { core::slice::from_raw_parts_mut(self.data.as_ptr(), storage_count) }
     }
 
-    /// Returns an iterator over the logical dimension values, yielding [`DimRef`] proxies.
+    /// Returns an iterator over the logical dimension values, yielding [`DimensionRef`] proxies.
     pub fn iter(&self) -> VectorViewIterator<'_, Scalar>
     where
         Scalar: FloatConvertible,
@@ -643,7 +604,8 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
         self.view().iter()
     }
 
-    /// Returns a mutable iterator over the logical dimension values, yielding [`DimMut`] proxies.
+    /// Returns a mutable iterator over the logical dimension values, yielding [`DimensionMut`]
+    /// proxies.
     pub fn iter_mut(&mut self) -> VectorSpanIterator<'_, Scalar>
     where
         Scalar: FloatConvertible,
@@ -660,9 +622,9 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
 
 impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
     /// Convert this vector into a 1D tensor, transferring ownership without copying.
-    pub fn into_tensor<const MAX_RANK: usize>(self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error> {
+    pub fn into_tensor<const MAX_RANK: usize>(self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>> {
         if MAX_RANK == 0 {
-            return Err(Error::TooManyRanks { got: 1 });
+            return Err(fail(Status::UnexpectedDimensions, "the shape has too many axes"));
         }
         let mut shape = [0usize; MAX_RANK];
         shape[0] = self.dims;
@@ -680,17 +642,17 @@ impl<Scalar: PlainDType, Alloc: Allocator> Vector<Scalar, Alloc> {
 
 impl<Scalar: PlainDType> Vector<Scalar, Global> {
     /// Create a zero-initialized vector with the global allocator.
-    pub fn zeros(dims: usize) -> Result<Self, Error> {
+    pub fn zeros(dims: usize) -> Result<Self> {
         Self::zeros_in(dims, Global)
     }
 
     /// Create a vector filled with `value`.
-    pub fn full(dims: usize, value: Scalar) -> Result<Self, Error> {
+    pub fn full(dims: usize, value: Scalar) -> Result<Self> {
         Self::full_in(dims, value, Global)
     }
 
     /// Create a vector filled with ones.
-    pub fn ones(dims: usize) -> Result<Self, Error>
+    pub fn ones(dims: usize) -> Result<Self>
     where
         Scalar: NumberLike,
     {
@@ -702,12 +664,12 @@ impl<Scalar: PlainDType> Vector<Scalar, Global> {
     /// # Safety
     /// The returned vector's contents are uninitialized. Reading from it before writing is
     /// undefined behavior.
-    pub unsafe fn uninitialized(dims: usize) -> Result<Self, Error> {
+    pub unsafe fn uninitialized(dims: usize) -> Result<Self> {
         unsafe { Self::uninitialized_in(dims, Global) }
     }
 
     /// Create a vector from scalar f32 values.
-    pub fn from_scalars(scalars: &[f32]) -> Result<Self, Error>
+    pub fn from_scalars(scalars: &[f32]) -> Result<Self>
     where
         Scalar: FloatConvertible,
     {
@@ -715,7 +677,7 @@ impl<Scalar: PlainDType> Vector<Scalar, Global> {
     }
 
     /// Create a vector from per-dimension scalars.
-    pub fn from_dims(dims: &[Scalar::DimScalar]) -> Result<Self, Error>
+    pub fn from_dims(dims: &[Scalar::DimensionScalar]) -> Result<Self>
     where
         Scalar: FloatConvertible,
     {
@@ -726,7 +688,7 @@ impl<Scalar: PlainDType> Vector<Scalar, Global> {
 impl<Scalar: PlainDType + Clone, Alloc: Allocator + Clone> Vector<Scalar, Alloc> {
     /// Clone this vector, returning an error on allocation failure.
     #[allow(clippy::should_implement_trait)]
-    pub fn clone(&self) -> Result<Self, Error> {
+    pub fn clone(&self) -> Result<Self> {
         let storage_count = Scalar::dimensions_to_values(self.dims);
         if storage_count == 0 {
             return Ok(Self { data: NonNull::dangling(), dims: 0, capacity: 0, alloc: self.alloc.clone() });
@@ -868,14 +830,14 @@ impl<'a, Scalar: PlainDType, Alloc: Allocator> VectorView<'a, Scalar, Alloc> {
 
     /// Get element at index; supports signed indexing.
     ///
-    /// Returns the native `DimScalar` type. For sub-byte types, uses value_index for stride-based
-    /// pointer walks to avoid buffer overread.
+    /// Returns the native `DimensionScalar` type. For sub-byte types, uses value_index for
+    /// stride-based pointer walks to avoid buffer overread.
     #[inline]
-    pub fn get<AnyIndex: VectorIndex>(&self, index: AnyIndex) -> Result<Scalar::DimScalar, Error>
+    pub fn get<AnyIndex: VectorIndex>(&self, index: AnyIndex) -> Result<Scalar::DimensionScalar>
     where
         Scalar: FloatConvertible,
     {
-        let i = index.resolve(self.dims).ok_or(Error::IndexOutOfBounds { index: 0, size: self.dims })?;
+        let i = index.resolve(self.dims).ok_or(fail(Status::UnexpectedDimensions, "the index is out of bounds"))?;
         let location = Scalar::locate_dim(i);
         // SAFETY: stride * value_index stays within allocation
         let ptr =
@@ -905,9 +867,9 @@ impl<'a, Scalar: PlainDType, Alloc: Allocator> VectorView<'a, Scalar, Alloc> {
     ///
     /// Supports negative steps for reverse iteration. `step` must be non-zero.
     /// Returns an error if `start` or `end` exceed `dims()`, or if `step == 0`.
-    pub fn strided(&self, start: usize, end: usize, step: isize) -> Result<Self, Error> {
+    pub fn strided(&self, start: usize, end: usize, step: isize) -> Result<Self> {
         if start > self.dims || end > self.dims || step == 0 {
-            return Err(Error::IndexOutOfBounds { index: start.max(end), size: self.dims });
+            return Err(fail(Status::UnexpectedDimensions, "the range is out of bounds, or its step is zero"));
         }
         let count = if step > 0 {
             if end > start { (end - start).div_ceil(step as usize) } else { 0 }
@@ -927,7 +889,7 @@ impl<'a, Scalar: PlainDType, Alloc: Allocator> VectorView<'a, Scalar, Alloc> {
         })
     }
 
-    /// Returns an iterator over logical dimension values, yielding [`DimRef`] proxies.
+    /// Returns an iterator over logical dimension values, yielding [`DimensionRef`] proxies.
     pub fn iter(&self) -> VectorViewIterator<'a, Scalar>
     where
         Scalar: FloatConvertible,
@@ -990,12 +952,11 @@ impl<'a, Scalar: PlainDType> VectorSpan<'a, Scalar> {
     /// assert_eq!(span.dims(), 16);
     /// assert!(span.is_contiguous());
     /// ```
-    pub fn from_slice(data: &'a mut [Scalar]) -> Result<Self, Error> {
-        let dims = data.len().checked_mul(Scalar::dimensions_per_value()).ok_or(Error::InvalidShape {
-            axis: 0,
-            size: data.len(),
-            reason: "extent overflows usize",
-        })?;
+    pub fn from_slice(data: &'a mut [Scalar]) -> Result<Self> {
+        let dims = data
+            .len()
+            .checked_mul(Scalar::dimensions_per_value())
+            .ok_or(fail(Status::UnexpectedDimensions, "the extent overflows"))?;
         let stride = core::mem::size_of::<Scalar>() as isize;
         // SAFETY: every storage value of `data` lies inside it, borrowed for `'a`.
         Ok(unsafe { Self::from_raw_parts(data.as_mut_ptr(), dims, stride) })
@@ -1015,24 +976,23 @@ impl<'a, Scalar: PlainDType> VectorSpan<'a, Scalar> {
     /// assert_eq!(span.dims(), 3);
     /// assert!(VectorSpan::from_slice_strided(&mut storage, 4, 8).is_err());
     /// ```
-    pub fn from_slice_strided(data: &'a mut [Scalar], dims: usize, stride_bytes: isize) -> Result<Self, Error> {
+    pub fn from_slice_strided(data: &'a mut [Scalar], dims: usize, stride_bytes: isize) -> Result<Self> {
         let value_bytes = core::mem::size_of::<Scalar>();
-        let refuse = |reason| Error::InvalidShape { axis: 0, size: dims, reason };
         if stride_bytes <= 0 || !(stride_bytes as usize).is_multiple_of(value_bytes) {
-            return Err(refuse("stride must be a positive multiple of the entry size"));
+            return Err(fail(Status::UnexpectedDimensions, "the stride must be a positive multiple of the entry"));
         }
         if !dims.is_multiple_of(Scalar::dimensions_per_value()) {
-            return Err(refuse("dimensions must be divisible by dimensions_per_value()"));
+            return Err(fail(Status::UnexpectedDimensions, "the dimensions must fill whole values"));
         }
         let extent_values = match dims / Scalar::dimensions_per_value() {
             0 => 0,
             values => (stride_bytes as usize / value_bytes)
                 .checked_mul(values - 1)
                 .and_then(|outer| outer.checked_add(1))
-                .ok_or_else(|| refuse("extent overflows usize"))?,
+                .ok_or_else(|| fail(Status::UnexpectedDimensions, "the extent overflows"))?,
         };
         if extent_values > data.len() {
-            return Err(Error::ShapeMismatch { axis: 0, expected: extent_values, got: data.len() });
+            return Err(fail(Status::UnexpectedDimensions, "the last entry lies past the data"));
         }
         // SAFETY: the checks above keep every entry inside `data`, which stays borrowed for `'a`.
         Ok(unsafe { Self::from_raw_parts(data.as_mut_ptr(), dims, stride_bytes) })
@@ -1110,7 +1070,7 @@ impl<'a, Scalar: PlainDType, Alloc: Allocator> VectorSpan<'a, Scalar, Alloc> {
 
     /// Get element at index.
     #[inline]
-    pub fn get<AnyIndex: VectorIndex>(&self, index: AnyIndex) -> Result<Scalar::DimScalar, Error>
+    pub fn get<AnyIndex: VectorIndex>(&self, index: AnyIndex) -> Result<Scalar::DimensionScalar>
     where
         Scalar: FloatConvertible,
     {
@@ -1119,14 +1079,14 @@ impl<'a, Scalar: PlainDType, Alloc: Allocator> VectorSpan<'a, Scalar, Alloc> {
 
     /// Set the element at `index`.
     ///
-    /// Accepts the native `DimScalar` type. For sub-byte types, uses value_index for stride-based
-    /// pointer walks to avoid buffer overwrite.
+    /// Accepts the native `DimensionScalar` type. For sub-byte types, uses value_index for
+    /// stride-based pointer walks to avoid buffer overwrite.
     #[inline]
-    pub fn set<AnyIndex: VectorIndex>(&mut self, index: AnyIndex, value: Scalar::DimScalar) -> Result<(), Error>
+    pub fn set<AnyIndex: VectorIndex>(&mut self, index: AnyIndex, value: Scalar::DimensionScalar) -> Result<()>
     where
         Scalar: FloatConvertible,
     {
-        let i = index.resolve(self.dims).ok_or(Error::IndexOutOfBounds { index: 0, size: self.dims })?;
+        let i = index.resolve(self.dims).ok_or(fail(Status::UnexpectedDimensions, "the index is out of bounds"))?;
         let location = Scalar::locate_dim(i);
         // SAFETY: stride * value_index stays within allocation
         let ptr = unsafe { (self.data as *mut u8).offset(self.stride * location.value_index as isize) as *mut Scalar };
@@ -1154,7 +1114,7 @@ impl<'a, Scalar: PlainDType, Alloc: Allocator> VectorSpan<'a, Scalar, Alloc> {
         }
     }
 
-    /// Returns an iterator over logical dimension values, yielding [`DimRef`] proxies.
+    /// Returns an iterator over logical dimension values, yielding [`DimensionRef`] proxies.
     pub fn iter(&self) -> VectorViewIterator<'_, Scalar>
     where
         Scalar: FloatConvertible,
@@ -1162,7 +1122,7 @@ impl<'a, Scalar: PlainDType, Alloc: Allocator> VectorSpan<'a, Scalar, Alloc> {
         VectorViewIterator { data: self.data, stride: self.stride, front: 0, back: self.dims, _marker: PhantomData }
     }
 
-    /// Returns a mutable iterator over logical dimension values, yielding [`DimMut`] proxies.
+    /// Returns a mutable iterator over logical dimension values, yielding [`DimensionMut`] proxies.
     pub fn iter_mut(&mut self) -> VectorSpanIterator<'_, Scalar>
     where
         Scalar: FloatConvertible,
@@ -1182,7 +1142,7 @@ use crate::{reduce::ReduceMoments, types::u1x8};
 /// Shared body for the inherent `popcount` methods on `Vector<u1x8>`, `VectorView<u1x8>`, and
 /// `VectorSpan<u1x8>`. Sub-byte vector views always have a one-byte stride — you cannot stride by
 /// less than a byte — so contiguous storage is implied — the slice form is always valid.
-fn popcount_u1x8_storage(storage: &[u1x8]) -> Result<u64, Error> {
+fn popcount_u1x8_storage(storage: &[u1x8]) -> Result<u64> {
     if storage.is_empty() {
         return Ok(0);
     }
@@ -1192,72 +1152,72 @@ fn popcount_u1x8_storage(storage: &[u1x8]) -> Result<u64, Error> {
 
 impl<Alloc: Allocator> Vector<u1x8, Alloc> {
     /// Number of set bits across the entire vector.
-    pub fn popcount(&self) -> Result<u64, Error> {
+    pub fn popcount(&self) -> Result<u64> {
         let storage_count = u1x8::dimensions_to_values(self.dims);
         let storage = unsafe { core::slice::from_raw_parts(self.data.as_ptr(), storage_count) };
         popcount_u1x8_storage(storage)
     }
 
     /// `true` if at least one bit in the vector is set.
-    pub fn any_set(&self) -> Result<bool, Error> {
+    pub fn any_set(&self) -> Result<bool> {
         Ok(self.popcount()? != 0)
     }
 
     /// `true` if no bit in the vector is set.
-    pub fn none_set(&self) -> Result<bool, Error> {
+    pub fn none_set(&self) -> Result<bool> {
         Ok(self.popcount()? == 0)
     }
 
     /// `true` if every bit in the vector is set.
-    pub fn all_set(&self) -> Result<bool, Error> {
+    pub fn all_set(&self) -> Result<bool> {
         Ok(self.popcount()? == self.dims as u64)
     }
 }
 
 impl<'a, Alloc: Allocator> VectorView<'a, u1x8, Alloc> {
     /// Number of set bits across the entire vector view.
-    pub fn popcount(&self) -> Result<u64, Error> {
+    pub fn popcount(&self) -> Result<u64> {
         let storage_count = u1x8::dimensions_to_values(self.dims);
         let storage = unsafe { core::slice::from_raw_parts(self.data, storage_count) };
         popcount_u1x8_storage(storage)
     }
 
     /// `true` if at least one bit in the vector view is set.
-    pub fn any_set(&self) -> Result<bool, Error> {
+    pub fn any_set(&self) -> Result<bool> {
         Ok(self.popcount()? != 0)
     }
 
     /// `true` if no bit in the vector view is set.
-    pub fn none_set(&self) -> Result<bool, Error> {
+    pub fn none_set(&self) -> Result<bool> {
         Ok(self.popcount()? == 0)
     }
 
     /// `true` if every bit in the vector view is set.
-    pub fn all_set(&self) -> Result<bool, Error> {
+    pub fn all_set(&self) -> Result<bool> {
         Ok(self.popcount()? == self.dims as u64)
     }
 }
 
 impl<'a, Alloc: Allocator> VectorSpan<'a, u1x8, Alloc> {
     /// Number of set bits across the entire vector span.
-    pub fn popcount(&self) -> Result<u64, Error> {
+    pub fn popcount(&self) -> Result<u64> {
         let storage_count = u1x8::dimensions_to_values(self.dims);
         let storage = unsafe { core::slice::from_raw_parts(self.data as *const u1x8, storage_count) };
         popcount_u1x8_storage(storage)
     }
 
     /// `true` if at least one bit in the vector span is set.
-    pub fn any_set(&self) -> Result<bool, Error> {
+    pub fn any_set(&self) -> Result<bool> {
         Ok(self.popcount()? != 0)
     }
 
     /// `true` if no bit in the vector span is set.
-    pub fn none_set(&self) -> Result<bool, Error> {
+    pub fn none_set(&self) -> Result<bool> {
         Ok(self.popcount()? == 0)
     }
 
     /// `true` if every bit in the vector span is set.
-    pub fn all_set(&self) -> Result<bool, Error> {
+    pub fn all_set(&self) -> Result<bool> {
         Ok(self.popcount()? == self.dims as u64)
     }
 }
@@ -1307,10 +1267,10 @@ impl<Scalar: PlainDType, Alloc: Allocator> Fill<Scalar> for Vector<Scalar, Alloc
 }
 
 impl<Scalar: PlainDType, Alloc: Allocator> CopyFrom<&[Scalar]> for Vector<Scalar, Alloc> {
-    fn copy_from(&mut self, source: &[Scalar]) -> Result<(), Error> {
+    fn copy_from(&mut self, source: &[Scalar]) -> Result<()> {
         let storage_count = Scalar::dimensions_to_values(self.dims);
         if source.len() != storage_count {
-            return Err(Error::ShapeMismatch { axis: 0, expected: storage_count, got: source.len() });
+            return Err(fail(Status::UnexpectedDimensions, "the source must be as long as the target"));
         }
         if storage_count == 0 {
             return Ok(());
@@ -1388,9 +1348,9 @@ impl<'a, Scalar: PlainDType, Alloc: Allocator> Fill<Scalar> for VectorSpan<'a, S
 impl<'a, 'b, Scalar: PlainDType, Alloc: Allocator, SourceAlloc: Allocator>
     CopyFrom<&'b VectorView<'_, Scalar, SourceAlloc>> for VectorSpan<'a, Scalar, Alloc>
 {
-    fn copy_from(&mut self, source: &'b VectorView<'_, Scalar, SourceAlloc>) -> Result<(), Error> {
+    fn copy_from(&mut self, source: &'b VectorView<'_, Scalar, SourceAlloc>) -> Result<()> {
         if source.size() != self.dims {
-            return Err(Error::ShapeMismatch { axis: 0, expected: self.dims, got: source.size() });
+            return Err(fail(Status::UnexpectedDimensions, "the source must be as long as the target"));
         }
         if self.dims == 0 {
             return Ok(());
@@ -1420,7 +1380,7 @@ impl<'a, 'b, Scalar: PlainDType, Alloc: Allocator, SourceAlloc: Allocator>
 
 // region: Iterators
 
-/// Stride-aware immutable iterator over logical dimensions, yielding [`DimRef`] proxies.
+/// Stride-aware immutable iterator over logical dimensions, yielding [`DimensionRef`] proxies.
 ///
 /// For normal types (`dimensions_per_value=1`), yields one proxy per storage value.
 /// For sub-byte types, unpacks each storage value and yields sub-dimensions individually.
@@ -1437,10 +1397,10 @@ pub struct VectorViewIterator<'a, Scalar: FloatConvertible> {
 pub type VectorIterator<'a, Scalar> = VectorViewIterator<'a, Scalar>;
 
 impl<'a, Scalar: FloatConvertible> Iterator for VectorViewIterator<'a, Scalar> {
-    type Item = DimRef<'a, Scalar>;
+    type Item = DimensionRef<'a, Scalar>;
 
     #[inline]
-    fn next(&mut self) -> Option<DimRef<'a, Scalar>> {
+    fn next(&mut self) -> Option<DimensionRef<'a, Scalar>> {
         if self.front >= self.back {
             return None;
         }
@@ -1450,7 +1410,7 @@ impl<'a, Scalar: FloatConvertible> Iterator for VectorViewIterator<'a, Scalar> {
             unsafe { (self.data as *const u8).offset(self.stride * location.value_index as isize) as *const Scalar };
         let scalar = unsafe { location.read_from(ptr) };
         self.front += 1;
-        Some(DimRef::new(scalar))
+        Some(DimensionRef::new(scalar))
     }
 
     #[inline]
@@ -1465,7 +1425,7 @@ impl<'a, Scalar: FloatConvertible> core::iter::FusedIterator for VectorViewItera
 
 impl<'a, Scalar: FloatConvertible> DoubleEndedIterator for VectorViewIterator<'a, Scalar> {
     #[inline]
-    fn next_back(&mut self) -> Option<DimRef<'a, Scalar>> {
+    fn next_back(&mut self) -> Option<DimensionRef<'a, Scalar>> {
         if self.front >= self.back {
             return None;
         }
@@ -1473,11 +1433,11 @@ impl<'a, Scalar: FloatConvertible> DoubleEndedIterator for VectorViewIterator<'a
         let location = Scalar::locate_dim(self.back);
         let ptr =
             unsafe { (self.data as *const u8).offset(self.stride * location.value_index as isize) as *const Scalar };
-        Some(DimRef::new(unsafe { location.read_from(ptr) }))
+        Some(DimensionRef::new(unsafe { location.read_from(ptr) }))
     }
 }
 
-/// Stride-aware mutable iterator over logical dimensions, yielding [`DimMut`] proxies.
+/// Stride-aware mutable iterator over logical dimensions, yielding [`DimensionMut`] proxies.
 ///
 /// For normal types (`dimensions_per_value=1`), yields one proxy per storage value.
 /// For sub-byte types, each proxy performs a read-modify-write on drop.
@@ -1491,10 +1451,10 @@ pub struct VectorSpanIterator<'a, Scalar: FloatConvertible> {
 }
 
 impl<'a, Scalar: FloatConvertible> Iterator for VectorSpanIterator<'a, Scalar> {
-    type Item = DimMut<'a, Scalar>;
+    type Item = DimensionMut<'a, Scalar>;
 
     #[inline]
-    fn next(&mut self) -> Option<DimMut<'a, Scalar>> {
+    fn next(&mut self) -> Option<DimensionMut<'a, Scalar>> {
         if self.front >= self.back {
             return None;
         }
@@ -1502,7 +1462,7 @@ impl<'a, Scalar: FloatConvertible> Iterator for VectorSpanIterator<'a, Scalar> {
         let ptr = unsafe { (self.data as *mut u8).offset(self.stride * location.value_index as isize) as *mut Scalar };
         let scalar = unsafe { location.read_from(ptr) };
         self.front += 1;
-        Some(unsafe { DimMut::new(ptr, location.sub_index, scalar) })
+        Some(unsafe { DimensionMut::new(ptr, location.sub_index, scalar) })
     }
 
     #[inline]
@@ -1517,7 +1477,7 @@ impl<'a, Scalar: FloatConvertible> core::iter::FusedIterator for VectorSpanItera
 
 impl<'a, Scalar: FloatConvertible> DoubleEndedIterator for VectorSpanIterator<'a, Scalar> {
     #[inline]
-    fn next_back(&mut self) -> Option<DimMut<'a, Scalar>> {
+    fn next_back(&mut self) -> Option<DimensionMut<'a, Scalar>> {
         if self.front >= self.back {
             return None;
         }
@@ -1525,7 +1485,7 @@ impl<'a, Scalar: FloatConvertible> DoubleEndedIterator for VectorSpanIterator<'a
         let location = Scalar::locate_dim(self.back);
         let ptr = unsafe { (self.data as *mut u8).offset(self.stride * location.value_index as isize) as *mut Scalar };
         let scalar = unsafe { location.read_from(ptr) };
-        Some(unsafe { DimMut::new(ptr, location.sub_index, scalar) })
+        Some(unsafe { DimensionMut::new(ptr, location.sub_index, scalar) })
     }
 }
 
@@ -1534,7 +1494,7 @@ impl<'a, Scalar: FloatConvertible> DoubleEndedIterator for VectorSpanIterator<'a
 // region: IntoIterator, Immutable
 
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator> IntoIterator for &'a Vector<Scalar, Alloc> {
-    type Item = DimRef<'a, Scalar>;
+    type Item = DimensionRef<'a, Scalar>;
     type IntoIter = VectorViewIterator<'a, Scalar>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -1542,7 +1502,7 @@ impl<'a, Scalar: FloatConvertible, Alloc: Allocator> IntoIterator for &'a Vector
 }
 
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator> IntoIterator for &'a VectorView<'a, Scalar, Alloc> {
-    type Item = DimRef<'a, Scalar>;
+    type Item = DimensionRef<'a, Scalar>;
     type IntoIter = VectorViewIterator<'a, Scalar>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -1550,7 +1510,7 @@ impl<'a, Scalar: FloatConvertible, Alloc: Allocator> IntoIterator for &'a Vector
 }
 
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator> IntoIterator for &'a VectorSpan<'a, Scalar, Alloc> {
-    type Item = DimRef<'a, Scalar>;
+    type Item = DimensionRef<'a, Scalar>;
     type IntoIter = VectorViewIterator<'a, Scalar>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -1562,7 +1522,7 @@ impl<'a, Scalar: FloatConvertible, Alloc: Allocator> IntoIterator for &'a Vector
 // region: IntoIterator, Mutable
 
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator> IntoIterator for &'a mut Vector<Scalar, Alloc> {
-    type Item = DimMut<'a, Scalar>;
+    type Item = DimensionMut<'a, Scalar>;
     type IntoIter = VectorSpanIterator<'a, Scalar>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter_mut()
@@ -1570,7 +1530,7 @@ impl<'a, Scalar: FloatConvertible, Alloc: Allocator> IntoIterator for &'a mut Ve
 }
 
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator> IntoIterator for &'a mut VectorSpan<'a, Scalar, Alloc> {
-    type Item = DimMut<'a, Scalar>;
+    type Item = DimensionMut<'a, Scalar>;
     type IntoIter = VectorSpanIterator<'a, Scalar>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter_mut()
@@ -1593,25 +1553,25 @@ impl<Scalar: PlainDType, Alloc: Allocator> AsRef<[Scalar]> for Vector<Scalar, Al
 
 impl<Scalar: FloatConvertible, Alloc: Allocator> PartialEq for Vector<Scalar, Alloc>
 where
-    Scalar::DimScalar: PartialEq,
+    Scalar::DimensionScalar: PartialEq,
 {
     fn eq(&self, other: &Self) -> bool {
         self.dims == other.dims && self.iter().zip(other.iter()).all(|(a, b)| a == b)
     }
 }
 
-impl<Scalar: FloatConvertible, Alloc: Allocator> PartialEq<[Scalar::DimScalar]> for Vector<Scalar, Alloc>
+impl<Scalar: FloatConvertible, Alloc: Allocator> PartialEq<[Scalar::DimensionScalar]> for Vector<Scalar, Alloc>
 where
-    Scalar::DimScalar: PartialEq,
+    Scalar::DimensionScalar: PartialEq,
 {
-    fn eq(&self, other: &[Scalar::DimScalar]) -> bool {
+    fn eq(&self, other: &[Scalar::DimensionScalar]) -> bool {
         self.dims == other.len() && self.iter().zip(other.iter()).all(|(a, b)| *a == *b)
     }
 }
 
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator> PartialEq for VectorView<'a, Scalar, Alloc>
 where
-    Scalar::DimScalar: PartialEq,
+    Scalar::DimensionScalar: PartialEq,
 {
     fn eq(&self, other: &Self) -> bool {
         self.dims == other.dims && self.iter().zip(other.iter()).all(|(a, b)| a == b)
@@ -1620,7 +1580,7 @@ where
 
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator> PartialEq for VectorSpan<'a, Scalar, Alloc>
 where
-    Scalar::DimScalar: PartialEq,
+    Scalar::DimensionScalar: PartialEq,
 {
     fn eq(&self, other: &Self) -> bool {
         self.dims == other.dims && self.iter().zip(other.iter()).all(|(a, b)| a == b)
@@ -1633,7 +1593,7 @@ where
 
 impl<Scalar: FloatConvertible, Alloc: Allocator> Vector<Scalar, Alloc>
 where
-    Scalar::DimScalar: NumberLike,
+    Scalar::DimensionScalar: NumberLike,
 {
     /// Check if all elements are within tolerance of `other`.
     ///
@@ -1647,7 +1607,7 @@ where
 
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator> VectorView<'a, Scalar, Alloc>
 where
-    Scalar::DimScalar: NumberLike,
+    Scalar::DimensionScalar: NumberLike,
 {
     /// Check if all elements are within tolerance of `other`.
     ///
@@ -1661,7 +1621,7 @@ where
 
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator> VectorSpan<'a, Scalar, Alloc>
 where
-    Scalar::DimScalar: NumberLike,
+    Scalar::DimensionScalar: NumberLike,
 {
     /// Check if all elements are within tolerance of `other`.
     ///
@@ -1728,7 +1688,7 @@ where
 
 impl<Scalar: FloatConvertible, Alloc: Allocator> core::fmt::Debug for Vector<Scalar, Alloc>
 where
-    Scalar::DimScalar: core::fmt::Debug,
+    Scalar::DimensionScalar: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         fmt_debug_list(f, "Vector", self.dims, self.iter(), 8)
@@ -1737,7 +1697,7 @@ where
 
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator> core::fmt::Debug for VectorView<'a, Scalar, Alloc>
 where
-    Scalar::DimScalar: core::fmt::Debug,
+    Scalar::DimensionScalar: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         fmt_debug_list(f, "VectorView", self.dims, self.iter(), 8)
@@ -1746,7 +1706,7 @@ where
 
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator> core::fmt::Debug for VectorSpan<'a, Scalar, Alloc>
 where
-    Scalar::DimScalar: core::fmt::Debug,
+    Scalar::DimensionScalar: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         fmt_debug_list(f, "VectorSpan", self.dims, self.iter(), 8)
@@ -1755,7 +1715,7 @@ where
 
 impl<Scalar: FloatConvertible, Alloc: Allocator> core::fmt::Display for Vector<Scalar, Alloc>
 where
-    Scalar::DimScalar: core::fmt::Display,
+    Scalar::DimensionScalar: core::fmt::Display,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         fmt_display_list(f, self.iter(), 20)
@@ -1769,6 +1729,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::status_of;
     use crate::types::{bf16, f16, i4x2, u1x8, u4x2};
 
     fn check_vector_round_trip<Scalar: FloatConvertible>() {
@@ -1783,12 +1744,12 @@ mod tests {
 
     fn check_vector_get_set<Scalar: FloatConvertible>()
     where
-        Scalar::DimScalar: core::fmt::Debug,
+        Scalar::DimensionScalar: core::fmt::Debug,
     {
         let dims_per_value = Scalar::dimensions_per_value();
         let test_dims = 4 * dims_per_value;
         let mut v = Vector::<Scalar>::zeros(test_dims).unwrap();
-        let one = Scalar::DimScalar::from_f32(1.0);
+        let one = Scalar::DimensionScalar::from_f32(1.0);
         v.set(0_usize, one).unwrap();
         v.set((test_dims - 1) as i32, one).unwrap();
         let first = v.get(0_usize).unwrap();
@@ -1819,10 +1780,10 @@ mod tests {
 
     #[test]
     fn vector_rejects_partial_packed_values() {
-        assert!(matches!(Vector::<i4x2>::zeros(3), Err(Error::InvalidShape { .. })));
-        assert!(matches!(Vector::<u1x8>::zeros(9), Err(Error::InvalidShape { .. })));
+        assert_eq!(status_of(Vector::<i4x2>::zeros(3)), Some(Status::UnexpectedDimensions));
+        assert_eq!(status_of(Vector::<u1x8>::zeros(9)), Some(Status::UnexpectedDimensions));
         let mut nibbles = Vector::<u4x2>::zeros(4).unwrap();
-        assert!(matches!(nibbles.resize(3), Err(Error::InvalidShape { .. })));
+        assert_eq!(status_of(nibbles.resize(3)), Some(Status::UnexpectedDimensions));
     }
 
     fn check_vector_resize<Scalar: FloatConvertible>() {
@@ -1840,7 +1801,7 @@ mod tests {
         v.resize(8 * dpv).unwrap();
         assert_eq!(v.as_ptr(), ptr);
         // Beyond capacity fails, leaving the vector unchanged.
-        assert!(matches!(v.resize(9 * dpv), Err(Error::CapacityExceeded { .. })));
+        assert_eq!(status_of(v.resize(9 * dpv)), Some(Status::UnexpectedDimensions));
         assert_eq!(v.dims(), 8 * dpv);
         // Reserve grows capacity and may move; resize into the grown envelope then succeeds.
         v.reserve(32 * dpv).unwrap();
@@ -1987,11 +1948,11 @@ mod tests {
     /// sub-byte packing where one container holds several logical dimensions.
     fn check_iter_mut_round_trip<Scalar: FloatConvertible>(values: &[f32])
     where
-        Scalar::DimScalar: core::fmt::Debug,
+        Scalar::DimensionScalar: core::fmt::Debug,
     {
         let mut v = Vector::<Scalar>::zeros(values.len()).unwrap();
         for (i, mut slot) in v.iter_mut().enumerate() {
-            *slot = Scalar::DimScalar::from_f32(values[i]);
+            *slot = Scalar::DimensionScalar::from_f32(values[i]);
         }
         for (i, &expected) in values.iter().enumerate() {
             let got = v.get(i).unwrap().to_f32();

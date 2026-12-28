@@ -18,15 +18,16 @@
 #include "numkong/dot.h" // `nk_dot_f32_best`
 
 #include "numkong/tensor.hpp"  // `values_of`
-#include "numkong/types.hpp"   // `a_numeric_dtype`
+#include "numkong/types.hpp"   // `a_dtype`
 #include "numkong/devices.hpp" // `stream`
 
 namespace ashvardanian::numkong {
 
 /** The one result of @p kernel over two equally long vectors, plain or block-scaled. */
-template <a_numeric_dtype dtype_, typename result_type_, nk_capability_t vendor_>
-expected<result_type_> invoke_pairwise_(an_operand_of<dtype_> auto const &a, an_operand_of<dtype_> auto const &b,
-                                        auto kernel, stream<vendor_> const &stream) noexcept {
+template <a_dtype dtype_, typename result_type_, nk_capability_t vendor_>
+expected<result_type_> invoke_pairwise_(a_readable_vector_of<dtype_> auto const &a,
+                                        a_readable_vector_of<dtype_> auto const &b, auto kernel,
+                                        stream<vendor_> const &stream) noexcept {
     auto const [a_view, a_status] = view_of<dtype_, 1>(a);
     auto const [b_view, b_status] = view_of<dtype_, 1>(b);
     if (failed(a_status) || failed(b_status) || !a_view.is_packed() || !b_view.is_packed() ||
@@ -48,9 +49,9 @@ expected<result_type_> invoke_pairwise_(an_operand_of<dtype_> auto const &a, an_
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
-          nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::dot_result_t> dot(a_type_ const &a, an_operand_of<value_type_> auto const &b,
+template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
+          typename value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+expected<typename value_type_::dot_result_t> dot(a_type_ const &a, a_readable_vector_of<value_type_> auto const &b,
                                                  stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
         return invoke_pairwise_<value_type_, typename value_type_::dot_result_t>(a, b, kernel, stream);
@@ -91,9 +92,9 @@ expected<typename value_type_::dot_result_t> dot(a_type_ const &a, an_operand_of
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
-          nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::dot_result_t> vdot(a_type_ const &a, an_operand_of<value_type_> auto const &b,
+template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
+          a_plain_dtype value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+expected<typename value_type_::dot_result_t> vdot(a_type_ const &a, a_readable_vector_of<value_type_> auto const &b,
                                                   stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
         return invoke_pairwise_<value_type_, typename value_type_::dot_result_t>(a, b, kernel, stream);

@@ -71,12 +71,12 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_apple10(void const *a_host, void 
     if (rows_end > rows) rows_end = rows;
     if (rows_begin > rows_end) rows_begin = rows_end;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    return nk_shapes_launch_metal_(
-        nk_shapes_source_apple10_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_chamfers_packed_f16_apple10_kernel_", NUMKONG_NULL,
-        (rows_end - rows_begin) * columns, nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed,
-        rows_end - rows_begin, columns, (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride),
-        results_stride, rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points,
-        *limit, NUMKONG_NULL, 0, 0, 0, stream);
+    return nk_shapes_launch_metal_(nk_shapes_source_apple10_, "nk_chamfers_packed_f16_apple10_kernel_", NUMKONG_NULL,
+                                   (rows_end - rows_begin) * columns, nk_shapes_packs_from_metal_(a_packed, rows_begin),
+                                   b_packed, rows_end - rows_begin, columns,
+                                   (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride), results_stride,
+                                   rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points,
+                                   column_points, *limit, NUMKONG_NULL, 0, 0, 0, stream);
 }
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_apple10(void const *a_host, void const *a_device, void const *b_host,
@@ -94,12 +94,12 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_apple10(void const *a_host, voi
     nk_size_t const column_points = (nk_size_t)b_side->largest_points;
     if (rows_end > rows) rows_end = rows;
     if (rows_begin > rows_end) rows_begin = rows_end;
-    return nk_shapes_launch_metal_(
-        nk_shapes_source_apple10_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_hausdorffs_packed_f16_apple10_kernel_",
-        NUMKONG_NULL, (rows_end - rows_begin) * columns, nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed,
-        rows_end - rows_begin, columns, (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride),
-        results_stride, rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points,
-        *limit, NUMKONG_NULL, 0, 0, 0, stream);
+    return nk_shapes_launch_metal_(nk_shapes_source_apple10_, "nk_hausdorffs_packed_f16_apple10_kernel_", NUMKONG_NULL,
+                                   (rows_end - rows_begin) * columns, nk_shapes_packs_from_metal_(a_packed, rows_begin),
+                                   b_packed, rows_end - rows_begin, columns,
+                                   (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride), results_stride,
+                                   rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points,
+                                   column_points, *limit, NUMKONG_NULL, 0, 0, 0, stream);
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f16_apple10(void const *a_host, void const *a_device, void const *b_host,
@@ -119,8 +119,8 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_apple10(void const *a_host, void con
     nk_size_t const tiles = nk_size_divide_round_up_(rows_end - rows_begin, nk_rmsds_frames_apple10_k) *
                             nk_size_divide_round_up_(columns, nk_rmsds_frames_apple10_k);
     return nk_shapes_launch_metal_(
-        nk_shapes_source_apple10_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_rmsds_packed_f16_apple10_kernel_", NUMKONG_NULL,
-        tiles, nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed, rows_end - rows_begin, columns,
+        nk_shapes_source_apple10_, "nk_rmsds_packed_f16_apple10_kernel_", NUMKONG_NULL, tiles,
+        nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed, rows_end - rows_begin, columns,
         (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride), results_stride, NUMKONG_NULL, row_points,
         column_points, NUMKONG_F32_INF, NUMKONG_NULL, 0, 0, 0, stream);
 }

@@ -474,7 +474,7 @@ NUMKONG_INLINE nk_status_t nk_alignments_launch_rocm_(void const *matrix, int wi
     if (((nk_u64_t)rows >> 32) || ((nk_u64_t)columns >> 32) || path_capacity < rows + columns)
         return nk_unexpected_dimensions_k;
     if ((band_begins == NUMKONG_NULL) != (band_ends == NUMKONG_NULL)) return nk_unexpected_dimensions_k;
-    if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
     if (workspace_bytes < nk_alignments_workspace_bytes_simt_(rows, columns)) return nk_unexpected_dimensions_k;
     nk_size_t const value_bytes = wide ? sizeof(nk_f64_t) : sizeof(nk_f32_t);
     int caller = 0;

@@ -19,7 +19,7 @@ func KullbackLeiblerF64(a, b []float64) (float64, error) {
 		return 0, nil
 	}
 	var result C.nk_f64_t
-	status := C.nk_kld_f64_best(
+	status := C.nk_kullbackleibler_f64_best(
 		(*C.nk_f64_t)(&a[0]), (*C.nk_f64_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
 	return float64(result), statusError(status)
 }
@@ -34,7 +34,7 @@ func KullbackLeiblerF32(a, b []float32) (float64, error) {
 		return 0, nil
 	}
 	var result C.nk_f64_t
-	status := C.nk_kld_f32_best(
+	status := C.nk_kullbackleibler_f32_best(
 		(*C.nk_f32_t)(&a[0]), (*C.nk_f32_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
 	return float64(result), statusError(status)
 }
@@ -49,7 +49,7 @@ func JensenShannonF64(a, b []float64) (float64, error) {
 		return 0, nil
 	}
 	var result C.nk_f64_t
-	status := C.nk_jsd_f64_best(
+	status := C.nk_jensenshannon_f64_best(
 		(*C.nk_f64_t)(&a[0]), (*C.nk_f64_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
 	return float64(result), statusError(status)
 }
@@ -64,7 +64,7 @@ func JensenShannonF32(a, b []float32) (float64, error) {
 		return 0, nil
 	}
 	var result C.nk_f64_t
-	status := C.nk_jsd_f32_best(
+	status := C.nk_jensenshannon_f32_best(
 		(*C.nk_f32_t)(&a[0]), (*C.nk_f32_t)(&b[0]), C.nk_size_t(len(a)), &result, C.nk_cap_cpus_k, nil)
 	return float64(result), statusError(status)
 }

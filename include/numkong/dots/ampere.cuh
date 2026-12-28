@@ -4195,7 +4195,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_f64_ampere_(nk_cross_metric_t metric,
                                                        nk_size_t a_stride, nk_size_t b_stride, nk_size_t c_stride,
                                                        void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
     if ((((nk_size_t)a) | a_stride | ((nk_size_t)b) | b_stride) & 15 || (((nk_size_t)c) | c_stride) & 7 ||
-        ((nk_size_t)workspace) & (nk_default_alignment_k - 1))
+        (workspace_bytes && ((nk_size_t)workspace) & (nk_default_alignment_k - 1)))
         return nk_misaligned_k;
     if (rows_end <= rows_begin || column_count == 0) return nk_success_k;
     int const symmetric = band.subdiagonals == 0;
@@ -4234,17 +4234,15 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_f64_ampere_(nk_cross_metric_t metric,
 
     void const *prepare_kernel = (void const *)nk_cross_prepare_f64_ampere_kernel_;
     void const *residues_kernel = (void const *)nk_cross_residues_f64_ampere_kernel_;
-    int caller = 0, device = 0, multiprocessors = 0, per_multiprocessor = 0;
+    int caller = 0;
     nk_status_t status = nk_device_enter_cuda_(stream, &caller);
     if (status != nk_success_k) return status;
-    if (cudaGetDevice(&device) != cudaSuccess ||
-        cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device) != cudaSuccess ||
-        cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_multiprocessor, residues_kernel, nk_cross_threads_ampere_k,
-                                                      0) != cudaSuccess) {
+    nk_size_t resident = 0;
+    nk_status_t const queried = nk_resident_blocks_cuda_(residues_kernel, nk_cross_threads_ampere_k, 0, &resident);
+    if (queried != nk_success_k) {
         nk_device_leave_cuda_(caller);
-        return nk_device_code_mismatch_k;
+        return queried;
     }
-    nk_size_t const resident = (nk_size_t)multiprocessors * (nk_size_t)per_multiprocessor;
     nk_size_t const residue_blocks = nk_min_of_two(
         nk_min_of_two(resident, (nk_size_t)nk_cross_residue_blocks_f64_ampere_k), arguments.residue_tiles);
     arguments.residues = (unsigned char *)workspace;

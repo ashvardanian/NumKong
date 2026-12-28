@@ -32,8 +32,8 @@
  *  nk_capability_t caps = nk_cap_serial_k;
  *  nk_capabilities_enabled_cpu(&caps);
  *  nk_workspace_t query_workspace, document_workspace;
- *  nk_maxsim_pack_size_bf16_best(query_count, depth, caps, &query_workspace);
- *  nk_maxsim_pack_size_bf16_best(document_count, depth, caps, &document_workspace);
+ *  nk_maxsim_pack_size_bf16_best(query_count, depth, &query_workspace, caps);
+ *  nk_maxsim_pack_size_bf16_best(document_count, depth, &document_workspace, caps);
  *  void *query_packed = malloc(query_workspace.device.fastest_bytes);
  *  void *document_packed = malloc(document_workspace.device.fastest_bytes);
  *  nk_maxsim_pack_bf16_best(queries, query_count, depth, depth * sizeof(nk_bf16_t), query_packed, caps, NULL);
@@ -78,21 +78,21 @@ extern "C" {
  *  @brief Returns packed buffer size in bytes for a maxsim vector set.
  *  @param[in] vector_count The number of vectors to pack.
  *  @param[in] depth The number of dimensions per vector.
- *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[out] workspace The packed buffer's size, as its device block.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @note The packed layout is backend-specific and must be produced by the matching pack function.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_best(nk_size_t vector_count, nk_size_t depth,
-                                                      nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                      nk_workspace_t *workspace, nk_capability_t capabilities);
 /** @copydoc nk_maxsim_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_best(nk_size_t vector_count, nk_size_t depth,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_best(nk_size_t vector_count, nk_size_t depth, nk_workspace_t *workspace,
+                                                     nk_capability_t capabilities);
 /** @copydoc nk_maxsim_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_best(nk_size_t vector_count, nk_size_t depth,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_best(nk_size_t vector_count, nk_size_t depth, nk_workspace_t *workspace,
+                                                     nk_capability_t capabilities);
 
 /**
  *  @brief Reads a packed MaxSim buffer's shape from its header, whichever CPU capability packed it.
@@ -545,8 +545,8 @@ NUMKONG_API nk_status_t nk_maxsim_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
 extern "C" {
 #endif
 
-NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_best(nk_size_t vector_count, nk_size_t depth,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_best(nk_size_t vector_count, nk_size_t depth, nk_workspace_t *workspace,
+                                                     nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(vector_count), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -574,7 +574,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_best(void const *query_packed, void
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_best(nk_size_t vector_count, nk_size_t depth,
-                                                      nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                      nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(vector_count), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -601,8 +601,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_best(void const *query_packed, voi
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_best(nk_size_t vector_count, nk_size_t depth,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_best(nk_size_t vector_count, nk_size_t depth, nk_workspace_t *workspace,
+                                                     nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(vector_count), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);

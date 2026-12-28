@@ -1477,7 +1477,7 @@ NUMKONG_INLINE nk_f64_t nk_shapes_infinity_f64_serial_(void) { return NUMKONG_F6
         nk_shapes_packs_t a_packed, nk_size_t rows, nk_shapes_packs_t b_packed, nk_size_t columns,                     \
         nk_size_t row_points, nk_size_t column_points, void *workspace, nk_size_t workspace_bytes, int with_matrices,  \
         nk_shapes_workspace_##input_type##_serial_t *views) {                                                          \
-        if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;                               \
+        if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;          \
         nk_size_t const transport_bytes = nk_shapes_workspace_##input_type##_serial_(row_points, column_points,        \
                                                                                      NUMKONG_NULL, views);             \
         if (workspace_bytes < transport_bytes + (with_matrices ? views->gromov_bytes : 0))                             \
@@ -3895,7 +3895,7 @@ NUMKONG_INLINE nk_status_t nk_shapes_mutual_begin_f16_serial_(void const *row_pa
     nk_size_t const inner_count = swapped ? columns : rows;
     nk_size_t const reverse_bytes = nk_size_round_up_to_multiple_(inner_count * sizeof(nk_f32_t),
                                                                   nk_shapes_alignment_k);
-    if ((nk_size_t)workspace % nk_default_alignment_k) return nk_misaligned_k;
+    if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
     if (workspace_bytes < 8 * reverse_bytes) return nk_unexpected_dimensions_k;
     views->outer_axes = nk_shapes_packed_axes_f16_serial_(outer_packed, &views->outer_stride);
     views->inner_axes = nk_shapes_packed_axes_f16_serial_(inner_packed, &views->inner_stride);
@@ -3937,7 +3937,7 @@ NUMKONG_INLINE nk_status_t nk_shapes_mutual_begin_f32_serial_(void const *row_pa
     nk_size_t const inner_count = swapped ? columns : rows;
     nk_size_t const reverse_bytes = nk_size_round_up_to_multiple_(inner_count * sizeof(nk_f64_t),
                                                                   nk_shapes_alignment_k);
-    if ((nk_size_t)workspace % nk_default_alignment_k) return nk_misaligned_k;
+    if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
     if (workspace_bytes < 8 * reverse_bytes) return nk_unexpected_dimensions_k;
     views->outer_axes = nk_shapes_packed_axes_f32_serial_(outer_packed, &views->outer_stride);
     views->inner_axes = nk_shapes_packed_axes_f32_serial_(inner_packed, &views->inner_stride);
@@ -4242,7 +4242,7 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_serial_(void const *row_packed, void c
     NUMKONG_INLINE nk_status_t nk_chamfers_workspace_validate_##input_type##_(                                         \
         nk_shapes_packs_t a_packed, nk_size_t rows, nk_shapes_packs_t b_packed, nk_size_t columns,                     \
         nk_size_t row_points, nk_size_t column_points, void const *workspace, nk_size_t workspace_bytes) {             \
-        if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;                               \
+        if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;          \
         return workspace_bytes < nk_chamfers_workspace_bytes_##input_type##_serial_(row_points, column_points)         \
                    ? nk_unexpected_dimensions_k                                                                        \
                    : nk_success_k;                                                                                     \
@@ -5305,7 +5305,7 @@ NUMKONG_INLINE nk_status_t nk_warpingprocrustes_open_f64_serial_(nk_shapes_packs
                                                                  nk_warpingprocrustes_views_f64_serial_t *views) {
     nk_size_t const points = nk_warpingprocrustes_points_serial_(row_points, column_points);
     if (!points && (row_points || column_points)) return nk_unexpected_dimensions_k;
-    if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
     if (workspace_bytes < nk_warpingprocrustes_views_f64_serial_(points, NUMKONG_NULL, views))
         return nk_unexpected_dimensions_k;
     nk_warpingprocrustes_views_f64_serial_(points, workspace, views);
@@ -5321,7 +5321,7 @@ NUMKONG_INLINE nk_status_t nk_warpingprocrustes_open_f32_serial_(nk_shapes_packs
                                                                  nk_warpingprocrustes_views_f32_serial_t *views) {
     nk_size_t const points = nk_warpingprocrustes_points_serial_(row_points, column_points);
     if (!points && (row_points || column_points)) return nk_unexpected_dimensions_k;
-    if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
     if (workspace_bytes < nk_warpingprocrustes_views_f32_serial_(points, NUMKONG_NULL, views))
         return nk_unexpected_dimensions_k;
     nk_warpingprocrustes_views_f32_serial_(points, workspace, views);

@@ -246,7 +246,10 @@ typedef struct nk_dlpack_export_ctx_t {
         DLManagedTensorVersioned versioned;
     } managed;
     int is_versioned;
-    PyObject *owner; // source Tensor, Py_INCREF'd
+
+    /** The source Tensor, held by @c tensor_export_ until the consumer is done. */
+    PyObject *owner;
+
     int64_t shape[NUMKONG_TENSOR_MAX_RANK];
     int64_t strides[NUMKONG_TENSOR_MAX_RANK];
 } nk_dlpack_export_ctx_t;
@@ -255,14 +258,14 @@ typedef struct nk_dlpack_export_ctx_t {
  *  @brief Drop the owner refcount and free the export context.
  *
  *  Reused by both legacy and versioned deleters via the shared @c manager_ctx. The GIL must be held
- *  across @b both operations: @c Py_XDECREF is obvious, but @c PyMem_Free also requires the GIL
+ *  across @b both operations: @c tensor_release_ is obvious, but @c PyMem_Free also requires it,
  *  because pymalloc dispatches through CPython state. Consumers, e.g. PyTorch's c10 storage
  *  finalizer, invoke this deleter from a path that doesn't hold the GIL by default, so we
  *  re-acquire it here.
  */
 static void nk_dlpack_release_ctx(nk_dlpack_export_ctx_t *ctx) {
     PyGILState_STATE gstate = PyGILState_Ensure();
-    Py_XDECREF(ctx->owner);
+    tensor_release_(ctx->owner);
     PyMem_Free(ctx);
     PyGILState_Release(gstate);
 }
@@ -326,7 +329,6 @@ static int nk_fill_dl_tensor(Tensor *tensor, DLTensor *out, nk_dlpack_export_ctx
         ctx->strides[i] = (int64_t)(tensor->strides[i] / (Py_ssize_t)item_size);
     }
 
-    out->data = tensor->data;
     out->device = (DLDevice) {kDLCPU, 0};
     out->ndim = (int32_t)tensor->rank;
     out->dtype = dl_dtype;
@@ -365,13 +367,13 @@ static PyObject *nk_build_capsule(Tensor *tensor, int versioned, uint64_t flags)
         capsule_name = "dltensor";
     }
 
-    ctx->owner = (PyObject *)tensor;
-    Py_INCREF((PyObject *)tensor);
+    ctx->owner = tensor_export_((PyObject *)tensor);
+    dl_tensor->data = tensor->data;
 
     void *managed_ptr = versioned ? (void *)&ctx->managed.versioned : (void *)&ctx->managed.legacy;
     PyObject *capsule = PyCapsule_New(managed_ptr, capsule_name, nk_dlpack_capsule_destructor);
     if (!capsule) {
-        Py_DECREF(tensor);
+        tensor_release_(ctx->owner);
         PyMem_Free(ctx);
         return NULL;
     }

@@ -91,8 +91,8 @@ NUMKONG_INLINE __m512d nk_log2_f64x8_skylake_(__m512d x) {
 #if NUMKONG_TARGET_SKYLAKE
 #if NUMKONG_FAMILY_PROBABILITY
 
-NUMKONG_API nk_status_t nk_kld_f32_skylake(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
-                                           nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_f32_skylake(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n,
+                                                       nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     __m512d sum_low_f64x8 = _mm512_setzero_pd(), sum_high_f64x8 = _mm512_setzero_pd();
@@ -100,7 +100,7 @@ NUMKONG_API nk_status_t nk_kld_f32_skylake(nk_f32_t const *a, nk_f32_t const *b,
     __m512 epsilon_f32x16 = _mm512_set1_ps(epsilon);
     __m512 a_f32x16, b_f32x16;
 
-nk_kld_f32_skylake_cycle:
+nk_kullbackleibler_f32_skylake_cycle:
     if (n < 16) {
         __mmask16 tail_m16 = (__mmask16)_bzhi_u32(0xFFFF, n);
         a_f32x16 = _mm512_maskz_loadu_ps(tail_m16, a);
@@ -117,14 +117,14 @@ nk_kld_f32_skylake_cycle:
     __m512 contribution_f32x16 = _mm512_mul_ps(a_f32x16, nk_log2_f32x16_skylake_(ratio_f32x16));
     sum_low_f64x8 = _mm512_add_pd(sum_low_f64x8, _mm512_cvtps_pd(_mm512_castps512_ps256(contribution_f32x16)));
     sum_high_f64x8 = _mm512_add_pd(sum_high_f64x8, _mm512_cvtps_pd(_mm512_extractf32x8_ps(contribution_f32x16, 1)));
-    if (n) goto nk_kld_f32_skylake_cycle;
+    if (n) goto nk_kullbackleibler_f32_skylake_cycle;
 
     *result = _mm512_reduce_add_pd(_mm512_add_pd(sum_low_f64x8, sum_high_f64x8)) * NUMKONG_F64_LN2_;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_jsd_f32_skylake(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
-                                           nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_f32_skylake(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n,
+                                                     nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     __m512d sum_low_f64x8 = _mm512_setzero_pd(), sum_high_f64x8 = _mm512_setzero_pd();
@@ -132,7 +132,7 @@ NUMKONG_API nk_status_t nk_jsd_f32_skylake(nk_f32_t const *a, nk_f32_t const *b,
     __m512 epsilon_f32x16 = _mm512_set1_ps(epsilon);
     __m512 a_f32x16, b_f32x16;
 
-nk_jsd_f32_skylake_cycle:
+nk_jensenshannon_f32_skylake_cycle:
     if (n < 16) {
         __mmask16 tail_m16 = (__mmask16)_bzhi_u32(0xFFFF, n);
         a_f32x16 = _mm512_maskz_loadu_ps(tail_m16, a);
@@ -155,15 +155,15 @@ nk_jsd_f32_skylake_cycle:
     __m512 contribution_f32x16 = _mm512_add_ps(contribution_a_f32x16, contribution_b_f32x16);
     sum_low_f64x8 = _mm512_add_pd(sum_low_f64x8, _mm512_cvtps_pd(_mm512_castps512_ps256(contribution_f32x16)));
     sum_high_f64x8 = _mm512_add_pd(sum_high_f64x8, _mm512_cvtps_pd(_mm512_extractf32x8_ps(contribution_f32x16, 1)));
-    if (n) goto nk_jsd_f32_skylake_cycle;
+    if (n) goto nk_jensenshannon_f32_skylake_cycle;
 
     nk_f64_t sum = _mm512_reduce_add_pd(_mm512_add_pd(sum_low_f64x8, sum_high_f64x8)) * NUMKONG_F64_LN2_ / 2.0;
     *result = sum < 0 ? 0 : _mm_cvtsd_f64(_mm_sqrt_pd(_mm_set_sd(sum)));
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_kld_f64_skylake(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
-                                           nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_f64_skylake(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n,
+                                                       nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     __m512d sum_f64x8 = _mm512_setzero_pd();
@@ -172,7 +172,7 @@ NUMKONG_API nk_status_t nk_kld_f64_skylake(nk_f64_t const *a, nk_f64_t const *b,
     __m512d epsilon_f64x8 = _mm512_set1_pd(epsilon);
     __m512d a_f64x8, b_f64x8;
 
-nk_kld_f64_skylake_cycle:
+nk_kullbackleibler_f64_skylake_cycle:
     if (n < 8) {
         __mmask8 tail_m8 = (__mmask8)_bzhi_u32(0xFF, n);
         a_f64x8 = _mm512_maskz_loadu_pd(tail_m8, a);
@@ -196,15 +196,15 @@ nk_kld_f64_skylake_cycle:
         _mm512_cmp_pd_mask(_mm512_sub_pd(compensation_f64x8, compensation_f64x8), _mm512_setzero_pd(), _CMP_EQ_OQ),
         compensation_f64x8);
     sum_f64x8 = tentative_f64x8;
-    if (n) goto nk_kld_f64_skylake_cycle;
+    if (n) goto nk_kullbackleibler_f64_skylake_cycle;
 
     nk_f64_t log2_normalizer = NUMKONG_F64_LN2_;
     *result = _mm512_reduce_add_pd(_mm512_sub_pd(sum_f64x8, compensation_f64x8)) * log2_normalizer;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_jsd_f64_skylake(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
-                                           nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_f64_skylake(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n,
+                                                     nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     __m512d sum_f64x8 = _mm512_setzero_pd();
@@ -213,7 +213,7 @@ NUMKONG_API nk_status_t nk_jsd_f64_skylake(nk_f64_t const *a, nk_f64_t const *b,
     __m512d epsilon_f64x8 = _mm512_set1_pd(epsilon);
     __m512d a_f64x8, b_f64x8;
 
-nk_jsd_f64_skylake_cycle:
+nk_jensenshannon_f64_skylake_cycle:
     if (n < 8) {
         __mmask8 tail_m8 = (__mmask8)_bzhi_u32(0xFF, n);
         a_f64x8 = _mm512_maskz_loadu_pd(tail_m8, a);
@@ -251,7 +251,7 @@ nk_jsd_f64_skylake_cycle:
         _mm512_cmp_pd_mask(_mm512_sub_pd(compensation_f64x8, compensation_f64x8), _mm512_setzero_pd(), _CMP_EQ_OQ),
         compensation_f64x8);
     sum_f64x8 = tentative_b_f64x8;
-    if (n) goto nk_jsd_f64_skylake_cycle;
+    if (n) goto nk_jensenshannon_f64_skylake_cycle;
 
     nk_f64_t log2_normalizer = NUMKONG_F64_LN2_;
     nk_f64_t sum = _mm512_reduce_add_pd(_mm512_sub_pd(sum_f64x8, compensation_f64x8));
@@ -260,15 +260,15 @@ nk_jsd_f64_skylake_cycle:
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_kld_f16_skylake(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
-                                           nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_f16_skylake(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n,
+                                                       nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     __m512 sum_f32x16 = _mm512_setzero_ps();
     __m512 epsilon_f32x16 = _mm512_set1_ps(NUMKONG_F32_DIVISION_EPSILON);
     __m512 a_f32x16, b_f32x16;
 
-nk_kld_f16_skylake_cycle:
+nk_kullbackleibler_f16_skylake_cycle:
     if (n < 16) {
         __mmask16 tail_m16 = (__mmask16)_bzhi_u32(0xFFFF, n);
         a_f32x16 = _mm512_cvtph_ps(_mm256_maskz_loadu_epi16(tail_m16, a));
@@ -285,15 +285,15 @@ nk_kld_f16_skylake_cycle:
     __m512 log_ratio_f32x16 = nk_log2_f32x16_skylake_(ratio_f32x16);
     __m512 contribution_f32x16 = _mm512_mul_ps(a_f32x16, log_ratio_f32x16);
     sum_f32x16 = _mm512_add_ps(sum_f32x16, contribution_f32x16);
-    if (n) goto nk_kld_f16_skylake_cycle;
+    if (n) goto nk_kullbackleibler_f16_skylake_cycle;
 
     nk_f32_t log2_normalizer = NUMKONG_F32_LN2_;
     *result = _mm512_reduce_add_ps(sum_f32x16) * log2_normalizer;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_jsd_f16_skylake(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
-                                           nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_f16_skylake(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n,
+                                                     nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     __m512 sum_a_f32x16 = _mm512_setzero_ps();
@@ -302,7 +302,7 @@ NUMKONG_API nk_status_t nk_jsd_f16_skylake(nk_f16_t const *a, nk_f16_t const *b,
     __m512 half_f32x16 = _mm512_set1_ps(0.5f);
     __m512 a_f32x16, b_f32x16;
 
-nk_jsd_f16_skylake_cycle:
+nk_jensenshannon_f16_skylake_cycle:
     if (n < 16) {
         __mmask16 tail_m16 = (__mmask16)_bzhi_u32(0xFFFF, n);
         a_f32x16 = _mm512_cvtph_ps(_mm256_maskz_loadu_epi16(tail_m16, a));
@@ -322,7 +322,7 @@ nk_jsd_f16_skylake_cycle:
     __m512 log_ratio_b_f32x16 = nk_log2_f32x16_skylake_(ratio_b_f32x16);
     sum_a_f32x16 = _mm512_fmadd_ps(a_f32x16, log_ratio_a_f32x16, sum_a_f32x16);
     sum_b_f32x16 = _mm512_fmadd_ps(b_f32x16, log_ratio_b_f32x16, sum_b_f32x16);
-    if (n) goto nk_jsd_f16_skylake_cycle;
+    if (n) goto nk_jensenshannon_f16_skylake_cycle;
 
     nk_f32_t log2_normalizer = NUMKONG_F32_LN2_;
     nk_f32_t sum = _mm512_reduce_add_ps(_mm512_add_ps(sum_a_f32x16, sum_b_f32x16));

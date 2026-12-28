@@ -10,7 +10,7 @@
  *
  *  Every signature matches the @c cuda capability's, with an @c id<MTLCommandQueue> as the stream.
  *  Inputs, paths, outputs and the workspace are unified memory from
- *  @c nk_memory_allocate_unified_metal . One simdgroup runs each call, in @c f32 , as Apple GPUs
+ *  @c nk_allocator_init_unified_metal . One simdgroup runs each call, in @c f32 , as Apple GPUs
  *  have no @c f64 , and writes the @c f64 outputs as their bits.
  */
 #ifndef NUMKONG_ALIGNMENTS_METAL_H
@@ -81,7 +81,7 @@ NUMKONG_INLINE nk_status_t nk_alignments_launch_metal_(nk_f32_t const *matrix, i
     if (((nk_u64_t)rows >> 32) || ((nk_u64_t)columns >> 32) || path_capacity < rows + columns)
         return nk_unexpected_dimensions_k;
     if ((band_begins == NUMKONG_NULL) != (band_ends == NUMKONG_NULL)) return nk_unexpected_dimensions_k;
-    if ((nk_size_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
     if (stride & (sizeof(nk_f32_t) - 1)) return nk_misaligned_k;
     if (workspace_bytes < nk_alignments_scratch_bytes_metal_(rows, columns)) return nk_unexpected_dimensions_k;
     nk_metal_call_t call;
@@ -102,7 +102,7 @@ NUMKONG_INLINE nk_status_t nk_alignments_launch_metal_(nk_f32_t const *matrix, i
         if (!buffers[index]) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
     if (!band_begins) offsets[1] = offsets[2] = offsets[0];
     void *const pipeline = nk_pipeline_metal_(call.context, nk_alignments_source_metal_,
-                                              "nk_alignments_f32_metal_kernel_", NUMKONG_METAL_LANGUAGE_4_0_);
+                                              "nk_alignments_f32_metal_kernel_");
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
     for (int index = 0; index != 8; ++index) nk_bind_metal_(call.encoder, buffers[index], offsets[index], index);
@@ -173,7 +173,7 @@ NUMKONG_API nk_status_t nk_superposition_f32_metal(nk_f32_t const *a_points, nk_
     for (int index = 0; index != 7; ++index)
         if (!buffers[index]) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
     void *const pipeline = nk_pipeline_metal_(call.context, nk_alignments_source_metal_,
-                                              "nk_superposition_f32_metal_kernel_", NUMKONG_METAL_LANGUAGE_4_0_);
+                                              "nk_superposition_f32_metal_kernel_");
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
     for (int index = 0; index != 7; ++index) nk_bind_metal_(call.encoder, buffers[index], offsets[index], index);

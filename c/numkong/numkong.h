@@ -22,7 +22,7 @@
 #include "numkong/dots.h"         // `nk_dots_pack_size_bf16_best`
 #include "numkong/each.h"         // `nk_each_scale_f64_best`
 #include "numkong/geospatial.h"   // `nk_haversines_packed_f64_best`
-#include "numkong/probability.h"  // `nk_kld_f16_best`
+#include "numkong/probability.h"  // `nk_kullbackleibler_f16_best`
 #include "numkong/reduce.h"       // `nk_reduce_moments_f64_best`
 #include "numkong/sets.h"         // `nk_hammings_packed_u1_best`
 #include "numkong/shapes.h"       // `nk_hausdorffs_packed_f64_best`
@@ -67,8 +67,8 @@ NUMKONG_CONSTEXPR nk_dtype_t nk_kernel_output_dtype(nk_kernel_kind_t kind, nk_dt
     case nk_kernel_vincentys_packed_k: return nk_geodesics_output_dtype(input);
     case nk_kernel_terrain_heights_packed_k:
     case nk_kernel_clearances_packed_k: return nk_clearances_output_dtype(input);
-    case nk_kernel_kld_k:
-    case nk_kernel_jsd_k: return nk_probability_output_dtype(input);
+    case nk_kernel_kullbackleibler_k:
+    case nk_kernel_jensenshannon_k: return nk_probability_output_dtype(input);
     case nk_kernel_sparse_dot_k: return nk_sparse_dot_output_dtype(input);
     case nk_kernel_maxsim_packed_k: return nk_maxsim_output_dtype(input);
     case nk_kernel_chamfers_packed_k:
@@ -89,7 +89,7 @@ NUMKONG_CONSTEXPR nk_dtype_t nk_kernel_output_dtype(nk_kernel_kind_t kind, nk_dt
 /** Whether swapping the two inputs of @p kind leaves its result unchanged. */
 NUMKONG_CONSTEXPR int nk_kernel_is_commutative(nk_kernel_kind_t kind) {
     switch (kind) {
-    case nk_kernel_kld_k: return 0;
+    case nk_kernel_kullbackleibler_k: return 0;
     case nk_kernel_vdot_k: return 0;
     case nk_kernel_bilinear_k: return 0;
     default: return 1;

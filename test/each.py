@@ -1024,7 +1024,9 @@ def test_elementwise_verbs_on_a_gpu_match_the_cpu(verb: str, np_rng: np.random.G
     }
     expected = calls[verb](lambda value: value)
     out = nk.zeros(expected.shape, dtype=expected.dtype).copy(capabilities=GPU)
-    calls[verb](lambda value: nk.Tensor(np.asarray(value, dtype=np.float32)).copy(capabilities=GPU), out=out, capabilities=GPU)
+    calls[verb](
+        lambda value: nk.Tensor(np.asarray(value, dtype=np.float32)).copy(capabilities=GPU), out=out, capabilities=GPU
+    )
     nk.synchronize(GPU)
     tolerance = 1e-2 if verb == "rmscast" else 1e-5
     assert_allclose(np.asarray(out.astype("float32")), np.asarray(expected.astype("float32")), tolerance, tolerance)
@@ -1223,7 +1225,7 @@ def test_rmsnorm_gamma_gradient_stays_bounded_on_any_thread_count(capabilities, 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("dtype", [pytest.param("float32", id="f32"), pytest.param("bfloat16", id="bf16")])
 @pytest.mark.parametrize("classes", [7, 300, 1000])
-def test_cross_entropy_matches_the_float64_reference(capabilities, dtype, classes, np_rng: np.random.Generator):
+def test_crossentropy_matches_the_float64_reference(capabilities, dtype, classes, np_rng: np.random.Generator):
     """Losses, log-sum-exp and the scaled gradient of one pass, with an ignored target of -100."""
     rows = 9
     logits_raw, logits_base = make_random((rows, classes), dtype, np_rng)
@@ -1241,12 +1243,12 @@ def test_cross_entropy_matches_the_float64_reference(capabilities, dtype, classe
 
     logits = make_nk(logits_raw, dtype)
     lse = np.zeros(rows, dtype=np.float32)
-    losses = np.asarray(nk.cross_entropy(logits, targets, log_sum_exp=lse, threads=2, capabilities=capabilities))
+    losses = np.asarray(nk.crossentropy(logits, targets, log_sum_exp=lse, threads=2, capabilities=capabilities))
     assert_allclose(losses, expected_losses, atol=1e-5, rtol=1e-5)
     assert_allclose(lse[kept], log_sum_exp[kept], atol=1e-5, rtol=1e-5)
 
     pass_losses = np.zeros(rows, dtype=np.float32)
-    gradient = nk.cross_entropy_gradients(
+    gradient = nk.crossentropy_gradients(
         logits, targets, losses=pass_losses, scale=1 / rows, threads=2, capabilities=capabilities
     )
     assert_allclose(np.asarray(gradient), expected_gradient, atol=1e-6, rtol=1e-4)
@@ -1255,13 +1257,13 @@ def test_cross_entropy_matches_the_float64_reference(capabilities, dtype, classe
     read_only_matrix, read_only_vector = np.zeros((rows, classes), dtype=np.float32), np.zeros(rows, dtype=np.float32)
     read_only_matrix.flags.writeable = read_only_vector.flags.writeable = False
     with pytest.raises((BufferError, ValueError, TypeError)):
-        nk.cross_entropy_gradients(logits, targets, out=read_only_matrix, capabilities=capabilities)
+        nk.crossentropy_gradients(logits, targets, out=read_only_matrix, capabilities=capabilities)
     with pytest.raises((BufferError, ValueError, TypeError)):
-        nk.cross_entropy(logits, targets, log_sum_exp=read_only_vector, capabilities=capabilities)
+        nk.crossentropy(logits, targets, log_sum_exp=read_only_vector, capabilities=capabilities)
 
     if dtype == "float32":  # the gradient may overwrite float32 logits in place
         in_place = logits_raw.copy()
-        in_place_result = nk.cross_entropy_gradients(
+        in_place_result = nk.crossentropy_gradients(
             in_place, targets, out=in_place, scale=1 / rows, capabilities=capabilities
         )
         assert in_place_result is None
@@ -1368,8 +1370,8 @@ def assert_refused_or_matching(call, inputs, expected_of, outputs, tolerance: fl
         np.testing.assert_allclose(actual, reference, rtol=tolerance, atol=0.1 * tolerance * scale, equal_nan=True)
 
 
-def cross_entropy_baseline(logits, targets):
-    """Float64 losses and gradients of cross_entropy() rows, zero for the targets outside the classes."""
+def crossentropy_baseline(logits, targets):
+    """Float64 losses and gradients of crossentropy() rows, zero for the targets outside the classes."""
     rows, columns = logits.shape
     kept = (targets >= 0) & (targets < columns)
     maximum = logits.max(axis=1, initial=-np.inf)
@@ -1386,7 +1388,7 @@ def cross_entropy_baseline(logits, targets):
 @pytest.mark.parametrize("seed", range(200))
 @pytest.mark.parametrize(
     "verb",
-    ["swiglu", "silu", "rmsnorm", "swiglu_gradients", "rmsnorm_gradients", "cross_entropy", "cross_entropy_gradients"],
+    ["swiglu", "silu", "rmsnorm", "swiglu_gradients", "rmsnorm_gradients", "crossentropy", "crossentropy_gradients"],
 )
 def test_training_verbs_refuse_or_match_over_random_views(capabilities, verb: str, seed: int):
     """Random views over shared allocations, of reversed and skipping strides, transposed axes, overlapping and
@@ -1420,8 +1422,8 @@ def test_training_verbs_refuse_or_match_over_random_views(capabilities, verb: st
         "rmsnorm_gradients": lambda: nk.rmsnorm_gradients(
             first, gain, gradient, out=out, gamma_gradient=gain_gradient, capabilities=capabilities
         ),
-        "cross_entropy": lambda: nk.cross_entropy(first, targets, out=losses, capabilities=capabilities),
-        "cross_entropy_gradients": lambda: nk.cross_entropy_gradients(
+        "crossentropy": lambda: nk.crossentropy(first, targets, out=losses, capabilities=capabilities),
+        "crossentropy_gradients": lambda: nk.crossentropy_gradients(
             first, targets, out=out, losses=losses, capabilities=capabilities
         ),
     }
@@ -1447,17 +1449,17 @@ def test_training_verbs_refuse_or_match_over_random_views(capabilities, verb: st
             lambda x, gamma, dy: list(baseline_rmsnorm_gradients(x, gamma, dy, 1, 1e-6)),
             lambda _: [out, gain_gradient],
         )
-    elif verb == "cross_entropy":
+    elif verb == "crossentropy":
         assert_refused_or_matching(
             calls[verb],
             [first, targets],
-            cross_entropy_baseline,
+            crossentropy_baseline,
             lambda _: [losses],
         )
     else:
         assert_refused_or_matching(
             calls[verb],
             [first, targets],
-            lambda logits, targets: tuple(reversed(cross_entropy_baseline(logits, targets))),
+            lambda logits, targets: tuple(reversed(crossentropy_baseline(logits, targets))),
             lambda _: [out, losses],
         )

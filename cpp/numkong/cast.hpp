@@ -46,11 +46,11 @@ namespace ashvardanian::numkong {
  *  @tparam from_dtype_ The source type, when the storage is raw.
  *  @tparam to_dtype_ The destination type, when the storage is raw.
  */
-template <typename from_dtype_ = void, typename to_dtype_ = void, an_operand_of<from_dtype_> from_type_,
+template <typename from_dtype_ = void, typename to_dtype_ = void, a_readable_vector_of<from_dtype_> from_type_,
           typename to_type_, typename from_value_type_ = dtype_of<from_type_, from_dtype_>,
-          a_numeric_dtype to_value_type_ = dtype_of<std::remove_cvref_t<to_type_>, to_dtype_>,
+          a_dtype to_value_type_ = dtype_of<std::remove_cvref_t<to_type_>, to_dtype_>,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-    requires a_mutable_vector_of<to_type_, to_value_type_> &&
+    requires a_writable_vector_of<to_type_, to_value_type_> &&
              (a_plain_dtype<from_value_type_> && a_plain_dtype<to_value_type_>)
 status_t cast(from_type_ const &from, to_type_ &&to, stream<vendor_> const &stream = {}) noexcept {
     auto const [from_view, from_status] = view_of<from_value_type_>(from);
@@ -117,7 +117,7 @@ scalar_type_ narrow_from_f32_(float value, nk_capability_t capabilities) noexcep
  *  @tparam from_type_ The source type, with one dimension per value.
  *  @tparam to_type_ The destination type, with one dimension per value.
  */
-template <a_numeric_dtype from_type_, a_numeric_dtype to_type_>
+template <a_dtype from_type_, a_dtype to_type_>
 to_type_ cast(from_type_ value) noexcept {
     static_assert(dimensions_per_value<from_type_>() == 1 && dimensions_per_value<to_type_>() == 1,
                   "a scalar cast converts one dimension");
@@ -143,7 +143,7 @@ to_type_ cast(from_type_ value) noexcept {
  *  @param[in] stream The CPU's, its capabilities narrowing the choice of kernels.
  *  @return The converted scalar and the status of the cast.
  */
-template <a_numeric_dtype from_type_, a_numeric_dtype to_type_>
+template <a_dtype from_type_, a_dtype to_type_>
 expected<to_type_> cast(from_type_ value, cpu_stream_t const &stream) noexcept {
     static_assert(dimensions_per_value<from_type_>() == 1 && dimensions_per_value<to_type_>() == 1,
                   "a scalar cast converts one dimension");
@@ -154,14 +154,14 @@ expected<to_type_> cast(from_type_ value, cpu_stream_t const &stream) noexcept {
 }
 
 /** The value of one scalar as a @c float, like <tt>nk::cast<scalar_type_, nk::f32_t>(value)</tt>. */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 float to_f32(scalar_type_ value) noexcept {
     return cast<scalar_type_, f32_t>(value).raw_;
 }
 
 /** Decodes the 32 elements of one MX block into @p destination, through @c nk_mxfp4_to_f32x32_best
  *  and its twins. */
-template <a_numeric_dtype block_type_>
+template <a_dtype block_type_>
 void decode_to(block_type_ const &block, std::span<float, 32> destination) noexcept {
     nk_capability_t const capabilities = nk_cap_cpus_k;
     if constexpr (std::is_same_v<block_type_, mxfp4_t>)
@@ -185,7 +185,7 @@ inline void decode_to(nvfp4_t const &block, float tensor_scale, std::span<float,
 }
 
 /** Encodes 32 values of @p source into one MX block, deriving its scale. */
-template <a_numeric_dtype block_type_>
+template <a_dtype block_type_>
 block_type_ encode_from(std::span<float const, 32> source) noexcept {
     nk_capability_t const capabilities = nk_cap_cpus_k;
     block_type_ block;
@@ -206,7 +206,7 @@ block_type_ encode_from(std::span<float const, 32> source) noexcept {
 }
 
 /** Encodes 16 values of @p source into one NVFP4 block under @p tensor_scale, deriving a scale. */
-template <a_numeric_dtype block_type_>
+template <a_dtype block_type_>
     requires std::is_same_v<block_type_, nvfp4_t>
 nvfp4_t encode_from(std::span<float const, 16> source, float tensor_scale) noexcept {
     nvfp4_t block;
@@ -232,7 +232,7 @@ nvfp4_t encode_from(std::span<float const, 16> source, float tensor_scale) noexc
  *  For GPU work keep every plane and scale slot device-accessible until the stream finishes.
  *  Supply a zeroed tensor scale there to derive it, or a nonzero scale to use it unchanged.
  */
-template <an_operand_of<f32_t> from_type_, a_block_scaled_dtype format_, std::size_t max_rank_,
+template <a_readable_vector_of<f32_t> from_type_, a_block_scaled_dtype format_, std::size_t max_rank_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t cast(from_type_ const &from, block_scaled_tensor_span<format_, max_rank_> to,
               stream<vendor_> const &stream = {}) noexcept {
@@ -260,7 +260,7 @@ status_t cast(from_type_ const &from, block_scaled_tensor_span<format_, max_rank
  */
 template <a_block_scaled_dtype format_, typename to_type_, std::size_t max_rank_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-    requires a_mutable_vector_of<to_type_, f32_t>
+    requires a_writable_vector_of<to_type_, f32_t>
 status_t cast(block_scaled_tensor_view<format_, max_rank_> from, to_type_ &&to,
               stream<vendor_> const &stream = {}) noexcept {
     auto const [to_span, to_status] = span_of<f32_t>(to);

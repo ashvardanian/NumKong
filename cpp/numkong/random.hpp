@@ -15,13 +15,14 @@
 #endif
 
 #include <algorithm> // `std::sort`
+#include <exception> // `std::terminate`
 #include <random>    // `std::uniform_int_distribution`
 #include <span>      // `std::span`
 
 #include "numkong/cast.hpp"   // `nk::cast`, `nk::to_f32`
 #include "numkong/memory.hpp" // `a_host_accessible_allocator`
 #include "numkong/tensor.hpp" // `values_of`
-#include "numkong/types.hpp"  // `i`, `a_numeric_dtype`
+#include "numkong/types.hpp"  // `i`, `a_dtype`
 
 namespace ashvardanian::numkong {
 
@@ -64,12 +65,12 @@ scalar_type_ clamp(scalar_type_ val, scalar_type_ low, scalar_type_ high) noexce
  *  @param[in] max_val Highest value drawn.
  */
 template <typename dtype_ = void, typename generator_type_, a_host_accessible_run_ operand_type_,
-          a_numeric_dtype value_type_ = dtype_of<operand_type_, dtype_>,
+          a_dtype value_type_ = dtype_of<operand_type_, dtype_>,
           typename component_type_ = typename value_type_::component_t>
 void fill_uniform(generator_type_ &generator, operand_type_ &&operand, component_type_ min_val,
                   component_type_ max_val) noexcept {
     auto const [values, status] = values_of<value_type_>(operand);
-    nk_assert_(succeeded(status));
+    if (failed(status)) std::terminate();
 
     // Packed types draw every dimension apart
     if constexpr (dimensions_per_value<value_type_>() > 1) {
@@ -108,10 +109,10 @@ void fill_uniform(generator_type_ &generator, operand_type_ &&operand, component
 
 /** Fill a contiguous run of storage values, drawing random bytes for packed sub-byte types. */
 template <typename dtype_ = void, typename generator_type_, a_host_accessible_run_ operand_type_,
-          a_numeric_dtype value_type_ = dtype_of<operand_type_, dtype_>>
+          a_dtype value_type_ = dtype_of<operand_type_, dtype_>>
 void fill_uniform(generator_type_ &generator, operand_type_ &&operand) noexcept {
     auto const [values, status] = values_of<value_type_>(operand);
-    nk_assert_(succeeded(status));
+    if (failed(status)) std::terminate();
 
     // Packed types take random bytes
     if constexpr (dimensions_per_value<value_type_>() > 1) {
@@ -284,10 +285,10 @@ status_t fill_nearby_coordinates(generator_type_ &generator,
 
 /** Fill a contiguous run as a probability distribution (sums to 1.0). */
 template <typename dtype_ = void, typename generator_type_, a_host_accessible_run_ operand_type_,
-          a_numeric_dtype value_type_ = dtype_of<operand_type_, dtype_>>
+          a_dtype value_type_ = dtype_of<operand_type_, dtype_>>
 void fill_probability(generator_type_ &generator, operand_type_ &&operand) noexcept {
     auto const [values, status] = values_of<value_type_>(operand);
-    nk_assert_(succeeded(status));
+    if (failed(status)) std::terminate();
 
     using distribution_float_t = std::conditional_t<sizeof(value_type_) <= 4, float, double>;
     std::uniform_real_distribution<distribution_float_t> distribution(distribution_float_t(0.01),
@@ -310,10 +311,10 @@ void fill_probability(generator_type_ &generator, operand_type_ &&operand) noexc
  *  hold more than @p max_val values.
  */
 template <typename dtype_ = void, typename generator_type_, a_host_accessible_run_ operand_type_,
-          a_numeric_dtype value_type_ = dtype_of<operand_type_, dtype_>>
+          a_dtype value_type_ = dtype_of<operand_type_, dtype_>>
 void fill_sorted_unique(generator_type_ &generator, operand_type_ &&operand, value_type_ max_val) noexcept {
     auto const [values, status] = values_of<value_type_>(operand);
-    nk_assert_(succeeded(status));
+    if (failed(status)) std::terminate();
     using raw_t = typename value_type_::raw_t;
     raw_t range = raw_t(max_val) - raw_t(values.size());
     fill_uniform(generator, values, raw_t(0), range);

@@ -477,15 +477,11 @@ NUMKONG_INLINE nk_status_t nk_shapes_resident_warps_cuda_(void const *kernel, un
     int caller = 0;
     nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
     if (entered != nk_success_k) return entered;
-    int device = 0, multiprocessors = 0, per_multiprocessor = 0;
-    cudaError_t status = cudaGetDevice(&device);
-    if (status == cudaSuccess)
-        status = cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device);
-    if (status == cudaSuccess)
-        status = cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_multiprocessor, kernel, (int)threads, shared_bytes);
+    nk_size_t blocks = 0;
+    nk_status_t const status = nk_resident_blocks_cuda_(kernel, threads, shared_bytes, &blocks);
     nk_device_leave_cuda_(caller);
-    *warps = (nk_size_t)multiprocessors * (nk_size_t)per_multiprocessor * (threads / nk_shapes_lanes_simt_k);
-    return status == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
+    *warps = blocks * (threads / nk_shapes_lanes_simt_k);
+    return status;
 }
 
 /** Whether one-warp blocks of @p kernel keeping @p state_bytes in shared memory stay at least as
@@ -524,18 +520,16 @@ NUMKONG_INLINE nk_status_t nk_shapes_launch_teams_cuda_(void const *kernel, unsi
     int caller = 0;
     nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
     if (entered != nk_success_k) return entered;
-    int device = 0, multiprocessors = 0, per_multiprocessor = 0;
-    if (cudaGetDevice(&device) != cudaSuccess ||
-        cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device) != cudaSuccess ||
-        cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_multiprocessor, kernel, (int)threads, shared_bytes) !=
-            cudaSuccess) {
+    nk_size_t resident = 0;
+    nk_status_t const queried = nk_resident_blocks_cuda_(kernel, threads, shared_bytes, &resident);
+    if (queried != nk_success_k) {
         nk_device_leave_cuda_(caller);
-        return nk_device_code_mismatch_k;
+        return queried;
     }
     void *launch_arguments[1];
     launch_arguments[0] = arguments;
     dim3 grid, block;
-    grid.x = (unsigned)(multiprocessors * per_multiprocessor), grid.y = 1, grid.z = 1;
+    grid.x = (unsigned)resident, grid.y = 1, grid.z = 1;
     block.x = threads, block.y = 1, block.z = 1;
     cudaError_t const status = grid.x ? cudaLaunchCooperativeKernel(kernel, grid, block, launch_arguments, shared_bytes,
                                                                     (cudaStream_t)stream)
@@ -881,7 +875,7 @@ NUMKONG_INLINE nk_status_t nk_shapes_transport_launch_cuda_(void const *kernel, 
                                                             nk_size_t point_bytes, nk_size_t row_points,
                                                             nk_size_t column_points, void *workspace,
                                                             nk_size_t workspace_bytes, nk_stream_t stream) {
-    if ((nk_size_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
     nk_size_t largest = row_points > column_points ? row_points : column_points;
     if (largest > nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1)) return nk_unexpected_dimensions_k;
     if (!largest) largest = 1; // empty clouds still finish on a walk, sized like the query's
@@ -1200,7 +1194,7 @@ NUMKONG_INLINE nk_status_t nk_gromov_launch_cuda_(void const *flips_kernel, void
                                                   nk_shapes_transport_schedule_simt_t schedule, nk_size_t point_bytes,
                                                   nk_size_t row_points, nk_size_t column_points, void *workspace,
                                                   nk_size_t workspace_bytes, nk_stream_t stream) {
-    if ((nk_size_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
     nk_size_t largest = row_points > column_points ? row_points : column_points;
     if (largest > nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1)) return nk_unexpected_dimensions_k;
     if (!largest) largest = 1; // empty clouds still finish on a walk, sized like the query's
@@ -1794,7 +1788,7 @@ NUMKONG_INLINE nk_status_t nk_warpingprocrustes_schedule_cuda_(
     *blocks = 0;
     nk_size_t const points = row_points > column_points ? row_points : column_points;
     if ((nk_u64_t)points >> 32) return nk_unexpected_dimensions_k;
-    if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
     nk_size_t const slot = nk_warpingprocrustes_slot_bytes_cuda_(points), slots = workspace_bytes / slot;
     if (!slots) return nk_unexpected_dimensions_k;
     nk_status_t const reached = nk_shapes_accessible_cuda_(a_host, a_device, b_host, b_device, schedule->results,

@@ -137,7 +137,7 @@
  *  // Similarity search: C rows-by-columns from queries rows-by-depth, database columns-by-depth
  *  // Both matrices stored row-major, each row is one vector of dimension depth
  *  nk_workspace_t workspace;
- *  nk_dots_pack_size_bf16_best(columns, depth, capabilities, &workspace);
+ *  nk_dots_pack_size_bf16_best(columns, depth, &workspace, capabilities);
  *  void *b_packed = malloc(workspace.device.fastest_bytes);
  *  nk_dots_pack_bf16_best(database, columns, depth, depth * sizeof(nk_bf16_t), b_packed, 0, columns,
  *                         capabilities, NULL);
@@ -240,72 +240,72 @@ extern "C" {
  *  @brief Returns packed buffer size in bytes for second multiplier matrix (B).
  *  @param[in] columns The number of rows in B (output columns).
  *  @param[in] depth Columns in B, counting dimensions, a multiple of the values per byte.
- *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[out] workspace The packed buffer's size, as its device block.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @note The packed layout is backend-specific and must be produced by the matching pack function.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
-NUMKONG_API nk_status_t nk_dots_pack_size_bf16_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_bf16_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                    nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_f16_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                   nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_f16_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                   nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_e4m3_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_e4m3_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                    nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_e5m2_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_e5m2_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                    nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_e2m3_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_e2m3_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                    nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_e2m1_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_e2m1_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                    nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_nvfp4_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                     nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_nvfp4_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                     nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_mxfp4_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                     nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_mxfp4_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                     nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_mxfp6e2m3_best(nk_size_t columns, nk_size_t depth,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_mxfp6e2m3_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                         nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_mxfp6e3m2_best(nk_size_t columns, nk_size_t depth,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_mxfp6e3m2_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                         nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_mxfp8e4m3_best(nk_size_t columns, nk_size_t depth,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_mxfp8e4m3_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                         nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_mxfp8e5m2_best(nk_size_t columns, nk_size_t depth,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_mxfp8e5m2_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                         nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_e3m2_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_e3m2_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                    nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_f32_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                   nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_f32_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                   nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_f64_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                   nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_f64_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                   nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_i8_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_i8_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                  nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_u8_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_u8_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                  nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_i4_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_i4_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                  nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_u4_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_u4_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                  nk_capability_t capabilities);
 /** @copydoc nk_dots_pack_size_bf16_best */
-NUMKONG_API nk_status_t nk_dots_pack_size_u1_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_dots_pack_size_u1_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                  nk_capability_t capabilities);
 
 /**
  *  @brief Reads a packed B matrix's shape from its header.
@@ -13420,8 +13420,8 @@ NUMKONG_API nk_status_t nk_dots_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
 extern "C" {
 #endif
 
-NUMKONG_API nk_status_t nk_dots_pack_size_f64_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                   nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_f64_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                   nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -13479,8 +13479,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_f64_best(nk_f64_t const *vectors, nk_s
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_f32_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                   nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_f32_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                   nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -13538,8 +13538,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_f32_best(nk_f32_t const *vectors, nk_s
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_bf16_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_bf16_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                    nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -13598,8 +13598,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_bf16_best(nk_bf16_t const *vectors, nk
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_f16_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                   nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_f16_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                   nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -13657,8 +13657,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_f16_best(nk_f16_t const *vectors, nk_s
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_e5m2_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_e5m2_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                    nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -13717,8 +13717,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_e5m2_best(nk_e5m2_t const *vectors, nk
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_e4m3_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_e4m3_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                    nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -13777,8 +13777,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_e4m3_best(nk_e4m3_t const *vectors, nk
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_e3m2_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_e3m2_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                    nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -13837,8 +13837,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_e3m2_best(nk_e3m2_t const *vectors, nk
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_e2m3_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_e2m3_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                    nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -13897,44 +13897,44 @@ NUMKONG_API nk_status_t nk_dots_symmetric_e2m3_best(nk_e2m3_t const *vectors, nk
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_e2m1_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                    nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_e2m1_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                    nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
 }
-NUMKONG_API nk_status_t nk_dots_pack_size_nvfp4_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                     nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_nvfp4_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                     nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
 }
-NUMKONG_API nk_status_t nk_dots_pack_size_mxfp4_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                     nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_mxfp4_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                     nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
 }
-NUMKONG_API nk_status_t nk_dots_pack_size_mxfp8e4m3_best(nk_size_t columns, nk_size_t depth,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_mxfp8e4m3_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                         nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
 }
-NUMKONG_API nk_status_t nk_dots_pack_size_mxfp6e2m3_best(nk_size_t columns, nk_size_t depth,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_mxfp6e2m3_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                         nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
 }
-NUMKONG_API nk_status_t nk_dots_pack_size_mxfp6e3m2_best(nk_size_t columns, nk_size_t depth,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_mxfp6e3m2_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                         nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
 }
-NUMKONG_API nk_status_t nk_dots_pack_size_mxfp8e5m2_best(nk_size_t columns, nk_size_t depth,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_mxfp8e5m2_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                         nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -14305,8 +14305,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_mxfp8e5m2_best(nk_mxfp8e5m2_cref_t con
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_i8_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_i8_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                  nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -14364,8 +14364,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_i8_best(nk_i8_t const *vectors, nk_siz
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_i4_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_i4_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                  nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -14423,8 +14423,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_i4_best(nk_i4x2_t const *vectors, nk_s
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_u8_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_u8_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                  nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -14482,8 +14482,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_u8_best(nk_u8_t const *vectors, nk_siz
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_u4_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_u4_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                  nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -14541,8 +14541,8 @@ NUMKONG_API nk_status_t nk_dots_symmetric_u4_best(nk_u4x2_t const *vectors, nk_s
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_pack_size_u1_best(nk_size_t columns, nk_size_t depth, nk_capability_t capabilities,
-                                                  nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_dots_pack_size_u1_best(nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace,
+                                                  nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);

@@ -11,7 +11,7 @@
  *
  *  A shared Metal buffer's host address is never its GPU address, so a kernel cannot be handed a
  *  host pointer the way a CUDA kernel is handed a managed one. Memory from
- *  @c nk_memory_allocate_unified_metal is the device-reachable kind: the device's context records
+ *  @c nk_allocator_init_unified_metal is the device-reachable kind: the device's context records
  *  every block it hands out, and a launch resolves each pointer to its block and an offset in it.
  *  Encoders live on each caller's stack and the context sits behind a lock, so any number of
  *  threads may encode into any queues.
@@ -37,15 +37,6 @@ static nk_core_limits_metal_t const nk_core_limits_metal_[] = {
     {1010, 2048}, // `MTLGPUFamilyApple10`: counted on an M5 Pro as live threadgroups times their threads
     {1009, 2048}, // `MTLGPUFamilyApple9`: carried from Apple10
 };
-
-/** The threads a GPU core of Apple @p family keeps live, an older family reading the oldest row,
- *  for a caller that probes its device's family itself. */
-NUMKONG_INLINE nk_size_t nk_core_threads_metal_(nk_size_t family) {
-    nk_core_limits_metal_t const *limits = nk_core_limits_metal_;
-    nk_core_limits_metal_t const *const oldest = limits + sizeof(nk_core_limits_metal_) / sizeof(*limits) - 1;
-    while (limits != oldest && family < limits->family) ++limits;
-    return limits->threads;
-}
 
 #if NUMKONG_ARCH_METAL_
 #include <TargetConditionals.h> // `TARGET_OS_OSX`
@@ -156,7 +147,6 @@ typedef struct {
 /** A compiled entry point and the source library it shares with other pipelines. */
 typedef struct {
     char const *source, *name;
-    nk_size_t language_version;
     void *library, *pipeline;
 } nk_metal_pipeline_t;
 
@@ -168,10 +158,10 @@ typedef struct {
 } nk_metal_pending_t;
 
 /** Per-device allocations, pending work, and compiled kernels, guarded by one lock, beside the
- *  device's GPU core count. */
+ *  device's GPU cores and the threads each keeps live. */
 typedef struct {
     void *device, *queue;
-    nk_size_t cores;
+    nk_size_t cores, core_threads;
     os_unfair_lock lock;
     nk_metal_block_t *blocks;
     nk_size_t blocks_count, blocks_capacity;
@@ -283,16 +273,14 @@ NUMKONG_INLINE nk_status_t nk_abort_metal_(nk_metal_call_t *call, nk_status_t st
 
 /**
  *  @brief Kernel @p name's pipeline from the library built out of @p source, built on first use.
- *  @param[in] language_version An @c MTLLanguageVersion, like <tt>(4 << 16) | 0</tt> for Metal 4.0.
  *  @return The pipeline, or null when it fails to build.
  */
-NUMKONG_INLINE void *nk_pipeline_metal_(nk_metal_context_t *context, char const *source, char const *name,
-                                        nk_size_t language_version) {
+NUMKONG_INLINE void *nk_pipeline_metal_(nk_metal_context_t *context, char const *source, char const *name) {
     void *library = NULL, *pipeline = NULL;
     os_unfair_lock_lock(&context->lock);
     for (nk_size_t index = 0; index != context->pipelines_count; ++index) {
         nk_metal_pipeline_t const *const entry = context->pipelines + index;
-        if (entry->source != source || entry->language_version != language_version) continue;
+        if (entry->source != source) continue;
         library = entry->library;
         if (strcmp(entry->name, name)) continue;
         pipeline = entry->pipeline;
@@ -301,9 +289,7 @@ NUMKONG_INLINE void *nk_pipeline_metal_(nk_metal_context_t *context, char const 
     }
     // Equal sources embedded by different tier objects share one compiled library.
     for (nk_size_t index = 0; !library && index != context->pipelines_count; ++index)
-        if (context->pipelines[index].language_version == language_version &&
-            !strcmp(context->pipelines[index].source, source))
-            library = context->pipelines[index].library;
+        if (!strcmp(context->pipelines[index].source, source)) library = context->pipelines[index].library;
     for (nk_size_t index = 0; library && !pipeline && index != context->pipelines_count; ++index)
         if (context->pipelines[index].library == library && !strcmp(context->pipelines[index].name, name))
             pipeline = context->pipelines[index].pipeline;
@@ -319,7 +305,7 @@ NUMKONG_INLINE void *nk_pipeline_metal_(nk_metal_context_t *context, char const 
     if (new_library) {
         void *const options = nk_get_metal_(nk_get_metal_(nk_class_metal_("MTLCompileOptions"), "alloc"), "init");
         ((void (*)(void *, SEL, nk_size_t))objc_msgSend)(options, sel_registerName("setLanguageVersion:"),
-                                                         language_version);
+                                                         NUMKONG_METAL_LANGUAGE_4_0_);
         ((void (*)(void *, SEL, nk_ssize_t))objc_msgSend)(options, sel_registerName("setMathMode:"),
                                                           NUMKONG_METAL_MATH_MODE_SAFE_);
         ((void (*)(void *, SEL, nk_ssize_t))objc_msgSend)(options, sel_registerName("setMathFloatingPointFunctions:"),
@@ -343,7 +329,7 @@ NUMKONG_INLINE void *nk_pipeline_metal_(nk_metal_context_t *context, char const 
     objc_autoreleasePoolPop(pool);
     if (pipeline) {
         nk_metal_pipeline_t *const entry = context->pipelines + context->pipelines_count++;
-        entry->source = source, entry->name = name, entry->language_version = language_version;
+        entry->source = source, entry->name = name;
         entry->library = library, entry->pipeline = pipeline;
     }
     else if (new_library && library) nk_do_metal_(library, "release");
@@ -461,18 +447,21 @@ NUMKONG_INLINE nk_size_t nk_cores_metal_(void *device) {
 #endif
 }
 
-/** The groups of @p threads running @p pipeline resident at once, as CUDA's SMs × blocks per SM:
- *  the GPU cores times the threadgroups of @p threads a core of the device's family keeps live. */
-NUMKONG_INLINE nk_size_t nk_resident_groups_metal_(nk_metal_context_t const *context, void *pipeline,
-                                                   nk_size_t threads) {
-    nk_unused_(pipeline);
+/** The threads a GPU core of @p device keeps live, an older family reading the oldest row. */
+NUMKONG_INLINE nk_size_t nk_core_threads_metal_(void *device) {
     SEL const supports = sel_registerName("supportsFamily:");
     nk_core_limits_metal_t const *limits = nk_core_limits_metal_;
     nk_core_limits_metal_t const *const oldest = limits + sizeof(nk_core_limits_metal_) / sizeof(*limits) - 1;
     while (limits != oldest &&
-           !((signed char (*)(void *, SEL, nk_size_t))objc_msgSend)(context->device, supports, limits->family))
+           !((signed char (*)(void *, SEL, nk_size_t))objc_msgSend)(device, supports, limits->family))
         ++limits;
-    nk_size_t const per_core = limits->threads / threads;
+    return limits->threads;
+}
+
+/** The groups of @p threads resident at once, as CUDA's SMs × blocks per SM: the GPU cores times
+ *  the threadgroups of @p threads each keeps live. */
+NUMKONG_INLINE nk_size_t nk_resident_groups_metal_(nk_metal_context_t const *context, nk_size_t threads) {
+    nk_size_t const per_core = context->core_threads / threads;
     return context->cores * (per_core ? per_core : 1);
 }
 
@@ -493,6 +482,7 @@ NUMKONG_INLINE nk_metal_context_t *nk_context_metal_(nk_stream_t stream) {
             context->device = nk_get_metal_(device, "retain");
             context->queue = queue;
             context->cores = nk_cores_metal_(context->device);
+            context->core_threads = nk_core_threads_metal_(context->device);
         }
     }
     os_unfair_lock_unlock(contexts_lock);

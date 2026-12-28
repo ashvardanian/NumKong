@@ -20,7 +20,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h> // `PyObject_HEAD`
 
-#include "numkong/types.h" // `nk_e4m3_t`
+#include "numkong/types.h"  // `nk_e4m3_t`
 #include "numkong/cast.h"   // `nk_bf16_to_f32_best`
 #include "numkong/scalar.h" // `nk_bf16_order_best`
 

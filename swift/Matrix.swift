@@ -74,7 +74,9 @@ public final class DotsPackedMatrix<Element>: @unchecked Sendable {
     }
 
     /// Lends the packed bytes, header included, to `body`.
-    public func withBytes<Result>(_ body: (RawSpan) throws -> Result) rethrows -> Result {
+    public func withBytes<Result, Failure: Swift.Error>(
+        _ body: (RawSpan) throws(Failure) -> Result
+    ) throws(Failure) -> Result {
         try body(UnsafeRawBufferPointer(storage).bytes)
     }
 }
@@ -82,7 +84,7 @@ public final class DotsPackedMatrix<Element>: @unchecked Sendable {
 // MARK: - Validation
 
 @usableFromInline
-func _nkValidateMatrixView<Element>(_ matrix: MatrixView<Element>) throws {
+func _nkValidateMatrixView<Element>(_ matrix: MatrixView<Element>) throws(Error) {
     guard matrix.rows > 0 && matrix.columns > 0 else {
         throw fail(.unexpectedDimensions, "rows and columns must be positive")
     }
@@ -93,14 +95,11 @@ func _nkValidateMatrixView<Element>(_ matrix: MatrixView<Element>) throws {
 }
 
 @usableFromInline
-func _nkValidateMatrixSpan<Element>(_ matrix: MatrixSpan<Element>) throws {
-    guard matrix.rows > 0 && matrix.columns > 0 else {
-        throw fail(.unexpectedDimensions, "rows and columns must be positive")
-    }
-    let minStride = matrix.columns * MemoryLayout<Element>.stride
-    guard matrix.rowStrideBytes >= minStride else {
-        throw fail(.unexpectedDimensions, "the row stride is shorter than a row")
-    }
+func _nkValidateMatrixSpan<Element>(_ matrix: MatrixSpan<Element>) throws(Error) {
+    try _nkValidateMatrixView(
+        MatrixView(
+            baseAddress: matrix.baseAddress, rows: matrix.rows, columns: matrix.columns,
+            rowStrideBytes: matrix.rowStrideBytes))
 }
 
 // MARK: - Dots Protocol
@@ -110,10 +109,10 @@ public protocol NumKongDotsMatrixElement {
     /// The element type of the result matrices that `dotsPacked` and `dotsSymmetric` write.
     associatedtype DotsOutput
 
-    static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int
-    static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int) throws
+    static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int
+    static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int) throws(Error)
     static func _nkDotsPack(
-        _ b: UnsafePointer<Self>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer) throws
+        _ b: UnsafePointer<Self>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer) throws(Error)
     static func _nkDotsPacked(
         _ a: UnsafePointer<Self>,
         _ bPacked: UnsafeRawPointer,
@@ -123,7 +122,7 @@ public protocol NumKongDotsMatrixElement {
         _ k: Int,
         _ aStride: Int,
         _ cStride: Int
-    ) throws
+    ) throws(Error)
     static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<Self>,
         _ result: UnsafeMutablePointer<DotsOutput>,
@@ -133,7 +132,7 @@ public protocol NumKongDotsMatrixElement {
         _ resultStride: Int,
         _ rowsBegin: Int,
         _ rowsEnd: Int
-    ) throws
+    ) throws(Error)
 }
 
 // MARK: - Spatials Protocol
@@ -152,7 +151,7 @@ public protocol NumKongSpatialsMatrixElement: NumKongDotsMatrixElement {
         _ depth: Int,
         _ aStride: Int,
         _ rStride: Int
-    ) throws
+    ) throws(Error)
     static func _nkEuclideansPacked(
         _ a: UnsafePointer<Self>,
         _ bPacked: UnsafeRawPointer,
@@ -162,7 +161,7 @@ public protocol NumKongSpatialsMatrixElement: NumKongDotsMatrixElement {
         _ depth: Int,
         _ aStride: Int,
         _ rStride: Int
-    ) throws
+    ) throws(Error)
     static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<Self>,
         _ result: UnsafeMutablePointer<SpatialOutput>,
@@ -172,7 +171,7 @@ public protocol NumKongSpatialsMatrixElement: NumKongDotsMatrixElement {
         _ resultStride: Int,
         _ rowsBegin: Int,
         _ rowsEnd: Int
-    ) throws
+    ) throws(Error)
     static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<Self>,
         _ result: UnsafeMutablePointer<SpatialOutput>,
@@ -182,7 +181,7 @@ public protocol NumKongSpatialsMatrixElement: NumKongDotsMatrixElement {
         _ resultStride: Int,
         _ rowsBegin: Int,
         _ rowsEnd: Int
-    ) throws
+    ) throws(Error)
 }
 
 // MARK: - Sets Protocol
@@ -203,7 +202,7 @@ public protocol NumKongSetsMatrixElement: NumKongDotsMatrixElement {
         _ depth: Int,
         _ aStride: Int,
         _ rStride: Int
-    ) throws
+    ) throws(Error)
     static func _nkHammingsSymmetric(
         _ vectors: UnsafePointer<Self>,
         _ result: UnsafeMutablePointer<HammingOutput>,
@@ -213,7 +212,7 @@ public protocol NumKongSetsMatrixElement: NumKongDotsMatrixElement {
         _ resultStride: Int,
         _ rowsBegin: Int,
         _ rowsEnd: Int
-    ) throws
+    ) throws(Error)
     static func _nkJaccardsPacked(
         _ a: UnsafePointer<Self>,
         _ bPacked: UnsafeRawPointer,
@@ -223,7 +222,7 @@ public protocol NumKongSetsMatrixElement: NumKongDotsMatrixElement {
         _ depth: Int,
         _ aStride: Int,
         _ rStride: Int
-    ) throws
+    ) throws(Error)
     static func _nkJaccardsSymmetric(
         _ vectors: UnsafePointer<Self>,
         _ result: UnsafeMutablePointer<JaccardOutput>,
@@ -233,7 +232,7 @@ public protocol NumKongSetsMatrixElement: NumKongDotsMatrixElement {
         _ resultStride: Int,
         _ rowsBegin: Int,
         _ rowsEnd: Int
-    ) throws
+    ) throws(Error)
 }
 
 // MARK: - Gradients Protocols
@@ -241,12 +240,13 @@ public protocol NumKongSetsMatrixElement: NumKongDotsMatrixElement {
 /// Element type whose packs also build from a transpose, read as depth rows of columns values.
 public protocol NumKongDotsTransposedMatrixElement: NumKongDotsMatrixElement {
     static func _nkDotsPackTransposed(
-        _ b: UnsafePointer<Self>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer) throws
+        _ b: UnsafePointer<Self>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer) throws(Error)
 }
 
 /// Element type with Float32 gradients of its packed dot products.
 public protocol NumKongDotsGradientsMatrixElement: NumKongDotsTransposedMatrixElement where DotsOutput == Float32 {
-    static func _nkNarrow(_ values: UnsafePointer<Float32>, _ narrowed: UnsafeMutablePointer<Self>, _ count: Int) throws
+    static func _nkNarrow(_ values: UnsafePointer<Float32>, _ narrowed: UnsafeMutablePointer<Self>, _ count: Int)
+        throws(Error)
     static func _nkDotsPackedGradients(
         _ cGradient: UnsafePointer<Float32>,
         _ a: UnsafePointer<Self>,
@@ -257,14 +257,14 @@ public protocol NumKongDotsGradientsMatrixElement: NumKongDotsTransposedMatrixEl
         _ cGradientStride: Int,
         _ aStride: Int,
         _ bGradientStride: Int
-    ) throws
+    ) throws(Error)
 }
 
 // MARK: - DotsPackedMatrix Packing
 
 extension DotsPackedMatrix where Element: NumKongDotsMatrixElement {
     /// Packs the given matrix view into a kernel-optimized layout for batch dot products.
-    public convenience init(packing matrix: MatrixView<Element>) throws {
+    public convenience init(packing matrix: MatrixView<Element>) throws(Error) {
         try _nkValidateMatrixView(matrix)
         let bytes = try Element._nkDotsPackSize(matrix.rows, matrix.columns)
         guard bytes > 0 else { throw fail(.missingKernel, "no capability sized a pack") }
@@ -275,7 +275,7 @@ extension DotsPackedMatrix where Element: NumKongDotsMatrixElement {
 
     /// The packed columns and depth, read from the buffer's self-describing header.
     public var shape: DotsPackedShape {
-        get throws {
+        get throws(Error) {
             var columns = 0
             var depth = 0
             try Element._nkDotsPackedShape(storage.baseAddress!, &columns, &depth)
@@ -287,7 +287,7 @@ extension DotsPackedMatrix where Element: NumKongDotsMatrixElement {
 extension DotsPackedMatrix where Element: NumKongDotsTransposedMatrixElement {
     /// Packs the transpose of `matrix`, read as __[depth,columns]__, so a weight W of y = x × Wᵀ
     /// packs straight from W for `dotsPackedGradients`.
-    public convenience init(packingTransposed matrix: MatrixView<Element>) throws {
+    public convenience init(packingTransposed matrix: MatrixView<Element>) throws(Error) {
         try _nkValidateMatrixView(matrix)
         let bytes = try Element._nkDotsPackSize(matrix.columns, matrix.rows)
         guard bytes > 0 else { throw fail(.missingKernel, "no capability sized a pack") }
@@ -305,7 +305,7 @@ public func dotsPacked<Element: NumKongDotsMatrixElement>(
     _ a: MatrixView<Element>,
     _ bPacked: DotsPackedMatrix<Element>,
     _ result: inout MatrixSpan<Element.DotsOutput>
-) throws {
+) throws(Error) {
     try _nkValidateMatrixView(a)
     try _nkValidateMatrixSpan(result)
 
@@ -336,7 +336,7 @@ public func dotsPackedGradients<Element: NumKongDotsGradientsMatrixElement>(
     _ cGradient: MatrixView<Float32>,
     _ aGradient: inout MatrixSpan<Float32>,
     _ bGradient: inout MatrixSpan<Float32>
-) throws {
+) throws(Error) {
     try _nkValidateMatrixView(a)
     try _nkValidateMatrixView(cGradient)
     try _nkValidateMatrixSpan(aGradient)
@@ -347,8 +347,9 @@ public func dotsPackedGradients<Element: NumKongDotsGradientsMatrixElement>(
     guard a.columns == depth && cGradient.rows == rows && cGradient.columns == columns else {
         throw fail(.unexpectedDimensions, "the operands do not match the transposed pack")
     }
-    guard aGradient.rows == rows && aGradient.columns == depth && bGradient.rows == columns
-        && bGradient.columns == depth
+    guard
+        aGradient.rows == rows && aGradient.columns == depth && bGradient.rows == columns
+            && bGradient.columns == depth
     else { throw fail(.unexpectedDimensions, "the gradient shapes do not match the operands") }
 
     let narrowed = UnsafeMutablePointer<Element>.allocate(capacity: columns)
@@ -388,7 +389,7 @@ public func dotsSymmetric<Element: NumKongDotsMatrixElement>(
     _ result: inout MatrixSpan<Element.DotsOutput>,
     rowsBegin: Int = 0,
     rowsEnd: Int? = nil
-) throws {
+) throws(Error) {
     try _nkValidateMatrixView(vectors)
     try _nkValidateMatrixSpan(result)
 
@@ -421,7 +422,7 @@ public func angularsPacked<Element: NumKongSpatialsMatrixElement>(
     _ a: MatrixView<Element>,
     _ bPacked: DotsPackedMatrix<Element>,
     _ result: inout MatrixSpan<Element.SpatialOutput>
-) throws {
+) throws(Error) {
     try _nkValidateMatrixView(a)
     try _nkValidateMatrixSpan(result)
 
@@ -447,7 +448,7 @@ public func euclideansPacked<Element: NumKongSpatialsMatrixElement>(
     _ a: MatrixView<Element>,
     _ bPacked: DotsPackedMatrix<Element>,
     _ result: inout MatrixSpan<Element.SpatialOutput>
-) throws {
+) throws(Error) {
     try _nkValidateMatrixView(a)
     try _nkValidateMatrixSpan(result)
 
@@ -474,7 +475,7 @@ public func angularsSymmetric<Element: NumKongSpatialsMatrixElement>(
     _ result: inout MatrixSpan<Element.SpatialOutput>,
     rowsBegin: Int = 0,
     rowsEnd: Int? = nil
-) throws {
+) throws(Error) {
     try _nkValidateMatrixView(vectors)
     try _nkValidateMatrixSpan(result)
 
@@ -506,7 +507,7 @@ public func euclideansSymmetric<Element: NumKongSpatialsMatrixElement>(
     _ result: inout MatrixSpan<Element.SpatialOutput>,
     rowsBegin: Int = 0,
     rowsEnd: Int? = nil
-) throws {
+) throws(Error) {
     try _nkValidateMatrixView(vectors)
     try _nkValidateMatrixSpan(result)
 
@@ -539,7 +540,7 @@ public func hammingsPacked<Element: NumKongSetsMatrixElement>(
     _ a: MatrixView<Element>,
     _ bPacked: DotsPackedMatrix<Element>,
     _ result: inout MatrixSpan<Element.HammingOutput>
-) throws {
+) throws(Error) {
     try _nkValidateMatrixView(a)
     try _nkValidateMatrixSpan(result)
 
@@ -566,7 +567,7 @@ public func hammingsSymmetric<Element: NumKongSetsMatrixElement>(
     _ result: inout MatrixSpan<Element.HammingOutput>,
     rowsBegin: Int = 0,
     rowsEnd: Int? = nil
-) throws {
+) throws(Error) {
     try _nkValidateMatrixView(vectors)
     try _nkValidateMatrixSpan(result)
 
@@ -597,7 +598,7 @@ public func jaccardsPacked<Element: NumKongSetsMatrixElement>(
     _ a: MatrixView<Element>,
     _ bPacked: DotsPackedMatrix<Element>,
     _ result: inout MatrixSpan<Element.JaccardOutput>
-) throws {
+) throws(Error) {
     try _nkValidateMatrixView(a)
     try _nkValidateMatrixSpan(result)
 
@@ -624,7 +625,7 @@ public func jaccardsSymmetric<Element: NumKongSetsMatrixElement>(
     _ result: inout MatrixSpan<Element.JaccardOutput>,
     rowsBegin: Int = 0,
     rowsEnd: Int? = nil
-) throws {
+) throws(Error) {
     try _nkValidateMatrixView(vectors)
     try _nkValidateMatrixSpan(result)
 
@@ -654,14 +655,14 @@ public func jaccardsSymmetric<Element: NumKongSetsMatrixElement>(
 extension Float64: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float64
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
-        try _nkCheck(nk_dots_pack_size_f64_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        try _nkCheck(nk_dots_pack_size_f64_best(nk_size_t(n), nk_size_t(k), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -672,7 +673,7 @@ extension Float64: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<Float64>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_pack_f64_best(
                 b,
@@ -683,7 +684,7 @@ extension Float64: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<Float64>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<Float64>, _ m: Int,
         _ n: Int, _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_packed_f64_best(
                 a,
@@ -694,7 +695,7 @@ extension Float64: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<Float64>, _ result: UnsafeMutablePointer<Float64>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_symmetric_f64_best(
                 vectors,
@@ -709,7 +710,7 @@ extension Float64: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<Float64>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float64>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_angulars_packed_f64_best(
                 a,
@@ -720,7 +721,7 @@ extension Float64: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<Float64>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float64>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_euclideans_packed_f64_best(
                 a,
@@ -731,7 +732,7 @@ extension Float64: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<Float64>, _ result: UnsafeMutablePointer<Float64>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_angulars_symmetric_f64_best(
                 vectors,
@@ -742,7 +743,7 @@ extension Float64: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<Float64>, _ result: UnsafeMutablePointer<Float64>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_euclideans_symmetric_f64_best(
                 vectors,
@@ -756,14 +757,14 @@ extension Float64: NumKongSpatialsMatrixElement {
 extension Float32: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float64
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
-        try _nkCheck(nk_dots_pack_size_f32_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        try _nkCheck(nk_dots_pack_size_f32_best(nk_size_t(n), nk_size_t(k), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -774,7 +775,7 @@ extension Float32: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<Float32>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_pack_f32_best(
                 b,
@@ -785,7 +786,7 @@ extension Float32: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<Float32>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<Float64>, _ m: Int,
         _ n: Int, _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_packed_f32_best(
                 a,
@@ -796,7 +797,7 @@ extension Float32: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<Float32>, _ result: UnsafeMutablePointer<Float64>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_symmetric_f32_best(
                 vectors,
@@ -811,7 +812,7 @@ extension Float32: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<Float32>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float64>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_angulars_packed_f32_best(
                 a,
@@ -822,7 +823,7 @@ extension Float32: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<Float32>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float64>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_euclideans_packed_f32_best(
                 a,
@@ -833,7 +834,7 @@ extension Float32: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<Float32>, _ result: UnsafeMutablePointer<Float64>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_angulars_symmetric_f32_best(
                 vectors,
@@ -844,7 +845,7 @@ extension Float32: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<Float32>, _ result: UnsafeMutablePointer<Float64>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_euclideans_symmetric_f32_best(
                 vectors,
@@ -858,14 +859,14 @@ extension Float32: NumKongSpatialsMatrixElement {
 extension BFloat16: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
-        try _nkCheck(nk_dots_pack_size_bf16_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        try _nkCheck(nk_dots_pack_size_bf16_best(nk_size_t(n), nk_size_t(k), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -876,7 +877,7 @@ extension BFloat16: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<BFloat16>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_bf16_t.self)
         try _nkCheck(
             nk_dots_pack_bf16_best(
@@ -888,7 +889,7 @@ extension BFloat16: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<BFloat16>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<Float32>, _ m: Int,
         _ n: Int, _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_bf16_t.self)
         try _nkCheck(
             nk_dots_packed_bf16_best(
@@ -900,7 +901,7 @@ extension BFloat16: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<BFloat16>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_bf16_t.self)
         try _nkCheck(
             nk_dots_symmetric_bf16_best(
@@ -916,7 +917,7 @@ extension BFloat16: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<BFloat16>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_bf16_t.self)
         try _nkCheck(
             nk_angulars_packed_bf16_best(
@@ -928,7 +929,7 @@ extension BFloat16: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<BFloat16>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_bf16_t.self)
         try _nkCheck(
             nk_euclideans_packed_bf16_best(
@@ -940,7 +941,7 @@ extension BFloat16: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<BFloat16>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_bf16_t.self)
         try _nkCheck(
             nk_angulars_symmetric_bf16_best(
@@ -952,7 +953,7 @@ extension BFloat16: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<BFloat16>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_bf16_t.self)
         try _nkCheck(
             nk_euclideans_symmetric_bf16_best(
@@ -968,14 +969,14 @@ extension BFloat16: NumKongSpatialsMatrixElement {
 extension Float16: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
-        try _nkCheck(nk_dots_pack_size_f16_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        try _nkCheck(nk_dots_pack_size_f16_best(nk_size_t(n), nk_size_t(k), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -986,7 +987,7 @@ extension Float16: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<Float16>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_f16_t.self)
         try _nkCheck(
             nk_dots_pack_f16_best(
@@ -998,7 +999,7 @@ extension Float16: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<Float16>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<Float32>, _ m: Int,
         _ n: Int, _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_f16_t.self)
         try _nkCheck(
             nk_dots_packed_f16_best(
@@ -1010,7 +1011,7 @@ extension Float16: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<Float16>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_f16_t.self)
         try _nkCheck(
             nk_dots_symmetric_f16_best(
@@ -1026,7 +1027,7 @@ extension Float16: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<Float16>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_f16_t.self)
         try _nkCheck(
             nk_angulars_packed_f16_best(
@@ -1038,7 +1039,7 @@ extension Float16: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<Float16>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_f16_t.self)
         try _nkCheck(
             nk_euclideans_packed_f16_best(
@@ -1050,7 +1051,7 @@ extension Float16: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<Float16>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_f16_t.self)
         try _nkCheck(
             nk_angulars_symmetric_f16_best(
@@ -1062,7 +1063,7 @@ extension Float16: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<Float16>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_f16_t.self)
         try _nkCheck(
             nk_euclideans_symmetric_f16_best(
@@ -1078,7 +1079,7 @@ extension Float16: NumKongSpatialsMatrixElement {
 extension Float32: NumKongDotsTransposedMatrixElement {
     public static func _nkDotsPackTransposed(
         _ b: UnsafePointer<Float32>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_pack_transposed_f32_best(
                 b,
@@ -1090,7 +1091,7 @@ extension Float32: NumKongDotsTransposedMatrixElement {
 extension BFloat16: NumKongDotsGradientsMatrixElement {
     public static func _nkDotsPackTransposed(
         _ b: UnsafePointer<BFloat16>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_bf16_t.self)
         try _nkCheck(
             nk_dots_pack_transposed_bf16_best(
@@ -1101,7 +1102,7 @@ extension BFloat16: NumKongDotsGradientsMatrixElement {
 
     public static func _nkNarrow(
         _ values: UnsafePointer<Float32>, _ narrowed: UnsafeMutablePointer<BFloat16>, _ count: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_cast_best(values, nk_f32_k, narrowed, nk_bf16_k, nk_size_t(count), Capabilities.cpus.native, nil))
     }
@@ -1110,7 +1111,7 @@ extension BFloat16: NumKongDotsGradientsMatrixElement {
         _ cGradient: UnsafePointer<Float32>, _ a: UnsafePointer<BFloat16>,
         _ bGradient: UnsafeMutablePointer<Float32>, _ rows: Int, _ columns: Int, _ depth: Int,
         _ cGradientStride: Int, _ aStride: Int, _ bGradientStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_bf16_t.self)
         var workspace = nk_workspace_t()
         try _nkCheck(
@@ -1134,7 +1135,7 @@ extension BFloat16: NumKongDotsGradientsMatrixElement {
 extension Float16: NumKongDotsGradientsMatrixElement {
     public static func _nkDotsPackTransposed(
         _ b: UnsafePointer<Float16>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_f16_t.self)
         try _nkCheck(
             nk_dots_pack_transposed_f16_best(
@@ -1145,7 +1146,7 @@ extension Float16: NumKongDotsGradientsMatrixElement {
 
     public static func _nkNarrow(
         _ values: UnsafePointer<Float32>, _ narrowed: UnsafeMutablePointer<Float16>, _ count: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_cast_best(values, nk_f32_k, narrowed, nk_f16_k, nk_size_t(count), Capabilities.cpus.native, nil))
     }
@@ -1154,7 +1155,7 @@ extension Float16: NumKongDotsGradientsMatrixElement {
         _ cGradient: UnsafePointer<Float32>, _ a: UnsafePointer<Float16>,
         _ bGradient: UnsafeMutablePointer<Float32>, _ rows: Int, _ columns: Int, _ depth: Int,
         _ cGradientStride: Int, _ aStride: Int, _ bGradientStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_f16_t.self)
         var workspace = nk_workspace_t()
         try _nkCheck(
@@ -1180,14 +1181,14 @@ extension Float16: NumKongDotsGradientsMatrixElement {
 extension E5M2: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
-        try _nkCheck(nk_dots_pack_size_e5m2_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        try _nkCheck(nk_dots_pack_size_e5m2_best(nk_size_t(n), nk_size_t(k), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -1198,7 +1199,7 @@ extension E5M2: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<E5M2>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_e5m2_t.self)
         try _nkCheck(
             nk_dots_pack_e5m2_best(
@@ -1210,7 +1211,7 @@ extension E5M2: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<E5M2>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<Float32>, _ m: Int, _ n: Int,
         _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e5m2_t.self)
         try _nkCheck(
             nk_dots_packed_e5m2_best(
@@ -1222,7 +1223,7 @@ extension E5M2: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<E5M2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e5m2_t.self)
         try _nkCheck(
             nk_dots_symmetric_e5m2_best(
@@ -1238,7 +1239,7 @@ extension E5M2: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<E5M2>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e5m2_t.self)
         try _nkCheck(
             nk_angulars_packed_e5m2_best(
@@ -1250,7 +1251,7 @@ extension E5M2: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<E5M2>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e5m2_t.self)
         try _nkCheck(
             nk_euclideans_packed_e5m2_best(
@@ -1262,7 +1263,7 @@ extension E5M2: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<E5M2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e5m2_t.self)
         try _nkCheck(
             nk_angulars_symmetric_e5m2_best(
@@ -1274,7 +1275,7 @@ extension E5M2: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<E5M2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e5m2_t.self)
         try _nkCheck(
             nk_euclideans_symmetric_e5m2_best(
@@ -1289,14 +1290,14 @@ extension E5M2: NumKongSpatialsMatrixElement {
 extension E4M3: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
-        try _nkCheck(nk_dots_pack_size_e4m3_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        try _nkCheck(nk_dots_pack_size_e4m3_best(nk_size_t(n), nk_size_t(k), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -1307,7 +1308,7 @@ extension E4M3: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<E4M3>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_e4m3_t.self)
         try _nkCheck(
             nk_dots_pack_e4m3_best(
@@ -1319,7 +1320,7 @@ extension E4M3: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<E4M3>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<Float32>, _ m: Int, _ n: Int,
         _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e4m3_t.self)
         try _nkCheck(
             nk_dots_packed_e4m3_best(
@@ -1331,7 +1332,7 @@ extension E4M3: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<E4M3>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e4m3_t.self)
         try _nkCheck(
             nk_dots_symmetric_e4m3_best(
@@ -1347,7 +1348,7 @@ extension E4M3: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<E4M3>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e4m3_t.self)
         try _nkCheck(
             nk_angulars_packed_e4m3_best(
@@ -1359,7 +1360,7 @@ extension E4M3: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<E4M3>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e4m3_t.self)
         try _nkCheck(
             nk_euclideans_packed_e4m3_best(
@@ -1371,7 +1372,7 @@ extension E4M3: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<E4M3>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e4m3_t.self)
         try _nkCheck(
             nk_angulars_symmetric_e4m3_best(
@@ -1383,7 +1384,7 @@ extension E4M3: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<E4M3>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e4m3_t.self)
         try _nkCheck(
             nk_euclideans_symmetric_e4m3_best(
@@ -1398,14 +1399,14 @@ extension E4M3: NumKongSpatialsMatrixElement {
 extension E3M2: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
-        try _nkCheck(nk_dots_pack_size_e3m2_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        try _nkCheck(nk_dots_pack_size_e3m2_best(nk_size_t(n), nk_size_t(k), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -1416,7 +1417,7 @@ extension E3M2: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<E3M2>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_e3m2_t.self)
         try _nkCheck(
             nk_dots_pack_e3m2_best(
@@ -1428,7 +1429,7 @@ extension E3M2: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<E3M2>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<Float32>, _ m: Int, _ n: Int,
         _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e3m2_t.self)
         try _nkCheck(
             nk_dots_packed_e3m2_best(
@@ -1440,7 +1441,7 @@ extension E3M2: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<E3M2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e3m2_t.self)
         try _nkCheck(
             nk_dots_symmetric_e3m2_best(
@@ -1456,7 +1457,7 @@ extension E3M2: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<E3M2>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e3m2_t.self)
         try _nkCheck(
             nk_angulars_packed_e3m2_best(
@@ -1468,7 +1469,7 @@ extension E3M2: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<E3M2>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e3m2_t.self)
         try _nkCheck(
             nk_euclideans_packed_e3m2_best(
@@ -1480,7 +1481,7 @@ extension E3M2: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<E3M2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e3m2_t.self)
         try _nkCheck(
             nk_angulars_symmetric_e3m2_best(
@@ -1492,7 +1493,7 @@ extension E3M2: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<E3M2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e3m2_t.self)
         try _nkCheck(
             nk_euclideans_symmetric_e3m2_best(
@@ -1507,14 +1508,14 @@ extension E3M2: NumKongSpatialsMatrixElement {
 extension E2M3: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
-        try _nkCheck(nk_dots_pack_size_e2m3_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        try _nkCheck(nk_dots_pack_size_e2m3_best(nk_size_t(n), nk_size_t(k), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -1525,7 +1526,7 @@ extension E2M3: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<E2M3>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_e2m3_t.self)
         try _nkCheck(
             nk_dots_pack_e2m3_best(
@@ -1537,7 +1538,7 @@ extension E2M3: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<E2M3>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<Float32>, _ m: Int, _ n: Int,
         _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e2m3_t.self)
         try _nkCheck(
             nk_dots_packed_e2m3_best(
@@ -1549,7 +1550,7 @@ extension E2M3: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<E2M3>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e2m3_t.self)
         try _nkCheck(
             nk_dots_symmetric_e2m3_best(
@@ -1565,7 +1566,7 @@ extension E2M3: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<E2M3>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e2m3_t.self)
         try _nkCheck(
             nk_angulars_packed_e2m3_best(
@@ -1577,7 +1578,7 @@ extension E2M3: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<E2M3>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e2m3_t.self)
         try _nkCheck(
             nk_euclideans_packed_e2m3_best(
@@ -1589,7 +1590,7 @@ extension E2M3: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<E2M3>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e2m3_t.self)
         try _nkCheck(
             nk_angulars_symmetric_e2m3_best(
@@ -1601,7 +1602,7 @@ extension E2M3: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<E2M3>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e2m3_t.self)
         try _nkCheck(
             nk_euclideans_symmetric_e2m3_best(
@@ -1616,16 +1617,16 @@ extension E2M3: NumKongSpatialsMatrixElement {
 extension E2M1x2: NumKongDotsMatrixElement {
     public typealias DotsOutput = Float32
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
         try _nkCheck(
             nk_dots_pack_size_e2m1_best(
-                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_e2m1_k)), Capabilities.cpus.native, &workspace))
+                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_e2m1_k)), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -1636,7 +1637,7 @@ extension E2M1x2: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<E2M1x2>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_e2m1x2_t.self)
         try _nkCheck(
             nk_dots_pack_e2m1_best(
@@ -1650,7 +1651,7 @@ extension E2M1x2: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<E2M1x2>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<Float32>, _ m: Int, _ n: Int,
         _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e2m1x2_t.self)
         try _nkCheck(
             nk_dots_packed_e2m1_best(
@@ -1663,7 +1664,7 @@ extension E2M1x2: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<E2M1x2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e2m1x2_t.self)
         try _nkCheck(
             nk_dots_symmetric_e2m1_best(
@@ -1680,7 +1681,7 @@ extension E2M1x2: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<E2M1x2>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e2m1x2_t.self)
         try _nkCheck(
             nk_angulars_packed_e2m1_best(
@@ -1694,7 +1695,7 @@ extension E2M1x2: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<E2M1x2>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_e2m1x2_t.self)
         try _nkCheck(
             nk_euclideans_packed_e2m1_best(
@@ -1708,7 +1709,7 @@ extension E2M1x2: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<E2M1x2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e2m1x2_t.self)
         try _nkCheck(
             nk_angulars_symmetric_e2m1_best(
@@ -1721,7 +1722,7 @@ extension E2M1x2: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<E2M1x2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_e2m1x2_t.self)
         try _nkCheck(
             nk_euclideans_symmetric_e2m1_best(
@@ -1737,14 +1738,14 @@ extension E2M1x2: NumKongSpatialsMatrixElement {
 extension Int8: NumKongDotsMatrixElement {
     public typealias DotsOutput = Int32
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
-        try _nkCheck(nk_dots_pack_size_i8_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        try _nkCheck(nk_dots_pack_size_i8_best(nk_size_t(n), nk_size_t(k), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -1755,7 +1756,7 @@ extension Int8: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<Int8>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_pack_i8_best(
                 b,
@@ -1766,7 +1767,7 @@ extension Int8: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<Int8>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<Int32>, _ m: Int, _ n: Int,
         _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_packed_i8_best(
                 a,
@@ -1777,7 +1778,7 @@ extension Int8: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<Int8>, _ result: UnsafeMutablePointer<Int32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_symmetric_i8_best(
                 vectors,
@@ -1792,7 +1793,7 @@ extension Int8: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<Int8>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_angulars_packed_i8_best(
                 a,
@@ -1803,7 +1804,7 @@ extension Int8: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<Int8>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_euclideans_packed_i8_best(
                 a,
@@ -1814,7 +1815,7 @@ extension Int8: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<Int8>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_angulars_symmetric_i8_best(
                 vectors,
@@ -1825,7 +1826,7 @@ extension Int8: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<Int8>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_euclideans_symmetric_i8_best(
                 vectors,
@@ -1839,16 +1840,16 @@ extension Int8: NumKongSpatialsMatrixElement {
 extension I4x2: NumKongDotsMatrixElement {
     public typealias DotsOutput = Int32
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
         try _nkCheck(
             nk_dots_pack_size_i4_best(
-                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_i4_k)), Capabilities.cpus.native, &workspace))
+                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_i4_k)), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -1859,7 +1860,7 @@ extension I4x2: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<I4x2>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_i4x2_t.self)
         try _nkCheck(
             nk_dots_pack_i4_best(
@@ -1871,7 +1872,7 @@ extension I4x2: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<I4x2>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<Int32>, _ m: Int, _ n: Int,
         _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_i4x2_t.self)
         try _nkCheck(
             nk_dots_packed_i4_best(
@@ -1884,7 +1885,7 @@ extension I4x2: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<I4x2>, _ result: UnsafeMutablePointer<Int32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_i4x2_t.self)
         try _nkCheck(
             nk_dots_symmetric_i4_best(
@@ -1901,7 +1902,7 @@ extension I4x2: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<I4x2>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_i4x2_t.self)
         try _nkCheck(
             nk_angulars_packed_i4_best(
@@ -1914,7 +1915,7 @@ extension I4x2: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<I4x2>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_i4x2_t.self)
         try _nkCheck(
             nk_euclideans_packed_i4_best(
@@ -1927,7 +1928,7 @@ extension I4x2: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<I4x2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_i4x2_t.self)
         try _nkCheck(
             nk_angulars_symmetric_i4_best(
@@ -1940,7 +1941,7 @@ extension I4x2: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<I4x2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_i4x2_t.self)
         try _nkCheck(
             nk_euclideans_symmetric_i4_best(
@@ -1956,14 +1957,14 @@ extension I4x2: NumKongSpatialsMatrixElement {
 extension UInt8: NumKongDotsMatrixElement {
     public typealias DotsOutput = UInt32
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
-        try _nkCheck(nk_dots_pack_size_u8_best(nk_size_t(n), nk_size_t(k), Capabilities.cpus.native, &workspace))
+        try _nkCheck(nk_dots_pack_size_u8_best(nk_size_t(n), nk_size_t(k), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -1974,7 +1975,7 @@ extension UInt8: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<UInt8>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_pack_u8_best(
                 b,
@@ -1985,7 +1986,7 @@ extension UInt8: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<UInt8>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<UInt32>, _ m: Int, _ n: Int,
         _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_packed_u8_best(
                 a,
@@ -1996,7 +1997,7 @@ extension UInt8: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<UInt8>, _ result: UnsafeMutablePointer<UInt32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_dots_symmetric_u8_best(
                 vectors,
@@ -2011,7 +2012,7 @@ extension UInt8: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<UInt8>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_angulars_packed_u8_best(
                 a,
@@ -2022,7 +2023,7 @@ extension UInt8: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<UInt8>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_euclideans_packed_u8_best(
                 a,
@@ -2033,7 +2034,7 @@ extension UInt8: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<UInt8>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_angulars_symmetric_u8_best(
                 vectors,
@@ -2044,7 +2045,7 @@ extension UInt8: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<UInt8>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         try _nkCheck(
             nk_euclideans_symmetric_u8_best(
                 vectors,
@@ -2058,16 +2059,16 @@ extension UInt8: NumKongSpatialsMatrixElement {
 extension U4x2: NumKongDotsMatrixElement {
     public typealias DotsOutput = UInt32
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
         try _nkCheck(
             nk_dots_pack_size_u4_best(
-                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_u4_k)), Capabilities.cpus.native, &workspace))
+                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_u4_k)), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -2078,7 +2079,7 @@ extension U4x2: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<U4x2>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_u4x2_t.self)
         try _nkCheck(
             nk_dots_pack_u4_best(
@@ -2090,7 +2091,7 @@ extension U4x2: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<U4x2>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<UInt32>, _ m: Int, _ n: Int,
         _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_u4x2_t.self)
         try _nkCheck(
             nk_dots_packed_u4_best(
@@ -2103,7 +2104,7 @@ extension U4x2: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<U4x2>, _ result: UnsafeMutablePointer<UInt32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_u4x2_t.self)
         try _nkCheck(
             nk_dots_symmetric_u4_best(
@@ -2120,7 +2121,7 @@ extension U4x2: NumKongSpatialsMatrixElement {
     public static func _nkAngularsPacked(
         _ a: UnsafePointer<U4x2>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_u4x2_t.self)
         try _nkCheck(
             nk_angulars_packed_u4_best(
@@ -2133,7 +2134,7 @@ extension U4x2: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansPacked(
         _ a: UnsafePointer<U4x2>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_u4x2_t.self)
         try _nkCheck(
             nk_euclideans_packed_u4_best(
@@ -2146,7 +2147,7 @@ extension U4x2: NumKongSpatialsMatrixElement {
     public static func _nkAngularsSymmetric(
         _ vectors: UnsafePointer<U4x2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_u4x2_t.self)
         try _nkCheck(
             nk_angulars_symmetric_u4_best(
@@ -2159,7 +2160,7 @@ extension U4x2: NumKongSpatialsMatrixElement {
     public static func _nkEuclideansSymmetric(
         _ vectors: UnsafePointer<U4x2>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_u4x2_t.self)
         try _nkCheck(
             nk_euclideans_symmetric_u4_best(
@@ -2175,16 +2176,16 @@ extension U4x2: NumKongSpatialsMatrixElement {
 extension U1x8: NumKongDotsMatrixElement {
     public typealias DotsOutput = UInt32
 
-    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws -> Int {
+    public static func _nkDotsPackSize(_ n: Int, _ k: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
         try _nkCheck(
             nk_dots_pack_size_u1_best(
-                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_u1_k)), Capabilities.cpus.native, &workspace))
+                nk_size_t(n), nk_size_t(valuesToDimensions(k, nk_u1_k)), &workspace, Capabilities.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
     public static func _nkDotsPackedShape(_ packed: UnsafeRawPointer, _ columns: inout Int, _ depth: inout Int)
-        throws
+        throws(Error)
     {
         var w: nk_size_t = 0
         var d: nk_size_t = 0
@@ -2195,7 +2196,7 @@ extension U1x8: NumKongDotsMatrixElement {
 
     public static func _nkDotsPack(
         _ b: UnsafePointer<U1x8>, _ n: Int, _ k: Int, _ bStride: Int, _ packed: UnsafeMutableRawPointer
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(b).assumingMemoryBound(to: nk_u1x8_t.self)
         try _nkCheck(
             nk_dots_pack_u1_best(
@@ -2207,7 +2208,7 @@ extension U1x8: NumKongDotsMatrixElement {
     public static func _nkDotsPacked(
         _ a: UnsafePointer<U1x8>, _ bPacked: UnsafeRawPointer, _ c: UnsafeMutablePointer<UInt32>, _ m: Int, _ n: Int,
         _ k: Int, _ aStride: Int, _ cStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_u1x8_t.self)
         try _nkCheck(
             nk_dots_packed_u1_best(
@@ -2220,7 +2221,7 @@ extension U1x8: NumKongDotsMatrixElement {
     public static func _nkDotsSymmetric(
         _ vectors: UnsafePointer<U1x8>, _ result: UnsafeMutablePointer<UInt32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_u1x8_t.self)
         try _nkCheck(
             nk_dots_symmetric_u1_best(
@@ -2240,7 +2241,7 @@ extension U1x8: NumKongSetsMatrixElement {
     public static func _nkHammingsPacked(
         _ a: UnsafePointer<U1x8>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<UInt32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_u1x8_t.self)
         try _nkCheck(
             nk_hammings_packed_u1_best(
@@ -2252,7 +2253,7 @@ extension U1x8: NumKongSetsMatrixElement {
     public static func _nkHammingsSymmetric(
         _ vectors: UnsafePointer<U1x8>, _ result: UnsafeMutablePointer<UInt32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_u1x8_t.self)
         try _nkCheck(
             nk_hammings_symmetric_u1_best(
@@ -2264,7 +2265,7 @@ extension U1x8: NumKongSetsMatrixElement {
     public static func _nkJaccardsPacked(
         _ a: UnsafePointer<U1x8>, _ bPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>, _ rows: Int,
         _ columns: Int, _ depth: Int, _ aStride: Int, _ rStride: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(a).assumingMemoryBound(to: nk_u1x8_t.self)
         try _nkCheck(
             nk_jaccards_packed_u1_best(
@@ -2276,7 +2277,7 @@ extension U1x8: NumKongSetsMatrixElement {
     public static func _nkJaccardsSymmetric(
         _ vectors: UnsafePointer<U1x8>, _ result: UnsafeMutablePointer<Float32>, _ nVectors: Int, _ depth: Int,
         _ stride: Int, _ resultStride: Int, _ rowsBegin: Int, _ rowsEnd: Int
-    ) throws {
+    ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectors).assumingMemoryBound(to: nk_u1x8_t.self)
         try _nkCheck(
             nk_jaccards_symmetric_u1_best(

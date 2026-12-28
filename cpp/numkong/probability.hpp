@@ -15,9 +15,9 @@
 
 #include <type_traits> // `std::is_same_v`
 
-#include "numkong/probability.h" // `nk_kld_f16_best`
+#include "numkong/probability.h" // `nk_kullbackleibler_f16_best`
 
-#include "numkong/tensor.hpp" // `an_operand_of`
+#include "numkong/tensor.hpp"  // `a_readable_vector_of`
 #include "numkong/types.hpp"   // `f64_t`
 #include "numkong/devices.hpp" // `stream`
 
@@ -33,10 +33,11 @@ namespace ashvardanian::numkong {
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
-          nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::probability_result_t> kld(a_type_ const &a, a_vector_of<value_type_> auto const &b,
-                                                         stream<vendor_> const &stream = {}) noexcept {
+template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
+          a_plain_dtype value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+expected<typename value_type_::probability_result_t> kullbackleibler(a_type_ const &a,
+                                                                     a_readable_vector_of<value_type_> auto const &b,
+                                                                     stream<vendor_> const &stream = {}) noexcept {
     using result_t = typename value_type_::probability_result_t;
     auto const [a_values, a_status] = values_of<value_type_ const>(a);
     auto const [b_values, b_status] = values_of<value_type_ const>(b);
@@ -49,11 +50,11 @@ expected<typename value_type_::probability_result_t> kld(a_type_ const &a, a_vec
                                                              &result.raw_, stream.capabilities(), stream.get()));
         return expected<result_t> {result, status};
     };
-    if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_kld_f64_best);
-    else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_kld_f32_best);
-    else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_kld_f16_best);
-    else if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_kld_bf16_best);
-    else static_assert(false, "nk_kld has no kernel for this dtype");
+    if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_kullbackleibler_f64_best);
+    else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_kullbackleibler_f32_best);
+    else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_kullbackleibler_f16_best);
+    else if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_kullbackleibler_bf16_best);
+    else static_assert(false, "nk_kullbackleibler has no kernel for this dtype");
 }
 
 /**
@@ -61,14 +62,15 @@ expected<typename value_type_::probability_result_t> kld(a_type_ const &a, a_vec
  *  @param[in] a First probability distribution, contiguous and filling whole values.
  *  @param[in] b Second probability distribution, of as many dimensions as @p a.
  *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
- *  @return The distance, refusing like @c kld.
+ *  @return The distance, refusing like @c kullbackleibler.
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
-          nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::probability_result_t> jsd(a_type_ const &a, a_vector_of<value_type_> auto const &b,
-                                                         stream<vendor_> const &stream = {}) noexcept {
+template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
+          a_plain_dtype value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+expected<typename value_type_::probability_result_t> jensenshannon(a_type_ const &a,
+                                                                   a_readable_vector_of<value_type_> auto const &b,
+                                                                   stream<vendor_> const &stream = {}) noexcept {
     using result_t = typename value_type_::probability_result_t;
     auto const [a_values, a_status] = values_of<value_type_ const>(a);
     auto const [b_values, b_status] = values_of<value_type_ const>(b);
@@ -81,11 +83,11 @@ expected<typename value_type_::probability_result_t> jsd(a_type_ const &a, a_vec
                                                              &result.raw_, stream.capabilities(), stream.get()));
         return expected<result_t> {result, status};
     };
-    if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_jsd_f64_best);
-    else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_jsd_f32_best);
-    else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_jsd_f16_best);
-    else if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_jsd_bf16_best);
-    else static_assert(false, "nk_jsd has no kernel for this dtype");
+    if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_jensenshannon_f64_best);
+    else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_jensenshannon_f32_best);
+    else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_jensenshannon_f16_best);
+    else if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_jensenshannon_bf16_best);
+    else static_assert(false, "nk_jensenshannon has no kernel for this dtype");
 }
 
 } // namespace ashvardanian::numkong

@@ -15,7 +15,7 @@
  *  @packageDocumentation
  */
 
-import { TensorBase, Matrix, DotsPackedMatrix, DotsPackedShape, DType, dtypeToString, dimensionsPerValue, outputDType, KernelFamily, MissingKernelError, setPackedShapeReader } from './types.js';
+import { TensorBase, Matrix, DotsPackedShape, DType, dtypeToString, dimensionsPerValue, outputDType, requireMatrix, KernelFamily, MissingKernelError, setConversionFunctions } from './types.js';
 
 /** Emscripten module interface.
  *
@@ -55,10 +55,10 @@ interface EmscriptenModule {
   _nk_hamming_u8_best(a: any, b: any, n: any, result: any, capabilities: bigint, stream: any): number;
   _nk_jaccard_u1_best(a: any, b: any, n: any, result: any, capabilities: bigint, stream: any): number;
   _nk_jaccard_u16_best(a: any, b: any, n: any, result: any, capabilities: bigint, stream: any): number;
-  _nk_kld_f32_best(a: any, b: any, n: any, result: any, capabilities: bigint, stream: any): number;
-  _nk_kld_f64_best(a: any, b: any, n: any, result: any, capabilities: bigint, stream: any): number;
-  _nk_jsd_f32_best(a: any, b: any, n: any, result: any, capabilities: bigint, stream: any): number;
-  _nk_jsd_f64_best(a: any, b: any, n: any, result: any, capabilities: bigint, stream: any): number;
+  _nk_kullbackleibler_f32_best(a: any, b: any, n: any, result: any, capabilities: bigint, stream: any): number;
+  _nk_kullbackleibler_f64_best(a: any, b: any, n: any, result: any, capabilities: bigint, stream: any): number;
+  _nk_jensenshannon_f32_best(a: any, b: any, n: any, result: any, capabilities: bigint, stream: any): number;
+  _nk_jensenshannon_f64_best(a: any, b: any, n: any, result: any, capabilities: bigint, stream: any): number;
   _nk_capabilities_detected_cpu(capabilities: any): number;
   _nk_capabilities_compiled_cpu(capabilities: any): number;
   _nk_capabilities_enabled_cpu(capabilities: any): number;
@@ -92,6 +92,31 @@ let HEAPU32: Uint32Array;
 let HEAPF32: Float32Array;
 let HEAPF64: Float64Array;
 
+/** Every buffer the heap had, as growing it detaches them while their offsets stay valid. */
+const heapBuffers = new WeakSet<ArrayBuffer>();
+
+/** The initialized module, with the heap views current. */
+function requireModule(): EmscriptenModule {
+  if (!Module) throw new Error('WASM module not initialized. Call initWasm() first.');
+  const buffer = Module.wasmMemory.buffer;
+  if (HEAPU8?.buffer === buffer) return Module;
+  heapBuffers.add(buffer);
+  HEAP32 = new Int32Array(buffer);
+  HEAPU8 = new Uint8Array(buffer);
+  HEAPU32 = new Uint32Array(buffer);
+  HEAPF32 = new Float32Array(buffer);
+  HEAPF64 = new Float64Array(buffer);
+  return Module;
+}
+
+/** Allocates `byteLength` bytes of WASM heap, or throws. */
+function allocate(byteLength: number): number {
+  const pointer = requireModule()._malloc(byteLength);
+  if (!pointer) throw new RangeError(`Unable to allocate ${byteLength} bytes of WASM heap`);
+  requireModule(); // Views the heap anew if it grew
+  return pointer;
+}
+
 /** Every CPU capability, `nk_cap_cpus_k`, the bits below 48: kernel calls pass it, and the library
  *  clamps it to the ones this host runs. */
 const cpus: bigint = (1n << 48n) - 1n;
@@ -109,9 +134,19 @@ function readWasmWord(ptr: number): number {
   return wasmWordBytes === 8 ? Number(view.getBigUint64(0, true)) : view.getUint32(0, true);
 }
 
+/** `nk_missing_kernel_k`, the status of a call no kernel serves. */
+const MISSING_KERNEL = -19;
+
 /** An `Error` with the `'ERR_MISSING_KERNEL'` code, for a call no kernel serves. */
 function missingKernelError(message: string): MissingKernelError {
   return Object.assign(new Error(message), { code: 'ERR_MISSING_KERNEL' as const });
+}
+
+/** The module's kernel of that name, or throws when it has none. */
+function requireKernel(name: string): (...args: any[]) => number {
+  const module = requireModule(), kernel = module[name];
+  if (!kernel) throw missingKernelError(`Function ${name} not available in WASM module`);
+  return kernel;
 }
 
 /** Throws the `nk_status_name` text of `status`, an `nk_status_t`, unless it is a success. */
@@ -121,7 +156,26 @@ function checkStatus(status: number): void {
   const module = requireModule();
   const text = new Uint8Array(module.wasmMemory.buffer, Number(module._nk_status_name(status)));
   const name = new TextDecoder().decode(text.subarray(0, text.indexOf(0)));
-  throw name === 'nk_missing_kernel_k' ? missingKernelError(name) : new Error(name);
+  throw status === MISSING_KERNEL ? missingKernelError(name) : new Error(name);
+}
+
+/** Converts one narrow value, read as its bits, to a float, within the result buffer. */
+function castToF32(bits: number, dtype: DType): number {
+  const module = requireModule(), word = resultPtr / 4;
+  HEAPU32[word] = bits;
+  checkStatus(module._nk_cast_best(
+    toWasmWord(resultPtr), dtype, toWasmWord(resultPtr + 4), DType.F32, toWasmWord(1), cpus, toWasmWord(0)));
+  return HEAPF32[word + 1];
+}
+
+/** Converts one float to the bits of a narrow value, within the result buffer. */
+function castFromF32(value: number, dtype: DType): number {
+  const module = requireModule(), word = resultPtr / 4;
+  HEAPF32[word] = value;
+  HEAPU32[word + 1] = 0;
+  checkStatus(module._nk_cast_best(
+    toWasmWord(resultPtr), DType.F32, toWasmWord(resultPtr + 4), dtype, toWasmWord(1), cpus, toWasmWord(0)));
+  return HEAPU32[word + 1];
 }
 
 /** Runs a C query writing one `nk_capability_t` through its pointer argument, and returns it. */
@@ -137,18 +191,9 @@ function queryCapabilities(fnName: string): bigint {
  */
 export function initWasm(wasmModule: EmscriptenModule): void {
   Module = wasmModule;
-  setPackedShapeReader(dotsPackedShape);
-
-  // Create heap views from the WASM memory buffer
-  const buffer = wasmModule.wasmMemory.buffer;
-  HEAP32 = new Int32Array(buffer);
-  HEAPU8 = new Uint8Array(buffer);
-  HEAPU32 = new Uint32Array(buffer);
-  HEAPF32 = new Float32Array(buffer);
-  HEAPF64 = new Float64Array(buffer);
 
   // Only a memory64 export accepts BigInt for every pointer and size; a wasm32 one throws on them.
-  const probe = wasmModule._malloc(8);
+  const probe = allocate(8);
   try {
     wasmModule._nk_dot_f32_best(BigInt(probe), BigInt(probe), 0n, BigInt(probe), 1n, 0n);
     wasmWordBytes = 8;
@@ -158,13 +203,12 @@ export function initWasm(wasmModule: EmscriptenModule): void {
   wasmModule._free(probe);
 
   // Pre-allocate an 8-byte result buffer (never freed during module lifetime)
-  // _malloc always returns number (Emscripten-wrapped in both modes)
-  resultPtr = wasmModule._malloc(8);
+  resultPtr = allocate(8);
 
   // 1024 is `NUMKONG_CAPABILITIES_NAME_CAPACITY`; bits past `cpus` are GPUs.
   const any = (1n << 64n) - 1n;
   const names: Record<string, bigint> = {};
-  const namePtr = wasmModule._malloc(1024);
+  const namePtr = allocate(1024);
   let gpus = 0n;
   for (let bit = 1n; bit <= any; bit <<= 1n) {
     const length = Number(wasmModule._nk_capabilities_name(bit, toWasmWord(namePtr), toWasmWord(1024)));
@@ -174,163 +218,103 @@ export function initWasm(wasmModule: EmscriptenModule): void {
   }
   wasmModule._free(namePtr);
   Capability = Object.freeze({ ...names, cpus, gpus, any });
+
+  setConversionFunctions({
+    castF16ToF32: (bits) => castToF32(bits, DType.F16),
+    castF32ToF16: (value) => castFromF32(value, DType.F16),
+    castBF16ToF32: (bits) => castToF32(bits, DType.BF16),
+    castF32ToBF16: (value) => castFromF32(value, DType.BF16),
+    castE4M3ToF32: (bits) => castToF32(bits, DType.E4M3),
+    castF32ToE4M3: (value) => castFromF32(value, DType.E4M3),
+    castE5M2ToF32: (bits) => castToF32(bits, DType.E5M2),
+    castF32ToE5M2: (value) => castFromF32(value, DType.E5M2),
+  });
 }
 
-/** Type information for dispatching */
-interface TypeInfo {
-  dtype: DType;
-  bytesPerElement: number;
-  heapView: 'HEAP32' | 'HEAPU8' | 'HEAPU32' | 'HEAPF32' | 'HEAPF64';
-  resultType: 'f32' | 'f64' | 'i32' | 'u32';
-}
+/** How the C kernels write a scalar result. */
+type ResultType = 'f32' | 'f64' | 'i32' | 'u32';
 
-/** Detect dtype from TypedArray constructor */
-function detectType(arr: any): TypeInfo {
-  if (arr instanceof Float64Array) {
-    return { dtype: DType.F64, bytesPerElement: 8, heapView: 'HEAPF64', resultType: 'f64' };
-  } else if (arr instanceof Float32Array) {
-    return { dtype: DType.F32, bytesPerElement: 4, heapView: 'HEAPF32', resultType: 'f64' };
-  } else if (arr instanceof Int8Array) {
-    return { dtype: DType.I8, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'i32' };
-  }
-
+/** The dtype of a tensor or a TypedArray. */
+function detectDType(input: TensorBase | any): DType {
+  if (input instanceof TensorBase) return input.dtype;
+  if (input instanceof Float64Array) return DType.F64;
+  if (input instanceof Float32Array) return DType.F32;
+  if (input instanceof Int8Array) return DType.I8;
   // E4M3Array, E5M2Array and BinaryArray extend Uint8Array, so they are told apart first
-  const constructorName = arr.constructor.name;
-
-  if (constructorName === 'Float16Array') {
-    return { dtype: DType.F16, bytesPerElement: 2, heapView: 'HEAPU8', resultType: 'f32' };
-  } else if (constructorName === 'BFloat16Array') {
-    return { dtype: DType.BF16, bytesPerElement: 2, heapView: 'HEAPU8', resultType: 'f32' };
-  } else if (constructorName === 'E4M3Array') {
-    return { dtype: DType.E4M3, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'f32' };
-  } else if (constructorName === 'E5M2Array') {
-    return { dtype: DType.E5M2, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'f32' };
-  } else if (constructorName === 'BinaryArray') {
-    return { dtype: DType.U1, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'u32' };
-  } else if (arr instanceof Uint8Array) {
-    return { dtype: DType.U8, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'u32' };
+  switch (input.constructor.name) {
+    case 'Float16Array': return DType.F16;
+    case 'BFloat16Array': return DType.BF16;
+    case 'E4M3Array': return DType.E4M3;
+    case 'E5M2Array': return DType.E5M2;
+    case 'BinaryArray': return DType.U1;
   }
-
-  throw new Error(`Unsupported array type: ${constructorName}`);
+  if (input instanceof Uint8Array) return DType.U8;
+  throw new Error(`Unsupported array type: ${input.constructor.name}`);
 }
 
-/** Get TypeInfo from a DType enum value. */
-function typeInfoFromDType(dtype: DType): TypeInfo {
+/** The type of a scalar `metric`: dot products widen, and integer squared distances stay U32. */
+function resultTypeOf(metric: string, dtype: DType): ResultType {
   switch (dtype) {
-    case DType.F64: return { dtype, bytesPerElement: 8, heapView: 'HEAPF64', resultType: 'f64' };
-    case DType.F32: return { dtype, bytesPerElement: 4, heapView: 'HEAPF32', resultType: 'f64' };
-    case DType.F16: return { dtype, bytesPerElement: 2, heapView: 'HEAPU8', resultType: 'f32' };
-    case DType.BF16: return { dtype, bytesPerElement: 2, heapView: 'HEAPU8', resultType: 'f32' };
-    case DType.E4M3: case DType.E5M2: case DType.E2M3: case DType.E3M2: case DType.E2M1:
-      return { dtype, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'f32' };
-    case DType.I8: case DType.I4: return { dtype, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'i32' };
-    case DType.U8: case DType.U4: return { dtype, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'u32' };
-    case DType.U1: return { dtype, bytesPerElement: 1, heapView: 'HEAPU8', resultType: 'u32' };
-    default: throw new Error(`Unsupported dtype: ${dtype}`);
+    case DType.F64: case DType.F32: return 'f64';
+    case DType.I8: case DType.I4: if (metric === 'dot') return 'i32'; break;
+    case DType.U8: case DType.U4: case DType.U1: if (metric === 'dot') return 'u32'; break;
+    default: return 'f32';
   }
+  return metric === 'sqeuclidean' ? 'u32' : 'f32';
 }
 
-/** Flat struct carrying the fields needed for distance dispatch, avoiding the VectorView
- *  constructor chain for raw TypedArrays. */
-interface ResolvedInput {
-  buffer: ArrayBuffer;
-  byteOffset: number;
-  length: number;
-  byteLength: number;
-  typeInfo: TypeInfo;
-}
-
-/** Resolve an input that may be a TensorBase or a TypedArray into a uniform ResolvedInput for
- *  distance dispatch. */
-function resolveInput(a: TensorBase | any): ResolvedInput {
-  if (a instanceof TensorBase) {
-    return {
-      buffer: a.buffer, byteOffset: a.byteOffset,
-      length: a.length, byteLength: a.byteLength,
-      typeInfo: typeInfoFromDType(a.dtype),
-    };
-  }
-  const typeInfo = detectType(a);
-  return {
-    buffer: a.buffer, byteOffset: a.byteOffset,
-    length: a.length, byteLength: a.length * typeInfo.bytesPerElement,
-    typeInfo,
-  };
+/** The bytes at an offset of `buffer`, read from the current heap when it was ever the heap's. */
+function viewBytes(buffer: ArrayBuffer, byteOffset: number, byteLength: number): Uint8Array {
+  return heapBuffers.has(buffer)
+    ? HEAPU8.subarray(byteOffset, byteOffset + byteLength)
+    : new Uint8Array(buffer, byteOffset, byteLength);
 }
 
 /** Allocate WASM memory and copy the data into it, returning a number byte-offset from
  *  Emscripten-wrapped `_malloc`. */
-function allocAndCopyResolved(buffer: ArrayBuffer, byteOffset: number, byteLength: number): number {
-  if (!Module) throw new Error('WASM module not initialized');
-  const ptr = Module._malloc(byteLength);
-  const src = new Uint8Array(buffer, byteOffset, byteLength);
-  HEAPU8.set(src, ptr);
+function allocAndCopy(buffer: ArrayBuffer, byteOffset: number, byteLength: number): number {
+  const ptr = allocate(byteLength);
+  const source = viewBytes(buffer, byteOffset, byteLength);
+  HEAPU8.set(source, ptr);
   return ptr;
 }
 
 /** Read result from WASM heap. ptr is a number byte-offset. */
-function readResult(ptr: number, resultType: 'f32' | 'f64' | 'i32' | 'u32'): number {
-  if (!Module) throw new Error('WASM module not initialized');
-
+function readResult(ptr: number, resultType: ResultType): number {
   switch (resultType) {
-    case 'f64':
-      return HEAPF64[ptr / 8];
-    case 'f32':
-      return HEAPF32[ptr / 4];
-    case 'i32':
-      return HEAP32[ptr / 4];
-    case 'u32':
-      return HEAPU32[ptr / 4];
+    case 'f64': return HEAPF64[ptr / 8];
+    case 'f32': return HEAPF32[ptr / 4];
+    case 'i32': return HEAP32[ptr / 4];
+    case 'u32': return HEAPU32[ptr / 4];
   }
 }
 
-/** Generic distance function wrapper.
- *  Uses zero-copy when arrays already live on the WASM heap. */
-function distance(metric: string, a: TensorBase | any, b: TensorBase | any): number {
-  if (!Module) {
-    throw new Error('WASM module not initialized. Call initWasm() first.');
-  }
-
-  const resolvedA = resolveInput(a);
-  const resolvedB = resolveInput(b);
-
-  if (resolvedA.length !== resolvedB.length) {
-    throw new Error(`Array length mismatch: ${resolvedA.length} !== ${resolvedB.length}`);
-  }
-
-  if (resolvedA.typeInfo.dtype !== resolvedB.typeInfo.dtype) {
-    throw new TypeError('Input arrays must have the same dtype');
-  }
-
-  const n = resolvedA.length * dimensionsPerValue(resolvedA.typeInfo.dtype);
-
-  // Zero-copy: if the buffer IS the WASM memory, byteOffset is the pointer (number)
-  const isOnHeapA = resolvedA.buffer === Module.wasmMemory.buffer;
-  const isOnHeapB = resolvedB.buffer === Module.wasmMemory.buffer;
-  const aOff = isOnHeapA ? resolvedA.byteOffset : allocAndCopyResolved(resolvedA.buffer, resolvedA.byteOffset, resolvedA.byteLength);
-  const bOff = isOnHeapB ? resolvedB.byteOffset : allocAndCopyResolved(resolvedB.buffer, resolvedB.byteOffset, resolvedB.byteLength);
-
+/** Runs a pairwise kernel, without a copy of the inputs already on the WASM heap. */
+function pairwise(metric: string, dtype: DType, resultType: ResultType, a: TensorBase | any, b: TensorBase | any): number {
+  const module = requireModule();
+  if (a.length !== b.length) throw new Error(`Array length mismatch: ${a.length} !== ${b.length}`);
+  const kernel = requireKernel(`_nk_${metric}_${dtypeToString(dtype)}_best`);
+  const dimensions = a.length * dimensionsPerValue(dtype);
+  const isOnHeapA = heapBuffers.has(a.buffer), isOnHeapB = heapBuffers.has(b.buffer);
+  // Both offsets are read before a copy can grow the heap, which zeroes those of its TypedArrays
+  let aOff: number = isOnHeapA ? a.byteOffset : 0, bOff: number = isOnHeapB ? b.byteOffset : 0;
   try {
-    // Call C function
-    const fnName = `_nk_${metric}_${dtypeToString(resolvedA.typeInfo.dtype)}_best` as keyof EmscriptenModule;
-    const fn = Module[fnName] as any;
-
-    if (!fn || typeof fn !== 'function') {
-      throw missingKernelError(`Function ${fnName} not available in WASM module`);
-    }
-
-    checkStatus(fn(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(n), toWasmWord(resultPtr), cpus, toWasmWord(0)));
-
-    // C writes F32 angular and Euclidean distances and U32 squared distances of integer inputs
-    const { resultType } = resolvedA.typeInfo;
-    const integer = resultType === 'i32' || resultType === 'u32';
-    if (!integer || metric === 'dot') return readResult(resultPtr, resultType);
-    return readResult(resultPtr, metric === 'sqeuclidean' ? 'u32' : 'f32');
+    if (!isOnHeapA) aOff = allocAndCopy(a.buffer, a.byteOffset, a.byteLength);
+    if (!isOnHeapB) bOff = allocAndCopy(b.buffer, b.byteOffset, b.byteLength);
+    checkStatus(kernel(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(dimensions), toWasmWord(resultPtr), cpus, toWasmWord(0)));
+    return readResult(resultPtr, resultType);
   } finally {
     // _free is Emscripten-wrapped: always takes number
-    if (!isOnHeapA) Module._free(aOff);
-    if (!isOnHeapB) Module._free(bOff);
+    if (!isOnHeapA) module._free(aOff);
+    if (!isOnHeapB) module._free(bOff);
   }
+}
+
+/** Runs a pairwise kernel of the dtype both inputs share. */
+function distance(metric: string, a: TensorBase | any, b: TensorBase | any): number {
+  const dtype = detectDType(a);
+  if (dtype !== detectDType(b)) throw new TypeError('Input arrays must have the same dtype');
+  return pairwise(metric, dtype, resultTypeOf(metric, dtype), a, b);
 }
 
 /**
@@ -373,9 +357,6 @@ export function dot(a: TensorBase | any, b: TensorBase | any): number {
   return distance('dot', a, b);
 }
 
-/** Alias for {@link dot}. */
-export const inner = dot;
-
 /**
  *  Computes the bitwise Hamming distance between two vectors.
  *
@@ -386,40 +367,7 @@ export const inner = dot;
  *  @returns The Hamming distance, the number of differing bits, between `a` and `b`.
  */
 export function hamming(a: TensorBase | Uint8Array | any, b: TensorBase | Uint8Array | any): number {
-  if (!Module) {
-    throw new Error('WASM module not initialized');
-  }
-
-  // Extract flat fields; for raw TypedArrays treat as u1 (binary/bit-packed)
-  const bufferA = a.buffer as ArrayBuffer, offsetA = a.byteOffset as number, lengthA = a.length as number;
-  const bufferB = b.buffer as ArrayBuffer, offsetB = b.byteOffset as number, lengthB = b.length as number;
-  const byteLengthA = a instanceof TensorBase ? a.byteLength : lengthA;
-  const byteLengthB = b instanceof TensorBase ? b.byteLength : lengthB;
-
-  if (lengthA !== lengthB) {
-    throw new Error(`Array length mismatch: ${lengthA} !== ${lengthB}`);
-  }
-
-  const isOnHeapA = bufferA === Module.wasmMemory.buffer;
-  const isOnHeapB = bufferB === Module.wasmMemory.buffer;
-  const aOff = isOnHeapA ? offsetA : allocAndCopyResolved(bufferA, offsetA, byteLengthA);
-  const bOff = isOnHeapB ? offsetB : allocAndCopyResolved(bufferB, offsetB, byteLengthB);
-
-  try {
-    const fn = Module._nk_hamming_u1_best as any;
-
-    if (!fn || typeof fn !== 'function') {
-      throw missingKernelError('Function _nk_hamming_u1_best not available in WASM module');
-    }
-
-    checkStatus(fn(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(lengthA * dimensionsPerValue(DType.U1)),
-                   toWasmWord(resultPtr), cpus, toWasmWord(0)));
-
-    return readResult(resultPtr, 'u32');
-  } finally {
-    if (!isOnHeapA) Module._free(aOff);
-    if (!isOnHeapB) Module._free(bOff);
-  }
+  return pairwise('hamming', DType.U1, 'u32', a, b);
 }
 
 /**
@@ -432,40 +380,7 @@ export function hamming(a: TensorBase | Uint8Array | any, b: TensorBase | Uint8A
  *  @returns The Jaccard distance, 1 minus the Jaccard similarity, between `a` and `b`.
  */
 export function jaccard(a: TensorBase | Uint8Array | any, b: TensorBase | Uint8Array | any): number {
-  if (!Module) {
-    throw new Error('WASM module not initialized');
-  }
-
-  // Extract flat fields; for raw TypedArrays treat as u1 (binary/bit-packed)
-  const bufferA = a.buffer as ArrayBuffer, offsetA = a.byteOffset as number, lengthA = a.length as number;
-  const bufferB = b.buffer as ArrayBuffer, offsetB = b.byteOffset as number, lengthB = b.length as number;
-  const byteLengthA = a instanceof TensorBase ? a.byteLength : lengthA;
-  const byteLengthB = b instanceof TensorBase ? b.byteLength : lengthB;
-
-  if (lengthA !== lengthB) {
-    throw new Error(`Array length mismatch: ${lengthA} !== ${lengthB}`);
-  }
-
-  const isOnHeapA = bufferA === Module.wasmMemory.buffer;
-  const isOnHeapB = bufferB === Module.wasmMemory.buffer;
-  const aOff = isOnHeapA ? offsetA : allocAndCopyResolved(bufferA, offsetA, byteLengthA);
-  const bOff = isOnHeapB ? offsetB : allocAndCopyResolved(bufferB, offsetB, byteLengthB);
-
-  try {
-    const fn = Module._nk_jaccard_u1_best as any;
-
-    if (!fn || typeof fn !== 'function') {
-      throw missingKernelError('Function _nk_jaccard_u1_best not available in WASM module');
-    }
-
-    checkStatus(fn(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(lengthA * dimensionsPerValue(DType.U1)),
-                   toWasmWord(resultPtr), cpus, toWasmWord(0)));
-
-    return readResult(resultPtr, 'f32');
-  } finally {
-    if (!isOnHeapA) Module._free(aOff);
-    if (!isOnHeapB) Module._free(bOff);
-  }
+  return pairwise('jaccard', DType.U1, 'f32', a, b);
 }
 
 /**
@@ -478,45 +393,14 @@ export function jaccard(a: TensorBase | Uint8Array | any, b: TensorBase | Uint8A
  *  @returns The Kullback-Leibler divergence KL(a || b) = Σ a[i] · log(a[i] / b[i]).
  */
 export function kullbackleibler(a: TensorBase | Float64Array | Float32Array, b: TensorBase | Float64Array | Float32Array): number {
-  if (!Module) {
-    throw new Error('WASM module not initialized');
-  }
-
-  const resolvedA = resolveInput(a);
-  const resolvedB = resolveInput(b);
-
-  if (resolvedA.length !== resolvedB.length) {
-    throw new Error(`Array length mismatch: ${resolvedA.length} !== ${resolvedB.length}`);
-  }
-
-  const n = resolvedA.length;
-  const isOnHeapA = resolvedA.buffer === Module.wasmMemory.buffer;
-  const isOnHeapB = resolvedB.buffer === Module.wasmMemory.buffer;
-  const aOff = isOnHeapA ? resolvedA.byteOffset : allocAndCopyResolved(resolvedA.buffer, resolvedA.byteOffset, resolvedA.byteLength);
-  const bOff = isOnHeapB ? resolvedB.byteOffset : allocAndCopyResolved(resolvedB.buffer, resolvedB.byteOffset, resolvedB.byteLength);
-
-  try {
-    const fnName = `_nk_kld_${dtypeToString(resolvedA.typeInfo.dtype)}_best` as keyof EmscriptenModule;
-    const fn = Module[fnName] as any;
-
-    if (!fn || typeof fn !== 'function') {
-      throw missingKernelError(`Function ${fnName} not available in WASM module`);
-    }
-
-    checkStatus(fn(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(n), toWasmWord(resultPtr), cpus, toWasmWord(0)));
-
-    return readResult(resultPtr, resolvedA.typeInfo.resultType);
-  } finally {
-    if (!isOnHeapA) Module._free(aOff);
-    if (!isOnHeapB) Module._free(bOff);
-  }
+  return distance('kullbackleibler', a, b);
 }
 
 /**
  *  Computes the Jensen-Shannon distance between two probability distributions.
  *
- *  Both vectors must represent valid probability distributions, non-negative and summing to 1. JSD
- *  is the square root of the symmetrized KL divergence:
+ *  Both vectors must represent valid probability distributions, non-negative and summing to 1.
+ *  Jensen-Shannon is the square root of the symmetrized KL divergence:
  *  d_JS(a, b) = √(0.5 × (KL(a‖m) + KL(b‖m))), where m = (a + b) / 2.
  *
  *  @param a - The first probability distribution, as Float32Array, Float64Array, or TensorBase.
@@ -524,45 +408,7 @@ export function kullbackleibler(a: TensorBase | Float64Array | Float32Array, b: 
  *  @returns The Jensen-Shannon distance between `a` and `b`.
  */
 export function jensenshannon(a: TensorBase | Float64Array | Float32Array, b: TensorBase | Float64Array | Float32Array): number {
-  if (!Module) {
-    throw new Error('WASM module not initialized');
-  }
-
-  const resolvedA = resolveInput(a);
-  const resolvedB = resolveInput(b);
-
-  if (resolvedA.length !== resolvedB.length) {
-    throw new Error(`Array length mismatch: ${resolvedA.length} !== ${resolvedB.length}`);
-  }
-
-  const n = resolvedA.length;
-  const isOnHeapA = resolvedA.buffer === Module.wasmMemory.buffer;
-  const isOnHeapB = resolvedB.buffer === Module.wasmMemory.buffer;
-  const aOff = isOnHeapA ? resolvedA.byteOffset : allocAndCopyResolved(resolvedA.buffer, resolvedA.byteOffset, resolvedA.byteLength);
-  const bOff = isOnHeapB ? resolvedB.byteOffset : allocAndCopyResolved(resolvedB.buffer, resolvedB.byteOffset, resolvedB.byteLength);
-
-  try {
-    const fnName = `_nk_jsd_${dtypeToString(resolvedA.typeInfo.dtype)}_best` as keyof EmscriptenModule;
-    const fn = Module[fnName] as any;
-
-    if (!fn || typeof fn !== 'function') {
-      throw missingKernelError(`Function ${fnName} not available in WASM module`);
-    }
-
-    checkStatus(fn(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(n), toWasmWord(resultPtr), cpus, toWasmWord(0)));
-
-    return readResult(resultPtr, resolvedA.typeInfo.resultType);
-  } finally {
-    if (!isOnHeapA) Module._free(aOff);
-    if (!isOnHeapB) Module._free(bOff);
-  }
-}
-
-function requireModule(): any {
-  if (!Module) {
-    throw new Error('WASM module not initialized');
-  }
-  return Module;
+  return distance('jensenshannon', a, b);
 }
 
 /** Which runtime a device belongs to, as the `nk_<kind>_*` C functions name it. */
@@ -613,24 +459,32 @@ export class Device {
  *  `gpus` and `any` groups to theirs, by {@link initWasm}. */
 export let Capability: Readonly<Record<string, bigint>>;
 
-/** `FinalizationRegistry` for {@link WasmDotsPackedMatrix} cleanup, from ES2021 and Node 14. */
+/** `FinalizationRegistry` for {@link DotsPackedMatrix} cleanup, from ES2021 and Node 14. */
 declare class FinalizationRegistry<T> { constructor(callback: (value: T) => void); register(target: object, value: T, token: object): void; unregister(token: object): void; }
 let packedRegistry: FinalizationRegistry<number> | null = null;
 
-/** Packed matrix that `dotsPack` wrote on the WASM heap, read there by the kernels without a copy.
- *  It keeps a heap offset, as growing the module's memory detaches every view of it. */
-export class WasmDotsPackedMatrix {
+/** Packed matrix on the WASM heap, read there by the kernels without a copy. It keeps a heap
+ *  offset, as growing the module's memory detaches every view of it. */
+export class DotsPackedMatrix {
   /** Heap offset of the pack, zero once `dispose()` freed it. */
   private heapPointer: number;
 
-  constructor(heapPointer: number, readonly byteLength: number, readonly dtype: DType) {
-    this.heapPointer = heapPointer;
+  readonly byteLength: number;
+
+  /**
+   *  @param pack - The bytes of an earlier pack to copy in, or a byte count to allocate.
+   *  @param dtype - Element dtype of the packed matrix.
+   */
+  constructor(pack: ArrayBuffer | number, readonly dtype: DType) {
+    this.byteLength = typeof pack === 'number' ? pack : pack.byteLength;
+    if (this.byteLength < 64) throw new RangeError('Packed buffer is shorter than its header');
+    this.heapPointer = typeof pack === 'number' ? allocate(pack) : allocAndCopy(pack, 0, pack.byteLength);
     if (!packedRegistry && typeof FinalizationRegistry !== 'undefined') {
       packedRegistry = new FinalizationRegistry((pointer: number) => {
         if (Module) Module._free(pointer);
       });
     }
-    packedRegistry?.register(this, heapPointer, this);
+    packedRegistry?.register(this, this.heapPointer, this);
   }
 
   /** Frees the pack at once; later calls with it throw. */
@@ -645,13 +499,12 @@ export class WasmDotsPackedMatrix {
   get shape(): DotsPackedShape { return dotsPackedShape(this); }
 
   toString(): string {
-    return `WasmDotsPackedMatrix(${dtypeToString(this.dtype)})`;
+    return `DotsPackedMatrix(${dtypeToString(this.dtype)})`;
   }
 }
 
-/** Heap offset of a pack, copying an `ArrayBuffer` pack in, which the caller then frees. */
-function packedPointer(packed: WasmDotsPackedMatrix | DotsPackedMatrix): number {
-  if (packed instanceof DotsPackedMatrix) return allocAndCopyResolved(packed.buffer, 0, packed.buffer.byteLength);
+/** Heap offset of a pack, or throws once it is disposed. */
+function packedPointer(packed: DotsPackedMatrix): number {
   const pointer = packed['heapPointer'];
   if (!pointer) throw new Error('Packed matrix is disposed');
   return pointer;
@@ -660,7 +513,7 @@ function packedPointer(packed: WasmDotsPackedMatrix | DotsPackedMatrix): number 
 /** Allocate WASM heap, copy matrix data, return pointer. Caller must free. */
 function allocAndCopyMatrix(matrix: Matrix): number {
   const byteLength = matrix.rows * matrix.rowStride;
-  return allocAndCopyResolved(matrix.buffer, matrix.byteOffset, byteLength);
+  return allocAndCopy(matrix.buffer, matrix.byteOffset, byteLength);
 }
 
 /**
@@ -672,77 +525,62 @@ function allocAndCopyMatrix(matrix: Matrix): number {
  *  @returns The byte count of the packed buffer.
  */
 export function dotsPackedSize(columns: number, depth: number, dtype: DType): number {
-  if (!Module) throw new Error('WASM module not initialized');
+  const module = requireModule();
 
-  const fnName = `_nk_dots_pack_size_${dtypeToString(dtype)}_best`;
-  const fn = Module[fnName] as any;
-  if (!fn || typeof fn !== 'function') {
-    throw missingKernelError(`Function ${fnName} not available in WASM module`);
-  }
+  const kernel = requireKernel(`_nk_dots_pack_size_${dtypeToString(dtype)}_best`);
   // The record holds a host and a device shape of three words each
-  const packSizePtr = Module._malloc(6 * wasmWordBytes);
-  if (!packSizePtr) throw new RangeError('Unable to allocate the pack size record');
+  const packSizePtr = allocate(6 * wasmWordBytes);
   try {
-    checkStatus(fn(toWasmWord(columns), toWasmWord(depth), cpus, toWasmWord(packSizePtr)));
+    checkStatus(kernel(toWasmWord(columns), toWasmWord(depth), toWasmWord(packSizePtr), cpus));
     return readWasmWord(packSizePtr + 3 * wasmWordBytes);
   } finally {
-    Module._free(packSizePtr);
+    module._free(packSizePtr);
   }
 }
 
 /** Reads a packed matrix's __[columns,depth]__ back from its self-describing header. */
-function dotsPackedShape(packed: WasmDotsPackedMatrix | DotsPackedMatrix): DotsPackedShape {
-  if (!Module) throw new Error('WASM module not initialized');
+function dotsPackedShape(packed: DotsPackedMatrix): DotsPackedShape {
+  const module = requireModule();
 
-  const fnName = `_nk_dots_packed_shape_${dtypeToString(packed.dtype)}_best`;
-  const fn = Module[fnName] as any;
-  if (!fn || typeof fn !== 'function') {
-    throw missingKernelError(`Function ${fnName} not available in WASM module`);
-  }
+  const kernel = requireKernel(`_nk_dots_packed_shape_${dtypeToString(packed.dtype)}_best`);
 
   const pointer = packedPointer(packed);
-  const outPtr = Module._malloc(2 * wasmWordBytes);
+  const outPtr = allocate(2 * wasmWordBytes);
   try {
-    checkStatus(fn(toWasmWord(pointer), toWasmWord(outPtr), toWasmWord(outPtr + wasmWordBytes), cpus, toWasmWord(0)));
+    checkStatus(kernel(toWasmWord(pointer), toWasmWord(outPtr), toWasmWord(outPtr + wasmWordBytes), cpus, toWasmWord(0)));
     return { columns: readWasmWord(outPtr), depth: readWasmWord(outPtr + wasmWordBytes) };
   } finally {
-    Module._free(outPtr);
-    if (packed instanceof DotsPackedMatrix) Module._free(pointer);
+    module._free(outPtr);
   }
 }
 
 /** Packs @p matrix through `_nk_<packPrefix>_<dtype>_best` as @p columns vectors of @p depth. */
-function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: number): WasmDotsPackedMatrix {
-  if (!Module) throw new Error('WASM module not initialized');
+function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: number): DotsPackedMatrix {
+  const module = requireModule();
 
-  const dtypeStr = dtypeToString(matrix.dtype);
-  const packFnName = `_nk_${packPrefix}_${dtypeStr}_best`;
-  const packFn = Module[packFnName] as any;
-  if (!packFn) {
-    throw missingKernelError(`Pack functions not available for dtype ${dtypeStr}`);
-  }
+  const kernel = requireKernel(`_nk_${packPrefix}_${dtypeToString(matrix.dtype)}_best`);
 
-  const packedByteCount = dotsPackedSize(columns, depth, matrix.dtype);
-  const packedPtr = Module._malloc(packedByteCount);
-  const matrixPtr = allocAndCopyMatrix(matrix);
+  const packed = new DotsPackedMatrix(dotsPackedSize(columns, depth, matrix.dtype), matrix.dtype);
+  let matrixPtr = 0;
 
   try {
-    checkStatus(packFn(
+    matrixPtr = allocAndCopyMatrix(matrix);
+    checkStatus(kernel(
       toWasmWord(matrixPtr),
       toWasmWord(columns), toWasmWord(depth),
       toWasmWord(matrix.rowStride),
-      toWasmWord(packedPtr),
+      toWasmWord(packedPointer(packed)),
       toWasmWord(0), toWasmWord(columns),
       cpus, toWasmWord(0),
     ));
   } catch (error) {
-    Module._free(packedPtr);
+    packed.dispose();
     throw error;
   } finally {
-    Module._free(matrixPtr);
+    module._free(matrixPtr);
   }
 
-  return new WasmDotsPackedMatrix(packedPtr, packedByteCount, matrix.dtype);
+  return packed;
 }
 
 /**
@@ -750,7 +588,7 @@ function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: nu
  *  @param matrix - The matrix to pack, __[rows,columns]__ shaped.
  *  @returns The packed matrix, sized via `dotsPackedSize`.
  */
-export function dotsPack(matrix: Matrix): WasmDotsPackedMatrix {
+export function dotsPack(matrix: Matrix): DotsPackedMatrix {
   return wasmPack('dots_pack', matrix, matrix.rows, matrix.columns);
 }
 
@@ -760,37 +598,31 @@ export function dotsPack(matrix: Matrix): WasmDotsPackedMatrix {
  *  @param matrix - The matrix whose transpose to pack, __[depth,columns]__ shaped.
  *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackedSize`.
  */
-export function dotsPackTransposed(matrix: Matrix): WasmDotsPackedMatrix {
+export function dotsPackTransposed(matrix: Matrix): DotsPackedMatrix {
   return wasmPack('dots_pack_transposed', matrix, matrix.columns, matrix.rows);
 }
 
-function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matrix, packed: WasmDotsPackedMatrix | DotsPackedMatrix, out?: Matrix): Matrix {
-  if (!Module) throw new Error('WASM module not initialized');
+function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
+  const module = requireModule();
 
   const outDType = outputDType(family, a.dtype);
-  if (!out) {
-    out = new Matrix(a.rows, packed.shape.columns, outDType);
-  }
+  out ??= new Matrix(a.rows, packed.shape.columns, outDType);
   if (packed.dtype !== a.dtype || out.dtype !== outDType || out.rows !== a.rows)
     throw new Error('Incompatible packed matrix dtype or output shape');
-  const packedBytes = packed instanceof DotsPackedMatrix ? packed.buffer.byteLength : packed.byteLength;
-  if (packedBytes < dotsPackedSize(out.columns, a.columns, packed.dtype))
+  if (packed.byteLength < dotsPackedSize(out.columns, a.columns, packed.dtype))
     throw new RangeError('Packed buffer is too short');
 
-  const dtypeStr = dtypeToString(a.dtype);
-  const fnName = `_nk_${metricPrefix}_${dtypeStr}_best`;
-  const fn = Module[fnName] as any;
-  if (!fn || typeof fn !== 'function') {
-    throw missingKernelError(`Function ${fnName} not available in WASM module`);
-  }
+  const kernel = requireKernel(`_nk_${metricPrefix}_${dtypeToString(a.dtype)}_best`);
 
   const pointer = packedPointer(packed);
   const resultByteLength = out.rows * out.rowStride;
-  const aPtr = allocAndCopyMatrix(a);
-  const resultPtr = Module._malloc(resultByteLength);
+  let aPtr = 0, resultPtr = 0;
 
   try {
-    checkStatus(fn(
+    aPtr = allocAndCopyMatrix(a);
+    // Copied in, as the kernels leave the padding and the rows out of range untouched
+    resultPtr = allocAndCopyMatrix(out);
+    checkStatus(kernel(
       toWasmWord(aPtr), toWasmWord(pointer), toWasmWord(resultPtr),
       toWasmWord(a.rows), toWasmWord(out.columns), toWasmWord(a.columns),
       toWasmWord(a.rowStride), toWasmWord(out.rowStride),
@@ -799,39 +631,34 @@ function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matr
     ));
 
     // Copy result back
-    const outArray = new Uint8Array(out.buffer, out.byteOffset, resultByteLength);
-    outArray.set(HEAPU8.subarray(resultPtr, resultPtr + resultByteLength));
+    viewBytes(out.buffer, out.byteOffset, resultByteLength)
+      .set(HEAPU8.subarray(resultPtr, resultPtr + resultByteLength));
   } finally {
-    if (packed instanceof DotsPackedMatrix) Module._free(pointer);
-    Module._free(aPtr);
-    Module._free(resultPtr);
+    module._free(aPtr);
+    module._free(resultPtr);
   }
 
   return out;
 }
 
 function wasmSymmetricOperation(metricPrefix: string, family: KernelFamily, vectors: Matrix, out?: Matrix, rowsBegin = 0, rowsEnd?: number): Matrix {
-  if (!Module) throw new Error('WASM module not initialized');
+  const module = requireModule();
 
   const resolvedRowsEnd = rowsEnd ?? vectors.rows;
   const outDType = outputDType(family, vectors.dtype);
-  if (!out) {
-    out = new Matrix(vectors.rows, vectors.rows, outDType);
-  }
+  out ??= new Matrix(vectors.rows, vectors.rows, outDType);
+  requireMatrix(out, outDType, vectors.rows, vectors.rows);
 
-  const dtypeStr = dtypeToString(vectors.dtype);
-  const fnName = `_nk_${metricPrefix}_${dtypeStr}_best`;
-  const fn = Module[fnName] as any;
-  if (!fn || typeof fn !== 'function') {
-    throw missingKernelError(`Function ${fnName} not available in WASM module`);
-  }
+  const kernel = requireKernel(`_nk_${metricPrefix}_${dtypeToString(vectors.dtype)}_best`);
 
-  const resultByteLength = out.rows * out.columns * out.bytesPerElement;
-  const vectorsPtr = allocAndCopyMatrix(vectors);
-  const resultPtr = Module._malloc(resultByteLength);
+  const resultByteLength = out.rows * out.rowStride;
+  let vectorsPtr = 0, resultPtr = 0;
 
   try {
-    checkStatus(fn(
+    vectorsPtr = allocAndCopyMatrix(vectors);
+    // Copied in, as the kernels leave the padding and the rows out of range untouched
+    resultPtr = allocAndCopyMatrix(out);
+    checkStatus(kernel(
       toWasmWord(vectorsPtr),
       toWasmWord(vectors.rows), toWasmWord(vectors.columns),
       toWasmWord(vectors.rowStride),
@@ -842,11 +669,11 @@ function wasmSymmetricOperation(metricPrefix: string, family: KernelFamily, vect
     ));
 
     // Copy result back
-    const outArray = new Uint8Array(out.buffer, out.byteOffset, resultByteLength);
-    outArray.set(HEAPU8.subarray(resultPtr, resultPtr + resultByteLength));
+    viewBytes(out.buffer, out.byteOffset, resultByteLength)
+      .set(HEAPU8.subarray(resultPtr, resultPtr + resultByteLength));
   } finally {
-    Module._free(vectorsPtr);
-    Module._free(resultPtr);
+    module._free(vectorsPtr);
+    module._free(resultPtr);
   }
 
   return out;
@@ -859,7 +686,7 @@ function wasmSymmetricOperation(metricPrefix: string, family: KernelFamily, vect
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function dotsPacked(a: Matrix, packed: WasmDotsPackedMatrix | DotsPackedMatrix, out?: Matrix): Matrix {
+export function dotsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
   return wasmPackedOperation('dots_packed', 'dots', a, packed, out);
 }
 
@@ -874,39 +701,37 @@ export function dotsPacked(a: Matrix, packed: WasmDotsPackedMatrix | DotsPackedM
  *      __[columns,depth]__.
  *  @returns The gradients of `a` and `b`: the given ones, otherwise newly allocated Matrices.
  */
-export function dotsPackedGradients(a: Matrix, bTransposed: WasmDotsPackedMatrix | DotsPackedMatrix, cGradient: Matrix, out?: { aGradient?: Matrix; bGradient?: Matrix }): { aGradient: Matrix; bGradient: Matrix } {
-  if (!Module) throw new Error('WASM module not initialized');
+export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cGradient: Matrix, out?: { aGradient?: Matrix; bGradient?: Matrix }): { aGradient: Matrix; bGradient: Matrix } {
+  const module = requireModule();
   const { columns: depth, depth: columns } = bTransposed.shape;
   if (a.dtype !== bTransposed.dtype || a.columns !== depth) {
     throw new Error(`a must have the dtype and ${depth} columns of the transposed pack`);
   }
-  if (cGradient.dtype !== DType.F32 || cGradient.rows !== a.rows || cGradient.columns !== columns) {
-    throw new Error(`cGradient must be a float32 [${a.rows},${columns}] Matrix`);
-  }
+  requireMatrix(cGradient, DType.F32, a.rows, columns);
   const dtypeStr = dtypeToString(a.dtype);
-  const dotsFn = Module[`_nk_dots_packed_${dtypeStr}_best`] as any;
-  const gradientsFn = Module[`_nk_dots_packed_gradients_${dtypeStr}_best`] as any;
-  const workspaceFn = Module[`_nk_dots_packed_gradients_workspace_${dtypeStr}_best`] as any;
-  if (!dotsFn || !gradientsFn || !workspaceFn) {
-    throw missingKernelError(`dotsPackedGradients not available for dtype ${dtypeStr}`);
-  }
+  const dotsFn = requireKernel(`_nk_dots_packed_${dtypeStr}_best`);
+  const gradientsFn = requireKernel(`_nk_dots_packed_gradients_${dtypeStr}_best`);
+  const workspaceFn = requireKernel(`_nk_dots_packed_gradients_workspace_${dtypeStr}_best`);
   const aGradient = out?.aGradient ?? new Matrix(a.rows, depth, DType.F32);
   const bGradient = out?.bGradient ?? new Matrix(columns, depth, DType.F32);
+  requireMatrix(aGradient, DType.F32, a.rows, depth);
+  requireMatrix(bGradient, DType.F32, columns, depth);
   const rows = a.rows;
   const narrowedStride = columns * a.bytesPerElement, outputRowBytes = depth * 4;
 
   const packedPtr = packedPointer(bTransposed);
-  const aPtr = allocAndCopyMatrix(a);
-  const cGradientPtr = allocAndCopyMatrix(cGradient);
-  const narrowedPtr = Module._malloc(rows * narrowedStride);
-  const aGradientPtr = Module._malloc(rows * outputRowBytes);
-  const bGradientPtr = Module._malloc(columns * outputRowBytes);
-  // An `nk_workspace_t` of a host and a device shape, three `nk_size_t` each.
-  const workspaceRecordPtr = Module._malloc(6 * wasmWordBytes);
-  let workspaceAllocationPtr = 0;
+  const owned: number[] = [];
+  const own = (pointer: number): number => { owned.push(pointer); return pointer; };
   try {
+    const aPtr = own(allocAndCopyMatrix(a));
+    const cGradientPtr = own(allocAndCopyMatrix(cGradient));
+    const narrowedPtr = own(allocate(rows * narrowedStride));
+    const aGradientPtr = own(allocate(rows * outputRowBytes));
+    const bGradientPtr = own(allocate(columns * outputRowBytes));
+    // An `nk_workspace_t` of a host and a device shape, three `nk_size_t` each.
+    const workspaceRecordPtr = own(allocate(6 * wasmWordBytes));
     for (let row = 0; row < rows; ++row)
-      checkStatus(Module._nk_cast_best(
+      checkStatus(module._nk_cast_best(
         toWasmWord(cGradientPtr + row * cGradient.rowStride), DType.F32,
         toWasmWord(narrowedPtr + row * narrowedStride), a.dtype,
         toWasmWord(columns), cpus, toWasmWord(0),
@@ -922,8 +747,9 @@ export function dotsPackedGradients(a: Matrix, bTransposed: WasmDotsPackedMatrix
       toWasmWord(rows), toWasmWord(columns), toWasmWord(depth), toWasmWord(workspaceRecordPtr), cpus, toWasmWord(0),
     ));
     const workspaceBytes = readWasmWord(workspaceRecordPtr + 3 * wasmWordBytes), workspaceAlignment = 64;
-    if (workspaceBytes) workspaceAllocationPtr = Module._malloc(workspaceBytes + workspaceAlignment - 1);
-    const workspacePtr = workspaceBytes ? Math.ceil(workspaceAllocationPtr / workspaceAlignment) * workspaceAlignment : 0;
+    const workspacePtr = workspaceBytes
+      ? Math.ceil(own(allocate(workspaceBytes + workspaceAlignment - 1)) / workspaceAlignment) * workspaceAlignment
+      : 0;
     checkStatus(gradientsFn(
       toWasmWord(cGradientPtr), toWasmWord(aPtr), toWasmWord(bGradientPtr),
       toWasmWord(rows), toWasmWord(columns), toWasmWord(depth),
@@ -933,13 +759,10 @@ export function dotsPackedGradients(a: Matrix, bTransposed: WasmDotsPackedMatrix
     ));
     for (const [target, sourcePtr, count] of [[aGradient, aGradientPtr, rows], [bGradient, bGradientPtr, columns]] as const)
       for (let row = 0; row < count; ++row)
-        new Uint8Array(target.buffer, target.byteOffset + row * target.rowStride, outputRowBytes)
+        viewBytes(target.buffer, target.byteOffset + row * target.rowStride, outputRowBytes)
           .set(HEAPU8.subarray(sourcePtr + row * outputRowBytes, sourcePtr + (row + 1) * outputRowBytes));
   } finally {
-    for (const ptr of [aPtr, cGradientPtr, narrowedPtr, aGradientPtr, bGradientPtr, workspaceRecordPtr])
-      Module._free(ptr);
-    if (bTransposed instanceof DotsPackedMatrix) Module._free(packedPtr);
-    if (workspaceAllocationPtr) Module._free(workspaceAllocationPtr);
+    for (const pointer of owned) module._free(pointer);
   }
   return { aGradient, bGradient };
 }
@@ -951,7 +774,7 @@ export function dotsPackedGradients(a: Matrix, bTransposed: WasmDotsPackedMatrix
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function angularsPacked(a: Matrix, packed: WasmDotsPackedMatrix | DotsPackedMatrix, out?: Matrix): Matrix {
+export function angularsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
   return wasmPackedOperation('angulars_packed', 'angulars', a, packed, out);
 }
 
@@ -962,7 +785,7 @@ export function angularsPacked(a: Matrix, packed: WasmDotsPackedMatrix | DotsPac
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function euclideansPacked(a: Matrix, packed: WasmDotsPackedMatrix | DotsPackedMatrix, out?: Matrix): Matrix {
+export function euclideansPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
   return wasmPackedOperation('euclideans_packed', 'euclideans', a, packed, out);
 }
 

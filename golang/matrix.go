@@ -18,8 +18,9 @@ import (
 // once. Create it with [NewWorkerPool], reuse it across calls, and release it with
 // [WorkerPool.Close].
 type WorkerPool struct {
-	tasks []chan func()
-	done  sync.WaitGroup
+	tasks   []chan func(configured error)
+	done    sync.WaitGroup
+	closing sync.Once
 }
 
 // NewWorkerPool starts n pinned workers, or GOMAXPROCS workers when n is not positive.
@@ -27,19 +28,20 @@ func NewWorkerPool(n int) *WorkerPool {
 	if n <= 0 {
 		n = runtime.GOMAXPROCS(0)
 	}
-	p := &WorkerPool{tasks: make([]chan func(), n)}
+	p := &WorkerPool{tasks: make([]chan func(error), n)}
 	for i := range p.tasks {
-		p.tasks[i] = make(chan func())
+		p.tasks[i] = make(chan func(error))
 		p.done.Add(1)
-		go func(ch chan func()) {
+		go func(ch chan func(error)) {
 			defer p.done.Done()
 			runtime.LockOSThread()
 			defer runtime.UnlockOSThread()
-			var enabled C.nk_capability_t
-			C.nk_capabilities_enabled_cpu(&enabled)
-			C.nk_configure_thread_cpu(enabled)
+			enabled, err := CPU().CapabilitiesEnabled()
+			if err == nil {
+				err = statusError(C.nk_configure_thread_cpu(C.nk_capability_t(enabled)))
+			}
 			for fn := range ch {
-				fn()
+				fn(err)
 			}
 		}(p.tasks[i])
 	}
@@ -49,11 +51,13 @@ func NewWorkerPool(n int) *WorkerPool {
 // Size returns the number of workers in the pool.
 func (p *WorkerPool) Size() int { return len(p.tasks) }
 
-// Close stops every worker and waits for it to exit.
+// Close stops every worker and waits for it to exit. Closing again does nothing.
 func (p *WorkerPool) Close() {
-	for _, ch := range p.tasks {
-		close(ch)
-	}
+	p.closing.Do(func() {
+		for _, ch := range p.tasks {
+			close(ch)
+		}
+	})
 	p.done.Wait()
 }
 
@@ -72,9 +76,12 @@ func (p *WorkerPool) run(totalRows int, fn func(lo, hi int) error) error {
 			break
 		}
 		wg.Add(1)
-		p.tasks[w] <- func() {
+		p.tasks[w] <- func(configured error) {
 			defer wg.Done()
-			errs[w] = fn(lo, hi)
+			errs[w] = configured
+			if configured == nil {
+				errs[w] = fn(lo, hi)
+			}
 		}
 	}
 	wg.Wait()

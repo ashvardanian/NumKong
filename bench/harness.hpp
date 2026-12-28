@@ -90,11 +90,11 @@
 
 #include "numkong/capabilities.h" // `nk_capabilities_name`, `NUMKONG_VERSION_MAJOR`
 #include "numkong/types.hpp"      // `f32_t`
-#include "numkong/memory.hpp"     // `aligned_allocator`
+#include "numkong/memory.hpp"     // `heap_allocator`
 #include "numkong/tensor.hpp"     // `row`
 #include "numkong/devices.hpp"    // `nk::cuda_stream_t`
-#include "numkong/cast.hpp"    // `nk::cast`
-#include "numkong/random.hpp"  // `fill_uniform`
+#include "numkong/cast.hpp"       // `nk::cast`
+#include "numkong/random.hpp"     // `fill_uniform`
 
 #include "settings.hpp" // `common_settings_t`, `split_mix_generator_t`, `read_*_setting`
 

@@ -135,15 +135,15 @@ func newDotsPackedMatrix(dtype C.nk_dtype_t, b unsafe.Pointer, length, columns, 
 	status := C.nk_status_t(C.nk_missing_kernel_k)
 	switch dtype {
 	case C.nk_f64_k:
-		status = C.nk_dots_pack_size_f64_best(n, k, C.nk_cap_cpus_k, &workspace)
+		status = C.nk_dots_pack_size_f64_best(n, k, &workspace, C.nk_cap_cpus_k)
 	case C.nk_f32_k:
-		status = C.nk_dots_pack_size_f32_best(n, k, C.nk_cap_cpus_k, &workspace)
+		status = C.nk_dots_pack_size_f32_best(n, k, &workspace, C.nk_cap_cpus_k)
 	case C.nk_i8_k:
-		status = C.nk_dots_pack_size_i8_best(n, k, C.nk_cap_cpus_k, &workspace)
+		status = C.nk_dots_pack_size_i8_best(n, k, &workspace, C.nk_cap_cpus_k)
 	case C.nk_u8_k:
-		status = C.nk_dots_pack_size_u8_best(n, k, C.nk_cap_cpus_k, &workspace)
+		status = C.nk_dots_pack_size_u8_best(n, k, &workspace, C.nk_cap_cpus_k)
 	case C.nk_u1_k:
-		status = C.nk_dots_pack_size_u1_best(n, k, C.nk_cap_cpus_k, &workspace)
+		status = C.nk_dots_pack_size_u1_best(n, k, &workspace, C.nk_cap_cpus_k)
 	}
 	if err := statusError(status); err != nil {
 		return DotsPackedMatrix{}, err
@@ -196,11 +196,11 @@ func newDotsPackedMatrixTransposed(dtype C.nk_dtype_t, b unsafe.Pointer, length,
 	status := C.nk_status_t(C.nk_missing_kernel_k)
 	switch dtype {
 	case C.nk_f32_k:
-		status = C.nk_dots_pack_size_f32_best(n, k, C.nk_cap_cpus_k, &workspace)
+		status = C.nk_dots_pack_size_f32_best(n, k, &workspace, C.nk_cap_cpus_k)
 	case C.nk_bf16_k:
-		status = C.nk_dots_pack_size_bf16_best(n, k, C.nk_cap_cpus_k, &workspace)
+		status = C.nk_dots_pack_size_bf16_best(n, k, &workspace, C.nk_cap_cpus_k)
 	case C.nk_f16_k:
-		status = C.nk_dots_pack_size_f16_best(n, k, C.nk_cap_cpus_k, &workspace)
+		status = C.nk_dots_pack_size_f16_best(n, k, &workspace, C.nk_cap_cpus_k)
 	}
 	if err := statusError(status); err != nil {
 		return DotsPackedMatrix{}, err

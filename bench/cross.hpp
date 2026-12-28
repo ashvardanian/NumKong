@@ -200,11 +200,11 @@ inline double jaccard_f64(double const *first, double const *second, std::size_t
  *  failed comes back empty. */
 template <nk_dtype_t input_dtype_, typename backend_type_>
 std::array<nk::tensor<typename nk::type_for<input_dtype_>::type,
-                      nk::aligned_allocator<typename nk::type_for<input_dtype_>::type>, 2>,
+                      nk::heap_allocator<typename nk::type_for<input_dtype_>::type>, 2>,
            2>
 random_matrices(std::uint64_t seed, std::size_t rows, std::size_t columns, std::size_t depth) {
     using input_t = typename nk::type_for<input_dtype_>::type;
-    using matrix_t = nk::tensor<input_t, nk::aligned_allocator<input_t>, 2>;
+    using matrix_t = nk::tensor<input_t, nk::heap_allocator<input_t>, 2>;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<input_t>();
     std::size_t const row_values = nk::divide_round_up(depth, dimensions_per_value);
     std::size_t const a_stride_values = backend_type_::row_stride(row_values * sizeof(input_t)) / sizeof(input_t);

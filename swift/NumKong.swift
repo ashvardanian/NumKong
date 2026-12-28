@@ -30,22 +30,24 @@ public final class HaversinesPackedMatrix: @unchecked Sendable {
     }
 
     /// Lends the packed bytes, header included, to `body`.
-    public func withBytes<Result>(_ body: (RawSpan) throws -> Result) rethrows -> Result {
+    public func withBytes<Result, Failure: Swift.Error>(
+        _ body: (RawSpan) throws(Failure) -> Result
+    ) throws(Failure) -> Result {
         try body(UnsafeRawBufferPointer(storage).bytes)
     }
 
     /// Packs the points at `latitudes` and `longitudes`, in radians, one value per point in each.
-    public convenience init(latitudes: Span<Float64>, longitudes: Span<Float64>) throws {
+    public convenience init(latitudes: Span<Float64>, longitudes: Span<Float64>) throws(Error) {
         guard latitudes.count > 0 && latitudes.count == longitudes.count else {
             throw fail(.unexpectedDimensions, "latitudes and longitudes must hold the same positive count")
         }
         let capabilities = Capabilities.cpus.native
         var workspace = nk_workspace_t()
-        try _nkCheck(nk_haversines_pack_size_f64_best(nk_size_t(latitudes.count), capabilities, &workspace))
+        try _nkCheck(nk_haversines_pack_size_f64_best(nk_size_t(latitudes.count), &workspace, capabilities))
         let bytes = Int(workspace.device.fastest_bytes)
         self.init(storage: .allocate(byteCount: bytes, alignment: Int(nk_default_alignment_k)))
-        try latitudes.withUnsafeBufferPointer { latitudes in
-            try longitudes.withUnsafeBufferPointer { longitudes in
+        try latitudes.withUnsafeBufferPointer { (latitudes) throws(Error) in
+            try longitudes.withUnsafeBufferPointer { (longitudes) throws(Error) in
                 try _nkCheck(
                     nk_haversines_pack_f64_best(
                         latitudes.baseAddress, longitudes.baseAddress, nk_size_t(latitudes.count),
@@ -56,16 +58,17 @@ public final class HaversinesPackedMatrix: @unchecked Sendable {
 
     /// The packed point count, read from the buffer's self-describing header.
     public var shape: GeospatialPackedShape {
-        get throws {
+        get throws(Error) {
             var points: nk_size_t = 0
-            try _nkCheck(nk_haversines_packed_shape_f64_best(storage.baseAddress, &points, Capabilities.cpus.native, nil))
+            try _nkCheck(
+                nk_haversines_packed_shape_f64_best(storage.baseAddress, &points, Capabilities.cpus.native, nil))
             return GeospatialPackedShape(points: Int(points))
         }
     }
 
     /// Computes great-circle distances in meters from every point of `self` to every point of
     /// `columns`, owning the result.
-    public func haversinesPacked(_ columns: HaversinesPackedMatrix) throws -> Tensor<Float64> {
+    public func haversinesPacked(_ columns: HaversinesPackedMatrix) throws(Error) -> Tensor<Float64> {
         let result = try Tensor<Float64>._zeroInitialized(rows: shape.points, columns: columns.shape.points)
         var resultSpan = result.span
         try NumKong.haversinesPacked(self, columns, &resultSpan)
@@ -77,7 +80,7 @@ public final class HaversinesPackedMatrix: @unchecked Sendable {
 /// into `result`, one row per point of `rows`.
 public func haversinesPacked(
     _ rows: HaversinesPackedMatrix, _ columns: HaversinesPackedMatrix, _ result: inout MatrixSpan<Float64>
-) throws {
+) throws(Error) {
     try _nkValidateMatrixSpan(result)
     try _nkCheck(
         nk_haversines_packed_f64_best(
@@ -101,22 +104,24 @@ public final class VincentysPackedMatrix: @unchecked Sendable {
     }
 
     /// Lends the packed bytes, header included, to `body`.
-    public func withBytes<Result>(_ body: (RawSpan) throws -> Result) rethrows -> Result {
+    public func withBytes<Result, Failure: Swift.Error>(
+        _ body: (RawSpan) throws(Failure) -> Result
+    ) throws(Failure) -> Result {
         try body(UnsafeRawBufferPointer(storage).bytes)
     }
 
     /// Packs the points at `latitudes` and `longitudes`, in radians, one value per point in each.
-    public convenience init(latitudes: Span<Float64>, longitudes: Span<Float64>) throws {
+    public convenience init(latitudes: Span<Float64>, longitudes: Span<Float64>) throws(Error) {
         guard latitudes.count > 0 && latitudes.count == longitudes.count else {
             throw fail(.unexpectedDimensions, "latitudes and longitudes must hold the same positive count")
         }
         let capabilities = Capabilities.cpus.native
         var workspace = nk_workspace_t()
-        try _nkCheck(nk_vincentys_pack_size_f64_best(nk_size_t(latitudes.count), capabilities, &workspace))
+        try _nkCheck(nk_vincentys_pack_size_f64_best(nk_size_t(latitudes.count), &workspace, capabilities))
         let bytes = Int(workspace.device.fastest_bytes)
         self.init(storage: .allocate(byteCount: bytes, alignment: Int(nk_default_alignment_k)))
-        try latitudes.withUnsafeBufferPointer { latitudes in
-            try longitudes.withUnsafeBufferPointer { longitudes in
+        try latitudes.withUnsafeBufferPointer { (latitudes) throws(Error) in
+            try longitudes.withUnsafeBufferPointer { (longitudes) throws(Error) in
                 try _nkCheck(
                     nk_vincentys_pack_f64_best(
                         latitudes.baseAddress, longitudes.baseAddress, nk_size_t(latitudes.count),
@@ -127,16 +132,17 @@ public final class VincentysPackedMatrix: @unchecked Sendable {
 
     /// The packed point count, read from the buffer's self-describing header.
     public var shape: GeospatialPackedShape {
-        get throws {
+        get throws(Error) {
             var points: nk_size_t = 0
-            try _nkCheck(nk_vincentys_packed_shape_f64_best(storage.baseAddress, &points, Capabilities.cpus.native, nil))
+            try _nkCheck(
+                nk_vincentys_packed_shape_f64_best(storage.baseAddress, &points, Capabilities.cpus.native, nil))
             return GeospatialPackedShape(points: Int(points))
         }
     }
 
     /// Computes Vincenty geodesic distances in meters from every point of `self` to every point of
     /// `columns`, owning the result.
-    public func vincentysPacked(_ columns: VincentysPackedMatrix) throws -> Tensor<Float64> {
+    public func vincentysPacked(_ columns: VincentysPackedMatrix) throws(Error) -> Tensor<Float64> {
         let result = try Tensor<Float64>._zeroInitialized(rows: shape.points, columns: columns.shape.points)
         var resultSpan = result.span
         try NumKong.vincentysPacked(self, columns, &resultSpan)
@@ -148,7 +154,7 @@ public final class VincentysPackedMatrix: @unchecked Sendable {
 /// `columns` into `result`, one row per point of `rows`.
 public func vincentysPacked(
     _ rows: VincentysPackedMatrix, _ columns: VincentysPackedMatrix, _ result: inout MatrixSpan<Float64>
-) throws {
+) throws(Error) {
     try _nkValidateMatrixSpan(result)
     try _nkCheck(
         nk_vincentys_packed_f64_best(
@@ -249,7 +255,7 @@ public enum DeviceKind: Sendable {
 public enum Status: Int32, Sendable {
     case badAllocation = -10
     case unexpectedDimensions = -15
-    case missingGpu = -16
+    case missingGPU = -16
     case deviceCodeMismatch = -17
     case deviceMemoryMismatch = -18
     case missingKernel = -19
@@ -298,9 +304,9 @@ public struct Device: Sendable, Equatable {
 
     /// Device `ordinal` of `kind`.
     /// - Throws: ``Error`` past the last device of `kind`.
-    public init(kind: DeviceKind, ordinal: Int) throws {
+    public init(kind: DeviceKind, ordinal: Int) throws(Error) {
         guard ordinal >= 0, ordinal < (try Device.count(kind)) else {
-            throw fail(.missingGpu, "no \(kind) device \(ordinal)")
+            throw fail(.missingGPU, "no \(kind) device \(ordinal)")
         }
         self.init(kind: kind, unchecked: ordinal)
     }
@@ -308,7 +314,7 @@ public struct Device: Sendable, Equatable {
     /// How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts,
     /// zero without one.
     /// - Throws: ``Error`` when the runtime can't be queried.
-    public static func count(_ kind: DeviceKind) throws -> Int {
+    public static func count(_ kind: DeviceKind) throws(Error) -> Int {
         var count: nk_size_t = 1
         var status = nk_success_k
         switch kind {
@@ -322,56 +328,58 @@ public struct Device: Sendable, Equatable {
         return Int(count)
     }
 
+    /// The mask that the query of this device's kind writes.
+    private func query(
+        _ cpu: (UnsafeMutablePointer<nk_capability_t>?) -> nk_status_t, _ cuda: GPUQuery, _ rocm: GPUQuery,
+        _ metal: GPUQuery
+    ) throws(Error) -> Capabilities {
+        var mask: nk_capability_t = 0
+        let device = nk_size_t(ordinal)
+        switch kind {
+        case .cpu: try _nkCheck(cpu(&mask))
+        case .cuda: try _nkCheck(cuda(device, &mask))
+        case .rocm: try _nkCheck(rocm(device, &mask))
+        case .metal: try _nkCheck(metal(device, &mask))
+        }
+        return Capabilities(rawValue: UInt64(mask))
+    }
+
+    private typealias GPUQuery = (nk_size_t, UnsafeMutablePointer<nk_capability_t>?) -> nk_status_t
+
     /// What this device runs, whether or not this binary holds kernels for it.
     public var capabilitiesDetected: Capabilities {
-        get throws {
-            var mask: nk_capability_t = 0
-            let device = nk_size_t(ordinal)
-            switch kind {
-            case .cpu: try _nkCheck(nk_capabilities_detected_cpu(&mask))
-            case .cuda: try _nkCheck(nk_capabilities_detected_cuda(device, &mask))
-            case .rocm: try _nkCheck(nk_capabilities_detected_rocm(device, &mask))
-            case .metal: try _nkCheck(nk_capabilities_detected_metal(device, &mask))
-            }
-            return Capabilities(rawValue: UInt64(mask))
+        get throws(Error) {
+            try query(
+                nk_capabilities_detected_cpu, nk_capabilities_detected_cuda,
+                nk_capabilities_detected_rocm, nk_capabilities_detected_metal)
         }
     }
 
     /// What this binary holds kernels for, on a GPU only the code this one runs, whether or not it
-    /// offers them; empty past the last device.
+    /// offers them.
     public var capabilitiesCompiled: Capabilities {
-        var mask: nk_capability_t = 0
-        let device = nk_size_t(ordinal)
-        switch kind {
-        case .cpu: _ = nk_capabilities_compiled_cpu(&mask)
-        case .cuda: _ = nk_capabilities_compiled_cuda(device, &mask)
-        case .rocm: _ = nk_capabilities_compiled_rocm(device, &mask)
-        case .metal: _ = nk_capabilities_compiled_metal(device, &mask)
+        get throws(Error) {
+            try query(
+                nk_capabilities_compiled_cpu, nk_capabilities_compiled_cuda,
+                nk_capabilities_compiled_rocm, nk_capabilities_compiled_metal)
         }
-        return Capabilities(rawValue: UInt64(mask))
     }
 
     /// What this device's kernel calls run within: ``capabilitiesDetected`` and
     /// ``capabilitiesCompiled`` at once. On the CPU the library settles it as it loads, and it always
     /// contains ``Capabilities/serial``.
     public var capabilitiesEnabled: Capabilities {
-        get throws {
-            var mask: nk_capability_t = 0
-            let device = nk_size_t(ordinal)
-            switch kind {
-            case .cpu: try _nkCheck(nk_capabilities_enabled_cpu(&mask))
-            case .cuda: try _nkCheck(nk_capabilities_enabled_cuda(device, &mask))
-            case .rocm: try _nkCheck(nk_capabilities_enabled_rocm(device, &mask))
-            case .metal: try _nkCheck(nk_capabilities_enabled_metal(device, &mask))
-            }
-            return Capabilities(rawValue: UInt64(mask))
+        get throws(Error) {
+            try query(
+                nk_capabilities_enabled_cpu, nk_capabilities_enabled_cuda,
+                nk_capabilities_enabled_rocm, nk_capabilities_enabled_metal)
         }
     }
 
     /// Configures the current thread for `capabilities`, usually ``capabilitiesEnabled``, e.g. AMX
     /// tile state on x86. Must be called once per thread before using AMX operations.
     /// - Throws: ``Error`` on a GPU, which has no thread state to configure.
-    public func configureThread(_ capabilities: Capabilities) throws {
+    public func configureThread(_ capabilities: Capabilities) throws(Error) {
         guard kind == .cpu else { throw fail(.missingKernel, "GPUs have no thread state to configure") }
         try _nkCheck(nk_configure_thread_cpu(capabilities.native))
     }

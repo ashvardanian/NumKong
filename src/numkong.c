@@ -41,8 +41,8 @@ NUMKONG_API nk_status_t nk_find_kernel_punned(nk_kernel_kind_t kind, nk_dtype_t 
     case nk_kernel_terrain_packed_shape_k:
     case nk_kernel_terrain_heights_packed_k:
     case nk_kernel_clearances_packed_k: return nk_geospatial_find_kernel(kind, dtype, capabilities, kernel, capability);
-    case nk_kernel_kld_k:
-    case nk_kernel_jsd_k: return nk_probability_find_kernel(kind, dtype, capabilities, kernel, capability);
+    case nk_kernel_kullbackleibler_k:
+    case nk_kernel_jensenshannon_k: return nk_probability_find_kernel(kind, dtype, capabilities, kernel, capability);
     case nk_kernel_sparse_dot_k:
     case nk_kernel_sparse_intersect_k: return nk_sparse_find_kernel(kind, dtype, capabilities, kernel, capability);
     case nk_kernel_each_scale_k:
@@ -177,24 +177,24 @@ NUMKONG_API char const *nk_status_name(nk_status_t status) { return nk_status_na
  *  its kernels, or from `src/missing/<vendor>.c`, answering `nk_missing_gpu_k`, when not. */
 NUMKONG_API nk_status_t nk_capabilities_enabled_cuda(nk_size_t ordinal, nk_capability_t *capabilities) {
     nk_capability_t compiled = 0;
-    nk_status_t const status = nk_capabilities_detected_cuda(ordinal, capabilities);
-    nk_unused_(nk_capabilities_compiled_cuda(ordinal, &compiled));
+    nk_status_t status = nk_capabilities_detected_cuda(ordinal, capabilities);
+    if (status == nk_success_k) status = nk_capabilities_compiled_cuda(ordinal, &compiled);
     *capabilities &= compiled;
     return status;
 }
 
 NUMKONG_API nk_status_t nk_capabilities_enabled_rocm(nk_size_t ordinal, nk_capability_t *capabilities) {
     nk_capability_t compiled = 0;
-    nk_status_t const status = nk_capabilities_detected_rocm(ordinal, capabilities);
-    nk_unused_(nk_capabilities_compiled_rocm(ordinal, &compiled));
+    nk_status_t status = nk_capabilities_detected_rocm(ordinal, capabilities);
+    if (status == nk_success_k) status = nk_capabilities_compiled_rocm(ordinal, &compiled);
     *capabilities &= compiled;
     return status;
 }
 
 NUMKONG_API nk_status_t nk_capabilities_enabled_metal(nk_size_t ordinal, nk_capability_t *capabilities) {
     nk_capability_t compiled = 0;
-    nk_status_t const status = nk_capabilities_detected_metal(ordinal, capabilities);
-    nk_unused_(nk_capabilities_compiled_metal(ordinal, &compiled));
+    nk_status_t status = nk_capabilities_detected_metal(ordinal, capabilities);
+    if (status == nk_success_k) status = nk_capabilities_compiled_metal(ordinal, &compiled);
     *capabilities &= compiled;
     return status;
 }
@@ -230,28 +230,6 @@ NUMKONG_API nk_status_t nk_allocator_init_pinned_best(nk_allocator_t *allocator,
     case nk_capability_group_rocm_k: return nk_allocator_init_pinned_rocm(allocator);
     case nk_capability_group_metal_k: return nk_allocator_init_pinned_metal(allocator);
     default: return nk_missing_gpu_k;
-    }
-}
-
-NUMKONG_API nk_status_t nk_memory_allocate_unified_best(nk_size_t bytes, void **pointer, nk_capability_t capabilities,
-                                                        nk_stream_t stream) {
-    switch (nk_capability_group_of_(capabilities)) {
-    case nk_capability_group_cpu_k: return nk_memory_allocate_unified_serial(bytes, pointer, stream);
-    case nk_capability_group_cuda_k: return nk_memory_allocate_unified_cuda(bytes, pointer, stream);
-    case nk_capability_group_rocm_k: return nk_memory_allocate_unified_rocm(bytes, pointer, stream);
-    case nk_capability_group_metal_k: return nk_memory_allocate_unified_metal(bytes, pointer, stream);
-    default: *pointer = NUMKONG_NULL; return nk_missing_gpu_k;
-    }
-}
-
-NUMKONG_API void nk_memory_free_unified_best(void *pointer, nk_size_t bytes, nk_capability_t capabilities,
-                                             nk_stream_t stream) {
-    switch (nk_capability_group_of_(capabilities)) {
-    case nk_capability_group_cpu_k: nk_memory_free_unified_serial(pointer, bytes, stream); break;
-    case nk_capability_group_cuda_k: nk_memory_free_unified_cuda(pointer, bytes, stream); break;
-    case nk_capability_group_rocm_k: nk_memory_free_unified_rocm(pointer, bytes, stream); break;
-    case nk_capability_group_metal_k: nk_memory_free_unified_metal(pointer, bytes, stream); break;
-    default: break;
     }
 }
 

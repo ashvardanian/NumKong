@@ -475,7 +475,7 @@ func main() {
 ## Parallelism
 
 `WorkerPool` provides pre-pinned goroutines with pre-configured SIMD state.
-Create once, reuse across batch calls, close when done.
+Create once, reuse across batch calls, close when done; closing again does nothing.
 The pool amortizes `Device.ConfigureThread` + `LockOSThread` cost across all batch operations.
 
 ```go
@@ -551,7 +551,7 @@ go func() {
 ## Runtime Dispatch
 
 A `Device` is the host CPU, from `CPU()`, or a GPU by its runtime's own ordinal, from `NewDevice(DeviceCUDA, 0)` and its `DeviceROCm` and `DeviceMetal` twins, counted by `CountDevices`, zero without one.
-`Device.ConfigureThread` pins the current goroutine to an OS thread via `runtime.LockOSThread`, enables the CPU-specific state the given capabilities need, such as Intel AMX tiles, then returns an unlock function.
+`Device.ConfigureThread` pins the current goroutine to an OS thread via `runtime.LockOSThread`, enables the CPU-specific state the given capabilities need, such as Intel AMX tiles, then returns an unlock function, or an error with the thread already unlocked.
 Goroutines can migrate between OS threads, so thread-local state (AMX tiles) would be lost without pinning.
 
 ```go

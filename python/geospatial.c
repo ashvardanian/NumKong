@@ -17,8 +17,8 @@
  *  - distances: @b [rows,columns]
  */
 #include "geospatial.h" // `HaversinesPackedMatrixType`, `VincentysPackedMatrixType`
-#include "parallel.h" // `nk_parallel_for_tiles`
-#include "tensor.h"   // `PackedBuffer`, `PackedBuffer_data`
+#include "parallel.h"   // `nk_parallel_for_tiles`
+#include "tensor.h"     // `PackedBuffer`, `PackedBuffer_data`
 
 #include "numkong/geospatial.h" // `nk_haversines_packed_shape_f64_best`, `nk_vincentys_packed_shape_f64_best`
 
@@ -68,7 +68,8 @@ static PyObject *GeospatialPackedMatrix_pack_size(PyObject *cls, PyObject *const
                                                                                     : nk_kernel_haversines_pack_size_k;
     nk_capability_t capabilities = nk_cap_cpus_k;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
-    if (nargs != 1 || nkw > 1 || (nkw && PyUnicode_CompareWithASCIIString(PyTuple_GetItem(kwnames, 0), "capabilities"))) {
+    if (nargs != 1 || nkw > 1 ||
+        (nkw && PyUnicode_CompareWithASCIIString(PyTuple_GetItem(kwnames, 0), "capabilities"))) {
         PyErr_SetString(PyExc_TypeError, "pack_size(points, /, *, capabilities=None)");
         return NULL;
     }
@@ -78,11 +79,8 @@ static PyObject *GeospatialPackedMatrix_pack_size(PyObject *cls, PyObject *const
 
     nk_geospatial_pack_size_punned_t size_fn = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(size_kind, nk_f64_k, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
-    if (!size_fn || !cap) {
-        PyErr_Format(MissingKernelError, "No %s kernel for this machine", nk_kernel_name(size_kind));
+    if (!check_status(nk_find_kernel_punned(size_kind, nk_f64_k, capabilities, (nk_kernel_punned_t *)&size_fn, &cap)))
         return NULL;
-    }
     nk_workspace_t workspace;
     if (!check_status(size_fn(points, &workspace))) return NULL;
     return PyLong_FromSize_t(workspace.device.fastest_bytes);
@@ -95,7 +93,7 @@ static char const doc_GeospatialPackedMatrix_copy[] =                           
     "gone, so keep it past nk.synchronize().\n\n"                                                //
     "Args:\n"                                                                                    //
     "  capabilities (int): A producer's mask, like nk.capabilities_enabled_cuda(0).\n"           //
-    "  stream (int, optional): A stream of that vendor, naming the device the copy is made\n"    //
+    "  stream (Stream, optional): A stream of that vendor, naming the device the copy is made\n" //
     "    on, or None for the default.\n\n"                                                       //
     "Returns:\n"                                                                                 //
     "  The same points, as the same type, owning that copy.";
@@ -233,25 +231,18 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     nk_geospatial_pack_size_punned_t size_fn = NULL;
     nk_geospatial_pack_punned_t pack_fn = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(size_kind, nk_f64_k, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
-    if (size_fn && cap) nk_find_kernel_punned(pack_kind, nk_f64_k, capabilities, (nk_kernel_punned_t *)&pack_fn, &cap);
-    if (!size_fn || !pack_fn || !cap) {
-        PyErr_Format(MissingKernelError, "No %s kernel for the given capabilities", name);
+    if (!check_status(nk_find_kernel_punned(size_kind, nk_f64_k, capabilities, (nk_kernel_punned_t *)&size_fn, &cap)) ||
+        !check_status(nk_find_kernel_punned(pack_kind, nk_f64_k, capabilities, (nk_kernel_punned_t *)&pack_fn, &cap)))
         return NULL;
-    }
 
-    Py_buffer latitudes, longitudes;
+    Py_buffer latitudes = {0}, longitudes = {0};
     nk_buffer_backing_t latitudes_backing, longitudes_backing;
     nk_dtype_t latitudes_dtype, longitudes_dtype;
-    if (!geospatial_points_buffer(args[0], 1, &latitudes, &latitudes_backing, &latitudes_dtype, on_gpu)) return NULL;
-    if (!geospatial_points_buffer(args[1], 1, &longitudes, &longitudes_backing, &longitudes_dtype, on_gpu)) {
-        PyBuffer_Release(&latitudes);
-        return NULL;
-    }
-
     PackedBuffer *packed = NULL;
     nk_byte_t *latitudes_data = NULL, *longitudes_data = NULL;
-    int latitudes_free = 0, longitudes_free = 0;
+    if (!geospatial_points_buffer(args[0], 1, &latitudes, &latitudes_backing, &latitudes_dtype, on_gpu) ||
+        !geospatial_points_buffer(args[1], 1, &longitudes, &longitudes_backing, &longitudes_dtype, on_gpu))
+        goto cleanup;
     nk_size_t const count = (nk_size_t)latitudes.shape[0];
     nk_workspace_t workspace;
     if (longitudes.shape[0] != latitudes.shape[0]) {
@@ -260,16 +251,17 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     }
     if (!check_status(size_fn(count, &workspace))) goto cleanup;
     // Casts and strided gathers stage in host memory a GPU cannot read
-    if (on_gpu && (latitudes_dtype != nk_f64_k || longitudes_dtype != nk_f64_k ||
-                   (count > 1 && (latitudes.strides[0] != sizeof(nk_f64_t) || longitudes.strides[0] != sizeof(nk_f64_t))))) {
+    if (on_gpu &&
+        (latitudes_dtype != nk_f64_k || longitudes_dtype != nk_f64_k ||
+         (count > 1 && (latitudes.strides[0] != sizeof(nk_f64_t) || longitudes.strides[0] != sizeof(nk_f64_t))))) {
         PyErr_Format(PyExc_ValueError, "%s on a GPU needs contiguous float64 latitudes and longitudes", name);
         goto cleanup;
     }
     latitudes_data = ensure_contiguous_buffer(latitudes.buf, latitudes_dtype, nk_f64_k, 1, latitudes.shape,
-                                              latitudes.strides, count, &latitudes_free);
+                                              latitudes.strides, count);
     if (!latitudes_data) goto cleanup;
     longitudes_data = ensure_contiguous_buffer(longitudes.buf, longitudes_dtype, nk_f64_k, 1, longitudes.shape,
-                                               longitudes.strides, count, &longitudes_free);
+                                               longitudes.strides, count);
     if (!longitudes_data) goto cleanup;
 
     Py_ssize_t const storage_bytes = (Py_ssize_t)workspace.device.fastest_bytes;
@@ -284,8 +276,8 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     if (!check_status(status)) Py_CLEAR(packed);
 
 cleanup:
-    if (latitudes_free) PyMem_Free(latitudes_data);
-    if (longitudes_free) PyMem_Free(longitudes_data);
+    if (latitudes_data != latitudes.buf) PyMem_Free(latitudes_data);
+    if (longitudes_data != longitudes.buf) PyMem_Free(longitudes_data);
     PyBuffer_Release(&latitudes);
     PyBuffer_Release(&longitudes);
     return (PyObject *)packed;
@@ -371,11 +363,8 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
 
     nk_geospatial_packed_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(kind, nk_f64_k, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
-    if (!kernel || !cap) {
-        PyErr_Format(MissingKernelError, "No %s kernel for the given capabilities", name);
+    if (!check_status(nk_find_kernel_punned(kind, nk_f64_k, capabilities, (nk_kernel_punned_t *)&kernel, &cap)))
         return NULL;
-    }
 
     nk_status_t status = nk_success_k;
     nk_size_t rows = 0, columns = 0;
@@ -414,25 +403,25 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
     return NULL;
 }
 
-char const doc_haversines_packed[] =                                                        //
-    "haversines_packed(a, b, /, *, out=None, capabilities=None, stream=None) -> Tensor\n\n" //
-    "Great-circle distances in metres between every point of a and every point of b,\n"     //
-    "on the sphere of the IUGG mean Earth radius, 6,371,008.8 m.\n\n"                       //
-    "Each is 2R · atan2(‖a − b‖, ‖a + b‖) over unit vectors, which stays conditioned at\n"  //
-    "every separation from a millimetre to the antipode, and reads within 0.5% of the\n"    //
-    "ellipsoidal geodesic.\n\n"                                                             //
-    "Args:\n"                                                                               //
-    "  a (HaversinesPackedMatrix): Row points, copied to a GPU's unified memory by\n"       //
-    "    a.copy(capabilities) to run there.\n"                                              //
-    "  b (HaversinesPackedMatrix): Column points, copied as a is.\n"                        //
-    "  out (Tensor, optional): The [rows,columns] float64 output with contiguous rows,\n"   //
-    "    required in memory the device reaches for packs on a GPU.\n"                       //
+char const doc_haversines_packed[] =                                                         //
+    "haversines_packed(a, b, /, *, out=None, capabilities=None, stream=None) -> Tensor\n\n"  //
+    "Great-circle distances in metres between every point of a and every point of b,\n"      //
+    "on the sphere of the IUGG mean Earth radius, 6,371,008.8 m.\n\n"                        //
+    "Each is 2R · atan2(‖a − b‖, ‖a + b‖) over unit vectors, which stays conditioned at\n"   //
+    "every separation from a millimetre to the antipode, and reads within 0.5% of the\n"     //
+    "ellipsoidal geodesic.\n\n"                                                              //
+    "Args:\n"                                                                                //
+    "  a (HaversinesPackedMatrix): Row points, copied to a GPU's unified memory by\n"        //
+    "    a.copy(capabilities) to run there.\n"                                               //
+    "  b (HaversinesPackedMatrix): Column points, copied as a is.\n"                         //
+    "  out (Tensor, optional): The [rows,columns] float64 output with contiguous rows,\n"    //
+    "    required in memory the device reaches for packs on a GPU.\n"                        //
     "  capabilities (Capability, optional): The CPUs by default, or the GPU of the packs.\n" //
-    "  stream (int, optional): The GPU stream to queue on, defaulting to 0. On a GPU\n"     //
-    "    the call returns before the kernel finishes.\n\n"                                  //
-    "Returns:\n"                                                                            //
-    "  Tensor: The [rows,columns] float64 distances, or `out` when given.\n\n"              //
-    "Signature:\n"                                                                          //
+    "  stream (Stream, optional): The GPU stream to queue on, or None. On a GPU\n"           //
+    "    the call returns before the kernel finishes.\n\n"                                   //
+    "Returns:\n"                                                                             //
+    "  Tensor: The [rows,columns] float64 distances, or `out` when given.\n\n"               //
+    "Signature:\n"                                                                           //
     "  >>> def haversines_packed(a, b, /, *, out=None, capabilities=None, stream=None) -> Tensor: ...";
 
 PyObject *api_haversines_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -440,25 +429,25 @@ PyObject *api_haversines_packed(PyObject *self, PyObject *const *args, Py_ssize_
     return geospatial_packed_common(args, nargs, kwnames, HaversinesPackedMatrixType, nk_kernel_haversines_packed_k);
 }
 
-char const doc_vincentys_packed[] =                                                        //
-    "vincentys_packed(a, b, /, *, out=None, capabilities=None, stream=None) -> Tensor\n\n" //
-    "Geodesic distances in metres between every point of a and every point of b, on\n"     //
-    "the WGS-84 ellipsoid.\n\n"                                                            //
-    "Vincenty's inverse formula iterates until the longitude settles within 1e-12\n"       //
-    "radians. A pair still unsettled after 100 iterations, which happens only near the\n"  //
-    "antipode, reports its last iterate.\n\n"                                              //
-    "Args:\n"                                                                              //
-    "  a (VincentysPackedMatrix): Row points, copied to a GPU's unified memory by\n"       //
-    "    a.copy(capabilities) to run there.\n"                                             //
-    "  b (VincentysPackedMatrix): Column points, copied as a is.\n"                        //
-    "  out (Tensor, optional): The [rows,columns] float64 output with contiguous rows,\n"  //
-    "    required in memory the device reaches for packs on a GPU.\n"                      //
+char const doc_vincentys_packed[] =                                                          //
+    "vincentys_packed(a, b, /, *, out=None, capabilities=None, stream=None) -> Tensor\n\n"   //
+    "Geodesic distances in metres between every point of a and every point of b, on\n"       //
+    "the WGS-84 ellipsoid.\n\n"                                                              //
+    "Vincenty's inverse formula iterates until the longitude settles within 1e-12\n"         //
+    "radians. A pair still unsettled after 100 iterations, which happens only near the\n"    //
+    "antipode, reports its last iterate.\n\n"                                                //
+    "Args:\n"                                                                                //
+    "  a (VincentysPackedMatrix): Row points, copied to a GPU's unified memory by\n"         //
+    "    a.copy(capabilities) to run there.\n"                                               //
+    "  b (VincentysPackedMatrix): Column points, copied as a is.\n"                          //
+    "  out (Tensor, optional): The [rows,columns] float64 output with contiguous rows,\n"    //
+    "    required in memory the device reaches for packs on a GPU.\n"                        //
     "  capabilities (Capability, optional): The CPUs by default, or the GPU of the packs.\n" //
-    "  stream (int, optional): The GPU stream to queue on, defaulting to 0. On a GPU\n"    //
-    "    the call returns before the kernel finishes.\n\n"                                 //
-    "Returns:\n"                                                                           //
-    "  Tensor: The [rows,columns] float64 distances, or `out` when given.\n\n"             //
-    "Signature:\n"                                                                         //
+    "  stream (Stream, optional): The GPU stream to queue on, or None. On a GPU\n"           //
+    "    the call returns before the kernel finishes.\n\n"                                   //
+    "Returns:\n"                                                                             //
+    "  Tensor: The [rows,columns] float64 distances, or `out` when given.\n\n"               //
+    "Signature:\n"                                                                           //
     "  >>> def vincentys_packed(a, b, /, *, out=None, capabilities=None, stream=None) -> Tensor: ...";
 
 PyObject *api_vincentys_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -518,26 +507,20 @@ PyObject *api_sqeuclideans3d(PyObject *self, PyObject *const *args, Py_ssize_t n
     for (Py_ssize_t i = 0; i < nkw; i++) {
         PyObject *key = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            Py_ssize_t t = PyLong_AsSsize_t(args[nargs + i]);
-            if (t == -1 && PyErr_Occurred()) return NULL;
-            threads = (nk_size_t)(t >= 0 ? t : 0);
+            if (!parse_count_keyword(args[nargs + i], &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, args[nargs + i], &capabilities, &stream)) return NULL;
     }
-    capabilities &= nk_cap_cpus_k;
+    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
 
-    Py_buffer a, b;
+    Py_buffer a = {0}, b = {0};
     nk_buffer_backing_t a_backing, b_backing;
     nk_dtype_t dtype, b_dtype;
-    if (!geospatial_points_buffer(args[0], 2, &a, &a_backing, &dtype, 0)) return NULL;
-    if (!geospatial_points_buffer(args[1], 2, &b, &b_backing, &b_dtype, 0)) {
-        PyBuffer_Release(&a);
-        return NULL;
-    }
-
     Tensor *distances = NULL;
     nk_byte_t *a_data = NULL, *b_data = NULL;
-    int a_free = 0, b_free = 0;
+    if (!geospatial_points_buffer(args[0], 2, &a, &a_backing, &dtype, 0) ||
+        !geospatial_points_buffer(args[1], 2, &b, &b_backing, &b_dtype, 0))
+        goto cleanup;
     nk_size_t const rows = (nk_size_t)a.shape[0], columns = (nk_size_t)b.shape[0];
     nk_sqeuclideans3d_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
@@ -546,15 +529,12 @@ PyObject *api_sqeuclideans3d(PyObject *self, PyObject *const *args, Py_ssize_t n
                      nk_dtype_to_pybuffer_typestr(b_dtype));
         goto cleanup;
     }
-    nk_find_kernel_punned(nk_kernel_sqeuclideans3d_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
-    if (!kernel || !cap) {
-        PyErr_Format(MissingKernelError, "No sqeuclideans3d kernel for dtype '%s'",
-                     nk_dtype_to_pybuffer_typestr(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_sqeuclideans3d_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&kernel, &cap)))
         goto cleanup;
-    }
-    a_data = ensure_contiguous_buffer(a.buf, dtype, dtype, 2, a.shape, a.strides, rows * 3, &a_free);
+    a_data = ensure_contiguous_buffer(a.buf, dtype, dtype, 2, a.shape, a.strides, rows * 3);
     if (!a_data) goto cleanup;
-    b_data = ensure_contiguous_buffer(b.buf, dtype, dtype, 2, b.shape, b.strides, columns * 3, &b_free);
+    b_data = ensure_contiguous_buffer(b.buf, dtype, dtype, 2, b.shape, b.strides, columns * 3);
     if (!b_data) goto cleanup;
 
     nk_dtype_t const out_dtype = nk_kernel_output_dtype(nk_kernel_sqeuclideans3d_k, dtype);
@@ -579,8 +559,8 @@ PyObject *api_sqeuclideans3d(PyObject *self, PyObject *const *args, Py_ssize_t n
     }
 
 cleanup:
-    if (a_free) PyMem_Free(a_data);
-    if (b_free) PyMem_Free(b_data);
+    if (a_data != a.buf) PyMem_Free(a_data);
+    if (b_data != b.buf) PyMem_Free(b_data);
     PyBuffer_Release(&a);
     PyBuffer_Release(&b);
     return (PyObject *)distances;

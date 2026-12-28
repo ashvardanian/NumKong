@@ -46,10 +46,10 @@ PyObject *api_swiglu_gradients(PyObject *self, PyObject *const *args, Py_ssize_t
 PyObject *api_rmsnorm_gradients(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
 /** Softmax cross-entropy losses of rows of logits against their targets. */
-PyObject *api_cross_entropy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+PyObject *api_crossentropy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
 /** Gradient of the softmax cross-entropy for its logits, with the losses in the same pass. */
-PyObject *api_cross_entropy_gradients(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+PyObject *api_crossentropy_gradients(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
 extern char const doc_fma[];
 extern char const doc_blend[];
@@ -61,8 +61,8 @@ extern char const doc_rmscast[];
 extern char const doc_swiglu[];
 extern char const doc_swiglu_gradients[];
 extern char const doc_rmsnorm_gradients[];
-extern char const doc_cross_entropy[];
-extern char const doc_cross_entropy_gradients[];
+extern char const doc_crossentropy[];
+extern char const doc_crossentropy_gradients[];
 
 #ifdef __cplusplus
 }

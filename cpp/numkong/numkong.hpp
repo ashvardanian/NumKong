@@ -18,7 +18,7 @@
  * *, nk_capability_t, nk_stream_t);
  *  @endcode
  *
- *  In C++, a vector operand can be a contiguous run satisfying @c a_vector_of, including C arrays,
+ *  In C++, a vector operand can be any run satisfying @c a_readable_vector_of, like C arrays,
  *  standard containers and @c vector_view. A matrix carries its extents and byte strides.
  *  Scalar results return with the @c status_t explaining success or failure.
  *
@@ -64,7 +64,7 @@
 #include "numkong/dot.hpp"          // `dot`
 #include "numkong/spatial.hpp"      // `angular`
 #include "numkong/spatials.hpp"     // `angulars_packed`
-#include "numkong/probability.hpp"  // `kld`
+#include "numkong/probability.hpp"  // `kullbackleibler`
 #include "numkong/each.hpp"         // `add`
 #include "numkong/reduce.hpp"       // `sum`
 #include "numkong/curved.hpp"       // `bilinear`

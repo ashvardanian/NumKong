@@ -22,9 +22,9 @@
 #include <string_view> // `std::string_view`
 #include <vector>      // `std::vector`
 
-#include "numkong/geospatial.h" // `nk_haversines_error_bound`, `nk_vincentys_error_bound`
+#include "numkong/geospatial.h"   // `nk_haversines_error_bound`, `nk_vincentys_error_bound`
 #include "numkong/geospatial.hpp" // `matrix_view`
-#include "numkong/random.hpp" // `nk::fill_coordinates`
+#include "numkong/random.hpp"     // `nk::fill_coordinates`
 
 #include "harness.hpp" // `error_stats_t`, `to_double`
 
@@ -40,7 +40,7 @@ namespace ashvardanian::numkong::test {
  *  @param[in] b_longitudes Column longitudes, in radians.
  *  @param[out] results The @b [rows,columns] distances in metres.
  */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 void haversines_reference(nk::vector_view<scalar_type_> a_latitudes, nk::vector_view<scalar_type_> a_longitudes,
                           nk::vector_view<scalar_type_> b_latitudes, nk::vector_view<scalar_type_> b_longitudes,
                           nk::matrix_span<reference_for<scalar_type_>> results) noexcept {
@@ -68,7 +68,7 @@ void haversines_reference(nk::vector_view<scalar_type_> a_latitudes, nk::vector_
 /** Geodesic metres on the WGS-84 ellipsoid between two points, given the sines and cosines of
  *  their reduced latitudes and the @p longitude_difference from the first to the second, through
  *  Vincenty's inverse formula in @p precision_type_. */
-template <a_numeric_dtype precision_type_>
+template <a_dtype precision_type_>
 precision_type_ vincenty_reference_(precision_type_ sin_reduced_first, precision_type_ cos_reduced_first,
                                     precision_type_ sin_reduced_second, precision_type_ cos_reduced_second,
                                     precision_type_ longitude_difference) noexcept {
@@ -141,7 +141,7 @@ precision_type_ vincenty_reference_(precision_type_ sin_reduced_first, precision
 /** Geodesic metres on the WGS-84 ellipsoid between every row and every column point, through
  *  Vincenty's inverse formula in the reference type of @p scalar_type_, with the reduced latitudes
  *  taken through atan2 to stay finite at the poles; parameters as @c haversines_reference. */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 void vincentys_reference(nk::vector_view<scalar_type_> a_latitudes, nk::vector_view<scalar_type_> a_longitudes,
                          nk::vector_view<scalar_type_> b_latitudes, nk::vector_view<scalar_type_> b_longitudes,
                          nk::matrix_span<reference_for<scalar_type_>> results) noexcept {

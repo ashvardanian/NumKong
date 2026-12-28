@@ -17,7 +17,7 @@ import test from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { WASI } from "node:wasi";
-import { DType, Matrix, DotsPackedMatrix, VectorView, E4M3Array, BinaryArray } from "../javascript/dist/esm/types.js";
+import { DType, Matrix, VectorView, Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray } from "../javascript/dist/esm/types.js";
 import { Random, streamKey } from "./random.mjs";
 
 function resolveModule(candidates) {
@@ -31,8 +31,8 @@ function resolveModule(candidates) {
   });
 }
 
-/** The Emscripten module's memory, holding the packs `dotsPack` returns; unset when native. */
-let wasmMemory;
+/** The Emscripten module, whose memory holds the packs `dotsPack` returns; unset when native. */
+let wasmModule;
 
 /** Runtime loader, adapting to different WASM execution environments. */
 async function loadNumKong(runtime) {
@@ -54,7 +54,7 @@ async function loadNumKong(runtime) {
       }
       const EmModule = await import(new URL(`.${emscriptenModule}`, import.meta.url).href);
       const wasmInstance = await EmModule.default();
-      wasmMemory = wasmInstance.wasmMemory;
+      wasmModule = wasmInstance;
       wasmWrapper.initWasm(wasmInstance);
       return wasmWrapper;
     }
@@ -64,7 +64,7 @@ async function loadNumKong(runtime) {
       const wasmWrapper64 = await import("../javascript/dist/esm/numkong-wasm.js");
       const EmModule64 = await import("../build_wasm64_emscripten/numkong-wasm64-v128relaxed.js");
       const wasmInstance64 = await EmModule64.default();
-      wasmMemory = wasmInstance64.wasmMemory;
+      wasmModule = wasmInstance64;
       wasmWrapper64.initWasm(wasmInstance64);
       return wasmWrapper64;
     }
@@ -166,7 +166,7 @@ test(`[${runtime}] Distance from itself`, () => {
   assertAlmostEqual(numkong.angular(f64s, f64s), 0.0, 0.01);
 
   const f32sNormalized = new Float32Array([1 / Math.sqrt(14), 2 / Math.sqrt(14), 3 / Math.sqrt(14)]);
-  assertAlmostEqual(numkong.inner(f32sNormalized, f32sNormalized), 1.0, 0.01);
+  assertAlmostEqual(numkong.dot(f32sNormalized, f32sNormalized), 1.0, 0.01);
 
   const f32sHistogram = new Float32Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
   assertAlmostEqual(numkong.kullbackleibler(f32sHistogram, f32sHistogram), 0.0, 0.01);
@@ -181,7 +181,7 @@ test(`[${runtime}] Orthogonal vectors`, () => {
   const a = new Float32Array([1.0, 0.0, 0.0]);
   const b = new Float32Array([0.0, 1.0, 0.0]);
 
-  assertAlmostEqual(numkong.inner(a, b), 0.0, 0.01);
+  assertAlmostEqual(numkong.dot(a, b), 0.0, 0.01);
   assertAlmostEqual(numkong.angular(a, b), 1.0, 0.01);
 });
 
@@ -267,13 +267,12 @@ test(`[${runtime}] Packed and symmetric dots`, () => {
   const dots = numkong.dotsPacked(matrix, packed).toTypedArray();
   for (const index of [0, 1, 2, 3]) assertAlmostEqual(dots[index], expected[index], 0.01);
   assert.throws(() => numkong.dotsPacked(new Matrix(1, 4, DType.F32), packed));
-  const bytes = packed instanceof DotsPackedMatrix
-    ? packed.buffer.slice(0)
-    : wasmMemory.buffer.slice(packed.heapPointer, packed.heapPointer + packed.byteLength);
-  const imported = new DotsPackedMatrix(bytes, matrix.dtype);
+  const bytes = packed.buffer?.slice(0)
+    ?? wasmModule.wasmMemory.buffer.slice(packed.heapPointer, packed.heapPointer + packed.byteLength);
+  const imported = new numkong.DotsPackedMatrix(bytes, matrix.dtype);
   assert.deepStrictEqual(imported.shape, { columns: 2, depth: 3 });
   assert.deepStrictEqual(numkong.dotsPacked(matrix, imported).toTypedArray(), dots);
-  if (!(packed instanceof DotsPackedMatrix)) {
+  if (runtime !== "native") {
     packed.dispose();
     assert.strictEqual(packed.heapPointer, 0);
     packed.dispose();
@@ -284,10 +283,62 @@ test(`[${runtime}] Packed and symmetric dots`, () => {
   for (const index of [0, 1, 3]) assertAlmostEqual(symmetric[index], expected[index], 0.01);
 });
 
+test(`[${runtime}] Narrow arrays convert through the loaded backend`, () => {
+  const { F16, BF16, E4M3, E5M2 } = DType;
+  for (const [Narrow, dtype] of [[Float16Array, F16], [BFloat16Array, BF16], [E4M3Array, E4M3], [E5M2Array, E5M2]]) {
+    const a = new Narrow([1, 2, 3]);
+    assert.deepStrictEqual([...a.toFloat32Array()], [1, 2, 3]);
+    assert.strictEqual(numkong.dot(a, new Narrow([4, 5, 6]), dtype), 32);
+  }
+});
+
+test(`[${runtime}] A missing kernel is told by its code`, () => {
+  const i8s = new Int8Array([1, 2, 3]);
+  assert.throws(() => numkong.kullbackleibler(i8s, i8s), { code: "ERR_MISSING_KERNEL" });
+  if (runtime === "native") return;
+  const wrapped = wasmModule._nk_dot_f32_best;
+  wasmModule._nk_dot_f32_best = () => -19;
+  assert.throws(() => numkong.dot(new Float32Array(3), new Float32Array(3)), { code: "ERR_MISSING_KERNEL" });
+  wasmModule._nk_dot_f32_best = wrapped;
+});
+
+test(`[${runtime}] Allocations grow the heap or throw`, { skip: runtime === "native" }, () => {
+  const long = new Float32Array(6e6).fill(1);
+  assert.strictEqual(numkong.dot(long, long), 6e6);
+  const { _malloc, _free } = wasmModule;
+  let granted = 1;
+  const freed = [];
+  wasmModule._malloc = (size) => (granted-- > 0 ? _malloc(size) : 0);
+  wasmModule._free = (pointer) => { freed.push(pointer); _free(pointer); };
+  assert.throws(() => numkong.dot(new Float32Array(3), new Float32Array(3)), RangeError);
+  Object.assign(wasmModule, { _malloc, _free });
+  assert.strictEqual(freed.filter(Boolean).length, 1, "the first copy must be freed");
+});
+
+test(`[${runtime}] Matrices on the heap survive its growth`, { skip: runtime === "native" }, () => {
+  const rows = 64;
+  const onHeap = (columns, dtype) => {
+    const pointer = wasmModule._malloc(rows * columns * 8);
+    return new Matrix(wasmModule.wasmMemory.buffer, pointer, dtype, rows, columns);
+  };
+  const out = onHeap(rows, DType.F64);
+  const columns = wasmModule.wasmMemory.buffer.byteLength / (rows * 4);
+  const vectors = new Matrix(rows, columns, DType.F32);
+  vectors.toTypedArray().fill(1);
+  numkong.dotsSymmetric(vectors, out);
+  assert.strictEqual(out.buffer.byteLength, 0, "the heap must have grown");
+  const moved = new Matrix(wasmModule.wasmMemory.buffer, out.byteOffset, DType.F64, rows, rows);
+  assert.strictEqual(moved.toTypedArray()[rows - 1], columns);
+
+  const input = onHeap(columns, DType.F32);
+  input.toTypedArray().fill(1);
+  assert.deepStrictEqual(numkong.dotsPack(input).shape, { columns: rows, depth: columns });
+  assert.strictEqual(input.buffer.byteLength, 0, "the heap must have grown again");
+});
+
 /** Expanded test coverage over every dtype, function and dimension. */
 const testMatrix = {
   dot: ["f64", "f32", "i8", "u8"],
-  inner: ["f64", "f32", "i8", "u8"],
   sqeuclidean: ["f64", "f32", "i8", "u8"],
   euclidean: ["f64", "f32", "i8", "u8"],
   angular: ["f64", "f32", "i8"],

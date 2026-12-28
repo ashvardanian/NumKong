@@ -13,8 +13,8 @@
 use core::{ffi::c_void, ptr::null_mut};
 
 use crate::{
-    capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
-    tensor::{Error, check_len},
+    capabilities::{Capabilities, Result, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
+    tensor::check_len,
     types::{PlainDType, u1x8},
 };
 
@@ -68,20 +68,20 @@ unsafe extern "C" {
 ///
 /// Counts differing bits for `u1x8`, or differing bytes for `u8`.
 ///
-/// Range: \[0, n\]. Fails with [`Error::ShapeMismatch`] if lengths differ, or
-/// [`Error::KernelFailed`] carrying the kernel's status.
+/// Range: \[0, n\]. Fails with [`crate::Status::UnexpectedDimensions`] if lengths differ, or with
+/// the kernel's status.
 ///
 /// Implemented for: `u1x8`, `u8`.
 pub trait Hamming: PlainDType {
     /// Result type of the Hamming distance.
     type Output;
     /// Computes the Hamming distance between two equally long slices.
-    fn hamming(a: &[Self], b: &[Self]) -> Result<Self::Output, Error>;
+    fn hamming(a: &[Self], b: &[Self]) -> Result<Self::Output>;
 }
 
 impl Hamming for u1x8 {
     type Output = u32;
-    fn hamming(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
+    fn hamming(a: &[Self], b: &[Self]) -> Result<Self::Output> {
         check_len(a.len(), b.len())?;
         let mut result: Self::Output = 0;
         let n_bits = a.len() * Self::dimensions_per_value();
@@ -102,7 +102,7 @@ impl Hamming for u1x8 {
 
 impl Hamming for u8 {
     type Output = u32;
-    fn hamming(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
+    fn hamming(a: &[Self], b: &[Self]) -> Result<Self::Output> {
         check_len(a.len(), b.len())?;
         let mut result: Self::Output = 0;
         unsafe {
@@ -121,20 +121,20 @@ impl Hamming for u8 {
 ///
 /// d = 1 − |A ∩ B| / |A ∪ B|
 ///
-/// Range: \[0, 1\]. Fails with [`Error::ShapeMismatch`] if lengths differ, or
-/// [`Error::KernelFailed`] carrying the kernel's status.
+/// Range: \[0, 1\]. Fails with [`crate::Status::UnexpectedDimensions`] if lengths differ, or with
+/// the kernel's status.
 ///
 /// Implemented for: `u1x8`, `u16`, `u32`.
 pub trait Jaccard: PlainDType {
     /// Result type of the Jaccard distance.
     type Output;
     /// Computes the Jaccard distance between two equally long slices.
-    fn jaccard(a: &[Self], b: &[Self]) -> Result<Self::Output, Error>;
+    fn jaccard(a: &[Self], b: &[Self]) -> Result<Self::Output>;
 }
 
 impl Jaccard for u1x8 {
     type Output = f32;
-    fn jaccard(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
+    fn jaccard(a: &[Self], b: &[Self]) -> Result<Self::Output> {
         check_len(a.len(), b.len())?;
         let mut result: Self::Output = 0.0;
         let n_bits = a.len() * Self::dimensions_per_value();
@@ -155,7 +155,7 @@ impl Jaccard for u1x8 {
 
 impl Jaccard for u16 {
     type Output = f32;
-    fn jaccard(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
+    fn jaccard(a: &[Self], b: &[Self]) -> Result<Self::Output> {
         check_len(a.len(), b.len())?;
         let mut result: Self::Output = 0.0;
         unsafe {
@@ -168,7 +168,7 @@ impl Jaccard for u16 {
 
 impl Jaccard for u32 {
     type Output = f32;
-    fn jaccard(a: &[Self], b: &[Self]) -> Result<Self::Output, Error> {
+    fn jaccard(a: &[Self], b: &[Self]) -> Result<Self::Output> {
         check_len(a.len(), b.len())?;
         let mut result: Self::Output = 0.0;
         unsafe {

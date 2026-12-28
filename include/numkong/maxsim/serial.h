@@ -48,9 +48,6 @@ typedef struct {
     /** Padded i8 depth in bytes (SIMD-aligned). */
     nk_u32_t depth_i8_padded;
 
-    /** Size of each original element in bytes: 2 for bf16, 4 for f32. */
-    nk_u32_t original_element_bytes;
-
     /** Byte offset from buffer start to i8 region. */
     nk_u32_t offset_i8_data;
 
@@ -64,7 +61,7 @@ typedef struct {
     nk_u32_t original_stride;
 
     /** Padding to 64 bytes. */
-    nk_u32_t reserved[8];
+    nk_u32_t reserved[9];
 } nk_maxsim_packed_header_t;
 
 nk_static_assert_(sizeof(nk_maxsim_packed_header_t) == 64, nk_maxsim_packed_header_must_be_64_bytes);
@@ -134,12 +131,11 @@ NUMKONG_INLINE nk_size_t nk_maxsim_packed_header_setup_serial_( //
     header->vectors = (nk_u32_t)vector_count;
     header->depth = (nk_u32_t)depth;
     header->depth_i8_padded = (nk_u32_t)depth_i8_padded;
-    header->original_element_bytes = (nk_u32_t)original_element_bytes;
     header->offset_i8_data = (nk_u32_t)header_size;
     header->offset_metadata = (nk_u32_t)(header_size + i8_region_size);
     header->offset_original_data = (nk_u32_t)(header_size + i8_region_size + metadata_region_size);
     header->original_stride = (nk_u32_t)original_stride;
-    for (nk_size_t reserved_index = 0; reserved_index < 8; reserved_index++) header->reserved[reserved_index] = 0;
+    for (nk_size_t reserved_index = 0; reserved_index < 9; reserved_index++) header->reserved[reserved_index] = 0;
 
     return depth_i8_padded;
 }

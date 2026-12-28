@@ -15,10 +15,10 @@
 //! # Example
 //!
 //! ```rust,no_run
-//! use numkong::{Alignments, CpuStream, DEFAULT_ALIGNMENT};
+//! use numkong::{Alignments, CPUStream, DEFAULT_ALIGNMENT};
 //!
 //! let costs = [0.0_f64, 1.0, 1.0, 0.0];
-//! let bytes = f64::workspace_bytes(2, 2, &CpuStream::default()).unwrap();
+//! let bytes = f64::workspace_bytes(2, 2, &CPUStream::default()).unwrap();
 //! let mut backing = vec![0_u8; bytes + DEFAULT_ALIGNMENT];
 //! let offset = backing.as_ptr().align_offset(DEFAULT_ALIGNMENT);
 //! let (mut rows, mut columns) = ([0_u32; 4], [0_u32; 4]);
@@ -35,8 +35,11 @@
 use core::{ffi::c_void, mem::size_of, ptr::null};
 
 use crate::{
-    capabilities::{CpuStream, Scope, StatusCode, Stream, Vendor, Workspace, nk_capability_t, nk_size_t, nk_status_t},
-    tensor::{Error, check_len},
+    capabilities::{
+        CPUStream, Result, Scope, Status, StatusCode, Stream, Vendor, Workspace, fail, nk_capability_t, nk_size_t,
+        nk_status_t,
+    },
+    tensor::check_len,
 };
 
 #[link(name = "numkong")]
@@ -249,13 +252,13 @@ pub struct Superposition {
 ///
 /// # Errors
 ///
-/// [`Error::ShapeMismatch`] when a matrix is not `rows × columns` long or a path is shorter than
-/// `rows + columns`, and [`Error::KernelFailed`] when the kernel refuses, like on a short or
-/// misaligned workspace or a pair index past its chain.
+/// [`Status::UnexpectedDimensions`] when a matrix is not `rows × columns` long or a path is shorter
+/// than `rows + columns`, and the kernel's status when it refuses, like on a short or misaligned
+/// workspace or a pair index past its chain.
 pub trait Alignments: private::Sealed {
     /// The workspace bytes [`Alignments::alignment`] and [`Alignments::warping`] take on the device
     /// of `stream`, and their `_on` twins on that stream.
-    fn workspace_bytes(rows: usize, columns: usize, stream: &Stream<impl Vendor>) -> Result<usize, Error> {
+    fn workspace_bytes(rows: usize, columns: usize, stream: &Stream<impl Vendor>) -> Result<usize> {
         let mut workspace = Workspace::default();
         unsafe { Self::WORKSPACE(rows, columns, &mut workspace, stream.capabilities().bits(), stream.as_raw()) }
             .check()?;
@@ -274,8 +277,8 @@ pub trait Alignments: private::Sealed {
         path_rows: &mut [u32],
         path_columns: &mut [u32],
         workspace: &mut [u8],
-    ) -> Result<(usize, f64), Error> {
-        let (mut count, mut score, stream) = (0, 0.0, CpuStream::default());
+    ) -> Result<(usize, f64)> {
+        let (mut count, mut score, stream) = (0, 0.0, CPUStream::default());
         alignment_with(
             similarities,
             rows,
@@ -301,21 +304,16 @@ pub trait Alignments: private::Sealed {
         path_rows: &mut [u32],
         path_columns: &mut [u32],
         workspace: &mut [u8],
-    ) -> Result<(usize, f64), Error> {
-        let (mut count, mut cost, stream) = (0, 0.0, CpuStream::default());
+    ) -> Result<(usize, f64)> {
+        let (mut count, mut cost, stream) = (0, 0.0, CPUStream::default());
         warping_with(costs, rows, columns, path_rows, path_columns, &mut count, &mut cost, workspace, &stream)?;
         Ok((count, cost))
     }
 
     /// Fits the points `a[pairs_a[i]]` onto `b[pairs_b[i]]` by a proper rotation and translation.
-    fn superposition(
-        a: &[[Self; 3]],
-        b: &[[Self; 3]],
-        pairs_a: &[u32],
-        pairs_b: &[u32],
-    ) -> Result<Superposition, Error> {
+    fn superposition(a: &[[Self; 3]], b: &[[Self; 3]], pairs_a: &[u32], pairs_b: &[u32]) -> Result<Superposition> {
         let mut fit = Superposition { rotation: [0.0; 9], translation: [0.0; 3], rmsd: 0.0 };
-        superposition_with(a, b, pairs_a, pairs_b, &mut fit, &CpuStream::default())?;
+        superposition_with(a, b, pairs_a, pairs_b, &mut fit, &CPUStream::default())?;
         Ok(fit)
     }
 
@@ -324,7 +322,7 @@ pub trait Alignments: private::Sealed {
     /// stream joins.
     ///
     /// On a GPU every operand must lie in memory the device reaches, like blocks of a
-    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator), or the runtime's check refuses them
+    /// [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator), or the runtime's check refuses them
     /// with [`Status::DeviceMemoryMismatch`](crate::Status).
     fn alignment_on<'scope>(
         similarities: &'scope [Self],
@@ -338,7 +336,7 @@ pub trait Alignments: private::Sealed {
         score: &'scope mut f64,
         workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         let stream = scope.stream();
         alignment_with(
             similarities,
@@ -368,7 +366,7 @@ pub trait Alignments: private::Sealed {
         cost: &'scope mut f64,
         workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         warping_with(costs, rows, columns, path_rows, path_columns, path_count, cost, workspace, scope.stream())
     }
 
@@ -381,7 +379,7 @@ pub trait Alignments: private::Sealed {
         pairs_b: &'scope [u32],
         fit: &'scope mut Superposition,
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         superposition_with(a, b, pairs_a, pairs_b, fit, scope.stream())
     }
 }
@@ -399,7 +397,7 @@ fn alignment_with<Scalar: Alignments>(
     score: &mut f64,
     workspace: &mut [u8],
     stream: &Stream<impl Vendor>,
-) -> Result<(), Error> {
+) -> Result<()> {
     check_len(cells(rows, columns)?, similarities.len())?;
     let capacity = path_capacity(rows, columns, path_rows, path_columns)?;
     unsafe {
@@ -437,7 +435,7 @@ fn warping_with<Scalar: Alignments>(
     cost: &mut f64,
     workspace: &mut [u8],
     stream: &Stream<impl Vendor>,
-) -> Result<(), Error> {
+) -> Result<()> {
     check_len(cells(rows, columns)?, costs.len())?;
     let capacity = path_capacity(rows, columns, path_rows, path_columns)?;
     unsafe {
@@ -470,7 +468,7 @@ fn superposition_with<Scalar: Alignments>(
     pairs_b: &[u32],
     fit: &mut Superposition,
     stream: &Stream<impl Vendor>,
-) -> Result<(), Error> {
+) -> Result<()> {
     check_len(pairs_a.len(), pairs_b.len())?;
     unsafe {
         Scalar::SUPERPOSITION(
@@ -494,26 +492,18 @@ fn superposition_with<Scalar: Alignments>(
 impl Alignments for f64 {}
 impl Alignments for f32 {}
 
-/// The room both path slices share, refused below `rows + columns`.
-/// The `rows × columns` cells of a matrix, or [`Error::InvalidShape`] past `usize`.
-fn cells(rows: usize, columns: usize) -> Result<usize, Error> {
-    rows.checked_mul(columns).ok_or(Error::InvalidShape {
-        axis: 1,
-        size: columns,
-        reason: "matrix size overflows usize",
-    })
+/// The `rows × columns` cells of a matrix, or [`Status::UnexpectedDimensions`] past `usize`.
+fn cells(rows: usize, columns: usize) -> Result<usize> {
+    rows.checked_mul(columns).ok_or(fail(Status::UnexpectedDimensions, "the matrix size overflows"))
 }
 
-fn path_capacity(rows: usize, columns: usize, path_rows: &[u32], path_columns: &[u32]) -> Result<usize, Error> {
+/// The room both path slices share, refused below `rows + columns`.
+fn path_capacity(rows: usize, columns: usize, path_rows: &[u32], path_columns: &[u32]) -> Result<usize> {
     let capacity = path_rows.len().min(path_columns.len());
-    let walk = rows.checked_add(columns).ok_or(Error::InvalidShape {
-        axis: 1,
-        size: columns,
-        reason: "path length overflows usize",
-    })?;
+    let walk = rows.checked_add(columns).ok_or(fail(Status::UnexpectedDimensions, "the path length overflows"))?;
     match capacity >= walk {
         true => Ok(capacity),
-        false => Err(Error::ShapeMismatch { axis: 0, expected: walk, got: capacity }),
+        false => Err(fail(Status::UnexpectedDimensions, "the path must hold the rows and columns together")),
     }
 }
 
@@ -535,7 +525,7 @@ mod tests {
     #[test]
     fn warping_walks_the_cheap_diagonal() {
         let costs = [0.0_f64, 5.0, 5.0, 5.0, 0.0, 5.0, 5.0, 5.0, 0.0];
-        let mut storage = workspace(f64::workspace_bytes(3, 3, &CpuStream::default()).unwrap());
+        let mut storage = workspace(f64::workspace_bytes(3, 3, &CPUStream::default()).unwrap());
         let (mut rows, mut columns) = ([0_u32; 6], [0_u32; 6]);
         let (count, cost) = f64::warping(&costs, 3, 3, &mut rows, &mut columns, aligned(&mut storage)).unwrap();
         assert_eq!(count, 3);
@@ -548,7 +538,7 @@ mod tests {
     #[test]
     fn alignment_skips_a_bad_row() {
         let similarities = [1.0_f32, -1.0, -1.0, -1.0, -1.0, 1.0];
-        let mut storage = workspace(f32::workspace_bytes(3, 2, &CpuStream::default()).unwrap());
+        let mut storage = workspace(f32::workspace_bytes(3, 2, &CPUStream::default()).unwrap());
         let (mut rows, mut columns) = ([0_u32; 5], [0_u32; 5]);
         let (count, score) =
             f32::alignment(&similarities, 3, 2, 0.25, 0.25, &mut rows, &mut columns, aligned(&mut storage)).unwrap();
@@ -575,9 +565,9 @@ mod tests {
     /// return, on the CPU's stream and the first GPU's.
     #[test]
     fn alignments_on_a_stream_match() {
-        use crate::{Allocator, Global, PackAllocator, Tensor, capabilities::on_first_gpu};
+        use crate::{Allocator, Global, StreamAllocator, Tensor, capabilities::on_first_gpu};
 
-        fn check<Alloc: PackAllocator + Allocator + Copy>(unified: Alloc) {
+        fn check<Alloc: StreamAllocator + Allocator + Copy>(unified: Alloc) {
             let stream = unified.stream();
             let (rows, columns) = (5, 7);
             let mut scores = Vec::new_in(unified);
@@ -589,7 +579,7 @@ mod tests {
             let mut scratch =
                 Tensor::<u8, _>::zeros_in(&[f32::workspace_bytes(rows, columns, stream).unwrap()], unified).unwrap();
             let (mut count, mut result) = (Box::new_in(usize::MAX, unified), Box::new_in(f64::NAN, unified));
-            let mut storage = workspace(f32::workspace_bytes(rows, columns, &CpuStream::default()).unwrap());
+            let mut storage = workspace(f32::workspace_bytes(rows, columns, &CPUStream::default()).unwrap());
             let (mut expected_rows, mut expected_columns) = ([0_u32; 12], [0_u32; 12]);
 
             stream

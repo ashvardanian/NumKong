@@ -157,8 +157,8 @@ static error_stats_t test_find_kernel() {
         nk_kernel_terrain_packed_shape_k,
         nk_kernel_terrain_heights_packed_k,
         nk_kernel_clearances_packed_k,
-        nk_kernel_kld_k,
-        nk_kernel_jsd_k,
+        nk_kernel_kullbackleibler_k,
+        nk_kernel_jensenshannon_k,
         nk_kernel_sparse_dot_k,
         nk_kernel_sparse_intersect_k,
         nk_kernel_each_scale_k,
@@ -467,7 +467,14 @@ static error_stats_t test_device_pack(std::size_t ordinal) {
     stats.expect_status(
         nk::dots_packed(a.as_matrix(), packed, products.span(), {scratch.values_data(), scratch.size()}, stream));
     stats.expect_status(nk_stream_synchronize_best(stream.capabilities(), stream.get()));
-    auto const narrower = nk::stream<device_allocator_<nk::byte_t>::vendor_k>::from_raw(0, stream.get());
+    using stream_t = nk::stream<device_allocator_<nk::byte_t>::vendor_k>;
+    auto const [adopted, adopted_status] = stream_t::adopt(ordinal, stream.get());
+    stats.expect_status(adopted_status);
+    stats.expect_true(adopted.get() == stream.get() && adopted.capabilities() == stream.capabilities(),
+                      "an adopted stream enables other capabilities than its GPU");
+    stats.expect_true(stream_t::adopt(4096, stream.get()).status == nk::status_t::missing_gpu_k,
+                      "a stream was adopted on a GPU past the last");
+    auto const narrower = stream_t::from_raw(0, stream.get());
     stats.expect_true(
         nk::dots_packed(a.as_matrix(), packed, products.span(), {}, narrower) == nk::status_t::missing_kernel_k,
         "a pack was read under other capabilities than it was laid out for");

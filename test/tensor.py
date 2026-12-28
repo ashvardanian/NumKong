@@ -15,6 +15,7 @@ Date: February 27, 2026
 from __future__ import annotations
 
 import concurrent.futures
+import gc
 import multiprocessing
 import operator
 import time
@@ -145,7 +146,9 @@ def test_astype_on_a_gpu_rounds_as_the_cpu(np_rng: np.random.Generator):
     source = np_rng.standard_normal((5, 33)).astype(np.float32)
     out, module_out = (nk.zeros((5, 33), dtype="bfloat16").copy(capabilities=GPU) for _ in range(2))
     assert nk.Tensor(source).copy(capabilities=GPU).astype("bfloat16", out=out, capabilities=GPU) is out
-    assert nk.astype(nk.Tensor(source).copy(capabilities=GPU), "bfloat16", out=module_out, capabilities=GPU) is module_out
+    assert (
+        nk.astype(nk.Tensor(source).copy(capabilities=GPU), "bfloat16", out=module_out, capabilities=GPU) is module_out
+    )
     nk.synchronize(GPU)
     expected = np.asarray(nk.Tensor(source).astype("bfloat16").astype("float32"))
     np.testing.assert_array_equal(np.asarray(out.astype("float32")), expected)
@@ -268,23 +271,23 @@ def test_pointers_are_exported_for_usearch():
     """Tests the availability of pre-compiled functions for compatibility with USearch."""
     assert nk.pointer_to_sqeuclidean("float64") != 0
     assert nk.pointer_to_angular("float64") != 0
-    assert nk.pointer_to_inner("float64") != 0
+    assert nk.pointer_to_dot("float64") != 0
 
     assert nk.pointer_to_sqeuclidean("float32") != 0
     assert nk.pointer_to_angular("float32") != 0
-    assert nk.pointer_to_inner("float32") != 0
+    assert nk.pointer_to_dot("float32") != 0
 
     assert nk.pointer_to_sqeuclidean("float16") != 0
     assert nk.pointer_to_angular("float16") != 0
-    assert nk.pointer_to_inner("float16") != 0
+    assert nk.pointer_to_dot("float16") != 0
 
     assert nk.pointer_to_sqeuclidean("int8") != 0
     assert nk.pointer_to_angular("int8") != 0
-    assert nk.pointer_to_inner("int8") != 0
+    assert nk.pointer_to_dot("int8") != 0
 
     assert nk.pointer_to_sqeuclidean("uint8") != 0
     assert nk.pointer_to_angular("uint8") != 0
-    assert nk.pointer_to_inner("uint8") != 0
+    assert nk.pointer_to_dot("uint8") != 0
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -488,6 +491,8 @@ def test_clear_keeps_capacity():
     assert t.capacity == cap
     t.resize(cap)  # refill within the retained capacity
     assert t.size == cap
+    with pytest.raises(BufferError):
+        t.copy(capabilities=nk.capabilities_enabled_cpu).clear()
 
 
 def test_resize_waits_for_exported_buffers():
@@ -503,6 +508,40 @@ def test_resize_waits_for_exported_buffers():
         view.release()
     t.resize(2)  # allowed once the exported buffer is released
     assert t.size == 2
+
+
+@pytest.mark.parametrize(
+    "borrow",
+    [
+        pytest.param(lambda tensor: tensor[0], id="row"),
+        pytest.param(lambda tensor: tensor[0][1:], id="view_of_a_view"),
+        pytest.param(lambda tensor: tensor.T, id="transpose"),
+        pytest.param(lambda tensor: tensor.reshape(40), id="reshape"),
+        pytest.param(lambda tensor: next(iter(tensor)), id="iterator"),
+        pytest.param(lambda tensor: tensor.__dlpack__(), id="capsule"),
+        pytest.param(nk.from_dlpack, id="imported_capsule"),
+    ],
+)
+def test_resize_waits_for_views_and_capsules(borrow):
+    """A tensor another object reads refuses to move or empty its storage until that object is gone."""
+    tensor = nk.ones((4, 10), dtype="float32")
+    borrowed = borrow(tensor)
+    for change in (lambda: tensor.reserve(4096), lambda: tensor.resize(2), tensor.clear):
+        with pytest.raises(BufferError):
+            change()
+    del borrowed
+    gc.collect()
+    tensor.reserve(4096)
+    assert tensor.shape == (4, 10)
+    assert tensor[3, 9] == 1
+
+
+def test_copy_refuses_an_overlapping_output():
+    """A copy into memory its source also spans raises, while disjoint halves of one tensor pass."""
+    tensor = nk.iota((8,), 0, dtype="float32")
+    with pytest.raises(ValueError, match="overlap"):
+        tensor[:4].copy(out=tensor[2:6])
+    assert memoryview(tensor[:4].copy(out=tensor[4:])).tolist() == [0, 1, 2, 3]
 
 
 def test_resize_refuses_views():

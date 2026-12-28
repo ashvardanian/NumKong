@@ -102,8 +102,8 @@ NUMKONG_INLINE __m256d nk_log2_f64x4_haswell_(__m256d x) {
 #if NUMKONG_TARGET_HASWELL
 #if NUMKONG_FAMILY_PROBABILITY
 
-NUMKONG_API nk_status_t nk_kld_f16_haswell(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
-                                           nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_f16_haswell(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n,
+                                                       nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     __m256 sum_f32x8 = _mm256_setzero_ps();
@@ -111,7 +111,7 @@ NUMKONG_API nk_status_t nk_kld_f16_haswell(nk_f16_t const *a, nk_f16_t const *b,
     __m256 epsilon_f32x8 = _mm256_set1_ps(epsilon);
     __m256 a_f32x8, b_f32x8;
 
-nk_kld_f16_haswell_cycle:
+nk_kullbackleibler_f16_haswell_cycle:
     if (n < 8) {
         nk_b256_vec_t a_vec, b_vec;
         nk_partial_load_f16x8_to_f32x8_haswell_(a, &a_vec, n);
@@ -129,7 +129,7 @@ nk_kld_f16_haswell_cycle:
     __m256 log_ratio_f32x8 = nk_log2_f32x8_haswell_(ratio_f32x8);
     __m256 contribution_f32x8 = _mm256_mul_ps(a_f32x8, log_ratio_f32x8);
     sum_f32x8 = _mm256_add_ps(sum_f32x8, contribution_f32x8);
-    if (n) goto nk_kld_f16_haswell_cycle;
+    if (n) goto nk_kullbackleibler_f16_haswell_cycle;
 
     nk_f32_t log2_normalizer = NUMKONG_F32_LN2_;
     nk_f32_t sum = nk_reduce_add_f32x8_haswell_(sum_f32x8);
@@ -138,8 +138,8 @@ nk_kld_f16_haswell_cycle:
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_jsd_f16_haswell(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
-                                           nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_f16_haswell(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n,
+                                                     nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t epsilon = NUMKONG_F32_DIVISION_EPSILON;
@@ -147,7 +147,7 @@ NUMKONG_API nk_status_t nk_jsd_f16_haswell(nk_f16_t const *a, nk_f16_t const *b,
     __m256 sum_f32x8 = _mm256_setzero_ps();
     __m256 a_f32x8, b_f32x8;
 
-nk_jsd_f16_haswell_cycle:
+nk_jensenshannon_f16_haswell_cycle:
     if (n < 8) {
         nk_b256_vec_t a_vec, b_vec;
         nk_partial_load_f16x8_to_f32x8_haswell_(a, &a_vec, n);
@@ -172,7 +172,7 @@ nk_jsd_f16_haswell_cycle:
     __m256 contribution_b_f32x8 = _mm256_mul_ps(b_f32x8, log_ratio_b_f32x8);
     sum_f32x8 = _mm256_add_ps(sum_f32x8, contribution_a_f32x8);
     sum_f32x8 = _mm256_add_ps(sum_f32x8, contribution_b_f32x8);
-    if (n) goto nk_jsd_f16_haswell_cycle;
+    if (n) goto nk_jensenshannon_f16_haswell_cycle;
 
     nk_f32_t log2_normalizer = NUMKONG_F32_LN2_;
     nk_f32_t sum = nk_reduce_add_f32x8_haswell_(sum_f32x8);
@@ -181,15 +181,15 @@ nk_jsd_f16_haswell_cycle:
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_kld_f32_haswell(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
-                                           nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_f32_haswell(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n,
+                                                       nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     __m256 epsilon_f32x8 = _mm256_set1_ps(NUMKONG_F32_DIVISION_EPSILON);
     __m256d sum_low_f64x4 = _mm256_setzero_pd(), sum_high_f64x4 = _mm256_setzero_pd();
     __m256 a_f32x8, b_f32x8;
 
-nk_kld_f32_haswell_cycle:
+nk_kullbackleibler_f32_haswell_cycle:
     if (n < 8) {
         nk_b256_vec_t a_vec, b_vec;
         nk_partial_load_b32x8_haswell_(a, &a_vec, n);
@@ -207,21 +207,21 @@ nk_kld_f32_haswell_cycle:
     __m256 contribution_f32x8 = _mm256_mul_ps(a_f32x8, nk_log2_f32x8_haswell_(ratio_f32x8));
     sum_low_f64x4 = _mm256_add_pd(sum_low_f64x4, _mm256_cvtps_pd(_mm256_castps256_ps128(contribution_f32x8)));
     sum_high_f64x4 = _mm256_add_pd(sum_high_f64x4, _mm256_cvtps_pd(_mm256_extractf128_ps(contribution_f32x8, 1)));
-    if (n) goto nk_kld_f32_haswell_cycle;
+    if (n) goto nk_kullbackleibler_f32_haswell_cycle;
 
     *result = nk_reduce_add_f64x4_haswell_(_mm256_add_pd(sum_low_f64x4, sum_high_f64x4)) * NUMKONG_F64_LN2_;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_jsd_f32_haswell(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
-                                           nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_f32_haswell(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n,
+                                                     nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     __m256 epsilon_f32x8 = _mm256_set1_ps(NUMKONG_F32_DIVISION_EPSILON);
     __m256d sum_low_f64x4 = _mm256_setzero_pd(), sum_high_f64x4 = _mm256_setzero_pd();
     __m256 a_f32x8, b_f32x8;
 
-nk_jsd_f32_haswell_cycle:
+nk_jensenshannon_f32_haswell_cycle:
     if (n < 8) {
         nk_b256_vec_t a_vec, b_vec;
         nk_partial_load_b32x8_haswell_(a, &a_vec, n);
@@ -244,15 +244,15 @@ nk_jsd_f32_haswell_cycle:
     __m256 contribution_f32x8 = _mm256_add_ps(contribution_a_f32x8, contribution_b_f32x8);
     sum_low_f64x4 = _mm256_add_pd(sum_low_f64x4, _mm256_cvtps_pd(_mm256_castps256_ps128(contribution_f32x8)));
     sum_high_f64x4 = _mm256_add_pd(sum_high_f64x4, _mm256_cvtps_pd(_mm256_extractf128_ps(contribution_f32x8, 1)));
-    if (n) goto nk_jsd_f32_haswell_cycle;
+    if (n) goto nk_jensenshannon_f32_haswell_cycle;
 
     nk_f64_t sum = nk_reduce_add_f64x4_haswell_(_mm256_add_pd(sum_low_f64x4, sum_high_f64x4)) * NUMKONG_F64_LN2_ / 2;
     *result = sum < 0 ? 0 : _mm_cvtsd_f64(_mm_sqrt_pd(_mm_set_sd(sum)));
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_kld_f64_haswell(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
-                                           nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_f64_haswell(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n,
+                                                       nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t epsilon = NUMKONG_F64_DIVISION_EPSILON;
@@ -261,7 +261,7 @@ NUMKONG_API nk_status_t nk_kld_f64_haswell(nk_f64_t const *a, nk_f64_t const *b,
     __m256d compensation_f64x4 = _mm256_setzero_pd();
     __m256d a_f64x4, b_f64x4;
 
-nk_kld_f64_haswell_cycle:
+nk_kullbackleibler_f64_haswell_cycle:
     if (n < 4) {
         nk_b256_vec_t a_vec, b_vec;
         nk_partial_load_b64x4_haswell_(a, &a_vec, n);
@@ -287,15 +287,15 @@ nk_kld_f64_haswell_cycle:
         compensation_f64x4,
         _mm256_cmp_pd(_mm256_sub_pd(compensation_f64x4, compensation_f64x4), _mm256_setzero_pd(), _CMP_EQ_OQ));
     sum_f64x4 = tentative_f64x4;
-    if (n) goto nk_kld_f64_haswell_cycle;
+    if (n) goto nk_kullbackleibler_f64_haswell_cycle;
 
     nk_f64_t log2_normalizer = NUMKONG_F64_LN2_;
     *result = nk_reduce_add_f64x4_haswell_(sum_f64x4) * log2_normalizer;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_jsd_f64_haswell(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
-                                           nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_f64_haswell(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n,
+                                                     nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t epsilon = NUMKONG_F64_DIVISION_EPSILON;
@@ -304,7 +304,7 @@ NUMKONG_API nk_status_t nk_jsd_f64_haswell(nk_f64_t const *a, nk_f64_t const *b,
     __m256d compensation_f64x4 = _mm256_setzero_pd();
     __m256d a_f64x4, b_f64x4;
 
-nk_jsd_f64_haswell_cycle:
+nk_jensenshannon_f64_haswell_cycle:
     if (n < 4) {
         nk_b256_vec_t a_vec, b_vec;
         nk_partial_load_b64x4_haswell_(a, &a_vec, n);
@@ -345,7 +345,7 @@ nk_jsd_f64_haswell_cycle:
         compensation_f64x4,
         _mm256_cmp_pd(_mm256_sub_pd(compensation_f64x4, compensation_f64x4), _mm256_setzero_pd(), _CMP_EQ_OQ));
     sum_f64x4 = tentative_b_f64x4;
-    if (n) goto nk_jsd_f64_haswell_cycle;
+    if (n) goto nk_jensenshannon_f64_haswell_cycle;
 
     nk_f64_t log2_normalizer = NUMKONG_F64_LN2_;
     nk_f64_t sum = nk_reduce_add_f64x4_haswell_(sum_f64x4);

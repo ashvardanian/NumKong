@@ -46,7 +46,9 @@ def _alignment_reference(similarities, gap_open, gap_extend):
         for column in range(1, columns + 1):
             e[row, column] = max(h[row, column - 1] - gap_open, e[row, column - 1] - gap_extend)
             f[row, column] = max(h[row - 1, column] - gap_open, f[row - 1, column] - gap_extend)
-            h[row, column] = max(h[row - 1, column - 1] + similarities[row - 1, column - 1], e[row, column], f[row, column])
+            h[row, column] = max(
+                h[row - 1, column - 1] + similarities[row - 1, column - 1], e[row, column], f[row, column]
+            )
             if row == rows or column == columns:
                 best = max(best, h[row, column])
     return best
@@ -80,8 +82,8 @@ def test_alignments_fill_out_as_the_kernels_lay_it_out(capabilities, np_rng: np.
     place = (lambda tensor: tensor.copy(capabilities=capabilities)) if capabilities else (lambda tensor: tensor)
     matrix = np_rng.standard_normal((rows, columns))
     record = nk.alignment_workspace(rows, columns, "float64", capabilities=capabilities)
-    workspace = place(nk.zeros((record.fastest_bytes,), dtype="uint8"))
-    short = place(nk.zeros((record.smallest_bytes - 1,), dtype="uint8"))
+    workspace = place(nk.zeros((record.device.fastest_bytes,), dtype="uint8"))
+    short = place(nk.zeros((record.device.smallest_bytes - 1,), dtype="uint8"))
     for verb in (nk.alignment, nk.warping):
         dtypes = ((rows + columns,), "uint32"), ((rows + columns,), "uint32"), ((), "uint64"), ((), "float64")
         out, allocated = (tuple(place(nk.zeros(shape, dtype=dtype)) for shape, dtype in dtypes) for _ in range(2))

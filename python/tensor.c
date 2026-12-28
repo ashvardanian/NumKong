@@ -425,6 +425,32 @@ void nk_tensor_view_freelist_clear(void) {
     tensor_view_freelist_unlock();
 }
 
+/* The limited API lacks critical sections, and there the GIL already serializes these blocks. */
+#ifndef Py_BEGIN_CRITICAL_SECTION
+#define Py_BEGIN_CRITICAL_SECTION(object)         {
+#define Py_END_CRITICAL_SECTION()                 }
+#define Py_BEGIN_CRITICAL_SECTION2(first, second) {
+#define Py_END_CRITICAL_SECTION2()                }
+#endif
+
+PyObject *tensor_export_(PyObject *owner) {
+    Py_INCREF(owner);
+    if (!PyObject_TypeCheck(owner, TensorType)) return owner;
+    Py_BEGIN_CRITICAL_SECTION(owner);
+    ((Tensor *)owner)->exports++;
+    Py_END_CRITICAL_SECTION();
+    return owner;
+}
+
+void tensor_release_(PyObject *owner) {
+    if (PyObject_TypeCheck(owner, TensorType)) {
+        Py_BEGIN_CRITICAL_SECTION(owner);
+        ((Tensor *)owner)->exports--;
+        Py_END_CRITICAL_SECTION();
+    }
+    Py_DECREF(owner);
+}
+
 static void Tensor_dealloc(PyObject *self) {
     Tensor *tensor = (Tensor *)self;
     Py_DECREF(Py_TYPE(self)); // also for pooled headers, as `PyObject_Init` takes the reference again
@@ -444,8 +470,8 @@ static void Tensor_dealloc(PyObject *self) {
         PyObject_Free(self);
         return;
     }
-    // View: drop the borrowed parent reference, then park the header for reuse.
-    Py_DECREF(tensor->parent);
+    // View: let its owner go, then park the header for reuse.
+    tensor_release_(tensor->parent);
     if (tensor_view_freelist_push(tensor)) return;
     PyObject_Free(self);
 }
@@ -516,28 +542,11 @@ Tensor *Tensor_new(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape) {
     return tensor;
 }
 
-Tensor *Tensor_new_unified(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape, nk_capability_t capabilities,
-                           nk_stream_t stream) {
-    size_t total_bytes = 0;
-    Tensor *tensor = tensor_header_new(dtype, rank, shape, &total_bytes);
-    if (!tensor) return NULL;
-    tensor->capabilities = capabilities, tensor->memory = nk_allocator_init_unified_best;
-    nk_status_t status;
-    Py_BEGIN_ALLOW_THREADS;
-    status = nk_memory_allocate_unified_best(total_bytes, (void **)&tensor->data, capabilities, stream);
-    Py_END_ALLOW_THREADS;
-    if (check_status(status)) return tensor;
-    Py_DECREF(tensor);
-    return NULL;
-}
-
 /** An owning Tensor of @p shape in the memory @p initialize hands out for @p capabilities on
  *  @p stream, which frees it the way it came. Only a @c numkong.Stream as @p stream_object , the
  *  call's <tt>stream=</tt>, names the device of CUDA or ROCm device memory. */
 static Tensor *Tensor_new_in(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape, nk_capability_t capabilities,
                              nk_stream_t stream, PyObject *stream_object, nk_py_allocator_init_t initialize) {
-    if (initialize == nk_allocator_init_unified_best)
-        return Tensor_new_unified(dtype, rank, shape, capabilities, stream);
     DLDevice device = {kDLCPU, 0};
     nk_capability_t const vendor = gpu_vendor(capabilities);
     // Device memory of the CPU and Metal is the host's
@@ -566,7 +575,12 @@ static Tensor *Tensor_new_in(nk_dtype_t dtype, size_t rank, Py_ssize_t const *sh
     return NULL;
 }
 
-Tensor *Tensor_view(Tensor *source, nk_byte_t *data_ptr, nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape,
+Tensor *Tensor_new_unified(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape, nk_capability_t capabilities,
+                           nk_stream_t stream) {
+    return Tensor_new_in(dtype, rank, shape, capabilities, stream, NULL, nk_allocator_init_unified_best);
+}
+
+Tensor *Tensor_view(Tensor *source, Py_ssize_t offset, nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape,
                     Py_ssize_t const *strides) {
     if (rank > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "View rank %zu exceeds maximum %d", rank, NUMKONG_TENSOR_MAX_RANK);
@@ -593,9 +607,9 @@ Tensor *Tensor_view(Tensor *source, nk_byte_t *data_ptr, nk_dtype_t dtype, size_
     }
     view->capacity = numel; // a view owns no storage; capacity == numel (informational)
 
-    view->parent = source->parent ? source->parent : (PyObject *)source;
-    Py_INCREF(view->parent);
-    view->data = data_ptr;
+    // Counted first, so no other thread's `reserve` moves the data read after it
+    view->parent = tensor_export_(source->parent ? source->parent : (PyObject *)source);
+    view->data = source->data + offset;
 
     return view;
 }
@@ -605,14 +619,13 @@ PackedBuffer *PackedBuffer_new(PyTypeObject *type, nk_dtype_t dtype, nk_size_t b
     if (!packed) return NULL;
     packed->dtype = dtype;
     packed->bytes = bytes;
-    packed->storage = storage;
-    Py_XINCREF((PyObject *)storage);
+    packed->storage = storage ? (Tensor *)tensor_export_((PyObject *)storage) : NULL;
     return packed;
 }
 
 void PackedBuffer_dealloc(PyObject *self) {
     PackedBuffer *packed = (PackedBuffer *)self;
-    Py_XDECREF((PyObject *)packed->storage);
+    if (packed->storage) tensor_release_((PyObject *)packed->storage);
     Py_DECREF(Py_TYPE(self));
     PyObject_Free(self);
 }
@@ -752,9 +765,7 @@ static void cast_strided_recursive(                                             
         for (size_t dimension = 0; dimension < remaining_dims; ++dimension) slice_elements *= (size_t)shape[dimension];
         if (src_dtype == dest_dtype)
             memcpy(dest_data, src_data, dimensions_to_values(src_dtype, slice_elements) * element_size);
-        else
-            nk_cast_best(src_data, src_dtype, dest_data, dest_dtype, (nk_size_t)slice_elements, nk_cap_cpus_k,
-                         NULL);
+        else nk_cast_best(src_data, src_dtype, dest_data, dest_dtype, (nk_size_t)slice_elements, nk_cap_cpus_k, NULL);
         return;
     }
 
@@ -812,10 +823,9 @@ void cast_into_strided(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_
 
 nk_byte_t *ensure_contiguous_buffer(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_dtype_t target_dtype,
                                     size_t rank, Py_ssize_t const *shape, Py_ssize_t const *strides,
-                                    size_t total_elements, int *needs_free) {
+                                    size_t total_elements) {
     // Zero-copy: contiguous + same dtype
     if (src_dtype == target_dtype && strides_are_c_contiguous(src_dtype, rank, shape, strides)) {
-        *needs_free = 0;
         return (nk_byte_t *)src_data;
     }
 
@@ -828,7 +838,6 @@ nk_byte_t *ensure_contiguous_buffer(nk_byte_t const *src_data, nk_dtype_t src_dt
         return NULL;
     }
     linearize_cast_into(src_data, src_dtype, output, target_dtype, rank, shape, strides, total_elements);
-    *needs_free = 1;
     return output;
 }
 
@@ -838,12 +847,9 @@ static PyObject *tensor_elementwise_scalar(Tensor *a, double alpha_value, double
     if (!tensor_on_host(a)) return NULL;
     nk_each_scale_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_each_scale_k, a->dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&kernel, &cap);
-    if (!kernel || !cap) {
-        PyErr_Format(PyExc_NotImplementedError, "scale not supported for dtype '%s'",
-                     nk_dtype_to_pybuffer_typestr(a->dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_scale_k, a->dtype, nk_cap_cpus_k,
+                                            (nk_kernel_punned_t *)&kernel, &cap)))
         return NULL;
-    }
 
     Tensor *r = Tensor_new(a->dtype, a->rank, a->shape);
     if (!r) return NULL;
@@ -897,13 +903,9 @@ static PyObject *Tensor_add(PyObject *self, PyObject *other) {
 
         nk_each_sum_punned_t kernel = NULL;
         nk_capability_t cap = nk_cap_serial_k;
-        nk_find_kernel_punned(nk_kernel_each_sum_k, a->dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&kernel,
-                              &cap);
-        if (!kernel || !cap) {
-            PyErr_Format(PyExc_NotImplementedError, "add not supported for dtype '%s'",
-                         nk_dtype_to_pybuffer_typestr(a->dtype));
+        if (!check_status(nk_find_kernel_punned(nk_kernel_each_sum_k, a->dtype, nk_cap_cpus_k,
+                                                (nk_kernel_punned_t *)&kernel, &cap)))
             return NULL;
-        }
 
         Tensor *r = Tensor_new(a->dtype, a->rank, a->shape);
         if (!r) return NULL;
@@ -964,13 +966,9 @@ static PyObject *Tensor_subtract(PyObject *self, PyObject *other) {
         // Single-pass subtract via blend: result = 1 · a + (−1) · b
         nk_each_blend_punned_t kernel = NULL;
         nk_capability_t cap = nk_cap_serial_k;
-        nk_find_kernel_punned(nk_kernel_each_blend_k, a->dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&kernel,
-                              &cap);
-        if (!kernel || !cap) {
-            PyErr_Format(PyExc_NotImplementedError, "subtract not supported for dtype '%s'",
-                         nk_dtype_to_pybuffer_typestr(a->dtype));
+        if (!check_status(nk_find_kernel_punned(nk_kernel_each_blend_k, a->dtype, nk_cap_cpus_k,
+                                                (nk_kernel_punned_t *)&kernel, &cap)))
             return NULL;
-        }
 
         Tensor *r = Tensor_new(a->dtype, a->rank, a->shape);
         if (!r) return NULL;
@@ -1036,13 +1034,9 @@ static PyObject *Tensor_multiply(PyObject *self, PyObject *other) {
 
         nk_each_fma_punned_t kernel = NULL;
         nk_capability_t cap = nk_cap_serial_k;
-        nk_find_kernel_punned(nk_kernel_each_fma_k, a->dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&kernel,
-                              &cap);
-        if (!kernel || !cap) {
-            PyErr_Format(PyExc_NotImplementedError, "multiply not supported for dtype '%s'",
-                         nk_dtype_to_pybuffer_typestr(a->dtype));
+        if (!check_status(nk_find_kernel_punned(nk_kernel_each_fma_k, a->dtype, nk_cap_cpus_k,
+                                                (nk_kernel_punned_t *)&kernel, &cap)))
             return NULL;
-        }
 
         Tensor *r = Tensor_new(a->dtype, a->rank, a->shape);
         if (!r) return NULL;
@@ -1170,7 +1164,7 @@ static PyObject *Tensor_get_T(PyObject *self, void *closure) {
         new_strides[i] = tensor->strides[tensor->rank - 1 - i];
     }
 
-    return (PyObject *)Tensor_view(tensor, tensor->data, tensor->dtype, tensor->rank, new_shape, new_strides);
+    return (PyObject *)Tensor_view(tensor, 0, tensor->dtype, tensor->rank, new_shape, new_strides);
 }
 
 static PyObject *Tensor_get_array_interface(PyObject *self, void *closure) {
@@ -1292,16 +1286,17 @@ static int parse_shape_args_(PyObject *const *args, Py_ssize_t nargs, Py_ssize_t
     return 0;
 }
 
-char const doc_method_resize[] =                                                                          //
-    "Reshape in place within the allocated capacity, without moving the data buffer.\n\n"                 //
-    "Unlike reshape(), this mutates the tensor in place and keeps data_ptr stable. It fails if the new\n" //
-    "element count exceeds capacity() (call reserve() to grow first), if the tensor is a view or in\n"    //
-    "memory capabilities= placed, or if any buffer is currently exported (memoryview / NumPy).\n\n"       //
-    "Args:\n"                                                                                             //
-    "  *shape: New dimensions, ints or a single shape tuple.\n\n"                                         //
-    "Returns:\n"                                                                                          //
-    "  Tensor: self.\n\n"                                                                                 //
-    "Signature:\n"                                                                                        //
+char const doc_method_resize[] =                                                                      //
+    "Reshape in place within the allocated capacity, without moving the data buffer.\n\n"             //
+    "Unlike reshape(), this mutates the tensor in place and keeps data_ptr stable. It fails if the\n" //
+    "new element count exceeds capacity() (call reserve() to grow first), if the tensor is a view\n"  //
+    "or in memory capabilities= placed, or while a view, memoryview, NumPy array or DLPack capsule\n" //
+    "of it is alive.\n\n"                                                                             //
+    "Args:\n"                                                                                         //
+    "  *shape: New dimensions, ints or a single shape tuple.\n\n"                                     //
+    "Returns:\n"                                                                                      //
+    "  Tensor: self.\n\n"                                                                             //
+    "Signature:\n"                                                                                    //
     "  >>> def resize(self, *shape: int) -> 'Tensor': ...\n";
 
 static PyObject *Tensor_resize(PyObject *self, PyObject *const *args, Py_ssize_t nargs) {
@@ -1314,30 +1309,35 @@ static PyObject *Tensor_resize(PyObject *self, PyObject *const *args, Py_ssize_t
         PyErr_SetString(PyExc_BufferError, "cannot resize memory that capabilities= placed");
         return NULL;
     }
-    if (tensor->exports != 0) {
-        PyErr_SetString(PyExc_BufferError, "cannot resize a tensor with exported buffers");
-        return NULL;
-    }
     Py_ssize_t new_shape[NUMKONG_TENSOR_MAX_RANK];
     size_t new_rank = 0;
     if (parse_shape_args_(args, nargs, new_shape, &new_rank) != 0) return NULL;
 
     if (!validate_packed_dimensions(tensor->dtype, new_rank, new_shape)) return NULL;
     size_t const new_total = shape_numel_(new_rank, new_shape);
-    if (new_total > tensor->capacity) {
-        PyErr_Format(PyExc_ValueError, "resize to %zu elements exceeds capacity %zu; use reserve() to grow first",
-                     new_total, tensor->capacity);
+    size_t capacity;
+    Py_ssize_t exports;
+    Py_BEGIN_CRITICAL_SECTION(self);
+    capacity = tensor->capacity, exports = tensor->exports;
+    if (!exports && new_total <= capacity) tensor_set_contiguous_shape_(tensor, new_rank, new_shape);
+    Py_END_CRITICAL_SECTION();
+    if (exports) {
+        PyErr_SetString(PyExc_BufferError, "cannot resize a tensor while its views, buffers or capsules are alive");
         return NULL;
     }
-    tensor_set_contiguous_shape_(tensor, new_rank, new_shape);
+    if (new_total > capacity) {
+        PyErr_Format(PyExc_ValueError, "resize to %zu elements exceeds capacity %zu; use reserve() to grow first",
+                     new_total, capacity);
+        return NULL;
+    }
     return Py_NewRef(self);
 }
 
 char const doc_method_reserve[] =                                                                          //
     "Grow the allocated capacity to at least `capacity` elements, reallocating if needed.\n\n"             //
     "Preserves the current contents; a no-op when capacity() is already large enough. May move the data\n" //
-    "buffer, so it invalidates outstanding views, memoryviews, NumPy arrays, and DLPack capsules. Fails\n" //
-    "on a view, in memory capabilities= placed, or while buffers are exported.\n\n"                        //
+    "buffer, so it fails while a view, memoryview, NumPy array or DLPack capsule of it is alive. Fails\n"  //
+    "on a view and in memory capabilities= placed, too.\n\n"                                               //
     "Args:\n"                                                                                              //
     "  capacity: Minimum element capacity to guarantee.\n\n"                                               //
     "Returns:\n"                                                                                           //
@@ -1355,10 +1355,6 @@ static PyObject *Tensor_reserve(PyObject *self, PyObject *const *args, Py_ssize_
         PyErr_SetString(PyExc_BufferError, "cannot reserve memory that capabilities= placed");
         return NULL;
     }
-    if (tensor->exports != 0) {
-        PyErr_SetString(PyExc_BufferError, "cannot reserve while buffers are exported");
-        return NULL;
-    }
     if (nargs != 1 || !PyLong_Check(args[0])) {
         PyErr_SetString(PyExc_TypeError, "reserve() takes a single integer capacity");
         return NULL;
@@ -1368,29 +1364,36 @@ static PyObject *Tensor_reserve(PyObject *self, PyObject *const *args, Py_ssize_
         PyErr_SetString(PyExc_ValueError, "capacity must be non-negative");
         return NULL;
     }
-    if ((size_t)requested <= tensor->capacity) Py_RETURN_NONE; // already large enough
-
     Py_ssize_t const requested_shape[1] = {requested};
-    if (!validate_packed_dimensions(tensor->dtype, 1, requested_shape)) return NULL;
+    if ((size_t)requested > tensor->capacity && !validate_packed_dimensions(tensor->dtype, 1, requested_shape))
+        return NULL;
     size_t const requested_bytes = dimensions_to_values(tensor->dtype, (size_t)requested) *
                                    nk_dtype_bytes_per_value(tensor->dtype);
-    nk_byte_t *grown = PyMem_Realloc(tensor->data, requested_bytes + NUMKONG_TENSOR_PADDING_);
-    if (!grown) {
-        PyErr_NoMemory();
+    nk_byte_t *data;
+    Py_ssize_t exports;
+    Py_BEGIN_CRITICAL_SECTION(self);
+    data = tensor->data, exports = tensor->exports;
+    if (!exports && (size_t)requested > tensor->capacity) {
+        data = PyMem_Realloc(data, requested_bytes + NUMKONG_TENSOR_PADDING_);
+        if (data) tensor->data = data, tensor->capacity = (size_t)requested;
+    }
+    Py_END_CRITICAL_SECTION();
+    if (exports) {
+        PyErr_SetString(PyExc_BufferError, "cannot reserve while views, buffers or capsules are alive");
         return NULL;
     }
-    tensor->data = grown;
-    tensor->capacity = (size_t)requested;
+    if (!data && requested) return PyErr_NoMemory();
     Py_RETURN_NONE;
 }
 
-char const doc_method_clear[] =                                                                     //
-    "Reset to an empty shape, size 0, while keeping the allocated capacity.\n\n"                    //
-    "The buffer can be refilled via resize() without reallocating. Fails on a view, or while any\n" //
-    "buffers stay exported.\n\n"                                                                    //
-    "Returns:\n"                                                                                    //
-    "  None.\n\n"                                                                                   //
-    "Signature:\n"                                                                                  //
+char const doc_method_clear[] =                                                                   //
+    "Reset to an empty shape, size 0, while keeping the allocated capacity.\n\n"                  //
+    "The buffer can be refilled via resize() without reallocating. Fails on a view, in memory\n"  //
+    "capabilities= placed, or while a view, memoryview, NumPy array or DLPack capsule of it is\n" //
+    "alive.\n\n"                                                                                  //
+    "Returns:\n"                                                                                  //
+    "  None.\n\n"                                                                                 //
+    "Signature:\n"                                                                                //
     "  >>> def clear(self) -> None: ...\n";
 
 static PyObject *Tensor_clear(PyObject *self, PyObject *ignored) {
@@ -1400,16 +1403,19 @@ static PyObject *Tensor_clear(PyObject *self, PyObject *ignored) {
         PyErr_SetString(PyExc_ValueError, "cannot clear a view");
         return NULL;
     }
-    if (tensor->exports != 0) {
-        PyErr_SetString(PyExc_BufferError, "cannot clear a tensor with exported buffers");
+    if (tensor->capabilities) {
+        PyErr_SetString(PyExc_BufferError, "cannot clear memory that capabilities= placed");
         return NULL;
     }
-    tensor->rank = 1;
-    tensor->shape[0] = 0;
-    tensor->strides[0] = (Py_ssize_t)nk_dtype_bytes_per_value(tensor->dtype);
-    for (size_t i = 1; i < NUMKONG_TENSOR_MAX_RANK; i++) {
-        tensor->shape[i] = 0;
-        tensor->strides[i] = 0;
+    Py_ssize_t const empty_shape[1] = {0};
+    Py_ssize_t exports;
+    Py_BEGIN_CRITICAL_SECTION(self);
+    exports = tensor->exports;
+    if (!exports) tensor_set_contiguous_shape_(tensor, 1, empty_shape);
+    Py_END_CRITICAL_SECTION();
+    if (exports) {
+        PyErr_SetString(PyExc_BufferError, "cannot clear a tensor while its views, buffers or capsules are alive");
+        return NULL;
     }
     Py_RETURN_NONE;
 }
@@ -1441,8 +1447,7 @@ static Tensor *Tensor_view_object(PyObject *owner, nk_byte_t *data_ptr, nk_dtype
     }
     view->capacity = numel; // a view owns no storage; capacity == numel (informational)
 
-    view->parent = owner;
-    Py_INCREF(owner);
+    view->parent = tensor_export_(owner);
     view->data = data_ptr;
 
     return view;
@@ -1467,12 +1472,12 @@ static PyGetSetDef Tensor_getset[] = {
 /**
  *  @brief Validate a user-supplied `out=` Tensor for an into-buffer op and return its data pointer.
  *
- *  Requires @c out to be a Tensor of exactly @p out_dtype, matching @p rank / @p shape, and
- *  C-contiguous — the layout @c linearize_cast_into writes. Sets a Python error and returns NULL on
- *  any mismatch. Shared by @c astype, @c copy, and @c flatten.
+ *  Requires @c out to be a Tensor of exactly @p out_dtype, matching @p rank / @p shape, sharing no
+ *  bytes with @p source, and C-contiguous — the layout @c linearize_cast_into writes. Sets a Python
+ *  error and returns NULL on any mismatch. Shared by @c astype, @c copy, and @c flatten.
  */
-static nk_byte_t *validate_out_buffer(PyObject *out_obj, nk_dtype_t out_dtype, size_t rank, Py_ssize_t const *shape,
-                                      int on_gpu) {
+static nk_byte_t *validate_out_buffer(Tensor *source, PyObject *out_obj, nk_dtype_t out_dtype, size_t rank,
+                                      Py_ssize_t const *shape, int on_gpu) {
     if (!PyObject_TypeCheck(out_obj, TensorType)) {
         PyErr_SetString(PyExc_TypeError, "out must be a Tensor");
         return NULL;
@@ -1497,6 +1502,19 @@ static nk_byte_t *validate_out_buffer(PyObject *out_obj, nk_dtype_t out_dtype, s
         PyErr_SetString(PyExc_ValueError, "out must be C-contiguous");
         return NULL;
     }
+    Py_buffer source_buffer, out_buffer;
+    if (tensor_export_buffer(source, &source_buffer, PyBUF_STRIDES) != 0) return NULL;
+    if (tensor_export_buffer(out, &out_buffer, PyBUF_STRIDES) != 0) {
+        PyBuffer_Release(&source_buffer);
+        return NULL;
+    }
+    int const overlap = py_buffers_may_overlap(&source_buffer, &out_buffer);
+    PyBuffer_Release(&out_buffer);
+    PyBuffer_Release(&source_buffer);
+    if (overlap) {
+        PyErr_SetString(PyExc_ValueError, "out must not overlap the input");
+        return NULL;
+    }
     return out->data;
 }
 
@@ -1504,21 +1522,19 @@ char const doc_method_copy[] =                                                  
     "Return a deep copy of the tensor.\n\n"                                             //
     "Args:\n"                                                                           //
     "  out (Tensor, optional): Pre-allocated destination of the same dtype\n"           //
-    "    and shape, C-contiguous. When given, the copy writes into it\n"                //
-    "    with no allocation and returns `out`.\n"                                       //
+    "    and shape, C-contiguous, sharing no bytes with this one. When given,\n"        //
+    "    the copy writes into it with no allocation and returns `out`.\n"               //
     "  capabilities (int, optional): A producer's mask, like\n"                         //
     "    nk.capabilities_enabled_cuda(0), placing the copy in the `memory` of that\n"   //
-    "    device. It then refuses resize() and reserve(), and frees with the tensor\n"   //
-    "    and its views. Takes no `out`.\n"                                              //
+    "    device. It then refuses resize(), reserve() and clear(), and frees with the\n" //
+    "    tensor and its views. Takes no `out`.\n"                                       //
     "  memory (MemoryKind, optional): `PINNED`, the default, host memory the\n"         //
     "    device reads and copies without staging; `DEVICE`, which only the device\n"    //
     "    addresses; or `UNIFIED`, whose pages migrate to whichever side touches\n"      //
     "    them. Metal and the CPU address all three from the host.\n"                    //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device,\n"  //
-    "    or None for the default. `DEVICE` memory of CUDA and ROCm needs a `Stream`.\n" //
-    "    A copy that a GPU's tensor takes part in is queued on it, so keep its\n"       //
-    "    source and target alive until synchronize(), then read it. One of strides,\n"  //
-    "    or into a tensor without `capabilities`, finishes before it returns.\n\n"      //
+    "  stream (Stream, optional): A stream of that vendor, naming the device, or\n"     //
+    "    None for the default. `DEVICE` memory of CUDA and ROCm needs one. The copy\n"  //
+    "    follows the work queued on it and finishes before the call returns.\n\n"       //
     "Returns:\n"                                                                        //
     "  Tensor: Independent copy, or `out` when provided.\n\n"                           //
     "Signature:\n"                                                                      //
@@ -1571,7 +1587,7 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
 
     Tensor *result = NULL;
     if (into_out) {
-        if (!validate_out_buffer(out_obj, tensor->dtype, tensor->rank, tensor->shape, 1)) return NULL;
+        if (!validate_out_buffer(tensor, out_obj, tensor->dtype, tensor->rank, tensor->shape, 1)) return NULL;
         result = (Tensor *)Py_NewRef(out_obj);
     }
     else if (capabilities)
@@ -1583,6 +1599,11 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
     nk_capability_t const source_vendor = tensor_vendor(tensor), target_vendor = tensor_vendor(result);
     nk_capability_t const vendor = source_vendor ? source_vendor : target_vendor;
     int const contiguous = tensor_is_c_contig(tensor);
+    if (stream && !vendor) {
+        PyErr_SetString(PyExc_BufferError, "copy() between CPU tensors takes no stream");
+        Py_DECREF(result);
+        return NULL;
+    }
     if (source_vendor && target_vendor && source_vendor != target_vendor) {
         PyErr_SetString(PyExc_ValueError,
                         "copy() between the memory of two GPU vendors needs a host copy between them");
@@ -1600,9 +1621,7 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
         nk_status_t status = nk_success_k;
         Py_BEGIN_ALLOW_THREADS;
         if (contiguous) status = nk_memory_copy_best(result->data, tensor->data, bytes, vendor, stream);
-        // The host copies strides itself, and heap memory may be freed before the stream gets to it
-        if (status == nk_success_k && (!contiguous || !target_vendor))
-            status = nk_stream_synchronize_best(vendor, stream);
+        if (status == nk_success_k) status = nk_stream_synchronize_best(vendor, stream);
         Py_END_ALLOW_THREADS;
         if (!check_status(status)) Py_CLEAR(result);
     }
@@ -1686,7 +1705,7 @@ PyObject *Tensor_reshape(PyObject *self, PyObject *const *args, Py_ssize_t nargs
     if (tensor_is_c_contig(tensor)) {
         Py_ssize_t new_strides[NUMKONG_TENSOR_MAX_RANK];
         compute_contiguous_strides(new_rank, new_shape, tensor->dtype, new_strides);
-        return (PyObject *)Tensor_view(tensor, tensor->data, tensor->dtype, new_rank, new_shape, new_strides);
+        return (PyObject *)Tensor_view(tensor, 0, tensor->dtype, new_rank, new_shape, new_strides);
     }
 
     // Non-contiguous: must copy
@@ -1736,7 +1755,7 @@ PyObject *Tensor_flatten(PyObject *self, PyObject *const *args, Py_ssize_t nargs
     if (out_obj && out_obj != Py_None) {
         if (!tensor_on_host(tensor)) return NULL;
         Py_ssize_t flat_shape[1] = {total_elements};
-        nk_byte_t *out_data = validate_out_buffer(out_obj, tensor->dtype, 1, flat_shape, 0);
+        nk_byte_t *out_data = validate_out_buffer(tensor, out_obj, tensor->dtype, 1, flat_shape, 0);
         if (!out_data) return NULL;
         linearize_cast_into(tensor->data, tensor->dtype, out_data, tensor->dtype, tensor->rank, tensor->shape,
                             tensor->strides, (size_t)total_elements);
@@ -1747,7 +1766,7 @@ PyObject *Tensor_flatten(PyObject *self, PyObject *const *args, Py_ssize_t nargs
     if (tensor_is_c_contig(tensor)) {
         Py_ssize_t flat_shape[1] = {total_elements};
         Py_ssize_t flat_strides[1] = {(Py_ssize_t)nk_dtype_bytes_per_value(tensor->dtype)};
-        return (PyObject *)Tensor_view(tensor, tensor->data, tensor->dtype, 1, flat_shape, flat_strides);
+        return (PyObject *)Tensor_view(tensor, 0, tensor->dtype, 1, flat_shape, flat_strides);
     }
 
     // Non-contiguous: must copy then flatten
@@ -1794,8 +1813,7 @@ PyObject *Tensor_squeeze(PyObject *self, PyObject *const *args, Py_ssize_t nargs
         }
         if (tensor->shape[axis] != 1) {
             // Axis is not size 1, return a view of the same tensor
-            return (PyObject *)Tensor_view(tensor, tensor->data, tensor->dtype, tensor->rank, tensor->shape,
-                                           tensor->strides);
+            return (PyObject *)Tensor_view(tensor, 0, tensor->dtype, tensor->rank, tensor->shape, tensor->strides);
         }
         for (size_t i = 0; i < tensor->rank; i++) {
             if ((size_t)i != (size_t)axis) {
@@ -1822,7 +1840,7 @@ PyObject *Tensor_squeeze(PyObject *self, PyObject *const *args, Py_ssize_t nargs
         new_strides[0] = (Py_ssize_t)nk_dtype_bytes_per_value(tensor->dtype);
     }
 
-    return (PyObject *)Tensor_view(tensor, tensor->data, tensor->dtype, new_rank, new_shape, new_strides);
+    return (PyObject *)Tensor_view(tensor, 0, tensor->dtype, new_rank, new_shape, new_strides);
 }
 
 /** Add a partial sum value into a running accumulator, using the accumulator dtype. */
@@ -1957,12 +1975,9 @@ static int impl_reduce_moments(nk_tensor_view_t const *view, nk_capability_t cap
 
     nk_reduce_moments_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_reduce_moments_k, view->dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
-    if (!kernel || !cap) {
-        PyErr_Format(PyExc_NotImplementedError, "moments not supported for dtype '%s'",
-                     nk_dtype_to_pybuffer_typestr(view->dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_reduce_moments_k, view->dtype, capabilities,
+                                            (nk_kernel_punned_t *)&kernel, &cap)))
         return -1;
-    }
 
     nk_dtype_t sum_dtype = nk_reduce_moments_sum_dtype(view->dtype);
     nk_dtype_t sumsq_dtype = nk_reduce_moments_sumsq_dtype(view->dtype);
@@ -2100,12 +2115,9 @@ static int impl_reduce_minmax(nk_tensor_view_t const *view, nk_capability_t capa
 
     nk_reduce_minmax_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_reduce_minmax_k, view->dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
-    if (!kernel || !cap) {
-        PyErr_Format(PyExc_NotImplementedError, "minmax not supported for dtype '%s'",
-                     nk_dtype_to_pybuffer_typestr(view->dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_reduce_minmax_k, view->dtype, capabilities,
+                                            (nk_kernel_punned_t *)&kernel, &cap)))
         return -1;
-    }
 
     nk_dtype_t value_dtype = nk_reduce_minmax_value_dtype(view->dtype);
 
@@ -2346,13 +2358,13 @@ static int parse_reduce_options(PyObject *const *args, Py_ssize_t nargs, PyObjec
     return 0;
 }
 
-/** Parse the options of a reduction without GPU kernels, which runs on the host with CPU bits. */
+/** Parse the options of a reduction without GPU kernels, which refuses a GPU mask or stream. */
 static int parse_reduce_kwargs(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames, size_t tensor_rank,
                                reduce_args_t *parsed) {
     if (parse_reduce_options(args, nargs, kwnames, parsed) < 0) return -1;
     for (size_t i = 0; i != parsed->out_count; ++i)
         if (!tensor_on_host(parsed->out[i])) return -1;
-    parsed->capabilities &= nk_cap_cpus_k;
+    if (!check_cpu_dispatch(parsed->capabilities, parsed->stream)) return -1;
     return normalize_axes(parsed, tensor_rank);
 }
 
@@ -2522,8 +2534,8 @@ static int reduce_dispatch_device(PyObject *input, reduce_args_t *parsed, char c
 
 /** Reduces all of @p tensor read as @p dtype in one launch of the @p kind kernel, into the 0-D
  *  Tensors of out=, as a GPU writes its results only where it reaches, and returns them. */
-static PyObject *reduce_on_gpu(Tensor *tensor, reduce_args_t const *parsed, nk_dtype_t dtype,
-                               nk_kernel_kind_t kind, nk_dtype_t const *out_dtypes, size_t out_count) {
+static PyObject *reduce_on_gpu(Tensor *tensor, reduce_args_t const *parsed, nk_dtype_t dtype, nk_kernel_kind_t kind,
+                               nk_dtype_t const *out_dtypes, size_t out_count) {
     char const *name = nk_kernel_name(kind);
     // The kernel reduces one strided lane per call, so per-axis slices would each take a launch
     if (parsed->axis_count || parsed->out_count != out_count)
@@ -2535,20 +2547,18 @@ static PyObject *reduce_on_gpu(Tensor *tensor, reduce_args_t const *parsed, nk_d
         if (validate_reduce_out(parsed->out[i], NULL, 0, out_dtypes[i]) < 0) return NULL;
     nk_kernel_punned_t kernel = NULL;
     nk_capability_t capability = 0;
-    nk_find_kernel_punned(kind, dtype, parsed->capabilities, &kernel, &capability);
-    if (!kernel)
-        return PyErr_Format(MissingKernelError, "No %s kernel for dtype '%s'", name, nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(kind, dtype, parsed->capabilities, &kernel, &capability))) return NULL;
     nk_size_t count = 1;
     for (size_t i = 0; i != tensor->rank; ++i) count *= (nk_size_t)tensor->shape[i];
     nk_size_t const stride = tensor->rank ? (nk_size_t)tensor->strides[tensor->rank - 1]
                                           : nk_dtype_bytes_per_value(dtype);
     Tensor *const *out = parsed->out;
-    nk_status_t const status =
-        kind == nk_kernel_reduce_moments_k
-            ? ((nk_reduce_moments_punned_t)kernel)(tensor->data, count, stride, out[0]->data, out[1]->data,
-                                                   parsed->stream)
-            : ((nk_reduce_minmax_punned_t)kernel)(tensor->data, count, stride, out[0]->data, (nk_size_t *)out[1]->data,
-                                                  out[2]->data, (nk_size_t *)out[3]->data, parsed->stream);
+    nk_status_t const status = kind == nk_kernel_reduce_moments_k
+                                   ? ((nk_reduce_moments_punned_t)kernel)(tensor->data, count, stride, out[0]->data,
+                                                                          out[1]->data, parsed->stream)
+                                   : ((nk_reduce_minmax_punned_t)kernel)(tensor->data, count, stride, out[0]->data,
+                                                                         (nk_size_t *)out[1]->data, out[2]->data,
+                                                                         (nk_size_t *)out[3]->data, parsed->stream);
     if (!check_status(status)) return NULL;
     PyObject *tuple = PyTuple_New((Py_ssize_t)out_count);
     for (size_t i = 0; tuple && i != out_count; ++i)
@@ -2959,9 +2969,8 @@ static PyObject *Tensor_encode_block_scaled(Tensor *tensor, nk_dtype_t target_dt
     for (size_t i = 0; i < tensor->rank; i++) total *= (size_t)tensor->shape[i];
 
     // Linearize the (possibly strided) source into a contiguous f32 staging buffer.
-    int staging_free = 0;
     nk_byte_t *staging = ensure_contiguous_buffer(tensor->data, tensor->dtype, nk_f32_k, tensor->rank, tensor->shape,
-                                                  tensor->strides, total, &staging_free);
+                                                  tensor->strides, total);
     if (!staging) return NULL;
 
     // Child tensor shapes: elements keep the dense shape, scales count blocks along the last axis.
@@ -2976,7 +2985,7 @@ static PyObject *Tensor_encode_block_scaled(Tensor *tensor, nk_dtype_t target_dt
     if (!result) {
         Py_XDECREF((PyObject *)elements);
         Py_XDECREF((PyObject *)block_scales);
-        if (staging_free) PyMem_Free(staging);
+        if (staging != tensor->data) PyMem_Free(staging);
         return NULL;
     }
 
@@ -2991,7 +3000,7 @@ static PyObject *Tensor_encode_block_scaled(Tensor *tensor, nk_dtype_t target_dt
                                             nk_cap_cpus_k, NULL);
     PyEval_RestoreThread(gil);
 
-    if (staging_free) PyMem_Free(staging);
+    if (staging != tensor->data) PyMem_Free(staging);
 
     result->elements = elements;
     result->block_scales = block_scales;
@@ -3000,7 +3009,6 @@ static PyObject *Tensor_encode_block_scaled(Tensor *tensor, nk_dtype_t target_dt
         return NULL;
     }
     result->dtype = target_dtype;
-    result->block_size = block_size;
     result->tensor_scale = has_tensor_scale ? to_tensor_scale : 1.0f;
     result->has_tensor_scale = has_tensor_scale;
     return (PyObject *)result;
@@ -3019,7 +3027,7 @@ char const doc_method_astype[] =                                                
     "    nk.capabilities_enabled_cuda(0), casts on that GPU, as does a CUDA or ROCm\n"     //
     "    tensor from from_dlpack(); both the tensor and `out` must be C-contiguous\n"      //
     "    in memory the device reaches. The call returns before the cast finishes.\n"       //
-    "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0.\n\n"    //
+    "  stream (Stream, optional): The GPU stream to queue on, or None.\n\n"                //
     "Returns:\n"                                                                           //
     "  Tensor or BlockScaledTensor: Converted result, or `out` when provided.\n\n"         //
     "Signature:\n"                                                                         //
@@ -3057,7 +3065,7 @@ PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
             PyErr_SetString(PyExc_TypeError, "astype(out=...) does not support block-scaled target dtypes");
             return NULL;
         }
-        nk_byte_t *out_data = validate_out_buffer(out_obj, target_dtype, tensor->rank, tensor->shape, on_gpu);
+        nk_byte_t *out_data = validate_out_buffer(tensor, out_obj, target_dtype, tensor->rank, tensor->shape, on_gpu);
         if (!out_data) return NULL;
         Py_ssize_t out_total = 1;
         for (size_t i = 0; i < tensor->rank; i++) out_total *= tensor->shape[i];
@@ -3183,8 +3191,9 @@ PyObject *api_astype(PyObject *self, PyObject *const *args, Py_ssize_t const nar
     if (on_gpu) {
         if (!PyBuffer_IsContiguous(&input_buffer, 'C'))
             PyErr_SetString(PyExc_ValueError, "astype on a GPU needs a C-contiguous input");
-        else check_status(nk_cast_best(input_buffer.buf, input_dtype, result_data, output_dtype,
-                                       (nk_size_t)total_elements, capabilities, stream));
+        else
+            check_status(nk_cast_best(input_buffer.buf, input_dtype, result_data, output_dtype,
+                                      (nk_size_t)total_elements, capabilities, stream));
         if (PyErr_Occurred()) Py_CLEAR(return_obj);
         goto cleanup;
     }
@@ -3328,7 +3337,6 @@ int tensor_export_buffer(Tensor *tensor, Py_buffer *view, int flags) {
     size_t total_items = 1;
     for (size_t i = 0; i < tensor->rank; i++) total_items *= (size_t)exported_shape[i];
 
-    view->buf = tensor->data;
     view->obj = (PyObject *)tensor;
     view->len = item_size * total_items;
     view->readonly = 0;
@@ -3370,8 +3378,8 @@ int tensor_export_buffer(Tensor *tensor, Py_buffer *view, int flags) {
     view->suboffsets = NULL;
     view->internal = storage_shape;
 
-    Py_INCREF((PyObject *)tensor);
-    tensor->exports++; // block resize/reserve while this buffer is live (see Tensor_resize)
+    tensor_export_((PyObject *)tensor);
+    view->buf = tensor->data;
     return 0;
 }
 
@@ -3383,7 +3391,10 @@ static int Tensor_getbuffer(PyObject *export_from, Py_buffer *view, int flags) {
 
 static void Tensor_releasebuffer(PyObject *export_from, Py_buffer *view) {
     PyMem_Free(view->internal);
+    // `PyBuffer_Release` drops the reference itself
+    Py_BEGIN_CRITICAL_SECTION(export_from);
     ((Tensor *)export_from)->exports--;
+    Py_END_CRITICAL_SECTION();
 }
 
 static Py_ssize_t Tensor_length(PyObject *self) {
@@ -3470,8 +3481,7 @@ static PyObject *Tensor_subscript(PyObject *self, PyObject *key) {
             new_strides[i] = tensor->strides[i];
         }
 
-        nk_byte_t *view_data = tensor->data + byte_offset;
-        return (PyObject *)Tensor_view(tensor, view_data, tensor->dtype, tensor->rank, new_shape, new_strides);
+        return (PyObject *)Tensor_view(tensor, byte_offset, tensor->dtype, tensor->rank, new_shape, new_strides);
     }
 
     // Single integer
@@ -3488,9 +3498,8 @@ static PyObject *Tensor_subscript(PyObject *self, PyObject *key) {
         if (tensor->rank == 1) return tensor_read_element(tensor, (size_t)tensor_axis_offset(tensor, 0, idx), idx);
 
         // Return a view with reduced rank
-        nk_byte_t *view_data = tensor->data + idx * tensor->strides[0];
-        return (PyObject *)Tensor_view(tensor, view_data, tensor->dtype, tensor->rank - 1, tensor->shape + 1,
-                                       tensor->strides + 1);
+        return (PyObject *)Tensor_view(tensor, idx * tensor->strides[0], tensor->dtype, tensor->rank - 1,
+                                       tensor->shape + 1, tensor->strides + 1);
     }
 
     // Tuple of indices/slices
@@ -3504,7 +3513,7 @@ static PyObject *Tensor_subscript(PyObject *self, PyObject *key) {
         // Build the result view by processing each index element against its corresponding dimension
         Py_ssize_t new_shape[NUMKONG_TENSOR_MAX_RANK];
         Py_ssize_t new_strides[NUMKONG_TENSOR_MAX_RANK];
-        nk_byte_t *view_data = tensor->data;
+        Py_ssize_t view_offset = 0;
         size_t new_rank = 0;
         Py_ssize_t last_index = -1;
 
@@ -3522,7 +3531,7 @@ static PyObject *Tensor_subscript(PyObject *self, PyObject *key) {
                     PyErr_SetString(PyExc_IndexError, "index out of bounds");
                     return NULL;
                 }
-                view_data += tensor_axis_offset(tensor, src_dim, index);
+                view_offset += tensor_axis_offset(tensor, src_dim, index);
                 if (tensor_axis_is_packed(tensor, src_dim)) last_index = index;
                 // Dimension is consumed, rank reduced
             }
@@ -3533,7 +3542,7 @@ static PyObject *Tensor_subscript(PyObject *self, PyObject *key) {
                 if (!tensor_axis_slice(tensor, src_dim, start, step, slice_length, &byte_offset,
                                        &new_strides[new_rank]))
                     return NULL;
-                view_data += byte_offset;
+                view_offset += byte_offset;
                 new_shape[new_rank] = slice_length;
                 new_rank++;
             }
@@ -3551,14 +3560,14 @@ static PyObject *Tensor_subscript(PyObject *self, PyObject *key) {
         }
 
         // If all dims consumed by integer indices, return scalar
-        if (new_rank == 0) return tensor_read_element(tensor, (size_t)(view_data - tensor->data), last_index);
+        if (new_rank == 0) return tensor_read_element(tensor, (size_t)view_offset, last_index);
         if (last_index >= 0) {
             PyErr_Format(PyExc_IndexError, "packed dtype '%s' cannot drop its last axis while keeping others",
                          nk_dtype_python_name(tensor->dtype));
             return NULL;
         }
 
-        return (PyObject *)Tensor_view(tensor, view_data, tensor->dtype, new_rank, new_shape, new_strides);
+        return (PyObject *)Tensor_view(tensor, view_offset, tensor->dtype, new_rank, new_shape, new_strides);
     }
 
     PyErr_SetString(PyExc_TypeError, "indices must be integers, slices, or tuples");
@@ -3612,19 +3621,18 @@ static PyObject *Tensor_richcompare(PyObject *self, PyObject *other, int op) {
         size_t total = 1;
         for (size_t i = 0; i < a->rank; i++) total *= (size_t)a->shape[i];
         size_t item_size = nk_dtype_bytes_per_value(a->dtype);
-        int a_free = 0, b_free = 0;
         nk_byte_t *a_buffer = ensure_contiguous_buffer(a->data, a->dtype, a->dtype, a->rank, a->shape, a->strides,
-                                                       total, &a_free);
+                                                       total);
         nk_byte_t *b_buffer = ensure_contiguous_buffer(b->data, b->dtype, b->dtype, b->rank, b->shape, b->strides,
-                                                       total, &b_free);
+                                                       total);
         if (!a_buffer || !b_buffer) {
-            if (a_free) PyMem_Free(a_buffer);
-            if (b_free) PyMem_Free(b_buffer);
+            if (a_buffer != a->data) PyMem_Free(a_buffer);
+            if (b_buffer != b->data) PyMem_Free(b_buffer);
             return NULL;
         }
         equal = memcmp(a_buffer, b_buffer, dimensions_to_values(a->dtype, total) * item_size) == 0;
-        if (a_free) PyMem_Free(a_buffer);
-        if (b_free) PyMem_Free(b_buffer);
+        if (a_buffer != a->data) PyMem_Free(a_buffer);
+        if (b_buffer != b->data) PyMem_Free(b_buffer);
     }
 
     if (op == Py_EQ) { return PyBool_FromLong(equal); }
@@ -3643,9 +3651,8 @@ static PyObject *TensorIter_next(PyObject *self) {
     if (array->rank == 1)
         item = tensor_read_element(array, (size_t)tensor_axis_offset(array, 0, iter->index), iter->index);
     else {
-        nk_byte_t *view_data = array->data + iter->index * array->strides[0];
-        item = (PyObject *)Tensor_view(array, view_data, array->dtype, array->rank - 1, array->shape + 1,
-                                       array->strides + 1);
+        item = (PyObject *)Tensor_view(array, iter->index * array->strides[0], array->dtype, array->rank - 1,
+                                       array->shape + 1, array->strides + 1);
     }
 
     iter->index++;
@@ -3835,7 +3842,7 @@ static PyObject *BlockScaledTensor_get_tensor_scale(PyObject *self, void *closur
 
 static PyObject *BlockScaledTensor_get_block_size(PyObject *self, void *closure) {
     nk_unused_(closure);
-    return PyLong_FromSize_t(((BlockScaledTensor *)self)->block_size);
+    return PyLong_FromSize_t(nk_block_scaled_format_of_dtype(((BlockScaledTensor *)self)->dtype).block_size);
 }
 
 /** Canonical name for a composite block-scaled dtype, the parser-accepted spelling. */
@@ -3866,7 +3873,7 @@ static PyObject *BlockScaledTensor_get_shape(PyObject *self, void *closure) {
     // Logical shape = scales shape with the last axis multiplied back out to elements.
     for (size_t i = 0; i < block_scales->rank; i++) {
         Py_ssize_t dim = block_scales->shape[i];
-        if (i + 1 == block_scales->rank) dim *= (Py_ssize_t)scaled->block_size;
+        if (i + 1 == block_scales->rank) dim *= (Py_ssize_t)nk_block_scaled_format_of_dtype(scaled->dtype).block_size;
         PyTuple_SetItem(shape_tuple, i, PyLong_FromSsize_t(dim));
     }
     return shape_tuple;
@@ -3877,26 +3884,22 @@ static PyObject *BlockScaledTensor_get_capacity(PyObject *self, void *closure) {
     return PyLong_FromSize_t(((BlockScaledTensor *)self)->elements->capacity);
 }
 
-char const doc_method_scaled_resize[] =                                                                 //
-    "Resize the packed elements and per-block scales in lockstep, within capacity, without moving\n"    //
-    "either buffer.\n\n"                                                                                //
-    "Atomic: fails, unchanged, if either child would exceed capacity, if the last axis is not a\n"      //
-    "multiple of block_size, or while any child buffer is exported. Takes the dense logical shape.\n\n" //
-    "Args:\n"                                                                                           //
-    "  *shape: New logical dimensions, ints or a single shape tuple.\n\n"                               //
-    "Returns:\n"                                                                                        //
-    "  BlockScaledTensor: self.\n\n"                                                                    //
-    "Signature:\n"                                                                                      //
+char const doc_method_scaled_resize[] =                                                               //
+    "Resize the packed elements and per-block scales in lockstep, within capacity, without moving\n"  //
+    "either buffer.\n\n"                                                                              //
+    "Atomic: fails, unchanged, if either child would exceed capacity, if the last axis is not a\n"    //
+    "multiple of block_size, or while a view of a child is alive. Takes the dense logical shape.\n\n" //
+    "Args:\n"                                                                                         //
+    "  *shape: New logical dimensions, ints or a single shape tuple.\n\n"                             //
+    "Returns:\n"                                                                                      //
+    "  BlockScaledTensor: self.\n\n"                                                                  //
+    "Signature:\n"                                                                                    //
     "  >>> def resize(self, *shape: int) -> 'BlockScaledTensor': ...\n";
 
 static PyObject *BlockScaledTensor_resize(PyObject *self, PyObject *const *args, Py_ssize_t nargs) {
     BlockScaledTensor *scaled = (BlockScaledTensor *)self;
     Tensor *elements = scaled->elements;
     Tensor *block_scales = scaled->block_scales;
-    if (elements->exports != 0 || block_scales->exports != 0) {
-        PyErr_SetString(PyExc_BufferError, "cannot resize a scaled tensor with exported buffers");
-        return NULL;
-    }
     Py_ssize_t logical[NUMKONG_TENSOR_MAX_RANK];
     size_t rank = 0;
     if (parse_shape_args_(args, nargs, logical, &rank) != 0) return NULL;
@@ -3905,24 +3908,36 @@ static PyObject *BlockScaledTensor_resize(PyObject *self, PyObject *const *args,
         return NULL;
     }
     size_t const last_dim = (size_t)logical[rank - 1];
-    if (scaled->block_size == 0 || last_dim % scaled->block_size != 0) {
+    nk_block_scaled_format_t const format = nk_block_scaled_format_of_dtype(scaled->dtype);
+    if (last_dim % format.block_size != 0) {
         PyErr_Format(PyExc_ValueError, "last axis (%zu) must be a multiple of block_size (%zu)", last_dim,
-                     scaled->block_size);
+                     (size_t)format.block_size);
         return NULL;
     }
 
-    nk_block_scaled_format_t const format = nk_block_scaled_format_of_dtype(scaled->dtype);
     Py_ssize_t scales_shape[NUMKONG_TENSOR_MAX_RANK];
     for (size_t i = 0; i + 1 < rank; i++) scales_shape[i] = logical[i];
     scales_shape[rank - 1] = (Py_ssize_t)nk_block_scaled_scales_size((nk_size_t)last_dim, format);
 
-    // Pre-validate both capacities so neither child is mutated on failure (atomic).
-    if (shape_numel_(rank, logical) > elements->capacity || shape_numel_(rank, scales_shape) > block_scales->capacity) {
+    // Judge both children before changing either, so a refusal leaves the pair unchanged.
+    int exported, roomy;
+    Py_BEGIN_CRITICAL_SECTION2(elements, block_scales);
+    exported = elements->exports || block_scales->exports;
+    roomy = shape_numel_(rank, logical) <= elements->capacity &&
+            shape_numel_(rank, scales_shape) <= block_scales->capacity;
+    if (!exported && roomy) {
+        tensor_set_contiguous_shape_(elements, rank, logical);
+        tensor_set_contiguous_shape_(block_scales, rank, scales_shape);
+    }
+    Py_END_CRITICAL_SECTION2();
+    if (exported) {
+        PyErr_SetString(PyExc_BufferError, "cannot resize a scaled tensor while views or buffers of it are alive");
+        return NULL;
+    }
+    if (!roomy) {
         PyErr_SetString(PyExc_ValueError, "resize exceeds element or scale capacity; grow the source first");
         return NULL;
     }
-    tensor_set_contiguous_shape_(elements, rank, logical);
-    tensor_set_contiguous_shape_(block_scales, rank, scales_shape);
     return Py_NewRef(self);
 }
 
@@ -3962,7 +3977,7 @@ static PyObject *BlockScaledTensor_transcode(BlockScaledTensor *scaled, nk_dtype
     size_t total = 1;
     for (size_t i = 0; i < rank; i++) {
         Py_ssize_t dim = src_scales->shape[i];
-        if (i + 1 == rank) dim *= (Py_ssize_t)scaled->block_size;
+        if (i + 1 == rank) dim *= (Py_ssize_t)nk_block_scaled_format_of_dtype(scaled->dtype).block_size;
         out_shape[i] = dim;
         total *= (size_t)dim;
     }
@@ -3979,16 +3994,15 @@ static PyObject *BlockScaledTensor_transcode(BlockScaledTensor *scaled, nk_dtype
         elem_total *= (size_t)src_elements->shape[i];
         scale_total *= (size_t)src_scales->shape[i];
     }
-    int elem_free = 0, scale_free = 0;
     nk_byte_t *elem_buf = ensure_contiguous_buffer(src_elements->data, src_elements->dtype, src_elements->dtype, rank,
-                                                   src_elements->shape, src_elements->strides, elem_total, &elem_free);
-    nk_byte_t *scale_buf = scale_total ? ensure_contiguous_buffer(src_scales->data, src_scales->dtype,
-                                                                  src_scales->dtype, rank, src_scales->shape,
-                                                                  src_scales->strides, scale_total, &scale_free)
-                                       : src_scales->data;
+                                                   src_elements->shape, src_elements->strides, elem_total);
+    nk_byte_t *scale_buf = scale_total
+                               ? ensure_contiguous_buffer(src_scales->data, src_scales->dtype, src_scales->dtype, rank,
+                                                          src_scales->shape, src_scales->strides, scale_total)
+                               : src_scales->data;
     if (!elem_buf || (scale_total && !scale_buf)) {
-        if (elem_free) PyMem_Free(elem_buf);
-        if (scale_free) PyMem_Free(scale_buf);
+        if (elem_buf != src_elements->data) PyMem_Free(elem_buf);
+        if (scale_buf != src_scales->data) PyMem_Free(scale_buf);
         return NULL;
     }
 
@@ -4004,8 +4018,8 @@ static PyObject *BlockScaledTensor_transcode(BlockScaledTensor *scaled, nk_dtype
     if (!result) {
         Py_XDECREF((PyObject *)dst_elements);
         Py_XDECREF((PyObject *)dst_scales);
-        if (elem_free) PyMem_Free(elem_buf);
-        if (scale_free) PyMem_Free(scale_buf);
+        if (elem_buf != src_elements->data) PyMem_Free(elem_buf);
+        if (scale_buf != src_scales->data) PyMem_Free(scale_buf);
         return NULL;
     }
 
@@ -4023,8 +4037,8 @@ static PyObject *BlockScaledTensor_transcode(BlockScaledTensor *scaled, nk_dtype
                                             nk_cap_cpus_k, NULL);
     PyEval_RestoreThread(gil);
 
-    if (elem_free) PyMem_Free(elem_buf);
-    if (scale_free) PyMem_Free(scale_buf);
+    if (elem_buf != src_elements->data) PyMem_Free(elem_buf);
+    if (scale_buf != src_scales->data) PyMem_Free(scale_buf);
 
     result->elements = dst_elements;
     result->block_scales = dst_scales;
@@ -4033,7 +4047,6 @@ static PyObject *BlockScaledTensor_transcode(BlockScaledTensor *scaled, nk_dtype
         return NULL;
     }
     result->dtype = target_dtype;
-    result->block_size = to_block_size;
     result->tensor_scale = to_has_tensor_scale ? to_tensor_scale : 1.0f;
     result->has_tensor_scale = to_has_tensor_scale;
     return (PyObject *)result;
@@ -4058,7 +4071,7 @@ static PyObject *BlockScaledTensor_astype(PyObject *self, PyObject *dtype_arg) {
     size_t total = 1;
     for (size_t i = 0; i < rank; i++) {
         Py_ssize_t dim = block_scales->shape[i];
-        if (i + 1 == rank) dim *= (Py_ssize_t)scaled->block_size;
+        if (i + 1 == rank) dim *= (Py_ssize_t)nk_block_scaled_format_of_dtype(scaled->dtype).block_size;
         out_shape[i] = dim;
         total *= (size_t)dim;
     }
@@ -4074,16 +4087,15 @@ static PyObject *BlockScaledTensor_astype(PyObject *self, PyObject *dtype_arg) {
         elem_total *= (size_t)elements->shape[i];
         scale_total *= (size_t)block_scales->shape[i];
     }
-    int elem_free = 0, scale_free = 0;
     nk_byte_t *elem_buf = ensure_contiguous_buffer(elements->data, elements->dtype, elements->dtype, rank,
-                                                   elements->shape, elements->strides, elem_total, &elem_free);
-    nk_byte_t *scale_buf = scale_total ? ensure_contiguous_buffer(block_scales->data, block_scales->dtype,
-                                                                  block_scales->dtype, rank, block_scales->shape,
-                                                                  block_scales->strides, scale_total, &scale_free)
-                                       : block_scales->data;
+                                                   elements->shape, elements->strides, elem_total);
+    nk_byte_t *scale_buf = scale_total
+                               ? ensure_contiguous_buffer(block_scales->data, block_scales->dtype, block_scales->dtype,
+                                                          rank, block_scales->shape, block_scales->strides, scale_total)
+                               : block_scales->data;
     if (!elem_buf || (scale_total && !scale_buf)) {
-        if (elem_free) PyMem_Free(elem_buf);
-        if (scale_free) PyMem_Free(scale_buf);
+        if (elem_buf != elements->data) PyMem_Free(elem_buf);
+        if (scale_buf != block_scales->data) PyMem_Free(scale_buf);
         Py_DECREF(f32_result);
         return NULL;
     }
@@ -4094,12 +4106,12 @@ static PyObject *BlockScaledTensor_astype(PyObject *self, PyObject *dtype_arg) {
                                                    scaled->has_tensor_scale ? &from_tensor_scale : NULL, &from_storage);
 
     PyThreadState *gil = PyEval_SaveThread();
-    nk_status_t const status = nk_cast_best(from_operand, scaled->dtype, f32_result->data, nk_f32_k,
-                                            (nk_size_t)total, nk_cap_cpus_k, NULL);
+    nk_status_t const status = nk_cast_best(from_operand, scaled->dtype, f32_result->data, nk_f32_k, (nk_size_t)total,
+                                            nk_cap_cpus_k, NULL);
     PyEval_RestoreThread(gil);
 
-    if (elem_free) PyMem_Free(elem_buf);
-    if (scale_free) PyMem_Free(scale_buf);
+    if (elem_buf != elements->data) PyMem_Free(elem_buf);
+    if (scale_buf != block_scales->data) PyMem_Free(scale_buf);
     if (!check_status(status)) {
         Py_DECREF(f32_result);
         return NULL;
@@ -4135,7 +4147,6 @@ static PyObject *BlockScaledTensor_view_from(BlockScaledTensor *source, Tensor *
     view->elements = elements_view;         // reference stolen
     view->block_scales = block_scales_view; // reference stolen
     view->dtype = source->dtype;
-    view->block_size = source->block_size;
     view->tensor_scale = source->tensor_scale;
     view->has_tensor_scale = source->has_tensor_scale;
     return (PyObject *)view;
@@ -4154,7 +4165,7 @@ static PyObject *BlockScaledTensor_subscript(PyObject *self, PyObject *key) {
     Tensor *elements = scaled->elements;
     Tensor *block_scales = scaled->block_scales;
     size_t rank = block_scales->rank;
-    size_t block_size = scaled->block_size;
+    size_t block_size = nk_block_scaled_format_of_dtype(scaled->dtype).block_size;
 
     // Normalize the key into a tuple of per-dimension operations.
     PyObject *items = NULL; // borrowed list of per-dim keys
@@ -4182,8 +4193,8 @@ static PyObject *BlockScaledTensor_subscript(PyObject *self, PyObject *key) {
     // sliced shapes for the two child tensors. Dimensions beyond `nkeys` are kept whole.
     Py_ssize_t elem_shape[NUMKONG_TENSOR_MAX_RANK], elem_strides[NUMKONG_TENSOR_MAX_RANK];
     Py_ssize_t scale_shape[NUMKONG_TENSOR_MAX_RANK], scale_strides[NUMKONG_TENSOR_MAX_RANK];
-    nk_byte_t *elem_data = elements->data;
-    nk_byte_t *scale_data = block_scales->data;
+    Py_ssize_t elements_offset = 0;
+    Py_ssize_t scales_offset = 0;
     size_t out_rank = 0;
 
     for (size_t d = 0; d < rank; d++) {
@@ -4220,8 +4231,8 @@ static PyObject *BlockScaledTensor_subscript(PyObject *self, PyObject *key) {
                 return NULL;
             }
             // Reduce this dimension (integer index): advance both child pointers.
-            elem_data += i * elements->strides[d];
-            scale_data += i * block_scales->strides[d];
+            elements_offset += i * elements->strides[d];
+            scales_offset += i * block_scales->strides[d];
             continue;
         }
 
@@ -4247,18 +4258,19 @@ static PyObject *BlockScaledTensor_subscript(PyObject *self, PyObject *key) {
                 }
                 size_t start_blocks = (size_t)start / block_size;
                 size_t len_blocks = (size_t)slice_length / block_size;
-                elem_data += (Py_ssize_t)dimensions_to_values(elements->dtype, (size_t)start) * elements->strides[d];
+                elements_offset += (Py_ssize_t)dimensions_to_values(elements->dtype, (size_t)start) *
+                                   elements->strides[d];
                 elem_shape[out_rank] = slice_length;
                 elem_strides[out_rank] = elements->strides[d];
-                scale_data += (Py_ssize_t)start_blocks * block_scales->strides[d];
+                scales_offset += (Py_ssize_t)start_blocks * block_scales->strides[d];
                 scale_shape[out_rank] = (Py_ssize_t)len_blocks;
                 scale_strides[out_rank] = block_scales->strides[d];
             }
             else {
-                elem_data += start * elements->strides[d];
+                elements_offset += start * elements->strides[d];
                 elem_shape[out_rank] = slice_length;
                 elem_strides[out_rank] = elements->strides[d];
-                scale_data += start * block_scales->strides[d];
+                scales_offset += start * block_scales->strides[d];
                 scale_shape[out_rank] = slice_length;
                 scale_strides[out_rank] = block_scales->strides[d];
             }
@@ -4272,9 +4284,9 @@ static PyObject *BlockScaledTensor_subscript(PyObject *self, PyObject *key) {
     }
     Py_DECREF(owned_tuple);
 
-    Tensor *elem_view = Tensor_view(elements, elem_data, elements->dtype, out_rank, elem_shape, elem_strides);
+    Tensor *elem_view = Tensor_view(elements, elements_offset, elements->dtype, out_rank, elem_shape, elem_strides);
     if (!elem_view) return NULL;
-    Tensor *scale_view = Tensor_view(block_scales, scale_data, block_scales->dtype, out_rank, scale_shape,
+    Tensor *scale_view = Tensor_view(block_scales, scales_offset, block_scales->dtype, out_rank, scale_shape,
                                      scale_strides);
     if (!scale_view) {
         Py_DECREF(elem_view);
@@ -4291,7 +4303,7 @@ char const doc_method_scaled_copy[] =                                           
     "    nk.capabilities_enabled_metal(0), placing both copies in the `memory` of\n"            //
     "    that device.\n"                                                                        //
     "  memory (MemoryKind, optional): `PINNED`, the default, `DEVICE` or `UNIFIED`.\n"          //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device,\n"          //
+    "  stream (Stream, optional): A stream of that vendor, naming the device,\n"                //
     "    or None for the default.\n\n"                                                          //
     "Returns:\n"                                                                                //
     "  BlockScaledTensor: Independent copy.\n\n"                                                //
@@ -4327,7 +4339,9 @@ static PyObject *BlockScaledTensor_repr(PyObject *self) {
         return NULL;
     }
     PyObject *repr = PyUnicode_FromFormat("BlockScaledTensor(shape=%R, dtype='%s', block_size=%zu, tensor_scale=%R)",
-                                          shape, scaled_dtype_name(scaled->dtype), scaled->block_size, tensor_scale);
+                                          shape, scaled_dtype_name(scaled->dtype),
+                                          (size_t)nk_block_scaled_format_of_dtype(scaled->dtype).block_size,
+                                          tensor_scale);
     Py_DECREF(shape);
     Py_DECREF(tensor_scale);
     return repr;
@@ -4574,22 +4588,22 @@ static Tensor *tensor_to_fill_from_keywords(char const *verb, PyObject *shape_ob
     return NULL;
 }
 
-char const doc_empty[] =                                                                //
-    "Create an uninitialized Tensor with the given shape.\n\n"                          //
-    "Args:\n"                                                                           //
-    "  shape: Shape of the array.\n"                                                    //
-    "  dtype: Data type, defaulting to 'float32'.\n"                                    //
-    "  capabilities (int, optional): A producer's mask, like\n"                         //
-    "    nk.capabilities_enabled_cuda(0), allocating in the `memory` of that device\n"  //
-    "    as Tensor.copy() does, and refusing resize() and reserve().\n"                 //
-    "  memory (MemoryKind, optional): `PINNED`, the default, `DEVICE` or `UNIFIED`.\n"  //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device,\n"  //
-    "    or None for the default. `DEVICE` memory of CUDA and ROCm needs a `Stream`,\n" //
-    "    and is allocated in its order.\n\n"                                            //
-    "Returns:\n"                                                                        //
-    "  Tensor: Uninitialized array.\n\n"                                                //
-    "Signature:\n"                                                                      //
-    "  >>> def empty(shape, /, *, dtype='float32', capabilities=None,\n"                //
+char const doc_empty[] =                                                               //
+    "Create an uninitialized Tensor with the given shape.\n\n"                         //
+    "Args:\n"                                                                          //
+    "  shape: Shape of the array.\n"                                                   //
+    "  dtype: Data type, defaulting to 'float32'.\n"                                   //
+    "  capabilities (int, optional): A producer's mask, like\n"                        //
+    "    nk.capabilities_enabled_cuda(0), allocating in the `memory` of that device\n" //
+    "    as Tensor.copy() does, and refusing resize() and reserve().\n"                //
+    "  memory (MemoryKind, optional): `PINNED`, the default, `DEVICE` or `UNIFIED`.\n" //
+    "  stream (Stream, optional): A stream of that vendor, naming the device,\n"       //
+    "    or None for the default. `DEVICE` memory of CUDA and ROCm needs one,\n"       //
+    "    and is allocated in its order.\n\n"                                           //
+    "Returns:\n"                                                                       //
+    "  Tensor: Uninitialized array.\n\n"                                               //
+    "Signature:\n"                                                                     //
+    "  >>> def empty(shape, /, *, dtype='float32', capabilities=None,\n"               //
     "  ...           memory=MemoryKind.PINNED, stream=None): ...";
 
 PyObject *api_empty(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
@@ -4786,8 +4800,8 @@ PyObject *api_diagonal(PyObject *self, PyObject *const *args, Py_ssize_t const n
             return PyErr_NoMemory();
         }
         for (Py_ssize_t i = 0; i < n; i++) staging[(size_t)i * ((size_t)n + 1)] = (nk_f64_t)seed;
-        nk_status_t const status = nk_cast_best(staging, nk_f64_k, result->data, dtype, (nk_size_t)total,
-                                                nk_cap_cpus_k, NULL);
+        nk_status_t const status = nk_cast_best(staging, nk_f64_k, result->data, dtype, (nk_size_t)total, nk_cap_cpus_k,
+                                                NULL);
         PyMem_Free(staging);
         if (!check_status(status)) {
             Py_DECREF(result);

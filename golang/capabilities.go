@@ -7,11 +7,15 @@
 package numkong
 
 // #include "numkong/numkong.h"
+//
+// typedef nk_status_t (*cpu_query_t)(nk_capability_t *);
+// typedef nk_status_t (*gpu_query_t)(nk_size_t, nk_capability_t *);
+// static nk_status_t query_cpu(cpu_query_t query, nk_capability_t *mask) { return query(mask); }
+// static nk_status_t query_gpu(gpu_query_t query, nk_size_t ordinal, nk_capability_t *mask) {
+//     return query(ordinal, mask);
+// }
 import "C"
-import (
-	"errors"
-	"runtime"
-)
+import "runtime"
 
 // Capability is one capability of a CPU or a GPU, or a set of them.
 type Capability uint64
@@ -127,91 +131,86 @@ func NewDevice(kind DeviceKind, ordinal int) (Device, error) {
 	return Device{Kind: kind, Ordinal: ordinal}, err
 }
 
-// CapabilitiesDetected returns the capabilities d runs, whether or not they were compiled in.
-func (d Device) CapabilitiesDetected() (Capability, error) {
-	var capabilities C.nk_capability_t
+// query returns the mask that the query of d's kind writes.
+func (d Device) query(cpu C.cpu_query_t, cuda, rocm, metal C.gpu_query_t) (Capability, error) {
+	var mask C.nk_capability_t
 	ordinal := C.nk_size_t(d.Ordinal)
-	var status C.nk_status_t
+	var status C.nk_status_t = C.nk_missing_gpu_k
 	switch d.Kind {
 	case DeviceCPU:
-		status = C.nk_capabilities_detected_cpu(&capabilities)
+		status = C.query_cpu(cpu, &mask)
 	case DeviceCUDA:
-		status = C.nk_capabilities_detected_cuda(ordinal, &capabilities)
+		status = C.query_gpu(cuda, ordinal, &mask)
 	case DeviceROCm:
-		status = C.nk_capabilities_detected_rocm(ordinal, &capabilities)
+		status = C.query_gpu(rocm, ordinal, &mask)
 	case DeviceMetal:
-		status = C.nk_capabilities_detected_metal(ordinal, &capabilities)
-	default:
-		status = C.nk_missing_gpu_k
+		status = C.query_gpu(metal, ordinal, &mask)
 	}
-	return Capability(capabilities), statusError(status)
+	return Capability(mask), statusError(status)
+}
+
+// CapabilitiesDetected returns the capabilities d runs, whether or not they were compiled in.
+func (d Device) CapabilitiesDetected() (Capability, error) {
+	return d.query(C.cpu_query_t(C.nk_capabilities_detected_cpu), C.gpu_query_t(C.nk_capabilities_detected_cuda),
+		C.gpu_query_t(C.nk_capabilities_detected_rocm), C.gpu_query_t(C.nk_capabilities_detected_metal))
 }
 
 // CapabilitiesCompiled returns the capabilities whose kernels were compiled in, on a GPU only
-// those whose code d runs, whether or not d offers them; none past the last device.
-func (d Device) CapabilitiesCompiled() Capability {
-	var capabilities C.nk_capability_t
-	ordinal := C.nk_size_t(d.Ordinal)
-	switch d.Kind {
-	case DeviceCPU:
-		C.nk_capabilities_compiled_cpu(&capabilities)
-	case DeviceCUDA:
-		C.nk_capabilities_compiled_cuda(ordinal, &capabilities)
-	case DeviceROCm:
-		C.nk_capabilities_compiled_rocm(ordinal, &capabilities)
-	case DeviceMetal:
-		C.nk_capabilities_compiled_metal(ordinal, &capabilities)
-	}
-	return Capability(capabilities)
+// those whose code d runs, whether or not d offers them.
+func (d Device) CapabilitiesCompiled() (Capability, error) {
+	return d.query(C.cpu_query_t(C.nk_capabilities_compiled_cpu), C.gpu_query_t(C.nk_capabilities_compiled_cuda),
+		C.gpu_query_t(C.nk_capabilities_compiled_rocm), C.gpu_query_t(C.nk_capabilities_compiled_metal))
 }
 
 // CapabilitiesEnabled returns the mask d's kernel calls run within: [Device.CapabilitiesDetected]
 // and [Device.CapabilitiesCompiled] at once. On the CPU the library settles it as it loads, it
 // always has [CapSerial], and every kernel call of this package passes [CapCPUs] clamped to it.
 func (d Device) CapabilitiesEnabled() (Capability, error) {
-	var capabilities C.nk_capability_t
-	ordinal := C.nk_size_t(d.Ordinal)
-	var status C.nk_status_t
-	switch d.Kind {
-	case DeviceCPU:
-		status = C.nk_capabilities_enabled_cpu(&capabilities)
-	case DeviceCUDA:
-		status = C.nk_capabilities_enabled_cuda(ordinal, &capabilities)
-	case DeviceROCm:
-		status = C.nk_capabilities_enabled_rocm(ordinal, &capabilities)
-	case DeviceMetal:
-		status = C.nk_capabilities_enabled_metal(ordinal, &capabilities)
-	default:
-		status = C.nk_missing_gpu_k
-	}
-	return Capability(capabilities), statusError(status)
+	return d.query(C.cpu_query_t(C.nk_capabilities_enabled_cpu), C.gpu_query_t(C.nk_capabilities_enabled_cuda),
+		C.gpu_query_t(C.nk_capabilities_enabled_rocm), C.gpu_query_t(C.nk_capabilities_enabled_metal))
 }
 
 // ConfigureThread pins the goroutine to an OS thread, configures its SIMD state for capabilities,
 // usually the CPU's [Device.CapabilitiesEnabled], and returns the unlock function. Call it,
-// typically via defer, once the SIMD work is done. GPUs have no thread state to configure.
+// typically via defer, once the SIMD work is done. An error leaves the thread unlocked, and GPUs
+// have no thread state to configure.
 func (d Device) ConfigureThread(capabilities Capability) (func(), error) {
 	if d.Kind != DeviceCPU {
 		return func() {}, statusError(C.nk_missing_kernel_k)
 	}
 	runtime.LockOSThread()
-	C.nk_configure_thread_cpu(C.nk_capability_t(capabilities))
+	if err := statusError(C.nk_configure_thread_cpu(C.nk_capability_t(capabilities))); err != nil {
+		runtime.UnlockOSThread()
+		return func() {}, err
+	}
 	return runtime.UnlockOSThread, nil
 }
 
-// ErrMissingKernel reports that no kernel serves the call under its capabilities, as on a GPU
-// device or under a mask a build without multiversioning folded away. Match it with [errors.Is].
-var ErrMissingKernel = errors.New(C.GoString(C.nk_status_name(C.nk_missing_kernel_k)))
+// Status is the failed nk_status_t of a call. Match it with [errors.Is] and the constants below.
+type Status int32
 
-// statusError names a failed status, or returns nil on success.
+// The statuses a failed call returns.
+const (
+	ErrBadAlloc             Status = C.nk_bad_alloc_k              // memory ran out
+	ErrUnexpectedDimensions Status = C.nk_unexpected_dimensions_k  // lengths, counts or shapes contradict each other
+	ErrMissingGPU           Status = C.nk_missing_gpu_k            // no such GPU of this vendor answers
+	ErrDeviceCodeMismatch   Status = C.nk_device_code_mismatch_k   // device code lacks the kernel or failed to run it
+	ErrDeviceMemoryMismatch Status = C.nk_device_memory_mismatch_k // the device cannot address an operand
+	ErrMissingKernel        Status = C.nk_missing_kernel_k         // no capability in the mask has the kernel
+	ErrMisaligned           Status = C.nk_misaligned_k             // an operand breaks the alignment contract
+	ErrMissingLibrary       Status = C.nk_missing_library_k        // the build links no library
+	ErrUnsupported          Status = C.nk_unsupported_k            // the build leaves out the kernel
+)
+
+// Error describes the status, implementing the error interface.
+func (s Status) Error() string { return C.GoString(C.nk_status_name(C.nk_status_t(s))) }
+
+// statusError returns a failed status as an error, or nil on success.
 func statusError(status C.nk_status_t) error {
-	switch status {
-	case C.nk_success_k:
+	if status == C.nk_success_k {
 		return nil
-	case C.nk_missing_kernel_k:
-		return ErrMissingKernel
 	}
-	return errors.New(C.GoString(C.nk_status_name(status)))
+	return Status(status)
 }
 
 // Has reports whether any bit of capability is in c.

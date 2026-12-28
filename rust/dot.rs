@@ -51,15 +51,15 @@
 use core::ffi::c_void;
 
 use crate::{
-    capabilities::{nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Result, Status, fail, nk_capability_t, nk_size_t, nk_status_t},
     cast::{
-        Mxfp4, Mxfp6E2m3, Mxfp6E3m2, Mxfp8E4m3, Mxfp8E5m2, Nvfp4,
+        MXFP4, MXFP6E2M3, MXFP6E3M2, MXFP8E4M3, MXFP8E5M2, NVFP4,
         ffi::{
             nk_mxfp4_cref_t, nk_mxfp6e2m3_cref_t, nk_mxfp6e3m2_cref_t, nk_mxfp8e4m3_cref_t, nk_mxfp8e5m2_cref_t,
             nk_nvfp4_cref_t,
         },
     },
-    tensor::{Error, Operand, PairwiseKernel, TensorRef, pairwise},
+    tensor::{PairwiseKernel, ReadableTensor, ReadableVector, pairwise},
     types::{DType, PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, u1x8, u4x2},
 };
 
@@ -295,8 +295,8 @@ unsafe extern "C" {
 ///
 /// d = ∑ᵢ aᵢ × bᵢ
 ///
-/// Range: unbounded. Fails with [`Error::ShapeMismatch`] if lengths differ, or
-/// [`Error::KernelFailed`] carrying the kernel's status.
+/// Range: unbounded. Fails with [`Status::UnexpectedDimensions`] if lengths differ, or with the
+/// kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `e4m3`, `e5m2`, `e2m3`, `e3m2`,
 /// `i4x2`, `u4x2`, `u1x8`, and the block-scaled formats.
@@ -319,43 +319,40 @@ pub trait Dot: DType {
     #[doc(hidden)]
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output>;
     /// Computes the dot product of two equally long vectors.
-    fn dot<A: Operand<Self> + ?Sized, B: Operand<Self> + ?Sized>(a: &A, b: &B) -> Result<Self::Output, Error> {
+    fn dot<A: ReadableVector<Self> + ?Sized, B: ReadableVector<Self> + ?Sized>(a: &A, b: &B) -> Result<Self::Output> {
         pairwise::<Self, _>(a, b, Self::KERNEL)
-    }
-
-    /// Alias for `dot`.
-    fn inner<A: Operand<Self> + ?Sized, B: Operand<Self> + ?Sized>(a: &A, b: &B) -> Result<Self::Output, Error> {
-        Self::dot(a, b)
     }
 }
 
 /// Dot products of rank-one tensors, views and spans.
-pub trait DotOps<Scalar: Dot + PlainDType, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+pub trait DotOps<Scalar: Dot + PlainDType, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Multiply corresponding elements and sum them in the accumulator of [`Dot`].
     ///
-    /// Both inputs must be contiguous vectors of the same logical length. A strided slice
-    /// returns [`Error::NonContiguousRows`] without allocating a contiguous copy.
-    fn dot<Other: TensorRef<Scalar, OTHER_MAX_RANK> + ?Sized, const OTHER_MAX_RANK: usize>(
+    /// Both inputs must be contiguous vectors of the same logical length. A strided slice returns
+    /// [`Status::UnexpectedDimensions`] without allocating a contiguous copy.
+    fn dot<Other: ReadableTensor<Scalar, OTHER_MAX_RANK> + ?Sized, const OTHER_MAX_RANK: usize>(
         &self,
         other: &Other,
-    ) -> Result<Scalar::Output, Error> {
+    ) -> Result<Scalar::Output> {
         if self.ndim() != 1 || other.ndim() != 1 {
-            return Err(Error::DimensionMismatch {
-                expected: 1,
-                got: if self.ndim() != 1 { self.ndim() } else { other.ndim() },
-            });
+            return Err(fail(Status::UnexpectedDimensions, "dot products take two vectors"));
         }
         if self.numel() != other.numel() {
-            return Err(Error::ShapeMismatch { axis: 0, expected: self.numel(), got: other.numel() });
+            return Err(fail(Status::UnexpectedDimensions, "the vectors must have one length"));
         }
         Scalar::dot(
-            self.view().as_contiguous_slice().ok_or(Error::NonContiguousRows)?,
-            other.view().as_contiguous_slice().ok_or(Error::NonContiguousRows)?,
+            self.view()
+                .as_contiguous_slice()
+                .ok_or(fail(Status::UnexpectedDimensions, "the rows must be contiguous"))?,
+            other
+                .view()
+                .as_contiguous_slice()
+                .ok_or(fail(Status::UnexpectedDimensions, "the rows must be contiguous"))?,
         )
     }
 }
 
-impl<Scalar: Dot + PlainDType, const R: usize, Input: TensorRef<Scalar, R> + ?Sized> DotOps<Scalar, R> for Input {}
+impl<Scalar: Dot + PlainDType, const R: usize, Input: ReadableTensor<Scalar, R> + ?Sized> DotOps<Scalar, R> for Input {}
 
 impl Dot for f64 {
     type Output = f64;
@@ -442,32 +439,32 @@ impl Dot for f64c {
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_f64c_best;
 }
 
-impl Dot for Nvfp4 {
+impl Dot for NVFP4 {
     type Output = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_nvfp4_best;
 }
 
-impl Dot for Mxfp4 {
+impl Dot for MXFP4 {
     type Output = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_mxfp4_best;
 }
 
-impl Dot for Mxfp6E2m3 {
+impl Dot for MXFP6E2M3 {
     type Output = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_mxfp6e2m3_best;
 }
 
-impl Dot for Mxfp6E3m2 {
+impl Dot for MXFP6E3M2 {
     type Output = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_mxfp6e3m2_best;
 }
 
-impl Dot for Mxfp8E4m3 {
+impl Dot for MXFP8E4M3 {
     type Output = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_mxfp8e4m3_best;
 }
 
-impl Dot for Mxfp8E5m2 {
+impl Dot for MXFP8E5M2 {
     type Output = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_dot_mxfp8e5m2_best;
 }
@@ -492,7 +489,7 @@ pub trait VDot: Dot {
     /// Hermitian inner product. On real-valued types this falls back to `Dot::dot`; on complex
     /// types it returns ∑ᵢ conj(aᵢ) × bᵢ computed in the widened accumulator described by
     /// `Dot::Output`.
-    fn vdot<A: Operand<Self> + ?Sized, B: Operand<Self> + ?Sized>(a: &A, b: &B) -> Result<Self::Output, Error> {
+    fn vdot<A: ReadableVector<Self> + ?Sized, B: ReadableVector<Self> + ?Sized>(a: &A, b: &B) -> Result<Self::Output> {
         pairwise::<Self, _>(a, b, <Self as VDot>::KERNEL)
     }
 }
@@ -534,19 +531,16 @@ mod tests {
     use super::*;
     use crate::{
         curved::Bilinear,
-        testing::{TestableType, assert_close, check_binary},
-        types::{
-            FloatLike, NumberLike, PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, u1x8,
-            u4x2,
-        },
+        testing::{TestableType, assert_close, check_binary, status_of},
+        types::{NumberLike, PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, u1x8, u4x2},
     };
 
     // region: Dot Products
 
     fn check_dot<Scalar>(a_vals: &[f32], b_vals: &[f32], expected: f64)
     where
-        Scalar: FloatLike + TestableType + Dot,
-        Scalar::Output: FloatLike,
+        Scalar: NumberLike + TestableType + Dot,
+        Scalar::Output: NumberLike,
     {
         check_binary::<Scalar, Scalar::Output, _>(a_vals, b_vals, Scalar::dot, expected, "dot");
     }
@@ -579,7 +573,7 @@ mod tests {
 
         // Self-overlap equals the population count, and length mismatch is rejected.
         assert_eq!(u1x8::dot(&left, &left).unwrap(), 8);
-        assert_eq!(u1x8::dot(&left, &right[..1]), Err(Error::ShapeMismatch { axis: 0, expected: 16, got: 8 }));
+        assert_eq!(status_of(u1x8::dot(&left, &right[..1])), Some(Status::UnexpectedDimensions));
     }
 
     // endregion
@@ -672,7 +666,7 @@ mod tests {
     ) where
         Scalar: ComplexSample,
         R: ComplexValue,
-        F: FnOnce(&[Scalar], &[Scalar]) -> Result<R, Error>,
+        F: FnOnce(&[Scalar], &[Scalar]) -> Result<R>,
     {
         let a_t: Vec<Scalar> = first.iter().map(|&(re, im)| Scalar::from_real_imag(re, im)).collect();
         let b_t: Vec<Scalar> = second.iter().map(|&(re, im)| Scalar::from_real_imag(re, im)).collect();

@@ -6,7 +6,7 @@
 //! ## Modules
 //!
 //! - [`types`]: Mixed-precision scalar types (`f16`, `bf16`, FP8, packed integers) and
-//!   [`FloatLike`] trait
+//!   [`NumberLike`] trait
 //! - [`dot`]: Real and complex dot products
 //! - [`spatial`]: Angular, also called cosine, and Euclidean distances
 //! - [`each`]: Elementwise operations — scale, sum, blend, FMA
@@ -95,7 +95,7 @@
 //! - `jensenshannon(a, b)`: Computes Jensen-Shannon distance.
 //! - `kullbackleibler(a, b)`: Computes Kullback-Leibler divergence.
 //!
-//! The elementwise traits, including `EachScale`, `EachSum`, `EachBlend`, `EachFma`, cover:
+//! The elementwise traits, including `EachScale`, `EachSum`, `EachBlend`, `EachFMA`, cover:
 //!
 //! - `scale(a, alpha, beta, result)`: Element-wise `result[i] = α × a[i] + β`.
 //! - `sum(a, b, result)`: Element-wise `result[i] = a[i] + b[i]`.
@@ -155,7 +155,7 @@ mod testing;
 
 // Re-export scalar types at crate root
 pub use types::{
-    DType, DimMut, DimRef, FloatConvertible, FloatLike, NumberLike, PlainDType, Ue4m3, Ue8m0, bf16, bf16c, e2m1x2,
+    DType, DimensionMut, DimensionRef, FloatConvertible, NumberLike, PlainDType, Ue4m3, Ue8m0, bf16, bf16c, e2m1x2,
     e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c, i4x2, is_close, u1x8, u4x2,
 };
 
@@ -174,7 +174,7 @@ pub use probability::{JensenShannon, KullbackLeibler, ProbabilitySimilarity};
 
 // Re-export elementwise and trig traits
 pub use each::{
-    AllCloseOps, BlendOps, EachBlend, EachFma, EachRmsCast, EachRmsNorm, EachScale, EachSum, EachSwiGlu, FmaOps,
+    AllCloseOps, BlendOps, EachBlend, EachFMA, EachRMSCast, EachRMSNorm, EachScale, EachSum, EachSwiGLU, FMAOps,
     ScaleOps, SumOps,
 };
 
@@ -195,28 +195,33 @@ pub use geospatial::{GeospatialPackedShape, HaversinesPackedMatrix, SqEuclideans
 pub use sparse::{SparseDot, SparseIntersect};
 
 // Re-export cast operations
-pub use cast::{CastDType, CastOps, PlainToBlockScaledOps, cast, cast_on};
+pub use cast::{CastDType, CastOps, CastToBlockScaledOps, cast, cast_on};
 
 // Re-export block-scaled formats and casts
 pub use cast::{
-    BlockScaledDType, BlockScaledDescriptor, Mxfp4, Mxfp6E2m3, Mxfp6E3m2, Mxfp8E4m3, Mxfp8E5m2, Mxint8, Nvfp4,
+    BlockScaledDType, BlockScaledDescriptor, MXFP4, MXFP6E2M3, MXFP6E3M2, MXFP8E4M3, MXFP8E5M2, MXINT8, NVFP4,
 };
 
 // Re-export capabilities
 pub use capabilities::{
-    BlockAllocator, Capabilities, Capability, Cpu, CpuStream, Cuda, CudaDeviceAllocator, CudaPinnedAllocator,
-    CudaStream, CudaUnifiedAllocator, Gpu, Hip, HipDeviceAllocator, HipPinnedAllocator, HipStream, HipUnifiedAllocator,
-    Metal, MetalDeviceAllocator, MetalPinnedAllocator, MetalStream, MetalUnifiedAllocator, PackAllocator, Scope,
-    Status, Stream, Vendor, Workspace, WorkspaceShape,
+    BlockAllocator, CPU, CPUStream, Capabilities, Capability, Error, GPU, Result, Scope, Status, Stream,
+    StreamAllocator, Vendor, Workspace, WorkspaceShape,
+};
+#[cfg(any(test, feature = "std"))]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+pub use capabilities::{
+    CUDA, CUDADeviceAllocator, CUDAPinnedAllocator, CUDAStream, CUDAUnifiedAllocator, HIP, HIPDeviceAllocator,
+    HIPPinnedAllocator, HIPStream, HIPUnifiedAllocator, Metal, MetalDeviceAllocator, MetalPinnedAllocator, MetalStream,
+    MetalUnifiedAllocator,
 };
 
 // Re-export tensor types
 pub use tensor::{
     AllocError, Allocator, AxisIterator, AxisIteratorMut, BlockScaledTensor, BlockScaledTensorSpan,
-    BlockScaledTensorView, CopyFrom, DEFAULT_ALIGNMENT, DEFAULT_MAX_RANK, Error, Fill, Global, KeepDims, Matrix,
-    MatrixSpan, MatrixView, MinMaxResult, Operand, RangeStep, SliceArg, SliceRange, SliceSpec, Tensor, TensorDims,
-    TensorIterator, TensorMut, TensorRef, TensorSpan, TensorSpanDims, TensorSpanIterator, TensorView, TensorViewDims,
-    TensorViewIterator,
+    BlockScaledTensorView, CopyFrom, DEFAULT_ALIGNMENT, DEFAULT_MAX_RANK, Fill, Global, KeepDims, Matrix, MatrixSpan,
+    MatrixView, MinMaxResult, RangeStep, ReadableTensor, ReadableVector, SliceArg, SliceRange, SliceSpec, Tensor,
+    TensorIterator, TensorSpan, TensorSpanDimensions, TensorSpanIterator, TensorView, TensorViewDimensions,
+    TensorViewIterator, WritableTensor,
 };
 
 // Re-export batched GEMM types
@@ -255,11 +260,12 @@ pub use maxsim::{MaxSim, MaxSimPackedMatrix, MaxSimPackedShape};
 pub mod prelude {
     pub use crate::{
         AllCloseOps, AngularsPackedOps, AttentionPackedOps, AttentionRope, BitwiseReductionsOps, BlendOps,
-        BlockScaledTensor, CastOps, DotOps, DotsPackedGradientsOps, DotsPackedMatrix, DotsPackedOps, EachRmsCast,
-        EachRmsNorm, EachSwiGlu, EuclideansPackedOps, FmaOps, HammingsPackedOps, JaccardsPackedOps, Matrix, MinMaxOps,
-        MomentsOps, PlainToBlockScaledOps, Reductions, ScaleOps, SumOps, SymmetricAngularsOps, SymmetricDotsOps,
-        SymmetricEuclideansOps, SymmetricHammingsOps, SymmetricJaccardsOps, Tensor, TensorMut, TensorRef, TensorSpan,
-        TensorView, TrigAtanOps, TrigCosOps, TrigSinOps, Vector, VectorSpan, VectorView,
+        BlockScaledTensor, CastOps, CastToBlockScaledOps, DotOps, DotsPackedGradientsOps, DotsPackedMatrix,
+        DotsPackedOps, EachRMSCast, EachRMSNorm, EachSwiGLU, EuclideansPackedOps, FMAOps, HammingsPackedOps,
+        JaccardsPackedOps, Matrix, MinMaxOps, MomentsOps, ReadableTensor, Reductions, ScaleOps, SumOps,
+        SymmetricAngularsOps, SymmetricDotsOps, SymmetricEuclideansOps, SymmetricHammingsOps, SymmetricJaccardsOps,
+        Tensor, TensorSpan, TensorView, TrigAtanOps, TrigCosOps, TrigSinOps, Vector, VectorSpan, VectorView,
+        WritableTensor,
     };
 
     #[cfg(feature = "parallel")]

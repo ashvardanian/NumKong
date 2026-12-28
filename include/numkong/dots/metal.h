@@ -189,7 +189,7 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_metal_(char const *kernel, nk_cr
     if (!packed_buffer || (!b_buffer && b_bytes && columns_end > columns_begin) ||
         (b.scales && scales_bytes && !scales_buffer) || (b.tensor_scale && !tensor_buffer))
         return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    void *const pipeline = nk_pipeline_metal_(call.context, nk_dots_source_metal_, kernel, NUMKONG_METAL_LANGUAGE_4_0_);
+    void *const pipeline = nk_pipeline_metal_(call.context, nk_dots_source_metal_, kernel);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
 
@@ -296,7 +296,7 @@ NUMKONG_INLINE nk_status_t nk_cross_schedule_metal_(nk_metal_context_t const *co
     *tiles = 0, *blocks = 0, *whole_tiles = 0, *spread_blocks = 0, *group_rows = 1;
     nk_status_t const status = nk_cross_output_tiles_metal_(rows_begin, rows_end, column_count, side, symmetric, tiles);
     if (status != nk_success_k || !*tiles) return status;
-    nk_size_t const resident = nk_resident_groups_metal_(context, pipeline, threads);
+    nk_size_t const resident = nk_resident_groups_metal_(context, threads);
     *blocks = nk_cross_spread_metal_(*tiles, depth_slabs, resident, side, side, slab_bytes, partial_bytes, whole_tiles,
                                      spread_blocks);
     if (!*spread_blocks) *blocks = *tiles;
@@ -308,8 +308,8 @@ NUMKONG_INLINE nk_status_t nk_cross_schedule_metal_(nk_metal_context_t const *co
 /** The workspace a launch of @p kernel from @p source takes, as @c nk_cross_workspace_cuda_ sizes
  *  it: none for whole tiles, else two slots for every group it spreads over, of partials as wide as
  *  a dtype of @p block_size keeps. */
-NUMKONG_INLINE nk_status_t nk_cross_workspace_metal_(char const *source, nk_size_t language_version, nk_size_t threads,
-                                                     nk_size_t side, char const *kernel, nk_size_t slab_dimensions,
+NUMKONG_INLINE nk_status_t nk_cross_workspace_metal_(char const *source, nk_size_t threads, nk_size_t side,
+                                                     char const *kernel, nk_size_t slab_dimensions,
                                                      nk_size_t slab_bytes, nk_size_t block_size, nk_size_t rows_begin,
                                                      nk_size_t rows_end, nk_size_t column_count, nk_size_t depth,
                                                      int symmetric, nk_stream_t stream, nk_workspace_t *workspace) {
@@ -317,7 +317,7 @@ NUMKONG_INLINE nk_status_t nk_cross_workspace_metal_(char const *source, nk_size
     if (!slab_bytes) return nk_success_k;
     nk_metal_context_t *const context = nk_context_metal_(stream);
     if (!context) return nk_missing_gpu_k;
-    void *const pipeline = nk_pipeline_metal_(context, source, kernel, language_version);
+    void *const pipeline = nk_pipeline_metal_(context, source, kernel);
     if (!pipeline) return nk_device_code_mismatch_k;
     nk_size_t tiles, blocks, whole_tiles, spread_blocks, group_rows;
     nk_size_t const partial_bytes = nk_cross_partial_bytes_metal_(block_size);
@@ -337,12 +337,12 @@ NUMKONG_INLINE nk_status_t nk_cross_workspace_metal_(char const *source, nk_size
  *  of the same command buffer, to sum into C, reading the norms as @p norm says. A @p workspace
  *  short of two slots per spreading group runs every tile whole. */
 NUMKONG_INLINE nk_status_t nk_cross_launch_pieces_metal_(
-    char const *source, nk_size_t language_version, nk_size_t threads, nk_size_t tile_side, char const *kernel,
-    char const *fold, nk_u32_t norm, nk_size_t slab_dimensions, nk_size_t slab_bytes, nk_cross_operand_t a,
-    nk_cross_operand_t b, nk_size_t b_extra_offset, void *c, nk_size_t result_bytes, nk_size_t rows_begin,
-    nk_size_t rows_end, nk_size_t column_count, nk_size_t depth, nk_size_t input_row_bytes, nk_size_t b_tail_bytes,
-    nk_size_t a_stride, nk_size_t b_stride, nk_size_t c_stride, nk_u32_t upper_triangle, nk_size_t scale_blocks,
-    void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
+    char const *source, nk_size_t threads, nk_size_t tile_side, char const *kernel, char const *fold, nk_u32_t norm,
+    nk_size_t slab_dimensions, nk_size_t slab_bytes, nk_cross_operand_t a, nk_cross_operand_t b,
+    nk_size_t b_extra_offset, void *c, nk_size_t result_bytes, nk_size_t rows_begin, nk_size_t rows_end,
+    nk_size_t column_count, nk_size_t depth, nk_size_t input_row_bytes, nk_size_t b_tail_bytes, nk_size_t a_stride,
+    nk_size_t b_stride, nk_size_t c_stride, nk_u32_t upper_triangle, nk_size_t scale_blocks, void *workspace,
+    nk_size_t workspace_bytes, nk_stream_t stream) {
     if ((input_row_bytes && !scale_blocks && ((((nk_size_t)a.elements) | a_stride) & 15)) ||
         ((((nk_size_t)c) | c_stride) & (result_bytes - 1)))
         return nk_misaligned_k;
@@ -352,7 +352,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_pieces_metal_(
     nk_metal_call_t call;
     nk_status_t status = nk_enter_metal_(stream, &call);
     if (status != nk_success_k) return status;
-    void *const pipeline = nk_pipeline_metal_(call.context, source, kernel, language_version);
+    void *const pipeline = nk_pipeline_metal_(call.context, source, kernel);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_size_t const depth_slabs = nk_size_divide_round_up_(depth, slab_dimensions);
     nk_size_t const partial_bytes = nk_cross_partial_bytes_metal_(scale_blocks);
@@ -403,7 +403,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_pieces_metal_(
     if ((a.scales && a_scales_bytes && !a_scales_buffer) || (b.scales && b_scales_bytes && !b_scales_buffer) ||
         (a.tensor_scale && !a_tensor_buffer) || (b.tensor_scale && !b_tensor_buffer))
         return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    void *const fold_pipeline = spread_blocks ? nk_pipeline_metal_(call.context, source, fold, language_version) : NULL;
+    void *const fold_pipeline = spread_blocks ? nk_pipeline_metal_(call.context, source, fold) : NULL;
     if (spread_blocks && !fold_pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
 
@@ -460,11 +460,10 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
     nk_size_t rows_begin, nk_size_t rows_end, nk_size_t column_count, nk_size_t depth, nk_size_t input_row_bytes,
     nk_size_t b_tail_bytes, nk_size_t a_stride, nk_size_t b_stride, nk_size_t c_stride, nk_u32_t upper_triangle,
     nk_size_t tile_side, nk_size_t scale_blocks, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
-    return nk_cross_launch_pieces_metal_(nk_dots_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cross_threads_metal_k,
-                                         tile_side, kernel, fold, norm, slab_dimensions, slab_bytes, a, b,
-                                         b_extra_offset, c, result_bytes, rows_begin, rows_end, column_count, depth,
-                                         input_row_bytes, b_tail_bytes, a_stride, b_stride, c_stride, upper_triangle,
-                                         scale_blocks, workspace, workspace_bytes, stream);
+    return nk_cross_launch_pieces_metal_(
+        nk_dots_source_metal_, nk_cross_threads_metal_k, tile_side, kernel, fold, norm, slab_dimensions, slab_bytes, a,
+        b, b_extra_offset, c, result_bytes, rows_begin, rows_end, column_count, depth, input_row_bytes, b_tail_bytes,
+        a_stride, b_stride, c_stride, upper_triangle, scale_blocks, workspace, workspace_bytes, stream);
 }
 
 #pragma endregion Launchers
@@ -503,8 +502,8 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
         nk_size_t rows, nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {           \
         nk_size_t const side = nk_cross_tile_side_metal_(nk_##dtype##_k, nk_cap_##isa##_k, rows, columns);             \
         return nk_cross_workspace_metal_(                                                                              \
-            nk_dots_source_##isa##_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cross_threads_##isa##_k, side,                    \
-            "nk_dots_" #dtype "_" #isa "_kernel_", slab_width,                                                         \
+            nk_dots_source_##isa##_, nk_cross_threads_##isa##_k, side, "nk_dots_" #dtype "_" #isa "_kernel_",          \
+            slab_width,                                                                                                \
             nk_cross_splits_metal_(1, nk_##dtype##_k, side) ? slab_width / per_value * sizeof(nk_##raw_type##_t) : 0,  \
             nk_block_scaled_format_of_dtype(nk_##dtype##_k).block_size, 0, rows, columns, depth, 0, stream,            \
             workspace);                                                                                                \
@@ -553,8 +552,8 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
         nk_size_t const window_rows = rows_end > rows_begin ? rows_end - rows_begin : 0;                               \
         nk_size_t const side = nk_cross_tile_side_metal_(nk_##dtype##_k, nk_cap_##isa##_k, window_rows, vector_count); \
         return nk_cross_workspace_metal_(                                                                              \
-            nk_dots_source_##isa##_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cross_threads_##isa##_k, side,                    \
-            "nk_dots_" #dtype "_" #isa "_kernel_", slab_width,                                                         \
+            nk_dots_source_##isa##_, nk_cross_threads_##isa##_k, side, "nk_dots_" #dtype "_" #isa "_kernel_",          \
+            slab_width,                                                                                                \
             nk_cross_splits_metal_(1, nk_##dtype##_k, side) ? slab_width / per_value * sizeof(nk_##raw_type##_t) : 0,  \
             nk_block_scaled_format_of_dtype(nk_##dtype##_k).block_size, rows_begin, rows_end, vector_count, depth, 1,  \
             stream, workspace);                                                                                        \

@@ -20,7 +20,7 @@
  *  The helpers twin the CUDA tier's, @c _metal_ in place of @c _cuda_ or @c _simt_ , step for
  *  step, but where the platforms differ:
  *  - The points, the device blocks, the distances, the rotations and the workspace are unified
- *    memory from @c nk_memory_allocate_unified_metal , and a launcher binds the buffer holding
+ *    memory from @c nk_allocator_init_unified_metal , and a launcher binds the buffer holding
  *    each, which stands for CUDA's reach query.
  *  - The head copy is a staged blit encoded into the pack's own command buffer, ahead of its
  *    dispatch, where CUDA queues it on the stream.
@@ -149,14 +149,16 @@ NUMKONG_INLINE nk_size_t nk_shapes_head_bytes_metal_(nk_size_t plan_words) {
  *  @param[in] head_bytes The workspace of one pair's head, or 0 outside the transport kinds.
  *  @param[in] slot_bytes The workspace of one simdgroup, or 0 outside the transport kinds.
  */
-NUMKONG_INLINE nk_status_t nk_shapes_launch_metal_(
-    char const *source, nk_size_t language_version, char const *kernel, char const *starts_kernel, nk_size_t groups,
-    nk_shapes_packs_t a_packed, nk_shapes_packs_t b_packed, nk_size_t rows, nk_size_t columns, nk_f32_t *results,
-    nk_size_t results_stride, nk_f32_t *rotations, nk_size_t row_points, nk_size_t column_points, nk_f32_t limit,
-    void *workspace, nk_size_t workspace_bytes, nk_size_t head_bytes, nk_size_t slot_bytes, nk_stream_t stream) {
+NUMKONG_INLINE nk_status_t nk_shapes_launch_metal_(char const *source, char const *kernel, char const *starts_kernel,
+                                                   nk_size_t groups, nk_shapes_packs_t a_packed,
+                                                   nk_shapes_packs_t b_packed, nk_size_t rows, nk_size_t columns,
+                                                   nk_f32_t *results, nk_size_t results_stride, nk_f32_t *rotations,
+                                                   nk_size_t row_points, nk_size_t column_points, nk_f32_t limit,
+                                                   void *workspace, nk_size_t workspace_bytes, nk_size_t head_bytes,
+                                                   nk_size_t slot_bytes, nk_stream_t stream) {
     if (!rows || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride | (nk_size_t)rotations) & (sizeof(nk_f32_t) - 1)) return nk_misaligned_k;
-    if ((nk_size_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
     nk_size_t const minimum_bytes = head_bytes + slot_bytes;
     if (workspace_bytes < minimum_bytes) return nk_unexpected_dimensions_k;
     nk_size_t row_bytes, results_bytes, pairs, rotations_bytes;
@@ -186,14 +188,10 @@ NUMKONG_INLINE nk_status_t nk_shapes_launch_metal_(
                                               : results_buffer;
     if (!results_buffer || !rotations_buffer || !workspace_buffer)
         return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    void *const pipeline = nk_pipeline_metal_(call.context, source, kernel, language_version);
-    void *const reset_pipeline = slot_bytes
-                                     ? nk_pipeline_metal_(call.context, source,
-                                                          "nk_shapes_arrivals_reset_metal_kernel_", language_version)
-                                     : pipeline;
-    void *const starts_pipeline = starts_kernel
-                                      ? nk_pipeline_metal_(call.context, source, starts_kernel, language_version)
-                                      : pipeline;
+    void *const pipeline = nk_pipeline_metal_(call.context, source, kernel);
+    void *const reset_pipeline =
+        slot_bytes ? nk_pipeline_metal_(call.context, source, "nk_shapes_arrivals_reset_metal_kernel_") : pipeline;
+    void *const starts_pipeline = starts_kernel ? nk_pipeline_metal_(call.context, source, starts_kernel) : pipeline;
     if (!pipeline || !reset_pipeline || !starts_pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
 
@@ -213,8 +211,7 @@ NUMKONG_INLINE nk_status_t nk_shapes_launch_metal_(
         simdgroups -= simdgroups % (team_threads / nk_shapes_lanes_metal_k);
     }
     nk_size_t const team_simdgroups = team_threads / nk_shapes_lanes_metal_k;
-    nk_size_t const resident = nk_resident_groups_metal_(call.context, pipeline, team_threads);
-    nk_size_t const starts_resident = nk_resident_groups_metal_(call.context, starts_pipeline, team_threads);
+    nk_size_t const resident = nk_resident_groups_metal_(call.context, team_threads);
     nk_metal_size_t const team = {team_threads, 1, 1}, reset_team = {nk_shapes_threads_metal_k, 1, 1};
     // Dispatches of one serial encoder run in order, so each launch reuses the last one's workspace
     for (nk_size_t begin = 0;; begin += launch_pairs) {
@@ -242,8 +239,8 @@ NUMKONG_INLINE nk_status_t nk_shapes_launch_metal_(
         }
         nk_encode_dispatch_metal_(call.encoder, grid, team);
         nk_size_t const starts = simdgroups < 3 * launch_count ? simdgroups : 3 * launch_count;
-        nk_metal_size_t const starts_grid = {
-            nk_min_of_two(starts_resident, nk_size_divide_round_up_(starts, team_simdgroups)), 1, 1};
+        nk_metal_size_t const starts_grid = {nk_min_of_two(resident, nk_size_divide_round_up_(starts, team_simdgroups)),
+                                             1, 1};
         nk_encoder_metal_(&call, starts_pipeline);
         if (last) return nk_dispatch_metal_(&call, starts_grid, team);
         nk_encode_dispatch_metal_(call.encoder, starts_grid, team);
@@ -283,7 +280,7 @@ NUMKONG_INLINE nk_status_t nk_warpingprocrustes_launch_metal_(
     nk_f32_t *results, nk_size_t results_stride, nk_f32_t *rotations, nk_size_t row_points, nk_size_t column_points,
     void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
     if (((nk_size_t)results | results_stride | (nk_size_t)rotations) & (sizeof(nk_f32_t) - 1)) return nk_misaligned_k;
-    if ((nk_size_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
     nk_size_t const slot = nk_warpingprocrustes_slot_bytes_metal_(points), slots = workspace_bytes / slot;
     if (!slots) return nk_unexpected_dimensions_k;
     nk_size_t row_bytes, results_bytes, pairs, rotations_bytes;
@@ -312,8 +309,7 @@ NUMKONG_INLINE nk_status_t nk_warpingprocrustes_launch_metal_(
     if (!results_buffer || !rotations_buffer || !workspace_buffer)
         return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
     void *const pipeline = nk_pipeline_metal_(call.context, nk_shapes_source_metal_,
-                                              "nk_warpingprocrustes_packed_f16_metal_kernel_",
-                                              NUMKONG_METAL_LANGUAGE_4_0_);
+                                              "nk_warpingprocrustes_packed_f16_metal_kernel_");
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
     nk_bind_metal_(call.encoder, results_buffer, results_offset, 2);
@@ -368,8 +364,7 @@ NUMKONG_INLINE nk_status_t nk_shapes_pack_launch_metal_(char const *kernel, void
     nk_byte_t *const host_poses = nk_shapes_head_poses_serial_(nk_shapes_host_head_serial_(packed_host), clouds);
     status = nk_write_metal_(&call, packed_device, nk_shapes_host_head_serial_(packed_host), head_bytes);
     if (status != nk_success_k) return nk_abort_metal_(&call, status);
-    void *const pipeline = nk_pipeline_metal_(call.context, nk_shapes_source_metal_, kernel,
-                                              NUMKONG_METAL_LANGUAGE_4_0_);
+    void *const pipeline = nk_pipeline_metal_(call.context, nk_shapes_source_metal_, kernel);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
     nk_shapes_pack_arguments_metal_t arguments;
@@ -448,12 +443,12 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_metal(void const *a_host, void co
     if (rows_begin > rows_end) rows_begin = rows_end;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_size_t const pairs = (rows_end - rows_begin) * columns;
-    return nk_shapes_launch_metal_(
-        nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_chamfers_packed_f16_metal_kernel_", NUMKONG_NULL,
-        nk_size_divide_round_up_(pairs, 4), nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed,
-        rows_end - rows_begin, columns, (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride),
-        results_stride, rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points,
-        *limit, NUMKONG_NULL, 0, 0, 0, stream);
+    return nk_shapes_launch_metal_(nk_shapes_source_metal_, "nk_chamfers_packed_f16_metal_kernel_", NUMKONG_NULL,
+                                   nk_size_divide_round_up_(pairs, 4),
+                                   nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed, rows_end - rows_begin,
+                                   columns, (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride),
+                                   results_stride, rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL,
+                                   row_points, column_points, *limit, NUMKONG_NULL, 0, 0, 0, stream);
 }
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_metal(void const *a_host, void const *a_device, void const *b_host,
@@ -472,12 +467,12 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_metal(void const *a_host, void 
     if (rows_end > rows) rows_end = rows;
     if (rows_begin > rows_end) rows_begin = rows_end;
     nk_size_t const pairs = (rows_end - rows_begin) * columns;
-    return nk_shapes_launch_metal_(
-        nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_hausdorffs_packed_f16_metal_kernel_", NUMKONG_NULL,
-        nk_size_divide_round_up_(pairs, 4), nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed,
-        rows_end - rows_begin, columns, (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride),
-        results_stride, rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points,
-        *limit, NUMKONG_NULL, 0, 0, 0, stream);
+    return nk_shapes_launch_metal_(nk_shapes_source_metal_, "nk_hausdorffs_packed_f16_metal_kernel_", NUMKONG_NULL,
+                                   nk_size_divide_round_up_(pairs, 4),
+                                   nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed, rows_end - rows_begin,
+                                   columns, (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride),
+                                   results_stride, rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL,
+                                   row_points, column_points, *limit, NUMKONG_NULL, 0, 0, 0, stream);
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f16_metal(void const *a_host, void const *a_device, void const *b_host,
@@ -496,10 +491,10 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_metal(void const *a_host, void const
     if (rows_begin == rows_end || !columns) return nk_success_k;
     nk_size_t const pairs = (rows_end - rows_begin) * columns;
     return nk_shapes_launch_metal_(
-        nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_rmsds_packed_f16_metal_kernel_", NUMKONG_NULL,
-        nk_size_divide_round_up_(pairs, 4), nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed,
-        rows_end - rows_begin, columns, (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride),
-        results_stride, NUMKONG_NULL, row_points, column_points, NUMKONG_F32_INF, NUMKONG_NULL, 0, 0, 0, stream);
+        nk_shapes_source_metal_, "nk_rmsds_packed_f16_metal_kernel_", NUMKONG_NULL, nk_size_divide_round_up_(pairs, 4),
+        nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed, rows_end - rows_begin, columns,
+        (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride), results_stride, NUMKONG_NULL, row_points,
+        column_points, NUMKONG_F32_INF, NUMKONG_NULL, 0, 0, 0, stream);
 }
 
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_metal(nk_size_t row_points,
@@ -560,8 +555,8 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_metal(void const *a_
     nk_size_t const largest = nk_shapes_largest_points_metal_(row_points, column_points);
     if (largest > NUMKONG_U32_MAX) return nk_unexpected_dimensions_k;
     return nk_shapes_launch_metal_(
-        nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_wassersteinprocrustes_packed_f16_metal_kernel_",
-        NUMKONG_NULL, 0, nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed, rows_end - rows_begin, columns,
+        nk_shapes_source_metal_, "nk_wassersteinprocrustes_packed_f16_metal_kernel_", NUMKONG_NULL, 0,
+        nk_shapes_packs_from_metal_(a_packed, rows_begin), b_packed, rows_end - rows_begin, columns,
         (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride), results_stride,
         rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points, NUMKONG_F32_INF,
         workspace, workspace_bytes, nk_shapes_head_bytes_metal_(0),
@@ -589,7 +584,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_metal(void const *a_hos
     // The kernels address the 3 fixed-point matrices of a slot by 32-bit offsets
     if (largest > NUMKONG_U32_MAX / 3 / largest) return nk_unexpected_dimensions_k;
     return nk_shapes_launch_metal_(
-        nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_gromovwassersteins_flips_packed_f16_metal_kernel_",
+        nk_shapes_source_metal_, "nk_gromovwassersteins_flips_packed_f16_metal_kernel_",
         "nk_gromovwassersteins_packed_f16_metal_kernel_", 0, nk_shapes_packs_from_metal_(a_packed, rows_begin),
         b_packed, rows_end - rows_begin, columns, (nk_f32_t *)nk_advance_bytes_(results, rows_begin * results_stride),
         results_stride, rotations ? rotations + rows_begin * columns * 9 : NUMKONG_NULL, row_points, column_points,

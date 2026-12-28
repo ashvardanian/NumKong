@@ -85,18 +85,6 @@ static nk_size_t each_rows_tile_(nk_size_t row_values) {
     return row_values >= each_tile_values_ ? 1 : each_tile_values_ / (row_values ? row_values : 1);
 }
 
-/** Parses a non-negative count, like @c threads=, where 0 means every core of the affinity mask. */
-static int each_parse_count_(PyObject *value, nk_size_t *result) {
-    Py_ssize_t const count = PyLong_AsSsize_t(value);
-    if (count == -1 && PyErr_Occurred()) return 0;
-    if (count < 0) {
-        PyErr_SetString(PyExc_ValueError, "expected a non-negative count");
-        return 0;
-    }
-    *result = (nk_size_t)count;
-    return 1;
-}
-
 /** Points @p scalar at @p object, a 0-D @p dtype Tensor, as GPU kernels read α and β where the
  *  device reaches and a Python number is not there. */
 static int each_device_scalar_(PyObject *object, nk_dtype_t dtype, char const *name,
@@ -392,7 +380,7 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
         else if (PyUnicode_CompareWithASCIIString(key, "alpha") == 0 && !alpha_obj) { alpha_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "beta") == 0 && !beta_obj) { beta_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!each_parse_count_(value, &threads)) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
@@ -457,11 +445,9 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
     // Look up the kernel and the capability
     nk_each_fma_punned_t kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_each_fma_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
-    if (!kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No fma kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_fma_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel,
+                                            &capability)))
         goto cleanup;
-    }
 
     nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
@@ -565,7 +551,7 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
         else if (PyUnicode_CompareWithASCIIString(key, "alpha") == 0 && !alpha_obj) { alpha_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "beta") == 0 && !beta_obj) { beta_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!each_parse_count_(value, &threads)) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
@@ -628,11 +614,9 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
     // Look up the kernel and the capability
     nk_each_blend_punned_t kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_each_blend_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
-    if (!kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No blend kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_blend_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel,
+                                            &capability)))
         goto cleanup;
-    }
 
     nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
@@ -731,7 +715,7 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
         else if (PyUnicode_CompareWithASCIIString(key, "alpha") == 0 && !alpha_obj) { alpha_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "beta") == 0 && !beta_obj) { beta_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!each_parse_count_(value, &threads)) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
@@ -786,11 +770,9 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
     // Look up the kernel and the capability
     nk_each_scale_punned_t kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_each_scale_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
-    if (!kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No scale kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_scale_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel,
+                                            &capability)))
         goto cleanup;
-    }
 
     nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
@@ -855,7 +837,6 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
     memset(&x_buffer, 0, sizeof(Py_buffer));
     memset(&gamma_buffer, 0, sizeof(Py_buffer));
     memset(&out_buffer, 0, sizeof(Py_buffer));
-    int have_gamma = 0;
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
@@ -877,7 +858,7 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
         else if (PyUnicode_CompareWithASCIIString(key, "groups") == 0 && !groups_obj) groups_obj = value;
         else if (PyUnicode_CompareWithASCIIString(key, "epsilon") == 0 && !epsilon_value) epsilon_value = value;
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!each_parse_count_(value, &threads)) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
@@ -926,7 +907,6 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
     if (gamma_obj) {
         if (!nk_get_device_buffer(gamma_obj, &gamma_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gamma_backing, on_gpu))
             goto cleanup;
-        have_gamma = 1;
         nk_dtype_t gdt = resolve_nk_dtype_in_py_buffer(&gamma_buffer);
         if (gdt != nk_f32_k) {
             PyErr_SetString(PyExc_TypeError, "gamma must be float32");
@@ -942,11 +922,9 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
 
     nk_each_rmsnorm_punned_t kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_each_rmsnorm_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
-    if (!kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No rmsnorm kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_rmsnorm_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&kernel, &capability)))
         goto cleanup;
-    }
 
     nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
@@ -993,7 +971,7 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
     }
 cleanup:
     PyBuffer_Release(&x_buffer);
-    if (have_gamma) PyBuffer_Release(&gamma_buffer);
+    PyBuffer_Release(&gamma_buffer);
     PyBuffer_Release(&out_buffer);
     return return_obj;
 }
@@ -1035,7 +1013,6 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
     memset(&x_buffer, 0, sizeof(Py_buffer));
     memset(&gamma_buffer, 0, sizeof(Py_buffer));
     memset(&out_buffer, 0, sizeof(Py_buffer));
-    int have_gamma = 0;
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
@@ -1058,7 +1035,7 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
         else if (PyUnicode_CompareWithASCIIString(key, "groups") == 0 && !groups_obj) groups_obj = value;
         else if (PyUnicode_CompareWithASCIIString(key, "epsilon") == 0 && !epsilon_value) epsilon_value = value;
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!each_parse_count_(value, &threads)) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
@@ -1119,7 +1096,6 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
     if (gamma_obj) {
         if (!nk_get_device_buffer(gamma_obj, &gamma_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gamma_backing, on_gpu))
             goto cleanup;
-        have_gamma = 1;
         if (resolve_nk_dtype_in_py_buffer(&gamma_buffer) != nk_f32_k) {
             PyErr_SetString(PyExc_TypeError, "gamma must be float32");
             goto cleanup;
@@ -1134,11 +1110,9 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
 
     nk_each_rmsnorm_punned_t kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_each_rmscast_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
-    if (!kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No rmscast kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_rmscast_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&kernel, &capability)))
         goto cleanup;
-    }
 
     nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
@@ -1185,7 +1159,7 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
     }
 cleanup:
     PyBuffer_Release(&x_buffer);
-    if (have_gamma) PyBuffer_Release(&gamma_buffer);
+    PyBuffer_Release(&gamma_buffer);
     PyBuffer_Release(&out_buffer);
     return return_obj;
 }
@@ -1220,7 +1194,6 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
     memset(&gate_buffer, 0, sizeof(Py_buffer));
     memset(&up_buffer, 0, sizeof(Py_buffer));
     memset(&out_buffer, 0, sizeof(Py_buffer));
-    int have_up = 0;
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
@@ -1244,7 +1217,7 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
         else if (PyUnicode_CompareWithASCIIString(key, "output_scale") == 0 && !output_scale_value)
             output_scale_value = value;
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!each_parse_count_(value, &threads)) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
@@ -1284,7 +1257,6 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
     nk_size_t up_stride = 0;
     if (up_obj) {
         if (!nk_get_device_buffer(up_obj, &up_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &up_backing, on_gpu)) goto cleanup;
-        have_up = 1;
         if (!buffers_shapes_match(&gate_buffer, &up_buffer)) goto cleanup;
         if (resolve_nk_dtype_in_py_buffer(&up_buffer) != dtype) {
             PyErr_SetString(PyExc_TypeError, "up dtype must match gate dtype");
@@ -1296,11 +1268,9 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
 
     nk_each_swiglu_punned_t kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_each_swiglu_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
-    if (!kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No swiglu kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_swiglu_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel,
+                                            &capability)))
         goto cleanup;
-    }
 
     nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
@@ -1342,7 +1312,7 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
     }
 cleanup:
     PyBuffer_Release(&gate_buffer);
-    if (have_up) PyBuffer_Release(&up_buffer);
+    PyBuffer_Release(&up_buffer);
     PyBuffer_Release(&out_buffer);
     return return_obj;
 }
@@ -1392,12 +1362,9 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
 
     nk_each_scale_punned_t scale_kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_each_scale_k, dtype, capabilities, (nk_kernel_punned_t *)&scale_kernel,
-                          &capability);
-    if (!scale_kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No scale kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_scale_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&scale_kernel, &capability)))
         goto cleanup;
-    }
 
     nk_scalar_buffer_t alpha_buf, beta_buf;
     alpha_buf.f64 = 1.0;
@@ -1483,7 +1450,6 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
     nk_byte_t *a_promoted = NULL;
     nk_byte_t *b_promoted = NULL;
     nk_byte_t *cast_staging = NULL;
-    int a_needs_free = 0, b_needs_free = 0;
 
     Py_buffer a_buffer, b_buffer, out_buffer;
     nk_buffer_backing_t a_backing, b_backing, out_backing;
@@ -1537,11 +1503,9 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
 
     nk_each_sum_punned_t sum_kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_each_sum_k, dtype, capabilities, (nk_kernel_punned_t *)&sum_kernel, &capability);
-    if (!sum_kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No sum kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_sum_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&sum_kernel, &capability)))
         goto cleanup;
-    }
 
     int const rank = a_buffer.ndim;
     nk_size_t total_elements = 1;
@@ -1552,10 +1516,10 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
         }
 
     a_promoted = ensure_contiguous_buffer(a_buffer.buf, a_dtype, dtype, rank, a_buffer.shape, a_buffer.strides,
-                                          total_elements, &a_needs_free);
+                                          total_elements);
     if (!a_promoted) goto cleanup;
     b_promoted = ensure_contiguous_buffer(b_buffer.buf, b_dtype, dtype, rank, a_buffer.shape, b_buffer.strides,
-                                          total_elements, &b_needs_free);
+                                          total_elements);
     if (!b_promoted) goto cleanup;
 
     size_t const element_size = nk_dtype_bytes_per_value(dtype);
@@ -1618,8 +1582,8 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
 
 cleanup:
     if (cast_staging) PyMem_Free(cast_staging);
-    if (a_needs_free) PyMem_Free(a_promoted);
-    if (b_needs_free) PyMem_Free(b_promoted);
+    if (a_promoted != a_buffer.buf) PyMem_Free(a_promoted);
+    if (b_promoted != b_buffer.buf) PyMem_Free(b_promoted);
     PyBuffer_Release(&a_buffer);
     PyBuffer_Release(&b_buffer);
     PyBuffer_Release(&out_buffer);
@@ -1659,7 +1623,7 @@ PyObject *api_add(PyObject *self, PyObject *const *args, Py_ssize_t const positi
         else if (PyUnicode_CompareWithASCIIString(key, "b_dtype") == 0 && !b_dtype_obj) { b_dtype_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "out_dtype") == 0 && !out_dtype_obj) { out_dtype_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!each_parse_count_(value, &threads)) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
@@ -1674,10 +1638,7 @@ PyObject *api_add(PyObject *self, PyObject *const *args, Py_ssize_t const positi
 
     // nk.add(5.0, np.float32([1,2,3])) → scalar + array
     if (a_is_scalar || b_is_scalar) {
-        if (capabilities & nk_cap_gpus_k) {
-            PyErr_SetString(PyExc_ValueError, "add of a scalar runs on the CPU only; use scale for a GPU");
-            return NULL;
-        }
+        if (!check_cpu_dispatch(capabilities, stream)) return NULL;
         PyObject *array_obj = a_is_scalar ? b_obj : a_obj;
         PyObject *scalar_obj = a_is_scalar ? a_obj : b_obj;
         return add_scalar_array(array_obj, scalar_obj, out_obj, out_dtype_obj, capabilities, stream, threads);
@@ -1736,12 +1697,9 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
 
     nk_each_scale_punned_t scale_kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_each_scale_k, dtype, capabilities, (nk_kernel_punned_t *)&scale_kernel,
-                          &capability);
-    if (!scale_kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No scale kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_scale_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&scale_kernel, &capability)))
         goto cleanup;
-    }
 
     nk_scalar_buffer_t alpha_buf, beta_buf;
     beta_buf.f64 = -0.0; // Preserve negative-zero products under round-to-nearest.
@@ -1834,7 +1792,6 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
     nk_byte_t *a_promoted = NULL;
     nk_byte_t *b_promoted = NULL;
     nk_byte_t *cast_staging = NULL;
-    int a_needs_free = 0, b_needs_free = 0;
 
     Py_buffer a_buffer, b_buffer, out_buffer;
     nk_buffer_backing_t a_backing, b_backing, out_backing;
@@ -1881,11 +1838,9 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
 
     nk_each_fma_punned_t fma_kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_each_fma_k, dtype, capabilities, (nk_kernel_punned_t *)&fma_kernel, &capability);
-    if (!fma_kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No fma kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_fma_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&fma_kernel, &capability)))
         goto cleanup;
-    }
 
     nk_scalar_buffer_t alpha_buf, beta_buf;
     alpha_buf.f64 = 1.0, beta_buf.f64 = -0.0; // Preserve negative-zero products under round-to-nearest.
@@ -1902,10 +1857,10 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
         }
 
     a_promoted = ensure_contiguous_buffer(a_buffer.buf, a_dtype, dtype, rank, a_buffer.shape, a_buffer.strides,
-                                          total_elements, &a_needs_free);
+                                          total_elements);
     if (!a_promoted) goto cleanup;
     b_promoted = ensure_contiguous_buffer(b_buffer.buf, b_dtype, dtype, rank, a_buffer.shape, b_buffer.strides,
-                                          total_elements, &b_needs_free);
+                                          total_elements);
     if (!b_promoted) goto cleanup;
 
     size_t const element_size = nk_dtype_bytes_per_value(dtype);
@@ -1975,8 +1930,8 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
 
 cleanup:
     if (cast_staging) PyMem_Free(cast_staging);
-    if (a_needs_free) PyMem_Free(a_promoted);
-    if (b_needs_free) PyMem_Free(b_promoted);
+    if (a_promoted != a_buffer.buf) PyMem_Free(a_promoted);
+    if (b_promoted != b_buffer.buf) PyMem_Free(b_promoted);
     PyBuffer_Release(&a_buffer);
     PyBuffer_Release(&b_buffer);
     PyBuffer_Release(&out_buffer);
@@ -2016,15 +1971,12 @@ PyObject *api_multiply(PyObject *self, PyObject *const *args, Py_ssize_t const p
         else if (PyUnicode_CompareWithASCIIString(key, "b_dtype") == 0 && !b_dtype_obj) { b_dtype_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "out_dtype") == 0 && !out_dtype_obj) { out_dtype_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!each_parse_count_(value, &threads)) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
     // Its fma zeroes out and reads α and β on the host, so a GPU kernel cannot serve it
-    if (capabilities & nk_cap_gpus_k) {
-        PyErr_SetString(PyExc_ValueError, "multiply runs on the CPU only; use fma for a GPU");
-        return NULL;
-    }
+    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
 
     int a_is_scalar = py_object_is_scalar(a_obj);
     int b_is_scalar = py_object_is_scalar(b_obj);
@@ -2165,11 +2117,11 @@ PyObject *api_swiglu_gradients(PyObject *self, PyObject *const *args, Py_ssize_t
             if (!each_parse_f32_(value, &output_scale)) return NULL;
         }
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!each_parse_count_(value, &threads)) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
-    capabilities &= nk_cap_cpus_k;
+    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
     PyObject *const up_object = args[1] == Py_None ? NULL : args[1];
 
     Py_buffer gate_buffer = {0}, up_buffer = {0}, y_gradient_buffer = {0}, gate_gradient_buffer = {0},
@@ -2192,12 +2144,9 @@ PyObject *api_swiglu_gradients(PyObject *self, PyObject *const *args, Py_ssize_t
         !each_rows_of_(&y_gradient_buffer, nk_f32_k, "y_gradient", &other_rows, &other_columns,
                        &call.y_gradient_stride))
         goto cleanup;
-    nk_find_kernel_punned(nk_kernel_each_swiglu_gradients_k, dtype, capabilities, (nk_kernel_punned_t *)&call.kernel,
-                          &(nk_capability_t) {0});
-    if (!call.kernel) {
-        PyErr_Format(MissingKernelError, "No swiglu_gradients kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_swiglu_gradients_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&call.kernel, &(nk_capability_t) {0})))
         goto cleanup;
-    }
     if (!each_f32_rows_out_(gate_gradient_given, &gate_buffer, "gate_gradient", &gate_gradient_buffer,
                             &gate_gradient_backing, &gate_gradient_object, &call.gate_gradient,
                             &call.gate_gradient_stride))
@@ -2353,17 +2302,17 @@ PyObject *api_rmsnorm_gradients(PyObject *self, PyObject *const *args, Py_ssize_
         if (PyUnicode_CompareWithASCIIString(key, "out") == 0) x_gradient_given = value;
         else if (PyUnicode_CompareWithASCIIString(key, "gamma_gradient") == 0) gamma_gradient_given = value;
         else if (PyUnicode_CompareWithASCIIString(key, "groups") == 0) {
-            if (!each_parse_count_(value, &groups)) return NULL;
+            if (!parse_count_keyword(value, &groups)) return NULL;
         }
         else if (PyUnicode_CompareWithASCIIString(key, "epsilon") == 0) {
             if (!each_parse_f32_(value, &epsilon)) return NULL;
         }
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!each_parse_count_(value, &threads)) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
-    capabilities &= nk_cap_cpus_k;
+    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
     PyObject *const gamma_object = args[1] == Py_None ? NULL : args[1];
 
     Py_buffer x_buffer = {0}, gamma_buffer = {0}, y_gradient_buffer = {0}, x_gradient_buffer = {0},
@@ -2395,12 +2344,9 @@ PyObject *api_rmsnorm_gradients(PyObject *self, PyObject *const *args, Py_ssize_
         !each_rows_of_(&y_gradient_buffer, nk_f32_k, "y_gradient", &other_rows, &other_columns,
                        &call.y_gradient_stride))
         goto cleanup;
-    nk_find_kernel_punned(nk_kernel_each_rmsnorm_gradients_k, dtype, capabilities, (nk_kernel_punned_t *)&call.kernel,
-                          &(nk_capability_t) {0});
-    if (!call.kernel) {
-        PyErr_Format(MissingKernelError, "No rmsnorm_gradients kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_rmsnorm_gradients_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&call.kernel, &(nk_capability_t) {0})))
         goto cleanup;
-    }
     if (!each_f32_rows_out_(x_gradient_given, &x_buffer, "out", &x_gradient_buffer, &x_gradient_backing,
                             &x_gradient_object, &call.x_gradient, &call.x_gradient_stride))
         goto cleanup;
@@ -2530,11 +2476,11 @@ static PyObject *each_crossentropy_(PyObject *const *args, Py_ssize_t const posi
             if (!each_parse_f32_(value, &scale)) return NULL;
         }
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!each_parse_count_(value, &threads)) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
-    capabilities &= nk_cap_cpus_k;
+    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
     if (out_given == Py_None) out_given = NULL;
     if (!gradients) losses_given = out_given;
 
@@ -2554,12 +2500,9 @@ static PyObject *each_crossentropy_(PyObject *const *args, Py_ssize_t const posi
         goto cleanup;
     }
     call.targets = (nk_u32_t const *)targets_buffer.buf;
-    nk_find_kernel_punned(nk_kernel_each_crossentropy_k, dtype, capabilities, (nk_kernel_punned_t *)&call.kernel,
-                          &(nk_capability_t) {0});
-    if (!call.kernel) {
-        PyErr_Format(MissingKernelError, "No cross-entropy kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_crossentropy_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&call.kernel, &(nk_capability_t) {0})))
         goto cleanup;
-    }
     if (gradients && !each_f32_rows_out_(out_given, &logits_buffer, "out", &out_buffer, &out_backing, &out_object,
                                          &call.logits_gradient, &call.logits_gradient_stride))
         goto cleanup;
@@ -2607,7 +2550,7 @@ cleanup:
     return result;
 }
 
-char const doc_cross_entropy[] =                                                                      //
+char const doc_crossentropy[] =                                                                       //
     "Softmax cross-entropy of each row of logits against its target class, in float32.\n\n"           //
     "Args:\n"                                                                                         //
     "  logits (Tensor): Rows of class logits of dtype float32 or bfloat16; last axis contiguous.\n"   //
@@ -2620,16 +2563,16 @@ char const doc_cross_entropy[] =                                                
     "  Tensor: The losses if `out` is not provided.\n"                                                //
     "  None: If `out` is provided.\n\n"                                                               //
     "Signature:\n"                                                                                    //
-    "  >>> def cross_entropy(logits, targets, /, *, out, log_sum_exp, threads) -> Optional[Tensor]: ...";
+    "  >>> def crossentropy(logits, targets, /, *, out, log_sum_exp, threads) -> Optional[Tensor]: ...";
 
-PyObject *api_cross_entropy(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
-                            PyObject *args_names_tuple) {
+PyObject *api_crossentropy(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
+                           PyObject *args_names_tuple) {
     nk_unused_(self);
     return each_crossentropy_(args, positional_args_count, args_names_tuple, 0);
 }
 
-char const doc_cross_entropy_gradients[] =                                                                //
-    "Gradient of the softmax cross-entropy of cross_entropy() for its logits, in float32:\n"              //
+char const doc_crossentropy_gradients[] =                                                                 //
+    "Gradient of the softmax cross-entropy of crossentropy() for its logits, in float32:\n"               //
     "scale * (softmax(logits) - one_hot(targets)), in the same single pass that finds the losses.\n\n"    //
     "Args:\n"                                                                                             //
     "  logits (Tensor): Rows of class logits of dtype float32 or bfloat16; last axis contiguous.\n"       //
@@ -2644,11 +2587,11 @@ char const doc_cross_entropy_gradients[] =                                      
     "  Tensor: The gradient if `out` is not provided.\n"                                                  //
     "  None: If `out` is provided.\n\n"                                                                   //
     "Signature:\n"                                                                                        //
-    "  >>> def cross_entropy_gradients(logits, targets, /, *, out, losses, log_sum_exp,\n"                //
+    "  >>> def crossentropy_gradients(logits, targets, /, *, out, losses, log_sum_exp,\n"                 //
     "  ...                             scale, threads) -> Optional[Tensor]: ...";
 
-PyObject *api_cross_entropy_gradients(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
-                                      PyObject *args_names_tuple) {
+PyObject *api_crossentropy_gradients(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
+                                     PyObject *args_names_tuple) {
     nk_unused_(self);
     return each_crossentropy_(args, positional_args_count, args_names_tuple, 1);
 }

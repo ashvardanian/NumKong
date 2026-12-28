@@ -40,11 +40,11 @@ use forkunion as fu;
 
 use crate::{
     capabilities::{
-        Capabilities, Cpu, CpuStream, PackAllocator, Scope, StatusCode, Stream, Vendor, Workspace, nk_capability_t,
-        nk_size_t, nk_status_t,
+        CPU, CPUStream, Capabilities, Result, Scope, Status, StatusCode, Stream, StreamAllocator, Vendor, Workspace,
+        fail, nk_capability_t, nk_size_t, nk_status_t,
     },
     scalar::Roots,
-    tensor::{Allocator, Error, Global, PackedBuffer, Tensor, TensorMut, TensorRef},
+    tensor::{Allocator, Global, PackedBuffer, ReadableTensor, Tensor, WritableTensor},
     types::{PlainDType, bf16, e4m3, f16},
 };
 
@@ -60,8 +60,8 @@ unsafe extern "C" {
         depth: nk_size_t,
         token_count: nk_size_t,
         segment_count: nk_size_t,
-        capabilities: nk_capability_t,
         workspace: *mut Workspace,
+        capabilities: nk_capability_t,
     ) -> nk_status_t;
     fn nk_attention_pack_bf16_best(
         heads: nk_size_t,
@@ -161,8 +161,8 @@ unsafe extern "C" {
         depth: nk_size_t,
         token_count: nk_size_t,
         segment_count: nk_size_t,
-        capabilities: nk_capability_t,
         workspace: *mut Workspace,
+        capabilities: nk_capability_t,
     ) -> nk_status_t;
     fn nk_attention_pack_f16_best(
         heads: nk_size_t,
@@ -223,8 +223,8 @@ unsafe extern "C" {
         depth: nk_size_t,
         token_count: nk_size_t,
         segment_count: nk_size_t,
-        capabilities: nk_capability_t,
         workspace: *mut Workspace,
+        capabilities: nk_capability_t,
     ) -> nk_status_t;
     fn nk_attention_pack_e4m3_best(
         heads: nk_size_t,
@@ -285,8 +285,8 @@ unsafe extern "C" {
         depth: nk_size_t,
         token_count: nk_size_t,
         segment_count: nk_size_t,
-        capabilities: nk_capability_t,
         workspace: *mut Workspace,
+        capabilities: nk_capability_t,
     ) -> nk_status_t;
     fn nk_attention_pack_i8_best(
         heads: nk_size_t,
@@ -471,7 +471,8 @@ impl<'pack> AttentionPackedShape<'pack> {
 ///
 /// # Errors
 ///
-/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
+/// The kernel's [`Status`] when it refuses to run, like on a buffer of another
+/// shape.
 pub trait Attention: PlainDType + Clone {
     /// Returns bytes enough to pack `segment_count` segments whose slots span `token_count` rows,
     /// spare rows included, however split.
@@ -481,7 +482,7 @@ pub trait Attention: PlainDType + Clone {
         token_count: usize,
         segment_count: usize,
         capabilities: Capabilities,
-    ) -> Result<usize, Error>;
+    ) -> Result<usize>;
 
     /// Reads the KV-cache geometry — heads, depth, segments — from the packed header, and borrows
     /// the slot boundaries and key counts from the blob, beside the status. The shape is written
@@ -496,7 +497,7 @@ pub trait Attention: PlainDType + Clone {
         packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> (AttentionPackedShape<'pack>, Result<(), Error>);
+    ) -> (AttentionPackedShape<'pack>, Result<()>);
 
     /// Pack a window of the `(segment, kv_head)` task grid into the KV-cache blob.
     /// # Safety
@@ -526,7 +527,7 @@ pub trait Attention: PlainDType + Clone {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error>;
+    ) -> Result<()>;
 
     /// Append a window of the `(segment, kv_head)` task grid: `append_counts[s]` new rows after
     /// the keys segment `s` holds, within its slot, then advance its stored length.
@@ -554,7 +555,7 @@ pub trait Attention: PlainDType + Clone {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error>;
+    ) -> Result<()>;
 
     /// Compute attention over the half-open task window `tasks_begin..tasks_end` of the
     /// `(query token, head)` grid, task `token * head_count + head`, the end clipped to the grid.
@@ -592,7 +593,7 @@ pub trait Attention: PlainDType + Clone {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error>;
+    ) -> Result<()>;
 }
 
 impl Attention for bf16 {
@@ -602,7 +603,7 @@ impl Attention for bf16 {
         token_count: usize,
         segment_count: usize,
         capabilities: Capabilities,
-    ) -> Result<usize, Error> {
+    ) -> Result<usize> {
         let mut workspace = Workspace::default();
         unsafe {
             nk_attention_pack_size_bf16_best(
@@ -610,8 +611,8 @@ impl Attention for bf16 {
                 depth,
                 token_count,
                 segment_count,
-                capabilities.bits(),
                 &mut workspace,
+                capabilities.bits(),
             )
         }
         .check()?;
@@ -622,7 +623,7 @@ impl Attention for bf16 {
         packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> (AttentionPackedShape<'pack>, Result<(), Error>) {
+    ) -> (AttentionPackedShape<'pack>, Result<()>) {
         unsafe {
             let (mut heads, mut depth, mut segments) = (0usize, 0usize, 0usize);
             let (mut key_offsets, mut key_lengths) = (core::ptr::null(), core::ptr::null());
@@ -656,7 +657,7 @@ impl Attention for bf16 {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_pack_bf16_best(
                 heads,
@@ -692,7 +693,7 @@ impl Attention for bf16 {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_append_bf16_best(
                 heads,
@@ -732,7 +733,7 @@ impl Attention for bf16 {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_packed_bf16_best(
                 head_count,
@@ -772,7 +773,7 @@ impl bf16 {
         keys_before: usize,
         keys_after: usize,
         stream: &Stream<impl Vendor>,
-    ) -> Result<Workspace, Error> {
+    ) -> Result<Workspace> {
         let mut workspace = Workspace::default();
         unsafe {
             nk_attention_packed_gradients_workspace_bf16_best(
@@ -839,7 +840,7 @@ impl bf16 {
         workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_packed_gradients_bf16_best(
                 head_count,
@@ -881,7 +882,7 @@ impl Attention for f16 {
         token_count: usize,
         segment_count: usize,
         capabilities: Capabilities,
-    ) -> Result<usize, Error> {
+    ) -> Result<usize> {
         let mut workspace = Workspace::default();
         unsafe {
             nk_attention_pack_size_f16_best(
@@ -889,8 +890,8 @@ impl Attention for f16 {
                 depth,
                 token_count,
                 segment_count,
-                capabilities.bits(),
                 &mut workspace,
+                capabilities.bits(),
             )
         }
         .check()?;
@@ -901,7 +902,7 @@ impl Attention for f16 {
         packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> (AttentionPackedShape<'pack>, Result<(), Error>) {
+    ) -> (AttentionPackedShape<'pack>, Result<()>) {
         unsafe {
             let (mut heads, mut depth, mut segments) = (0usize, 0usize, 0usize);
             let (mut key_offsets, mut key_lengths) = (core::ptr::null(), core::ptr::null());
@@ -935,7 +936,7 @@ impl Attention for f16 {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_pack_f16_best(
                 heads,
@@ -971,7 +972,7 @@ impl Attention for f16 {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_append_f16_best(
                 heads,
@@ -1011,7 +1012,7 @@ impl Attention for f16 {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_packed_f16_best(
                 head_count,
@@ -1047,7 +1048,7 @@ impl Attention for e4m3 {
         token_count: usize,
         segment_count: usize,
         capabilities: Capabilities,
-    ) -> Result<usize, Error> {
+    ) -> Result<usize> {
         let mut workspace = Workspace::default();
         unsafe {
             nk_attention_pack_size_e4m3_best(
@@ -1055,8 +1056,8 @@ impl Attention for e4m3 {
                 depth,
                 token_count,
                 segment_count,
-                capabilities.bits(),
                 &mut workspace,
+                capabilities.bits(),
             )
         }
         .check()?;
@@ -1067,7 +1068,7 @@ impl Attention for e4m3 {
         packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> (AttentionPackedShape<'pack>, Result<(), Error>) {
+    ) -> (AttentionPackedShape<'pack>, Result<()>) {
         unsafe {
             let (mut heads, mut depth, mut segments) = (0usize, 0usize, 0usize);
             let (mut key_offsets, mut key_lengths) = (core::ptr::null(), core::ptr::null());
@@ -1101,7 +1102,7 @@ impl Attention for e4m3 {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_pack_e4m3_best(
                 heads,
@@ -1137,7 +1138,7 @@ impl Attention for e4m3 {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_append_e4m3_best(
                 heads,
@@ -1177,7 +1178,7 @@ impl Attention for e4m3 {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_packed_e4m3_best(
                 head_count,
@@ -1213,7 +1214,7 @@ impl Attention for i8 {
         token_count: usize,
         segment_count: usize,
         capabilities: Capabilities,
-    ) -> Result<usize, Error> {
+    ) -> Result<usize> {
         let mut workspace = Workspace::default();
         unsafe {
             nk_attention_pack_size_i8_best(
@@ -1221,8 +1222,8 @@ impl Attention for i8 {
                 depth,
                 token_count,
                 segment_count,
-                capabilities.bits(),
                 &mut workspace,
+                capabilities.bits(),
             )
         }
         .check()?;
@@ -1233,7 +1234,7 @@ impl Attention for i8 {
         packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> (AttentionPackedShape<'pack>, Result<(), Error>) {
+    ) -> (AttentionPackedShape<'pack>, Result<()>) {
         unsafe {
             let (mut heads, mut depth, mut segments) = (0usize, 0usize, 0usize);
             let (mut key_offsets, mut key_lengths) = (core::ptr::null(), core::ptr::null());
@@ -1267,7 +1268,7 @@ impl Attention for i8 {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_pack_i8_best(
                 heads,
@@ -1303,7 +1304,7 @@ impl Attention for i8 {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_append_i8_best(
                 heads,
@@ -1343,7 +1344,7 @@ impl Attention for i8 {
         tasks_end: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_attention_packed_i8_best(
                 head_count,
@@ -1385,50 +1386,43 @@ impl Attention for i8 {
 ///
 /// The layouts of the devices are kept apart as in [`DotsPackedMatrix`](crate::DotsPackedMatrix).
 #[derive(Debug)]
-pub struct AttentionPackedMatrix<Scalar: Attention, Alloc: PackAllocator = Global> {
+pub struct AttentionPackedMatrix<Scalar: Attention, Alloc: StreamAllocator = Global> {
     buffer: PackedBuffer<Alloc>,
     _marker: PhantomData<Scalar>,
 }
 
 // Safety: AttentionPackedMatrix owns its data and is just bytes
-unsafe impl<Scalar: Attention + Send, Alloc: PackAllocator + Send> Send for AttentionPackedMatrix<Scalar, Alloc> {}
-unsafe impl<Scalar: Attention + Sync, Alloc: PackAllocator + Sync> Sync for AttentionPackedMatrix<Scalar, Alloc> {}
+unsafe impl<Scalar: Attention + Send, Alloc: StreamAllocator + Send> Send for AttentionPackedMatrix<Scalar, Alloc> {}
+unsafe impl<Scalar: Attention + Sync, Alloc: StreamAllocator + Sync> Sync for AttentionPackedMatrix<Scalar, Alloc> {}
 
-impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scalar, Alloc> {
+impl<Scalar: Attention, Alloc: StreamAllocator + Clone> AttentionPackedMatrix<Scalar, Alloc> {
     /// Clone this packed KV-cache, returning an error on allocation failure.
     #[allow(clippy::should_implement_trait)]
-    pub fn clone(&self) -> Result<Self, Error> {
+    pub fn clone(&self) -> Result<Self> {
         Ok(Self { buffer: self.buffer.clone()?, _marker: PhantomData })
     }
 }
 
 /// Validates a __[tokens,heads×depth]__ token-matrix view against a head width.
-fn validate_token_view<Scalar, View, const MAX_RANK: usize>(
-    view: &View,
-    depth: usize,
-) -> Result<(usize, usize, usize), Error>
+fn validate_token_view<Scalar, View, const MAX_RANK: usize>(view: &View, depth: usize) -> Result<(usize, usize, usize)>
 where
     Scalar: PlainDType,
-    View: TensorRef<Scalar, MAX_RANK> + ?Sized,
+    View: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
 {
     let &[rows, width] = view.shape() else {
-        return Err(Error::DimensionMismatch { expected: 2, got: view.ndim() });
+        return Err(fail(Status::UnexpectedDimensions, "the tokens must have 2 dimensions"));
     };
     if !view.has_contiguous_rows() {
-        return Err(Error::NonContiguousRows);
+        return Err(fail(Status::UnexpectedDimensions, "the rows must be contiguous"));
     }
     let row_stride = view.stride_bytes(0);
     if row_stride < 0 {
-        return Err(Error::InvalidShape {
-            axis: 0,
-            size: row_stride as usize,
-            reason: "attention requires non-negative row strides",
-        });
+        return Err(fail(Status::UnexpectedDimensions, "the row stride must not be negative"));
     }
     // A zero head count would survive to the query path and divide by zero there, so reject the
     // zero-width view that produces it here, where the geometry is established.
     if depth == 0 || width == 0 || width % depth != 0 {
-        return Err(Error::DimensionMismatch { expected: depth, got: width });
+        return Err(fail(Status::UnexpectedDimensions, "the width must be a positive multiple of the depth"));
     }
     Ok((rows, width / depth, row_stride as usize))
 }
@@ -1440,32 +1434,32 @@ fn validate_attention_views<Scalar, Keys, Values, const MAX_RANK: usize>(
     keys: &Keys,
     values: &Values,
     depth: usize,
-) -> Result<(usize, usize, usize, usize), Error>
+) -> Result<(usize, usize, usize, usize)>
 where
     Scalar: PlainDType,
-    Keys: TensorRef<Scalar, MAX_RANK> + ?Sized,
-    Values: TensorRef<Scalar, MAX_RANK> + ?Sized,
+    Keys: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+    Values: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
 {
     let (keys_tokens, keys_heads, keys_stride) = validate_token_view(keys, depth)?;
     let (values_tokens, values_heads, values_stride) = validate_token_view(values, depth)?;
     if keys_tokens != values_tokens || keys_heads != values_heads {
-        return Err(Error::DimensionMismatch { expected: keys_tokens, got: values_tokens });
+        return Err(fail(Status::UnexpectedDimensions, "the keys and values must have one shape"));
     }
     Ok((keys_tokens, keys_heads, keys_stride, values_stride))
 }
 
 /// Validates that `offsets` bounds at least one segment and spans at most `tokens` rows; the
 /// kernels check the boundaries in between.
-fn validate_offsets(offsets: &[u32], tokens: usize) -> Result<usize, Error> {
+fn validate_offsets(offsets: &[u32], tokens: usize) -> Result<usize> {
     let [first, .., last] = offsets else {
-        return Err(Error::DimensionMismatch { expected: 2, got: offsets.len() });
+        return Err(fail(Status::UnexpectedDimensions, "the offsets must bound at least one segment"));
     };
     // Not the kernels' ordering check: `last - first` sizes the pack and task grid before they run
     if first > last {
-        return Err(Error::InvalidShape { axis: 0, size: *last as usize, reason: "offsets must not decrease" });
+        return Err(fail(Status::UnexpectedDimensions, "the offsets must not decrease"));
     }
     if *last as usize > tokens {
-        return Err(Error::DimensionMismatch { expected: tokens, got: *last as usize });
+        return Err(fail(Status::UnexpectedDimensions, "the offsets run past the tokens"));
     }
     Ok(offsets.len() - 1)
 }
@@ -1487,7 +1481,7 @@ struct QueryPlan {
     scale: f32,
 }
 
-impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scalar, Alloc> {
+impl<Scalar: Attention, Alloc: StreamAllocator + Clone> AttentionPackedMatrix<Scalar, Alloc> {
     /// An empty cache that owns no allocation, holding only the given allocator.
     ///
     /// [`as_bytes`](Self::as_bytes) is empty and [`shape`](Self::shape) returns an error until
@@ -1507,10 +1501,10 @@ impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scal
         key_offsets: &[u32],
         key_lengths: Option<&[u32]>,
         alloc: Alloc,
-    ) -> Result<Self, Error>
+    ) -> Result<Self>
     where
-        KeysTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        ValuesTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
+        KeysTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        ValuesTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         let mut cache = Self::empty_in(alloc);
         cache.pack_into(keys, values, depth, key_offsets, key_lengths)?;
@@ -1533,10 +1527,10 @@ impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scal
         depth: usize,
         key_offsets: &[u32],
         key_lengths: Option<&[u32]>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        KeysTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        ValuesTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
+        KeysTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        ValuesTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         let Some(PackPlan { heads, keys_stride, values_stride, segment_count, destination }) =
             self.prepare_pack(keys, values, depth, key_offsets, key_lengths)?
@@ -1583,10 +1577,10 @@ impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scal
         values: &ValuesTensor,
         depth: usize,
         append_counts: &[u32],
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        KeysTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        ValuesTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
+        KeysTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        ValuesTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         let stream = self.allocator().stream();
         stream.scope(|_| self.append_with(keys, values, depth, append_counts, stream))
@@ -1595,7 +1589,7 @@ impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scal
     /// Queue [`append`](Self::append) on the stream of `scope` using the cache's packed layout.
     ///
     /// On a GPU, `keys`, `values`, `append_counts` and the cache must lie in memory the device
-    /// reaches, like blocks of a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator). The host
+    /// reaches, like blocks of a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator). The host
     /// reads the counts to check that the source tensors hold enough rows before queueing the
     /// append, and never reads the cache: the CPU kernels check `depth` and the segments against
     /// its header, but a GPU launch never does and relies on the caller to match the cache. After
@@ -1608,11 +1602,11 @@ impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scal
         depth: usize,
         append_counts: &'scope [u32],
         scope: &'scope Scope<'scope, '_, V>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        Alloc: PackAllocator<Vendor = V>,
-        KeysTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        ValuesTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
+        Alloc: StreamAllocator<Vendor = V>,
+        KeysTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        ValuesTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         self.append_with(keys, values, depth, append_counts, scope.stream())
     }
@@ -1625,10 +1619,10 @@ impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scal
         depth: usize,
         append_counts: &[u32],
         stream: &Stream<impl Vendor>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        KeysTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        ValuesTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
+        KeysTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        ValuesTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         let destination = self.packed_for(stream.capabilities())?;
         let (tokens, heads, keys_stride, values_stride) = validate_attention_views(keys, values, depth)?;
@@ -1636,9 +1630,9 @@ impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scal
         let appended = append_counts
             .iter()
             .try_fold(0usize, |total, &count| total.checked_add(count as usize))
-            .ok_or(Error::AllocationFailed)?;
+            .ok_or(fail(Status::BadAlloc, "the size overflows"))?;
         if appended > tokens {
-            return Err(Error::DimensionMismatch { expected: tokens, got: appended });
+            return Err(fail(Status::UnexpectedDimensions, "the append counts run past the tokens"));
         }
         unsafe {
             Scalar::attention_append(
@@ -1663,7 +1657,7 @@ impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scal
     /// stays allocation-free with a stable pointer — allocate once at layer-init for the maximum
     /// sequence length, then refresh every decode step with no further allocation.
     /// `key_offsets` holds the `segment_count + 1` slot boundaries, whose rows every pack spans.
-    pub fn reserve(&mut self, heads: usize, depth: usize, key_offsets: &[u32]) -> Result<(), Error> {
+    pub fn reserve(&mut self, heads: usize, depth: usize, key_offsets: &[u32]) -> Result<()> {
         let capabilities = self.allocator().stream().capabilities();
         self.buffer.reserve(Self::pack_size(heads, depth, key_offsets, capabilities)?)
     }
@@ -1672,32 +1666,23 @@ impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scal
     /// layout of `capabilities`, the size query mirroring
     /// [`Dots::dots_pack_size`](crate::Dots::dots_pack_size).
     /// Useful for pre-sizing an external buffer before packing, without constructing a cache.
-    pub fn pack_size(
-        heads: usize,
-        depth: usize,
-        key_offsets: &[u32],
-        capabilities: Capabilities,
-    ) -> Result<usize, Error> {
+    pub fn pack_size(heads: usize, depth: usize, key_offsets: &[u32], capabilities: Capabilities) -> Result<usize> {
         let segment_count = validate_offsets(key_offsets, usize::MAX)?;
         let slot_rows = (key_offsets[segment_count] - key_offsets[0]) as usize;
         Scalar::attention_pack_size(heads, depth, slot_rows, segment_count, capabilities)
     }
 
     /// Read the geometry of an externally-produced packed KV blob straight from its self-describing
-    /// header, or [`Error::InvalidShape`] if the slice is too short to hold one or lacks the
-    /// alignment of a `u64`. No caller-supplied dimensions are needed, and reading the header does
-    /// not validate the payload.
+    /// header, or [`Status::UnexpectedDimensions`] if the slice is too short to hold one or lacks
+    /// the alignment of a `u64`. No caller-supplied dimensions are needed, and reading the header
+    /// does not validate the payload.
     ///
     /// # Safety
     /// `packed` must hold a KV cache packed for `Scalar` and `capabilities` by this build, as the
     /// offsets and lengths of its segments are read where its header places them.
-    pub unsafe fn peek_shape(packed: &[u8], capabilities: Capabilities) -> Result<AttentionPackedShape<'_>, Error> {
+    pub unsafe fn peek_shape(packed: &[u8], capabilities: Capabilities) -> Result<AttentionPackedShape<'_>> {
         if packed.len() < 64 || !packed.as_ptr().cast::<u64>().is_aligned() {
-            return Err(Error::InvalidShape {
-                axis: 0,
-                size: packed.len(),
-                reason: "a packed KV header requires 64 aligned bytes",
-            });
+            return Err(fail(Status::UnexpectedDimensions, "a packed KV header requires 64 aligned bytes"));
         }
         // Safety: the length check guarantees the header prefix the accessor reads is present.
         let (shape, status) = unsafe { Scalar::attention_packed_shape(packed.as_ptr(), capabilities, null_mut()) };
@@ -1714,7 +1699,7 @@ impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scal
     /// stream of the same capabilities as that of `alloc`, including spare slots. A valid header
     /// alone cannot prevent an out-of-bounds read during attention or an out-of-bounds write during
     /// append.
-    pub unsafe fn from_packed_bytes_in(bytes: &[u8], alloc: Alloc) -> Result<Self, Error>
+    pub unsafe fn from_packed_bytes_in(bytes: &[u8], alloc: Alloc) -> Result<Self>
     where
         Alloc: Allocator,
     {
@@ -1725,7 +1710,7 @@ impl<Scalar: Attention, Alloc: PackAllocator + Clone> AttentionPackedMatrix<Scal
     }
 }
 
-impl<Scalar: Attention, Alloc: PackAllocator> AttentionPackedMatrix<Scalar, Alloc> {
+impl<Scalar: Attention, Alloc: StreamAllocator> AttentionPackedMatrix<Scalar, Alloc> {
     /// Reads the KV head count, depth, segment count, slot boundaries and stored key counts, after
     /// waiting for the writes of the allocator's stream. A clipped append returns
     /// [`Status::UnexpectedDimensions`](crate::Status) until the next pack, even though the keys
@@ -1733,13 +1718,13 @@ impl<Scalar: Attention, Alloc: PackAllocator> AttentionPackedMatrix<Scalar, Allo
     ///
     /// The shape borrows counts from the pack, so the host must read it, unlike device memory:
     /// ```compile_fail,E0277
-    /// use numkong::{AttentionPackedMatrix, CudaDeviceAllocator, CudaStream, bf16};
+    /// use numkong::{AttentionPackedMatrix, GPU, bf16, capabilities::DeviceAllocator};
     ///
-    /// let stream = CudaStream::new(0).unwrap();
-    /// let memory = CudaDeviceAllocator::new(&stream).unwrap();
-    /// AttentionPackedMatrix::<bf16, _>::empty_in(memory).shape().unwrap();
+    /// fn read<V: GPU>(memory: DeviceAllocator<'_, V>) {
+    ///     AttentionPackedMatrix::<bf16, _>::empty_in(memory).shape().unwrap();
+    /// }
     /// ```
-    pub fn shape(&self) -> Result<AttentionPackedShape<'_>, Error>
+    pub fn shape(&self) -> Result<AttentionPackedShape<'_>>
     where
         Alloc: Allocator,
     {
@@ -1748,26 +1733,26 @@ impl<Scalar: Attention, Alloc: PackAllocator> AttentionPackedMatrix<Scalar, Allo
     }
 
     // Clipping leaves a valid directory beside its status.
-    fn directory(&self) -> Result<(AttentionPackedShape<'_>, Result<(), Error>), Error>
+    fn directory(&self) -> Result<(AttentionPackedShape<'_>, Result<()>)>
     where
         Alloc: Allocator,
     {
         let (packed, stream) = (self.buffer.packed()?, self.allocator().stream());
         let (shape, status) = unsafe { Scalar::attention_packed_shape(packed, stream.capabilities(), stream.as_raw()) };
         if shape.key_offsets.is_empty() {
-            return Err(status.err().unwrap_or(Error::KernelFailed { status: crate::Status::UnexpectedDimensions }));
+            return Err(status.err().unwrap_or(fail(Status::UnexpectedDimensions, "the pack is not of this layout")));
         }
         Ok((shape, status))
     }
 
     /// The bytes for a kernel of `capabilities`, refused if the cache has the layout of others.
-    fn packed_for(&self, capabilities: Capabilities) -> Result<*const u8, Error> {
+    fn packed_for(&self, capabilities: Capabilities) -> Result<*const u8> {
         self.buffer.packed_for(capabilities)
     }
 
     /// Counts the stored keys across all segments, including after a clipped append, once the
     /// writes of the allocator's stream end.
-    pub fn tokens(&self) -> Result<usize, Error>
+    pub fn tokens(&self) -> Result<usize>
     where
         Alloc: Allocator,
     {
@@ -1813,16 +1798,16 @@ impl<Scalar: Attention> AttentionPackedMatrix<Scalar, Global> {
         depth: usize,
         key_offsets: &[u32],
         key_lengths: Option<&[u32]>,
-    ) -> Result<Self, Error>
+    ) -> Result<Self>
     where
-        KeysTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        ValuesTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
+        KeysTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        ValuesTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         Self::new_in(keys, values, depth, key_offsets, key_lengths, Global)
     }
 }
 
-impl<Scalar: Attention, Alloc: PackAllocator> AttentionPackedMatrix<Scalar, Alloc> {
+impl<Scalar: Attention, Alloc: StreamAllocator> AttentionPackedMatrix<Scalar, Alloc> {
     #[allow(clippy::too_many_arguments)]
     fn attention_with<QueriesTensor, OutTensor, const MAX_RANK: usize, const OUT_MAX_RANK: usize>(
         &self,
@@ -1835,10 +1820,10 @@ impl<Scalar: Attention, Alloc: PackAllocator> AttentionPackedMatrix<Scalar, Allo
         keys_after: usize,
         output: &mut OutTensor,
         stream: &Stream<impl Vendor>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        QueriesTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        OutTensor: TensorMut<f32, OUT_MAX_RANK> + ?Sized,
+        QueriesTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        OutTensor: WritableTensor<f32, OUT_MAX_RANK> + ?Sized,
     {
         let key_value_packed = self.packed_for(stream.capabilities())?;
         let QueryPlan { query_head_count, query_stride, segment_count, scale } =
@@ -1847,18 +1832,11 @@ impl<Scalar: Attention, Alloc: PackAllocator> AttentionPackedMatrix<Scalar, Allo
         let query_token_count = output_shape[0];
         // A GPU kernel derives its rows from each offset as given, so the host checks them first
         if stream.capabilities().bits() & Capabilities::GPUS.bits() != 0 {
-            if let Some(pair) = query_offsets.windows(2).find(|pair| pair[1] < pair[0]) {
-                return Err(Error::InvalidShape {
-                    axis: 0,
-                    size: pair[1] as usize,
-                    reason: "offsets must be non-decreasing",
-                });
+            if !query_offsets.is_sorted() {
+                return Err(fail(Status::UnexpectedDimensions, "the offsets must not decrease"));
             }
             if query_offsets[segment_count] as usize > query_token_count {
-                return Err(Error::DimensionMismatch {
-                    expected: query_token_count,
-                    got: query_offsets[segment_count] as usize,
-                });
+                return Err(fail(Status::UnexpectedDimensions, "the query offsets must span every query token"));
             }
         }
         unsafe {
@@ -1897,37 +1875,29 @@ impl<Scalar: Attention, Alloc: PackAllocator> AttentionPackedMatrix<Scalar, Allo
         depth: usize,
         key_offsets: &[u32],
         key_lengths: Option<&[u32]>,
-    ) -> Result<Option<PackPlan>, Error>
+    ) -> Result<Option<PackPlan>>
     where
-        KeysTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        ValuesTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
+        KeysTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        ValuesTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         let (tokens, heads, keys_stride, values_stride) = validate_attention_views(keys, values, depth)?;
         let segment_count = validate_offsets(key_offsets, tokens)?;
         if let Some(lengths) = key_lengths
             && lengths.len() != segment_count
         {
-            return Err(Error::DimensionMismatch { expected: segment_count, got: lengths.len() });
+            return Err(fail(Status::UnexpectedDimensions, "the key lengths must hold one entry per segment"));
         }
         let capabilities = self.allocator().stream().capabilities();
         // A GPU pack kernel consumes each offset and length as given, so the host checks every slot
         if capabilities.bits() & Capabilities::GPUS.bits() != 0 {
             for (segment, pair) in key_offsets.windows(2).enumerate() {
                 if pair[1] < pair[0] {
-                    return Err(Error::InvalidShape {
-                        axis: 0,
-                        size: pair[1] as usize,
-                        reason: "offsets must be non-decreasing",
-                    });
+                    return Err(fail(Status::UnexpectedDimensions, "the offsets must not decrease"));
                 }
                 if let Some(lengths) = key_lengths
                     && lengths[segment] > pair[1] - pair[0]
                 {
-                    return Err(Error::InvalidShape {
-                        axis: 0,
-                        size: lengths[segment] as usize,
-                        reason: "key lengths must fit between adjacent key offsets",
-                    });
+                    return Err(fail(Status::UnexpectedDimensions, "the key lengths must fit between their offsets"));
                 }
             }
         }
@@ -1952,28 +1922,25 @@ impl<Scalar: Attention, Alloc: PackAllocator> AttentionPackedMatrix<Scalar, Allo
         output: &OutTensor,
         query_offsets: &[u32],
         scale: Option<f32>,
-    ) -> Result<QueryPlan, Error>
+    ) -> Result<QueryPlan>
     where
-        QueriesTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        OutTensor: TensorMut<f32, OUT_MAX_RANK> + ?Sized,
+        QueriesTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        OutTensor: WritableTensor<f32, OUT_MAX_RANK> + ?Sized,
     {
         let (query_tokens, query_head_count, query_stride) = validate_token_view(queries, depth)?;
         if key_value_head_count == 0 || query_head_count % key_value_head_count != 0 {
-            return Err(Error::DimensionMismatch { expected: key_value_head_count, got: query_head_count });
+            return Err(fail(Status::UnexpectedDimensions, "the query heads must be a multiple of the packed heads"));
         }
         let segment_count = validate_offsets(query_offsets, usize::MAX)?;
         let row_values = query_head_count * depth;
         if output.shape() != [query_tokens, row_values] {
-            return Err(Error::DimensionMismatch {
-                expected: query_tokens * row_values,
-                got: output.shape().iter().product(),
-            });
+            return Err(fail(Status::UnexpectedDimensions, "the output must be shaped as the queries"));
         }
         if !output.has_contiguous_rows() {
-            return Err(Error::NonContiguousRows);
+            return Err(fail(Status::UnexpectedDimensions, "the rows must be contiguous"));
         }
         if output.stride_bytes(0) < 0 {
-            return Err(Error::InvalidShape { axis: 0, size: query_tokens, reason: "non-negative row strides" });
+            return Err(fail(Status::UnexpectedDimensions, "the row stride must not be negative"));
         }
         Ok(QueryPlan {
             query_head_count,
@@ -1986,7 +1953,7 @@ impl<Scalar: Attention, Alloc: PackAllocator> AttentionPackedMatrix<Scalar, Allo
 
 #[cfg(feature = "parallel")]
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
-impl<Scalar: Attention, Alloc: PackAllocator> AttentionPackedMatrix<Scalar, Alloc> {
+impl<Scalar: Attention, Alloc: StreamAllocator> AttentionPackedMatrix<Scalar, Alloc> {
     /// Pack ragged K/V token matrices into this cache in parallel over the `(segment, kv_head)`
     /// task grid with a ForkUnion thread pool. Sizing and any allocation or reallocation run
     /// serially up front; only the per-task packing fans out. Like [`pack_into`](Self::pack_into),
@@ -1999,11 +1966,11 @@ impl<Scalar: Attention, Alloc: PackAllocator> AttentionPackedMatrix<Scalar, Allo
         key_offsets: &[u32],
         key_lengths: Option<&[u32]>,
         pool: &mut fu::ThreadPool,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        Alloc: PackAllocator<Vendor = Cpu>,
-        KeysTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        ValuesTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
+        Alloc: StreamAllocator<Vendor = CPU>,
+        KeysTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        ValuesTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         let Some(PackPlan { heads, keys_stride, values_stride, segment_count, destination }) =
             self.prepare_pack(keys, values, depth, key_offsets, key_lengths)?
@@ -2059,10 +2026,10 @@ impl<Scalar: Attention> AttentionPackedMatrix<Scalar, Global> {
         key_offsets: &[u32],
         key_lengths: Option<&[u32]>,
         pool: &mut fu::ThreadPool,
-    ) -> Result<Self, Error>
+    ) -> Result<Self>
     where
-        KeysTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        ValuesTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
+        KeysTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        ValuesTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         let mut cache = Self::empty_in(Global);
         cache.pack_parallel_into(keys, values, depth, key_offsets, key_lengths, pool)?;
@@ -2071,10 +2038,10 @@ impl<Scalar: Attention> AttentionPackedMatrix<Scalar, Global> {
 }
 
 /// Ragged attention for query tensors and views against a packed key/value cache.
-pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Ragged attention allocating a fresh `f32` output tensor through a clone of the query
     /// tensor's allocator. The allocating twin of [`attention_into`](Self::attention_into).
-    fn attention<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    fn attention<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed: &AttentionPackedMatrix<Scalar, PackedAlloc>,
         key_value_head_count: usize,
@@ -2083,12 +2050,12 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
         scale: Option<f32>,
         keys_before: usize,
         keys_after: usize,
-    ) -> Result<Tensor<f32, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<f32, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
         let &[query_tokens, width] = self.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: self.ndim() });
+            return Err(fail(Status::UnexpectedDimensions, "the queries must have 2 dimensions"));
         };
         let shape = [query_tokens, width];
         let mut output = Tensor::full_in(&shape, 0.0, self.allocator().clone())?;
@@ -2118,7 +2085,7 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
     /// window of `w` keys is `(w - 1, 0)` and bidirectional is `(usize::MAX, usize::MAX)`. Rows
     /// that see no key are written as zeros.
     #[allow(clippy::too_many_arguments)]
-    fn attention_into<PackedAlloc: PackAllocator<Vendor = Cpu>, OutTensor, const OUT_MAX_RANK: usize>(
+    fn attention_into<PackedAlloc: StreamAllocator<Vendor = CPU>, OutTensor, const OUT_MAX_RANK: usize>(
         &self,
         packed: &AttentionPackedMatrix<Scalar, PackedAlloc>,
         key_value_head_count: usize,
@@ -2128,11 +2095,11 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
         keys_before: usize,
         keys_after: usize,
         output: &mut OutTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        OutTensor: TensorMut<f32, OUT_MAX_RANK> + ?Sized,
+        OutTensor: WritableTensor<f32, OUT_MAX_RANK> + ?Sized,
     {
-        let stream = CpuStream::default();
+        let stream = CPUStream::default();
         packed.attention_with(
             self,
             key_value_head_count,
@@ -2153,13 +2120,13 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
     /// reads the cache; the CPU kernels check the geometry against its header, but a GPU launch
     /// never does and relies on the caller to match the cache. On a GPU, the queries,
     /// `query_offsets`, `packed` and `output` must lie in memory the device reaches, like blocks of
-    /// a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator), or the runtime's check refuses them
+    /// a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator), or the runtime's check refuses them
     /// with [`Status::DeviceMemoryMismatch`](crate::Status).
     #[allow(clippy::too_many_arguments)]
     fn attention_into_on<
         'scope,
         V: Vendor,
-        PackedAlloc: PackAllocator<Vendor = V>,
+        PackedAlloc: StreamAllocator<Vendor = V>,
         OutTensor,
         const OUT_MAX_RANK: usize,
     >(
@@ -2173,9 +2140,9 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
         keys_after: usize,
         output: &'scope mut OutTensor,
         scope: &'scope Scope<'scope, '_, V>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        OutTensor: TensorMut<f32, OUT_MAX_RANK> + ?Sized,
+        OutTensor: WritableTensor<f32, OUT_MAX_RANK> + ?Sized,
     {
         packed.attention_with(
             self,
@@ -2196,7 +2163,7 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
     /// of shape [tokens, heads × depth]. The allocating twin of
     /// [`attention_parallel_into`](Self::attention_parallel_into).
     #[allow(clippy::too_many_arguments)]
-    fn attention_parallel<PackedAlloc: Allocator + PackAllocator<Vendor = Cpu>>(
+    fn attention_parallel<PackedAlloc: Allocator + StreamAllocator<Vendor = CPU>>(
         &self,
         packed: &AttentionPackedMatrix<Scalar, PackedAlloc>,
         key_value_head_count: usize,
@@ -2206,12 +2173,12 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
         keys_before: usize,
         keys_after: usize,
         pool: &mut fu::ThreadPool,
-    ) -> Result<Tensor<f32, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<f32, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
         let &[query_tokens, width] = self.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: self.ndim() });
+            return Err(fail(Status::UnexpectedDimensions, "the queries must have 2 dimensions"));
         };
         let shape = [query_tokens, width];
         let mut output = Tensor::full_in(&shape, 0.0, self.allocator().clone())?;
@@ -2237,7 +2204,7 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
     /// [`attention_into`](Self::attention_into) takes.
     #[allow(clippy::too_many_arguments)]
     fn attention_parallel_into<
-        PackedAlloc: Allocator + PackAllocator<Vendor = Cpu>,
+        PackedAlloc: Allocator + StreamAllocator<Vendor = CPU>,
         OutTensor,
         const OUT_MAX_RANK: usize,
     >(
@@ -2251,9 +2218,9 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
         keys_after: usize,
         output: &mut OutTensor,
         pool: &mut fu::ThreadPool,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        OutTensor: TensorMut<f32, OUT_MAX_RANK> + ?Sized,
+        OutTensor: WritableTensor<f32, OUT_MAX_RANK> + ?Sized,
     {
         let (shape, _) = packed.directory()?;
         let QueryPlan { query_head_count, query_stride, segment_count, scale } =
@@ -2266,7 +2233,7 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
                 scale,
             )?;
         if segment_count != shape.segments {
-            return Err(Error::DimensionMismatch { expected: shape.segments, got: segment_count });
+            return Err(fail(Status::UnexpectedDimensions, "the query segments must match the packed ones"));
         }
         let output_stride = output.stride_bytes(0) as usize;
 
@@ -2319,7 +2286,7 @@ pub trait AttentionPackedOps<Scalar: Attention, const MAX_RANK: usize>: TensorRe
     }
 }
 
-impl<Scalar: Attention, const MAX_RANK: usize, Queries: TensorRef<Scalar, MAX_RANK> + ?Sized>
+impl<Scalar: Attention, const MAX_RANK: usize, Queries: ReadableTensor<Scalar, MAX_RANK> + ?Sized>
     AttentionPackedOps<Scalar, MAX_RANK> for Queries
 {
 }
@@ -2362,18 +2329,18 @@ pub trait AttentionRope: Sized + PlainDType + private::Rope {
         sin: &[f32],
         head_count: usize,
         depth: usize,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        XMut: TensorMut<Self, RX> + ?Sized,
+        XMut: WritableTensor<Self, RX> + ?Sized,
     {
-        rope_with(x, cos, sin, head_count, depth, &CpuStream::default())
+        rope_with(x, cos, sin, head_count, depth, &CPUStream::default())
     }
 
     /// [`attention_rope_into`](Self::attention_rope_into) queued on the stream of `scope`, with its
     /// capabilities.
     ///
     /// On a GPU, `x`, `cos` and `sin` must lie in memory the device reaches, like blocks of a
-    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     fn attention_rope_into_on<'scope, XMut, const RX: usize>(
         x: &'scope mut XMut,
         cos: &'scope [f32],
@@ -2381,9 +2348,9 @@ pub trait AttentionRope: Sized + PlainDType + private::Rope {
         head_count: usize,
         depth: usize,
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        XMut: TensorMut<Self, RX> + ?Sized,
+        XMut: WritableTensor<Self, RX> + ?Sized,
     {
         rope_with(x, cos, sin, head_count, depth, scope.stream())
     }
@@ -2411,28 +2378,25 @@ fn rope_with<Scalar, XMut, const RX: usize>(
     head_count: usize,
     depth: usize,
     stream: &Stream<impl Vendor>,
-) -> Result<(), Error>
+) -> Result<()>
 where
     Scalar: AttentionRope,
-    XMut: TensorMut<Scalar, RX> + ?Sized,
+    XMut: WritableTensor<Scalar, RX> + ?Sized,
 {
-    if x.ndim() != 2 {
-        return Err(Error::DimensionMismatch { expected: 2, got: x.ndim() });
-    }
     if !depth.is_multiple_of(2) {
-        return Err(Error::InvalidShape { axis: 1, size: depth, reason: "RoPE depth must be even" });
+        return Err(fail(Status::UnexpectedDimensions, "the rotation depth must be even"));
     }
     let &[rows, width] = x.shape() else {
-        return Err(Error::DimensionMismatch { expected: 2, got: x.ndim() });
+        return Err(fail(Status::UnexpectedDimensions, "the input must have 2 dimensions"));
     };
     if width < head_count * depth {
-        return Err(Error::ShapeMismatch { axis: 1, expected: head_count * depth, got: width });
+        return Err(fail(Status::UnexpectedDimensions, "the width must fit every head"));
     }
     if cos.len() < rows * depth / 2 || sin.len() < rows * depth / 2 {
-        return Err(Error::ShapeMismatch { axis: 0, expected: rows * depth / 2, got: cos.len().min(sin.len()) });
+        return Err(fail(Status::UnexpectedDimensions, "the rotations must hold half a depth per row"));
     }
     if x.stride_bytes(0) < 0 {
-        return Err(Error::InvalidShape { axis: 0, size: rows, reason: "non-negative row strides" });
+        return Err(fail(Status::UnexpectedDimensions, "the row stride must not be negative"));
     }
     if rows == 0 {
         return Ok(());
@@ -2452,10 +2416,10 @@ where
 mod tests {
     use super::*;
     use crate::{
-        capabilities::{DeviceAllocator, Gpu, UnifiedAllocator, on_first_gpu},
+        capabilities::{DeviceAllocator, GPU, UnifiedAllocator, on_first_gpu},
         tensor::DEFAULT_ALIGNMENT,
-        testing::{TestableType, assert_close},
-        types::FloatLike,
+        testing::{TestableType, assert_close, status_of},
+        types::NumberLike,
     };
 
     #[test]
@@ -2471,10 +2435,10 @@ mod tests {
         assert_eq!((read.heads, read.depth, read.segments), (heads, depth, 1));
         assert_eq!((read.key_offsets, read.key_lengths), (&offsets[..], &[tokens as u32][..]));
         assert_eq!(cache.shape().unwrap(), read);
-        assert!(matches!(
-            unsafe { AttentionPackedMatrix::<bf16>::peek_shape(&[], Capabilities::CPUS) },
-            Err(Error::InvalidShape { size: 0, .. })
-        ));
+        assert_eq!(
+            status_of(unsafe { AttentionPackedMatrix::<bf16>::peek_shape(&[], Capabilities::CPUS) }),
+            Some(Status::UnexpectedDimensions)
+        );
     }
 
     #[test]
@@ -2616,7 +2580,7 @@ mod tests {
         }
         .unwrap();
         let workspace_bytes =
-            bf16::attention_packed_gradients_workspace(1, 1, depth, tokens, all, all, &CpuStream::default())
+            bf16::attention_packed_gradients_workspace(1, 1, depth, tokens, all, all, &CPUStream::default())
                 .unwrap()
                 .device
                 .fastest_bytes;
@@ -2687,7 +2651,7 @@ mod tests {
     #[test]
     fn attention_on_a_stream_matches() {
         crate::capabilities::configure_cpu_thread().unwrap();
-        fn check<V: Gpu>(unified: UnifiedAllocator<'_, V>) {
+        fn check<V: GPU>(unified: UnifiedAllocator<'_, V>) {
             let stream = unified.stream();
             let on_device = DeviceAllocator::new(stream).unwrap();
             let (slots, heads, depth) = (40usize, 2usize, 64usize);
@@ -2748,7 +2712,7 @@ mod tests {
             stream.scope(|scope| cache.append_on(&grown, &grown, depth, &clipped, scope)).unwrap();
             plain.append(&grown, &grown, depth, &clipped).unwrap();
             assert_eq!((cache.tokens().unwrap(), plain.tokens().unwrap()), (39, 39));
-            assert_eq!(cache.shape(), Err(Error::KernelFailed { status: crate::Status::UnexpectedDimensions }));
+            assert_eq!(status_of(cache.shape()), Some(Status::UnexpectedDimensions));
             stream
                 .scope(|scope| {
                     keys.attention_into_on(&cache, heads, depth, &offsets, None, usize::MAX, 0, &mut found, scope)
@@ -2769,14 +2733,14 @@ mod tests {
             }
             let narrowed = unsafe { Stream::<V>::from_raw(V::CAPABILITY.into(), stream.as_raw()) };
             let refused = narrowed.scope(|scope| cache.append_on(&grown, &grown, depth, &counts, scope));
-            assert_eq!(refused, Err(Error::KernelFailed { status: crate::Status::MissingKernel }));
+            assert_eq!(status_of(refused), Some(Status::MissingKernel));
             let past_slot = unified_u32(&[25, 10]);
             assert!(AttentionPackedMatrix::new_in(&keys, &keys, depth, &offsets, Some(&past_slot), unified).is_err());
             let past_rows = unified_u32(&[0, 24, 41]);
             let refused = stream.scope(|scope| {
                 keys.attention_into_on(&cache, heads, depth, &past_rows, None, usize::MAX, 0, &mut found, scope)
             });
-            assert_eq!(refused, Err(Error::DimensionMismatch { expected: slots, got: 41 }));
+            assert_eq!(status_of(refused), Some(Status::UnexpectedDimensions));
         }
         on_first_gpu(check, check, check);
     }
@@ -2785,8 +2749,9 @@ mod tests {
     fn pack_is_hermetic() {
         // Packing must be a pure function of its inputs: pre-filling the destination with different
         // garbage must not change a single byte of the result. This is the invariant that lets the
-        // container skip pre-zeroing — the packer owns every byte, including the directory's aligned
-        // tail and each plane's padding. Both windows are 64-aligned so the layout is identical.
+        // container skip pre-zeroing — the packer owns every byte, including the directory's
+        // aligned tail and each plane's padding. Both windows are 64-aligned so the layout is
+        // identical.
         crate::capabilities::configure_cpu_thread().unwrap();
         let (heads, depth) = (2usize, 64usize);
         let offsets = [0u32, 7, 7, 40]; // three segments, including a 0-length pad (7..7)
@@ -2835,7 +2800,7 @@ mod tests {
 
     fn check_attention_rope<Scalar>(values: &[f32], head_count: usize, depth: usize)
     where
-        Scalar: FloatLike + TestableType + AttentionRope,
+        Scalar: NumberLike + TestableType + AttentionRope,
     {
         let (rows, half_depth) = (2, depth / 2);
         let width = head_count * depth;

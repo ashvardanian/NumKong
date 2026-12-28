@@ -130,7 +130,7 @@ The sub-byte types `i4x2_t`, `u4x2_t` and `u1x8_t` keep their `std::formatter`, 
 The native containers are where most integration mistakes happen.
 They need to be documented explicitly.
 
-- `vector<T, A>` owns storage and defaults to `aligned_allocator<T, 64>`.
+- `vector<T, A>` owns storage and defaults to `heap_allocator<T, 64>`.
 - `vector_view<T>` is a const strided non-owning view.
 - `vector_span<T>` is a mutable strided non-owning view.
 - `tensor<T, A, R>` owns rank-`R` storage and also defaults to aligned allocation.
@@ -212,7 +212,7 @@ auto [dot, status] = nk::dot(view.row(0).as_vector(), view.row(1).as_vector());
 
 NumKong containers expose random-access iterators for element and row traversal.
 
-- __`dim_iterator`__ — random-access iterator over element values, used by `vector`, `vector_view`, and `vector_span`.
+- __`dimension_iterator`__ — random-access iterator over element values, used by `vector`, `vector_view`, and `vector_span`.
   Supports all standard iterator operations plus `index()` to retrieve the current position.
 - __`axis_iterator`__ — random-access iterator over sub-views (rows), used by `tensor_view` and `tensor_span`.
   Also exposes `index()`.
@@ -351,7 +351,8 @@ Match its dimensions to the point counts of the two packs before a GPU launch.
 nk::f64_t const costs[] = {0, 1, 1, 0}; // 2 rows of 2 columns
 auto [workspace, status] = nk::warping_workspace<nk::f64_t>(2, 2);
 if (nk::failed(status)) return status;
-std::vector<nk::byte_t, nk::aligned_allocator<nk::byte_t>> workspace(workspace.device.fastest_bytes);
+auto [scratch, scratch_status] = nk::vector<nk::byte_t>::uninitialized(workspace.device.fastest_bytes);
+if (nk::failed(scratch_status)) return scratch_status;
 nk_u32_t path_rows[4], path_columns[4];
 nk_size_t count = 0;
 nk::f64_t cost;
@@ -458,11 +459,11 @@ When executors ship in your toolchain, replacing the `parallel_for` lambda above
 ## External Memory
 
 C++ views wrap any pointer without ownership, and owning containers accept any C++ Allocator.
-`aligned_allocator` defaults to 64-byte alignment for owned containers, but unaligned caller inputs are still valid for the kernels that accept raw pointers or views.
+`heap_allocator` defaults to 64-byte alignment for owned containers, but unaligned caller inputs are still valid for the kernels that accept raw pointers or views.
 
 ```cpp
 auto view = nk::tensor_view<nk::f32_t>(mmap_ptr, rows, columns);                      // non-owning view
-auto v = nk::vector<float, nk::aligned_allocator<float, 4096>>::zeros(1024);          // allocator-aware owning
+auto v = nk::vector<float, nk::heap_allocator<float, 4096>>::zeros(1024);          // allocator-aware owning
 ```
 
 `policy_allocator<T>` adapts any C `nk_allocator_t` policy, such as an arena, with the stream its allocations name or null, as its frees name none:

@@ -6,7 +6,7 @@
 //! - [`cast`]: Bulk-converts a slice from one scalar format to another
 //! - [`cast_on`]: [`cast`] queued on the stream of a [`crate::Scope`]
 //! - [`CastOps`]: Tensor-shaped extension trait — auto-implemented on every
-//!   [`crate::tensor::TensorRef`] so any container can do `tensor.cast::<Destination>()`
+//!   [`crate::tensor::ReadableTensor`] so any container can do `tensor.cast::<Destination>()`
 //!
 //! File: rust/cast.rs
 //! Author: Ash Vardanian
@@ -16,7 +16,8 @@ use core::{ffi::c_void, ptr::null_mut};
 
 use crate::{
     capabilities::{
-        Capabilities, CpuStream, Scope, StatusCode, Stream, Vendor, nk_capability_t, nk_dtype_t, nk_size_t, nk_status_t,
+        CPUStream, Capabilities, Result, Scope, Status, StatusCode, Stream, Vendor, fail, nk_capability_t, nk_dtype_t,
+        nk_size_t, nk_status_t,
     },
     types::{DType, PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c},
 };
@@ -216,8 +217,8 @@ impl CastDType for u64 {
 /// - `dest` - Destination slice to receive cast elements; must be same length as source
 ///
 /// # Errors
-/// - [`Error::ShapeMismatch`] if slices have different lengths
-/// - [`Error::KernelFailed`] carrying the kernel's status when it refuses the pair
+/// - [`Status::UnexpectedDimensions`] if slices have different lengths
+/// - The kernel's status when it refuses the pair
 ///
 /// # Example
 /// ```ignore
@@ -227,28 +228,24 @@ impl CastDType for u64 {
 /// let mut f32_data: Vec<f32> = vec![0.0; f16_data.len()];
 /// cast(&f16_data, &mut f32_data);
 /// ```
-pub fn cast<S: CastDType, D: CastDType>(source: &[S], dest: &mut [D]) -> Result<(), Error> {
-    cast_with(source, dest, &CpuStream::default())
+pub fn cast<S: CastDType, D: CastDType>(source: &[S], dest: &mut [D]) -> Result<()> {
+    cast_with(source, dest, &CPUStream::default())
 }
 
 /// [`cast`] queued on the stream of `scope`, with its capabilities.
 ///
 /// On a GPU, `source` and `dest` must lie in memory the device reaches, like blocks of a
-/// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+/// [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
 pub fn cast_on<'scope, S: CastDType, D: CastDType>(
     source: &'scope [S],
     dest: &'scope mut [D],
     scope: &'scope Scope<'scope, '_, impl Vendor>,
-) -> Result<(), Error> {
+) -> Result<()> {
     cast_with(source, dest, scope.stream())
 }
 
 /// [`cast`] queued on `stream`.
-fn cast_with<S: CastDType, D: CastDType>(
-    source: &[S],
-    dest: &mut [D],
-    stream: &Stream<impl Vendor>,
-) -> Result<(), Error> {
+fn cast_with<S: CastDType, D: CastDType>(source: &[S], dest: &mut [D], stream: &Stream<impl Vendor>) -> Result<()> {
     check_len(source.len(), dest.len())?;
     unsafe {
         nk_cast_best(
@@ -266,12 +263,12 @@ fn cast_with<S: CastDType, D: CastDType>(
 
 // region: Tensor-shaped cast
 
-use crate::tensor::{Allocator, DEFAULT_MAX_RANK, Error, Tensor, TensorMut, TensorRef, check_len};
+use crate::tensor::{Allocator, DEFAULT_MAX_RANK, ReadableTensor, Tensor, WritableTensor, check_len};
 
-/// Extension trait: type casting for any [`TensorRef`] implementor.
-pub trait CastOps<Source: Clone + CastDType, const MAX_RANK: usize>: TensorRef<Source, MAX_RANK> {
+/// Extension trait: type casting for any [`ReadableTensor`] implementor.
+pub trait CastOps<Source: Clone + CastDType, const MAX_RANK: usize>: ReadableTensor<Source, MAX_RANK> {
     /// Casts every element to `Destination`, returning a new tensor of the same shape.
-    fn cast<Destination: Clone + CastDType>(&self) -> Result<Tensor<Destination, Self::Alloc, MAX_RANK>, Error>
+    fn cast<Destination: Clone + CastDType>(&self) -> Result<Tensor<Destination, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -279,17 +276,17 @@ pub trait CastOps<Source: Clone + CastDType, const MAX_RANK: usize>: TensorRef<S
     }
 
     /// Cast into a pre-allocated sink. The destination may be a `&mut Tensor<...>` or a `&mut
-    /// TensorSpan<...>`, any [`TensorMut`]; a strided sub-span works too.
-    fn cast_into<Destination, OutputTensor>(&self, out: &mut OutputTensor) -> Result<(), Error>
+    /// TensorSpan<...>`, any [`WritableTensor`]; a strided sub-span works too.
+    fn cast_into<Destination, OutputTensor>(&self, out: &mut OutputTensor) -> Result<()>
     where
         Destination: Clone + CastDType,
-        OutputTensor: TensorMut<Destination, MAX_RANK> + ?Sized,
+        OutputTensor: WritableTensor<Destination, MAX_RANK> + ?Sized,
     {
         self.view().cast_into(out)
     }
 }
 
-impl<Source: Clone + CastDType, const R: usize, C: TensorRef<Source, R>> CastOps<Source, R> for C {}
+impl<Source: Clone + CastDType, const R: usize, C: ReadableTensor<Source, R>> CastOps<Source, R> for C {}
 
 // endregion: Tensor-shaped cast
 
@@ -461,13 +458,13 @@ pub(crate) mod ffi {
     /// The source operand of a cast, whichever layout its format takes.
     pub(crate) enum Cref {
         Plain(*const c_void),
-        Nvfp4(nk_nvfp4_cref_t),
-        Mxfp4(nk_mxfp4_cref_t),
-        Mxfp6E2m3(nk_mxfp6e2m3_cref_t),
-        Mxfp6E3m2(nk_mxfp6e3m2_cref_t),
-        Mxfp8E4m3(nk_mxfp8e4m3_cref_t),
-        Mxfp8E5m2(nk_mxfp8e5m2_cref_t),
-        Mxint8(nk_mxint8_cref_t),
+        NVFP4(nk_nvfp4_cref_t),
+        MXFP4(nk_mxfp4_cref_t),
+        MXFP6E2M3(nk_mxfp6e2m3_cref_t),
+        MXFP6E3M2(nk_mxfp6e3m2_cref_t),
+        MXFP8E4M3(nk_mxfp8e4m3_cref_t),
+        MXFP8E5M2(nk_mxfp8e5m2_cref_t),
+        MXINT8(nk_mxint8_cref_t),
     }
 
     impl Cref {
@@ -483,32 +480,32 @@ pub(crate) mod ffi {
                 return Self::Plain(elements);
             }
             if format.tensor_scale_dtype != dtype::UNKNOWN {
-                return Self::Nvfp4(nk_nvfp4_cref_t {
+                return Self::NVFP4(nk_nvfp4_cref_t {
                     elements: elements as *const e2m1x2,
                     scales: scales as *const Ue4m3,
                     tensor_scale,
                 });
             }
             match format.element_dtype {
-                dtype::E2M3 => Self::Mxfp6E2m3(nk_mxfp6e2m3_cref_t { elements: elements as *const e2m3, scales }),
-                dtype::E3M2 => Self::Mxfp6E3m2(nk_mxfp6e3m2_cref_t { elements: elements as *const e3m2, scales }),
-                dtype::E4M3 => Self::Mxfp8E4m3(nk_mxfp8e4m3_cref_t { elements: elements as *const e4m3, scales }),
-                dtype::E5M2 => Self::Mxfp8E5m2(nk_mxfp8e5m2_cref_t { elements: elements as *const e5m2, scales }),
-                dtype::I8 => Self::Mxint8(nk_mxint8_cref_t { elements: elements as *const i8, scales }),
-                _ => Self::Mxfp4(nk_mxfp4_cref_t { elements: elements as *const e2m1x2, scales }),
+                dtype::E2M3 => Self::MXFP6E2M3(nk_mxfp6e2m3_cref_t { elements: elements as *const e2m3, scales }),
+                dtype::E3M2 => Self::MXFP6E3M2(nk_mxfp6e3m2_cref_t { elements: elements as *const e3m2, scales }),
+                dtype::E4M3 => Self::MXFP8E4M3(nk_mxfp8e4m3_cref_t { elements: elements as *const e4m3, scales }),
+                dtype::E5M2 => Self::MXFP8E5M2(nk_mxfp8e5m2_cref_t { elements: elements as *const e5m2, scales }),
+                dtype::I8 => Self::MXINT8(nk_mxint8_cref_t { elements: elements as *const i8, scales }),
+                _ => Self::MXFP4(nk_mxfp4_cref_t { elements: elements as *const e2m1x2, scales }),
             }
         }
 
         pub(crate) fn as_ptr(&self) -> *const c_void {
             match self {
                 Self::Plain(elements) => *elements,
-                Self::Nvfp4(operand) => operand as *const _ as *const c_void,
-                Self::Mxfp4(operand) => operand as *const _ as *const c_void,
-                Self::Mxfp6E2m3(operand) => operand as *const _ as *const c_void,
-                Self::Mxfp6E3m2(operand) => operand as *const _ as *const c_void,
-                Self::Mxfp8E4m3(operand) => operand as *const _ as *const c_void,
-                Self::Mxfp8E5m2(operand) => operand as *const _ as *const c_void,
-                Self::Mxint8(operand) => operand as *const _ as *const c_void,
+                Self::NVFP4(operand) => operand as *const _ as *const c_void,
+                Self::MXFP4(operand) => operand as *const _ as *const c_void,
+                Self::MXFP6E2M3(operand) => operand as *const _ as *const c_void,
+                Self::MXFP6E3M2(operand) => operand as *const _ as *const c_void,
+                Self::MXFP8E4M3(operand) => operand as *const _ as *const c_void,
+                Self::MXFP8E5M2(operand) => operand as *const _ as *const c_void,
+                Self::MXINT8(operand) => operand as *const _ as *const c_void,
             }
         }
     }
@@ -516,13 +513,13 @@ pub(crate) mod ffi {
     /// The destination operand of a cast, whichever layout its format takes.
     pub(crate) enum Ref {
         Plain(*mut c_void),
-        Nvfp4(nk_nvfp4_ref_t),
-        Mxfp4(nk_mxfp4_ref_t),
-        Mxfp6E2m3(nk_mxfp6e2m3_ref_t),
-        Mxfp6E3m2(nk_mxfp6e3m2_ref_t),
-        Mxfp8E4m3(nk_mxfp8e4m3_ref_t),
-        Mxfp8E5m2(nk_mxfp8e5m2_ref_t),
-        Mxint8(nk_mxint8_ref_t),
+        NVFP4(nk_nvfp4_ref_t),
+        MXFP4(nk_mxfp4_ref_t),
+        MXFP6E2M3(nk_mxfp6e2m3_ref_t),
+        MXFP6E3M2(nk_mxfp6e3m2_ref_t),
+        MXFP8E4M3(nk_mxfp8e4m3_ref_t),
+        MXFP8E5M2(nk_mxfp8e5m2_ref_t),
+        MXINT8(nk_mxint8_ref_t),
     }
 
     impl Ref {
@@ -538,32 +535,32 @@ pub(crate) mod ffi {
                 return Self::Plain(elements);
             }
             if format.tensor_scale_dtype != dtype::UNKNOWN {
-                return Self::Nvfp4(nk_nvfp4_ref_t {
+                return Self::NVFP4(nk_nvfp4_ref_t {
                     elements: elements as *mut e2m1x2,
                     scales: scales as *mut Ue4m3,
                     tensor_scale,
                 });
             }
             match format.element_dtype {
-                dtype::E2M3 => Self::Mxfp6E2m3(nk_mxfp6e2m3_ref_t { elements: elements as *mut e2m3, scales }),
-                dtype::E3M2 => Self::Mxfp6E3m2(nk_mxfp6e3m2_ref_t { elements: elements as *mut e3m2, scales }),
-                dtype::E4M3 => Self::Mxfp8E4m3(nk_mxfp8e4m3_ref_t { elements: elements as *mut e4m3, scales }),
-                dtype::E5M2 => Self::Mxfp8E5m2(nk_mxfp8e5m2_ref_t { elements: elements as *mut e5m2, scales }),
-                dtype::I8 => Self::Mxint8(nk_mxint8_ref_t { elements: elements as *mut i8, scales }),
-                _ => Self::Mxfp4(nk_mxfp4_ref_t { elements: elements as *mut e2m1x2, scales }),
+                dtype::E2M3 => Self::MXFP6E2M3(nk_mxfp6e2m3_ref_t { elements: elements as *mut e2m3, scales }),
+                dtype::E3M2 => Self::MXFP6E3M2(nk_mxfp6e3m2_ref_t { elements: elements as *mut e3m2, scales }),
+                dtype::E4M3 => Self::MXFP8E4M3(nk_mxfp8e4m3_ref_t { elements: elements as *mut e4m3, scales }),
+                dtype::E5M2 => Self::MXFP8E5M2(nk_mxfp8e5m2_ref_t { elements: elements as *mut e5m2, scales }),
+                dtype::I8 => Self::MXINT8(nk_mxint8_ref_t { elements: elements as *mut i8, scales }),
+                _ => Self::MXFP4(nk_mxfp4_ref_t { elements: elements as *mut e2m1x2, scales }),
             }
         }
 
         pub(crate) fn as_mut_ptr(&mut self) -> *mut c_void {
             match self {
                 Self::Plain(elements) => *elements,
-                Self::Nvfp4(operand) => operand as *mut _ as *mut c_void,
-                Self::Mxfp4(operand) => operand as *mut _ as *mut c_void,
-                Self::Mxfp6E2m3(operand) => operand as *mut _ as *mut c_void,
-                Self::Mxfp6E3m2(operand) => operand as *mut _ as *mut c_void,
-                Self::Mxfp8E4m3(operand) => operand as *mut _ as *mut c_void,
-                Self::Mxfp8E5m2(operand) => operand as *mut _ as *mut c_void,
-                Self::Mxint8(operand) => operand as *mut _ as *mut c_void,
+                Self::NVFP4(operand) => operand as *mut _ as *mut c_void,
+                Self::MXFP4(operand) => operand as *mut _ as *mut c_void,
+                Self::MXFP6E2M3(operand) => operand as *mut _ as *mut c_void,
+                Self::MXFP6E3M2(operand) => operand as *mut _ as *mut c_void,
+                Self::MXFP8E4M3(operand) => operand as *mut _ as *mut c_void,
+                Self::MXFP8E5M2(operand) => operand as *mut _ as *mut c_void,
+                Self::MXINT8(operand) => operand as *mut _ as *mut c_void,
             }
         }
     }
@@ -571,7 +568,7 @@ pub(crate) mod ffi {
 
 /// Compile-time description of a block-scaled tensor layout.
 ///
-/// Each implementor is a zero-sized tag (`Nvfp4`, `Mxfp4`, …). The associated types name the
+/// Each implementor is a zero-sized tag (`NVFP4`, `MXFP4`, …). The associated types name the
 /// storage scalars of the two composed tensors: `Element` for the packed values and `Scale` for the
 /// per-block scale bytes.
 pub trait BlockScaledDType: for<'a> DType<View<'a> = BlockScaledTensorView<'a, Self>> {
@@ -592,12 +589,12 @@ pub trait BlockScaledDType: for<'a> DType<View<'a> = BlockScaledTensorView<'a, S
 
 /// NVIDIA NVFP4: E2M1 elements, UE4M3 block scale (block=16), per-tensor f32 scale.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Nvfp4;
-impl DType for Nvfp4 {
+pub struct NVFP4;
+impl DType for NVFP4 {
     type View<'a> = BlockScaledTensorView<'a, Self>;
     type Raw = ffi::nk_nvfp4_cref_t;
 }
-impl BlockScaledDType for Nvfp4 {
+impl BlockScaledDType for NVFP4 {
     type Element = e2m1x2;
     type Scale = Ue4m3;
     const BLOCK_SIZE: usize = 16;
@@ -617,12 +614,12 @@ impl BlockScaledDType for Nvfp4 {
 
 /// OCP MXFP4: E2M1 elements, UE8M0 block scale (block=32), no tensor scale.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Mxfp4;
-impl DType for Mxfp4 {
+pub struct MXFP4;
+impl DType for MXFP4 {
     type View<'a> = BlockScaledTensorView<'a, Self>;
     type Raw = ffi::nk_mxfp4_cref_t;
 }
-impl BlockScaledDType for Mxfp4 {
+impl BlockScaledDType for MXFP4 {
     type Element = e2m1x2;
     type Scale = Ue8m0;
     const BLOCK_SIZE: usize = 32;
@@ -642,12 +639,12 @@ impl BlockScaledDType for Mxfp4 {
 
 /// OCP MXFP6 (E2M3 variant): E2M3 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Mxfp6E2m3;
-impl DType for Mxfp6E2m3 {
+pub struct MXFP6E2M3;
+impl DType for MXFP6E2M3 {
     type View<'a> = BlockScaledTensorView<'a, Self>;
     type Raw = ffi::nk_mxfp6e2m3_cref_t;
 }
-impl BlockScaledDType for Mxfp6E2m3 {
+impl BlockScaledDType for MXFP6E2M3 {
     type Element = e2m3;
     type Scale = Ue8m0;
     const BLOCK_SIZE: usize = 32;
@@ -667,12 +664,12 @@ impl BlockScaledDType for Mxfp6E2m3 {
 
 /// OCP MXFP6 (E3M2 variant): E3M2 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Mxfp6E3m2;
-impl DType for Mxfp6E3m2 {
+pub struct MXFP6E3M2;
+impl DType for MXFP6E3M2 {
     type View<'a> = BlockScaledTensorView<'a, Self>;
     type Raw = ffi::nk_mxfp6e3m2_cref_t;
 }
-impl BlockScaledDType for Mxfp6E3m2 {
+impl BlockScaledDType for MXFP6E3M2 {
     type Element = e3m2;
     type Scale = Ue8m0;
     const BLOCK_SIZE: usize = 32;
@@ -692,12 +689,12 @@ impl BlockScaledDType for Mxfp6E3m2 {
 
 /// OCP MXFP8 (E4M3 variant): E4M3 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Mxfp8E4m3;
-impl DType for Mxfp8E4m3 {
+pub struct MXFP8E4M3;
+impl DType for MXFP8E4M3 {
     type View<'a> = BlockScaledTensorView<'a, Self>;
     type Raw = ffi::nk_mxfp8e4m3_cref_t;
 }
-impl BlockScaledDType for Mxfp8E4m3 {
+impl BlockScaledDType for MXFP8E4M3 {
     type Element = e4m3;
     type Scale = Ue8m0;
     const BLOCK_SIZE: usize = 32;
@@ -717,12 +714,12 @@ impl BlockScaledDType for Mxfp8E4m3 {
 
 /// OCP MXFP8 (E5M2 variant): E5M2 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Mxfp8E5m2;
-impl DType for Mxfp8E5m2 {
+pub struct MXFP8E5M2;
+impl DType for MXFP8E5M2 {
     type View<'a> = BlockScaledTensorView<'a, Self>;
     type Raw = ffi::nk_mxfp8e5m2_cref_t;
 }
-impl BlockScaledDType for Mxfp8E5m2 {
+impl BlockScaledDType for MXFP8E5M2 {
     type Element = e5m2;
     type Scale = Ue8m0;
     const BLOCK_SIZE: usize = 32;
@@ -742,12 +739,12 @@ impl BlockScaledDType for Mxfp8E5m2 {
 
 /// OCP MXINT8: i8 elements, UE8M0 block scale (block=32).
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Mxint8;
-impl DType for Mxint8 {
+pub struct MXINT8;
+impl DType for MXINT8 {
     type View<'a> = BlockScaledTensorView<'a, Self>;
     type Raw = ffi::nk_mxint8_cref_t;
 }
-impl BlockScaledDType for Mxint8 {
+impl BlockScaledDType for MXINT8 {
     type Element = i8;
     type Scale = Ue8m0;
     const BLOCK_SIZE: usize = 32;
@@ -772,19 +769,15 @@ impl BlockScaledDType for Mxint8 {
 /// Validate a block-scaled shape and return the per-block scales shape: the input shape with its
 /// last extent divided by `block_size`. Quantization runs along the last axis, which must split
 /// evenly into blocks; any rank with at least one axis is accepted.
-fn blocked_scales_shape_into(shape: &[usize], block_size: usize, out: &mut [usize]) -> Result<usize, Error> {
-    let Some((&last_extent, leading)) = shape.split_last() else {
-        return Err(Error::DimensionMismatch { expected: 1, got: 0 });
+fn blocked_scales_shape_into(shape: &[usize], block_size: usize, out: &mut [usize]) -> Result<usize> {
+    let Some(&last_extent) = shape.last() else {
+        return Err(fail(Status::UnexpectedDimensions, "a block-scaled shape needs an axis"));
     };
     if last_extent % block_size != 0 {
-        return Err(Error::InvalidShape {
-            axis: leading.len(),
-            size: last_extent,
-            reason: "last axis must be divisible by the format block size",
-        });
+        return Err(fail(Status::UnexpectedDimensions, "the last axis must fill whole blocks"));
     }
     if shape.len() > out.len() {
-        return Err(Error::TooManyRanks { got: shape.len() });
+        return Err(fail(Status::UnexpectedDimensions, "the shape has too many axes"));
     }
     out[..shape.len()].copy_from_slice(shape);
     out[shape.len() - 1] = last_extent / block_size;
@@ -805,7 +798,7 @@ fn block_scaled_cast_(
     to_derives_scale: bool,
     to_format: &BlockScaledDescriptor,
     count: usize,
-) -> Result<Option<f32>, Error> {
+) -> Result<Option<f32>> {
     let from_scale = from_tensor_scale.as_ref().map_or(core::ptr::null(), |scale| scale as *const f32);
     let from_operand = ffi::Cref::new(from_format, from_elements, from_scales, from_scale);
     let mut to_scale = 0.0f32;
@@ -837,11 +830,12 @@ fn block_scaled_cast_(
 /// from the tensor amax by the kernel — we seed the buffer with `0.0` and read it back. Extension
 /// trait: encode any dense `f32` tensor into a block-scaled [`BlockScaledTensor`].
 ///
-/// Blanket-implemented for every [`TensorRef<f32, MAX_RANK>`], so `Tensor<f32>`, `TensorView<f32>`
-/// and `TensorSpan<f32>` all expose `.cast_to_block_scaled::<F>()` with no `.view()` in between.
-pub trait PlainToBlockScaledOps<const MAX_RANK: usize>: TensorRef<f32, MAX_RANK> {
+/// Blanket-implemented for every [`ReadableTensor<f32, MAX_RANK>`], so `Tensor<f32>`,
+/// `TensorView<f32>` and `TensorSpan<f32>` all expose `.cast_to_block_scaled::<F>()` with no
+/// `.view()` in between.
+pub trait CastToBlockScaledOps<const MAX_RANK: usize>: ReadableTensor<f32, MAX_RANK> {
     /// Encodes the tensor into the block-scaled format `F`.
-    fn cast_to_block_scaled<F: BlockScaledDType>(&self) -> Result<BlockScaledTensor<F, Self::Alloc>, Error>
+    fn cast_to_block_scaled<F: BlockScaledDType>(&self) -> Result<BlockScaledTensor<F, Self::Alloc>>
     where
         Self::Alloc: Clone,
     {
@@ -851,7 +845,7 @@ pub trait PlainToBlockScaledOps<const MAX_RANK: usize>: TensorRef<f32, MAX_RANK>
         let scales_shape = &scales_buf[..scales_ndim];
         let count: usize = shape.iter().product();
         let view = self.view();
-        let source = view.as_packed_slice().ok_or(Error::NonContiguousRows)?;
+        let source = view.as_packed_slice().ok_or(fail(Status::UnexpectedDimensions, "the rows must be contiguous"))?;
 
         let mut elements = Tensor::zeros_in(shape, self.allocator().clone())?;
         let mut block_scales = Tensor::zeros_in(scales_shape, self.allocator().clone())?;
@@ -870,19 +864,21 @@ pub trait PlainToBlockScaledOps<const MAX_RANK: usize>: TensorRef<f32, MAX_RANK>
     }
 }
 
-impl<const R: usize, C: TensorRef<f32, R> + ?Sized> PlainToBlockScaledOps<R> for C {}
+impl<const R: usize, C: ReadableTensor<f32, R> + ?Sized> CastToBlockScaledOps<R> for C {}
 
 /// Decode / materialize: a [`BlockScaledTensorView`] → a dense `Tensor<T>`, e.g. `f32`.
 /// Transcode: a [`BlockScaledTensorView`] → another [`BlockScaledTensor`].
 impl<'a, F: BlockScaledDType, A: Allocator + Clone> BlockScaledTensorView<'a, F, A> {
     /// Materialize this block-scaled view into a dense `Tensor<T>` of the same shape.
-    pub fn cast<T: Clone + CastDType>(&self) -> Result<Tensor<T, A>, Error> {
+    pub fn cast<T: Clone + CastDType>(&self) -> Result<Tensor<T, A>> {
         let shape = self.shape();
         let count: usize = shape.iter().product();
         let elements_view = self.elements();
         let scales_view = self.block_scales();
-        let elements = elements_view.as_packed_slice().ok_or(Error::NonContiguousRows)?;
-        let scales = scales_view.as_packed_slice().ok_or(Error::NonContiguousRows)?;
+        let elements =
+            elements_view.as_packed_slice().ok_or(fail(Status::UnexpectedDimensions, "the rows must be contiguous"))?;
+        let scales =
+            scales_view.as_packed_slice().ok_or(fail(Status::UnexpectedDimensions, "the rows must be contiguous"))?;
 
         let mut out = Tensor::zeros_in(shape, elements_view.allocator().clone())?;
         block_scaled_cast_(
@@ -900,7 +896,7 @@ impl<'a, F: BlockScaledDType, A: Allocator + Clone> BlockScaledTensorView<'a, F,
     }
 
     /// Transcode this block-scaled view into a different block-scaled format.
-    pub fn cast_to_block_scaled<G: BlockScaledDType>(&self) -> Result<BlockScaledTensor<G, A>, Error> {
+    pub fn cast_to_block_scaled<G: BlockScaledDType>(&self) -> Result<BlockScaledTensor<G, A>> {
         let shape = self.shape();
         let mut scales_buf = [0usize; DEFAULT_MAX_RANK];
         let scales_ndim = blocked_scales_shape_into(shape, G::BLOCK_SIZE, &mut scales_buf)?;
@@ -909,8 +905,12 @@ impl<'a, F: BlockScaledDType, A: Allocator + Clone> BlockScaledTensorView<'a, F,
 
         let src_elements_view = self.elements();
         let src_scales_view = self.block_scales();
-        let src_elements = src_elements_view.as_packed_slice().ok_or(Error::NonContiguousRows)?;
-        let src_scales = src_scales_view.as_packed_slice().ok_or(Error::NonContiguousRows)?;
+        let src_elements = src_elements_view
+            .as_packed_slice()
+            .ok_or(fail(Status::UnexpectedDimensions, "the rows must be contiguous"))?;
+        let src_scales = src_scales_view
+            .as_packed_slice()
+            .ok_or(fail(Status::UnexpectedDimensions, "the rows must be contiguous"))?;
 
         let mut elements = Tensor::zeros_in(shape, src_elements_view.allocator().clone())?;
         let mut block_scales = Tensor::zeros_in(scales_shape, src_elements_view.allocator().clone())?;
@@ -934,10 +934,10 @@ impl<'a, F: BlockScaledDType, A: Allocator + Clone> BlockScaledTensorView<'a, F,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{TestableType, assert_close};
-    use crate::types::{FloatLike, PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c};
+    use crate::testing::{TestableType, assert_close, status_of};
+    use crate::types::{NumberLike, PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c};
 
-    fn check_cast_round_trip<T: FloatLike + TestableType + CastDType>(values: &[f32]) {
+    fn check_cast_round_trip<T: NumberLike + TestableType + CastDType>(values: &[f32]) {
         let src: Vec<T> = values.iter().map(|&v| T::from_f32(v)).collect();
         let mut dst = vec![0.0f32; src.len()];
         cast(&src, &mut dst).unwrap();
@@ -962,7 +962,7 @@ mod tests {
         check_cast_round_trip::<e3m2>(&[1.0, 0.5, -1.0]);
     }
 
-    fn check_special_round_trip<T: FloatLike + CastDType>() {
+    fn check_special_round_trip<T: NumberLike + CastDType>() {
         // NaN, +Inf, -Inf, then a few finite values.
         let specials = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, 1.5, -2.0];
         let src: Vec<T> = specials.iter().map(|&v| T::from_f32(v)).collect();
@@ -996,7 +996,7 @@ mod tests {
     fn cast_rejects_mismatched_lengths() {
         let src = [f16(0x3C00)];
         let mut dst = [0.0f32; 2];
-        assert_eq!(cast(&src, &mut dst), Err(Error::ShapeMismatch { axis: 0, expected: 1, got: 2 }));
+        assert_eq!(status_of(cast(&src, &mut dst)), Some(Status::UnexpectedDimensions));
     }
 
     #[test]
@@ -1064,9 +1064,9 @@ mod tests {
     /// and the first GPU's.
     #[test]
     fn cast_on_a_stream_matches_cast() {
-        use crate::{Allocator, Global, PackAllocator, capabilities::on_first_gpu};
+        use crate::{Allocator, Global, StreamAllocator, capabilities::on_first_gpu};
 
-        fn check<Alloc: PackAllocator + Allocator + Copy>(unified: Alloc) {
+        fn check<Alloc: StreamAllocator + Allocator + Copy>(unified: Alloc) {
             let stream = unified.stream();
             let values = [1.0_f32, -0.5, 3.140625, 65504.0, 1e-3, -7.0e10];
             let (mut source, mut found) = (Vec::new_in(unified), Vec::new_in(unified));
@@ -1122,21 +1122,22 @@ mod tests {
 
     #[test]
     fn block_scaled_formats_round_trip_within_their_bounds() {
-        check_round_trip::<Nvfp4>(0.30);
-        check_round_trip::<Mxfp4>(0.30);
-        check_round_trip::<Mxfp6E2m3>(0.15);
-        check_round_trip::<Mxfp6E3m2>(0.25);
-        check_round_trip::<Mxfp8E4m3>(0.15);
-        check_round_trip::<Mxfp8E5m2>(0.25);
-        check_round_trip::<Mxint8>(0.05);
+        check_round_trip::<NVFP4>(0.30);
+        check_round_trip::<MXFP4>(0.30);
+        check_round_trip::<MXFP6E2M3>(0.15);
+        check_round_trip::<MXFP6E3M2>(0.25);
+        check_round_trip::<MXFP8E4M3>(0.15);
+        check_round_trip::<MXFP8E5M2>(0.25);
+        check_round_trip::<MXINT8>(0.05);
     }
 
     #[test]
     fn degenerate_blocks_decode_without_poisoning_their_neighbours() {
-        let block = Mxfp8E4m3::BLOCK_SIZE;
-        // An all-zero block has zero amax → zero scale → all-zero decode — no division by zero / NaN.
+        let block = MXFP8E4M3::BLOCK_SIZE;
+        // An all-zero block has zero amax → zero scale → all-zero decode — no division by zero /
+        // NaN.
         let zeros = Tensor::<f32>::zeros(&[1, block]).unwrap();
-        let scaled = zeros.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
+        let scaled = zeros.view().cast_to_block_scaled::<MXFP8E4M3>().unwrap();
         let decoded = scaled.view().cast::<f32>().unwrap();
         assert!(decoded.as_slice().iter().all(|&x| x == 0.0), "all-zero block did not decode to zero");
 
@@ -1144,7 +1145,7 @@ mod tests {
         let mut data = vec![1.5f32; 2 * block];
         data[3] = f32::NAN;
         let dense = Tensor::<f32>::from_slice(&data, &[2, block]).unwrap();
-        let scaled = dense.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<MXFP8E4M3>().unwrap();
         let decoded = scaled.view().cast::<f32>().unwrap();
         let mut clean_row = decoded.as_slice().iter().skip(block);
         assert!(clean_row.all(|&x| (x - 1.5).abs() <= 0.2), "clean block corrupted by a NaN in another block");
@@ -1155,12 +1156,12 @@ mod tests {
         let (data, shape) = sample_matrix();
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
 
-        let nvfp4 = dense.view().cast_to_block_scaled::<Nvfp4>().unwrap();
+        let nvfp4 = dense.view().cast_to_block_scaled::<NVFP4>().unwrap();
         let ts = nvfp4.tensor_scale();
         assert!(ts.is_some(), "NVFP4 must carry a per-tensor scale");
         assert!(ts.unwrap() > 0.0, "derived tensor_scale must be positive");
 
-        let mxfp8e4m3 = dense.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
+        let mxfp8e4m3 = dense.view().cast_to_block_scaled::<MXFP8E4M3>().unwrap();
         assert!(mxfp8e4m3.tensor_scale().is_none(), "MX formats must not carry a per-tensor scale");
     }
 
@@ -1168,7 +1169,7 @@ mod tests {
     fn a_sliced_row_materializes_its_own_blocks() {
         let (data, shape) = sample_matrix();
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
-        let scaled = dense.view().cast_to_block_scaled::<Nvfp4>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<NVFP4>().unwrap();
 
         let view = scaled.view();
         let row1 = view.row(1).unwrap();
@@ -1194,10 +1195,10 @@ mod tests {
         let (data, shape) = sample_matrix();
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
 
-        let mxfp8e4m3 = dense.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
+        let mxfp8e4m3 = dense.view().cast_to_block_scaled::<MXFP8E4M3>().unwrap();
         assert!(mxfp8e4m3.tensor_scale().is_none());
 
-        let nvfp4 = mxfp8e4m3.view().cast_to_block_scaled::<Nvfp4>().unwrap();
+        let nvfp4 = mxfp8e4m3.view().cast_to_block_scaled::<NVFP4>().unwrap();
         assert_eq!(nvfp4.shape(), &[2, 32]);
         assert!(nvfp4.tensor_scale().is_some());
 
@@ -1215,14 +1216,15 @@ mod tests {
     #[test]
     fn transcode_equals_decode_then_encode() {
         // Transcoding a block-scaled tensor must equal decoding it to dense and re-encoding — the
-        // kernel does exactly that. Destination is MX, with no per-tensor scale, so it's byte-exact.
+        // kernel does exactly that. Destination is MX, with no per-tensor scale, so it's
+        // byte-exact.
         let (data, shape) = sample_matrix();
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
-        let nvfp4 = dense.view().cast_to_block_scaled::<Nvfp4>().unwrap();
+        let nvfp4 = dense.view().cast_to_block_scaled::<NVFP4>().unwrap();
 
-        let direct = nvfp4.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
+        let direct = nvfp4.view().cast_to_block_scaled::<MXFP8E4M3>().unwrap();
         let decoded = nvfp4.view().cast::<f32>().unwrap();
-        let two_step = decoded.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
+        let two_step = decoded.view().cast_to_block_scaled::<MXFP8E4M3>().unwrap();
 
         let direct_elements = direct.elements();
         let two_step_elements = two_step.elements();
@@ -1247,7 +1249,7 @@ mod tests {
         let data: Vec<f32> = (0..columns).map(|c| (c as f32 - 16.0) * 0.25).collect();
         let dense = Tensor::<f32>::from_slice(&data, &[columns]).unwrap();
 
-        let scaled = dense.view().cast_to_block_scaled::<Nvfp4>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<NVFP4>().unwrap();
         assert_eq!(scaled.shape(), &[columns]);
         assert_eq!(scaled.block_scales().shape(), &[columns / 16]);
 
@@ -1270,7 +1272,7 @@ mod tests {
         let data: Vec<f32> = (0..batch * rows * columns).map(|i| (i % 31) as f32 - 15.0).collect();
         let dense = Tensor::<f32>::from_slice(&data, &[batch, rows, columns]).unwrap();
 
-        let scaled = dense.view().cast_to_block_scaled::<Mxfp8E4m3>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<MXFP8E4M3>().unwrap();
         assert_eq!(scaled.shape(), &[batch, rows, columns]);
         assert_eq!(scaled.block_scales().shape(), &[batch, rows, columns / 32]);
 
@@ -1289,7 +1291,7 @@ mod tests {
     fn block_scales_index_by_block_coordinates() {
         let (data, shape) = sample_matrix();
         let dense = Tensor::<f32>::from_slice(&data, &shape).unwrap();
-        let scaled = dense.view().cast_to_block_scaled::<Nvfp4>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<NVFP4>().unwrap();
 
         let scales = scaled.block_scales();
         // (2, 2) UE4M3 scale bytes; each must decode to a positive multiplier for a nonzero block.
@@ -1303,11 +1305,11 @@ mod tests {
     #[test]
     fn descriptor_size_arithmetic_matches_c_contract() {
         // Mirror nk_block_scaled_elements_size / nk_block_scaled_scales_size for 64 elements.
-        let nvfp4 = Nvfp4::descriptor();
+        let nvfp4 = NVFP4::descriptor();
         assert_eq!(nvfp4.elements_size(64), 32); // 64 * 4 bits / 8
         assert_eq!(nvfp4.scales_size(64), 4); // 64 / 16
 
-        let mxfp8e4m3 = Mxfp8E4m3::descriptor();
+        let mxfp8e4m3 = MXFP8E4M3::descriptor();
         assert_eq!(mxfp8e4m3.elements_size(64), 64); // 64 * 8 bits / 8
         assert_eq!(mxfp8e4m3.scales_size(64), 2); // 64 / 32
 
@@ -1368,13 +1370,13 @@ mod tests {
 
     #[test]
     fn block_scaled_bytes_match_the_c_kernel() {
-        check_byte_match_c::<Nvfp4>();
-        check_byte_match_c::<Mxfp4>();
-        check_byte_match_c::<Mxfp6E2m3>();
-        check_byte_match_c::<Mxfp6E3m2>();
-        check_byte_match_c::<Mxfp8E4m3>();
-        check_byte_match_c::<Mxfp8E5m2>();
-        check_byte_match_c::<Mxint8>();
+        check_byte_match_c::<NVFP4>();
+        check_byte_match_c::<MXFP4>();
+        check_byte_match_c::<MXFP6E2M3>();
+        check_byte_match_c::<MXFP6E3M2>();
+        check_byte_match_c::<MXFP8E4M3>();
+        check_byte_match_c::<MXFP8E5M2>();
+        check_byte_match_c::<MXINT8>();
     }
 
     fn check_encode_idempotent<F: BlockScaledDType>() {
@@ -1394,13 +1396,13 @@ mod tests {
 
     #[test]
     fn encoding_is_idempotent_in_every_format() {
-        check_encode_idempotent::<Nvfp4>();
-        check_encode_idempotent::<Mxfp4>();
-        check_encode_idempotent::<Mxfp6E2m3>();
-        check_encode_idempotent::<Mxfp6E3m2>();
-        check_encode_idempotent::<Mxfp8E4m3>();
-        check_encode_idempotent::<Mxfp8E5m2>();
-        check_encode_idempotent::<Mxint8>();
+        check_encode_idempotent::<NVFP4>();
+        check_encode_idempotent::<MXFP4>();
+        check_encode_idempotent::<MXFP6E2M3>();
+        check_encode_idempotent::<MXFP6E3M2>();
+        check_encode_idempotent::<MXFP8E4M3>();
+        check_encode_idempotent::<MXFP8E5M2>();
+        check_encode_idempotent::<MXINT8>();
     }
 
     // endregion: Block-scaled tests

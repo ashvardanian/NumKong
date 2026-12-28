@@ -367,7 +367,9 @@ class _DeviceTensor:
 def test_host_packs_refuse_gpu_tensors(keyword: str):
     """A kernel on the host never gets a GPU Tensor, so packs left on the heap raise ``BufferError``."""
     numpy = pytest.importorskip("numpy", reason="NumPy is not installed")
-    packed = nk.shapes_pack(numpy.arange(12.0, dtype=numpy.float32).reshape(4, 3), numpy.array([0, 4], dtype=numpy.uint32))
+    packed = nk.shapes_pack(
+        numpy.arange(12.0, dtype=numpy.float32).reshape(4, 3), numpy.array([0, 4], dtype=numpy.uint32)
+    )
     tensor = nk.from_dlpack(_DeviceTensor(1, 1))
     assert tensor.__dlpack_device__() == (2, 0)  # kDLCUDA
     with pytest.raises(BufferError):

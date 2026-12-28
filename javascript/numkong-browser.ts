@@ -19,7 +19,7 @@
 
 export {
     TensorBase, VectorBase, VectorView, Vector,
-    MatrixBase, Matrix, DotsPackedMatrix, DotsPackedShape,
+    MatrixBase, Matrix, DotsPackedShape,
     DType, TypedArray, KernelFamily, MissingKernelError,
     dtypeToString, outputDType,
     Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray,
@@ -28,10 +28,10 @@ export {
 
 import { initWasm } from './numkong-wasm.js';
 export {
-    dot, inner, euclidean, sqeuclidean, angular,
+    dot, euclidean, sqeuclidean, angular,
     hamming, jaccard, kullbackleibler, jensenshannon,
     Device, Capability,
-    WasmDotsPackedMatrix, dotsPack, dotsPackTransposed, dotsPackedSize,
+    DotsPackedMatrix, dotsPack, dotsPackTransposed, dotsPackedSize,
     dotsPacked, dotsPackedGradients, angularsPacked, euclideansPacked,
     dotsSymmetric, angularsSymmetric, euclideansSymmetric,
 } from './numkong-wasm.js';

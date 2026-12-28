@@ -3,7 +3,7 @@
 //! This module provides:
 //!
 //! - [`Angulars`] / [`Euclideans`]: Low-level per-scalar batched distance traits — FFI-backed
-//! - [`AngularsPackedOps`] / [`EuclideansPackedOps`]: `C = dist(A, Bᵀ)` for any [`TensorRef`]
+//! - [`AngularsPackedOps`] / [`EuclideansPackedOps`]: `C = dist(A, Bᵀ)` for any [`ReadableTensor`]
 //! - `AngularsPackedParallelOps` / `EuclideansPackedParallelOps`: the same over a thread pool
 //! - [`SymmetricAngularsOps`] / [`SymmetricEuclideansOps`]: self-distance upper triangle
 //!
@@ -12,16 +12,19 @@
 //! File: rust/spatials.rs
 //! Author: Ash Vardanian
 //! Date: July 20, 2026
-use core::{ffi::c_void, ptr::null_mut};
+use core::ffi::c_void;
+#[cfg(feature = "parallel")]
+use core::ptr::null_mut;
 
 #[cfg(feature = "parallel")]
 use forkunion as fu;
 
 use crate::{
     capabilities::{
-        Capabilities, Cpu, PackAllocator, Scope, StatusCode, Vendor, nk_capability_t, nk_size_t, nk_status_t,
+        CPU, CPUStream, Capabilities, Result, Scope, Status, StatusCode, Stream, StreamAllocator, Vendor, Workspace,
+        fail, nk_capability_t, nk_size_t, nk_status_t,
     },
-    tensor::{Allocator, Error, Tensor, TensorMut, TensorRef, TensorView},
+    tensor::{Allocator, ReadableTensor, Tensor, TensorView, WritableTensor},
     types::{PlainDType, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2},
 };
 
@@ -29,12 +32,32 @@ use crate::{
 use crate::capabilities::WorkerStatus;
 #[cfg(feature = "parallel")]
 use crate::dots::compute_thread_rows;
-use crate::dots::{Dots, DotsPackedMatrix, validate_matrix_input, validate_matrix_output};
+use crate::dots::{
+    Dots, DotsPackedMatrix, PackedWorkspaceKernel, SymmetricWorkspaceKernel, validate_matrix_input,
+    validate_matrix_output,
+};
 
 #[link(name = "numkong")]
 unsafe extern "C" {
 
     // Batched angular distances
+    fn nk_angulars_packed_workspace_f32_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_f32_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
     fn nk_angulars_packed_f32_best(
         queries: *const f32,
         packed: *const u8,
@@ -44,7 +67,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -58,8 +81,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_packed_workspace_f64_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_f64_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -72,7 +112,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -86,8 +126,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_packed_workspace_f16_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_f16_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -100,7 +157,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -114,8 +171,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_packed_workspace_bf16_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_bf16_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -128,7 +202,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -142,8 +216,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_packed_workspace_i8_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_i8_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -156,7 +247,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -170,8 +261,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_packed_workspace_u8_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_u8_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -184,7 +292,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -198,8 +306,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_packed_workspace_e4m3_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_e4m3_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -212,7 +337,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -226,8 +351,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_packed_workspace_e5m2_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_e5m2_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -240,7 +382,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -254,8 +396,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_packed_workspace_e2m3_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_e2m3_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -268,7 +427,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -282,8 +441,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_packed_workspace_e2m1_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_e2m1_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -296,7 +472,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -310,8 +486,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_packed_workspace_e3m2_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_e3m2_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -324,7 +517,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -338,8 +531,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_packed_workspace_i4_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_i4_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -352,7 +562,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -366,8 +576,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_packed_workspace_u4_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_angulars_symmetric_workspace_u4_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -380,7 +607,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -394,13 +621,30 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
 
     // Batched euclidean distances
+    fn nk_euclideans_packed_workspace_f32_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_f32_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
     fn nk_euclideans_packed_f32_best(
         queries: *const f32,
         packed: *const u8,
@@ -410,7 +654,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -424,8 +668,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_packed_workspace_f64_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_f64_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -438,7 +699,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -452,8 +713,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_packed_workspace_f16_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_f16_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -466,7 +744,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -480,8 +758,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_packed_workspace_bf16_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_bf16_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -494,7 +789,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -508,8 +803,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_packed_workspace_i8_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_i8_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -522,7 +834,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -536,8 +848,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_packed_workspace_u8_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_u8_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -550,7 +879,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -564,8 +893,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_packed_workspace_e4m3_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_e4m3_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -578,7 +924,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -592,8 +938,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_packed_workspace_e5m2_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_e5m2_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -606,7 +969,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -620,8 +983,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_packed_workspace_e2m3_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_e2m3_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -634,7 +1014,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -648,8 +1028,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_packed_workspace_e2m1_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_e2m1_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -662,7 +1059,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -676,8 +1073,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_packed_workspace_e3m2_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_e3m2_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -690,7 +1104,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -704,8 +1118,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_packed_workspace_i4_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_i4_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -718,7 +1149,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -732,8 +1163,25 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_packed_workspace_u4_best(
+        rows: nk_size_t,
+        columns: nk_size_t,
+        depth: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_euclideans_symmetric_workspace_u4_best(
+        vector_count: nk_size_t,
+        depth: nk_size_t,
+        rows_begin: nk_size_t,
+        rows_end: nk_size_t,
+        workspace: *mut Workspace,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -746,7 +1194,7 @@ unsafe extern "C" {
         depth: nk_size_t,
         query_stride: nk_size_t,
         output_stride: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -760,7 +1208,7 @@ unsafe extern "C" {
         result_stride: nk_size_t,
         rows_begin: nk_size_t,
         rows_end: nk_size_t,
-        workspace: *mut c_void,
+        workspace: *mut u8,
         workspace_bytes: nk_size_t,
         capabilities: nk_capability_t,
         stream: *mut c_void,
@@ -786,10 +1234,57 @@ unsafe extern "C" {
 ///
 /// # Errors
 ///
-/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
+/// The kernel's [`Status`] when it refuses to run, like on a buffer of another
+/// shape.
 pub trait Angulars: Dots {
     /// Result type for angular distances.
     type SpatialResult: PlainDType;
+
+    #[doc(hidden)]
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel;
+    #[doc(hidden)]
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel;
+
+    /// The scratch [`angulars_packed`](Self::angulars_packed) accepts on `stream` for `rows`,
+    /// `columns` and `depth`, none on the CPU.
+    fn angulars_packed_workspace(
+        rows: usize,
+        columns: usize,
+        depth: usize,
+        stream: &Stream<impl Vendor>,
+    ) -> Result<Workspace> {
+        let mut workspace = Workspace::default();
+        let capabilities = stream.capabilities().bits();
+        unsafe { Self::ANGULARS_PACKED_WORKSPACE(rows, columns, depth, &mut workspace, capabilities, stream.as_raw()) }
+            .check()?;
+        Ok(workspace)
+    }
+
+    /// The scratch [`angulars_symmetric`](Self::angulars_symmetric) accepts on `stream` for the
+    /// rows from `rows_begin` to `rows_end`, none on the CPU.
+    fn angulars_symmetric_workspace(
+        vector_count: usize,
+        depth: usize,
+        rows_begin: usize,
+        rows_end: usize,
+        stream: &Stream<impl Vendor>,
+    ) -> Result<Workspace> {
+        let mut workspace = Workspace::default();
+        let capabilities = stream.capabilities().bits();
+        unsafe {
+            Self::ANGULARS_SYMMETRIC_WORKSPACE(
+                vector_count,
+                depth,
+                rows_begin,
+                rows_end,
+                &mut workspace,
+                capabilities,
+                stream.as_raw(),
+            )
+        }
+        .check()?;
+        Ok(workspace)
+    }
 
     /// Computes angular distances between A rows and packed B columns.
     ///
@@ -797,6 +1292,9 @@ pub trait Angulars: Dots {
     /// - `a` must point to valid memory for `rows * depth` elements with given stride
     /// - `packed` must be a buffer filled by `Dots::dots_pack`
     /// - `c` must point to valid memory for `rows` × `columns` result elements with given stride
+    /// - `workspace` must point to `workspace_bytes` writable bytes on a `DEFAULT_ALIGNMENT`
+    ///   boundary, a size the [`Workspace`] of
+    ///   [`angulars_packed_workspace`](Self::angulars_packed_workspace) accepts
     /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
     ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn angulars_packed(
@@ -808,15 +1306,20 @@ pub trait Angulars: Dots {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error>;
+    ) -> Result<()>;
 
     /// Computes symmetric angular distance matrix.
     ///
     /// # Safety
     /// - `vectors` must point to valid memory for `vector_count * depth` elements
     /// - `result` must point to valid memory for `vector_count * vector_count` result elements
+    /// - `workspace` must point to `workspace_bytes` writable bytes on a `DEFAULT_ALIGNMENT`
+    ///   boundary, a size the [`Workspace`] of
+    ///   [`angulars_symmetric_workspace`](Self::angulars_symmetric_workspace) accepts
     /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
     ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn angulars_symmetric(
@@ -828,9 +1331,11 @@ pub trait Angulars: Dots {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error>;
+    ) -> Result<()>;
 }
 
 /// Low-level trait for batched __euclidean distance__ operations.
@@ -849,10 +1354,59 @@ pub trait Angulars: Dots {
 ///
 /// # Errors
 ///
-/// [`Error::KernelFailed`] when the kernel refuses to run, like on a buffer of another shape.
+/// The kernel's [`Status`] when it refuses to run, like on a buffer of another
+/// shape.
 pub trait Euclideans: Dots {
     /// Result type for euclidean distances.
     type SpatialResult: PlainDType;
+
+    #[doc(hidden)]
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel;
+    #[doc(hidden)]
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel;
+
+    /// The scratch [`euclideans_packed`](Self::euclideans_packed) accepts on `stream` for `rows`,
+    /// `columns` and `depth`, none on the CPU.
+    fn euclideans_packed_workspace(
+        rows: usize,
+        columns: usize,
+        depth: usize,
+        stream: &Stream<impl Vendor>,
+    ) -> Result<Workspace> {
+        let mut workspace = Workspace::default();
+        let capabilities = stream.capabilities().bits();
+        unsafe {
+            Self::EUCLIDEANS_PACKED_WORKSPACE(rows, columns, depth, &mut workspace, capabilities, stream.as_raw())
+        }
+        .check()?;
+        Ok(workspace)
+    }
+
+    /// The scratch [`euclideans_symmetric`](Self::euclideans_symmetric) accepts on `stream` for the
+    /// rows from `rows_begin` to `rows_end`, none on the CPU.
+    fn euclideans_symmetric_workspace(
+        vector_count: usize,
+        depth: usize,
+        rows_begin: usize,
+        rows_end: usize,
+        stream: &Stream<impl Vendor>,
+    ) -> Result<Workspace> {
+        let mut workspace = Workspace::default();
+        let capabilities = stream.capabilities().bits();
+        unsafe {
+            Self::EUCLIDEANS_SYMMETRIC_WORKSPACE(
+                vector_count,
+                depth,
+                rows_begin,
+                rows_end,
+                &mut workspace,
+                capabilities,
+                stream.as_raw(),
+            )
+        }
+        .check()?;
+        Ok(workspace)
+    }
 
     /// Computes euclidean distances between A rows and packed B columns.
     ///
@@ -860,6 +1414,9 @@ pub trait Euclideans: Dots {
     /// - `a` must point to valid memory for `rows * depth` elements with given stride
     /// - `packed` must be a buffer filled by `Dots::dots_pack`
     /// - `c` must point to valid memory for `rows` × `columns` result elements with given stride
+    /// - `workspace` must point to `workspace_bytes` writable bytes on a `DEFAULT_ALIGNMENT`
+    ///   boundary, a size the [`Workspace`] of
+    ///   [`euclideans_packed_workspace`](Self::euclideans_packed_workspace) accepts
     /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
     ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn euclideans_packed(
@@ -871,15 +1428,20 @@ pub trait Euclideans: Dots {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error>;
+    ) -> Result<()>;
 
     /// Computes symmetric euclidean distance matrix.
     ///
     /// # Safety
     /// - `vectors` must point to valid memory for `vector_count * depth` elements
     /// - `result` must point to valid memory for `vector_count * vector_count` result elements
+    /// - `workspace` must point to `workspace_bytes` writable bytes on a `DEFAULT_ALIGNMENT`
+    ///   boundary, a size the [`Workspace`] of
+    ///   [`euclideans_symmetric_workspace`](Self::euclideans_symmetric_workspace) accepts
     /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
     ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn euclideans_symmetric(
@@ -891,13 +1453,18 @@ pub trait Euclideans: Dots {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error>;
+    ) -> Result<()>;
 }
 
 impl Angulars for f32 {
     type SpatialResult = f64;
+
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_f32_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_f32_best;
 
     unsafe fn angulars_packed(
         queries: *const Self,
@@ -908,9 +1475,11 @@ impl Angulars for f32 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_f32_best(
                 queries,
@@ -921,8 +1490,8 @@ impl Angulars for f32 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -939,9 +1508,11 @@ impl Angulars for f32 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_f32_best(
                 vectors,
@@ -952,8 +1523,8 @@ impl Angulars for f32 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -965,6 +1536,9 @@ impl Angulars for f32 {
 impl Euclideans for f32 {
     type SpatialResult = f64;
 
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_f32_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_f32_best;
+
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -974,9 +1548,11 @@ impl Euclideans for f32 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_f32_best(
                 queries,
@@ -987,8 +1563,8 @@ impl Euclideans for f32 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1005,9 +1581,11 @@ impl Euclideans for f32 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_f32_best(
                 vectors,
@@ -1018,8 +1596,8 @@ impl Euclideans for f32 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1031,6 +1609,9 @@ impl Euclideans for f32 {
 impl Angulars for f64 {
     type SpatialResult = f64;
 
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_f64_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_f64_best;
+
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1040,9 +1621,11 @@ impl Angulars for f64 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_f64_best(
                 queries,
@@ -1053,8 +1636,8 @@ impl Angulars for f64 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1071,9 +1654,11 @@ impl Angulars for f64 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_f64_best(
                 vectors,
@@ -1084,8 +1669,8 @@ impl Angulars for f64 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1097,6 +1682,9 @@ impl Angulars for f64 {
 impl Euclideans for f64 {
     type SpatialResult = f64;
 
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_f64_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_f64_best;
+
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1106,9 +1694,11 @@ impl Euclideans for f64 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_f64_best(
                 queries,
@@ -1119,8 +1709,8 @@ impl Euclideans for f64 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1137,9 +1727,11 @@ impl Euclideans for f64 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_f64_best(
                 vectors,
@@ -1150,8 +1742,8 @@ impl Euclideans for f64 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1163,6 +1755,9 @@ impl Euclideans for f64 {
 impl Angulars for f16 {
     type SpatialResult = f32;
 
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_f16_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_f16_best;
+
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1172,9 +1767,11 @@ impl Angulars for f16 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_f16_best(
                 queries as *const u16,
@@ -1185,8 +1782,8 @@ impl Angulars for f16 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1203,9 +1800,11 @@ impl Angulars for f16 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_f16_best(
                 vectors as *const u16,
@@ -1216,8 +1815,8 @@ impl Angulars for f16 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1229,6 +1828,9 @@ impl Angulars for f16 {
 impl Euclideans for f16 {
     type SpatialResult = f32;
 
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_f16_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_f16_best;
+
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1238,9 +1840,11 @@ impl Euclideans for f16 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_f16_best(
                 queries as *const u16,
@@ -1251,8 +1855,8 @@ impl Euclideans for f16 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1269,9 +1873,11 @@ impl Euclideans for f16 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_f16_best(
                 vectors as *const u16,
@@ -1282,8 +1888,8 @@ impl Euclideans for f16 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1295,6 +1901,9 @@ impl Euclideans for f16 {
 impl Angulars for bf16 {
     type SpatialResult = f32;
 
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_bf16_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_bf16_best;
+
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1304,9 +1913,11 @@ impl Angulars for bf16 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_bf16_best(
                 queries as *const u16,
@@ -1317,8 +1928,8 @@ impl Angulars for bf16 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1335,9 +1946,11 @@ impl Angulars for bf16 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_bf16_best(
                 vectors as *const u16,
@@ -1348,8 +1961,8 @@ impl Angulars for bf16 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1361,6 +1974,9 @@ impl Angulars for bf16 {
 impl Euclideans for bf16 {
     type SpatialResult = f32;
 
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_bf16_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_bf16_best;
+
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1370,9 +1986,11 @@ impl Euclideans for bf16 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_bf16_best(
                 queries as *const u16,
@@ -1383,8 +2001,8 @@ impl Euclideans for bf16 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1401,9 +2019,11 @@ impl Euclideans for bf16 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_bf16_best(
                 vectors as *const u16,
@@ -1414,8 +2034,8 @@ impl Euclideans for bf16 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1427,6 +2047,9 @@ impl Euclideans for bf16 {
 impl Angulars for i8 {
     type SpatialResult = f32;
 
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_i8_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_i8_best;
+
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1436,9 +2059,11 @@ impl Angulars for i8 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_i8_best(
                 queries,
@@ -1449,8 +2074,8 @@ impl Angulars for i8 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1467,9 +2092,11 @@ impl Angulars for i8 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_i8_best(
                 vectors,
@@ -1480,8 +2107,8 @@ impl Angulars for i8 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1493,6 +2120,9 @@ impl Angulars for i8 {
 impl Euclideans for i8 {
     type SpatialResult = f32;
 
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_i8_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_i8_best;
+
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1502,9 +2132,11 @@ impl Euclideans for i8 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_i8_best(
                 queries,
@@ -1515,8 +2147,8 @@ impl Euclideans for i8 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1533,9 +2165,11 @@ impl Euclideans for i8 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_i8_best(
                 vectors,
@@ -1546,8 +2180,8 @@ impl Euclideans for i8 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1559,6 +2193,9 @@ impl Euclideans for i8 {
 impl Angulars for u8 {
     type SpatialResult = f32;
 
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_u8_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_u8_best;
+
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1568,9 +2205,11 @@ impl Angulars for u8 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_u8_best(
                 queries,
@@ -1581,8 +2220,8 @@ impl Angulars for u8 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1599,9 +2238,11 @@ impl Angulars for u8 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_u8_best(
                 vectors,
@@ -1612,8 +2253,8 @@ impl Angulars for u8 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1625,6 +2266,9 @@ impl Angulars for u8 {
 impl Euclideans for u8 {
     type SpatialResult = f32;
 
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_u8_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_u8_best;
+
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1634,9 +2278,11 @@ impl Euclideans for u8 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_u8_best(
                 queries,
@@ -1647,8 +2293,8 @@ impl Euclideans for u8 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1665,9 +2311,11 @@ impl Euclideans for u8 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_u8_best(
                 vectors,
@@ -1678,8 +2326,8 @@ impl Euclideans for u8 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1691,6 +2339,9 @@ impl Euclideans for u8 {
 impl Angulars for e4m3 {
     type SpatialResult = f32;
 
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_e4m3_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_e4m3_best;
+
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1700,9 +2351,11 @@ impl Angulars for e4m3 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_e4m3_best(
                 queries as *const u8,
@@ -1713,8 +2366,8 @@ impl Angulars for e4m3 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1731,9 +2384,11 @@ impl Angulars for e4m3 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_e4m3_best(
                 vectors as *const u8,
@@ -1744,8 +2399,8 @@ impl Angulars for e4m3 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1757,6 +2412,9 @@ impl Angulars for e4m3 {
 impl Euclideans for e4m3 {
     type SpatialResult = f32;
 
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_e4m3_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_e4m3_best;
+
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1766,9 +2424,11 @@ impl Euclideans for e4m3 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_e4m3_best(
                 queries as *const u8,
@@ -1779,8 +2439,8 @@ impl Euclideans for e4m3 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1797,9 +2457,11 @@ impl Euclideans for e4m3 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_e4m3_best(
                 vectors as *const u8,
@@ -1810,8 +2472,8 @@ impl Euclideans for e4m3 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1823,6 +2485,9 @@ impl Euclideans for e4m3 {
 impl Angulars for e5m2 {
     type SpatialResult = f32;
 
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_e5m2_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_e5m2_best;
+
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1832,9 +2497,11 @@ impl Angulars for e5m2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_e5m2_best(
                 queries as *const u8,
@@ -1845,8 +2512,8 @@ impl Angulars for e5m2 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1863,9 +2530,11 @@ impl Angulars for e5m2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_e5m2_best(
                 vectors as *const u8,
@@ -1876,8 +2545,8 @@ impl Angulars for e5m2 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1889,6 +2558,9 @@ impl Angulars for e5m2 {
 impl Euclideans for e5m2 {
     type SpatialResult = f32;
 
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_e5m2_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_e5m2_best;
+
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1898,9 +2570,11 @@ impl Euclideans for e5m2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_e5m2_best(
                 queries as *const u8,
@@ -1911,8 +2585,8 @@ impl Euclideans for e5m2 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1929,9 +2603,11 @@ impl Euclideans for e5m2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_e5m2_best(
                 vectors as *const u8,
@@ -1942,8 +2618,8 @@ impl Euclideans for e5m2 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1955,6 +2631,9 @@ impl Euclideans for e5m2 {
 impl Angulars for e2m3 {
     type SpatialResult = f32;
 
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_e2m3_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_e2m3_best;
+
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -1964,9 +2643,11 @@ impl Angulars for e2m3 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_e2m3_best(
                 queries as *const u8,
@@ -1977,8 +2658,8 @@ impl Angulars for e2m3 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -1995,9 +2676,11 @@ impl Angulars for e2m3 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_e2m3_best(
                 vectors as *const u8,
@@ -2008,8 +2691,8 @@ impl Angulars for e2m3 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2021,6 +2704,9 @@ impl Angulars for e2m3 {
 impl Angulars for e2m1x2 {
     type SpatialResult = f32;
 
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_e2m1_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_e2m1_best;
+
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -2030,9 +2716,11 @@ impl Angulars for e2m1x2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_e2m1_best(
                 queries as *const u8,
@@ -2043,8 +2731,8 @@ impl Angulars for e2m1x2 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2061,9 +2749,11 @@ impl Angulars for e2m1x2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_e2m1_best(
                 vectors as *const u8,
@@ -2074,8 +2764,8 @@ impl Angulars for e2m1x2 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2087,6 +2777,9 @@ impl Angulars for e2m1x2 {
 impl Euclideans for e2m3 {
     type SpatialResult = f32;
 
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_e2m3_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_e2m3_best;
+
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -2096,9 +2789,11 @@ impl Euclideans for e2m3 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_e2m3_best(
                 queries as *const u8,
@@ -2109,8 +2804,8 @@ impl Euclideans for e2m3 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2127,9 +2822,11 @@ impl Euclideans for e2m3 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_e2m3_best(
                 vectors as *const u8,
@@ -2140,8 +2837,8 @@ impl Euclideans for e2m3 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2153,6 +2850,9 @@ impl Euclideans for e2m3 {
 impl Euclideans for e2m1x2 {
     type SpatialResult = f32;
 
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_e2m1_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_e2m1_best;
+
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -2162,9 +2862,11 @@ impl Euclideans for e2m1x2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_e2m1_best(
                 queries as *const u8,
@@ -2175,8 +2877,8 @@ impl Euclideans for e2m1x2 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2193,9 +2895,11 @@ impl Euclideans for e2m1x2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_e2m1_best(
                 vectors as *const u8,
@@ -2206,8 +2910,8 @@ impl Euclideans for e2m1x2 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2219,6 +2923,9 @@ impl Euclideans for e2m1x2 {
 impl Angulars for e3m2 {
     type SpatialResult = f32;
 
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_e3m2_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_e3m2_best;
+
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -2228,9 +2935,11 @@ impl Angulars for e3m2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_e3m2_best(
                 queries as *const u8,
@@ -2241,8 +2950,8 @@ impl Angulars for e3m2 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2259,9 +2968,11 @@ impl Angulars for e3m2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_e3m2_best(
                 vectors as *const u8,
@@ -2272,8 +2983,8 @@ impl Angulars for e3m2 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2285,6 +2996,9 @@ impl Angulars for e3m2 {
 impl Euclideans for e3m2 {
     type SpatialResult = f32;
 
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_e3m2_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_e3m2_best;
+
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -2294,9 +3008,11 @@ impl Euclideans for e3m2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_e3m2_best(
                 queries as *const u8,
@@ -2307,8 +3023,8 @@ impl Euclideans for e3m2 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2325,9 +3041,11 @@ impl Euclideans for e3m2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_e3m2_best(
                 vectors as *const u8,
@@ -2338,8 +3056,8 @@ impl Euclideans for e3m2 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2351,6 +3069,9 @@ impl Euclideans for e3m2 {
 
 impl Angulars for u4x2 {
     type SpatialResult = f32;
+
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_u4_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_u4_best;
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -2360,9 +3081,11 @@ impl Angulars for u4x2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_u4_best(
                 queries as *const u8,
@@ -2373,8 +3096,8 @@ impl Angulars for u4x2 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2390,9 +3113,11 @@ impl Angulars for u4x2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_u4_best(
                 vectors as *const u8,
@@ -2403,8 +3128,8 @@ impl Angulars for u4x2 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2414,6 +3139,9 @@ impl Angulars for u4x2 {
 }
 impl Euclideans for u4x2 {
     type SpatialResult = f32;
+
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_u4_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_u4_best;
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -2423,9 +3151,11 @@ impl Euclideans for u4x2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_u4_best(
                 queries as *const u8,
@@ -2436,8 +3166,8 @@ impl Euclideans for u4x2 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2453,9 +3183,11 @@ impl Euclideans for u4x2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_u4_best(
                 vectors as *const u8,
@@ -2466,8 +3198,8 @@ impl Euclideans for u4x2 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2477,6 +3209,9 @@ impl Euclideans for u4x2 {
 }
 impl Angulars for i4x2 {
     type SpatialResult = f32;
+
+    const ANGULARS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_angulars_packed_workspace_i4_best;
+    const ANGULARS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_angulars_symmetric_workspace_i4_best;
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -2486,9 +3221,11 @@ impl Angulars for i4x2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_packed_i4_best(
                 queries as *const u8,
@@ -2499,8 +3236,8 @@ impl Angulars for i4x2 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2516,9 +3253,11 @@ impl Angulars for i4x2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_angulars_symmetric_i4_best(
                 vectors as *const u8,
@@ -2529,8 +3268,8 @@ impl Angulars for i4x2 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2540,6 +3279,9 @@ impl Angulars for i4x2 {
 }
 impl Euclideans for i4x2 {
     type SpatialResult = f32;
+
+    const EUCLIDEANS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_euclideans_packed_workspace_i4_best;
+    const EUCLIDEANS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_euclideans_symmetric_workspace_i4_best;
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -2549,9 +3291,11 @@ impl Euclideans for i4x2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_packed_i4_best(
                 queries as *const u8,
@@ -2562,8 +3306,8 @@ impl Euclideans for i4x2 {
                 depth,
                 query_stride,
                 output_stride,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2579,9 +3323,11 @@ impl Euclideans for i4x2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        workspace: *mut u8,
+        workspace_bytes: usize,
         capabilities: Capabilities,
         stream: *mut c_void,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unsafe {
             nk_euclideans_symmetric_i4_best(
                 vectors as *const u8,
@@ -2592,8 +3338,8 @@ impl Euclideans for i4x2 {
                 result_stride,
                 rows_begin,
                 rows_end,
-                null_mut(),
-                0,
+                workspace,
+                workspace_bytes,
                 capabilities.bits(),
                 stream,
             )
@@ -2608,20 +3354,20 @@ impl Euclideans for i4x2 {
 
 impl<Scalar: Angulars, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Computes angular distances between rows of self and packed B matrix.
-    pub fn angulars_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    pub fn angulars_packed<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-    ) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>, Error> {
+    ) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>> {
         AngularsPackedOps::angulars_packed(self, packed_right)
     }
 }
 
 impl<Scalar: Euclideans, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Computes euclidean distances between rows of self and packed B matrix.
-    pub fn euclideans_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    pub fn euclideans_packed<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-    ) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>, Error> {
+    ) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>> {
         EuclideansPackedOps::euclideans_packed(self, packed_right)
     }
 }
@@ -2638,7 +3384,7 @@ where
     pub fn angulars_symmetric_parallel(
         &self,
         pool: &mut fu::ThreadPool,
-    ) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>, Error> {
+    ) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>> {
         let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
             Tensor::full_in(&[vector_count, vector_count], Scalar::SpatialResult::default(), self.allocator().clone())?;
@@ -2652,9 +3398,9 @@ where
         &self,
         output: &mut OutputTensor,
         pool: &mut fu::ThreadPool,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+        OutputTensor: WritableTensor<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
         let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
@@ -2682,6 +3428,8 @@ where
                     result_stride,
                     rows_begin,
                     rows_end,
+                    null_mut(),
+                    0,
                     Capabilities::CPUS,
                     null_mut(),
                 ));
@@ -2702,7 +3450,7 @@ where
     pub fn euclideans_symmetric_parallel(
         &self,
         pool: &mut fu::ThreadPool,
-    ) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>, Error> {
+    ) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>> {
         let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
             Tensor::full_in(&[vector_count, vector_count], Scalar::SpatialResult::default(), self.allocator().clone())?;
@@ -2716,9 +3464,9 @@ where
         &self,
         output: &mut OutputTensor,
         pool: &mut fu::ThreadPool,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+        OutputTensor: WritableTensor<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
         let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
@@ -2746,6 +3494,8 @@ where
                     result_stride,
                     rows_begin,
                     rows_end,
+                    null_mut(),
+                    0,
                     Capabilities::CPUS,
                     null_mut(),
                 ));
@@ -2762,10 +3512,10 @@ where
 /// Extension trait: packed angular distances (`C = angular(A, Bᵀ)`) for any immutable tensor
 /// reference — owned [`Tensor`], borrowed [`TensorView`], or [`TensorSpan`](crate::TensorSpan).
 ///
-/// Blanket-implemented for every [`TensorRef`], so an `A` operand backed by an mmap'd view can
+/// Blanket-implemented for every [`ReadableTensor`], so an `A` operand backed by an mmap'd view can
 /// score against a pre-packed [`DotsPackedMatrix`] without first materializing an owned copy. The
 /// allocating entry point allocates its result through a clone of `self`'s allocator.
-pub trait AngularsPackedOps<Scalar: Angulars, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+pub trait AngularsPackedOps<Scalar: Angulars, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Angular distances: C = angular(self, packed_rightᵀ)
     ///
     /// self must be 2D __\[m,k\]__ with contiguous rows. packed_right contains B __\[n,k\]__
@@ -2777,10 +3527,10 @@ pub trait AngularsPackedOps<Scalar: Angulars, const MAX_RANK: usize>: TensorRef<
     /// - inner dimensions don't match
     /// - output allocation fails
     /// - the kernel refuses `packed_right`, like one of another shape
-    fn angulars_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    fn angulars_packed<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-    ) -> Result<Tensor<Scalar::SpatialResult, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar::SpatialResult, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -2793,38 +3543,19 @@ pub trait AngularsPackedOps<Scalar: Angulars, const MAX_RANK: usize>: TensorRef<
 
     /// Angular distances into an existing output, avoiding allocation.
     ///
-    /// Any [`TensorMut`] with contiguous rows works, including a mutable tensor or a span.
+    /// Any [`WritableTensor`] with contiguous rows works, including a mutable tensor or a span.
     /// Provide one row per query and one column per packed vector. The kernel overwrites
     /// every output element without reading its previous value.
     fn angulars_packed_into<PackedAlloc, OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         output: &mut OutputTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        PackedAlloc: PackAllocator<Vendor = Cpu>,
-        OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+        PackedAlloc: StreamAllocator<Vendor = CPU>,
+        OutputTensor: WritableTensor<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (rows, depth) = validate_matrix_input(self)?;
-        let &[_, columns] = output.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
-        };
-        validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
-        unsafe {
-            Scalar::angulars_packed(
-                self.as_ptr(),
-                packed_right.packed_for(Capabilities::CPUS)?,
-                output.as_mut_ptr(),
-                rows,
-                columns,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.stride_bytes(0) as usize,
-                Capabilities::CPUS,
-                null_mut(),
-            )?;
-        }
-        Ok(())
+        CPUStream::default().scope(|scope| self.angulars_packed_into_on(packed_right, output, &mut [], scope))
     }
 
     /// Queue [`angulars_packed_into`](Self::angulars_packed_into) on the scoped stream.
@@ -2836,27 +3567,32 @@ pub trait AngularsPackedOps<Scalar: Angulars, const MAX_RANK: usize>: TensorRef<
     /// against the pack and relies on the caller to match it.
     ///
     /// On a GPU the queries, `packed_right` and `results` must all lie in memory the device
-    /// reaches, such as blocks from a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// reaches, such as blocks from a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     /// Otherwise the runtime reports [`Status::DeviceMemoryMismatch`](crate::Status). The scope
-    /// holds all three borrows until queued work completes.
+    /// holds every borrow until queued work completes.
+    ///
+    /// A GPU may need `workspace`, memory it reaches on a `DEFAULT_ALIGNMENT` boundary of a size
+    /// the [`Workspace`] of [`Angulars::angulars_packed_workspace`] accepts, and an empty one is
+    /// enough where that asks for none, as on the CPU.
     fn angulars_packed_into_on<
         'scope,
         V: Vendor,
-        PackedAlloc: PackAllocator<Vendor = V>,
+        PackedAlloc: StreamAllocator<Vendor = V>,
         Results,
         const RESULTS_MAX_RANK: usize,
     >(
         &'scope self,
         packed_right: &'scope DotsPackedMatrix<Scalar, PackedAlloc>,
         results: &'scope mut Results,
+        workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_, V>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        Results: TensorMut<Scalar::SpatialResult, RESULTS_MAX_RANK>,
+        Results: WritableTensor<Scalar::SpatialResult, RESULTS_MAX_RANK>,
     {
         let (row_count, depth) = validate_matrix_input(self)?;
         let &[_, columns] = results.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: results.ndim() });
+            return Err(fail(Status::UnexpectedDimensions, "the results must have 2 dimensions"));
         };
         validate_matrix_output::<Scalar::SpatialResult, _, RESULTS_MAX_RANK>(results, row_count, columns)?;
         let stream = scope.stream();
@@ -2870,6 +3606,8 @@ pub trait AngularsPackedOps<Scalar: Angulars, const MAX_RANK: usize>: TensorRef<
                 depth,
                 self.stride_bytes(0) as usize,
                 results.stride_bytes(0) as usize,
+                workspace.as_mut_ptr(),
+                workspace.len(),
                 stream.capabilities(),
                 stream.as_raw(),
             )
@@ -2877,18 +3615,18 @@ pub trait AngularsPackedOps<Scalar: Angulars, const MAX_RANK: usize>: TensorRef<
     }
 }
 
-impl<Scalar: Angulars, const MAX_RANK: usize, A: TensorRef<Scalar, MAX_RANK>> AngularsPackedOps<Scalar, MAX_RANK>
+impl<Scalar: Angulars, const MAX_RANK: usize, A: ReadableTensor<Scalar, MAX_RANK>> AngularsPackedOps<Scalar, MAX_RANK>
     for A
 {
 }
 
 /// Extension trait: parallel packed angular distances for any immutable tensor reference.
 ///
-/// The parallel counterpart of [`AngularsPackedOps`], blanket-implemented for every [`TensorRef`]
-/// whose scalar can cross thread boundaries.
+/// The parallel counterpart of [`AngularsPackedOps`], blanket-implemented for every
+/// [`ReadableTensor`] whose scalar can cross thread boundaries.
 #[cfg(feature = "parallel")]
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
-pub trait AngularsPackedParallelOps<Scalar, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK>
+pub trait AngularsPackedParallelOps<Scalar, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
     Scalar: Angulars + Clone + Send + Sync,
     Scalar::SpatialResult: Send + Sync,
@@ -2903,7 +3641,7 @@ where
     /// - `pool` - Pre-constructed thread pool
     ///
     /// The output may be a `&mut Tensor<...>` or a `&mut TensorSpan<...>` — any
-    /// writable tensor container that implements [`TensorMut`]. The kernel
+    /// writable tensor container that implements [`WritableTensor`]. The kernel
     /// overwrites `c` and need not see initialized memory.
     ///
     /// # Example
@@ -2924,14 +3662,14 @@ where
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         output: &mut OutputTensor,
         pool: &mut fu::ThreadPool,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        PackedAlloc: PackAllocator<Vendor = Cpu>,
-        OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+        PackedAlloc: StreamAllocator<Vendor = CPU>,
+        OutputTensor: WritableTensor<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
         let &[_, columns] = output.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+            return Err(fail(Status::UnexpectedDimensions, "the output must have 2 dimensions"));
         };
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
 
@@ -2968,6 +3706,8 @@ where
                     depth,
                     query_stride,
                     output_stride,
+                    null_mut(),
+                    0,
                     Capabilities::CPUS,
                     null_mut(),
                 ));
@@ -2977,11 +3717,11 @@ where
     }
 
     /// Parallel angular distances with allocation.
-    fn angulars_packed_parallel<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    fn angulars_packed_parallel<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         pool: &mut fu::ThreadPool,
-    ) -> Result<Tensor<Scalar::SpatialResult, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar::SpatialResult, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -2999,7 +3739,7 @@ impl<Scalar, const MAX_RANK: usize, A> AngularsPackedParallelOps<Scalar, MAX_RAN
 where
     Scalar: Angulars + Clone + Send + Sync,
     Scalar::SpatialResult: Send + Sync,
-    A: TensorRef<Scalar, MAX_RANK>,
+    A: ReadableTensor<Scalar, MAX_RANK>,
 {
 }
 
@@ -3010,10 +3750,10 @@ where
 /// Extension trait: packed euclidean distances (`C = euclidean(A, Bᵀ)`) for any immutable tensor
 /// reference — owned [`Tensor`], borrowed [`TensorView`], or [`TensorSpan`](crate::TensorSpan).
 ///
-/// Blanket-implemented for every [`TensorRef`], so an `A` operand backed by an mmap'd view can
+/// Blanket-implemented for every [`ReadableTensor`], so an `A` operand backed by an mmap'd view can
 /// score against a pre-packed [`DotsPackedMatrix`] without first materializing an owned copy. The
 /// allocating entry point allocates its result through a clone of `self`'s allocator.
-pub trait EuclideansPackedOps<Scalar: Euclideans, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+pub trait EuclideansPackedOps<Scalar: Euclideans, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Euclidean distances: C = euclidean(self, packed_rightᵀ)
     ///
     /// self must be 2D __\[m,k\]__ with contiguous rows. packed_right contains B __\[n,k\]__
@@ -3025,10 +3765,10 @@ pub trait EuclideansPackedOps<Scalar: Euclideans, const MAX_RANK: usize>: Tensor
     /// - inner dimensions don't match
     /// - output allocation fails
     /// - the kernel refuses `packed_right`, like one of another shape
-    fn euclideans_packed<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    fn euclideans_packed<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-    ) -> Result<Tensor<Scalar::SpatialResult, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar::SpatialResult, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -3041,38 +3781,19 @@ pub trait EuclideansPackedOps<Scalar: Euclideans, const MAX_RANK: usize>: Tensor
 
     /// Euclidean distances into an existing output, avoiding allocation.
     ///
-    /// Any [`TensorMut`] with contiguous rows works, including a mutable tensor or a span.
+    /// Any [`WritableTensor`] with contiguous rows works, including a mutable tensor or a span.
     /// Provide one row per query and one column per packed vector. The kernel overwrites
     /// every output element without reading its previous value.
     fn euclideans_packed_into<PackedAlloc, OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         output: &mut OutputTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        PackedAlloc: PackAllocator<Vendor = Cpu>,
-        OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+        PackedAlloc: StreamAllocator<Vendor = CPU>,
+        OutputTensor: WritableTensor<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (rows, depth) = validate_matrix_input(self)?;
-        let &[_, columns] = output.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
-        };
-        validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
-        unsafe {
-            Scalar::euclideans_packed(
-                self.as_ptr(),
-                packed_right.packed_for(Capabilities::CPUS)?,
-                output.as_mut_ptr(),
-                rows,
-                columns,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.stride_bytes(0) as usize,
-                Capabilities::CPUS,
-                null_mut(),
-            )?;
-        }
-        Ok(())
+        CPUStream::default().scope(|scope| self.euclideans_packed_into_on(packed_right, output, &mut [], scope))
     }
 
     /// Queue [`euclideans_packed_into`](Self::euclideans_packed_into) on the scoped stream.
@@ -3084,27 +3805,32 @@ pub trait EuclideansPackedOps<Scalar: Euclideans, const MAX_RANK: usize>: Tensor
     /// against the pack and relies on the caller to match it.
     ///
     /// On a GPU the queries, `packed_right` and `results` must all lie in memory the device
-    /// reaches, such as blocks from a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// reaches, such as blocks from a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     /// Otherwise the runtime reports [`Status::DeviceMemoryMismatch`](crate::Status). The scope
-    /// holds all three borrows until queued work completes.
+    /// holds every borrow until queued work completes.
+    ///
+    /// A GPU may need `workspace`, memory it reaches on a `DEFAULT_ALIGNMENT` boundary of a size
+    /// the [`Workspace`] of [`Euclideans::euclideans_packed_workspace`] accepts, and an empty one
+    /// is enough where that asks for none, as on the CPU.
     fn euclideans_packed_into_on<
         'scope,
         V: Vendor,
-        PackedAlloc: PackAllocator<Vendor = V>,
+        PackedAlloc: StreamAllocator<Vendor = V>,
         Results,
         const RESULTS_MAX_RANK: usize,
     >(
         &'scope self,
         packed_right: &'scope DotsPackedMatrix<Scalar, PackedAlloc>,
         results: &'scope mut Results,
+        workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_, V>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        Results: TensorMut<Scalar::SpatialResult, RESULTS_MAX_RANK>,
+        Results: WritableTensor<Scalar::SpatialResult, RESULTS_MAX_RANK>,
     {
         let (row_count, depth) = validate_matrix_input(self)?;
         let &[_, columns] = results.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: results.ndim() });
+            return Err(fail(Status::UnexpectedDimensions, "the results must have 2 dimensions"));
         };
         validate_matrix_output::<Scalar::SpatialResult, _, RESULTS_MAX_RANK>(results, row_count, columns)?;
         let stream = scope.stream();
@@ -3118,6 +3844,8 @@ pub trait EuclideansPackedOps<Scalar: Euclideans, const MAX_RANK: usize>: Tensor
                 depth,
                 self.stride_bytes(0) as usize,
                 results.stride_bytes(0) as usize,
+                workspace.as_mut_ptr(),
+                workspace.len(),
                 stream.capabilities(),
                 stream.as_raw(),
             )
@@ -3125,18 +3853,18 @@ pub trait EuclideansPackedOps<Scalar: Euclideans, const MAX_RANK: usize>: Tensor
     }
 }
 
-impl<Scalar: Euclideans, const MAX_RANK: usize, A: TensorRef<Scalar, MAX_RANK>> EuclideansPackedOps<Scalar, MAX_RANK>
-    for A
+impl<Scalar: Euclideans, const MAX_RANK: usize, A: ReadableTensor<Scalar, MAX_RANK>>
+    EuclideansPackedOps<Scalar, MAX_RANK> for A
 {
 }
 
 /// Extension trait: parallel packed euclidean distances for any immutable tensor reference.
 ///
-/// The parallel counterpart of [`EuclideansPackedOps`], blanket-implemented for every [`TensorRef`]
-/// whose scalar can cross thread boundaries.
+/// The parallel counterpart of [`EuclideansPackedOps`], blanket-implemented for every
+/// [`ReadableTensor`] whose scalar can cross thread boundaries.
 #[cfg(feature = "parallel")]
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
-pub trait EuclideansPackedParallelOps<Scalar, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK>
+pub trait EuclideansPackedParallelOps<Scalar, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
     Scalar: Euclideans + Clone + Send + Sync,
     Scalar::SpatialResult: Send + Sync,
@@ -3151,7 +3879,7 @@ where
     /// - `pool` - Pre-constructed thread pool
     ///
     /// The output may be a `&mut Tensor<...>` or a `&mut TensorSpan<...>` — any
-    /// writable tensor container that implements [`TensorMut`]. The kernel
+    /// writable tensor container that implements [`WritableTensor`]. The kernel
     /// overwrites `c` and need not see initialized memory.
     ///
     /// # Example
@@ -3172,14 +3900,14 @@ where
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         output: &mut OutputTensor,
         pool: &mut fu::ThreadPool,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        PackedAlloc: PackAllocator<Vendor = Cpu>,
-        OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+        PackedAlloc: StreamAllocator<Vendor = CPU>,
+        OutputTensor: WritableTensor<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
         let &[_, columns] = output.shape() else {
-            return Err(Error::DimensionMismatch { expected: 2, got: output.ndim() });
+            return Err(fail(Status::UnexpectedDimensions, "the output must have 2 dimensions"));
         };
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
 
@@ -3216,6 +3944,8 @@ where
                     depth,
                     query_stride,
                     output_stride,
+                    null_mut(),
+                    0,
                     Capabilities::CPUS,
                     null_mut(),
                 ));
@@ -3225,11 +3955,11 @@ where
     }
 
     /// Parallel euclidean distances with allocation.
-    fn euclideans_packed_parallel<PackedAlloc: PackAllocator<Vendor = Cpu>>(
+    fn euclideans_packed_parallel<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
         packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
         pool: &mut fu::ThreadPool,
-    ) -> Result<Tensor<Scalar::SpatialResult, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar::SpatialResult, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -3247,7 +3977,7 @@ impl<Scalar, const MAX_RANK: usize, A> EuclideansPackedParallelOps<Scalar, MAX_R
 where
     Scalar: Euclideans + Clone + Send + Sync,
     Scalar::SpatialResult: Send + Sync,
-    A: TensorRef<Scalar, MAX_RANK>,
+    A: ReadableTensor<Scalar, MAX_RANK>,
 {
 }
 
@@ -3258,7 +3988,7 @@ impl<'queries, Scalar: Angulars, const MAX_RANK: usize, Alloc: Allocator>
     TensorView<'queries, Scalar, MAX_RANK, Alloc>
 {
     /// Computes symmetric angular distance matrix for a set of vectors.
-    pub fn angulars_symmetric(&self) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>, Error>
+    pub fn angulars_symmetric(&self) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -3274,27 +4004,11 @@ impl<'queries, Scalar: Angulars, const MAX_RANK: usize, Alloc: Allocator>
     pub fn angulars_symmetric_into<OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         output: &mut OutputTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+        OutputTensor: WritableTensor<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_matrix_input(self)?;
-        validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
-        unsafe {
-            Scalar::angulars_symmetric(
-                self.as_ptr(),
-                vector_count,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.as_mut_ptr(),
-                output.stride_bytes(0) as usize,
-                0,
-                vector_count,
-                Capabilities::CPUS,
-                null_mut(),
-            )?;
-        }
-        Ok(())
+        CPUStream::default().scope(|scope| self.angulars_symmetric_into_on(output, &mut [], scope))
     }
 }
 
@@ -3302,7 +4016,7 @@ impl<'queries, Scalar: Euclideans, const MAX_RANK: usize, Alloc: Allocator>
     TensorView<'queries, Scalar, MAX_RANK, Alloc>
 {
     /// Computes symmetric euclidean distance matrix for a set of vectors.
-    pub fn euclideans_symmetric(&self) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>, Error>
+    pub fn euclideans_symmetric(&self) -> Result<Tensor<Scalar::SpatialResult, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -3318,38 +4032,22 @@ impl<'queries, Scalar: Euclideans, const MAX_RANK: usize, Alloc: Allocator>
     pub fn euclideans_symmetric_into<OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
         output: &mut OutputTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        OutputTensor: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+        OutputTensor: WritableTensor<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
-        let (vector_count, depth) = validate_matrix_input(self)?;
-        validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
-        unsafe {
-            Scalar::euclideans_symmetric(
-                self.as_ptr(),
-                vector_count,
-                depth,
-                self.stride_bytes(0) as usize,
-                output.as_mut_ptr(),
-                output.stride_bytes(0) as usize,
-                0,
-                vector_count,
-                Capabilities::CPUS,
-                null_mut(),
-            )?;
-        }
-        Ok(())
+        CPUStream::default().scope(|scope| self.euclideans_symmetric_into_on(output, &mut [], scope))
     }
 }
 
 // endregion: TensorView
 
 // region: Symmetric Extension Traits
-/// Extension trait: symmetric angular-distance matrix for any [`TensorRef`] implementor.
-pub trait SymmetricAngularsOps<Scalar: Angulars, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+/// Extension trait: symmetric angular-distance matrix for any [`ReadableTensor`] implementor.
+pub trait SymmetricAngularsOps<Scalar: Angulars, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Computes the upper triangle of the symmetric angular-distance matrix of the rows
     /// with themselves.
-    fn angulars_symmetric(&self) -> Result<Tensor<Scalar::SpatialResult, Self::Alloc, MAX_RANK>, Error>
+    fn angulars_symmetric(&self) -> Result<Tensor<Scalar::SpatialResult, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -3358,22 +4056,25 @@ pub trait SymmetricAngularsOps<Scalar: Angulars, const MAX_RANK: usize>: TensorR
 
     /// Writes the symmetric angular-distance matrix into pre-allocated output, touching only the
     /// upper triangle of it.
-    fn angulars_symmetric_into<Out, const OUTPUT_MAX_RANK: usize>(&self, output: &mut Out) -> Result<(), Error>
+    fn angulars_symmetric_into<Out, const OUTPUT_MAX_RANK: usize>(&self, output: &mut Out) -> Result<()>
     where
-        Out: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+        Out: WritableTensor<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
         self.view().angulars_symmetric_into(output)
     }
+
     /// [`angulars_symmetric_into`](Self::angulars_symmetric_into) queued on the stream of `scope`,
     /// its operands in memory the device reaches, as [`crate::DotsPackedOps::dots_packed_into_on`]
     /// asks.
+    /// Its `workspace` is one [`Angulars::angulars_symmetric_workspace`] accepts for every row.
     fn angulars_symmetric_into_on<'scope, Out, const OUTPUT_MAX_RANK: usize>(
         &'scope self,
         output: &'scope mut Out,
+        workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        Out: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+        Out: WritableTensor<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
         let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
@@ -3388,6 +4089,8 @@ pub trait SymmetricAngularsOps<Scalar: Angulars, const MAX_RANK: usize>: TensorR
                 output.stride_bytes(0) as usize,
                 0,
                 vector_count,
+                workspace.as_mut_ptr(),
+                workspace.len(),
                 stream.capabilities(),
                 stream.as_raw(),
             )
@@ -3395,24 +4098,24 @@ pub trait SymmetricAngularsOps<Scalar: Angulars, const MAX_RANK: usize>: TensorR
     }
 }
 
-impl<Scalar: Angulars, const R: usize, OutputTensor: TensorRef<Scalar, R>> SymmetricAngularsOps<Scalar, R>
+impl<Scalar: Angulars, const R: usize, OutputTensor: ReadableTensor<Scalar, R>> SymmetricAngularsOps<Scalar, R>
     for OutputTensor
 {
 }
 
-/// Extension trait: symmetric euclidean distance matrix for any [`TensorRef`] implementor.
+/// Extension trait: symmetric euclidean distance matrix for any [`ReadableTensor`] implementor.
 ///
-/// Blanket-implemented for every `TensorRef<Scalar, R>`, which means
+/// Blanket-implemented for every `ReadableTensor<Scalar, R>`, which means
 /// `vectors.euclideans_symmetric()` compiles whether `vectors` is an owned [`Tensor`] or a
 /// borrowed view. The kernel only writes the upper triangle, including the diagonal — the lower
 /// triangle is left alone and callers should mirror it themselves if required.
 ///
-/// Prefer this trait when working through a generic `TensorRef`; reach for the inherent
+/// Prefer this trait when working through a generic `ReadableTensor`; reach for the inherent
 /// [`TensorView::euclideans_symmetric`] method when you already hold a view.
-pub trait SymmetricEuclideansOps<Scalar: Euclideans, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+pub trait SymmetricEuclideansOps<Scalar: Euclideans, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Computes the upper triangle of the symmetric Euclidean-distance matrix of the rows
     /// with themselves.
-    fn euclideans_symmetric(&self) -> Result<Tensor<Scalar::SpatialResult, Self::Alloc, MAX_RANK>, Error>
+    fn euclideans_symmetric(&self) -> Result<Tensor<Scalar::SpatialResult, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -3421,22 +4124,25 @@ pub trait SymmetricEuclideansOps<Scalar: Euclideans, const MAX_RANK: usize>: Ten
 
     /// Writes the symmetric euclidean-distance matrix into pre-allocated output, touching only the
     /// upper triangle of it.
-    fn euclideans_symmetric_into<Out, const OUTPUT_MAX_RANK: usize>(&self, output: &mut Out) -> Result<(), Error>
+    fn euclideans_symmetric_into<Out, const OUTPUT_MAX_RANK: usize>(&self, output: &mut Out) -> Result<()>
     where
-        Out: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+        Out: WritableTensor<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
         self.view().euclideans_symmetric_into(output)
     }
+
     /// [`euclideans_symmetric_into`](Self::euclideans_symmetric_into) queued on the stream of
     /// `scope`, its operands in memory the device reaches, as
     /// [`crate::DotsPackedOps::dots_packed_into_on`] asks.
+    /// Its `workspace` is one [`Euclideans::euclideans_symmetric_workspace`] accepts for every row.
     fn euclideans_symmetric_into_on<'scope, Out, const OUTPUT_MAX_RANK: usize>(
         &'scope self,
         output: &'scope mut Out,
+        workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        Out: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+        Out: WritableTensor<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
         let (vector_count, depth) = validate_matrix_input(self)?;
         validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
@@ -3451,6 +4157,8 @@ pub trait SymmetricEuclideansOps<Scalar: Euclideans, const MAX_RANK: usize>: Ten
                 output.stride_bytes(0) as usize,
                 0,
                 vector_count,
+                workspace.as_mut_ptr(),
+                workspace.len(),
                 stream.capabilities(),
                 stream.as_raw(),
             )
@@ -3458,7 +4166,7 @@ pub trait SymmetricEuclideansOps<Scalar: Euclideans, const MAX_RANK: usize>: Ten
     }
 }
 
-impl<Scalar: Euclideans, const R: usize, OutputTensor: TensorRef<Scalar, R>> SymmetricEuclideansOps<Scalar, R>
+impl<Scalar: Euclideans, const R: usize, OutputTensor: ReadableTensor<Scalar, R>> SymmetricEuclideansOps<Scalar, R>
     for OutputTensor
 {
 }
@@ -3467,7 +4175,7 @@ impl<Scalar: Euclideans, const R: usize, OutputTensor: TensorRef<Scalar, R>> Sym
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capabilities::{CpuStream, Gpu, UnifiedAllocator, on_first_gpu};
+    use crate::capabilities::{CPUStream, GPU, UnifiedAllocator, on_first_gpu};
     use crate::testing::{
         DIMS, TestableType, align_depth, assert_close, assert_slices_close, assert_upper_triangle_close, init_thread,
     };
@@ -3653,8 +4361,8 @@ mod tests {
             let mut gram_matrix =
                 Tensor::<Scalar::SpatialResult>::full(&[num_vectors, num_vectors], Scalar::SpatialResult::one())
                     .unwrap();
-            let stream = CpuStream::default();
-            stream.scope(|scope| vectors.angulars_symmetric_into_on(&mut gram_matrix, scope)).unwrap();
+            let stream = CPUStream::default();
+            stream.scope(|scope| vectors.angulars_symmetric_into_on(&mut gram_matrix, &mut [], scope)).unwrap();
             assert_eq!(gram_matrix.shape(), &[num_vectors, num_vectors]);
             let gram_values = gram_matrix.as_slice();
             for i in 0..num_vectors {
@@ -3702,8 +4410,8 @@ mod tests {
             let mut gram_matrix =
                 Tensor::<Scalar::SpatialResult>::full(&[num_vectors, num_vectors], Scalar::SpatialResult::one())
                     .unwrap();
-            let stream = CpuStream::default();
-            stream.scope(|scope| vectors.euclideans_symmetric_into_on(&mut gram_matrix, scope)).unwrap();
+            let stream = CPUStream::default();
+            stream.scope(|scope| vectors.euclideans_symmetric_into_on(&mut gram_matrix, &mut [], scope)).unwrap();
             assert_eq!(gram_matrix.shape(), &[num_vectors, num_vectors]);
             let gram_values = gram_matrix.as_slice();
             for i in 0..num_vectors {
@@ -3864,7 +4572,7 @@ mod tests {
     #[test]
     fn spatials_verbs_on_a_stream_match() {
         init_thread();
-        fn check<V: Gpu>(unified: UnifiedAllocator<'_, V>) {
+        fn check<V: GPU>(unified: UnifiedAllocator<'_, V>) {
             let stream = unified.stream();
             let (rows, columns, depth) = (33, 17, 64);
             let values: Vec<f32> = (0..rows * depth).map(|i| (i % 7) as f32 - 3.0).collect();
@@ -3882,14 +4590,14 @@ mod tests {
                 }
             };
             let mut found = Tensor::<f64, _>::full_in(&[rows, columns], f64::NAN, unified).unwrap();
-            stream.scope(|scope| queries.angulars_packed_into_on(&packed, &mut found, scope)).unwrap();
+            stream.scope(|scope| queries.angulars_packed_into_on(&packed, &mut found, &mut [], scope)).unwrap();
             check(
                 found.as_slice(),
                 queries.angulars_packed(&plain).unwrap().as_slice(),
                 columns,
                 "angulars_packed_into_on",
             );
-            stream.scope(|scope| queries.euclideans_packed_into_on(&packed, &mut found, scope)).unwrap();
+            stream.scope(|scope| queries.euclideans_packed_into_on(&packed, &mut found, &mut [], scope)).unwrap();
             check(
                 found.as_slice(),
                 queries.euclideans_packed(&plain).unwrap().as_slice(),
@@ -3897,14 +4605,14 @@ mod tests {
                 "euclideans_packed_into_on",
             );
             let mut found = Tensor::<f64, _>::full_in(&[rows, rows], f64::NAN, unified).unwrap();
-            stream.scope(|scope| queries.angulars_symmetric_into_on(&mut found, scope)).unwrap();
+            stream.scope(|scope| queries.angulars_symmetric_into_on(&mut found, &mut [], scope)).unwrap();
             check(
                 found.as_slice(),
                 queries.angulars_symmetric().unwrap().as_slice(),
                 rows,
                 "angulars_symmetric_into_on",
             );
-            stream.scope(|scope| queries.euclideans_symmetric_into_on(&mut found, scope)).unwrap();
+            stream.scope(|scope| queries.euclideans_symmetric_into_on(&mut found, &mut [], scope)).unwrap();
             check(
                 found.as_slice(),
                 queries.euclideans_symmetric().unwrap().as_slice(),

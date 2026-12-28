@@ -28,14 +28,6 @@ extern "C" NUMKONG_API nk_status_t nk_stream_init_rocm(nk_size_t ordinal, nk_str
 }
 extern "C" NUMKONG_API void nk_stream_free_rocm(nk_stream_t stream) { nk_stream_free_rocm_(stream); }
 
-extern "C" NUMKONG_API nk_status_t nk_memory_allocate_unified_rocm(nk_size_t bytes, void **pointer,
-                                                                   nk_stream_t stream) {
-    return nk_memory_allocate_unified_rocm_(bytes, pointer, stream);
-}
-extern "C" NUMKONG_API void nk_memory_free_unified_rocm(void *pointer, nk_size_t bytes, nk_stream_t stream) {
-    nk_unused_(bytes);
-    nk_memory_free_unified_rocm_(pointer, stream);
-}
 extern "C" NUMKONG_API nk_status_t nk_memory_copy_rocm(void *target, void const *source, nk_size_t bytes,
                                                        nk_stream_t stream) {
     return nk_memory_copy_rocm_(target, source, bytes, stream);

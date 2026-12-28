@@ -59,7 +59,7 @@ test("Distance from itself", () => {
   assertAlmostEqual(numkong.angular(f64s, f64s), 0.0, 0.01);
 
   const f32sNormalized = new Float32Array([1 / Math.sqrt(14), 2 / Math.sqrt(14), 3 / Math.sqrt(14)]);
-  assertAlmostEqual(numkong.inner(f32sNormalized, f32sNormalized), 1.0, 0.01);
+  assertAlmostEqual(numkong.dot(f32sNormalized, f32sNormalized), 1.0, 0.01);
 
   const f32sHistogram = new Float32Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
   assertAlmostEqual(numkong.kullbackleibler(f32sHistogram, f32sHistogram), 0.0, 0.01);
@@ -135,22 +135,22 @@ test("Euclidean Distance", () => {
   assertAlmostEqual(numkong.euclidean(i8sOne, i8sTwo), 5.2, 0.01);
 });
 
-test("Inner Product", () => {
+test("Dot Product", () => {
   const f64sOne = new Float64Array([1.0, 2.0, 3.0]);
   const f64sTwo = new Float64Array([4.0, 5.0, 6.0]);
-  assertAlmostEqual(numkong.inner(f64sOne, f64sTwo), 32.0, 0.01);
+  assertAlmostEqual(numkong.dot(f64sOne, f64sTwo), 32.0, 0.01);
 
   const f32sOne = new Float32Array([1.0, 2.0, 3.0]);
   const f32sTwo = new Float32Array([4.0, 5.0, 6.0]);
-  assertAlmostEqual(numkong.inner(f32sOne, f32sTwo), 32.0, 0.01);
+  assertAlmostEqual(numkong.dot(f32sOne, f32sTwo), 32.0, 0.01);
 
   const u8sOne = new Uint8Array([1, 2, 3]);
   const u8sTwo = new Uint8Array([4, 5, 6]);
-  assertAlmostEqual(numkong.inner(u8sOne, u8sTwo), 32.0, 0.01);
+  assertAlmostEqual(numkong.dot(u8sOne, u8sTwo), 32.0, 0.01);
 
   const i8sOne = new Int8Array([1, 2, 3]);
   const i8sTwo = new Int8Array([4, 5, 6]);
-  assertAlmostEqual(numkong.inner(i8sOne, i8sTwo), 32.0, 0.01);
+  assertAlmostEqual(numkong.dot(i8sOne, i8sTwo), 32.0, 0.01);
 });
 
 test("Angular Distance", () => {

@@ -611,7 +611,7 @@ METAL_TOLERANCES = {
 """The widest gap to the serial kernels; RMSD's root turns float32 rounding near zero into about 2e-3."""
 
 
-def metal_operands(generator: np.random.Generator, kind: str, stream: int | None = None):
+def metal_operands(generator: np.random.Generator, kind: str, stream: nk.Stream | None = None):
     """Unified float16 packs of `kind`'s clouds on Metal, their heap source, and a Metal output of `[3,3]`."""
     gpu = nk.capabilities_enabled_metal(0)
     points = (11, 11, 11) if kind == "rmsds" else (6, 11, 17)
@@ -621,7 +621,7 @@ def metal_operands(generator: np.random.Generator, kind: str, stream: int | None
     return gpu, heap, heap.copy(gpu, stream=stream), distances
 
 
-def metal_call_arguments(kind: str, packs: nk.ShapesPackedMatrix, gpu, stream: int | None = None) -> dict:
+def metal_call_arguments(kind: str, packs: nk.ShapesPackedMatrix, gpu, stream: nk.Stream | None = None) -> dict:
     """The `workspace=` a Metal transport kind needs, in unified memory, or nothing."""
     sizes = {
         "wassersteinprocrustes": nk.wassersteinprocrustes_packed_workspace,
@@ -629,7 +629,7 @@ def metal_call_arguments(kind: str, packs: nk.ShapesPackedMatrix, gpu, stream: i
     }
     if kind not in sizes:
         return {}
-    bytes_needed = sizes[kind](packs, packs, capabilities=gpu).fastest_bytes
+    bytes_needed = sizes[kind](packs, packs, capabilities=gpu).device.fastest_bytes
     return {"workspace": nk.zeros(bytes_needed, dtype="uint8").copy(capabilities=gpu, stream=stream)}
 
 
@@ -695,7 +695,7 @@ def test_metal_rotations_superpose(kind: str, np_rng: np.random.Generator):
 def test_metal_stream_joins_and_keeps_borrows(np_rng: np.random.Generator):
     """`nk.synchronize` waits for a stream of its own, whose packs and outputs may die before it does."""
     gpu = nk.capabilities_enabled_metal(0)
-    stream = nk.stream_init_metal(0)
+    stream = nk.Stream.metal(0)
     _, heap, packs, out = metal_operands(np_rng, "chamfers", stream=stream)
     expected = np.asarray(nk.chamfers_packed(heap, heap, capabilities=nk.Capability.SERIAL))
     np.asarray(out).fill(-1.0)
@@ -710,7 +710,6 @@ def test_metal_stream_joins_and_keeps_borrows(np_rng: np.random.Generator):
     gc.collect()
     nk.synchronize(gpu, stream=stream)
     assert_allclose(np.asarray(out), expected, atol=METAL_TOLERANCES["chamfers"])
-    nk.stream_free_metal(stream)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -797,12 +796,12 @@ def test_workspace_matches_the_allocated_one(capabilities, kind: str, threads: i
     record = getattr(nk, f"{kind}_packed_workspace")(a, b, threads=threads, capabilities=capabilities)
     assert isinstance(record, nk.Workspace)
     expected = np.asarray(packed(a, b, threads=threads, capabilities=capabilities))
-    for size in (record.smallest_bytes, record.fastest_bytes):
+    for size in (record.device.smallest_bytes, record.device.fastest_bytes):
         workspace = np.zeros(size, dtype=np.uint8)
         distances = np.asarray(packed(a, b, workspace=workspace, threads=threads, capabilities=capabilities))
         assert_allclose(distances, expected)
-    if record.smallest_bytes:
-        short = np.zeros(record.smallest_bytes - 1, dtype=np.uint8)
+    if record.device.smallest_bytes:
+        short = np.zeros(record.device.smallest_bytes - 1, dtype=np.uint8)
         with pytest.raises(ValueError, match="workspace needs at least"):
             packed(a, b, workspace=short, threads=threads, capabilities=capabilities)
 
@@ -818,17 +817,19 @@ def test_gpu_workspace_matches_the_allocated_one(kind: str, np_rng: np.random.Ge
     packed = getattr(nk, f"{kind}_packed")
     record = getattr(nk, f"{kind}_packed_workspace")(packs, packs, capabilities=GPU)
     outs = [nk.zeros((3, 3), dtype="float64").copy(capabilities=GPU) for _ in range(2)]
-    workspace = nk.zeros((max(record.fastest_bytes, 1),), dtype="uint8").copy(capabilities=GPU)
+    workspace = nk.zeros((max(record.device.fastest_bytes, 1),), dtype="uint8").copy(capabilities=GPU)
     packed(packs, packs, out=outs[0], workspace=workspace, capabilities=GPU)
     packed(packs, packs, out=outs[1], capabilities=GPU)
     nk.synchronize(GPU)
     assert_allclose(np.asarray(outs[0]), np.asarray(outs[1]), atol=1e-9, rtol=1e-6)
-    if record.smallest_bytes:
-        short = nk.zeros((record.smallest_bytes - 1,), dtype="uint8").copy(capabilities=GPU)
+    if record.device.smallest_bytes:
+        short = nk.zeros((record.device.smallest_bytes - 1,), dtype="uint8").copy(capabilities=GPU)
         with pytest.raises(ValueError, match="workspace needs at least"):
             packed(packs, packs, out=outs[0], workspace=short, capabilities=GPU)
         with pytest.raises(ValueError, match="workspace on a GPU"):
-            packed(packs, packs, out=outs[0], workspace=np.zeros(record.fastest_bytes, np.uint8), capabilities=GPU)
+            packed(
+                packs, packs, out=outs[0], workspace=np.zeros(record.device.fastest_bytes, np.uint8), capabilities=GPU
+            )
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

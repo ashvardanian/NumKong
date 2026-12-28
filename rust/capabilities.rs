@@ -20,15 +20,15 @@
 //!
 //! - [`Capability`]: One capability — NEON, Skylake, Hopper, etc.
 //! - [`Stream`]: The queue of one [`Vendor`]'s device, which [`Stream::scope`] joins so verbs can
-//!   stay safe, as [`CpuStream`], [`CudaStream`], [`HipStream`] or [`MetalStream`]
+//!   stay safe, as [`CPUStream`], [`CUDAStream`], [`HIPStream`] or [`MetalStream`]
 //! - [`Scope`]: The span of such a body, which the safe `_on` verbs queue on
-//! - [`CudaUnifiedAllocator`]: Memory the host and the device of a stream both address
-//! - [`CudaPinnedAllocator`], [`CudaDeviceAllocator`]: Host memory that device copies without
+//! - [`CUDAUnifiedAllocator`]: Memory the host and the device of a stream both address
+//! - [`CUDAPinnedAllocator`], [`CUDADeviceAllocator`]: Host memory that device copies without
 //!   staging, and memory only it addresses, which [`Scope::copy`] moves between
-//! - `Hip` and `Metal` twins of the three, each on streams of its own vendor alone
-//! - [`PackAllocator`]: What a pack lives in, whose stream decides the layout, over the blocks of a
-//!   [`BlockAllocator`]
-//! - [`Status`]: What a C call reports
+//! - `HIP` and `Metal` twins of the three, each on streams of its own vendor alone
+//! - [`StreamAllocator`]: What a pack lives in, whose stream decides the layout, over the blocks of
+//!   a [`BlockAllocator`]
+//! - [`Error`]: What every fallible call reports, its [`Status`] numbered as C numbers it
 //!
 //! File: rust/capabilities.rs
 //! Author: Ash Vardanian
@@ -44,7 +44,7 @@ use core::{
     ptr::NonNull,
 };
 
-use crate::tensor::{AllocError, Allocator, Error, Global};
+use crate::tensor::{AllocError, Allocator, Global};
 
 #[allow(non_camel_case_types)]
 pub(crate) type nk_capability_t = u64;
@@ -78,20 +78,14 @@ unsafe extern "C" {
     fn nk_capabilities_detected_cuda(ordinal: nk_size_t, capabilities: *mut nk_capability_t) -> nk_status_t;
     fn nk_capabilities_compiled_cuda(ordinal: nk_size_t, capabilities: *mut nk_capability_t) -> nk_status_t;
     fn nk_capabilities_enabled_cuda(ordinal: nk_size_t, capabilities: *mut nk_capability_t) -> nk_status_t;
-    fn nk_stream_init_cuda(ordinal: nk_size_t, stream: *mut *mut c_void) -> nk_status_t;
-    fn nk_stream_free_cuda(stream: *mut c_void);
     fn nk_count_devices_rocm(count: *mut nk_size_t) -> nk_status_t;
     fn nk_capabilities_detected_rocm(ordinal: nk_size_t, capabilities: *mut nk_capability_t) -> nk_status_t;
     fn nk_capabilities_compiled_rocm(ordinal: nk_size_t, capabilities: *mut nk_capability_t) -> nk_status_t;
     fn nk_capabilities_enabled_rocm(ordinal: nk_size_t, capabilities: *mut nk_capability_t) -> nk_status_t;
-    fn nk_stream_init_rocm(ordinal: nk_size_t, stream: *mut *mut c_void) -> nk_status_t;
-    fn nk_stream_free_rocm(stream: *mut c_void);
     fn nk_count_devices_metal(count: *mut nk_size_t) -> nk_status_t;
     fn nk_capabilities_detected_metal(ordinal: nk_size_t, capabilities: *mut nk_capability_t) -> nk_status_t;
     fn nk_capabilities_compiled_metal(ordinal: nk_size_t, capabilities: *mut nk_capability_t) -> nk_status_t;
     fn nk_capabilities_enabled_metal(ordinal: nk_size_t, capabilities: *mut nk_capability_t) -> nk_status_t;
-    fn nk_stream_init_metal(ordinal: nk_size_t, stream: *mut *mut c_void) -> nk_status_t;
-    fn nk_stream_free_metal(stream: *mut c_void);
     fn nk_allocator_init_unified_best(allocator: *mut nk_allocator_t, capabilities: nk_capability_t) -> nk_status_t;
     fn nk_allocator_init_device_best(allocator: *mut nk_allocator_t, capabilities: nk_capability_t) -> nk_status_t;
     fn nk_allocator_init_pinned_best(allocator: *mut nk_allocator_t, capabilities: nk_capability_t) -> nk_status_t;
@@ -107,17 +101,15 @@ unsafe extern "C" {
     fn nk_status_name(status: nk_status_t) -> *const c_char;
 }
 
-/// What a NumKong call reports, C's `nk_status_t`, each variant holding the header's value.
+/// What an [`Error`] reports: C's `nk_status_t`, each variant holding the header's value.
 ///
-/// Zero is success, and a negative value means the call wrote nothing. A code the header this crate
-/// was built from does not list, like the positive values C reserves for results written with a
-/// caveat, reads as [`Status::Unrecognized`].
+/// A negative value means the call wrote nothing. A code the header this crate was built from does
+/// not list, like the positive values C reserves for results written with a caveat, reads as
+/// [`Status::Unrecognized`], and success is the `Ok` side of [`Result`].
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Status {
-    /// `nk_success_k`: scheduled, or finished, without error.
-    Success = 0,
     /// `nk_bad_alloc_k`: the queue could not take more memory, or record another block.
     BadAlloc = -10,
     /// `nk_unexpected_dimensions_k`: operand shapes contradict each other.
@@ -143,8 +135,7 @@ pub enum Status {
 
 impl Status {
     /// Every variant C defines, which a raw code is matched against.
-    const LISTED: [Status; 10] = [
-        Status::Success,
+    const LISTED: [Status; 9] = [
         Status::BadAlloc,
         Status::UnexpectedDimensions,
         Status::MissingGpu,
@@ -169,18 +160,49 @@ impl fmt::Display for Status {
     }
 }
 
+/// Every failure a NumKong call reports, from shape checks in this crate to a kernel's status.
+///
+/// Messages are static, so nothing allocates on the failure path.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub struct Error {
+    /// The failure's identity, shared by every binding of the library.
+    pub status: Status,
+    /// This crate's detail when it refused the call itself, else empty.
+    pub message: &'static str,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.message {
+            "" => fmt::Display::fmt(&self.status, f),
+            message => write!(f, "{}: {message}", self.status),
+        }
+    }
+}
+
+impl core::error::Error for Error {}
+
+/// The result of every fallible call in this crate.
+pub type Result<Value> = core::result::Result<Value, Error>;
+
+/// Reports a call this crate refused before it reached the library.
+pub(crate) fn fail(status: Status, message: &'static str) -> Error {
+    Error { status, message }
+}
+
 /// Reads the `nk_status_t` a C call returns, matching it against [`Status`] rather than
 /// transmuting, so a code the header does not list never lands in an enum it isn't a variant of.
 pub(crate) trait StatusCode {
     /// `Ok(())` on success, so a method returning `Result` returns the status through `?`.
-    fn check(self) -> Result<(), Error>;
+    fn check(self) -> Result<()>;
 }
 
 impl StatusCode for nk_status_t {
-    fn check(self) -> Result<(), Error> {
-        match Status::from_code(self) {
-            Status::Success => Ok(()),
-            status => Err(Error::KernelFailed { status }),
+    fn check(self) -> Result<()> {
+        match self {
+            0 => Ok(()),
+            code => Err(fail(Status::from_code(code), "")),
         }
     }
 }
@@ -193,8 +215,8 @@ pub(crate) struct WorkerStatus(core::sync::atomic::AtomicI32);
 #[cfg(feature = "parallel")]
 impl WorkerStatus {
     /// Keeps the status of a kernel call that failed.
-    pub(crate) fn record(&self, result: Result<(), Error>) {
-        if let Err(Error::KernelFailed { status }) = result {
+    pub(crate) fn record(&self, result: Result<()>) {
+        if let Err(Error { status, .. }) = result {
             self.0.store(status as nk_status_t, core::sync::atomic::Ordering::Relaxed);
         }
     }
@@ -207,7 +229,7 @@ impl WorkerStatus {
     }
 
     /// `Ok(())` unless a worker recorded a failure.
-    pub(crate) fn check(&self) -> Result<(), Error> {
+    pub(crate) fn check(&self) -> Result<()> {
         self.0.load(core::sync::atomic::Ordering::Relaxed).check()
     }
 }
@@ -466,30 +488,30 @@ impl Capabilities {
     /// Sets up the calling thread for the CPU kernels in this set, usually
     /// [`Capabilities::enabled_cpu`]: AMX tile permission on x86 Linux, fused BF16 dots on Arm.
     /// Call it once per thread before using those kernels; it is idempotent.
-    pub fn configure_thread_cpu(self) -> Result<(), Error> {
+    pub fn configure_thread_cpu(self) -> Result<()> {
         unsafe { nk_configure_thread_cpu(self.0) }.check()
     }
 
     /// How many CUDA devices this process sees, zero without the runtime or without its kernels.
-    pub fn count_devices_cuda() -> Result<usize, Error> {
+    pub fn count_devices_cuda() -> Result<usize> {
         let mut count: nk_size_t = 0;
         // C reports an empty runtime as `nk_missing_gpu_k`, which for a count means zero.
         match unsafe { nk_count_devices_cuda(&mut count) }.check() {
-            Err(Error::KernelFailed { status: Status::MissingGpu }) => Ok(0),
+            Err(Error { status: Status::MissingGpu, .. }) => Ok(0),
             result => result.map(|()| count),
         }
     }
 
     /// Capabilities CUDA device `ordinal` supports, by the runtime's own numbering, whether or not
     /// their kernels were compiled in.
-    pub fn detected_cuda(ordinal: usize) -> Result<Self, Error> {
+    pub fn detected_cuda(ordinal: usize) -> Result<Self> {
         let mut capabilities: nk_capability_t = 0;
         unsafe { nk_capabilities_detected_cuda(ordinal, &mut capabilities) }.check()?;
         Ok(Capabilities(capabilities))
     }
 
     /// CUDA capabilities this binary holds code for that CUDA device `ordinal` runs.
-    pub fn compiled_cuda(ordinal: usize) -> Result<Self, Error> {
+    pub fn compiled_cuda(ordinal: usize) -> Result<Self> {
         let mut capabilities: nk_capability_t = 0;
         unsafe { nk_capabilities_compiled_cuda(ordinal, &mut capabilities) }.check()?;
         Ok(Capabilities(capabilities))
@@ -497,67 +519,67 @@ impl Capabilities {
 
     /// The mask CUDA device `ordinal` dispatches with: [`Capabilities::detected_cuda`] &
     /// [`Capabilities::compiled_cuda`].
-    pub fn enabled_cuda(ordinal: usize) -> Result<Self, Error> {
+    pub fn enabled_cuda(ordinal: usize) -> Result<Self> {
         let mut capabilities: nk_capability_t = 0;
         unsafe { nk_capabilities_enabled_cuda(ordinal, &mut capabilities) }.check()?;
         Ok(Capabilities(capabilities))
     }
 
     /// [`Capabilities::count_devices_cuda`], for ROCm.
-    pub fn count_devices_rocm() -> Result<usize, Error> {
+    pub fn count_devices_rocm() -> Result<usize> {
         let mut count: nk_size_t = 0;
         match unsafe { nk_count_devices_rocm(&mut count) }.check() {
-            Err(Error::KernelFailed { status: Status::MissingGpu }) => Ok(0),
+            Err(Error { status: Status::MissingGpu, .. }) => Ok(0),
             result => result.map(|()| count),
         }
     }
 
     /// [`Capabilities::detected_cuda`], for ROCm.
-    pub fn detected_rocm(ordinal: usize) -> Result<Self, Error> {
+    pub fn detected_rocm(ordinal: usize) -> Result<Self> {
         let mut capabilities: nk_capability_t = 0;
         unsafe { nk_capabilities_detected_rocm(ordinal, &mut capabilities) }.check()?;
         Ok(Capabilities(capabilities))
     }
 
     /// [`Capabilities::compiled_cuda`], for ROCm.
-    pub fn compiled_rocm(ordinal: usize) -> Result<Self, Error> {
+    pub fn compiled_rocm(ordinal: usize) -> Result<Self> {
         let mut capabilities: nk_capability_t = 0;
         unsafe { nk_capabilities_compiled_rocm(ordinal, &mut capabilities) }.check()?;
         Ok(Capabilities(capabilities))
     }
 
     /// [`Capabilities::enabled_cuda`], for ROCm.
-    pub fn enabled_rocm(ordinal: usize) -> Result<Self, Error> {
+    pub fn enabled_rocm(ordinal: usize) -> Result<Self> {
         let mut capabilities: nk_capability_t = 0;
         unsafe { nk_capabilities_enabled_rocm(ordinal, &mut capabilities) }.check()?;
         Ok(Capabilities(capabilities))
     }
 
     /// [`Capabilities::count_devices_cuda`], for Metal, whose devices count in system order.
-    pub fn count_devices_metal() -> Result<usize, Error> {
+    pub fn count_devices_metal() -> Result<usize> {
         let mut count: nk_size_t = 0;
         match unsafe { nk_count_devices_metal(&mut count) }.check() {
-            Err(Error::KernelFailed { status: Status::MissingGpu }) => Ok(0),
+            Err(Error { status: Status::MissingGpu, .. }) => Ok(0),
             result => result.map(|()| count),
         }
     }
 
     /// [`Capabilities::detected_cuda`], for Metal.
-    pub fn detected_metal(ordinal: usize) -> Result<Self, Error> {
+    pub fn detected_metal(ordinal: usize) -> Result<Self> {
         let mut capabilities: nk_capability_t = 0;
         unsafe { nk_capabilities_detected_metal(ordinal, &mut capabilities) }.check()?;
         Ok(Capabilities(capabilities))
     }
 
     /// [`Capabilities::compiled_cuda`], for Metal.
-    pub fn compiled_metal(ordinal: usize) -> Result<Self, Error> {
+    pub fn compiled_metal(ordinal: usize) -> Result<Self> {
         let mut capabilities: nk_capability_t = 0;
         unsafe { nk_capabilities_compiled_metal(ordinal, &mut capabilities) }.check()?;
         Ok(Capabilities(capabilities))
     }
 
     /// [`Capabilities::enabled_cuda`], for Metal.
-    pub fn enabled_metal(ordinal: usize) -> Result<Self, Error> {
+    pub fn enabled_metal(ordinal: usize) -> Result<Self> {
         let mut capabilities: nk_capability_t = 0;
         unsafe { nk_capabilities_enabled_metal(ordinal, &mut capabilities) }.check()?;
         Ok(Capabilities(capabilities))
@@ -566,7 +588,7 @@ impl Capabilities {
 
 /// Sets up the calling thread for the enabled CPU capabilities, as every parallel worker must.
 #[cfg(any(test, feature = "parallel"))]
-pub(crate) fn configure_cpu_thread() -> Result<(), Error> {
+pub(crate) fn configure_cpu_thread() -> Result<()> {
     Capabilities::enabled_cpu().configure_thread_cpu()
 }
 
@@ -595,91 +617,150 @@ pub struct Workspace {
 }
 
 mod sealed {
-    use super::{Capabilities, Error, c_void, nk_size_t, nk_status_t};
+    use super::{Capabilities, Result, c_void, nk_size_t, nk_status_t};
 
-    /// What releases a vendor's streams, nothing on the CPU.
-    pub trait Vendor {
-        const FREE: Option<unsafe extern "C" fn(*mut c_void)>;
-    }
+    pub trait Vendor {}
 
     /// What makes a stream on a vendor's device and reports the mask it dispatches with.
-    pub trait Gpu {
-        const ENABLED: fn(usize) -> Result<Capabilities, Error>;
+    pub trait Device {
+        const ENABLED: fn(usize) -> Result<Capabilities>;
         const INIT: unsafe extern "C" fn(nk_size_t, *mut *mut c_void) -> nk_status_t;
+        const FREE: unsafe extern "C" fn(*mut c_void);
     }
 }
 
-/// Whose device a [`Stream`] queues on: [`Cpu`], or one of the [`Gpu`] vendors.
+/// Whose device a [`Stream`] queues on: [`CPU`], or one of the [`GPU`] vendors.
 pub trait Vendor: Copy + sealed::Vendor {
     /// The baseline every stream of the vendor carries.
     const CAPABILITY: Capability;
 }
 
 /// A [`Vendor`] whose devices have streams and memory of their own.
-pub trait Gpu: Vendor + sealed::Gpu {}
+pub trait GPU: Vendor + sealed::Device {}
 
 /// The host's [`Vendor`], which runs every verb at once.
 #[derive(Clone, Copy, Debug)]
-pub struct Cpu;
-/// NVIDIA's [`Vendor`].
-#[derive(Clone, Copy, Debug)]
-pub struct Cuda;
-/// AMD's [`Vendor`].
-#[derive(Clone, Copy, Debug)]
-pub struct Hip;
-/// Apple's [`Vendor`].
-#[derive(Clone, Copy, Debug)]
-pub struct Metal;
+pub struct CPU;
 
-impl Vendor for Cpu {
+impl Vendor for CPU {
     const CAPABILITY: Capability = Capability::Serial;
 }
 
-impl Vendor for Cuda {
-    const CAPABILITY: Capability = Capability::Cuda;
-}
+impl sealed::Vendor for CPU {}
 
-impl Vendor for Hip {
-    const CAPABILITY: Capability = Capability::Rocm;
-}
+#[cfg(any(test, feature = "std"))]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+pub use vendors::*;
 
-impl Vendor for Metal {
-    const CAPABILITY: Capability = Capability::Metal;
-}
+/// The GPU vendors, whose runtimes need `std`.
+#[cfg(any(test, feature = "std"))]
+mod vendors {
+    use super::*;
 
-impl Gpu for Cuda {}
-impl Gpu for Hip {}
-impl Gpu for Metal {}
+    unsafe extern "C" {
+        fn nk_stream_init_cuda(ordinal: nk_size_t, stream: *mut *mut c_void) -> nk_status_t;
+        fn nk_stream_free_cuda(stream: *mut c_void);
+        fn nk_stream_init_rocm(ordinal: nk_size_t, stream: *mut *mut c_void) -> nk_status_t;
+        fn nk_stream_free_rocm(stream: *mut c_void);
+        fn nk_stream_init_metal(ordinal: nk_size_t, stream: *mut *mut c_void) -> nk_status_t;
+        fn nk_stream_free_metal(stream: *mut c_void);
+    }
 
-impl sealed::Vendor for Cpu {
-    const FREE: Option<unsafe extern "C" fn(*mut c_void)> = None;
-}
+    /// NVIDIA's [`Vendor`].
+    #[derive(Clone, Copy, Debug)]
+    pub struct CUDA;
+    /// AMD's [`Vendor`].
+    #[derive(Clone, Copy, Debug)]
+    pub struct HIP;
+    /// Apple's [`Vendor`].
+    #[derive(Clone, Copy, Debug)]
+    pub struct Metal;
 
-impl sealed::Vendor for Cuda {
-    const FREE: Option<unsafe extern "C" fn(*mut c_void)> = Some(nk_stream_free_cuda);
-}
+    /// [`Stream`] on CUDA.
+    ///
+    /// # Example
+    /// ```
+    /// use numkong::{Capabilities, CUDAStream};
+    ///
+    /// // A vendor with no devices fails with `Status::MissingGpu`.
+    /// for ordinal in 0..Capabilities::count_devices_cuda()? {
+    ///     let stream = CUDAStream::new(ordinal)?;
+    ///     stream.synchronize()?;
+    /// }
+    /// # Ok::<(), numkong::Error>(())
+    /// ```
+    pub type CUDAStream = Stream<CUDA>;
+    /// [`Stream`] on ROCm.
+    pub type HIPStream = Stream<HIP>;
+    /// [`Stream`] on Metal.
+    pub type MetalStream = Stream<Metal>;
 
-impl sealed::Vendor for Hip {
-    const FREE: Option<unsafe extern "C" fn(*mut c_void)> = Some(nk_stream_free_rocm);
-}
+    /// [`DeviceAllocator`] on CUDA.
+    pub type CUDADeviceAllocator<'stream> = DeviceAllocator<'stream, CUDA>;
+    /// [`PinnedAllocator`] on CUDA.
+    pub type CUDAPinnedAllocator<'stream> = PinnedAllocator<'stream, CUDA>;
+    /// [`UnifiedAllocator`] on CUDA.
+    ///
+    /// # Example
+    /// ```
+    /// use numkong::{CUDAStream, CUDAUnifiedAllocator, Tensor};
+    ///
+    /// let Ok(stream) = CUDAStream::new(0) else { return Ok(()) };
+    /// let ones = Tensor::<f32, _>::ones_in(&[4, 4], CUDAUnifiedAllocator::new(&stream)?)?;
+    /// assert_eq!(*ones.flat(15_usize)?, 1.0);
+    /// # Ok::<(), numkong::Error>(())
+    /// ```
+    pub type CUDAUnifiedAllocator<'stream> = UnifiedAllocator<'stream, CUDA>;
+    /// [`DeviceAllocator`] on ROCm.
+    pub type HIPDeviceAllocator<'stream> = DeviceAllocator<'stream, HIP>;
+    /// [`PinnedAllocator`] on ROCm.
+    pub type HIPPinnedAllocator<'stream> = PinnedAllocator<'stream, HIP>;
+    /// [`UnifiedAllocator`] on ROCm.
+    pub type HIPUnifiedAllocator<'stream> = UnifiedAllocator<'stream, HIP>;
+    /// [`DeviceAllocator`] on Metal.
+    pub type MetalDeviceAllocator<'stream> = DeviceAllocator<'stream, Metal>;
+    /// [`PinnedAllocator`] on Metal.
+    pub type MetalPinnedAllocator<'stream> = PinnedAllocator<'stream, Metal>;
+    /// [`UnifiedAllocator`] on Metal.
+    pub type MetalUnifiedAllocator<'stream> = UnifiedAllocator<'stream, Metal>;
 
-impl sealed::Vendor for Metal {
-    const FREE: Option<unsafe extern "C" fn(*mut c_void)> = Some(nk_stream_free_metal);
-}
+    impl Vendor for CUDA {
+        const CAPABILITY: Capability = Capability::Cuda;
+    }
 
-impl sealed::Gpu for Cuda {
-    const ENABLED: fn(usize) -> Result<Capabilities, Error> = Capabilities::enabled_cuda;
-    const INIT: unsafe extern "C" fn(nk_size_t, *mut *mut c_void) -> nk_status_t = nk_stream_init_cuda;
-}
+    impl Vendor for HIP {
+        const CAPABILITY: Capability = Capability::Rocm;
+    }
 
-impl sealed::Gpu for Hip {
-    const ENABLED: fn(usize) -> Result<Capabilities, Error> = Capabilities::enabled_rocm;
-    const INIT: unsafe extern "C" fn(nk_size_t, *mut *mut c_void) -> nk_status_t = nk_stream_init_rocm;
-}
+    impl Vendor for Metal {
+        const CAPABILITY: Capability = Capability::Metal;
+    }
 
-impl sealed::Gpu for Metal {
-    const ENABLED: fn(usize) -> Result<Capabilities, Error> = Capabilities::enabled_metal;
-    const INIT: unsafe extern "C" fn(nk_size_t, *mut *mut c_void) -> nk_status_t = nk_stream_init_metal;
+    impl GPU for CUDA {}
+    impl GPU for HIP {}
+    impl GPU for Metal {}
+
+    impl sealed::Vendor for CUDA {}
+    impl sealed::Vendor for HIP {}
+    impl sealed::Vendor for Metal {}
+
+    impl sealed::Device for CUDA {
+        const ENABLED: fn(usize) -> Result<Capabilities> = Capabilities::enabled_cuda;
+        const INIT: unsafe extern "C" fn(nk_size_t, *mut *mut c_void) -> nk_status_t = nk_stream_init_cuda;
+        const FREE: unsafe extern "C" fn(*mut c_void) = nk_stream_free_cuda;
+    }
+
+    impl sealed::Device for HIP {
+        const ENABLED: fn(usize) -> Result<Capabilities> = Capabilities::enabled_rocm;
+        const INIT: unsafe extern "C" fn(nk_size_t, *mut *mut c_void) -> nk_status_t = nk_stream_init_rocm;
+        const FREE: unsafe extern "C" fn(*mut c_void) = nk_stream_free_rocm;
+    }
+
+    impl sealed::Device for Metal {
+        const ENABLED: fn(usize) -> Result<Capabilities> = Capabilities::enabled_metal;
+        const INIT: unsafe extern "C" fn(nk_size_t, *mut *mut c_void) -> nk_status_t = nk_stream_init_metal;
+        const FREE: unsafe extern "C" fn(*mut c_void) = nk_stream_free_metal;
+    }
 }
 
 /// A stream of one vendor's device, where verbs and allocators queue work: a `cudaStream_t`, a
@@ -687,56 +768,59 @@ impl sealed::Gpu for Metal {
 ///
 /// # Example
 /// ```
-/// use numkong::{Capabilities, CpuStream, CudaStream};
+/// use numkong::CPUStream;
 ///
-/// let cpu = CpuStream::default();
+/// let cpu = CPUStream::default();
 /// assert!(cpu.as_raw().is_null());
-///
-/// // A vendor with no devices fails with `Status::MissingGpu`.
-/// for ordinal in 0..Capabilities::count_devices_cuda()? {
-///     let stream = CudaStream::new(ordinal)?;
-///     stream.synchronize()?;
-/// }
+/// cpu.synchronize()?;
 /// # Ok::<(), numkong::Error>(())
 /// ```
 #[derive(Debug)]
-pub struct Stream<V: Vendor = Cpu> {
+pub struct Stream<V: Vendor = CPU> {
     capabilities: Capabilities,
     handle: *mut c_void,
+    /// Empty when the caller owns the handle.
+    free: Option<unsafe extern "C" fn(*mut c_void)>,
     vendor: PhantomData<V>,
 }
 
 /// [`Stream`] on the CPU.
-pub type CpuStream = Stream<Cpu>;
-/// [`Stream`] on CUDA.
-pub type CudaStream = Stream<Cuda>;
-/// [`Stream`] on ROCm.
-pub type HipStream = Stream<Hip>;
-/// [`Stream`] on Metal.
-pub type MetalStream = Stream<Metal>;
-
+pub type CPUStream = Stream<CPU>;
 // C calls enter the device the handle names, or the caller's for null (`nk_device_enter_cuda_`).
 unsafe impl<V: Vendor> Send for Stream<V> {}
 // The CPU's handle is always null, so threads share nothing through it.
-unsafe impl Sync for Stream<Cpu> {}
+unsafe impl Sync for Stream<CPU> {}
 
-impl Default for Stream<Cpu> {
+impl Default for Stream<CPU> {
     /// The CPU's stream, dispatching with whatever [`Capabilities::enabled_cpu`] holds.
     fn default() -> Self {
-        Stream { capabilities: Capabilities::CPUS, handle: core::ptr::null_mut(), vendor: PhantomData }
+        Stream { capabilities: Capabilities::CPUS, handle: core::ptr::null_mut(), free: None, vendor: PhantomData }
     }
 }
 
-impl<V: Gpu> Stream<V> {
+impl<V: GPU> Stream<V> {
     /// A new stream on device `ordinal` of the vendor, dispatching with the mask enabled there, and
     /// freed on drop.
     ///
     /// Fails with [`Status::MissingGpu`] past the last device or where this build lacks the vendor.
-    pub fn new(ordinal: usize) -> Result<Self, Error> {
+    pub fn new(ordinal: usize) -> Result<Self> {
         let capabilities = V::ENABLED(ordinal)?;
         let mut handle = core::ptr::null_mut();
         unsafe { V::INIT(ordinal, &mut handle) }.check()?;
-        Ok(Stream { capabilities, handle, vendor: PhantomData })
+        Ok(Stream { capabilities, handle, free: Some(V::FREE), vendor: PhantomData })
+    }
+
+    /// Borrows `vendor_stream`, a `cudaStream_t`, a `hipStream_t` or an `id<MTLCommandQueue>` the
+    /// caller made on device `ordinal` and keeps owning, dispatching with the mask enabled there.
+    ///
+    /// Fails like [`Stream::new`]. A null `vendor_stream` is the default queue of the thread's
+    /// current device, so device `ordinal` must be current wherever the stream is used.
+    ///
+    /// # Safety
+    /// `vendor_stream` must be null or a live stream of the vendor on device `ordinal`, and outlive
+    /// the result.
+    pub unsafe fn adopt(ordinal: usize, vendor_stream: *mut c_void) -> Result<Self> {
+        Ok(Stream { capabilities: V::ENABLED(ordinal)?, handle: vendor_stream, free: None, vendor: PhantomData })
     }
 }
 
@@ -750,7 +834,7 @@ impl<V: Vendor> Stream<V> {
     /// a `cudaStream_t`, a `hipStream_t` or an `id<MTLCommandQueue>`, null on the CPU, and outlive
     /// the result.
     pub unsafe fn from_raw(capabilities: Capabilities, handle: *mut c_void) -> ManuallyDrop<Self> {
-        ManuallyDrop::new(Stream { capabilities, handle, vendor: PhantomData })
+        ManuallyDrop::new(Stream { capabilities, handle, free: None, vendor: PhantomData })
     }
 
     /// The capabilities every consumer of this stream dispatches with.
@@ -765,61 +849,67 @@ impl<V: Vendor> Stream<V> {
 
     /// Waits for everything queued on this stream, after which whatever its verbs wrote is readable
     /// from the host. The CPU has nothing to wait for.
-    pub fn synchronize(&self) -> Result<(), Error> {
+    pub fn synchronize(&self) -> Result<()> {
         unsafe { nk_stream_synchronize_best(self.capabilities.0, self.handle) }.check()
     }
 
     /// Runs `body`, whose verbs queue on this stream, then joins the stream, even when `body` fails
-    /// or unwinds, and reports the first failure, the body's or the join's.
+    /// or unwinds, and reports the body's failure.
     ///
     /// A verb borrows what it reads and writes for the whole scope, so none of it can be touched
     /// before the join.
+    /// A join that fails aborts the process, as the device may still write what the scope borrowed.
     ///
     /// # Example
     /// ```
-    /// use numkong::{CpuStream, ShapesPackedMatrix};
+    /// use numkong::{CPUStream, ShapesPackedMatrix};
     ///
     /// let triangle = [[1.0_f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     /// let packs = ShapesPackedMatrix::new(&triangle, &[0, 3])?;
     /// let mut distances = [1.0_f64; 1];
-    /// CpuStream::default().scope(|scope| packs.rmsds_into_on(&packs, &mut distances, scope))?;
+    /// CPUStream::default().scope(|scope| packs.rmsds_into_on(&packs, &mut distances, scope))?;
     /// assert!(distances[0] < 1e-6);
     /// # Ok::<(), numkong::Error>(())
     /// ```
     pub fn scope<'env, Output>(
         &'env self,
-        body: impl for<'scope> FnOnce(&'scope Scope<'scope, 'env, V>) -> Result<Output, Error>,
-    ) -> Result<Output, Error> {
-        let join_on_unwind = JoinOnUnwind(self);
+        body: impl for<'scope> FnOnce(&'scope Scope<'scope, 'env, V>) -> Result<Output>,
+    ) -> Result<Output> {
+        let join = JoinOnDrop(self);
         let output = body(&Scope { stream: self, scope: PhantomData });
-        core::mem::forget(join_on_unwind);
-        let joined = self.synchronize();
-        let output = output?;
-        joined.map(|()| output)
+        drop(join);
+        output
     }
 }
 
 impl<V: Vendor> Drop for Stream<V> {
     fn drop(&mut self) {
-        if let Some(free) = V::FREE {
+        if let Some(free) = self.free {
             unsafe { free(self.handle) };
         }
     }
 }
 
-/// Joins a stream when dropped, which a [`Stream::scope`] body lets happen only by unwinding.
-struct JoinOnUnwind<'stream, V: Vendor>(&'stream Stream<V>);
+/// Joins a stream when dropped, at the end of a [`Stream::scope`] or while its body unwinds.
+struct JoinOnDrop<'stream, V: Vendor>(&'stream Stream<V>);
 
-impl<V: Vendor> Drop for JoinOnUnwind<'_, V> {
+impl<V: Vendor> Drop for JoinOnDrop<'_, V> {
     fn drop(&mut self) {
-        let _ = self.0.synchronize();
+        if self.0.synchronize().is_err() {
+            abort_unjoined()
+        }
     }
+}
+
+/// Aborts even without `std`, as no panic unwinds out of an `extern "C"` function.
+extern "C" fn abort_unjoined() -> ! {
+    panic!("the device may still write what the scope borrowed")
 }
 
 /// The span of a [`Stream::scope`] body, which every `_on` verb takes to queue on that stream.
 ///
 /// A verb borrows what it reads and writes for `'scope`, which ends only once the stream is joined.
-pub struct Scope<'scope, 'env: 'scope, V: Vendor = Cpu> {
+pub struct Scope<'scope, 'env: 'scope, V: Vendor = CPU> {
     stream: &'env Stream<V>,
     scope: PhantomData<&'scope mut &'scope ()>,
 }
@@ -836,162 +926,155 @@ impl<V: Vendor> Scope<'_, '_, V> {
     /// # Safety
     /// Both ranges must be valid for `bytes` and disjoint. Keep both alive and the source
     /// unchanged, and leave the target alone on the host, until the stream is joined.
-    pub unsafe fn copy(&self, target: *mut u8, source: *const u8, bytes: usize) -> Result<(), Error> {
+    pub unsafe fn copy(&self, target: *mut u8, source: *const u8, bytes: usize) -> Result<()> {
         let (capabilities, stream) = (self.stream.capabilities.0, self.stream.handle);
         unsafe { nk_memory_copy_best(target.cast(), source.cast(), bytes, capabilities, stream) }.check()
     }
 }
 
-/// The policy of `init` for the device of `stream`, refused where this build lacks the vendor.
-fn policy_of(init: AllocatorInit, stream: &Stream<impl Gpu>) -> Result<nk_allocator_t, Error> {
-    let mut policy = nk_allocator_t { allocate: None, free: None, handle: core::ptr::null_mut() };
-    unsafe { init(&mut policy, stream.capabilities.0) }.check()?;
-    Ok(policy)
+/// One kind of memory of the device of a stream: what the allocators below hand out.
+#[derive(Clone, Copy, Debug)]
+struct StreamMemory<'stream, V: GPU> {
+    stream: &'stream Stream<V>,
+    policy: nk_allocator_t,
 }
 
-/// A block of `layout` from `policy`, on the device of `stream`, refused when it is aligned less
-/// strictly than `layout` asks.
-fn allocate_from(
-    policy: &nk_allocator_t,
-    stream: &Stream<impl Gpu>,
-    layout: Layout,
-) -> Result<NonNull<[u8]>, AllocError> {
-    if layout.size() == 0 {
-        let dangling = NonNull::new(core::ptr::without_provenance_mut(layout.align())).ok_or(AllocError)?;
-        return Ok(NonNull::slice_from_raw_parts(dangling, 0));
+impl<'stream, V: GPU> StreamMemory<'stream, V> {
+    fn new(init: AllocatorInit, stream: &'stream Stream<V>) -> Result<Self> {
+        let mut policy = nk_allocator_t { allocate: None, free: None, handle: core::ptr::null_mut() };
+        unsafe { init(&mut policy, stream.capabilities.0) }.check()?;
+        Ok(StreamMemory { stream, policy })
     }
-    let (allocate, free) = policy.allocate.zip(policy.free).ok_or(AllocError)?;
-    let block = NonNull::new(unsafe { allocate(layout.size(), policy.handle, stream.handle) }.cast::<u8>())
-        .ok_or(AllocError)?;
-    if block.as_ptr().addr() % layout.align() != 0 {
-        unsafe { free(block.as_ptr().cast(), layout.size(), policy.handle, stream.handle) };
-        return Err(AllocError);
-    }
-    Ok(NonNull::slice_from_raw_parts(block, layout.size()))
-}
 
-/// Returns a block of [`allocate_from`] with the same `policy`, `stream` and `layout`.
-unsafe fn deallocate_from(policy: &nk_allocator_t, stream: &Stream<impl Gpu>, block: NonNull<u8>, layout: Layout) {
-    if let Some(free) = policy.free.filter(|_| layout.size() > 0) {
-        unsafe { free(block.as_ptr().cast(), layout.size(), policy.handle, stream.handle) };
+    fn allocate(&self, layout: Layout) -> core::result::Result<NonNull<[u8]>, AllocError> {
+        if layout.size() == 0 {
+            let dangling = NonNull::new(core::ptr::without_provenance_mut(layout.align())).ok_or(AllocError)?;
+            return Ok(NonNull::slice_from_raw_parts(dangling, 0));
+        }
+        let (allocate, free) = self.policy.allocate.zip(self.policy.free).ok_or(AllocError)?;
+        let block = unsafe { allocate(layout.size(), self.policy.handle, self.stream.handle) }.cast::<u8>();
+        let block = NonNull::new(block).ok_or(AllocError)?;
+        if block.as_ptr().addr() % layout.align() != 0 {
+            unsafe { free(block.as_ptr().cast(), layout.size(), self.policy.handle, self.stream.handle) };
+            return Err(AllocError);
+        }
+        Ok(NonNull::slice_from_raw_parts(block, layout.size()))
+    }
+
+    /// # Safety
+    /// `block` must come from [`StreamMemory::allocate`] with the same `layout`.
+    unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
+        if let Some(free) = self.policy.free.filter(|_| layout.size() > 0) {
+            unsafe { free(block.as_ptr().cast(), layout.size(), self.policy.handle, self.stream.handle) };
+        }
     }
 }
 
 /// Memory the host and the device of one stream both address, for the operands and outputs of its
 /// verbs: managed memory on CUDA and ROCm, and a shared buffer on Metal.
 ///
-/// # Example
-/// ```
-/// use numkong::{CudaStream, CudaUnifiedAllocator, Tensor};
-///
-/// let Ok(stream) = CudaStream::new(0) else { return Ok(()) };
-/// let ones = Tensor::<f32, _>::ones_in(&[4, 4], CudaUnifiedAllocator::new(&stream)?)?;
-/// assert_eq!(*ones.flat(15_usize)?, 1.0);
-/// # Ok::<(), numkong::Error>(())
-/// ```
 /// Like the other two kinds, it never takes the stream of another vendor:
 /// ```compile_fail,E0308
-/// use numkong::{CudaStream, HipUnifiedAllocator};
+/// use numkong::{GPU, Stream, capabilities::UnifiedAllocator};
 ///
-/// let stream = CudaStream::new(0).unwrap();
-/// let unified = HipUnifiedAllocator::new(&stream).unwrap();
+/// fn mix<V: GPU, Other: GPU>(stream: &Stream<V>) {
+///     UnifiedAllocator::<Other>::new(stream).unwrap();
+/// }
 /// ```
 #[derive(Clone, Copy, Debug)]
-pub struct UnifiedAllocator<'stream, V: Gpu> {
-    stream: &'stream Stream<V>,
-    policy: nk_allocator_t,
+pub struct UnifiedAllocator<'stream, V: GPU> {
+    memory: StreamMemory<'stream, V>,
 }
 
-impl<'stream, V: Gpu> UnifiedAllocator<'stream, V> {
+impl<'stream, V: GPU> UnifiedAllocator<'stream, V> {
     /// Allocates on `stream`, or fails with [`Status::MissingGpu`] where this build lacks the
     /// vendor.
-    pub fn new(stream: &'stream Stream<V>) -> Result<Self, Error> {
-        Ok(Self { stream, policy: policy_of(nk_allocator_init_unified_best, stream)? })
+    pub fn new(stream: &'stream Stream<V>) -> Result<Self> {
+        Ok(Self { memory: StreamMemory::new(nk_allocator_init_unified_best, stream)? })
     }
 }
 
-unsafe impl<V: Gpu> Allocator for UnifiedAllocator<'_, V> {
-    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        allocate_from(&self.policy, self.stream, layout)
+unsafe impl<V: GPU> Allocator for UnifiedAllocator<'_, V> {
+    fn allocate(&self, layout: Layout) -> core::result::Result<NonNull<[u8]>, AllocError> {
+        self.memory.allocate(layout)
     }
 
     unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
-        unsafe { deallocate_from(&self.policy, self.stream, block, layout) }
+        unsafe { self.memory.deallocate(block, layout) }
     }
 }
 
-unsafe impl<V: Gpu> PackAllocator for UnifiedAllocator<'_, V> {
+unsafe impl<V: GPU> StreamAllocator for UnifiedAllocator<'_, V> {
     type Vendor = V;
 
     fn stream(&self) -> &Stream<V> {
-        self.stream
+        self.memory.stream
     }
 }
 
 /// Host memory the device of one stream copies from and to without staging, for the host side of
 /// [`Scope::copy`]: page-locked blocks on CUDA and ROCm, and a shared buffer on Metal.
 #[derive(Clone, Copy, Debug)]
-pub struct PinnedAllocator<'stream, V: Gpu> {
-    stream: &'stream Stream<V>,
-    policy: nk_allocator_t,
+pub struct PinnedAllocator<'stream, V: GPU> {
+    memory: StreamMemory<'stream, V>,
 }
 
-impl<'stream, V: Gpu> PinnedAllocator<'stream, V> {
+impl<'stream, V: GPU> PinnedAllocator<'stream, V> {
     /// Allocates on `stream`, or fails with [`Status::MissingGpu`] where this build lacks the
     /// vendor.
-    pub fn new(stream: &'stream Stream<V>) -> Result<Self, Error> {
-        Ok(Self { stream, policy: policy_of(nk_allocator_init_pinned_best, stream)? })
+    pub fn new(stream: &'stream Stream<V>) -> Result<Self> {
+        Ok(Self { memory: StreamMemory::new(nk_allocator_init_pinned_best, stream)? })
     }
 }
 
-unsafe impl<V: Gpu> Allocator for PinnedAllocator<'_, V> {
-    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        allocate_from(&self.policy, self.stream, layout)
+unsafe impl<V: GPU> Allocator for PinnedAllocator<'_, V> {
+    fn allocate(&self, layout: Layout) -> core::result::Result<NonNull<[u8]>, AllocError> {
+        self.memory.allocate(layout)
     }
 
     unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
-        unsafe { deallocate_from(&self.policy, self.stream, block, layout) }
+        unsafe { self.memory.deallocate(block, layout) }
     }
 }
 
-unsafe impl<V: Gpu> PackAllocator for PinnedAllocator<'_, V> {
+unsafe impl<V: GPU> StreamAllocator for PinnedAllocator<'_, V> {
     type Vendor = V;
 
     fn stream(&self) -> &Stream<V> {
-        self.stream
+        self.memory.stream
     }
 }
 
 /// Memory only the device of one stream addresses, for operands its verbs read and write and
 /// [`Scope::copy`] fills: device-local blocks on CUDA and ROCm, and a shared buffer on Metal. The
-/// host never reads or writes it, so it backs packs as a [`PackAllocator`], but no host container,
-/// as it isn't an [`Allocator`]:
+/// host never reads or writes it, so it backs packs as a [`StreamAllocator`], but no host
+/// container, as it isn't an [`Allocator`]:
 /// ```compile_fail,E0277
-/// use numkong::{CudaDeviceAllocator, CudaStream, Tensor};
+/// use numkong::{GPU, Tensor, capabilities::DeviceAllocator};
 ///
-/// let stream = CudaStream::new(0).unwrap();
-/// let zeros = Tensor::<f32, _>::zeros_in(&[4, 4], CudaDeviceAllocator::new(&stream).unwrap());
+/// fn fill<V: GPU>(memory: DeviceAllocator<'_, V>) {
+///     Tensor::<f32, _>::zeros_in(&[4, 4], memory).unwrap();
+/// }
 /// ```
 #[derive(Clone, Copy, Debug)]
-pub struct DeviceAllocator<'stream, V: Gpu> {
-    stream: &'stream Stream<V>,
-    policy: nk_allocator_t,
+pub struct DeviceAllocator<'stream, V: GPU> {
+    memory: StreamMemory<'stream, V>,
 }
 
-impl<'stream, V: Gpu> DeviceAllocator<'stream, V> {
+impl<'stream, V: GPU> DeviceAllocator<'stream, V> {
     /// Allocates on `stream`, or fails with [`Status::MissingGpu`] where this build lacks the
     /// vendor, or for a null stream, which every free would make wait for the whole device.
-    pub fn new(stream: &'stream Stream<V>) -> Result<Self, Error> {
+    pub fn new(stream: &'stream Stream<V>) -> Result<Self> {
         if stream.handle.is_null() {
-            return Err(Error::KernelFailed { status: Status::MissingGpu });
+            return Err(fail(Status::MissingGpu, "a null stream names no device"));
         }
-        Ok(Self { stream, policy: policy_of(nk_allocator_init_device_best, stream)? })
+        Ok(Self { memory: StreamMemory::new(nk_allocator_init_device_best, stream)? })
     }
 
     /// A block of `layout` on the device of the stream, refused when it is aligned less strictly
     /// than `layout` asks.
-    pub fn allocate(&self, layout: Layout) -> Result<NonNull<u8>, AllocError> {
-        allocate_from(&self.policy, self.stream, layout).map(NonNull::cast)
+    pub fn allocate(&self, layout: Layout) -> core::result::Result<NonNull<u8>, AllocError> {
+        self.memory.allocate(layout).map(NonNull::cast)
     }
 
     /// Returns a block of [`DeviceAllocator::allocate`].
@@ -1000,60 +1083,41 @@ impl<'stream, V: Gpu> DeviceAllocator<'stream, V> {
     /// `block` must come from this allocator with the same `layout`, and the work queued on it must
     /// have ended.
     pub unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
-        unsafe { deallocate_from(&self.policy, self.stream, block, layout) }
+        unsafe { self.memory.deallocate(block, layout) }
     }
 }
 
-unsafe impl<V: Gpu> BlockAllocator for DeviceAllocator<'_, V> {
-    fn allocate_block(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        allocate_from(&self.policy, self.stream, layout)
+unsafe impl<V: GPU> BlockAllocator for DeviceAllocator<'_, V> {
+    fn allocate_block(&self, layout: Layout) -> core::result::Result<NonNull<[u8]>, AllocError> {
+        self.memory.allocate(layout)
     }
 
     unsafe fn deallocate_block(&self, block: NonNull<u8>, layout: Layout) {
         unsafe { self.deallocate(block, layout) }
     }
 
-    unsafe fn copy_block(&self, target: NonNull<u8>, source: *const u8, bytes: usize) -> Result<(), Error> {
-        self.stream.scope(|scope| unsafe { scope.copy(target.as_ptr(), source, bytes) })
+    unsafe fn copy_block(&self, target: NonNull<u8>, source: *const u8, bytes: usize) -> Result<()> {
+        self.memory.stream.scope(|scope| unsafe { scope.copy(target.as_ptr(), source, bytes) })
     }
 }
 
-unsafe impl<V: Gpu> PackAllocator for DeviceAllocator<'_, V> {
+unsafe impl<V: GPU> StreamAllocator for DeviceAllocator<'_, V> {
     type Vendor = V;
 
     fn stream(&self) -> &Stream<V> {
-        self.stream
+        self.memory.stream
     }
 }
 
-/// [`DeviceAllocator`] on CUDA.
-pub type CudaDeviceAllocator<'stream> = DeviceAllocator<'stream, Cuda>;
-/// [`PinnedAllocator`] on CUDA.
-pub type CudaPinnedAllocator<'stream> = PinnedAllocator<'stream, Cuda>;
-/// [`UnifiedAllocator`] on CUDA.
-pub type CudaUnifiedAllocator<'stream> = UnifiedAllocator<'stream, Cuda>;
-/// [`DeviceAllocator`] on ROCm.
-pub type HipDeviceAllocator<'stream> = DeviceAllocator<'stream, Hip>;
-/// [`PinnedAllocator`] on ROCm.
-pub type HipPinnedAllocator<'stream> = PinnedAllocator<'stream, Hip>;
-/// [`UnifiedAllocator`] on ROCm.
-pub type HipUnifiedAllocator<'stream> = UnifiedAllocator<'stream, Hip>;
-/// [`DeviceAllocator`] on Metal.
-pub type MetalDeviceAllocator<'stream> = DeviceAllocator<'stream, Metal>;
-/// [`PinnedAllocator`] on Metal.
-pub type MetalPinnedAllocator<'stream> = PinnedAllocator<'stream, Metal>;
-/// [`UnifiedAllocator`] on Metal.
-pub type MetalUnifiedAllocator<'stream> = UnifiedAllocator<'stream, Metal>;
-
 /// Blocks a pack can fill: those of any [`Allocator`], or memory only a device addresses, like that
-/// of a [`CudaDeviceAllocator`].
+/// of a [`CUDADeviceAllocator`].
 ///
 /// # Safety
 /// Blocks must keep the contract of [`Allocator`], but the host may only touch them through
 /// [`copy_block`](Self::copy_block).
 pub unsafe trait BlockAllocator {
     /// A block of at least `layout`, as [`Allocator::allocate`] hands out.
-    fn allocate_block(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError>;
+    fn allocate_block(&self, layout: Layout) -> core::result::Result<NonNull<[u8]>, AllocError>;
 
     /// Returns a block.
     ///
@@ -1065,14 +1129,14 @@ pub unsafe trait BlockAllocator {
     ///
     /// # Safety
     /// Both ranges must be valid for `bytes` and disjoint.
-    unsafe fn copy_block(&self, target: NonNull<u8>, source: *const u8, bytes: usize) -> Result<(), Error>;
+    unsafe fn copy_block(&self, target: NonNull<u8>, source: *const u8, bytes: usize) -> Result<()>;
 
     /// Moves a block into a larger one, keeping its bytes.
     ///
     /// # Safety
     /// As [`Allocator::grow`], once the work queued on `block` has ended.
-    unsafe fn grow_block(&self, block: NonNull<u8>, old: Layout, new: Layout) -> Result<NonNull<[u8]>, Error> {
-        let grown = self.allocate_block(new).map_err(|_| Error::AllocationFailed)?;
+    unsafe fn grow_block(&self, block: NonNull<u8>, old: Layout, new: Layout) -> Result<NonNull<[u8]>> {
+        let grown = self.allocate_block(new).map_err(|_| fail(Status::BadAlloc, "no memory for the block"))?;
         if let Err(error) = unsafe { self.copy_block(grown.cast(), block.as_ptr(), old.size()) } {
             unsafe { self.deallocate_block(grown.cast(), new) };
             return Err(error);
@@ -1083,7 +1147,7 @@ pub unsafe trait BlockAllocator {
 }
 
 unsafe impl<Host: Allocator> BlockAllocator for Host {
-    fn allocate_block(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+    fn allocate_block(&self, layout: Layout) -> core::result::Result<NonNull<[u8]>, AllocError> {
         self.allocate(layout)
     }
 
@@ -1091,27 +1155,27 @@ unsafe impl<Host: Allocator> BlockAllocator for Host {
         unsafe { self.deallocate(block, layout) }
     }
 
-    unsafe fn copy_block(&self, target: NonNull<u8>, source: *const u8, bytes: usize) -> Result<(), Error> {
+    unsafe fn copy_block(&self, target: NonNull<u8>, source: *const u8, bytes: usize) -> Result<()> {
         unsafe { target.as_ptr().copy_from_nonoverlapping(source, bytes) };
         Ok(())
     }
 
     // An arena extends its latest block in place, where a copy into another never could
-    unsafe fn grow_block(&self, block: NonNull<u8>, old: Layout, new: Layout) -> Result<NonNull<[u8]>, Error> {
-        unsafe { self.grow(block, old, new) }.map_err(|_| Error::AllocationFailed)
+    unsafe fn grow_block(&self, block: NonNull<u8>, old: Layout, new: Layout) -> Result<NonNull<[u8]>> {
+        unsafe { self.grow(block, old, new) }.map_err(|_| fail(Status::BadAlloc, "no memory for the block"))
     }
 }
 
 /// Memory of one stream, whose capabilities decide the layout of the packs in it. A verb takes only
 /// the packs of its own vendor, those of [`Global`] on the CPU.
 ///
-/// An arena on the heap holds packs once it implements this with [`Cpu`] and the stream of
+/// An arena on the heap holds packs once it implements this with [`CPU`] and the stream of
 /// [`Global`].
 ///
 /// # Safety
 /// The device of [`stream`](Self::stream) must reach every block, and the stream's capabilities
 /// must never change.
-pub unsafe trait PackAllocator: BlockAllocator {
+pub unsafe trait StreamAllocator: BlockAllocator {
     /// Whose kernels read the packs.
     type Vendor: Vendor;
 
@@ -1119,12 +1183,12 @@ pub unsafe trait PackAllocator: BlockAllocator {
     fn stream(&self) -> &Stream<Self::Vendor>;
 }
 
-unsafe impl PackAllocator for Global {
-    type Vendor = Cpu;
+unsafe impl StreamAllocator for Global {
+    type Vendor = CPU;
 
-    fn stream(&self) -> &Stream<Cpu> {
-        static CPU: CpuStream =
-            Stream { capabilities: Capabilities::CPUS, handle: core::ptr::null_mut(), vendor: PhantomData };
+    fn stream(&self) -> &Stream<CPU> {
+        static CPU: CPUStream =
+            Stream { capabilities: Capabilities::CPUS, handle: core::ptr::null_mut(), free: None, vendor: PhantomData };
         &CPU
     }
 }
@@ -1170,26 +1234,28 @@ impl fmt::Display for Capability {
     }
 }
 
-/// Runs a test on unified memory of the first GPU, as its vendor's instance, and nothing without
-/// one.
+/// Runs a test on unified memory of the first GPU, as its vendor's instance, or skips it.
 #[cfg(test)]
 pub(crate) fn on_first_gpu(
-    cuda: impl FnOnce(CudaUnifiedAllocator<'_>),
-    hip: impl FnOnce(HipUnifiedAllocator<'_>),
+    cuda: impl FnOnce(CUDAUnifiedAllocator<'_>),
+    hip: impl FnOnce(HIPUnifiedAllocator<'_>),
     metal: impl FnOnce(MetalUnifiedAllocator<'_>),
 ) {
-    if let Ok(stream) = CudaStream::new(0) {
+    if let Ok(stream) = CUDAStream::new(0) {
         cuda(UnifiedAllocator::new(&stream).unwrap());
-    } else if let Ok(stream) = HipStream::new(0) {
+    } else if let Ok(stream) = HIPStream::new(0) {
         hip(UnifiedAllocator::new(&stream).unwrap());
     } else if let Ok(stream) = MetalStream::new(0) {
         metal(UnifiedAllocator::new(&stream).unwrap());
+    } else {
+        crate::testing::skipped("no GPU");
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::status_of;
 
     #[test]
     fn capability_names_match_the_c_table() {
@@ -1259,10 +1325,10 @@ mod tests {
 
     /// One vendor's producers: its count, detected, compiled and enabled queries.
     type Producers = (
-        fn() -> Result<usize, Error>,
-        fn(usize) -> Result<Capabilities, Error>,
-        fn(usize) -> Result<Capabilities, Error>,
-        fn(usize) -> Result<Capabilities, Error>,
+        fn() -> Result<usize>,
+        fn(usize) -> Result<Capabilities>,
+        fn(usize) -> Result<Capabilities>,
+        fn(usize) -> Result<Capabilities>,
     );
 
     const GPU_PRODUCERS: [Producers; 3] = [
@@ -1310,7 +1376,7 @@ mod tests {
     fn allocators_follow_their_vendor() {
         use crate::tensor::Tensor;
 
-        fn check<V: Gpu>(count: Result<usize, Error>) {
+        fn check<V: GPU>(count: Result<usize>) {
             // Null, so the vendor's default stream, which works only with a device
             let gpu = unsafe { Stream::<V>::from_raw(V::CAPABILITY.into(), core::ptr::null_mut()) };
             let present = count.unwrap() != 0;
@@ -1319,11 +1385,10 @@ mod tests {
             assert_eq!(zeros.is_ok(), present);
             assert_eq!(gpu.synchronize().is_ok(), present);
             // It names no device to free behind
-            let missing_gpu = Some(Error::KernelFailed { status: Status::MissingGpu });
-            assert_eq!(DeviceAllocator::new(&gpu).err(), missing_gpu);
+            assert_eq!(status_of(DeviceAllocator::new(&gpu)), Some(Status::MissingGpu));
         }
-        check::<Cuda>(Capabilities::count_devices_cuda());
-        check::<Hip>(Capabilities::count_devices_rocm());
+        check::<CUDA>(Capabilities::count_devices_cuda());
+        check::<HIP>(Capabilities::count_devices_rocm());
         check::<Metal>(Capabilities::count_devices_metal());
     }
 
@@ -1331,7 +1396,7 @@ mod tests {
     /// once it joins.
     #[test]
     fn copies_round_trip_through_device_memory() {
-        fn check<V: Gpu>(unified: UnifiedAllocator<'_, V>) {
+        fn check<V: GPU>(unified: UnifiedAllocator<'_, V>) {
             let stream = unified.stream();
             let (pinned, on_device) = (PinnedAllocator::new(stream).unwrap(), DeviceAllocator::new(stream).unwrap());
             let mut sent = Vec::new_in(pinned);
@@ -1353,17 +1418,15 @@ mod tests {
 
     #[test]
     fn streams_follow_their_vendor() {
-        fn check<V: Gpu>(count: Result<usize, Error>) {
+        fn check<V: GPU>(count: Result<usize>) {
             let count = count.unwrap();
-            let past_the_last = Err(Error::KernelFailed { status: Status::MissingGpu });
-            assert_eq!(Stream::<V>::new(count).map(|_| ()), past_the_last);
+            assert_eq!(status_of(Stream::<V>::new(count)), Some(Status::MissingGpu));
+            let adopted = unsafe { Stream::<V>::adopt(count, core::ptr::null_mut()) };
+            assert_eq!(status_of(adopted), Some(Status::MissingGpu));
             let gpu = V::CAPABILITY.into();
             if count == 0 {
                 let null = unsafe { Stream::<V>::from_raw(gpu, core::ptr::null_mut()) };
-                assert_eq!(null.scope(|_| Ok(())), past_the_last);
-                // The body's failure outranks the join's
-                let refused: Result<(), Error> = Err(Error::KernelFailed { status: Status::Misaligned });
-                assert_eq!(null.scope(|_| refused.clone()), refused);
+                assert_eq!(status_of(null.synchronize()), Some(Status::MissingGpu));
                 return;
             }
             // A borrowed handle outlives its wrapper, which never frees it
@@ -1371,12 +1434,14 @@ mod tests {
             {
                 let borrowed = unsafe { Stream::<V>::from_raw(gpu, owner.as_raw()) };
                 assert_eq!(borrowed.synchronize(), Ok(()));
+                let adopted = unsafe { Stream::<V>::adopt(0, owner.as_raw()) }.unwrap();
+                assert_eq!(adopted.capabilities(), owner.capabilities());
             }
             assert_eq!(owner.synchronize(), Ok(()));
         }
-        assert_eq!(CpuStream::default().scope(|scope| Ok(scope.stream().as_raw().is_null())), Ok(true));
-        check::<Cuda>(Capabilities::count_devices_cuda());
-        check::<Hip>(Capabilities::count_devices_rocm());
+        assert_eq!(CPUStream::default().scope(|scope| Ok(scope.stream().as_raw().is_null())), Ok(true));
+        check::<CUDA>(Capabilities::count_devices_cuda());
+        check::<HIP>(Capabilities::count_devices_rocm());
         check::<Metal>(Capabilities::count_devices_metal());
     }
 
@@ -1384,14 +1449,15 @@ mod tests {
     fn statuses_read_their_c_codes() {
         let (success, missing_kernel): (nk_status_t, nk_status_t) = (0, -19);
         assert_eq!(success.check(), Ok(()));
-        assert_eq!(missing_kernel.check(), Err(Error::KernelFailed { status: Status::MissingKernel }));
-        assert_eq!((-23 as nk_status_t).check(), Err(Error::KernelFailed { status: Status::Unsupported }));
+        assert_eq!(status_of(missing_kernel.check()), Some(Status::MissingKernel));
+        assert_eq!(status_of((-23 as nk_status_t).check()), Some(Status::Unsupported));
         // A code the header does not list, like a positive caveat, is a failure named as such.
         let unlisted: [nk_status_t; 2] = [1, -1];
         for code in unlisted {
-            assert_eq!(code.check(), Err(Error::KernelFailed { status: Status::Unrecognized }));
+            assert_eq!(status_of(code.check()), Some(Status::Unrecognized));
         }
         assert_eq!(Status::Unrecognized.to_string(), "an unrecognized status");
+        assert_eq!(fail(Status::BadAlloc, "no room").to_string(), format!("{}: no room", Status::BadAlloc));
     }
 
     /// A stream moved into a spawned thread runs a verb there and is freed there.
@@ -1399,10 +1465,10 @@ mod tests {
     fn streams_run_verbs_on_the_thread_they_move_to() {
         use crate::ShapesPackedMatrix;
 
-        let Ok(stream) = CudaStream::new(0) else { return crate::testing::skipped("no CUDA device") };
+        let Ok(stream) = CUDAStream::new(0) else { return crate::testing::skipped("no CUDA device") };
         let worker = std::thread::spawn(move || {
             let triangle = [[1.0_f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-            let unified = CudaUnifiedAllocator::new(&stream)?;
+            let unified = CUDAUnifiedAllocator::new(&stream)?;
             let packs = ShapesPackedMatrix::new_in(&triangle, &[0, 3], unified)?;
             let mut distances = Vec::new_in(unified);
             distances.resize(1, f64::NAN);

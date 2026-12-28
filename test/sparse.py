@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test sparse operations: nk.sparse_dot, nk.intersect.
+"""Test sparse operations: nk.sparse_dot, nk.sparse_intersect.
 
 Covers: float32/bfloat16 values with uint32/uint16 indices.
 Baselines: manual weighted intersection, NumPy intersect1d.
@@ -35,8 +35,8 @@ if numpy_available:
     import numpy as np
 
 
-def baseline_intersect(x, y, dtype=None):
-    """Count of shared indices in NumPy, the reference for `nk.intersect`."""
+def baseline_sparse_intersect(x, y, dtype=None):
+    """Count of shared indices in NumPy, the reference for `nk.sparse_intersect`."""
     return len(np.intersect1d(x, y))
 
 
@@ -50,7 +50,7 @@ def baseline_sparse_dot(a_idx, a_val, b_idx, b_val):
 
 
 KERNELS_SPARSE: dict[str, tuple[Callable, Callable, None]] = {
-    "intersect": (baseline_intersect, nk.intersect, None),
+    "sparse_intersect": (baseline_sparse_intersect, nk.sparse_intersect, None),
     "sparse_dot": (baseline_sparse_dot, nk.sparse_dot, None),
 }
 
@@ -101,14 +101,14 @@ def test_sparse_dot_matches_the_weighted_intersection(
 @pytest.mark.parametrize("dtype", ["uint64", "uint32", "uint16"])
 @pytest.mark.parametrize("first_length_bound", [10, 100, 1000])
 @pytest.mark.parametrize("second_length_bound", [10, 100, 1000])
-def test_intersect_matches_numpy_intersect1d(
+def test_sparse_intersect_matches_numpy_intersect1d(
     capabilities,
     dtype: str,
     first_length_bound: int,
     second_length_bound: int,
     np_rng: np.random.Generator,
 ):
-    """Compares the nk.intersect() function with numpy.intersect1d."""
+    """Compares the nk.sparse_intersect() function with numpy.intersect1d."""
     a_length = np_rng.integers(1, first_length_bound)
     b_length = np_rng.integers(1, second_length_bound)
     a = np_rng.integers(first_length_bound * 2, size=a_length, dtype=dtype)
@@ -117,7 +117,7 @@ def test_intersect_matches_numpy_intersect1d(
     a = np.unique(a)
     b = np.unique(b)
 
-    baseline_kernel, simd_kernel, _ = KERNELS_SPARSE["intersect"]
+    baseline_kernel, simd_kernel, _ = KERNELS_SPARSE["sparse_intersect"]
     expected = baseline_kernel(a, b)
     result = simd_kernel(a, b, capabilities=capabilities)
 

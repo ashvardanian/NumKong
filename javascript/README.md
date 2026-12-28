@@ -129,13 +129,12 @@ npm run test:wasm:emscripten
 Dot products are separate from distances because dtype tagging and low-precision storage matter more here.
 
 ```ts
-import { dot, inner } from "numkong";
+import { dot } from "numkong";
 
 const a = new Float32Array([1, 2, 3]);
 const b = new Float32Array([4, 5, 6]);
 
 console.log(dot(a, b));
-console.log(inner(a, b)); // alias for ecosystem familiarity
 ```
 
 For non-native numeric layouts, pass an explicit `DType` or wrap the storage in a typed NumKong view.
@@ -272,9 +271,10 @@ Owned `Vector` and `Matrix` are fixed-capacity resizable.
 `reserve(elements)` may allocate a new `ArrayBuffer` to grow, which __invalidates__ any `TypedArray` or `row()` handed out earlier.
 `clear()` empties the length while keeping capacity.
 
-In WebAssembly `dotsPack` returns a `WasmDotsPackedMatrix` on the module's heap, and the kernels read it there without a copy.
+In WebAssembly a `DotsPackedMatrix` lives on the module's heap instead, and the kernels read it there without a copy.
 `dispose()` frees it at once, and later calls with it throw.
-A `DotsPackedMatrix` from an `ArrayBuffer` works there too, copied in on each call.
+`new DotsPackedMatrix(buffer, dtype)` takes the bytes of an earlier pack in both runtimes, copied onto the heap once in WebAssembly.
+A WebAssembly call that cannot allocate its heap throws a `RangeError`.
 
 ## Runtime Dispatch
 
@@ -300,7 +300,7 @@ console.log(metal.capabilitiesEnabled & Capability.gpus);
 
 `capabilitiesDetected` describes the machine and says nothing about whether a kernel was compiled in, so a prebuild whose ISA probes failed still reports your CPU's full feature set while containing no SIMD kernels at all.
 The enabled set always keeps the `serial` fallback, and the binding keeps no mask of its own: every kernel call passes `Capability.cpus`, which the library clamps to the enabled set.
-`Capability` maps each lowercase capability name, like `haswell`, `neon`, `v128relaxed` or `ampere`, to its bit, and is built at load from the C library's own names; `cpus`, `devices` and `any` group them.
+`Capability` maps each lowercase capability name, like `haswell`, `neon`, `v128relaxed` or `ampere`, to its bit, and is built at load from the C library's own names; `cpus`, `gpus` and `any` group them.
 `Device.count` answers zero for a GPU kind this machine or build lacks, as a WASM module does for all of them.
 
 The exact bitmask depends on whether you are running the native addon or a WASM runtime.

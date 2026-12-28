@@ -94,7 +94,7 @@ static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *
         else if (PyUnicode_CompareWithASCIIString(key, "out") == 0 && !out_obj) { out_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
-    capabilities &= nk_cap_cpus_k;
+    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
@@ -119,11 +119,9 @@ static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *
     // Look up the kernel and the capability
     nk_kernel_trig_punned_t kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(kernel_kind, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
-    if (!kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No '%c' kernel for dtype '%s'", kernel_kind, nk_dtype_python_name(dtype));
-        goto cleanup;
-    }
+    nk_status_t const found = nk_find_kernel_punned(kernel_kind, dtype, capabilities, (nk_kernel_punned_t *)&kernel,
+                                                    &capability);
+    if (!check_status(found)) goto cleanup;
 
     nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];

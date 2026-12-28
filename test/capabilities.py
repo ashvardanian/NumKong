@@ -125,12 +125,13 @@ def test_gpu_producers_refuse_an_ordinal_they_do_not_see(vendor: str):
 
 
 def test_synchronize_on_the_cpu_returns():
-    """The CPU has nothing queued, so its synchronization returns at once, and a stream must be a pointer."""
+    """The CPU has nothing queued, so its synchronization returns at once, and a stream must be a `Stream`."""
     nk.synchronize(nk.capabilities_enabled_cpu)
     nk.synchronize(nk.capabilities_enabled_cpu, stream=None)
     assert nk.synchronize(stream=None, capabilities=nk.capabilities_enabled_cpu) is None
-    with pytest.raises(TypeError):
-        nk.synchronize(nk.capabilities_enabled_cpu, stream="not a pointer")
+    for handle in ("not a stream", 0):
+        with pytest.raises(TypeError):
+            nk.synchronize(nk.capabilities_enabled_cpu, stream=handle)
 
 
 def test_capabilities_keyword_narrows_one_call():
@@ -144,7 +145,7 @@ def test_capabilities_keyword_narrows_one_call():
     with pytest.raises(nk.MissingKernelError):
         nk.dot(a, b, capabilities=nk.Capability(0))
     with pytest.raises(TypeError):
-        nk.dot(a, b, stream="not a pointer")
+        nk.dot(a, b, stream=1)
 
 
 @pytest.mark.skipif(
@@ -175,8 +176,7 @@ def test_packs_refuse_a_mask_of_another_pack_kernel():
     ]
     for call in calls:
         call(enabled)
-        # A build without multiversioning has no serial kernel to refuse
-        with pytest.raises((ValueError, nk.MissingKernelError)):
+        with pytest.raises(nk.MissingKernelError):
             call(serial)
     with pytest.raises(nk.MissingKernelError):
         nk.dots_packed(keys, packed, capabilities=nk.Capability(0))
@@ -186,7 +186,7 @@ def test_gpu_bits_of_the_mask_pick_the_device():
     """The GPU bits of `capabilities=` pick the device a verb with GPU kernels runs on, which needs an `out=` there.
 
     No verb allocates, so a Metal mask over a host matrix refuses rather than quietly running on the CPU.
-    A verb that would stage through host memory refuses the mask too, while one without GPU kernels keeps its CPU bits.
+    A verb without GPU kernels refuses the mask, whichever CPU bits come with it.
     """
     rows = nk.ones((4, 16), dtype="float32")
     metal = 1 << 60
@@ -208,25 +208,63 @@ def test_gpu_bits_of_the_mask_pick_the_device():
         nk.add(rows, rows.astype("float16"), out=rows, capabilities=metal)
     with pytest.raises(ValueError, match="contiguous a and b"):
         nk.add(rows[:, ::2], rows[:, ::2], out=nk.zeros((4, 8), dtype="float32"), capabilities=metal)
-    with pytest.raises(ValueError, match="CPU only"):
-        nk.add(rows, 1.0, out=rows, capabilities=metal)
-    with pytest.raises(ValueError, match="CPU only"):
-        nk.multiply(rows, rows, out=rows, capabilities=metal)
-    assert nk.cdist(rows, rows, "dot", capabilities=nk.capabilities_enabled_cpu | metal)[0, 0] == 16
+    row, mask = rows[0], nk.capabilities_enabled_cpu | metal
+    vectors, offsets = nk.ones((4, 3), dtype="float32"), array("I", [0, 4])
+    for refused in (
+        lambda: nk.add(rows, 1.0, out=rows, capabilities=metal),
+        lambda: nk.multiply(rows, rows, out=rows, capabilities=metal),
+        lambda: nk.cdist(rows, rows, "dot", capabilities=mask),
+        lambda: nk.dot(row, row, capabilities=mask),
+        lambda: nk.sin(row, capabilities=mask),
+        lambda: nk.maxsim(rows, rows, capabilities=mask),
+        lambda: nk.shapes_pack(vectors, offsets, capabilities=mask),
+        lambda: rows.argmax(capabilities=mask),
+    ):
+        with pytest.raises(BufferError):
+            refused()
+
+
+@pytest.mark.parametrize("vendor", ["cuda", "rocm", "metal"])
+def test_adopting_a_stream_takes_a_device_and_a_handle(vendor: str):
+    """`Stream.adopt_*` refuses a device its vendor does not have and anything but an integer handle."""
+    adopt = getattr(nk.Stream, f"adopt_{vendor}")
+    with pytest.raises(ValueError, match="no device"):
+        adopt(getattr(nk, f"count_devices_{vendor}")(), 0)
+    with pytest.raises(TypeError):
+        adopt(0)
+    with pytest.raises(TypeError):
+        adopt(0, "not a handle")
+
+
+@requires_cuda_or_rocm
+def test_an_adopted_stream_serves_like_an_owned_one():
+    """The device's default stream, PyTorch's own, queues the same casts as one of the library's, and
+    no function of the CPU alone takes it."""
+    source, results = nk.ones((4, 8), dtype="float32", capabilities=GPU), []
+    for stream in (open_stream(), getattr(nk.Stream, f"adopt_{GPU_VENDOR}")(0, 0)):
+        results.append(nk.empty((4, 8), dtype="float16", capabilities=GPU, stream=stream))
+        source.astype("float16", out=results[-1], capabilities=GPU, stream=stream)
+        nk.synchronize(GPU, stream=stream)
+        heap = nk.ones((4, 3), dtype="float32")
+        refusals = ((heap[0].copy, ()), (nk.sin, (heap[0],)), (nk.shapes_pack, (heap, array("I", [0, 4]))))
+        for refused, arguments in refusals:
+            with pytest.raises(BufferError):
+                refused(*arguments, stream=stream)
+    assert bytes(memoryview(results[0])) == bytes(memoryview(results[1]))
 
 
 def test_copies_round_trip_through_device_memory():
-    """Bytes copied pinned to device to pinned on the first GPU's stream, or the CPU's, are back once it joins."""
+    """Bytes copied pinned to device to pinned are back as each copy returns, and their sources free to go."""
     capabilities = GPU or nk.capabilities_enabled_cpu
     stream = open_stream()
     source = array("B", ((index * 131 + 7) % 256 for index in range(4096)))
     pinned = nk.Tensor(source).copy(capabilities=capabilities, stream=stream)
-    staged = pinned.copy(capabilities=capabilities, memory=nk.MemoryKind.DEVICE, stream=stream)
+    staged = nk.Tensor(source).copy(capabilities=capabilities, memory=nk.MemoryKind.DEVICE, stream=stream)
     received = nk.empty((4096,), dtype="uint8", capabilities=capabilities, stream=stream)
     assert staged.copy(out=received, stream=stream) is received
+    assert bytes(memoryview(received)) == source.tobytes(), "a pinned target is ready at once"
     columns = received.reshape(64, 64).T.copy(stream=stream)
     assert bytes(memoryview(columns)) == b"".join(source[start::64].tobytes() for start in range(64)), "strides wait"
-    assert bytes(memoryview(received)) == source.tobytes()
     head = nk.zeros((61,), dtype="uint8")
     assert pinned[3:64].copy(out=head, stream=stream) is head
     assert bytes(memoryview(head)) == source[3:64].tobytes(), "a copy into the heap is done at once"
@@ -280,19 +318,14 @@ def test_copy_takes_one_memory_kind_beside_capabilities():
 @requires_cuda_or_rocm
 @pytest.mark.parametrize("ordinal", [0, pytest.param(1, marks=requires_second_gpu)])
 def test_device_memory_names_its_gpu(ordinal):
-    """DLPack reads the GPU of a block off its `Stream`, which a raw handle can't tell, and the CPU for pinned memory."""
+    """DLPack reads the GPU of a block off its `Stream`, which it can't do without, and the CPU for pinned memory."""
     capabilities = getattr(nk, f"capabilities_enabled_{GPU_VENDOR}")(ordinal)
-    handle = getattr(nk, f"stream_init_{GPU_VENDOR}")(ordinal)
-    try:
-        placed = {"capabilities": capabilities, "stream": open_stream(ordinal)}
-        gpu = nk.empty((4,), memory=nk.MemoryKind.DEVICE, **placed).__dlpack_device__()
-        assert gpu == ({"cuda": 2, "rocm": 10}[GPU_VENDOR], ordinal)
-        assert nk.empty((4,), memory=nk.MemoryKind.PINNED, **placed).__dlpack_device__() == (1, 0)
-        for stream in (handle, None):
-            with pytest.raises(ValueError, match="Stream"):
-                nk.empty((4,), capabilities=capabilities, memory=nk.MemoryKind.DEVICE, stream=stream)
-    finally:
-        getattr(nk, f"stream_free_{GPU_VENDOR}")(handle)
+    placed = {"capabilities": capabilities, "stream": open_stream(ordinal)}
+    gpu = nk.empty((4,), memory=nk.MemoryKind.DEVICE, **placed).__dlpack_device__()
+    assert gpu == ({"cuda": 2, "rocm": 10}[GPU_VENDOR], ordinal)
+    assert nk.empty((4,), memory=nk.MemoryKind.PINNED, **placed).__dlpack_device__() == (1, 0)
+    with pytest.raises(ValueError, match="needs stream="):
+        nk.empty((4,), capabilities=capabilities, memory=nk.MemoryKind.DEVICE)
 
 
 @requires_cuda_or_rocm
@@ -324,6 +357,9 @@ def test_constructors_take_the_memory_of_copies():
         for fill in (nk.zeros, nk.ones, lambda shape, **placed: nk.full(shape, 7, **placed)):
             with pytest.raises(BufferError, match="copy"):
                 fill((4,), **device)
-    for misplaced in ({"memory": nk.MemoryKind.DEVICE}, {"stream": 1}):
+    for misplaced in (
+        {"memory": nk.MemoryKind.DEVICE},
+        {"stream": open_stream()} if GPU else {"memory": nk.MemoryKind.PINNED},
+    ):
         with pytest.raises(TypeError, match="only with `capabilities`"):
             nk.empty((4,), **misplaced)

@@ -1941,17 +1941,12 @@ NUMKONG_INLINE nk_status_t nk_cross_schedule_rocm_(void const *kernel, unsigned 
     int caller = 0;
     status = nk_device_enter_rocm_(stream, &caller);
     if (status != nk_success_k) return status;
-    int device = 0, multiprocessors = 0, per_multiprocessor = 0;
-    hipError_t queried = hipGetDevice(&device);
-    if (queried == hipSuccess)
-        queried = hipDeviceGetAttribute(&multiprocessors, hipDeviceAttributeMultiprocessorCount, device);
-    if (queried == hipSuccess)
-        queried = hipOccupancyMaxActiveBlocksPerMultiprocessor(&per_multiprocessor, kernel, (int)threads, shared_bytes);
+    nk_size_t resident = 0;
+    status = nk_resident_blocks_rocm_(kernel, threads, shared_bytes, &resident);
     nk_device_leave_rocm_(caller);
-    if (queried != hipSuccess || !per_multiprocessor) return nk_device_code_mismatch_k;
+    if (status != nk_success_k || !resident) return nk_device_code_mismatch_k;
     *blocks = nk_cross_spread_simt_(*tiles, slab_bytes ? nk_size_divide_round_up_(depth_bytes, slab_bytes) : 0,
-                                    (nk_size_t)multiprocessors * (nk_size_t)per_multiprocessor, tile, tile, slab_bytes,
-                                    partial_bytes, whole_tiles, spread_blocks);
+                                    resident, tile, tile, slab_bytes, partial_bytes, whole_tiles, spread_blocks);
     return nk_success_k;
 }
 

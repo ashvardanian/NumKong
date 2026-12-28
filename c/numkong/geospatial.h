@@ -205,17 +205,17 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_best(nk_f64_t const *a, nk_size_t 
 /**
  *  @brief Returns the bytes a Haversine or Vincenty pack of @p points points takes.
  *  @param[in] points The number of points.
- *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[out] workspace The pack's size, as its device block.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
-NUMKONG_API nk_status_t nk_haversines_pack_size_f64_best(nk_size_t points, nk_capability_t capabilities,
-                                                         nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_haversines_pack_size_f64_best(nk_size_t points, nk_workspace_t *workspace,
+                                                         nk_capability_t capabilities);
 /** @copydoc nk_haversines_pack_size_f64_best */
-NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_best(nk_size_t points, nk_capability_t capabilities,
-                                                        nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_best(nk_size_t points, nk_workspace_t *workspace,
+                                                        nk_capability_t capabilities);
 
 /**
  *  @brief Packs points as unit vectors on the mean sphere, for @c nk_haversines_packed_f64_best.
@@ -287,15 +287,15 @@ NUMKONG_API nk_status_t nk_vincentys_packed_f64_best(void const *a_packed, nk_si
  *  @brief Returns the bytes the terrain pack of a @p rows × @p columns grid takes.
  *  @param[in] rows The grid rows.
  *  @param[in] columns The grid columns.
- *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[out] workspace The pack's size, as its device block.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *
  *  @par Statuses:
  *  - @c nk_unexpected_dimensions_k On a GPU, a grid past 2³² + 1 rows or columns.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
-NUMKONG_API nk_status_t nk_terrain_pack_size_f32_best(nk_size_t rows, nk_size_t columns, nk_capability_t capabilities,
-                                                      nk_workspace_t *workspace);
+NUMKONG_API nk_status_t nk_terrain_pack_size_f32_best(nk_size_t rows, nk_size_t columns, nk_workspace_t *workspace,
+                                                      nk_capability_t capabilities);
 
 /**
  *  @brief Packs the maxima of every 2ᵏ × 2ᵏ block of a north-up grid, its shape and scale.
@@ -763,15 +763,15 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_best(nk_f64_t const *a, nk_size_t 
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_haversines_pack_size_f64_best(nk_size_t points, nk_capability_t capabilities,
-                                                         nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_haversines_pack_size_f64_best(nk_size_t points, nk_workspace_t *workspace,
+                                                         nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(points), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
 }
 
-NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_best(nk_size_t points, nk_capability_t capabilities,
-                                                        nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_best(nk_size_t points, nk_workspace_t *workspace,
+                                                        nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(points), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);
@@ -821,8 +821,8 @@ NUMKONG_API nk_status_t nk_vincentys_packed_f64_best(void const *a_packed, nk_si
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_terrain_pack_size_f32_best(nk_size_t rows, nk_size_t columns, nk_capability_t capabilities,
-                                                      nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_terrain_pack_size_f32_best(nk_size_t rows, nk_size_t columns, nk_workspace_t *workspace,
+                                                      nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(rows), nk_unused_(columns), nk_unused_(capabilities), nk_unused_(workspace);
     return nk_workspace_fill_pack_(workspace, &bytes, nk_missing_library_k);

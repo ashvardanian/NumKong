@@ -3,7 +3,7 @@
 # The library is C, CUDA tiers included: every include/numkong `.cuh` is C with `extern "C"` linkage.
 
 settings(
-    shared_sha256 = "cd2bdce4c7ac194ddd3cd8f504d3194d98445e77a4e648525732a46b35ff4296",
+    shared_sha256 = "8679e302dc54b33cd4b0423ef83d6acaf972bf09d1557f79a8648a4eb01b262c",
     project_name = "NumKong",
     project_namespace = "ashvardanian::numkong",
     project_include_prefix = "numkong",
@@ -76,6 +76,10 @@ settings(
     release_sites = [
         {"kind": "equals", "path": "VERSION", "text": "{version}"},
         {"kind": "line", "path": "Cargo.toml", "text": "version = \"{version}\""},
+        {"kind": "stamped", "path": "pixi.toml", "text": "version = \"{version}\"", "prefix": "version = \""},
+        {"kind": "stamped", "path": "mojo/pixi.toml", "text": "version = \"{version}\"", "prefix": "version = \""},
+        {"kind": "line", "path": "mojo/numkong/library.mojo", "text": "comptime BINDING_MAJOR = {major}"},
+        {"kind": "contains", "path": "mojo/README.md", "text": "tag = \"v{version}\""},
         {"kind": "line", "path": "package.json", "text": "  \"version\": \"{version}\","},
         {"kind": "contains", "path": "package.json", "text": "\"@numkong/darwin-arm64\": \"{version}\"", "label": "package.json:@numkong/darwin-arm64"},
         {"kind": "line", "path": "javascript/@numkong-darwin-arm64/package.json", "text": "  \"version\": \"{version}\","},
@@ -2727,6 +2731,10 @@ def _release_files(version, stale = None):
     files = {
         "VERSION": version + "\n",
         "Cargo.toml": "[package]\nname = \"numkong\"\nversion = \"%s\"\n" % version,
+        "pixi.toml": "[workspace]\nversion = \"%s\"\n\n[package]\nversion = \"%s\"\n" % (version, version),
+        "mojo/pixi.toml": "[package]\nversion = \"%s\"\n" % version,
+        "mojo/numkong/library.mojo": "comptime BINDING_MAJOR = %s\n" % major,
+        "mojo/README.md": "tag = \"v%s\"\n" % version,
         "package.json": ("{\n  \"name\": \"numkong\",\n  \"version\": \"%s\",\n  \"optionalDependencies\": {\n" % version +
                          "".join(["    \"@numkong/%s\": \"%s\",\n" % (platform, version) for platform in platforms]) + "  }\n}\n"),
         "c/numkong/types.h": "#define NUMKONG_VERSION_MAJOR %s\n#define NUMKONG_VERSION_MINOR %s\n#define NUMKONG_VERSION_PATCH %s\n" % (major, minor, patch),
@@ -2744,5 +2752,32 @@ example(rejects = "message_release", files = _release_files("8.1.0-rc.9", ["java
 example(rejects = "message_release", files = _release_files("8.1.0", ["c/numkong/types.h", "MINOR 1", "MINOR 0"]), message = "Release: v8.1.0\n")
 example(rejects = "message_release", files = _release_files("8.1.0", ["Package.swift", "a" * 64, "0" * 64]), message = "Release: v8.1.0\n")
 example(rejects = "message_subject", files = _release_files("8.1.0"), message = "Make: Bump the version\n")
+
+check("statuses_checked_in_release", paths = ["include/*.hpp", "cpp/*.hpp"], view = "code",
+      patterns = {"asserted": r"\b\w*assert_?\(\s*(succeeded\(|status\s*==)"},
+      message = "{path} checks a status only in debug builds, so a release answers wrongly; return it or stop:")
+example(rejects = "statuses_checked_in_release", path = "cpp/@project_include_prefix@/probe.hpp", text = source_file("cpp/@project_include_prefix@/probe.hpp", r"""inline void probe(int status) { probe_assert_(status == 0); }
+"""))
+
+check("statuses_never_discarded", paths = ["src/*.c"], view = "code",
+      patterns = {"discarded": r"\bnk_unused_\(\s*nk_\w+\("},
+      message = "{path} discards the status of a call; report it, or chain it behind the earlier one:")
+example(rejects = "statuses_never_discarded", path = "src/probe.c", text = source_file("src/probe.c", r"""void probe(void) { nk_unused_(nk_probe_compiled(0)); }
+"""))
+example(accepts = "statuses_never_discarded", path = "src/probe.c", text = source_file("src/probe.c", r"""void probe(int value) { nk_unused_(value); }
+"""))
+
+check("kernel_lookups_checked", paths = ["python/*.c", "javascript/*.c"], view = "code",
+      patterns = {"dropped": r"^\s*nk_find_kernel_punned\(.*(,|[^)]\);)\s*$"},
+      message = "{path} drops the status of a kernel lookup; pass it to `check_status`:")
+example(rejects = "kernel_lookups_checked", path = "python/probe.c", text = source_file("python/probe.c", r"""static void probe(void) {
+    nk_find_kernel_punned(kind, dtype, capabilities, &kernel, &capability);
+}
+"""))
+example(accepts = "kernel_lookups_checked", path = "python/probe.c", text = source_file("python/probe.c", r"""static int probe(void) {
+    return check_status(
+        nk_find_kernel_punned(kind, dtype, capabilities, &kernel, &capability));
+}
+"""))
 
 # endregion NumKong Rules

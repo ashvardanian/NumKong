@@ -60,11 +60,10 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_apple9_(
     nk_size_t tile_side, nk_size_t scale_blocks, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
     if (input_row_bytes && !scale_blocks && ((((nk_size_t)b.elements + b_extra_offset) | b_stride) & 15))
         return nk_misaligned_k;
-    return nk_cross_launch_pieces_metal_(nk_dots_source_apple9_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cross_threads_apple9_k,
-                                         tile_side, kernel, fold, norm, slab_dimensions, slab_bytes, a, b,
-                                         b_extra_offset, c, result_bytes, rows_begin, rows_end, column_count, depth,
-                                         input_row_bytes, b_tail_bytes, a_stride, b_stride, c_stride, upper_triangle,
-                                         scale_blocks, workspace, workspace_bytes, stream);
+    return nk_cross_launch_pieces_metal_(
+        nk_dots_source_apple9_, nk_cross_threads_apple9_k, tile_side, kernel, fold, norm, slab_dimensions, slab_bytes,
+        a, b, b_extra_offset, c, result_bytes, rows_begin, rows_end, column_count, depth, input_row_bytes, b_tail_bytes,
+        a_stride, b_stride, c_stride, upper_triangle, scale_blocks, workspace, workspace_bytes, stream);
 }
 
 #pragma endregion Launchers

@@ -52,7 +52,7 @@ if (NUMKONG_BUILD_TEST)
         string(APPEND numkong_types_probe_ "#include \"${header_}\"\n")
     endforeach ()
     # Explicit instantiation emits the allocator's members, which no header alone instantiates.
-    string(APPEND numkong_types_probe_ "template struct ashvardanian::numkong::aligned_allocator<float>;\n")
+    string(APPEND numkong_types_probe_ "template struct ashvardanian::numkong::heap_allocator<float>;\n")
     file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/numkong_types/exports.cpp" CONTENT "${numkong_types_probe_}")
 
     # Built by the tests rather than by default, so a failure reads as a failed guard.

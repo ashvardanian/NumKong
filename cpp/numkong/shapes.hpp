@@ -53,7 +53,7 @@ struct shapes_packed_pose {
  *  the device block is what kernels read. Both come from @p allocator_type_ , which the device of a
  *  GPU pack must reach too, as unified memory does, and which must outlive every queued consumer.
  */
-template <a_shapes_dtype value_type_, a_host_accessible_allocator allocator_type_ = aligned_allocator<byte_t>>
+template <a_shapes_dtype value_type_, a_host_accessible_allocator allocator_type_ = heap_allocator<byte_t>>
 class shapes_packed_matrix {
     using byte_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<byte_t>;
     vector<byte_t, byte_allocator_t> host_;
@@ -85,10 +85,10 @@ class shapes_packed_matrix {
     bool empty() const noexcept { return host_.empty(); }
 
     /** Borrows the host block for a raw kernel call. */
-    void const *host() const noexcept { return host_.data(); }
+    void const *host() const noexcept nk_lifetime_bound_ { return host_.data(); }
 
     /** Borrows the device block in the allocator's address space for a raw kernel call. */
-    void const *device() const noexcept { return device_.data(); }
+    void const *device() const noexcept nk_lifetime_bound_ { return device_.data(); }
 
     /** Number of clouds. */
     std::size_t size() const noexcept {
@@ -187,7 +187,7 @@ status_t shapes_pack_(matrix_view<value_type_> points, vector_view<std::uint32_t
     std::size_t const clouds = offsets.size() - 1;
     nk_workspace_t workspace {};
     auto const size = [&](auto size_kernel) {
-        return static_cast<status_t>(size_kernel(offsets.data(), clouds, stream.capabilities(), &workspace));
+        return static_cast<status_t>(size_kernel(offsets.data(), clouds, &workspace, stream.capabilities()));
     };
     status_t status;
     if constexpr (std::is_same_v<value_type_, f64_t>) status = size(nk_shapes_pack_size_f64_best);

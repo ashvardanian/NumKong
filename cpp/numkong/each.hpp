@@ -17,7 +17,7 @@
 
 #include "numkong/each.h" // `nk_each_scale_f64_best`
 
-#include "numkong/tensor.hpp" // `an_operand_of`
+#include "numkong/tensor.hpp"  // `a_readable_vector_of`
 #include "numkong/types.hpp"   // `f32_t`
 #include "numkong/devices.hpp" // `stream`
 
@@ -35,10 +35,10 @@ namespace ashvardanian::numkong {
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, an_operand_of<dtype_> lhs_type_, typename value_type_ = dtype_of<lhs_type_, dtype_>,
-          nk_capability_t vendor_ = nk_cap_cpus_k>
-status_t add(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
-             a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
+template <typename dtype_ = void, a_readable_vector_of<dtype_> lhs_type_,
+          a_plain_dtype value_type_ = dtype_of<lhs_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+status_t add(lhs_type_ const &lhs, a_readable_vector_of<value_type_> auto const &rhs,
+             a_writable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
     auto const [lhs_view, lhs_status] = view_of<value_type_>(lhs);
     auto const [rhs_view, rhs_status] = view_of<value_type_>(rhs);
     auto const [output_span, output_status] = span_of<value_type_>(output);
@@ -79,10 +79,10 @@ status_t add(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <typename dtype_ = void, a_readable_vector_of<dtype_> input_type_,
+          a_plain_dtype value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t scale(input_type_ const &input, typename value_type_::scale_t alpha, typename value_type_::scale_t beta,
-               a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
+               a_writable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
     auto const [input_view, input_status] = view_of<value_type_>(input);
     auto const [output_span, output_status] = span_of<value_type_>(output);
     if (failed(input_status) || failed(output_status)) return status_t::unexpected_dimensions_k;
@@ -123,11 +123,11 @@ status_t scale(input_type_ const &input, typename value_type_::scale_t alpha, ty
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, an_operand_of<dtype_> lhs_type_, typename value_type_ = dtype_of<lhs_type_, dtype_>,
-          nk_capability_t vendor_ = nk_cap_cpus_k>
-status_t blend(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs, typename value_type_::scale_t alpha,
-               typename value_type_::scale_t beta, a_mutable_vector_of<value_type_> auto &&output,
-               stream<vendor_> const &stream = {}) noexcept {
+template <typename dtype_ = void, a_readable_vector_of<dtype_> lhs_type_,
+          a_plain_dtype value_type_ = dtype_of<lhs_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+status_t blend(lhs_type_ const &lhs, a_readable_vector_of<value_type_> auto const &rhs,
+               typename value_type_::scale_t alpha, typename value_type_::scale_t beta,
+               a_writable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
     auto const [lhs_view, lhs_status] = view_of<value_type_>(lhs);
     auto const [rhs_view, rhs_status] = view_of<value_type_>(rhs);
     auto const [output_span, output_status] = span_of<value_type_>(output);
@@ -170,11 +170,11 @@ status_t blend(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs, t
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, an_operand_of<dtype_> lhs_type_, typename value_type_ = dtype_of<lhs_type_, dtype_>,
-          nk_capability_t vendor_ = nk_cap_cpus_k>
-status_t fma(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
-             a_vector_of<value_type_> auto const &addend, typename value_type_::scale_t alpha,
-             typename value_type_::scale_t beta, a_mutable_vector_of<value_type_> auto &&output,
+template <typename dtype_ = void, a_readable_vector_of<dtype_> lhs_type_,
+          a_plain_dtype value_type_ = dtype_of<lhs_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+status_t fma(lhs_type_ const &lhs, a_readable_vector_of<value_type_> auto const &rhs,
+             a_readable_vector_of<value_type_> auto const &addend, typename value_type_::scale_t alpha,
+             typename value_type_::scale_t beta, a_writable_vector_of<value_type_> auto &&output,
              stream<vendor_> const &stream = {}) noexcept {
     auto const [lhs_view, lhs_status] = view_of<value_type_>(lhs);
     auto const [rhs_view, rhs_status] = view_of<value_type_>(rhs);
@@ -208,44 +208,44 @@ status_t fma(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
 }
 
 /** Elementwise add scalar: outputᵢ = inputᵢ + scalar, refusing as @c scale. */
-template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <typename dtype_ = void, a_readable_vector_of<dtype_> input_type_,
+          a_plain_dtype value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t add(input_type_ const &input, typename value_type_::scale_t scalar,
-             a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
+             a_writable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
     return scale<value_type_>(input, typename value_type_::scale_t {1}, scalar, output, stream);
 }
 
 /** Elementwise subtraction: cᵢ = aᵢ − bᵢ, refusing as @c add. */
-template <typename dtype_ = void, an_operand_of<dtype_> lhs_type_, typename value_type_ = dtype_of<lhs_type_, dtype_>,
-          nk_capability_t vendor_ = nk_cap_cpus_k>
-status_t sub(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
-             a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
+template <typename dtype_ = void, a_readable_vector_of<dtype_> lhs_type_,
+          a_plain_dtype value_type_ = dtype_of<lhs_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+status_t sub(lhs_type_ const &lhs, a_readable_vector_of<value_type_> auto const &rhs,
+             a_writable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
     return blend<value_type_>(lhs, rhs, typename value_type_::scale_t {1}, typename value_type_::scale_t {-1}, output,
                               stream);
 }
 
 /** Elementwise sub scalar: outputᵢ = inputᵢ − scalar, refusing as @c scale. */
-template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <typename dtype_ = void, a_readable_vector_of<dtype_> input_type_,
+          a_plain_dtype value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t sub(input_type_ const &input, typename value_type_::scale_t scalar,
-             a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
+             a_writable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
     return scale<value_type_>(input, typename value_type_::scale_t {1}, -scalar, output, stream);
 }
 
 /** Elementwise multiplication: cᵢ = aᵢ × bᵢ, refusing as @c add. */
-template <typename dtype_ = void, an_operand_of<dtype_> lhs_type_, typename value_type_ = dtype_of<lhs_type_, dtype_>,
-          nk_capability_t vendor_ = nk_cap_cpus_k>
-status_t mul(lhs_type_ const &lhs, a_vector_of<value_type_> auto const &rhs,
-             a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
+template <typename dtype_ = void, a_readable_vector_of<dtype_> lhs_type_,
+          a_plain_dtype value_type_ = dtype_of<lhs_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+status_t mul(lhs_type_ const &lhs, a_readable_vector_of<value_type_> auto const &rhs,
+             a_writable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
     return fma<value_type_>(lhs, rhs, output, typename value_type_::scale_t {1}, typename value_type_::scale_t {0},
                             output, stream);
 }
 
 /** Elementwise multiply by scalar: outputᵢ = inputᵢ × scalar, refusing as @c scale. */
-template <typename dtype_ = void, an_operand_of<dtype_> input_type_,
-          typename value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <typename dtype_ = void, a_readable_vector_of<dtype_> input_type_,
+          a_plain_dtype value_type_ = dtype_of<input_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t mul(input_type_ const &input, typename value_type_::scale_t scalar,
-             a_mutable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
+             a_writable_vector_of<value_type_> auto &&output, stream<vendor_> const &stream = {}) noexcept {
     return scale<value_type_>(input, scalar, typename value_type_::scale_t {0}, output, stream);
 }
 
@@ -267,7 +267,7 @@ status_t mul(input_type_ const &input, typename value_type_::scale_t scalar,
  *  @return @c unexpected_dimensions_k when the shapes disagree,
  *      a row is strided or rows run backwards.
  */
-template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <a_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t swiglu(matrix_view<value_type_> gate, matrix_view<value_type_> up, matrix_span<value_type_> output,
                 f32_t gate_scale, f32_t output_scale, stream<vendor_> const &stream = {}) noexcept {
     if (!is_row_major(gate) || !is_row_major(output) || gate.extent(0) != output.extent(0) ||
@@ -303,7 +303,7 @@ status_t swiglu(matrix_view<value_type_> gate, matrix_view<value_type_> up, matr
  *  @return @c unexpected_dimensions_k when the shapes, the groups or @p gamma disagree with each
  *      other, a row is strided or rows run backwards.
  */
-template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <a_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t rmsnorm(matrix_view<value_type_> input, vector_view<f32_t> gamma, matrix_span<value_type_> output,
                  std::size_t groups, f32_t epsilon, stream<vendor_> const &stream = {}) noexcept {
     if (!is_row_major(input) || !is_row_major(output) || input.extent(0) != output.extent(0) ||

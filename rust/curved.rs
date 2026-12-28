@@ -12,8 +12,8 @@
 use core::{ffi::c_void, ptr::null_mut};
 
 use crate::{
-    capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
-    tensor::{Error, check_len},
+    capabilities::{Capabilities, Result, Status, StatusCode, fail, nk_capability_t, nk_size_t, nk_status_t},
+    tensor::check_len,
     types::{PlainDType, bf16, bf16c, f16, f16c, f32c, f64c},
 };
 
@@ -147,19 +147,18 @@ pub trait Bilinear: PlainDType {
     /// - `c` - Metric tensor, symmetric __\[n,n\]__ matrix in row-major order, flattened to
     ///   length n²
     ///
-    /// # Errors
-    /// [`Error::InvalidShape`] for empty vectors, [`Error::ShapeMismatch`] if lengths
-    /// are incompatible, or [`Error::KernelFailed`] carrying the kernel's status.
-    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error>;
+    /// # Errors [`Status::UnexpectedDimensions`] for empty vectors or incompatible lengths, or the
+    /// kernel's status.
+    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output>;
 }
 
 impl Bilinear for f64 {
     type Output = f64;
 
-    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error> {
+    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output> {
         let point_count = a.len();
         if point_count == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "curved metrics need at least one dimension" });
+            return Err(fail(Status::UnexpectedDimensions, "curved metrics need at least one dimension"));
         }
         check_len(point_count, b.len())?;
         check_len(point_count * point_count, c.len())?;
@@ -183,10 +182,10 @@ impl Bilinear for f64 {
 impl Bilinear for f32 {
     type Output = f64;
 
-    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error> {
+    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output> {
         let point_count = a.len();
         if point_count == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "curved metrics need at least one dimension" });
+            return Err(fail(Status::UnexpectedDimensions, "curved metrics need at least one dimension"));
         }
         check_len(point_count, b.len())?;
         check_len(point_count * point_count, c.len())?;
@@ -210,10 +209,10 @@ impl Bilinear for f32 {
 impl Bilinear for f16 {
     type Output = f32;
 
-    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error> {
+    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output> {
         let point_count = a.len();
         if point_count == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "curved metrics need at least one dimension" });
+            return Err(fail(Status::UnexpectedDimensions, "curved metrics need at least one dimension"));
         }
         check_len(point_count, b.len())?;
         check_len(point_count * point_count, c.len())?;
@@ -237,10 +236,10 @@ impl Bilinear for f16 {
 impl Bilinear for bf16 {
     type Output = f32;
 
-    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error> {
+    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output> {
         let point_count = a.len();
         if point_count == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "curved metrics need at least one dimension" });
+            return Err(fail(Status::UnexpectedDimensions, "curved metrics need at least one dimension"));
         }
         check_len(point_count, b.len())?;
         check_len(point_count * point_count, c.len())?;
@@ -264,10 +263,10 @@ impl Bilinear for bf16 {
 impl Bilinear for f64c {
     type Output = f64c;
 
-    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error> {
+    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output> {
         let point_count = a.len();
         if point_count == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "curved metrics need at least one dimension" });
+            return Err(fail(Status::UnexpectedDimensions, "curved metrics need at least one dimension"));
         }
         check_len(point_count, b.len())?;
         check_len(point_count * point_count, c.len())?;
@@ -291,10 +290,10 @@ impl Bilinear for f64c {
 impl Bilinear for f32c {
     type Output = f64c;
 
-    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error> {
+    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output> {
         let point_count = a.len();
         if point_count == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "curved metrics need at least one dimension" });
+            return Err(fail(Status::UnexpectedDimensions, "curved metrics need at least one dimension"));
         }
         check_len(point_count, b.len())?;
         check_len(point_count * point_count, c.len())?;
@@ -318,10 +317,10 @@ impl Bilinear for f32c {
 impl Bilinear for f16c {
     type Output = f32c;
 
-    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error> {
+    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output> {
         let point_count = a.len();
         if point_count == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "curved metrics need at least one dimension" });
+            return Err(fail(Status::UnexpectedDimensions, "curved metrics need at least one dimension"));
         }
         check_len(point_count, b.len())?;
         check_len(point_count * point_count, c.len())?;
@@ -345,10 +344,10 @@ impl Bilinear for f16c {
 impl Bilinear for bf16c {
     type Output = f32c;
 
-    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error> {
+    fn bilinear(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output> {
         let point_count = a.len();
         if point_count == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "curved metrics need at least one dimension" });
+            return Err(fail(Status::UnexpectedDimensions, "curved metrics need at least one dimension"));
         }
         check_len(point_count, b.len())?;
         check_len(point_count * point_count, c.len())?;
@@ -385,19 +384,18 @@ pub trait Mahalanobis: PlainDType {
     /// - `c` - Inverse covariance matrix, a symmetric __\[n,n\]__ matrix in row-major order,
     ///   flattened to length n²
     ///
-    /// # Errors
-    /// [`Error::InvalidShape`] for empty vectors, [`Error::ShapeMismatch`] if lengths
-    /// are incompatible, or [`Error::KernelFailed`] carrying the kernel's status.
-    fn mahalanobis(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error>;
+    /// # Errors [`Status::UnexpectedDimensions`] for empty vectors or incompatible lengths, or the
+    /// kernel's status.
+    fn mahalanobis(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output>;
 }
 
 impl Mahalanobis for f64 {
     type Output = f64;
 
-    fn mahalanobis(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error> {
+    fn mahalanobis(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output> {
         let point_count = a.len();
         if point_count == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "curved metrics need at least one dimension" });
+            return Err(fail(Status::UnexpectedDimensions, "curved metrics need at least one dimension"));
         }
         check_len(point_count, b.len())?;
         check_len(point_count * point_count, c.len())?;
@@ -421,10 +419,10 @@ impl Mahalanobis for f64 {
 impl Mahalanobis for f32 {
     type Output = f64;
 
-    fn mahalanobis(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error> {
+    fn mahalanobis(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output> {
         let point_count = a.len();
         if point_count == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "curved metrics need at least one dimension" });
+            return Err(fail(Status::UnexpectedDimensions, "curved metrics need at least one dimension"));
         }
         check_len(point_count, b.len())?;
         check_len(point_count * point_count, c.len())?;
@@ -448,10 +446,10 @@ impl Mahalanobis for f32 {
 impl Mahalanobis for f16 {
     type Output = f32;
 
-    fn mahalanobis(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error> {
+    fn mahalanobis(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output> {
         let point_count = a.len();
         if point_count == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "curved metrics need at least one dimension" });
+            return Err(fail(Status::UnexpectedDimensions, "curved metrics need at least one dimension"));
         }
         check_len(point_count, b.len())?;
         check_len(point_count * point_count, c.len())?;
@@ -475,10 +473,10 @@ impl Mahalanobis for f16 {
 impl Mahalanobis for bf16 {
     type Output = f32;
 
-    fn mahalanobis(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output, Error> {
+    fn mahalanobis(a: &[Self], b: &[Self], c: &[Self]) -> Result<Self::Output> {
         let point_count = a.len();
         if point_count == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "curved metrics need at least one dimension" });
+            return Err(fail(Status::UnexpectedDimensions, "curved metrics need at least one dimension"));
         }
         check_len(point_count, b.len())?;
         check_len(point_count * point_count, c.len())?;
@@ -503,10 +501,10 @@ impl Mahalanobis for bf16 {
 mod tests {
     use super::*;
     use crate::testing::{TestableType, assert_close};
-    use crate::types::{FloatLike, NumberLike, bf16, f16};
+    use crate::types::{NumberLike, bf16, f16};
 
     /// Build an identity matrix of size point_count × point_count.
-    fn make_identity<Scalar: FloatLike>(point_count: usize) -> Vec<Scalar> {
+    fn make_identity<Scalar: NumberLike>(point_count: usize) -> Vec<Scalar> {
         let mut v = vec![Scalar::zero(); point_count * point_count];
         for i in 0..point_count {
             v[i * point_count + i] = Scalar::one();
@@ -516,8 +514,8 @@ mod tests {
 
     fn check_bilinear<Scalar>(first_values: &[f32], second_values: &[f32], expected: f64)
     where
-        Scalar: FloatLike + TestableType + Bilinear,
-        Scalar::Output: FloatLike,
+        Scalar: NumberLike + TestableType + Bilinear,
+        Scalar::Output: NumberLike,
     {
         let first: Vec<Scalar> = first_values.iter().map(|&v| Scalar::from_f32(v)).collect();
         let second: Vec<Scalar> = second_values.iter().map(|&v| Scalar::from_f32(v)).collect();
@@ -545,8 +543,8 @@ mod tests {
 
     fn check_mahalanobis<Scalar>(first_values: &[f32], second_values: &[f32], expected: f64)
     where
-        Scalar: FloatLike + TestableType + Mahalanobis,
-        Scalar::Output: FloatLike,
+        Scalar: NumberLike + TestableType + Mahalanobis,
+        Scalar::Output: NumberLike,
     {
         let first: Vec<Scalar> = first_values.iter().map(|&v| Scalar::from_f32(v)).collect();
         let second: Vec<Scalar> = second_values.iter().map(|&v| Scalar::from_f32(v)).collect();

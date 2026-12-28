@@ -41,7 +41,7 @@ private let pairwiseReps = 10_000
 /// One benchmark: `prepare` builds its inputs once and returns the call to time.
 struct Workload: Sendable, CustomTestStringConvertible {
     let testDescription: String
-    let prepare: @Sendable () throws -> () -> Void
+    let prepare: @Sendable () throws(Error) -> () -> Void
 }
 
 /// Draws `count` values uniformly from [-1, 1] and converts each to the benchmarked type.
@@ -56,9 +56,9 @@ private func bytes<T: SendableMetatype>(_ convert: @escaping @Sendable (UInt8) -
 
 private func pairwise<T: SendableMetatype>(
     _ name: String, _ width: Int, _ make: @escaping @Sendable (Int) -> [T],
-    _ op: @escaping @Sendable ([T], [T]) -> Any?
+    _ op: @escaping @Sendable ([T], [T]) -> Any
 ) -> Workload {
-    Workload(testDescription: name) {
+    Workload(testDescription: name) { () throws(Error) in
         let a = make(width)
         let b = make(width)
         return { for _ in 0..<pairwiseReps { _ = op(a, b) } }
@@ -67,23 +67,23 @@ private func pairwise<T: SendableMetatype>(
 
 private func packed<T: NumKongDotsMatrixElement & SendableMetatype>(
     _ name: String, _ depth: Int, _ make: @escaping @Sendable (Int) -> [T],
-    _ op: @escaping @Sendable (Tensor<T>, DotsPackedMatrix<T>) throws -> Any
+    _ op: @escaping @Sendable (Tensor<T>, DotsPackedMatrix<T>) -> Any
 ) -> Workload {
-    Workload(testDescription: "\(name) packed") {
+    Workload(testDescription: "\(name) packed") { () throws(Error) in
         let a = try Tensor<T>.fromArray(make(matrixHeight * depth), rows: matrixHeight, columns: depth)
         let b = try Tensor<T>.fromArray(make(matrixWidth * depth), rows: matrixWidth, columns: depth)
         let packed = try b.packForDots()
-        return { _ = try! op(a, packed) }
+        return { _ = op(a, packed) }
     }
 }
 
 private func symmetric<T: SendableMetatype>(
     _ name: String, _ depth: Int, _ make: @escaping @Sendable (Int) -> [T],
-    _ op: @escaping @Sendable (Tensor<T>) throws -> Any
+    _ op: @escaping @Sendable (Tensor<T>) -> Any
 ) -> Workload {
-    Workload(testDescription: "\(name) symmetric") {
+    Workload(testDescription: "\(name) symmetric") { () throws(Error) in
         let a = try Tensor<T>.fromArray(make(matrixHeight * depth), rows: matrixHeight, columns: depth)
-        return { _ = try! op(a) }
+        return { _ = op(a) }
     }
 }
 
@@ -92,16 +92,16 @@ private func spatial<T: NumKongSpatial & NumKongSpatialsMatrixElement & Sendable
     _ name: String, _ make: @escaping @Sendable (Int) -> [T]
 ) -> [Workload] {
     [
-        pairwise("\(name) dot", denseDims, make) { $0.dot($1) },
-        pairwise("\(name) angular", denseDims, make) { $0.angular($1) },
-        pairwise("\(name) euclidean", denseDims, make) { $0.euclidean($1) },
-        pairwise("\(name) sqeuclidean", denseDims, make) { $0.sqeuclidean($1) },
-        packed("\(name) dots", matrixDepth, make) { try $0.dotsPacked($1) },
-        packed("\(name) angulars", matrixDepth, make) { try $0.angularsPacked($1) },
-        packed("\(name) euclideans", matrixDepth, make) { try $0.euclideansPacked($1) },
-        symmetric("\(name) dots", matrixDepth, make) { try $0.dotsSymmetric() },
-        symmetric("\(name) angulars", matrixDepth, make) { try $0.angularsSymmetric() },
-        symmetric("\(name) euclideans", matrixDepth, make) { try $0.euclideansSymmetric() },
+        pairwise("\(name) dot", denseDims, make) { try! $0.dot($1) },
+        pairwise("\(name) angular", denseDims, make) { try! $0.angular($1) },
+        pairwise("\(name) euclidean", denseDims, make) { try! $0.euclidean($1) },
+        pairwise("\(name) sqeuclidean", denseDims, make) { try! $0.sqeuclidean($1) },
+        packed("\(name) dots", matrixDepth, make) { try! $0.dotsPacked($1) },
+        packed("\(name) angulars", matrixDepth, make) { try! $0.angularsPacked($1) },
+        packed("\(name) euclideans", matrixDepth, make) { try! $0.euclideansPacked($1) },
+        symmetric("\(name) dots", matrixDepth, make) { try! $0.dotsSymmetric() },
+        symmetric("\(name) angulars", matrixDepth, make) { try! $0.angularsSymmetric() },
+        symmetric("\(name) euclideans", matrixDepth, make) { try! $0.euclideansSymmetric() },
     ]
 }
 
@@ -112,15 +112,15 @@ private func binary<T: NumKongDot & NumKongHamming & NumKongJaccard & NumKongSet
     let width = denseDims / 8
     let depth = matrixDepth / 8
     return [
-        pairwise("\(name) dot", width, make) { $0.dot($1) },
-        pairwise("\(name) hamming", width, make) { $0.hamming($1) },
-        pairwise("\(name) jaccard", width, make) { $0.jaccard($1) },
-        packed("\(name) dots", depth, make) { try $0.dotsPacked($1) },
-        packed("\(name) hammings", depth, make) { try $0.hammingsPacked($1) },
-        packed("\(name) jaccards", depth, make) { try $0.jaccardsPacked($1) },
-        symmetric("\(name) dots", depth, make) { try $0.dotsSymmetric() },
-        symmetric("\(name) hammings", depth, make) { try $0.hammingsSymmetric() },
-        symmetric("\(name) jaccards", depth, make) { try $0.jaccardsSymmetric() },
+        pairwise("\(name) dot", width, make) { try! $0.dot($1) },
+        pairwise("\(name) hamming", width, make) { try! $0.hamming($1) },
+        pairwise("\(name) jaccard", width, make) { try! $0.jaccard($1) },
+        packed("\(name) dots", depth, make) { try! $0.dotsPacked($1) },
+        packed("\(name) hammings", depth, make) { try! $0.hammingsPacked($1) },
+        packed("\(name) jaccards", depth, make) { try! $0.jaccardsPacked($1) },
+        symmetric("\(name) dots", depth, make) { try! $0.dotsSymmetric() },
+        symmetric("\(name) hammings", depth, make) { try! $0.hammingsSymmetric() },
+        symmetric("\(name) jaccards", depth, make) { try! $0.jaccardsSymmetric() },
     ]
 }
 
@@ -153,7 +153,7 @@ struct Bench {
 
     /// Reports the fastest of ten runs, the one least disturbed by the rest of the system.
     @Test(arguments: workloads)
-    func run(_ workload: Workload) throws {
+    func run(_ workload: Workload) throws(Error) {
         let call = try workload.prepare()
         let clock = ContinuousClock()
         let fastest = (0..<10).map { _ in clock.measure(call) }.min()!

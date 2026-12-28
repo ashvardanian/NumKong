@@ -8,12 +8,17 @@
 #![allow(dead_code, reason = "the Shared Testing region is the same in every sibling library, used or not")]
 
 use crate::{
-    tensor::Error,
-    types::{FloatLike, PlainDType, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
+    capabilities::{Result, Status},
+    types::{NumberLike, PlainDType, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
 };
 
 /// The variable [`seed`] reads, the one the C and C++ suites read.
 const SEED_VARIABLE: &str = "NUMKONG_SEED";
+
+/// The status a call failed with, or `None` for a success.
+pub(crate) fn status_of<Value>(result: Result<Value>) -> Option<Status> {
+    result.err().map(|error| error.status)
+}
 
 // region Shared Testing
 /// Announces a skipped test on stderr, so a run shows what it left out rather than passing in
@@ -117,7 +122,7 @@ pub(crate) fn block_on<F: core::future::Future>(future: F) -> F::Output {
 // endregion Shared Testing
 
 /// The tolerances a type's results are held to, as `atol + rtol * |expected|`.
-pub(crate) trait TestableType: FloatLike {
+pub(crate) trait TestableType: NumberLike {
     /// Base absolute tolerance for this type.
     fn atol() -> f64;
     /// Base relative tolerance for this type.
@@ -149,9 +154,9 @@ pub(crate) fn assert_close(actual: f64, expected: f64, atol: f64, rtol: f64, msg
 /// Test a two-input metric: convert f32 inputs to Scalar, call `op`, compare to `expected`.
 pub(crate) fn check_binary<Scalar, R, F>(a_vals: &[f32], b_vals: &[f32], op: F, expected: f64, label: &str)
 where
-    Scalar: FloatLike + TestableType,
-    R: FloatLike,
-    F: FnOnce(&[Scalar], &[Scalar]) -> Result<R, Error>,
+    Scalar: NumberLike + TestableType,
+    R: NumberLike,
+    F: FnOnce(&[Scalar], &[Scalar]) -> Result<R>,
 {
     let first: Vec<Scalar> = a_vals.iter().map(|&v| Scalar::from_f32(v)).collect();
     let second: Vec<Scalar> = b_vals.iter().map(|&v| Scalar::from_f32(v)).collect();

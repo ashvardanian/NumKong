@@ -50,7 +50,7 @@ func NewMaxSimPackedMatrixF32(vectorsData []float32, vectorsCount, depth int) (M
 	}
 	var workspace C.nk_workspace_t
 	if err := statusError(C.nk_maxsim_pack_size_f32_best(
-		C.nk_size_t(vectorsCount), C.nk_size_t(depth), C.nk_cap_cpus_k, &workspace)); err != nil {
+		C.nk_size_t(vectorsCount), C.nk_size_t(depth), &workspace, C.nk_cap_cpus_k)); err != nil {
 		return MaxSimPackedMatrix{}, err
 	}
 	data := make([]byte, workspace.device.fastest_bytes)

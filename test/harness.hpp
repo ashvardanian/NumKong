@@ -106,11 +106,11 @@
 #undef NUMKONG_NATIVE_BF16
 #define NUMKONG_NATIVE_BF16 0
 
-#include "numkong/numkong.h" // `nk_capability_t`, `nk_f64_t`
+#include "numkong/numkong.h"  // `nk_capability_t`, `nk_f64_t`
 #include "numkong/types.hpp"  // `f118_t`
 #include "numkong/tensor.hpp" // `values`
 #include "numkong/vector.hpp" // `nk::vector`
-#include "numkong/memory.hpp" // `nk::aligned_allocator`
+#include "numkong/memory.hpp" // `nk::heap_allocator`
 
 #include "block_scaled.hpp" // `fill_random_block_scaled`, `block_scaled_code_bytes`
 #include "settings.hpp"     // `common_settings_t`, `split_mix_generator_t`, `read_*_setting`, `print_line`
@@ -1094,13 +1094,17 @@ bool expect_near(actual_type_ const &actual, wanted_type_ const &wanted, double 
 }
 
 /** Calls the dispatch point @p best_ over @p capabilities with the arguments of its capability
- *  kernels, whose last one, the stream or a pack size's output, follows the mask. */
+ *  kernels, whose stream follows the mask, while a pack size has none. */
 template <auto best_, typename... arguments_types_>
 nk_status_t call_best(nk_capability_t capabilities, arguments_types_... arguments) noexcept {
-    std::tuple<arguments_types_...> const tuple {arguments...};
-    return [&]<std::size_t... indices_>(std::index_sequence<indices_...>) {
-        return best_(std::get<indices_>(tuple)..., capabilities, std::get<sizeof...(indices_)>(tuple));
-    }(std::make_index_sequence<sizeof...(arguments_types_) - 1> {});
+    if constexpr (std::is_invocable_v<decltype(best_), arguments_types_..., nk_capability_t>)
+        return best_(arguments..., capabilities);
+    else {
+        std::tuple<arguments_types_...> const tuple {arguments...};
+        return [&]<std::size_t... indices_>(std::index_sequence<indices_...>) {
+            return best_(std::get<indices_>(tuple)..., capabilities, std::get<sizeof...(indices_)>(tuple));
+        }(std::make_index_sequence<sizeof...(arguments_types_) - 1> {});
+    }
 }
 
 /** The dispatch point @p best_ in the shape of its capability kernels, over the CPU capabilities
@@ -1622,7 +1626,7 @@ struct shapes_cloud_t {
 
 /** Clouds packed by the exact kernel under test into its two blocks, including device packers,
  *  which write the poses into a host block of the same allocator. */
-template <typename scalar_type_, typename allocator_type_ = nk::aligned_allocator<nk::byte_t>>
+template <typename scalar_type_, typename allocator_type_ = nk::heap_allocator<nk::byte_t>>
 struct tier_clouds {
     using points_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<scalar_type_>;
     nk::vector<nk::byte_t, allocator_type_> host_block;
@@ -2258,7 +2262,7 @@ struct host_backend_t {
 
     /** The allocator every kernel operand comes from. */
     template <typename value_type_>
-    using allocator = aligned_allocator<value_type_>;
+    using allocator = heap_allocator<value_type_>;
 
     /** The first failed call's status since the last @c synchronize, which skips later calls. */
     nk_status_t failure = nk_success_k;

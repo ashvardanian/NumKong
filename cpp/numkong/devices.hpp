@@ -80,6 +80,22 @@ class stream {
         else return open(nk_capabilities_enabled_metal, nk_stream_init_metal, nk_stream_free_metal);
     }
 
+    /** Wraps @p vendor_stream on GPU @p ordinal with what it enables, or @c missing_gpu_k past the
+     *  last. Null is the default queue of the current device, so @p ordinal must be current then.
+     *  Never freed here, so the caller's queue must outlive this one. */
+    static expected<stream> adopt(std::size_t ordinal, nk_stream_t vendor_stream) noexcept
+        requires(vendor_ != nk_cap_cpus_k)
+    {
+        stream result(vendor_, nullptr);
+        nk_status_t status;
+        if constexpr (vendor_ == nk_cap_cuda_k) status = nk_capabilities_enabled_cuda(ordinal, &result.capabilities_);
+        else if constexpr (vendor_ == nk_cap_rocm_k)
+            status = nk_capabilities_enabled_rocm(ordinal, &result.capabilities_);
+        else status = nk_capabilities_enabled_metal(ordinal, &result.capabilities_);
+        if (status == nk_success_k) result.handle_ = vendor_stream;
+        return {std::move(result), static_cast<status_t>(status)};
+    }
+
     /** Borrows @p handle, which the caller frees, and narrows dispatch to @p capabilities. */
     static stream from_raw(nk_capability_t capabilities, nk_stream_t handle) noexcept { return {capabilities, handle}; }
 

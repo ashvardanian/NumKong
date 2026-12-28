@@ -90,8 +90,8 @@ StatementMacros:
   - nk_define_dot_complex_
   - nk_define_vdot_complex_
   - nk_define_dot_serial_
-  - nk_define_kld_
-  - nk_define_jsd_
+  - nk_define_kullbackleibler_
+  - nk_define_jensenshannon_
   - nk_define_sparse_intersect_helpers_
   - nk_define_sparse_intersect_
   - nk_define_sparse_dot_helpers_

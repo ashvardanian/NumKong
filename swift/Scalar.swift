@@ -18,9 +18,10 @@ public protocol NumKongDot {
     /// - Parameters:
     ///   - a: The first vector.
     ///   - b: The second vector, as long as `a`.
-    /// - Returns: The dot product, or `nil` if the sequences are empty,
-    ///   differ in length, or the kernel reports an error.
-    static func dot<A, B>(_ a: A, _ b: B) -> DotOutput?
+    /// - Returns: The dot product.
+    /// - Throws: ``Error``, with ``Status/unexpectedDimensions`` when the sequences are empty or
+    ///   differ in length.
+    static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> DotOutput
     where A: Sequence, B: Sequence, A.Element == Self, B.Element == Self
 }
 
@@ -33,9 +34,10 @@ public protocol NumKongAngular {
     /// - Parameters:
     ///   - a: The first vector.
     ///   - b: The second vector, as long as `a`.
-    /// - Returns: The angular distance, or `nil` if the sequences are empty,
-    ///   differ in length, or the kernel reports an error.
-    static func angular<A, B>(_ a: A, _ b: B) -> AngularOutput?
+    /// - Returns: The angular distance.
+    /// - Throws: ``Error``, with ``Status/unexpectedDimensions`` when the sequences are empty or
+    ///   differ in length.
+    static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> AngularOutput
     where A: Sequence, B: Sequence, A.Element == Self, B.Element == Self
 }
 
@@ -48,9 +50,10 @@ public protocol NumKongSqEuclidean {
     /// - Parameters:
     ///   - a: The first vector.
     ///   - b: The second vector, as long as `a`.
-    /// - Returns: The squared Euclidean distance, or `nil` if the sequences are empty,
-    ///   differ in length, or the kernel reports an error.
-    static func sqeuclidean<A, B>(_ a: A, _ b: B) -> SqEuclideanOutput?
+    /// - Returns: The squared Euclidean distance.
+    /// - Throws: ``Error``, with ``Status/unexpectedDimensions`` when the sequences are empty or
+    ///   differ in length.
+    static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> SqEuclideanOutput
     where A: Sequence, B: Sequence, A.Element == Self, B.Element == Self
 }
 
@@ -63,9 +66,10 @@ public protocol NumKongEuclidean {
     /// - Parameters:
     ///   - a: The first vector.
     ///   - b: The second vector, as long as `a`.
-    /// - Returns: The Euclidean distance, or `nil` if the sequences are empty,
-    ///   differ in length, or the kernel reports an error.
-    static func euclidean<A, B>(_ a: A, _ b: B) -> EuclideanOutput?
+    /// - Returns: The Euclidean distance.
+    /// - Throws: ``Error``, with ``Status/unexpectedDimensions`` when the sequences are empty or
+    ///   differ in length.
+    static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> EuclideanOutput
     where A: Sequence, B: Sequence, A.Element == Self, B.Element == Self
 }
 
@@ -78,12 +82,12 @@ extension Float64: NumKongDot {
     public typealias DotOutput = Float64
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> Float64?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> Float64
     where A: Sequence, B: Sequence, A.Element == Float64, B.Element == Float64 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Float64 = 0
-            let status = nk_dot_f64_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_dot_f64_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -92,12 +96,12 @@ extension Float64: NumKongAngular {
     public typealias AngularOutput = Float64
 
     @inlinable @inline(__always)
-    public static func angular<A, B>(_ a: A, _ b: B) -> Float64?
+    public static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> Float64
     where A: Sequence, B: Sequence, A.Element == Float64, B.Element == Float64 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Float64 = 0
-            let status = nk_angular_f64_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_angular_f64_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -106,12 +110,12 @@ extension Float64: NumKongEuclidean {
     public typealias EuclideanOutput = Float64
 
     @inlinable @inline(__always)
-    public static func euclidean<A, B>(_ a: A, _ b: B) -> Float64?
+    public static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float64
     where A: Sequence, B: Sequence, A.Element == Float64, B.Element == Float64 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Float64 = 0
-            let status = nk_euclidean_f64_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_euclidean_f64_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -120,12 +124,12 @@ extension Float64: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = Float64
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> Float64?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float64
     where A: Sequence, B: Sequence, A.Element == Float64, B.Element == Float64 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Float64 = 0
-            let status = nk_sqeuclidean_f64_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_sqeuclidean_f64_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -134,12 +138,12 @@ extension Float32: NumKongDot {
     public typealias DotOutput = Float64
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> Float64?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> Float64
     where A: Sequence, B: Sequence, A.Element == Float32, B.Element == Float32 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Float64 = 0
-            let status = nk_dot_f32_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_dot_f32_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -148,12 +152,12 @@ extension Float32: NumKongAngular {
     public typealias AngularOutput = Float64
 
     @inlinable @inline(__always)
-    public static func angular<A, B>(_ a: A, _ b: B) -> Float64?
+    public static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> Float64
     where A: Sequence, B: Sequence, A.Element == Float32, B.Element == Float32 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Float64 = 0
-            let status = nk_angular_f32_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_angular_f32_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -162,12 +166,12 @@ extension Float32: NumKongEuclidean {
     public typealias EuclideanOutput = Float64
 
     @inlinable @inline(__always)
-    public static func euclidean<A, B>(_ a: A, _ b: B) -> Float64?
+    public static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float64
     where A: Sequence, B: Sequence, A.Element == Float32, B.Element == Float32 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Float64 = 0
-            let status = nk_euclidean_f32_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_euclidean_f32_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -176,12 +180,12 @@ extension Float32: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = Float64
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> Float64?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float64
     where A: Sequence, B: Sequence, A.Element == Float32, B.Element == Float32 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Float64 = 0
-            let status = nk_sqeuclidean_f32_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_sqeuclidean_f32_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -190,12 +194,12 @@ extension BFloat16: NumKongDot {
     public typealias DotOutput = Float32
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == BFloat16, B.Element == BFloat16 {
-        _nkWithDensePairRebound(a, b, to: nk_bf16_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_bf16_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_dot_bf16_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_dot_bf16_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -204,12 +208,12 @@ extension BFloat16: NumKongAngular {
     public typealias AngularOutput = Float32
 
     @inlinable @inline(__always)
-    public static func angular<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == BFloat16, B.Element == BFloat16 {
-        _nkWithDensePairRebound(a, b, to: nk_bf16_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_bf16_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_angular_bf16_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_angular_bf16_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -218,12 +222,12 @@ extension BFloat16: NumKongEuclidean {
     public typealias EuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func euclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == BFloat16, B.Element == BFloat16 {
-        _nkWithDensePairRebound(a, b, to: nk_bf16_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_bf16_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_euclidean_bf16_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_euclidean_bf16_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -232,12 +236,12 @@ extension BFloat16: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == BFloat16, B.Element == BFloat16 {
-        _nkWithDensePairRebound(a, b, to: nk_bf16_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_bf16_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_sqeuclidean_bf16_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_sqeuclidean_bf16_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -250,14 +254,14 @@ extension Float16: NumKongDot {
     public typealias DotOutput = Float32
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == Float16, B.Element == Float16 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_f16_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_f16_t.self)
             var result: Float32 = 0
-            let status = nk_dot_f16_best(aPtr, bPtr, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_dot_f16_best(aPtr, bPtr, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -266,14 +270,14 @@ extension Float16: NumKongAngular {
     public typealias AngularOutput = Float32
 
     @inlinable @inline(__always)
-    public static func angular<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == Float16, B.Element == Float16 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_f16_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_f16_t.self)
             var result: Float32 = 0
-            let status = nk_angular_f16_best(aPtr, bPtr, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_angular_f16_best(aPtr, bPtr, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -282,14 +286,14 @@ extension Float16: NumKongEuclidean {
     public typealias EuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func euclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == Float16, B.Element == Float16 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_f16_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_f16_t.self)
             var result: Float32 = 0
-            let status = nk_euclidean_f16_best(aPtr, bPtr, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_euclidean_f16_best(aPtr, bPtr, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -298,14 +302,14 @@ extension Float16: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == Float16, B.Element == Float16 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_f16_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_f16_t.self)
             var result: Float32 = 0
-            let status = nk_sqeuclidean_f16_best(aPtr, bPtr, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_sqeuclidean_f16_best(aPtr, bPtr, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -315,12 +319,12 @@ extension E5M2: NumKongDot {
     public typealias DotOutput = Float32
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E5M2, B.Element == E5M2 {
-        _nkWithDensePairRebound(a, b, to: nk_e5m2_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e5m2_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_dot_e5m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_dot_e5m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -329,12 +333,12 @@ extension E5M2: NumKongAngular {
     public typealias AngularOutput = Float32
 
     @inlinable @inline(__always)
-    public static func angular<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E5M2, B.Element == E5M2 {
-        _nkWithDensePairRebound(a, b, to: nk_e5m2_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e5m2_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_angular_e5m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_angular_e5m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -343,12 +347,12 @@ extension E5M2: NumKongEuclidean {
     public typealias EuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func euclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E5M2, B.Element == E5M2 {
-        _nkWithDensePairRebound(a, b, to: nk_e5m2_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e5m2_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_euclidean_e5m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_euclidean_e5m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -357,12 +361,12 @@ extension E5M2: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E5M2, B.Element == E5M2 {
-        _nkWithDensePairRebound(a, b, to: nk_e5m2_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e5m2_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_sqeuclidean_e5m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_sqeuclidean_e5m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -371,12 +375,12 @@ extension E4M3: NumKongDot {
     public typealias DotOutput = Float32
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E4M3, B.Element == E4M3 {
-        _nkWithDensePairRebound(a, b, to: nk_e4m3_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e4m3_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_dot_e4m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_dot_e4m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -385,12 +389,12 @@ extension E4M3: NumKongAngular {
     public typealias AngularOutput = Float32
 
     @inlinable @inline(__always)
-    public static func angular<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E4M3, B.Element == E4M3 {
-        _nkWithDensePairRebound(a, b, to: nk_e4m3_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e4m3_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_angular_e4m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_angular_e4m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -399,12 +403,12 @@ extension E4M3: NumKongEuclidean {
     public typealias EuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func euclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E4M3, B.Element == E4M3 {
-        _nkWithDensePairRebound(a, b, to: nk_e4m3_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e4m3_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_euclidean_e4m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_euclidean_e4m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -413,12 +417,12 @@ extension E4M3: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E4M3, B.Element == E4M3 {
-        _nkWithDensePairRebound(a, b, to: nk_e4m3_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e4m3_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_sqeuclidean_e4m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_sqeuclidean_e4m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -427,12 +431,12 @@ extension E3M2: NumKongDot {
     public typealias DotOutput = Float32
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E3M2, B.Element == E3M2 {
-        _nkWithDensePairRebound(a, b, to: nk_e3m2_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e3m2_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_dot_e3m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_dot_e3m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -441,12 +445,12 @@ extension E3M2: NumKongAngular {
     public typealias AngularOutput = Float32
 
     @inlinable @inline(__always)
-    public static func angular<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E3M2, B.Element == E3M2 {
-        _nkWithDensePairRebound(a, b, to: nk_e3m2_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e3m2_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_angular_e3m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_angular_e3m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -455,12 +459,12 @@ extension E3M2: NumKongEuclidean {
     public typealias EuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func euclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E3M2, B.Element == E3M2 {
-        _nkWithDensePairRebound(a, b, to: nk_e3m2_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e3m2_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_euclidean_e3m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_euclidean_e3m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -469,12 +473,12 @@ extension E3M2: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E3M2, B.Element == E3M2 {
-        _nkWithDensePairRebound(a, b, to: nk_e3m2_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e3m2_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_sqeuclidean_e3m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_sqeuclidean_e3m2_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -483,12 +487,12 @@ extension E2M3: NumKongDot {
     public typealias DotOutput = Float32
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E2M3, B.Element == E2M3 {
-        _nkWithDensePairRebound(a, b, to: nk_e2m3_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e2m3_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_dot_e2m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_dot_e2m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -497,12 +501,12 @@ extension E2M3: NumKongAngular {
     public typealias AngularOutput = Float32
 
     @inlinable @inline(__always)
-    public static func angular<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E2M3, B.Element == E2M3 {
-        _nkWithDensePairRebound(a, b, to: nk_e2m3_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e2m3_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_angular_e2m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_angular_e2m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -511,12 +515,12 @@ extension E2M3: NumKongEuclidean {
     public typealias EuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func euclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E2M3, B.Element == E2M3 {
-        _nkWithDensePairRebound(a, b, to: nk_e2m3_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e2m3_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_euclidean_e2m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_euclidean_e2m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -525,12 +529,12 @@ extension E2M3: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E2M3, B.Element == E2M3 {
-        _nkWithDensePairRebound(a, b, to: nk_e2m3_t.self) { ap, bp, n in
+        try _nkWithDensePairRebound(a, b, to: nk_e2m3_t.self) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_sqeuclidean_e2m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_sqeuclidean_e2m3_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -539,15 +543,16 @@ extension E2M1x2: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == E2M1x2, B.Element == E2M1x2 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_e2m1x2_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_e2m1x2_t.self)
             var result: Float32 = 0
-            let status = nk_sqeuclidean_e2m1_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_e2m1_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_sqeuclidean_e2m1_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_e2m1_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -558,12 +563,12 @@ extension Int8: NumKongDot {
     public typealias DotOutput = Int32
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> Int32?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> Int32
     where A: Sequence, B: Sequence, A.Element == Int8, B.Element == Int8 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Int32 = 0
-            let status = nk_dot_i8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_dot_i8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -572,12 +577,12 @@ extension Int8: NumKongAngular {
     public typealias AngularOutput = Float32
 
     @inlinable @inline(__always)
-    public static func angular<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == Int8, B.Element == Int8 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_angular_i8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_angular_i8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -586,12 +591,12 @@ extension Int8: NumKongEuclidean {
     public typealias EuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func euclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == Int8, B.Element == Int8 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_euclidean_i8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_euclidean_i8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -600,12 +605,12 @@ extension Int8: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = UInt32
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> UInt32?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> UInt32
     where A: Sequence, B: Sequence, A.Element == Int8, B.Element == Int8 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: UInt32 = 0
-            let status = nk_sqeuclidean_i8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_sqeuclidean_i8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -614,15 +619,16 @@ extension I4x2: NumKongDot {
     public typealias DotOutput = Int32
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> Int32?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> Int32
     where A: Sequence, B: Sequence, A.Element == I4x2, B.Element == I4x2 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_i4x2_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_i4x2_t.self)
             var result: Int32 = 0
-            let status = nk_dot_i4_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_i4_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_dot_i4_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_i4_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -631,15 +637,16 @@ extension I4x2: NumKongAngular {
     public typealias AngularOutput = Float32
 
     @inlinable @inline(__always)
-    public static func angular<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == I4x2, B.Element == I4x2 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_i4x2_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_i4x2_t.self)
             var result: Float32 = 0
-            let status = nk_angular_i4_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_i4_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_angular_i4_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_i4_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -648,15 +655,16 @@ extension I4x2: NumKongEuclidean {
     public typealias EuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func euclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == I4x2, B.Element == I4x2 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_i4x2_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_i4x2_t.self)
             var result: Float32 = 0
-            let status = nk_euclidean_i4_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_i4_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_euclidean_i4_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_i4_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -665,15 +673,16 @@ extension I4x2: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = UInt32
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> UInt32?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> UInt32
     where A: Sequence, B: Sequence, A.Element == I4x2, B.Element == I4x2 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_i4x2_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_i4x2_t.self)
             var result: UInt32 = 0
-            let status = nk_sqeuclidean_i4_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_i4_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_sqeuclidean_i4_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_i4_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -684,12 +693,12 @@ extension UInt8: NumKongDot {
     public typealias DotOutput = UInt32
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> UInt32?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> UInt32
     where A: Sequence, B: Sequence, A.Element == UInt8, B.Element == UInt8 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: UInt32 = 0
-            let status = nk_dot_u8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_dot_u8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -698,12 +707,12 @@ extension UInt8: NumKongAngular {
     public typealias AngularOutput = Float32
 
     @inlinable @inline(__always)
-    public static func angular<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == UInt8, B.Element == UInt8 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_angular_u8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_angular_u8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -712,12 +721,12 @@ extension UInt8: NumKongEuclidean {
     public typealias EuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func euclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == UInt8, B.Element == UInt8 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: Float32 = 0
-            let status = nk_euclidean_u8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_euclidean_u8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -726,12 +735,12 @@ extension UInt8: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = UInt32
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> UInt32?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> UInt32
     where A: Sequence, B: Sequence, A.Element == UInt8, B.Element == UInt8 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             var result: UInt32 = 0
-            let status = nk_sqeuclidean_u8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(nk_sqeuclidean_u8_best(ap, bp, nk_size_t(n), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -740,15 +749,16 @@ extension U4x2: NumKongDot {
     public typealias DotOutput = UInt32
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> UInt32?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> UInt32
     where A: Sequence, B: Sequence, A.Element == U4x2, B.Element == U4x2 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_u4x2_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_u4x2_t.self)
             var result: UInt32 = 0
-            let status = nk_dot_u4_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u4_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_dot_u4_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u4_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -757,15 +767,16 @@ extension U4x2: NumKongAngular {
     public typealias AngularOutput = Float32
 
     @inlinable @inline(__always)
-    public static func angular<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func angular<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == U4x2, B.Element == U4x2 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_u4x2_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_u4x2_t.self)
             var result: Float32 = 0
-            let status = nk_angular_u4_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u4_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_angular_u4_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u4_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -774,15 +785,16 @@ extension U4x2: NumKongEuclidean {
     public typealias EuclideanOutput = Float32
 
     @inlinable @inline(__always)
-    public static func euclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func euclidean<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == U4x2, B.Element == U4x2 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_u4x2_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_u4x2_t.self)
             var result: Float32 = 0
-            let status = nk_euclidean_u4_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u4_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_euclidean_u4_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u4_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -791,15 +803,16 @@ extension U4x2: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = UInt32
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> UInt32?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> UInt32
     where A: Sequence, B: Sequence, A.Element == U4x2, B.Element == U4x2 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_u4x2_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_u4x2_t.self)
             var result: UInt32 = 0
-            let status = nk_sqeuclidean_u4_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u4_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_sqeuclidean_u4_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u4_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -808,15 +821,16 @@ extension U1x8: NumKongDot {
     public typealias DotOutput = UInt32
 
     @inlinable @inline(__always)
-    public static func dot<A, B>(_ a: A, _ b: B) -> UInt32?
+    public static func dot<A, B>(_ a: A, _ b: B) throws(Error) -> UInt32
     where A: Sequence, B: Sequence, A.Element == U1x8, B.Element == U1x8 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_u1x8_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_u1x8_t.self)
             var result: UInt32 = 0
-            let status = nk_dot_u1_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u1_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_dot_u1_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u1_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -825,15 +839,16 @@ extension U1x8: NumKongSqEuclidean {
     public typealias SqEuclideanOutput = UInt32
 
     @inlinable @inline(__always)
-    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> UInt32?
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) throws(Error) -> UInt32
     where A: Sequence, B: Sequence, A.Element == U1x8, B.Element == U1x8 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_u1x8_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_u1x8_t.self)
             var result: UInt32 = 0
-            let status = nk_sqeuclidean_u1_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u1_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_sqeuclidean_u1_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u1_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -849,9 +864,10 @@ public protocol NumKongHamming {
     /// - Parameters:
     ///   - a: The first bit set.
     ///   - b: The second bit set, as long as `a`.
-    /// - Returns: The number of differing bits, or `nil` if the sequences are empty,
-    ///   differ in length, or the kernel reports an error.
-    static func hamming<A, B>(_ a: A, _ b: B) -> HammingOutput?
+    /// - Returns: The number of differing bits.
+    /// - Throws: ``Error``, with ``Status/unexpectedDimensions`` when the sequences are empty or
+    ///   differ in length.
+    static func hamming<A, B>(_ a: A, _ b: B) throws(Error) -> HammingOutput
     where A: Sequence, B: Sequence, A.Element == Self, B.Element == Self
 }
 
@@ -864,9 +880,10 @@ public protocol NumKongJaccard {
     /// - Parameters:
     ///   - a: The first bit set.
     ///   - b: The second bit set, as long as `a`.
-    /// - Returns: The Jaccard distance, or `nil` if the sequences are empty,
-    ///   differ in length, or the kernel reports an error.
-    static func jaccard<A, B>(_ a: A, _ b: B) -> JaccardOutput?
+    /// - Returns: The Jaccard distance.
+    /// - Throws: ``Error``, with ``Status/unexpectedDimensions`` when the sequences are empty or
+    ///   differ in length.
+    static func jaccard<A, B>(_ a: A, _ b: B) throws(Error) -> JaccardOutput
     where A: Sequence, B: Sequence, A.Element == Self, B.Element == Self
 }
 
@@ -874,30 +891,32 @@ public protocol NumKongJaccard {
 
 extension U1x8: NumKongHamming {
     @inlinable @inline(__always)
-    public static func hamming<A, B>(_ a: A, _ b: B) -> UInt32?
+    public static func hamming<A, B>(_ a: A, _ b: B) throws(Error) -> UInt32
     where A: Sequence, B: Sequence, A.Element == U1x8, B.Element == U1x8 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_u1x8_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_u1x8_t.self)
             var result: UInt32 = 0
-            let status = nk_hamming_u1_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u1_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_hamming_u1_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u1_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
 
 extension U1x8: NumKongJaccard {
     @inlinable @inline(__always)
-    public static func jaccard<A, B>(_ a: A, _ b: B) -> Float32?
+    public static func jaccard<A, B>(_ a: A, _ b: B) throws(Error) -> Float32
     where A: Sequence, B: Sequence, A.Element == U1x8, B.Element == U1x8 {
-        _nkWithDensePair(a, b) { ap, bp, n in
+        try _nkWithDensePair(a, b) { (ap, bp, n) throws(Error) in
             let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_u1x8_t.self)
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_u1x8_t.self)
             var result: Float32 = 0
-            let status = nk_jaccard_u1_best(
-                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u1_k)), &result, Capabilities.cpus.native, nil)
-            return status == nk_success_k ? result : nil
+            try _nkCheck(
+                nk_jaccard_u1_best(
+                    aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u1_k)), &result, Capabilities.cpus.native, nil))
+            return result
         }
     }
 }
@@ -907,53 +926,53 @@ extension U1x8: NumKongJaccard {
 extension RandomAccessCollection where Element: NumKongDot {
     /// Computes the SIMD-accelerated dot product with another sequence.
     @inlinable @inline(__always)
-    public func dot<B>(_ b: B) -> Element.DotOutput?
+    public func dot<B>(_ b: B) throws(Error) -> Element.DotOutput
     where B: Sequence, B.Element == Element {
-        Element.dot(self, b)
+        try Element.dot(self, b)
     }
 }
 
 extension RandomAccessCollection where Element: NumKongAngular {
     /// Computes the SIMD-accelerated angular, or cosine, distance to another sequence.
     @inlinable @inline(__always)
-    public func angular<B>(_ b: B) -> Element.AngularOutput?
+    public func angular<B>(_ b: B) throws(Error) -> Element.AngularOutput
     where B: Sequence, B.Element == Element {
-        Element.angular(self, b)
+        try Element.angular(self, b)
     }
 }
 
 extension RandomAccessCollection where Element: NumKongEuclidean {
     /// Computes the SIMD-accelerated Euclidean distance to another sequence.
     @inlinable @inline(__always)
-    public func euclidean<B>(_ b: B) -> Element.EuclideanOutput?
+    public func euclidean<B>(_ b: B) throws(Error) -> Element.EuclideanOutput
     where B: Sequence, B.Element == Element {
-        Element.euclidean(self, b)
+        try Element.euclidean(self, b)
     }
 }
 
 extension RandomAccessCollection where Element: NumKongSqEuclidean {
     /// Computes the SIMD-accelerated squared Euclidean distance to another sequence.
     @inlinable @inline(__always)
-    public func sqeuclidean<B>(_ b: B) -> Element.SqEuclideanOutput?
+    public func sqeuclidean<B>(_ b: B) throws(Error) -> Element.SqEuclideanOutput
     where B: Sequence, B.Element == Element {
-        Element.sqeuclidean(self, b)
+        try Element.sqeuclidean(self, b)
     }
 }
 
 extension RandomAccessCollection where Element: NumKongHamming {
     /// Computes the SIMD-accelerated Hamming distance to another sequence.
     @inlinable @inline(__always)
-    public func hamming<B>(_ b: B) -> Element.HammingOutput?
+    public func hamming<B>(_ b: B) throws(Error) -> Element.HammingOutput
     where B: Sequence, B.Element == Element {
-        Element.hamming(self, b)
+        try Element.hamming(self, b)
     }
 }
 
 extension RandomAccessCollection where Element: NumKongJaccard {
     /// Computes the SIMD-accelerated Jaccard distance to another sequence.
     @inlinable @inline(__always)
-    public func jaccard<B>(_ b: B) -> Element.JaccardOutput?
+    public func jaccard<B>(_ b: B) throws(Error) -> Element.JaccardOutput
     where B: Sequence, B.Element == Element {
-        Element.jaccard(self, b)
+        try Element.jaccard(self, b)
     }
 }

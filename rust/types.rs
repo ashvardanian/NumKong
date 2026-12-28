@@ -36,7 +36,7 @@
 //!   that expose `re`, `im`, `conj`, and arithmetic operators.
 //!
 //! All types support standard arithmetic operations and conversion to / from `f32` via the
-//! [`FloatLike`] trait.
+//! [`NumberLike`] trait.
 //!
 //! File: rust/types.rs
 //! Author: Ash Vardanian
@@ -46,7 +46,7 @@
 
 use crate::{
     capabilities::{Capabilities, nk_capability_t},
-    tensor::{TensorView, operand::LendsRaw},
+    tensor::{TensorView, readable::LendsRaw},
 };
 
 #[link(name = "numkong")]
@@ -1838,7 +1838,7 @@ impl core::fmt::Debug for e2m1x2 {
 
 // endregion: e2m1x2 Type
 
-// region: PlainDType + NumberLike + FloatLike Traits
+// region: PlainDType + NumberLike Traits
 
 /// Any dtype kernels take, plain or block-scaled.
 pub trait DType: Sized + 'static {
@@ -1979,12 +1979,12 @@ pub trait PlainDType:
     ///
     /// The counterpart to [`dimensions_to_values`](Self::dimensions_to_values), for the callers
     /// that must reach an individual dimension rather than count them. Pair it with
-    /// [`FloatConvertible::unpack`] to read the dimension out, or with [`DimMut`] to write one
-    /// back.
+    /// [`FloatConvertible::unpack`] to read the dimension out, or with [`DimensionMut`] to write
+    /// one back.
     #[inline]
-    fn locate_dim(dim_index: usize) -> DimLocation {
+    fn locate_dim(dim_index: usize) -> DimensionLocation {
         let dims_per_value = Self::dimensions_per_value();
-        DimLocation { value_index: dim_index / dims_per_value, sub_index: dim_index % dims_per_value }
+        DimensionLocation { value_index: dim_index / dims_per_value, sub_index: dim_index % dims_per_value }
     }
 }
 
@@ -1994,23 +1994,23 @@ pub trait PlainDType:
 /// `value_index` is the dimension index and `sub_index` is always zero — so code written against
 /// this stays correct for every scalar without branching on the packing factor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DimLocation {
+pub struct DimensionLocation {
     /// Index of the storage value holding the dimension.
     pub value_index: usize,
     /// Position of the dimension within that storage value.
     pub sub_index: usize,
 }
 
-impl DimLocation {
+impl DimensionLocation {
     /// Read this dimension out of the storage value at `slot`.
     ///
     /// # Safety
     /// `slot` must point at the storage value this location addresses — for a contiguous buffer
     /// that is `base.add(self.value_index)`, and for a strided one the corresponding stride step.
     #[inline]
-    pub unsafe fn read_from<Scalar: FloatConvertible>(self, slot: *const Scalar) -> Scalar::DimScalar {
+    pub unsafe fn read_from<Scalar: FloatConvertible>(self, slot: *const Scalar) -> Scalar::DimensionScalar {
         let unpacked = unsafe { *slot }.unpack();
-        let dimensions: &[Scalar::DimScalar] = unpacked.as_ref();
+        let dimensions: &[Scalar::DimensionScalar] = unpacked.as_ref();
         dimensions[self.sub_index]
     }
 
@@ -2023,9 +2023,9 @@ impl DimLocation {
     /// # Safety
     /// `slot` must point at the storage value this location addresses, and be writable.
     #[inline]
-    pub unsafe fn write_into<Scalar: FloatConvertible>(self, slot: *mut Scalar, value: Scalar::DimScalar) {
+    pub unsafe fn write_into<Scalar: FloatConvertible>(self, slot: *mut Scalar, value: Scalar::DimensionScalar) {
         let mut unpacked = unsafe { *slot }.unpack();
-        let dimensions: &mut [Scalar::DimScalar] = unpacked.as_mut();
+        let dimensions: &mut [Scalar::DimensionScalar] = unpacked.as_mut();
         dimensions[self.sub_index] = value;
         unsafe { slot.write(Scalar::pack(unpacked)) };
     }
@@ -2087,10 +2087,6 @@ pub trait NumberLike: PlainDType {
         f32::MIN_POSITIVE
     }
 }
-
-/// Backward-compatible alias: any type implementing [`NumberLike`] also implements `FloatLike`.
-pub trait FloatLike: NumberLike {}
-impl<Scalar: NumberLike> FloatLike for Scalar {}
 
 impl PlainDType for f32 {
     fn zero() -> Self {
@@ -2739,40 +2735,9 @@ impl NumberLike for u1x8 {
     }
 }
 
-// endregion: PlainDType + NumberLike + FloatLike Traits
+// endregion: PlainDType + NumberLike Traits
 
 // region: Complex Types
-
-#[inline(always)]
-fn complex_mul_components<Scalar>(
-    left_re: Scalar,
-    left_im: Scalar,
-    right_re: Scalar,
-    right_im: Scalar,
-) -> (Scalar, Scalar)
-where
-    Scalar: Copy + core::ops::Add<Output = Scalar> + core::ops::Sub<Output = Scalar> + core::ops::Mul<Output = Scalar>,
-{
-    (left_re * right_re - left_im * right_im, left_re * right_im + left_im * right_re)
-}
-
-#[inline(always)]
-fn complex_div_components<Scalar>(
-    left_re: Scalar,
-    left_im: Scalar,
-    right_re: Scalar,
-    right_im: Scalar,
-) -> (Scalar, Scalar)
-where
-    Scalar: Copy
-        + core::ops::Add<Output = Scalar>
-        + core::ops::Sub<Output = Scalar>
-        + core::ops::Mul<Output = Scalar>
-        + core::ops::Div<Output = Scalar>,
-{
-    let denom = right_re * right_re + right_im * right_im;
-    ((left_re * right_re + left_im * right_im) / denom, (left_im * right_re - left_re * right_im) / denom)
-}
 
 #[doc(hidden)]
 pub trait ComplexComponent:
@@ -2910,16 +2875,18 @@ impl<Scalar: ComplexComponent> core::ops::Sub for complex<Scalar> {
 impl<Scalar: ComplexComponent> core::ops::Mul for complex<Scalar> {
     type Output = Self;
     fn mul(self, right: Self) -> Self::Output {
-        let (re, im) = complex_mul_components(self.re, self.im, right.re, right.im);
-        Self { re, im }
+        Self { re: self.re * right.re - self.im * right.im, im: self.re * right.im + self.im * right.re }
     }
 }
 
 impl<Scalar: ComplexComponent> core::ops::Div for complex<Scalar> {
     type Output = Self;
     fn div(self, right: Self) -> Self::Output {
-        let (re, im) = complex_div_components(self.re, self.im, right.re, right.im);
-        Self { re, im }
+        let denominator = right.re * right.re + right.im * right.im;
+        Self {
+            re: (self.re * right.re + self.im * right.im) / denominator,
+            im: (self.im * right.re - self.re * right.im) / denominator,
+        }
     }
 }
 
@@ -3000,7 +2967,7 @@ impl<Scalar: ComplexComponent> NumberLike for complex<Scalar> {
 }
 
 impl<Scalar: ComplexComponent> FloatConvertible for complex<Scalar> {
-    type DimScalar = complex<Scalar>;
+    type DimensionScalar = complex<Scalar>;
     type Unpacked = [complex<Scalar>; 1];
     #[inline(always)]
     fn unpack(self) -> [complex<Scalar>; 1] {
@@ -3018,15 +2985,15 @@ impl<Scalar: ComplexComponent> FloatConvertible for complex<Scalar> {
 
 /// Trait for types that can unpack/pack logical sub-dimensions.
 ///
-/// For normal scalar types (`dimensions_per_value() == 1`), `DimScalar = Self` and `Unpacked =
-/// [Self; 1]`. For packed sub-byte types, `DimScalar` is the natural scalar type for individual
-/// sub-dimensions, such as `i8` for `i4x2`.
+/// For normal scalar types (`dimensions_per_value() == 1`), `DimensionScalar = Self` and `Unpacked
+/// = [Self; 1]`. For packed sub-byte types, `DimensionScalar` is the natural scalar type for
+/// individual sub-dimensions, such as `i8` for `i4x2`.
 pub trait FloatConvertible: NumberLike {
     /// Scalar type for individual sub-dimensions.
-    type DimScalar: Copy + Default + NumberLike;
+    type DimensionScalar: Copy + Default + NumberLike;
 
     /// Fixed-size array holding all unpacked sub-dimensions.
-    type Unpacked: AsRef<[Self::DimScalar]> + AsMut<[Self::DimScalar]> + Copy + Default;
+    type Unpacked: AsRef<[Self::DimensionScalar]> + AsMut<[Self::DimensionScalar]> + Copy + Default;
 
     /// Unpack all logical sub-dimensions from this packed value.
     fn unpack(self) -> Self::Unpacked;
@@ -3036,7 +3003,7 @@ pub trait FloatConvertible: NumberLike {
 }
 
 impl FloatConvertible for f32 {
-    type DimScalar = f32;
+    type DimensionScalar = f32;
     type Unpacked = [f32; 1];
     #[inline(always)]
     fn unpack(self) -> [f32; 1] {
@@ -3049,7 +3016,7 @@ impl FloatConvertible for f32 {
 }
 
 impl FloatConvertible for f64 {
-    type DimScalar = f64;
+    type DimensionScalar = f64;
     type Unpacked = [f64; 1];
     #[inline(always)]
     fn unpack(self) -> [f64; 1] {
@@ -3062,7 +3029,7 @@ impl FloatConvertible for f64 {
 }
 
 impl FloatConvertible for f16 {
-    type DimScalar = f16;
+    type DimensionScalar = f16;
     type Unpacked = [f16; 1];
     #[inline(always)]
     fn unpack(self) -> [f16; 1] {
@@ -3075,7 +3042,7 @@ impl FloatConvertible for f16 {
 }
 
 impl FloatConvertible for bf16 {
-    type DimScalar = bf16;
+    type DimensionScalar = bf16;
     type Unpacked = [bf16; 1];
     #[inline(always)]
     fn unpack(self) -> [bf16; 1] {
@@ -3088,7 +3055,7 @@ impl FloatConvertible for bf16 {
 }
 
 impl FloatConvertible for e4m3 {
-    type DimScalar = e4m3;
+    type DimensionScalar = e4m3;
     type Unpacked = [e4m3; 1];
     #[inline(always)]
     fn unpack(self) -> [e4m3; 1] {
@@ -3101,7 +3068,7 @@ impl FloatConvertible for e4m3 {
 }
 
 impl FloatConvertible for e5m2 {
-    type DimScalar = e5m2;
+    type DimensionScalar = e5m2;
     type Unpacked = [e5m2; 1];
     #[inline(always)]
     fn unpack(self) -> [e5m2; 1] {
@@ -3114,7 +3081,7 @@ impl FloatConvertible for e5m2 {
 }
 
 impl FloatConvertible for e2m3 {
-    type DimScalar = e2m3;
+    type DimensionScalar = e2m3;
     type Unpacked = [e2m3; 1];
     #[inline(always)]
     fn unpack(self) -> [e2m3; 1] {
@@ -3127,7 +3094,7 @@ impl FloatConvertible for e2m3 {
 }
 
 impl FloatConvertible for e3m2 {
-    type DimScalar = e3m2;
+    type DimensionScalar = e3m2;
     type Unpacked = [e3m2; 1];
     #[inline(always)]
     fn unpack(self) -> [e3m2; 1] {
@@ -3140,7 +3107,7 @@ impl FloatConvertible for e3m2 {
 }
 
 impl FloatConvertible for i8 {
-    type DimScalar = i8;
+    type DimensionScalar = i8;
     type Unpacked = [i8; 1];
     #[inline(always)]
     fn unpack(self) -> [i8; 1] {
@@ -3153,7 +3120,7 @@ impl FloatConvertible for i8 {
 }
 
 impl FloatConvertible for u8 {
-    type DimScalar = u8;
+    type DimensionScalar = u8;
     type Unpacked = [u8; 1];
     #[inline(always)]
     fn unpack(self) -> [u8; 1] {
@@ -3166,7 +3133,7 @@ impl FloatConvertible for u8 {
 }
 
 impl FloatConvertible for i16 {
-    type DimScalar = i16;
+    type DimensionScalar = i16;
     type Unpacked = [i16; 1];
     #[inline(always)]
     fn unpack(self) -> [i16; 1] {
@@ -3179,7 +3146,7 @@ impl FloatConvertible for i16 {
 }
 
 impl FloatConvertible for u16 {
-    type DimScalar = u16;
+    type DimensionScalar = u16;
     type Unpacked = [u16; 1];
     #[inline(always)]
     fn unpack(self) -> [u16; 1] {
@@ -3192,7 +3159,7 @@ impl FloatConvertible for u16 {
 }
 
 impl FloatConvertible for i32 {
-    type DimScalar = i32;
+    type DimensionScalar = i32;
     type Unpacked = [i32; 1];
     #[inline(always)]
     fn unpack(self) -> [i32; 1] {
@@ -3205,7 +3172,7 @@ impl FloatConvertible for i32 {
 }
 
 impl FloatConvertible for u32 {
-    type DimScalar = u32;
+    type DimensionScalar = u32;
     type Unpacked = [u32; 1];
     #[inline(always)]
     fn unpack(self) -> [u32; 1] {
@@ -3218,7 +3185,7 @@ impl FloatConvertible for u32 {
 }
 
 impl FloatConvertible for i64 {
-    type DimScalar = i64;
+    type DimensionScalar = i64;
     type Unpacked = [i64; 1];
     #[inline(always)]
     fn unpack(self) -> [i64; 1] {
@@ -3231,7 +3198,7 @@ impl FloatConvertible for i64 {
 }
 
 impl FloatConvertible for u64 {
-    type DimScalar = u64;
+    type DimensionScalar = u64;
     type Unpacked = [u64; 1];
     #[inline(always)]
     fn unpack(self) -> [u64; 1] {
@@ -3244,7 +3211,7 @@ impl FloatConvertible for u64 {
 }
 
 impl FloatConvertible for i4x2 {
-    type DimScalar = i8;
+    type DimensionScalar = i8;
     type Unpacked = [i8; 2];
     #[inline(always)]
     fn unpack(self) -> [i8; 2] {
@@ -3258,7 +3225,7 @@ impl FloatConvertible for i4x2 {
 }
 
 impl FloatConvertible for u4x2 {
-    type DimScalar = u8;
+    type DimensionScalar = u8;
     type Unpacked = [u8; 2];
     #[inline(always)]
     fn unpack(self) -> [u8; 2] {
@@ -3272,7 +3239,7 @@ impl FloatConvertible for u4x2 {
 }
 
 impl FloatConvertible for u1x8 {
-    type DimScalar = u8;
+    type DimensionScalar = u8;
     type Unpacked = [u8; 8];
     #[inline(always)]
     fn unpack(self) -> [u8; 8] {
@@ -3300,42 +3267,42 @@ impl FloatConvertible for u1x8 {
 
 /// Immutable proxy for a single logical dimension within a packed storage value.
 ///
-/// For normal types this is equivalent to a `Scalar::DimScalar` copy.
+/// For normal types this is equivalent to a `Scalar::DimensionScalar` copy.
 /// For sub-byte types it represents one unpacked dimension from a packed value.
 /// The lifetime ensures the proxy does not outlive the container it came from.
-pub struct DimRef<'a, Scalar: FloatConvertible> {
-    value: Scalar::DimScalar,
+pub struct DimensionRef<'a, Scalar: FloatConvertible> {
+    value: Scalar::DimensionScalar,
     _marker: core::marker::PhantomData<&'a Scalar>,
 }
 
-impl<'a, Scalar: FloatConvertible> DimRef<'a, Scalar> {
+impl<'a, Scalar: FloatConvertible> DimensionRef<'a, Scalar> {
     /// Create a new immutable dimension proxy.
     #[inline]
-    pub fn new(value: Scalar::DimScalar) -> Self {
+    pub fn new(value: Scalar::DimensionScalar) -> Self {
         Self { value, _marker: core::marker::PhantomData }
     }
 }
 
-impl<Scalar: FloatConvertible> Copy for DimRef<'_, Scalar> {}
+impl<Scalar: FloatConvertible> Copy for DimensionRef<'_, Scalar> {}
 
-impl<Scalar: FloatConvertible> Clone for DimRef<'_, Scalar> {
+impl<Scalar: FloatConvertible> Clone for DimensionRef<'_, Scalar> {
     #[inline]
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<Scalar: FloatConvertible> core::ops::Deref for DimRef<'_, Scalar> {
-    type Target = Scalar::DimScalar;
+impl<Scalar: FloatConvertible> core::ops::Deref for DimensionRef<'_, Scalar> {
+    type Target = Scalar::DimensionScalar;
     #[inline]
-    fn deref(&self) -> &Scalar::DimScalar {
+    fn deref(&self) -> &Scalar::DimensionScalar {
         &self.value
     }
 }
 
-impl<Scalar: FloatConvertible> PartialEq for DimRef<'_, Scalar>
+impl<Scalar: FloatConvertible> PartialEq for DimensionRef<'_, Scalar>
 where
-    Scalar::DimScalar: PartialEq,
+    Scalar::DimensionScalar: PartialEq,
 {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
@@ -3343,9 +3310,9 @@ where
     }
 }
 
-impl<Scalar: FloatConvertible> PartialOrd for DimRef<'_, Scalar>
+impl<Scalar: FloatConvertible> PartialOrd for DimensionRef<'_, Scalar>
 where
-    Scalar::DimScalar: PartialOrd,
+    Scalar::DimensionScalar: PartialOrd,
 {
     #[inline]
     fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
@@ -3353,18 +3320,18 @@ where
     }
 }
 
-impl<Scalar: FloatConvertible> core::fmt::Debug for DimRef<'_, Scalar>
+impl<Scalar: FloatConvertible> core::fmt::Debug for DimensionRef<'_, Scalar>
 where
-    Scalar::DimScalar: core::fmt::Debug,
+    Scalar::DimensionScalar: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.value.fmt(f)
     }
 }
 
-impl<Scalar: FloatConvertible> core::fmt::Display for DimRef<'_, Scalar>
+impl<Scalar: FloatConvertible> core::fmt::Display for DimensionRef<'_, Scalar>
 where
-    Scalar::DimScalar: core::fmt::Display,
+    Scalar::DimensionScalar: core::fmt::Display,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.value.fmt(f)
@@ -3384,61 +3351,61 @@ where
 /// In a standard `for` loop each proxy is dropped before the next is created; holding multiple
 /// proxies to sub-dimensions of the same storage value simultaneously is safe but uses
 /// last-writer-wins semantics.
-pub struct DimMut<'a, Scalar: FloatConvertible> {
+pub struct DimensionMut<'a, Scalar: FloatConvertible> {
     ptr: *mut Scalar,
     sub_index: usize,
-    value: Scalar::DimScalar,
+    value: Scalar::DimensionScalar,
     _marker: core::marker::PhantomData<&'a mut Scalar>,
 }
 
-impl<'a, Scalar: FloatConvertible> DimMut<'a, Scalar> {
+impl<'a, Scalar: FloatConvertible> DimensionMut<'a, Scalar> {
     /// Create a new mutable dimension proxy.
     ///
     /// # Safety
     ///
     /// `ptr` must be valid for reads and writes for the duration of `'a`.
     #[inline]
-    pub unsafe fn new(ptr: *mut Scalar, sub_index: usize, value: Scalar::DimScalar) -> Self {
+    pub unsafe fn new(ptr: *mut Scalar, sub_index: usize, value: Scalar::DimensionScalar) -> Self {
         Self { ptr, sub_index, value, _marker: core::marker::PhantomData }
     }
 }
 
-impl<Scalar: FloatConvertible> core::ops::Deref for DimMut<'_, Scalar> {
-    type Target = Scalar::DimScalar;
+impl<Scalar: FloatConvertible> core::ops::Deref for DimensionMut<'_, Scalar> {
+    type Target = Scalar::DimensionScalar;
     #[inline]
-    fn deref(&self) -> &Scalar::DimScalar {
+    fn deref(&self) -> &Scalar::DimensionScalar {
         &self.value
     }
 }
 
-impl<Scalar: FloatConvertible> core::ops::DerefMut for DimMut<'_, Scalar> {
+impl<Scalar: FloatConvertible> core::ops::DerefMut for DimensionMut<'_, Scalar> {
     #[inline]
-    fn deref_mut(&mut self) -> &mut Scalar::DimScalar {
+    fn deref_mut(&mut self) -> &mut Scalar::DimensionScalar {
         &mut self.value
     }
 }
 
-impl<Scalar: FloatConvertible> Drop for DimMut<'_, Scalar> {
+impl<Scalar: FloatConvertible> Drop for DimensionMut<'_, Scalar> {
     fn drop(&mut self) {
         let mut unpacked = unsafe { *self.ptr }.unpack();
-        let dimensions: &mut [Scalar::DimScalar] = unpacked.as_mut();
+        let dimensions: &mut [Scalar::DimensionScalar] = unpacked.as_mut();
         dimensions[self.sub_index] = self.value;
         unsafe { self.ptr.write(Scalar::pack(unpacked)) };
     }
 }
 
-impl<Scalar: FloatConvertible> core::fmt::Debug for DimMut<'_, Scalar>
+impl<Scalar: FloatConvertible> core::fmt::Debug for DimensionMut<'_, Scalar>
 where
-    Scalar::DimScalar: core::fmt::Debug,
+    Scalar::DimensionScalar: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.value.fmt(f)
     }
 }
 
-impl<Scalar: FloatConvertible> core::fmt::Display for DimMut<'_, Scalar>
+impl<Scalar: FloatConvertible> core::fmt::Display for DimensionMut<'_, Scalar>
 where
-    Scalar::DimScalar: core::fmt::Display,
+    Scalar::DimensionScalar: core::fmt::Display,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.value.fmt(f)
@@ -3465,7 +3432,7 @@ mod tests {
 
     fn check_arithmetic<Scalar>(a_val: f32, b_val: f32, atol: f64, rtol: f64)
     where
-        Scalar: FloatLike
+        Scalar: NumberLike
             + PartialOrd
             + PartialEq
             + core::ops::Add<Output = Scalar>
@@ -3497,7 +3464,7 @@ mod tests {
         }
     }
 
-    fn check_round_trip<Scalar: FloatLike>(values: &[f32], atol: f64, rtol: f64) {
+    fn check_round_trip<Scalar: NumberLike>(values: &[f32], atol: f64, rtol: f64) {
         for &value in values {
             let round_trip = NumberLike::to_f32(Scalar::from_f32(value));
             if value == 0.0 {
@@ -3508,7 +3475,7 @@ mod tests {
         }
     }
 
-    fn check_edge_cases<Scalar: FloatLike>() {
+    fn check_edge_cases<Scalar: NumberLike>() {
         assert_eq!(NumberLike::to_f32(Scalar::from_f32(0.0)), 0.0);
         assert_eq!(NumberLike::to_f32(Scalar::from_f32(-0.0)), 0.0);
         if Scalar::has_infinity() {
@@ -3536,7 +3503,7 @@ mod tests {
         }
     }
 
-    fn check_subnormals<Scalar: FloatLike>(values: &[f32], upper_bound: f32) {
+    fn check_subnormals<Scalar: NumberLike>(values: &[f32], upper_bound: f32) {
         for &val in values {
             let round_trip = NumberLike::to_f32(Scalar::from_f32(val));
             assert!(

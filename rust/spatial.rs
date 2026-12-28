@@ -43,16 +43,16 @@
 use core::ffi::c_void;
 
 use crate::{
-    capabilities::{nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Result, nk_capability_t, nk_size_t, nk_status_t},
     cast::{
-        Mxfp4, Mxfp6E2m3, Mxfp6E3m2, Mxfp8E4m3, Mxfp8E5m2, Nvfp4,
+        MXFP4, MXFP6E2M3, MXFP6E3M2, MXFP8E4M3, MXFP8E5M2, NVFP4,
         ffi::{
             nk_mxfp4_cref_t, nk_mxfp6e2m3_cref_t, nk_mxfp6e3m2_cref_t, nk_mxfp8e4m3_cref_t, nk_mxfp8e5m2_cref_t,
             nk_nvfp4_cref_t,
         },
     },
     dot::Dot,
-    tensor::{Error, Operand, PairwiseKernel, pairwise},
+    tensor::{PairwiseKernel, ReadableVector, pairwise},
     types::{DType, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
 };
 
@@ -522,8 +522,8 @@ unsafe extern "C" {
 ///
 /// d = 1 − (a · b) / (‖a‖ × ‖b‖)
 ///
-/// Range: \[0, 2\]. Fails with [`Error::ShapeMismatch`] if lengths differ, or
-/// [`Error::KernelFailed`] carrying the kernel's status.
+/// Range: \[0, 2\]. Fails with [`crate::Status::UnexpectedDimensions`] if lengths differ, or with
+/// the kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `e4m3`, `e5m2`, `e2m3`, `e3m2`,
 /// `i4x2`, `u4x2`, and the block-scaled formats.
@@ -533,7 +533,10 @@ pub trait Angular: DType {
     #[doc(hidden)]
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output>;
     /// Computes the angular distance between two equally long vectors.
-    fn angular<A: Operand<Self> + ?Sized, B: Operand<Self> + ?Sized>(a: &A, b: &B) -> Result<Self::Output, Error> {
+    fn angular<A: ReadableVector<Self> + ?Sized, B: ReadableVector<Self> + ?Sized>(
+        a: &A,
+        b: &B,
+    ) -> Result<Self::Output> {
         pairwise::<Self, _>(a, b, Self::KERNEL)
     }
 }
@@ -607,8 +610,8 @@ impl Angular for u4x2 {
 ///
 /// d = ∑ᵢ (aᵢ − bᵢ)²
 ///
-/// Range: \[0, ∞). Fails with [`Error::ShapeMismatch`] if lengths differ, or
-/// [`Error::KernelFailed`] carrying the kernel's status.
+/// Range: \[0, ∞). Fails with [`crate::Status::UnexpectedDimensions`] if lengths differ, or with
+/// the kernel's status.
 ///
 /// Implemented for every [`Euclidean`] type, and for `e2m1x2` and `u1x8`, which have no Euclidean
 /// kernel. On `u1x8` it counts the differing bits.
@@ -619,10 +622,10 @@ pub trait SqEuclidean: DType {
     const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput>;
 
     /// Squared Euclidean distance, i.e. L2². Faster than `euclidean` for comparisons.
-    fn sqeuclidean<A: Operand<Self> + ?Sized, B: Operand<Self> + ?Sized>(
+    fn sqeuclidean<A: ReadableVector<Self> + ?Sized, B: ReadableVector<Self> + ?Sized>(
         a: &A,
         b: &B,
-    ) -> Result<Self::SqEuclideanOutput, Error> {
+    ) -> Result<Self::SqEuclideanOutput> {
         pairwise::<Self, _>(a, b, Self::KERNEL)
     }
 }
@@ -631,8 +634,8 @@ pub trait SqEuclidean: DType {
 ///
 /// d = √(∑ᵢ (aᵢ − bᵢ)²)
 ///
-/// Range: \[0, ∞). Fails with [`Error::ShapeMismatch`] if lengths differ, or
-/// [`Error::KernelFailed`] carrying the kernel's status.
+/// Range: \[0, ∞). Fails with [`crate::Status::UnexpectedDimensions`] if lengths differ, or with
+/// the kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `e4m3`, `e5m2`, `e2m3`, `e3m2`,
 /// `i4x2`, `u4x2`, and the block-scaled formats.
@@ -643,10 +646,10 @@ pub trait Euclidean: SqEuclidean {
     const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput>;
 
     /// Euclidean distance, i.e. L2. True metric distance.
-    fn euclidean<A: Operand<Self> + ?Sized, B: Operand<Self> + ?Sized>(
+    fn euclidean<A: ReadableVector<Self> + ?Sized, B: ReadableVector<Self> + ?Sized>(
         a: &A,
         b: &B,
-    ) -> Result<Self::EuclideanOutput, Error> {
+    ) -> Result<Self::EuclideanOutput> {
         pairwise::<Self, _>(a, b, <Self as Euclidean>::KERNEL)
     }
 }
@@ -785,92 +788,92 @@ impl SqEuclidean for u1x8 {
 
 // region: Block-Scaled
 
-impl Angular for Nvfp4 {
+impl Angular for NVFP4 {
     type Output = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_nvfp4_best;
 }
 
-impl SqEuclidean for Nvfp4 {
+impl SqEuclidean for NVFP4 {
     type SqEuclideanOutput = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_nvfp4_best;
 }
 
-impl Euclidean for Nvfp4 {
+impl Euclidean for NVFP4 {
     type EuclideanOutput = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_nvfp4_best;
 }
 
-impl Angular for Mxfp4 {
+impl Angular for MXFP4 {
     type Output = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_mxfp4_best;
 }
 
-impl SqEuclidean for Mxfp4 {
+impl SqEuclidean for MXFP4 {
     type SqEuclideanOutput = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_mxfp4_best;
 }
 
-impl Euclidean for Mxfp4 {
+impl Euclidean for MXFP4 {
     type EuclideanOutput = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_mxfp4_best;
 }
 
-impl Angular for Mxfp6E2m3 {
+impl Angular for MXFP6E2M3 {
     type Output = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_mxfp6e2m3_best;
 }
 
-impl SqEuclidean for Mxfp6E2m3 {
+impl SqEuclidean for MXFP6E2M3 {
     type SqEuclideanOutput = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_mxfp6e2m3_best;
 }
 
-impl Euclidean for Mxfp6E2m3 {
+impl Euclidean for MXFP6E2M3 {
     type EuclideanOutput = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_mxfp6e2m3_best;
 }
 
-impl Angular for Mxfp6E3m2 {
+impl Angular for MXFP6E3M2 {
     type Output = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_mxfp6e3m2_best;
 }
 
-impl SqEuclidean for Mxfp6E3m2 {
+impl SqEuclidean for MXFP6E3M2 {
     type SqEuclideanOutput = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_mxfp6e3m2_best;
 }
 
-impl Euclidean for Mxfp6E3m2 {
+impl Euclidean for MXFP6E3M2 {
     type EuclideanOutput = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_mxfp6e3m2_best;
 }
 
-impl Angular for Mxfp8E4m3 {
+impl Angular for MXFP8E4M3 {
     type Output = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_mxfp8e4m3_best;
 }
 
-impl SqEuclidean for Mxfp8E4m3 {
+impl SqEuclidean for MXFP8E4M3 {
     type SqEuclideanOutput = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_mxfp8e4m3_best;
 }
 
-impl Euclidean for Mxfp8E4m3 {
+impl Euclidean for MXFP8E4M3 {
     type EuclideanOutput = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_mxfp8e4m3_best;
 }
 
-impl Angular for Mxfp8E5m2 {
+impl Angular for MXFP8E5M2 {
     type Output = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::Output> = nk_angular_mxfp8e5m2_best;
 }
 
-impl SqEuclidean for Mxfp8E5m2 {
+impl SqEuclidean for MXFP8E5M2 {
     type SqEuclideanOutput = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::SqEuclideanOutput> = nk_sqeuclidean_mxfp8e5m2_best;
 }
 
-impl Euclidean for Mxfp8E5m2 {
+impl Euclidean for MXFP8E5M2 {
     type EuclideanOutput = f32;
     const KERNEL: PairwiseKernel<Self::Raw, Self::EuclideanOutput> = nk_euclidean_mxfp8e5m2_best;
 }
@@ -882,17 +885,18 @@ impl<Type: Dot + Angular + Euclidean> SpatialSimilarity for Type {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cast::{BlockScaledDType, PlainToBlockScaledOps};
+    use crate::Status;
+    use crate::cast::{BlockScaledDType, CastToBlockScaledOps};
     use crate::tensor::Tensor;
-    use crate::testing::{TestableType, assert_close, check_binary};
-    use crate::types::{FloatLike, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2};
+    use crate::testing::{TestableType, assert_close, check_binary, status_of};
+    use crate::types::{NumberLike, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2};
 
     // region: Angular Distances
 
     fn check_angular<Scalar>(a_vals: &[f32], b_vals: &[f32], expected: f64)
     where
-        Scalar: FloatLike + TestableType + Angular,
-        Scalar::Output: FloatLike,
+        Scalar: NumberLike + TestableType + Angular,
+        Scalar::Output: NumberLike,
     {
         check_binary::<Scalar, Scalar::Output, _>(a_vals, b_vals, Scalar::angular, expected, "angular");
     }
@@ -923,8 +927,8 @@ mod tests {
 
     fn check_sqeuclidean<Scalar>(a_vals: &[f32], b_vals: &[f32], expected: f64)
     where
-        Scalar: FloatLike + TestableType + Euclidean,
-        Scalar::SqEuclideanOutput: FloatLike,
+        Scalar: NumberLike + TestableType + Euclidean,
+        Scalar::SqEuclideanOutput: NumberLike,
     {
         check_binary::<Scalar, Scalar::SqEuclideanOutput, _>(
             a_vals,
@@ -937,8 +941,8 @@ mod tests {
 
     fn check_euclidean<Scalar>(a_vals: &[f32], b_vals: &[f32], expected: f64)
     where
-        Scalar: FloatLike + TestableType + Euclidean,
-        Scalar::EuclideanOutput: FloatLike,
+        Scalar: NumberLike + TestableType + Euclidean,
+        Scalar::EuclideanOutput: NumberLike,
     {
         check_binary::<Scalar, Scalar::EuclideanOutput, _>(a_vals, b_vals, Scalar::euclidean, expected, "euclidean");
     }
@@ -980,7 +984,7 @@ mod tests {
         // E2M1 codes 0x7 and 0xF are 6 and -6, so both nibbles differ by 12.
         assert_eq!(e2m1x2::sqeuclidean(&[e2m1x2(0xFF)], &[e2m1x2(0x77)]).unwrap(), 2.0 * 12.0 * 12.0);
         assert_eq!(u1x8::sqeuclidean(&[u1x8(0x00)], &[u1x8(0xFF)]).unwrap(), 8);
-        assert_eq!(u1x8::sqeuclidean(&[u1x8(0x00)], &[]), Err(Error::ShapeMismatch { axis: 0, expected: 8, got: 0 }));
+        assert_eq!(status_of(u1x8::sqeuclidean(&[u1x8(0x00)], &[])), Some(Status::UnexpectedDimensions));
     }
 
     /// Ones and twos can share all their codes and differ only in scale.
@@ -997,21 +1001,21 @@ mod tests {
         assert_eq!(F::sqeuclidean(&ones, &twos).unwrap(), 64.0);
         assert_close(F::euclidean(&ones, &twos).unwrap() as f64, 8.0, 1e-6, 1e-6, "scaled euclidean");
         assert_close(F::angular(&ones, &twos).unwrap() as f64, 0.0, 1e-6, 0.0, "scaled angular");
-        assert_eq!(F::sqeuclidean(&ones, &half), Err(Error::ShapeMismatch { axis: 0, expected: 64, got: 32 }));
+        assert_eq!(status_of(F::sqeuclidean(&ones, &half)), Some(Status::UnexpectedDimensions));
         // Two rows of 32 hold as many codes as one vector of 64, yet are a matrix
         let rows = Tensor::<f32>::full(&[2, 32], 1.0).unwrap().cast_to_block_scaled::<F>().unwrap();
-        assert!(matches!(F::sqeuclidean(&ones, &rows.view()), Err(Error::InvalidShape { size: 2, .. })));
+        assert_eq!(status_of(F::sqeuclidean(&ones, &rows.view())), Some(Status::UnexpectedDimensions));
         assert_eq!(F::sqeuclidean(&rows.view().row(1).unwrap(), &half).unwrap(), 32.0);
     }
 
     #[test]
     fn scaled_distances_read_codes_and_scales() {
-        check_scaled_distances::<Nvfp4>();
-        check_scaled_distances::<Mxfp4>();
-        check_scaled_distances::<Mxfp6E2m3>();
-        check_scaled_distances::<Mxfp6E3m2>();
-        check_scaled_distances::<Mxfp8E4m3>();
-        check_scaled_distances::<Mxfp8E5m2>();
+        check_scaled_distances::<NVFP4>();
+        check_scaled_distances::<MXFP4>();
+        check_scaled_distances::<MXFP6E2M3>();
+        check_scaled_distances::<MXFP6E3M2>();
+        check_scaled_distances::<MXFP8E4M3>();
+        check_scaled_distances::<MXFP8E5M2>();
     }
 
     // endregion

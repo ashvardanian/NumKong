@@ -34,7 +34,7 @@ namespace ashvardanian::numkong {
  *      and @c f64_t ones for @c f64_t points.
  *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  */
-template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <a_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 status_t sqeuclideans3d(matrix_view<value_type_> a, matrix_view<value_type_> b,
                         matrix_span<std::conditional_t<std::is_same_v<value_type_, i32_t>, u64_t, f64_t>> results,
                         stream<vendor_> const &stream = {}) noexcept {
@@ -70,7 +70,7 @@ struct terrain_packed_shape_t {
 template <nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<std::size_t> haversines_pack_size(std::size_t points, stream<vendor_> const &stream = {}) noexcept {
     nk_workspace_t workspace {};
-    nk_status_t const status = nk_haversines_pack_size_f64_best(points, stream.capabilities(), &workspace);
+    nk_status_t const status = nk_haversines_pack_size_f64_best(points, &workspace, stream.capabilities());
     return {static_cast<std::size_t>(workspace.device.fastest_bytes), static_cast<status_t>(status)};
 }
 
@@ -85,46 +85,8 @@ expected<std::size_t> haversines_pack_size(std::size_t points, stream<vendor_> c
  * status; nk::status_t status = nk::haversines_packed(rows, columns, metres.span());
  *  @endcode
  */
-template <typename allocator_type_ = aligned_allocator<byte_t>>
-class haversines_packed_matrix {
-    using byte_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<byte_t>;
-    vector<byte_t, byte_allocator_t> storage_;
-
-    template <typename pack_allocator_type_, nk_capability_t vendor_>
-        requires a_reachable_allocator_<pack_allocator_type_, vendor_>
-    friend status_t haversines_pack(vector_view<f64_t>, vector_view<f64_t>,
-                                    haversines_packed_matrix<pack_allocator_type_> &, stream<vendor_> const &) noexcept;
-
-  public:
-    using allocator_type = allocator_type_;
-    haversines_packed_matrix() noexcept = default;
-    explicit haversines_packed_matrix(allocator_type_ alloc) noexcept : storage_(byte_allocator_t(alloc)) {}
-    haversines_packed_matrix(haversines_packed_matrix &&) noexcept = default;
-    haversines_packed_matrix &operator=(haversines_packed_matrix &&) noexcept
-        requires(std::allocator_traits<byte_allocator_t>::is_always_equal::value ||
-                 std::allocator_traits<byte_allocator_t>::propagate_on_container_move_assignment::value)
-    = default;
-
-    /** True before the first pack, after a failed one and after moving the storage out. */
-    bool empty() const noexcept { return storage_.empty(); }
-
-    /** Borrows the buffer in the allocator's address space for a raw kernel call. */
-    void const *data() const noexcept { return storage_.data(); }
-
-    /** Bytes occupied by the packed data, including headers and alignment padding. */
-    std::size_t size_bytes() const noexcept { return storage_.size_bytes(); }
-
-    /** Storage available to @c haversines_pack without moving the buffer. */
-    std::size_t capacity_bytes() const noexcept { return storage_.capacity(); }
-
-    /** Grows the buffer to at least @p bytes while preserving the current pack, which the host
-     *  copies once all prior reads and writes finish. A failed allocation leaves it untouched. */
-    status_t reserve(std::size_t bytes) noexcept
-        requires(a_host_accessible_allocator<allocator_type_>)
-    {
-        return storage_.reserve(bytes);
-    }
-};
+template <typename allocator_type_ = heap_allocator<byte_t>>
+using haversines_packed_matrix = packed_matrix_<struct haversines_pack_kind_, f64_t, allocator_type_>;
 
 /** Reads the point count from the header. An empty owner returns @c unexpected_dimensions_k.
  *  On a GPU this waits for @p stream. */
@@ -156,13 +118,10 @@ status_t haversines_pack(vector_view<f64_t> latitudes, vector_view<f64_t> longit
         return status_t::unexpected_dimensions_k;
     auto const [bytes, size_status] = haversines_pack_size(latitudes.size(), stream);
     if (failed(size_status)) return size_status;
-    if (status_t const status = packed.storage_.resize_uninitialized(bytes, stream.get()); failed(status))
-        return status;
-    status_t const status = static_cast<status_t>(
-        nk_haversines_pack_f64_best(latitudes.raw_values_data(), longitudes.raw_values_data(), latitudes.size(),
-                                    packed.storage_.data(), stream.capabilities(), stream.get()));
-    if (failed(status)) packed.storage_.clear();
-    return status;
+    return packed.repack_(bytes, stream.get(), [&](byte_t *target) {
+        return nk_haversines_pack_f64_best(latitudes.raw_values_data(), longitudes.raw_values_data(), latitudes.size(),
+                                           target, stream.capabilities(), stream.get());
+    });
 }
 
 /**
@@ -188,7 +147,7 @@ status_t haversines_packed(haversines_packed_matrix<a_allocator_type_> const &a,
 template <nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<std::size_t> vincentys_pack_size(std::size_t points, stream<vendor_> const &stream = {}) noexcept {
     nk_workspace_t workspace {};
-    nk_status_t const status = nk_vincentys_pack_size_f64_best(points, stream.capabilities(), &workspace);
+    nk_status_t const status = nk_vincentys_pack_size_f64_best(points, &workspace, stream.capabilities());
     return {static_cast<std::size_t>(workspace.device.fastest_bytes), static_cast<status_t>(status)};
 }
 
@@ -204,46 +163,8 @@ expected<std::size_t> vincentys_pack_size(std::size_t points, stream<vendor_> co
  * status; nk::status_t status = nk::vincentys_packed(rows, columns, metres.span());
  *  @endcode
  */
-template <typename allocator_type_ = aligned_allocator<byte_t>>
-class vincentys_packed_matrix {
-    using byte_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<byte_t>;
-    vector<byte_t, byte_allocator_t> storage_;
-
-    template <typename pack_allocator_type_, nk_capability_t vendor_>
-        requires a_reachable_allocator_<pack_allocator_type_, vendor_>
-    friend status_t vincentys_pack(vector_view<f64_t>, vector_view<f64_t>,
-                                   vincentys_packed_matrix<pack_allocator_type_> &, stream<vendor_> const &) noexcept;
-
-  public:
-    using allocator_type = allocator_type_;
-    vincentys_packed_matrix() noexcept = default;
-    explicit vincentys_packed_matrix(allocator_type_ alloc) noexcept : storage_(byte_allocator_t(alloc)) {}
-    vincentys_packed_matrix(vincentys_packed_matrix &&) noexcept = default;
-    vincentys_packed_matrix &operator=(vincentys_packed_matrix &&) noexcept
-        requires(std::allocator_traits<byte_allocator_t>::is_always_equal::value ||
-                 std::allocator_traits<byte_allocator_t>::propagate_on_container_move_assignment::value)
-    = default;
-
-    /** True before the first pack, after a failed one and after moving the storage out. */
-    bool empty() const noexcept { return storage_.empty(); }
-
-    /** Borrows the buffer in the allocator's address space for a raw kernel call. */
-    void const *data() const noexcept { return storage_.data(); }
-
-    /** Bytes occupied by the packed data, including headers and alignment padding. */
-    std::size_t size_bytes() const noexcept { return storage_.size_bytes(); }
-
-    /** Storage available to @c vincentys_pack without moving the buffer. */
-    std::size_t capacity_bytes() const noexcept { return storage_.capacity(); }
-
-    /** Grows the buffer to at least @p bytes while preserving the current pack, which the host
-     *  copies once all prior reads and writes finish. A failed allocation leaves it untouched. */
-    status_t reserve(std::size_t bytes) noexcept
-        requires(a_host_accessible_allocator<allocator_type_>)
-    {
-        return storage_.reserve(bytes);
-    }
-};
+template <typename allocator_type_ = heap_allocator<byte_t>>
+using vincentys_packed_matrix = packed_matrix_<struct vincentys_pack_kind_, f64_t, allocator_type_>;
 
 /** Reads the point count from the header. An empty owner returns @c unexpected_dimensions_k.
  *  On a GPU this waits for @p stream. */
@@ -275,13 +196,10 @@ status_t vincentys_pack(vector_view<f64_t> latitudes, vector_view<f64_t> longitu
         return status_t::unexpected_dimensions_k;
     auto const [bytes, size_status] = vincentys_pack_size(latitudes.size(), stream);
     if (failed(size_status)) return size_status;
-    if (status_t const status = packed.storage_.resize_uninitialized(bytes, stream.get()); failed(status))
-        return status;
-    status_t const status = static_cast<status_t>(
-        nk_vincentys_pack_f64_best(latitudes.raw_values_data(), longitudes.raw_values_data(), latitudes.size(),
-                                   packed.storage_.data(), stream.capabilities(), stream.get()));
-    if (failed(status)) packed.storage_.clear();
-    return status;
+    return packed.repack_(bytes, stream.get(), [&](byte_t *target) {
+        return nk_vincentys_pack_f64_best(latitudes.raw_values_data(), longitudes.raw_values_data(), latitudes.size(),
+                                          target, stream.capabilities(), stream.get());
+    });
 }
 
 /**
@@ -313,7 +231,7 @@ template <nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<std::size_t> terrain_pack_size(std::size_t rows, std::size_t columns,
                                         stream<vendor_> const &stream = {}) noexcept {
     nk_workspace_t workspace {};
-    nk_status_t const status = nk_terrain_pack_size_f32_best(rows, columns, stream.capabilities(), &workspace);
+    nk_status_t const status = nk_terrain_pack_size_f32_best(rows, columns, &workspace, stream.capabilities());
     return {static_cast<std::size_t>(workspace.device.fastest_bytes), static_cast<status_t>(status)};
 }
 
@@ -328,46 +246,8 @@ expected<std::size_t> terrain_pack_size(std::size_t rows, std::size_t columns,
  *  nk::status_t status = nk::terrain_heights_packed(heights, terrain, points, results);
  *  @endcode
  */
-template <typename allocator_type_ = aligned_allocator<byte_t>>
-class terrain_packed_matrix {
-    using byte_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<byte_t>;
-    vector<byte_t, byte_allocator_t> storage_;
-
-    template <typename pack_allocator_type_, nk_capability_t vendor_>
-        requires a_reachable_allocator_<pack_allocator_type_, vendor_>
-    friend status_t terrain_pack(matrix_view<f32_t>, f64_t, f64_t, terrain_packed_matrix<pack_allocator_type_> &,
-                                 stream<vendor_> const &) noexcept;
-
-  public:
-    using allocator_type = allocator_type_;
-    terrain_packed_matrix() noexcept = default;
-    explicit terrain_packed_matrix(allocator_type_ alloc) noexcept : storage_(byte_allocator_t(alloc)) {}
-    terrain_packed_matrix(terrain_packed_matrix &&) noexcept = default;
-    terrain_packed_matrix &operator=(terrain_packed_matrix &&) noexcept
-        requires(std::allocator_traits<byte_allocator_t>::is_always_equal::value ||
-                 std::allocator_traits<byte_allocator_t>::propagate_on_container_move_assignment::value)
-    = default;
-
-    /** True before the first pack, after a failed one and after moving the storage out. */
-    bool empty() const noexcept { return storage_.empty(); }
-
-    /** Borrows the buffer in the allocator's address space for a raw kernel call. */
-    void const *data() const noexcept { return storage_.data(); }
-
-    /** Bytes occupied by the packed data, including headers and alignment padding. */
-    std::size_t size_bytes() const noexcept { return storage_.size_bytes(); }
-
-    /** Storage available to @c terrain_pack without moving the buffer. */
-    std::size_t capacity_bytes() const noexcept { return storage_.capacity(); }
-
-    /** Grows the buffer to at least @p bytes while preserving the current pack, which the host
-     *  copies once all prior reads and writes finish. A failed allocation leaves it untouched. */
-    status_t reserve(std::size_t bytes) noexcept
-        requires(a_host_accessible_allocator<allocator_type_>)
-    {
-        return storage_.reserve(bytes);
-    }
-};
+template <typename allocator_type_ = heap_allocator<byte_t>>
+using terrain_packed_matrix = packed_matrix_<struct terrain_pack_kind_, f32_t, allocator_type_>;
 
 /** Reads the grid rows and columns from the header. An empty owner returns
  *  @c unexpected_dimensions_k. On a GPU this waits for @p stream. */
@@ -398,13 +278,11 @@ status_t terrain_pack(matrix_view<f32_t> heights, f64_t row_metres, f64_t column
     if (!is_row_major(heights)) return status_t::unexpected_dimensions_k;
     auto const [bytes, size_status] = terrain_pack_size(heights.extent(0), heights.extent(1), stream);
     if (failed(size_status)) return size_status;
-    if (status_t const status = packed.storage_.resize_uninitialized(bytes, stream.get()); failed(status))
-        return status;
-    status_t const status = static_cast<status_t>(nk_terrain_pack_f32_best(
-        heights.raw_values_data(), heights.extent(0), heights.extent(1), heights.stride_bytes(0), row_metres.raw_,
-        column_metres.raw_, packed.storage_.data(), stream.capabilities(), stream.get()));
-    if (failed(status)) packed.storage_.clear();
-    return status;
+    return packed.repack_(bytes, stream.get(), [&](byte_t *target) {
+        return nk_terrain_pack_f32_best(heights.raw_values_data(), heights.extent(0), heights.extent(1),
+                                        heights.stride_bytes(0), row_metres.raw_, column_metres.raw_, target,
+                                        stream.capabilities(), stream.get());
+    });
 }
 
 /** Bilinear terrain heights under interleaved [column, row] points, NaN off the grid.

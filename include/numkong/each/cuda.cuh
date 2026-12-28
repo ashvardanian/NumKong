@@ -172,14 +172,13 @@ NUMKONG_INLINE nk_status_t nk_each_launch_cuda_(void const *kernel, unsigned thr
     int caller = 0;
     nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
     if (entered != nk_success_k) return entered;
-    int device = 0, multiprocessors = 0, per_multiprocessor = 0;
-    if (cudaGetDevice(&device) != cudaSuccess ||
-        cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device) != cudaSuccess ||
-        cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_multiprocessor, kernel, (int)threads, 0) != cudaSuccess) {
+    nk_size_t resident = 0;
+    nk_status_t const queried = nk_resident_blocks_cuda_(kernel, threads, 0, &resident);
+    if (queried != nk_success_k) {
         nk_device_leave_cuda_(caller);
-        return nk_device_code_mismatch_k;
+        return queried;
     }
-    nk_size_t const oversubscribed = 4 * (nk_size_t)multiprocessors * (nk_size_t)per_multiprocessor;
+    nk_size_t const oversubscribed = 4 * resident;
     nk_size_t const blocks = oversubscribed < blocks_wanted ? oversubscribed : blocks_wanted;
     void *launch_arguments[1];
     launch_arguments[0] = arguments;

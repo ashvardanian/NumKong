@@ -27,15 +27,17 @@ internal func dimensionsToValues(_ dimensions: Int, _ dtype: nk_dtype_t) -> Int 
 package func _nkWithDensePair<A: Sequence, B: Sequence, T, R>(
     _ a: A,
     _ b: B,
-    _ body: (UnsafePointer<T>, UnsafePointer<T>, Int) -> R?
-) -> R?
+    _ body: (UnsafePointer<T>, UnsafePointer<T>, Int) throws(Error) -> R
+) throws(Error) -> R
 where A.Element == T, B.Element == T {
     let lhs = Array(a)
     let rhs = Array(b)
-    guard !lhs.isEmpty && lhs.count == rhs.count else { return nil }
-    return lhs.withUnsafeBufferPointer { lhsPtr in
-        rhs.withUnsafeBufferPointer { rhsPtr in
-            body(lhsPtr.baseAddress!, rhsPtr.baseAddress!, lhs.count)
+    guard !lhs.isEmpty && lhs.count == rhs.count else {
+        throw fail(.unexpectedDimensions, "both sequences must hold the same positive count")
+    }
+    return try lhs.withUnsafeBufferPointer { (lhsPtr) throws(Error) in
+        try rhs.withUnsafeBufferPointer { (rhsPtr) throws(Error) in
+            try body(lhsPtr.baseAddress!, rhsPtr.baseAddress!, lhs.count)
         }
     }
 }
@@ -45,13 +47,13 @@ package func _nkWithDensePairRebound<A: Sequence, B: Sequence, E, T, R>(
     _ a: A,
     _ b: B,
     to: T.Type,
-    _ body: (UnsafePointer<T>, UnsafePointer<T>, Int) -> R?
-) -> R?
+    _ body: (UnsafePointer<T>, UnsafePointer<T>, Int) throws(Error) -> R
+) throws(Error) -> R
 where A.Element == E, B.Element == E {
-    _nkWithDensePair(a, b) { lhsPtr, rhsPtr, count in
+    try _nkWithDensePair(a, b) { (lhsPtr, rhsPtr, count) throws(Error) in
         let lhsRebound = UnsafeRawPointer(lhsPtr).assumingMemoryBound(to: T.self)
         let rhsRebound = UnsafeRawPointer(rhsPtr).assumingMemoryBound(to: T.self)
-        return body(lhsRebound, rhsRebound, count)
+        return try body(lhsRebound, rhsRebound, count)
     }
 }
 
@@ -234,12 +236,7 @@ public struct E2M3: Equatable, Hashable, Sendable {
 
 // MARK: - String Descriptions
 
-private func _hexPad(_ value: UInt16, width: Int) -> String {
-    let s = String(value, radix: 16, uppercase: false)
-    return String(repeating: "0", count: max(0, width - s.count)) + s
-}
-
-private func _hexPad(_ value: UInt8, width: Int) -> String {
+private func _hexPad(_ value: some BinaryInteger, width: Int) -> String {
     let s = String(value, radix: 16, uppercase: false)
     return String(repeating: "0", count: max(0, width - s.count)) + s
 }

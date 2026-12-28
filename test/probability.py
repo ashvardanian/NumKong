@@ -52,7 +52,7 @@ if scipy_available:
 else:
 
     def baseline_jensenshannon(p, q, dtype=None):
-        """Jensen-Shannon distance (sqrt of JSD) — fallback when SciPy is unavailable."""
+        """Jensen-Shannon distance, the fallback when SciPy is unavailable."""
         m = 0.5 * (p + q)
         left = np.sum(np.where(p > 0, p * np.log(p / m), 0.0))
         right = np.sum(np.where(q > 0, q * np.log(q / m), 0.0))

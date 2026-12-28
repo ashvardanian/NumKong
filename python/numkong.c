@@ -544,15 +544,12 @@ nk_kernel_kind_t py_string_to_nk_kernel_kind(char const *name, Py_ssize_t len) {
     switch (len) {
     case 3:
         if (same_literal_(name, len, "dot")) return nk_kernel_dot_k;
-        if (same_literal_(name, len, "jsd")) return nk_kernel_jsd_k;
-        if (same_literal_(name, len, "kld")) return nk_kernel_kld_k;
         if (same_literal_(name, len, "fma")) return nk_kernel_each_fma_k;
         break;
     case 4:
         if (same_literal_(name, len, "vdot")) return nk_kernel_vdot_k;
         break;
     case 5:
-        if (same_literal_(name, len, "inner")) return nk_kernel_dot_k;
         if (same_literal_(name, len, "blend")) return nk_kernel_each_blend_k;
         break;
     case 7:
@@ -571,10 +568,10 @@ nk_kernel_kind_t py_string_to_nk_kernel_kind(char const *name, Py_ssize_t len) {
         if (same_literal_(name, len, "sqeuclidean")) return nk_kernel_sqeuclidean_k;
         break;
     case 13:
-        if (same_literal_(name, len, "jensenshannon")) return nk_kernel_jsd_k;
+        if (same_literal_(name, len, "jensenshannon")) return nk_kernel_jensenshannon_k;
         break;
     case 15:
-        if (same_literal_(name, len, "kullbackleibler")) return nk_kernel_kld_k;
+        if (same_literal_(name, len, "kullbackleibler")) return nk_kernel_kullbackleibler_k;
         break;
     }
     return nk_kernel_unknown_k;
@@ -986,7 +983,7 @@ int parse_memory_keyword(PyObject *value, nk_py_allocator_init_t *initialize) {
     return 1;
 }
 
-/** A stream that owns its handle. */
+/** A stream that frees its handle with @c free , or, adopted with a null one, leaves it alone. */
 typedef struct {
     PyObject_HEAD nk_capability_t capabilities;
     nk_stream_t handle;
@@ -996,10 +993,14 @@ typedef struct {
 
 static PyTypeObject *StreamType = NULL;
 
-/** The handle of @p value, a @c numkong.Stream, an integer pointer, or None for the default. */
-static nk_stream_t stream_handle(PyObject *value) {
-    if (PyObject_TypeCheck(value, StreamType)) return ((Stream *)value)->handle;
-    return value == Py_None ? NULL : PyLong_AsVoidPtr(value);
+/** Reads the handle of @p value, a @c numkong.Stream, or None for the default; 0 raises. */
+static int parse_stream(PyObject *value, nk_stream_t *stream) {
+    if (value != Py_None && !PyObject_TypeCheck(value, StreamType)) {
+        PyErr_SetString(PyExc_TypeError, "stream must be a Stream or None");
+        return 0;
+    }
+    *stream = value == Py_None ? NULL : ((Stream *)value)->handle;
+    return 1;
 }
 
 int32_t stream_ordinal(PyObject *stream, nk_capability_t capabilities) {
@@ -1010,12 +1011,26 @@ int32_t stream_ordinal(PyObject *stream, nk_capability_t capabilities) {
 int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capabilities, nk_stream_t *stream) {
     if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0)
         return parse_capabilities_keyword(value, capabilities);
-    if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) {
-        *stream = stream_handle(value);
-        return !PyErr_Occurred();
-    }
+    if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) return parse_stream(value, stream);
     PyErr_Format(PyExc_TypeError, "Got unexpected keyword argument: %S", key);
     return 0;
+}
+
+int check_cpu_dispatch(nk_capability_t capabilities, nk_stream_t stream) {
+    if (!(capabilities & nk_cap_gpus_k) && !stream) return 1;
+    PyErr_SetString(PyExc_BufferError, "this function has only CPU kernels, so it takes no GPU mask or stream");
+    return 0;
+}
+
+int parse_count_keyword(PyObject *value, nk_size_t *count) {
+    Py_ssize_t const parsed = PyLong_AsSsize_t(value);
+    if (parsed == -1 && PyErr_Occurred()) return 0;
+    if (parsed < 0) {
+        PyErr_SetString(PyExc_ValueError, "expected a non-negative count");
+        return 0;
+    }
+    *count = (nk_size_t)parsed;
+    return 1;
 }
 
 PyObject *MissingKernelError = NULL;
@@ -1055,23 +1070,37 @@ int check_pack_capability(nk_kernel_kind_t pack_kind, nk_dtype_t dtype, nk_capab
         !check_status(nk_find_kernel_punned(pack_kind, dtype, pack_capabilities, &kernel, &pack_capability)))
         return 0;
     if (capability == pack_capability) return 1;
-    PyErr_SetString(PyExc_ValueError, "capabilities= must select the pack kernel of the device holding the pack");
+    PyErr_SetString(MissingKernelError, "capabilities= must select the pack kernel of the device holding the pack");
     return 0;
 }
 
+static PyStructSequence_Field workspace_shape_fields[] = {
+    {"fastest_bytes", "The default to allocate, 0 when the call never takes this block."},
+    {"smallest_bytes", "The least accepted, 0 when a slower path runs without it."},
+    {"bytes_per_slot", "Bytes per additional unit of concurrent work, or 0 for fixed sizes."},
+    {NULL, NULL},
+};
+
+static PyStructSequence_Desc workspace_shape_description = {
+    "numkong.WorkspaceShape",
+    "The sizes one block of scratch accepts: `smallest_bytes`, any size from `fastest_bytes` up,\n" //
+    "and, when `bytes_per_slot` is not 0, every size between them. Both sizes already hold the\n"   //
+    "alignment slack of a buffer starting anywhere.",
+    workspace_shape_fields,
+    3,
+};
+
 static PyStructSequence_Field workspace_fields[] = {
-    {"fastest_bytes", "The default to allocate; 0 when the call never takes scratch"},
-    {"smallest_bytes", "The least accepted; 0 when a slower path runs without scratch"},
-    {"bytes_per_slot", "Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes"},
+    {"host", "Pages the calling thread reads and writes without waiting for the stream."},
+    {"device", "Memory where the stream computes: host pages on the CPU, device memory on a GPU."},
     {NULL, NULL},
 };
 
 static PyStructSequence_Desc workspace_description = {
     "numkong.Workspace",
-    "The device scratch a call accepts: smallest_bytes, any size from fastest_bytes up, and, when\n" //
-    "bytes_per_slot is not 0, every size between them. Allocating fastest_bytes runs at full speed.",
+    "The scratch a call can use, one `WorkspaceShape` per side of its stream.",
     workspace_fields,
-    3,
+    2,
 };
 
 static PyStructSequence_Field dots_packed_shape_fields[] = {
@@ -1112,7 +1141,10 @@ static PyStructSequence_Desc geospatial_packed_shape_description = {
     "numkong.GeospatialPackedShape", "Logical dimensions of a Haversine or Vincenty pack.",
     geospatial_packed_shape_fields, 1};
 
-/** The <tt>numkong.Workspace</tt> named tuple of @c nk_workspace_t fields, built at import. */
+/** The <tt>numkong.WorkspaceShape</tt> named tuple of @c nk_workspace_shape_t fields. */
+static PyTypeObject *WorkspaceShapeType = NULL;
+
+/** The <tt>numkong.Workspace</tt> named tuple of @c nk_workspace_t parts, built at import. */
 static PyTypeObject *WorkspaceType = NULL;
 PyTypeObject *DotsPackedShapeType = NULL;
 PyTypeObject *MaxSimPackedShapeType = NULL;
@@ -1139,16 +1171,23 @@ nk_size_t nk_py_workspace_span(nk_size_t bytes, nk_size_t slots) {
 }
 
 PyObject *workspace_from_record(nk_workspace_t const *workspace, nk_size_t slots) {
-    nk_size_t const fields[3] = {nk_py_workspace_span(workspace->device.fastest_bytes, slots),
-                                 nk_py_workspace_span(workspace->device.smallest_bytes, slots),
-                                 slots * workspace->device.bytes_per_slot};
-    return named_sizes(WorkspaceType, fields);
+    nk_workspace_shape_t const *const parts[2] = {&workspace->host, &workspace->device};
+    PyObject *record = PyStructSequence_New(WorkspaceType);
+    for (Py_ssize_t index = 0; record && index != 2; ++index) {
+        nk_size_t const fields[3] = {nk_py_workspace_span(parts[index]->fastest_bytes, slots),
+                                     nk_py_workspace_span(parts[index]->smallest_bytes, slots),
+                                     slots * parts[index]->bytes_per_slot};
+        PyObject *const shape = named_sizes(WorkspaceShapeType, fields);
+        if (shape) PyStructSequence_SetItem(record, index, shape);
+        else Py_CLEAR(record);
+    }
+    return record;
 }
 
 int nk_py_workspace_open(nk_py_workspace_t *scratch, PyObject *object, nk_size_t needed, nk_capability_t capabilities) {
     nk_buffer_backing_t backing;
     scratch->view.obj = NULL, scratch->data = scratch->allocated = NULL;
-    scratch->bytes = scratch->allocated_bytes = scratch->slot_bytes = 0;
+    scratch->allocated_bytes = scratch->slot_bytes = 0;
     scratch->capabilities = capabilities;
     if (!object) return 1;
     Tensor const *tensor = PyObject_TypeCheck(object, TensorType) ? (Tensor const *)object : NULL;
@@ -1166,10 +1205,9 @@ int nk_py_workspace_open(nk_py_workspace_t *scratch, PyObject *object, nk_size_t
         PyErr_SetString(PyExc_ValueError, "workspace must be a writable contiguous buffer");
         return 0;
     }
-    scratch->data = scratch->view.buf, scratch->bytes = (nk_size_t)scratch->view.len;
-    if (scratch->bytes >= needed) return 1;
-    PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu", (size_t)needed,
-                 (size_t)scratch->bytes);
+    scratch->data = scratch->view.buf;
+    if ((nk_size_t)scratch->view.len >= needed) return 1;
+    PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zd", (size_t)needed, scratch->view.len);
     nk_py_workspace_close(scratch);
     return 0;
 }
@@ -1193,7 +1231,7 @@ nk_status_t nk_py_workspace_begin(nk_py_workspace_t *scratch, nk_workspace_t wor
     }
     nk_size_t const padding = (nk_default_alignment_k - (uintptr_t)scratch->data % nk_default_alignment_k) %
                               nk_default_alignment_k;
-    nk_size_t const usable = scratch->bytes > padding ? scratch->bytes - padding : 0;
+    nk_size_t const bytes = (nk_size_t)scratch->view.len, usable = bytes > padding ? bytes - padding : 0;
     scratch->data += padding;
     scratch->slot_bytes = slots == 1 ? usable : usable / slots / nk_default_alignment_k * nk_default_alignment_k;
     return nk_success_k;
@@ -1254,17 +1292,23 @@ static PyObject *devices_counted(nk_status_t (*count_devices)(nk_size_t *count))
     return PyLong_FromSize_t(status == nk_success_k ? count : 0);
 }
 
-/** What @p query reports for the device numbered @p ordinal_object, raising ValueError past the
- *  devices this process sees. */
+/** Reads what @p query reports for the device numbered @p ordinal_object, raising ValueError past
+ *  the devices this process sees and returning a negative ordinal on any failure. */
+static Py_ssize_t device_queried(nk_status_t (*query)(nk_size_t ordinal, nk_capability_t *capabilities),
+                                 PyObject *ordinal_object, nk_capability_t *capabilities) {
+    Py_ssize_t const ordinal = PyLong_AsSsize_t(ordinal_object);
+    if (ordinal == -1 && PyErr_Occurred()) return -1;
+    nk_status_t const status = ordinal < 0 ? nk_missing_gpu_k : query((nk_size_t)ordinal, capabilities);
+    if (status == nk_missing_gpu_k) PyErr_Format(PyExc_ValueError, "no device %zd in this process", ordinal);
+    else if (check_status(status)) return ordinal;
+    return -1;
+}
+
+/** What @p query reports for the device numbered @p ordinal_object. */
 static PyObject *device_capabilities_reported(nk_status_t (*query)(nk_size_t ordinal, nk_capability_t *capabilities),
                                               PyObject *ordinal_object) {
-    Py_ssize_t const ordinal = PyLong_AsSsize_t(ordinal_object);
-    if (ordinal == -1 && PyErr_Occurred()) return NULL;
     nk_capability_t capabilities = 0;
-    nk_status_t const status = ordinal < 0 ? nk_missing_gpu_k : query((nk_size_t)ordinal, &capabilities);
-    if (status == nk_missing_gpu_k) return PyErr_Format(PyExc_ValueError, "no device %zd in this process", ordinal);
-    if (!check_status(status)) return NULL;
-    return capability_from_mask(capabilities);
+    return device_queried(query, ordinal_object, &capabilities) < 0 ? NULL : capability_from_mask(capabilities);
 }
 
 /** What @p query reports, which needs no device. */
@@ -1272,34 +1316,6 @@ static PyObject *capabilities_reported(nk_status_t (*query)(nk_capability_t *cap
     nk_capability_t capabilities = 0;
     if (!check_status(query(&capabilities))) return NULL;
     return capability_from_mask(capabilities);
-}
-
-/** Opens a stream with @p init on the device numbered @p ordinal_object, raising ValueError past
- *  the devices this process sees and returning a negative ordinal on any failure. */
-static Py_ssize_t stream_opened(nk_status_t (*init)(nk_size_t ordinal, nk_stream_t *stream), PyObject *ordinal_object,
-                                nk_stream_t *stream) {
-    Py_ssize_t const ordinal = PyLong_AsSsize_t(ordinal_object);
-    if (ordinal == -1 && PyErr_Occurred()) return -1;
-    nk_status_t const status = ordinal < 0 ? nk_missing_gpu_k : init((nk_size_t)ordinal, stream);
-    if (status == nk_missing_gpu_k) PyErr_Format(PyExc_ValueError, "no device %zd in this process", ordinal);
-    else if (check_status(status)) return ordinal;
-    return -1;
-}
-
-/** The stream @p init opens on the device numbered @p ordinal_object, as an integer. */
-static PyObject *stream_created(nk_status_t (*init)(nk_size_t ordinal, nk_stream_t *stream), PyObject *ordinal_object) {
-    nk_stream_t stream = NULL;
-    return stream_opened(init, ordinal_object, &stream) < 0 ? NULL : PyLong_FromVoidPtr(stream);
-}
-
-/** Frees @p stream_object, a stream made by a `*_stream_init` function, through @p release. */
-static PyObject *stream_freed(void (*release)(nk_stream_t stream), PyObject *stream_object) {
-    void *const stream = PyLong_AsVoidPtr(stream_object);
-    if (PyErr_Occurred()) return NULL;
-    Py_BEGIN_ALLOW_THREADS;
-    release(stream);
-    Py_END_ALLOW_THREADS;
-    Py_RETURN_NONE;
 }
 
 static char const doc_configure_thread_cpu[] =                                                       //
@@ -1351,23 +1367,6 @@ static char const doc_capabilities_enabled[] =                                  
     "Signature:\n"                                                                                    //
     "  >>> def capabilities_enabled_cuda(ordinal, /) -> Capability: ...  # _rocm and _metal alike";
 
-static char const doc_stream_init[] =                                                               //
-    "Create a stream on one GPU, which names that device to every call taking it as `stream=`.\n\n" //
-    "Free it with the matching `*_stream_free` once `synchronize` joined its work.\n\n"             //
-    "Args:\n"                                                                                       //
-    "  ordinal (int): The device's index, as its vendor's runtime numbers them.\n\n"                //
-    "Returns:\n"                                                                                    //
-    "  int: The `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>` pointer as an integer.\n"    //
-    "    Raises ValueError past the devices this process sees.\n\n"                                 //
-    "Signature:\n"                                                                                  //
-    "  >>> def stream_init_cuda(ordinal, /) -> int: ...  # _rocm and _metal alike";
-
-static char const doc_stream_free[] =                                                                 //
-    "Free a stream `stream_init_cuda` made, once `synchronize` joined whatever was queued on it.\n\n" //
-    "Nothing may use the stream afterwards.\n\n"                                                      //
-    "Signature:\n"                                                                                    //
-    "  >>> def stream_free_cuda(stream, /) -> None: ...  # _rocm and _metal alike";
-
 static PyObject *api_count_devices_cuda(PyObject *self, PyObject *unused) {
     nk_unused_(self), nk_unused_(unused);
     return devices_counted(nk_count_devices_cuda);
@@ -1383,14 +1382,6 @@ static PyObject *api_capabilities_compiled_cuda(PyObject *self, PyObject *ordina
 static PyObject *api_capabilities_enabled_cuda(PyObject *self, PyObject *ordinal) {
     nk_unused_(self);
     return device_capabilities_reported(nk_capabilities_enabled_cuda, ordinal);
-}
-static PyObject *api_cuda_stream_init(PyObject *self, PyObject *ordinal) {
-    nk_unused_(self);
-    return stream_created(nk_stream_init_cuda, ordinal);
-}
-static PyObject *api_cuda_stream_free(PyObject *self, PyObject *stream) {
-    nk_unused_(self);
-    return stream_freed(nk_stream_free_cuda, stream);
 }
 static PyObject *api_count_devices_rocm(PyObject *self, PyObject *unused) {
     nk_unused_(self), nk_unused_(unused);
@@ -1408,14 +1399,6 @@ static PyObject *api_capabilities_enabled_rocm(PyObject *self, PyObject *ordinal
     nk_unused_(self);
     return device_capabilities_reported(nk_capabilities_enabled_rocm, ordinal);
 }
-static PyObject *api_rocm_stream_init(PyObject *self, PyObject *ordinal) {
-    nk_unused_(self);
-    return stream_created(nk_stream_init_rocm, ordinal);
-}
-static PyObject *api_rocm_stream_free(PyObject *self, PyObject *stream) {
-    nk_unused_(self);
-    return stream_freed(nk_stream_free_rocm, stream);
-}
 static PyObject *api_count_devices_metal(PyObject *self, PyObject *unused) {
     nk_unused_(self), nk_unused_(unused);
     return devices_counted(nk_count_devices_metal);
@@ -1432,22 +1415,13 @@ static PyObject *api_capabilities_enabled_metal(PyObject *self, PyObject *ordina
     nk_unused_(self);
     return device_capabilities_reported(nk_capabilities_enabled_metal, ordinal);
 }
-static PyObject *api_metal_stream_init(PyObject *self, PyObject *ordinal) {
-    nk_unused_(self);
-    return stream_created(nk_stream_init_metal, ordinal);
-}
-static PyObject *api_metal_stream_free(PyObject *self, PyObject *stream) {
-    nk_unused_(self);
-    return stream_freed(nk_stream_free_metal, stream);
-}
 
-static char const doc_synchronize[] =                                                                  //
-    "Wait for everything queued on a stream of the device `capabilities` describes.\n\n"               //
-    "Args:\n"                                                                                          //
-    "  capabilities (Capability): A mask like `capabilities_enabled_cuda(0)` reports.\n"               //
-    "  stream (Stream | int, optional): A `Stream`, or a `cudaStream_t`, `hipStream_t` or\n"           //
-    "    `id<MTLCommandQueue>` pointer as an integer, None for the default stream and on the CPU.\n\n" //
-    "Signature:\n"                                                                                     //
+static char const doc_synchronize[] =                                                          //
+    "Wait for everything queued on a stream of the device `capabilities` describes.\n\n"       //
+    "Args:\n"                                                                                  //
+    "  capabilities (Capability): A mask like `capabilities_enabled_cuda(0)` reports.\n"       //
+    "  stream (Stream, optional): The stream, or None for the default one and on the CPU.\n\n" //
+    "Signature:\n"                                                                             //
     "  >>> def synchronize(capabilities, stream=None) -> None: ...";
 
 static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize_t const positional_count,
@@ -1471,8 +1445,8 @@ static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize
     }
     unsigned long long const bits = PyLong_AsUnsignedLongLong(capabilities_object);
     if (bits == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
-    void *const stream = stream_object ? stream_handle(stream_object) : NULL;
-    if (PyErr_Occurred()) return NULL;
+    nk_stream_t stream = NULL;
+    if (stream_object && !parse_stream(stream_object, &stream)) return NULL;
     nk_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     status = nk_stream_synchronize_best((nk_capability_t)bits, stream);
@@ -1482,8 +1456,8 @@ static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize
 }
 
 static char const doc_Stream[] =                                                                      //
-    "A stream on one device, freed with this object once its work is done, for every `stream=`.\n\n"  //
-    "Its vendor opens it by the ordinal its runtime numbers the device with. The CPU needs none.\n\n" //
+    "A stream on one device, for every `stream=`: one this object opens and frees once its work is\n" //
+    "done, or one it adopts, which stays its owner's. The CPU needs none.\n\n"                        //
     "Signature:\n"                                                                                    //
     "  >>> class Stream:\n"                                                                           //
     "  ...     @classmethod\n"                                                                        //
@@ -1491,28 +1465,66 @@ static char const doc_Stream[] =                                                
     "  ...     @classmethod\n"                                                                        //
     "  ...     def rocm(cls, ordinal, /) -> Stream: ...\n"                                            //
     "  ...     @classmethod\n"                                                                        //
-    "  ...     def metal(cls, ordinal, /) -> Stream: ...";
+    "  ...     def metal(cls, ordinal, /) -> Stream: ...\n"                                           //
+    "  ...     @classmethod\n"                                                                        //
+    "  ...     def adopt_cuda(cls, ordinal, handle, /) -> Stream: ...\n"                              //
+    "  ...     @classmethod\n"                                                                        //
+    "  ...     def adopt_rocm(cls, ordinal, handle, /) -> Stream: ...\n"                              //
+    "  ...     @classmethod\n"                                                                        //
+    "  ...     def adopt_metal(cls, ordinal, handle, /) -> Stream: ...";
 
 static char const doc_Stream_open[] =                                                       //
     "Open a stream on one device of this vendor, raising ValueError past the last one.\n\n" //
     "Args:\n"                                                                               //
     "  ordinal (int): The device's index, as its vendor's runtime numbers them.";
 
-/** A @c numkong.Stream of the vendor of @p capability on the device numbered @p ordinal_object. */
-static PyObject *stream_owned(PyObject *type, PyObject *ordinal_object, nk_capability_t capability,
-                              nk_status_t (*init)(nk_size_t ordinal, nk_stream_t *stream),
-                              void (*release)(nk_stream_t stream)) {
-    nk_stream_t handle = NULL;
-    Py_ssize_t const ordinal = stream_opened(init, ordinal_object, &handle);
-    if (ordinal < 0) return NULL;
+static char const doc_Stream_adopt[] =                                                              //
+    "Wrap a stream another library made, which stays its owner's and must outlive this object.\n\n" //
+    "Raises ValueError past the last device of this vendor.\n\n"                                    //
+    "Args:\n"                                                                                       //
+    "  ordinal (int): The device the stream belongs to, as its vendor's runtime numbers them.\n"    //
+    "  handle (int): The `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>` pointer, where 0\n" //
+    "    is the vendor's default stream.\n\n"                                                       //
+    "Example:\n"                                                                                    //
+    "  >>> nk.Stream.adopt_cuda(0, torch.cuda.current_stream().cuda_stream)";
+
+/** A @c numkong.Stream over @p handle , which a null @p release leaves to its owner. */
+static PyObject *stream_new(PyObject *type, nk_capability_t capability, Py_ssize_t ordinal, nk_stream_t handle,
+                            void (*release)(nk_stream_t stream)) {
     Stream *const stream = PyObject_New(Stream, (PyTypeObject *)type);
     if (!stream) {
-        release(handle);
+        if (release) release(handle);
         return NULL;
     }
     stream->capabilities = capability, stream->handle = handle, stream->free = release;
     stream->ordinal = (int32_t)ordinal;
     return (PyObject *)stream;
+}
+
+/** A @c numkong.Stream @p init opens on the device numbered @p ordinal_object. */
+static PyObject *stream_owned(PyObject *type, PyObject *ordinal_object, nk_capability_t capability,
+                              nk_status_t (*init)(nk_size_t ordinal, nk_stream_t *stream),
+                              void (*release)(nk_stream_t stream)) {
+    nk_stream_t handle = NULL;
+    Py_ssize_t const ordinal = PyLong_AsSsize_t(ordinal_object);
+    if (ordinal == -1 && PyErr_Occurred()) return NULL;
+    nk_status_t const status = ordinal < 0 ? nk_missing_gpu_k : init((nk_size_t)ordinal, &handle);
+    if (status == nk_missing_gpu_k) return PyErr_Format(PyExc_ValueError, "no device %zd in this process", ordinal);
+    if (!check_status(status)) return NULL;
+    return stream_new(type, capability, ordinal, handle, release);
+}
+
+/** A @c numkong.Stream over the handle @p args name after the ordinal of its device. */
+static PyObject *stream_adopted(PyObject *type, PyObject *const *args, Py_ssize_t nargs, nk_capability_t capability,
+                                nk_status_t (*query)(nk_size_t ordinal, nk_capability_t *capabilities)) {
+    if (nargs != 2) return PyErr_Format(PyExc_TypeError, "expected an ordinal and a handle, got %zd arguments", nargs);
+    nk_stream_t handle = PyLong_AsVoidPtr(args[1]);
+    if (PyErr_Occurred()) return NULL;
+    // CUDA and ROCm name their default stream 1 too, which no verb takes for a missing `stream=`
+    if (!handle && capability != nk_cap_metal_k) handle = (nk_stream_t)1;
+    nk_capability_t capabilities = 0;
+    Py_ssize_t const ordinal = device_queried(query, args[0], &capabilities);
+    return ordinal < 0 ? NULL : stream_new(type, capability, ordinal, handle, NULL);
 }
 
 static PyObject *Stream_cuda(PyObject *type, PyObject *ordinal) {
@@ -1525,12 +1537,24 @@ static PyObject *Stream_metal(PyObject *type, PyObject *ordinal) {
     return stream_owned(type, ordinal, nk_cap_metal_k, nk_stream_init_metal, nk_stream_free_metal);
 }
 
+static PyObject *Stream_adopt_cuda(PyObject *type, PyObject *const *args, Py_ssize_t nargs) {
+    return stream_adopted(type, args, nargs, nk_cap_cuda_k, nk_capabilities_enabled_cuda);
+}
+static PyObject *Stream_adopt_rocm(PyObject *type, PyObject *const *args, Py_ssize_t nargs) {
+    return stream_adopted(type, args, nargs, nk_cap_rocm_k, nk_capabilities_enabled_rocm);
+}
+static PyObject *Stream_adopt_metal(PyObject *type, PyObject *const *args, Py_ssize_t nargs) {
+    return stream_adopted(type, args, nargs, nk_cap_metal_k, nk_capabilities_enabled_metal);
+}
+
 static void Stream_dealloc(PyObject *self) {
     Stream *const stream = (Stream *)self;
     PyTypeObject *const type = Py_TYPE(self);
-    Py_BEGIN_ALLOW_THREADS;
-    stream->free(stream->handle);
-    Py_END_ALLOW_THREADS;
+    if (stream->free) {
+        Py_BEGIN_ALLOW_THREADS;
+        stream->free(stream->handle);
+        Py_END_ALLOW_THREADS;
+    }
     PyObject_Free(self);
     Py_DECREF(type);
 }
@@ -1539,6 +1563,9 @@ static PyMethodDef Stream_methods[] = {
     {"cuda", Stream_cuda, METH_CLASS | METH_O, doc_Stream_open},
     {"rocm", Stream_rocm, METH_CLASS | METH_O, doc_Stream_open},
     {"metal", Stream_metal, METH_CLASS | METH_O, doc_Stream_open},
+    {"adopt_cuda", (PyCFunction)Stream_adopt_cuda, METH_CLASS | METH_FASTCALL, doc_Stream_adopt},
+    {"adopt_rocm", (PyCFunction)Stream_adopt_rocm, METH_CLASS | METH_FASTCALL, doc_Stream_adopt},
+    {"adopt_metal", (PyCFunction)Stream_adopt_metal, METH_CLASS | METH_FASTCALL, doc_Stream_adopt},
     {NULL, NULL, 0, NULL},
 };
 
@@ -1564,18 +1591,13 @@ static PyMethodDef nk_methods[] = {
     //  - A matrix of vectors and a single vector
     {"euclidean", (PyCFunction)api_euclidean, METH_FASTCALL | METH_KEYWORDS, doc_euclidean},
     {"sqeuclidean", (PyCFunction)api_sqeuclidean, METH_FASTCALL | METH_KEYWORDS, doc_sqeuclidean},
-    {"kld", (PyCFunction)api_kld, METH_FASTCALL | METH_KEYWORDS, doc_kld},
-    {"jsd", (PyCFunction)api_jsd, METH_FASTCALL | METH_KEYWORDS, doc_jsd},
+    {"kullbackleibler", (PyCFunction)api_kullbackleibler, METH_FASTCALL | METH_KEYWORDS, doc_kullbackleibler},
+    {"jensenshannon", (PyCFunction)api_jensenshannon, METH_FASTCALL | METH_KEYWORDS, doc_jensenshannon},
     {"angular", (PyCFunction)api_angular, METH_FASTCALL | METH_KEYWORDS, doc_angular},
     {"dot", (PyCFunction)api_dot, METH_FASTCALL | METH_KEYWORDS, doc_dot},
     {"vdot", (PyCFunction)api_vdot, METH_FASTCALL | METH_KEYWORDS, doc_vdot},
     {"hamming", (PyCFunction)api_hamming, METH_FASTCALL | METH_KEYWORDS, doc_hamming},
     {"jaccard", (PyCFunction)api_jaccard, METH_FASTCALL | METH_KEYWORDS, doc_jaccard},
-
-    // Aliases
-    {"inner", (PyCFunction)api_dot, METH_FASTCALL | METH_KEYWORDS, doc_dot},
-    {"kullbackleibler", (PyCFunction)api_kld, METH_FASTCALL | METH_KEYWORDS, doc_kld},
-    {"jensenshannon", (PyCFunction)api_jsd, METH_FASTCALL | METH_KEYWORDS, doc_jsd},
 
     // Conventional `cdist` interface for pairwise distances
     {"cdist", (PyCFunction)api_cdist, METH_FASTCALL | METH_KEYWORDS, doc_cdist},
@@ -1584,14 +1606,13 @@ static PyMethodDef nk_methods[] = {
     {"pointer_to_euclidean", (PyCFunction)api_euclidean_pointer, METH_O, doc_euclidean_pointer},
     {"pointer_to_sqeuclidean", (PyCFunction)api_sqeuclidean_pointer, METH_O, doc_sqeuclidean_pointer},
     {"pointer_to_angular", (PyCFunction)api_angular_pointer, METH_O, doc_angular_pointer},
-    {"pointer_to_inner", (PyCFunction)api_dot_pointer, METH_O, doc_dot_pointer},
     {"pointer_to_dot", (PyCFunction)api_dot_pointer, METH_O, doc_dot_pointer},
     {"pointer_to_vdot", (PyCFunction)api_vdot_pointer, METH_O, doc_vdot_pointer},
-    {"pointer_to_kullbackleibler", (PyCFunction)api_kld_pointer, METH_O, doc_kld_pointer},
-    {"pointer_to_jensenshannon", (PyCFunction)api_jsd_pointer, METH_O, doc_jsd_pointer},
+    {"pointer_to_kullbackleibler", (PyCFunction)api_kullbackleibler_pointer, METH_O, doc_kullbackleibler_pointer},
+    {"pointer_to_jensenshannon", (PyCFunction)api_jensenshannon_pointer, METH_O, doc_jensenshannon_pointer},
 
     // Set operations
-    {"intersect", (PyCFunction)api_intersect, METH_FASTCALL | METH_KEYWORDS, doc_intersect},
+    {"sparse_intersect", (PyCFunction)api_sparse_intersect, METH_FASTCALL | METH_KEYWORDS, doc_sparse_intersect},
     {"sparse_dot", (PyCFunction)api_sparse_dot, METH_FASTCALL | METH_KEYWORDS, doc_sparse_dot},
 
     // Symmetric pairwise operations
@@ -1654,9 +1675,9 @@ static PyMethodDef nk_methods[] = {
     {"swiglu", (PyCFunction)api_swiglu, METH_FASTCALL | METH_KEYWORDS, doc_swiglu},
     {"swiglu_gradients", (PyCFunction)api_swiglu_gradients, METH_FASTCALL | METH_KEYWORDS, doc_swiglu_gradients},
     {"rmsnorm_gradients", (PyCFunction)api_rmsnorm_gradients, METH_FASTCALL | METH_KEYWORDS, doc_rmsnorm_gradients},
-    {"cross_entropy", (PyCFunction)api_cross_entropy, METH_FASTCALL | METH_KEYWORDS, doc_cross_entropy},
-    {"cross_entropy_gradients", (PyCFunction)api_cross_entropy_gradients, METH_FASTCALL | METH_KEYWORDS,
-     doc_cross_entropy_gradients},
+    {"crossentropy", (PyCFunction)api_crossentropy, METH_FASTCALL | METH_KEYWORDS, doc_crossentropy},
+    {"crossentropy_gradients", (PyCFunction)api_crossentropy_gradients, METH_FASTCALL | METH_KEYWORDS,
+     doc_crossentropy_gradients},
     {"add", (PyCFunction)api_add, METH_FASTCALL | METH_KEYWORDS, doc_add},
     {"multiply", (PyCFunction)api_multiply, METH_FASTCALL | METH_KEYWORDS, doc_multiply},
 
@@ -1732,26 +1753,20 @@ static PyMethodDef nk_methods[] = {
      METH_FASTCALL | METH_KEYWORDS, doc_attention_packed_gradients_workspace},
     {"attention_rope", (PyCFunction)api_attention_rope, METH_FASTCALL | METH_KEYWORDS, doc_attention_rope},
 
-    // Capabilities of the CPU and each GPU, and GPU streams, the only calls taking a device ordinal
+    // Capabilities of the CPU and each GPU, which take a device ordinal, and the stream join
     {"configure_thread_cpu", api_configure_thread_cpu, METH_O, doc_configure_thread_cpu},
     {"count_devices_cuda", api_count_devices_cuda, METH_NOARGS, doc_count_devices},
     {"capabilities_detected_cuda", api_capabilities_detected_cuda, METH_O, doc_capabilities_detected},
     {"capabilities_compiled_cuda", api_capabilities_compiled_cuda, METH_O, doc_capabilities_compiled},
     {"capabilities_enabled_cuda", api_capabilities_enabled_cuda, METH_O, doc_capabilities_enabled},
-    {"stream_init_cuda", api_cuda_stream_init, METH_O, doc_stream_init},
-    {"stream_free_cuda", api_cuda_stream_free, METH_O, doc_stream_free},
     {"count_devices_rocm", api_count_devices_rocm, METH_NOARGS, doc_count_devices},
     {"capabilities_detected_rocm", api_capabilities_detected_rocm, METH_O, doc_capabilities_detected},
     {"capabilities_compiled_rocm", api_capabilities_compiled_rocm, METH_O, doc_capabilities_compiled},
     {"capabilities_enabled_rocm", api_capabilities_enabled_rocm, METH_O, doc_capabilities_enabled},
-    {"stream_init_rocm", api_rocm_stream_init, METH_O, doc_stream_init},
-    {"stream_free_rocm", api_rocm_stream_free, METH_O, doc_stream_free},
     {"count_devices_metal", api_count_devices_metal, METH_NOARGS, doc_count_devices},
     {"capabilities_detected_metal", api_capabilities_detected_metal, METH_O, doc_capabilities_detected},
     {"capabilities_compiled_metal", api_capabilities_compiled_metal, METH_O, doc_capabilities_compiled},
     {"capabilities_enabled_metal", api_capabilities_enabled_metal, METH_O, doc_capabilities_enabled},
-    {"stream_init_metal", api_metal_stream_init, METH_O, doc_stream_init},
-    {"stream_free_metal", api_metal_stream_free, METH_O, doc_stream_free},
     {"synchronize", (PyCFunction)api_synchronize, METH_FASTCALL | METH_KEYWORDS, doc_synchronize},
 
     // Sentinel
@@ -1771,13 +1786,13 @@ static char const doc_module[] =                                                
     "   compatible with the Python buffer protocol, including PyTorch and TensorFlow.\n"             //
     " - In low-latency environments, provide the output array with the `out=` parameter\n"           //
     "   to avoid expensive memory allocations on the hot path.\n"                                    //
-    " - On modern CPUs, when the application allows, prefer low-precision numeric types.\n"          //
+    " - When the application allows, prefer low-precision numeric types.\n"                          //
     "   Whenever possible, use 'bf16' and 'f16' over 'f32'. Consider quantizing to 'i8'\n"           //
     "   and 'u8' for highest hardware compatibility and performance.\n"                              //
     " - If you only need relative proximity rather than absolute distance, prefer simpler\n"         //
     "   kernels such as squared Euclidean distance over Euclidean distance.\n"                       //
     " - Use row-major contiguous matrix representations. Strides between rows do not have\n"         //
-    "   a significant impact on performance, but most modern HPC packages explicitly ban\n"          //
+    "   a significant impact on performance, but most HPC packages explicitly ban\n"                 //
     "   non-contiguous rows where nearby cells within a row have multi-byte gaps.\n"                 //
     " - The CPython runtime has noticeable overhead for function calls, so consider batching\n"      //
     "   kernel invocations. Many kernels compute 1-to-1 distances between vectors, as well as\n"     //
@@ -1786,7 +1801,7 @@ static char const doc_module[] =                                                
     "Dispatch:\n"                                                                                    //
     " - Kernel-running functions take `capabilities=`, a `Capability` mask defaulting to\n"          //
     "   `capabilities_enabled_cpu`, which a packed operand must have been packed with.\n"            //
-    " - They also take `stream=`, a GPU stream pointer as an integer, None on the CPU.\n"            //
+    " - They also take `stream=`, a `Stream` on a GPU, None on the CPU.\n"                           //
     " - CUDA and ROCm tensors from `from_dlpack` run `dots_pack` and the dots, angulars and\n"       //
     "   euclideans `_packed` and `_symmetric` functions with `capabilities_enabled_cuda(ordinal)`\n" //
     "   of their device, into an `out=` on the same device. Every other function refuses them.\n"    //
@@ -2013,6 +2028,7 @@ PyMODINIT_FUNC PyInit__numkong(void) {
         PyStructSequence_Desc *description;
         char const *name;
     } const records[] = {
+        {&WorkspaceShapeType, &workspace_shape_description, "WorkspaceShape"},
         {&WorkspaceType, &workspace_description, "Workspace"},
         {&DotsPackedShapeType, &dots_packed_shape_description, "DotsPackedShape"},
         {&MaxSimPackedShapeType, &maxsim_packed_shape_description, "MaxSimPackedShape"},

@@ -246,13 +246,13 @@ Probability kernels target divergences directly instead of making you rebuild th
 nk_f32_t p[] = {0.2f, 0.3f, 0.5f}, q[] = {0.1f, 0.3f, 0.6f};
 nk_f64_t kl_forward = 0, kl_reverse = 0, js_forward = 0, js_reverse = 0;
 
-nk_kld_f32_best(p, q, 3, &kl_forward, capabilities, NULL);
-nk_kld_f32_best(q, p, 3, &kl_reverse, capabilities, NULL);
-assert(kl_forward != kl_reverse && "KLD is asymmetric");
+nk_kullbackleibler_f32_best(p, q, 3, &kl_forward, capabilities, NULL);
+nk_kullbackleibler_f32_best(q, p, 3, &kl_reverse, capabilities, NULL);
+assert(kl_forward != kl_reverse && "Kullback-Leibler is asymmetric");
 
-nk_jsd_f32_best(p, q, 3, &js_forward, capabilities, NULL);
-nk_jsd_f32_best(q, p, 3, &js_reverse, capabilities, NULL);
-assert(js_forward == js_reverse && "JSD is symmetric");
+nk_jensenshannon_f32_best(p, q, 3, &js_forward, capabilities, NULL);
+nk_jensenshannon_f32_best(q, p, 3, &js_reverse, capabilities, NULL);
+assert(js_forward == js_reverse && "Jensen-Shannon is symmetric");
 ```
 
 These paths are useful once you move below `f64`.
@@ -270,7 +270,7 @@ nk_f64_t latitudes[] = {0.7101605100, 0.8988567821}, longitudes[] = {-1.29232031
 
 // A pack is built once per point set, on an `nk_default_alignment_k` boundary
 nk_workspace_t workspace;
-nk_vincentys_pack_size_f64_best(2, capabilities, &workspace);
+nk_vincentys_pack_size_f64_best(2, &workspace, capabilities);
 void *vincentys_pack = aligned_alloc(nk_default_alignment_k, workspace.device.fastest_bytes);
 nk_vincentys_pack_f64_best(latitudes, longitudes, 2, vincentys_pack, capabilities, NULL);
 
@@ -279,7 +279,7 @@ nk_f64_t distances[2][2];
 nk_vincentys_packed_f64_best(vincentys_pack, 2, vincentys_pack, 2, &distances[0][0], 2 * sizeof(nk_f64_t), capabilities,
                              NULL); // distances[0][1] ≈ 5,589,857 m on WGS-84
 
-nk_haversines_pack_size_f64_best(2, capabilities, &workspace);
+nk_haversines_pack_size_f64_best(2, &workspace, capabilities);
 void *haversines_pack = aligned_alloc(nk_default_alignment_k, workspace.device.fastest_bytes);
 nk_haversines_pack_f64_best(latitudes, longitudes, 2, haversines_pack, capabilities, NULL);
 nk_haversines_packed_f64_best(haversines_pack, 2, haversines_pack, 2, &distances[0][0], 2 * sizeof(nk_f64_t),
@@ -312,7 +312,7 @@ It is the right tool when the right-hand side is reused many times.
 nk_f32_t a[2 * 4], b[3 * 4]; // two rows against three columns, both of depth 4
 nk_f64_t c[2 * 3];           // widened f32 → f64 output
 nk_workspace_t pack_workspace, workspace;
-nk_dots_pack_size_f32_best(3, 4, capabilities, &pack_workspace);
+nk_dots_pack_size_f32_best(3, 4, &pack_workspace, capabilities);
 void *b_packed = malloc(pack_workspace.device.fastest_bytes);
 nk_dots_pack_f32_best(b, 3, 4, 4 * sizeof(nk_f32_t), b_packed, 0, 3, capabilities, NULL);
 nk_dots_packed_workspace_f32_best(2, 3, 4, &workspace, capabilities, NULL);
@@ -371,7 +371,7 @@ nk_f32_t const points[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1,           // quer
 nk_u32_t const offsets[] = {0, 4, 9};
 nk_size_t const alignment = nk_default_alignment_k; // `aligned_alloc` sizes are whole multiples of it
 nk_workspace_t pack_workspace;
-nk_shapes_pack_size_f32_best(offsets, 2, capabilities, &pack_workspace);
+nk_shapes_pack_size_f32_best(offsets, 2, &pack_workspace, capabilities);
 nk_size_t const host_bytes = pack_workspace.host.fastest_bytes, device_bytes = pack_workspace.device.fastest_bytes;
 void *host = aligned_alloc(alignment, (host_bytes + alignment - 1) / alignment * alignment); // plain host memory
 void *device = aligned_alloc(alignment, (device_bytes + alignment - 1) / alignment * alignment);
@@ -499,8 +499,9 @@ Projects compiling their own GPU units call the same two functions with their ow
 Each vendor's baseline, `nk_cap_cuda_k`, `nk_cap_rocm_k`, or `nk_cap_metal_k`, plays the role of `nk_cap_serial_k`.
 A GPU capability, like `nk_dots_packed_bf16_ampere`, takes its CPU twin's arguments, queues on the trailing stream — a `cudaStream_t`, a `hipStream_t`, or an `id<MTLCommandQueue>`, with null for the default one — and returns without waiting.
 Only the capability queries take an ordinal; the stream names the device for everything else.
-`nk_memory_allocate_unified_best` and `nk_memory_free_unified_best` hand out and return memory the host and that device both address, and `nk_stream_synchronize_best` waits for the stream.
-`nk_allocator_init_pinned_best` and `nk_allocator_init_device_best` fill an `nk_allocator_t` with host memory that device copies without staging and with memory only it addresses, shared buffers on Metal and the heap on CPU masks.
+`nk_stream_synchronize_best` waits for the stream.
+`nk_allocator_init_unified_best` fills an `nk_allocator_t` with memory the host and that device both address.
+`nk_allocator_init_pinned_best` and `nk_allocator_init_device_best` do so with host memory that device copies without staging and with memory only it addresses, shared buffers on Metal and the heap on CPU masks.
 A device block freed on a stream of its device goes behind the work there without waiting, a pinned or unified one waits for at least that stream, and a null stream waits for the block's whole device, so its own may be gone.
 `nk_memory_copy_best` queues a copy behind the stream's work, waiting only for pageable host memory, and the CPU copies at once.
 Batched kernels that may need scratch, like the packed and symmetric families and attention, take a `workspace, workspace_bytes` pair before the capabilities and never allocate.
@@ -512,13 +513,15 @@ Allocating `fastest_bytes` runs at full speed, and a zero `smallest_bytes` means
 ```c
 nk_size_t devices = 0;
 nk_workspace_t workspace = {0};
+nk_allocator_t allocator;
 nk_capability_t gpu = 0;
-if (nk_count_devices_cuda(&devices) == nk_success_k && nk_capabilities_enabled_cuda(0, &gpu) == nk_success_k) {
+if (nk_count_devices_cuda(&devices) == nk_success_k && nk_capabilities_enabled_cuda(0, &gpu) == nk_success_k &&
+    nk_allocator_init_unified_best(&allocator, gpu) == nk_success_k) {
     nk_dots_packed_workspace_f64_best(rows, columns, depth, &workspace, gpu, cuda_stream);
-    void *scratch = NULL;
-    nk_memory_allocate_unified_best(workspace.device.fastest_bytes, &scratch, gpu, cuda_stream);
+    void *scratch = allocator.allocate(workspace.device.fastest_bytes, allocator.handle, cuda_stream);
     nk_dots_packed_f64_best(a, b_packed, c, rows, columns, depth, a_stride, c_stride, scratch, workspace.device.fastest_bytes,
                             gpu, cuda_stream);
+    allocator.free(scratch, workspace.device.fastest_bytes, allocator.handle, cuda_stream);
     nk_stream_synchronize_best(gpu, cuda_stream);
 }
 ```

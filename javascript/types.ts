@@ -8,7 +8,7 @@
  *  using NumKong's SIMD-optimized conversion functions from the C library.
  */
 
-/** Conversion functions from the compiled native module, set by `numkong.ts` once it loads. */
+/** The loaded backend's conversion functions, the native module's or the WASM one's. */
 let conversionFunctions: {
   castF16ToF32: (bits: number) => number;
   castF32ToF16: (value: number) => number;
@@ -18,20 +18,11 @@ let conversionFunctions: {
   castF32ToE4M3: (value: number) => number;
   castE5M2ToF32: (bits: number) => number;
   castF32ToE5M2: (value: number) => number;
-  cast: (src: TypedArray, srcType: DType, dst: TypedArray, dstType: DType) => void;
 };
 
-/** Installs the native conversion functions; `numkong.ts` calls it once the module loads. */
+/** Installs the loaded backend's conversion functions; `numkong.ts` and `initWasm` call it. */
 export function setConversionFunctions(fns: typeof conversionFunctions) {
   conversionFunctions = fns;
-}
-
-/** Reads a pack's shape with the loaded backend, the native module or the WASM one. */
-let packedShapeReader: (packed: DotsPackedMatrix) => DotsPackedShape;
-
-/** Installs the loaded backend's pack shape reader; `numkong.ts` and `initWasm` call it. */
-export function setPackedShapeReader(reader: typeof packedShapeReader) {
-  packedShapeReader = reader;
 }
 
 /** Any TypedArray a NumKong buffer can view. */
@@ -67,6 +58,16 @@ const dtypeNames: Readonly<Record<DType, string>> = {
 
 /** Convert a DType enum value to its string representation. */
 export function dtypeToString(d: DType): string { return dtypeNames[d]; }
+
+/** Bytes in one storage value. */
+function bytesPerValue(dtype: DType): number {
+  switch (dtype) {
+    case DType.F64: return 8;
+    case DType.F32: case DType.I32: case DType.U32: return 4;
+    case DType.F16: case DType.BF16: return 2;
+    default: return 1;
+  }
+}
 
 /** Logical dimensions packed into one storage value, mirroring `nk_dimensions_per_value`. */
 export function dimensionsPerValue(dtype: DType): number {
@@ -113,17 +114,23 @@ export abstract class TensorBase {
   abstract get rank(): number;
 
   /** Bytes per element for this tensor's dtype. */
-  get bytesPerElement(): number {
-    switch (this.dtype) {
-      case DType.F64: return 8;
-      case DType.F32: case DType.I32: case DType.U32: return 4;
-      case DType.F16: case DType.BF16: return 2;
-      default: return 1;
-    }
-  }
+  get bytesPerElement(): number { return bytesPerValue(this.dtype); }
 
   /** Total byte length of the tensor data. */
   get byteLength(): number { return this.length * this.bytesPerElement; }
+
+  /** Return a TypedArray view over the tensor's own buffer, zero-copy. */
+  toTypedArray(): TypedArray {
+    switch (this.dtype) {
+      case DType.F64: return new Float64Array(this.buffer, this.byteOffset, this.length);
+      case DType.F32: return new Float32Array(this.buffer, this.byteOffset, this.length);
+      case DType.I32: return new Int32Array(this.buffer, this.byteOffset, this.length);
+      case DType.U32: return new Uint32Array(this.buffer, this.byteOffset, this.length);
+      case DType.F16: case DType.BF16: return new Uint16Array(this.buffer, this.byteOffset, this.length);
+      case DType.I8: return new Int8Array(this.buffer, this.byteOffset, this.length);
+      default: return new Uint8Array(this.buffer, this.byteOffset, this.length);
+    }
+  }
 }
 
 /** Abstract rank-1 tensor base class. */
@@ -174,14 +181,7 @@ export class Vector extends VectorBase {
     if (typeof lengthOrBuffer === 'number') {
       const length = lengthOrBuffer;
       const dt = dtypeOrLength as DType;
-      let bpe: number;
-      switch (dt) {
-        case DType.F64: bpe = 8; break;
-        case DType.F32: case DType.I32: case DType.U32: bpe = 4; break;
-        case DType.F16: case DType.BF16: bpe = 2; break;
-        default: bpe = 1; break;
-      }
-      super(new ArrayBuffer(length * bpe), 0, length, dt);
+      super(new ArrayBuffer(length * bytesPerValue(dt)), 0, length, dt);
     } else {
       super(lengthOrBuffer, 0, dtypeOrLength as number, dtype!);
     }
@@ -204,19 +204,6 @@ export class Vector extends VectorBase {
   /** Create an owning Vector by copying data from any TensorBase. */
   static fromView(view: TensorBase): Vector {
     return new Vector(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength), view.length, view.dtype);
-  }
-
-  /** Return a TypedArray view over this Vector's owned buffer, zero-copy. */
-  toTypedArray(): TypedArray {
-    switch (this.dtype) {
-      case DType.F64: return new Float64Array(this.buffer, 0, this.length);
-      case DType.F32: return new Float32Array(this.buffer, 0, this.length);
-      case DType.I32: return new Int32Array(this.buffer, 0, this.length);
-      case DType.U32: return new Uint32Array(this.buffer, 0, this.length);
-      case DType.F16: case DType.BF16: return new Uint16Array(this.buffer, 0, this.length);
-      case DType.I8: return new Int8Array(this.buffer, 0, this.length);
-      default: return new Uint8Array(this.buffer, 0, this.length);
-    }
   }
 
   /** Allocated element capacity (>= length) — the ceiling `tryResize` honors. */
@@ -254,24 +241,22 @@ export class Vector extends VectorBase {
 
 /** Abstract rank-2 tensor base class.
  *
- *  All 4 dimension fields are embedded — no dynamic allocation.
- *  Strides are in bytes to match the C API directly. */
+ *  All 3 dimension fields are embedded — no dynamic allocation.
+ *  The row stride is in bytes to match the C API directly. */
 export abstract class MatrixBase extends TensorBase {
   // Mutable so owning Matrices can `tryResize()`/`clear()` within capacity.
   rows: number;
   columns: number;
   rowStride: number;
-  colStride: number;
 
   protected constructor(
     buffer: ArrayBuffer, byteOffset: number, dtype: DType,
-    rows: number, columns: number, rowStride: number, colStride: number,
+    rows: number, columns: number, rowStride: number,
   ) {
     super(buffer, byteOffset, dtype);
     this.rows = rows;
     this.columns = columns;
     this.rowStride = rowStride;
-    this.colStride = colStride;
   }
 
   get length(): number { return this.rows * this.columns; }
@@ -280,11 +265,10 @@ export abstract class MatrixBase extends TensorBase {
 
 /** Owning rank-2 tensor, row-major and C-contiguous by default.
  *
- *  Strides are byte strides. Default for C-contiguous layout:
- *  rowStride = columns * bytesPerElement, colStride = bytesPerElement. */
+ *  The row stride is in bytes, by default `columns * bytesPerElement`. */
 export class Matrix extends MatrixBase {
   constructor(rows: number, columns: number, dtype: DType);
-  constructor(buffer: ArrayBuffer, byteOffset: number, dtype: DType, rows: number, columns: number, rowStride?: number, colStride?: number);
+  constructor(buffer: ArrayBuffer, byteOffset: number, dtype: DType, rows: number, columns: number, rowStride?: number);
   constructor(
     rowsOrBuffer: number | ArrayBuffer,
     colsOrByteOffset: number,
@@ -292,30 +276,12 @@ export class Matrix extends MatrixBase {
     rows?: number,
     columns?: number,
     rowStride?: number,
-    colStride?: number,
   ) {
     if (typeof rowsOrBuffer === 'number') {
-      const r = rowsOrBuffer;
-      const c = colsOrByteOffset;
-      let bpe: number;
-      switch (dtype) {
-        case DType.F64: bpe = 8; break;
-        case DType.F32: case DType.I32: case DType.U32: bpe = 4; break;
-        case DType.F16: case DType.BF16: bpe = 2; break;
-        default: bpe = 1; break;
-      }
-      super(new ArrayBuffer(r * c * bpe), 0, dtype, r, c, c * bpe, bpe);
+      const stride = colsOrByteOffset * bytesPerValue(dtype);
+      super(new ArrayBuffer(rowsOrBuffer * stride), 0, dtype, rowsOrBuffer, colsOrByteOffset, stride);
     } else {
-      const r = rows!;
-      const c = columns!;
-      let bpe: number;
-      switch (dtype) {
-        case DType.F64: bpe = 8; break;
-        case DType.F32: case DType.I32: case DType.U32: bpe = 4; break;
-        case DType.F16: case DType.BF16: bpe = 2; break;
-        default: bpe = 1; break;
-      }
-      super(rowsOrBuffer, colsOrByteOffset, dtype, r, c, rowStride ?? c * bpe, colStride ?? bpe);
+      super(rowsOrBuffer, colsOrByteOffset, dtype, rows!, columns!, rowStride ?? columns! * bytesPerValue(dtype));
     }
   }
 
@@ -333,18 +299,6 @@ export class Matrix extends MatrixBase {
     return new Matrix(buf, 0, d, rows, columns);
   }
 
-  toTypedArray(): TypedArray {
-    switch (this.dtype) {
-      case DType.F64: return new Float64Array(this.buffer, this.byteOffset, this.rows * this.columns);
-      case DType.F32: return new Float32Array(this.buffer, this.byteOffset, this.rows * this.columns);
-      case DType.I32: return new Int32Array(this.buffer, this.byteOffset, this.rows * this.columns);
-      case DType.U32: return new Uint32Array(this.buffer, this.byteOffset, this.rows * this.columns);
-      case DType.F16: case DType.BF16: return new Uint16Array(this.buffer, this.byteOffset, this.rows * this.columns);
-      case DType.I8: return new Int8Array(this.buffer, this.byteOffset, this.rows * this.columns);
-      default: return new Uint8Array(this.buffer, this.byteOffset, this.rows * this.columns);
-    }
-  }
-
   row(index: number): VectorView {
     return new VectorView(this.buffer, this.byteOffset + index * this.rowStride, this.columns, this.dtype);
   }
@@ -356,7 +310,7 @@ export class Matrix extends MatrixBase {
 
   /**
    *  Resize within capacity without moving storage (`row()`/`toTypedArray()` views stay valid),
-   *  re-deriving C-contiguous strides.
+   *  re-deriving the C-contiguous stride.
    *  @returns false, unchanged, if either extent is negative or `rows*columns` exceeds
    *  `capacity()`.
    */
@@ -365,7 +319,6 @@ export class Matrix extends MatrixBase {
     this.rows = rows;
     this.columns = columns;
     this.rowStride = columns * this.bytesPerElement;
-    this.colStride = this.bytesPerElement;
     return true;
   }
 
@@ -396,25 +349,10 @@ export interface DotsPackedShape {
   depth: number;
 }
 
-/** Opaque packed matrix container, whose sizes `shape` reads from its header.
- *
- *  Packed layout is not indexable — this is a data container for packed GEMM kernels. `buffer` is
- *  a garbage-collected `ArrayBuffer`, exactly the pack's bytes. */
-export class DotsPackedMatrix {
-  constructor(readonly buffer: ArrayBuffer, readonly dtype: DType) {
-    if (buffer.byteLength < 64) throw new RangeError('Packed buffer is shorter than its header');
-  }
-
-  /** The packed columns and depth, read from the pack. */
-  get shape(): DotsPackedShape { return packedShapeReader(this); }
-
-  toString(): string {
-    return `DotsPackedMatrix(${dtypeToString(this.dtype)})`;
-  }
-
-  [Symbol.for('nodejs.util.inspect.custom')](): string {
-    return this.toString();
-  }
+/** Throws unless `matrix` has the dtype and shape a kernel reads or writes. */
+export function requireMatrix(matrix: Matrix, dtype: DType, rows: number, columns: number): void {
+  if (matrix.dtype !== dtype || matrix.rows !== rows || matrix.columns !== columns)
+    throw new Error(`Expected a ${dtypeToString(dtype)} [${rows},${columns}] Matrix`);
 }
 
 /** The error a call throws when no kernel serves its dtype under the capabilities it may use,

@@ -73,7 +73,7 @@ static nk_capability_kernels_t const *nk_shapes_pack_size_f16_capabilities(void)
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_size_f16_best(nk_u32_t const *offsets, nk_size_t clouds,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                     nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_shapes_pack_size_f16_capabilities();
     nk_shapes_pack_size_punned_t const kernel = (nk_shapes_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
     if (kernel) return kernel(offsets, clouds, workspace);
@@ -141,7 +141,7 @@ static nk_capability_kernels_t const *nk_shapes_pack_size_f32_capabilities(void)
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_size_f32_best(nk_u32_t const *offsets, nk_size_t clouds,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                     nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_shapes_pack_size_f32_capabilities();
     nk_shapes_pack_size_punned_t const kernel = (nk_shapes_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
     if (kernel) return kernel(offsets, clouds, workspace);
@@ -1768,7 +1768,7 @@ static nk_capability_kernels_t const *nk_shapes_pack_size_f64_capabilities(void)
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_size_f64_best(nk_u32_t const *offsets, nk_size_t clouds,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                     nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_shapes_pack_size_f64_capabilities();
     nk_shapes_pack_size_punned_t const kernel = (nk_shapes_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
     if (kernel) return kernel(offsets, clouds, workspace);

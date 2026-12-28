@@ -28,7 +28,7 @@
 #include "numkong/scalar.h" // `nk_f32_sqrt_best`
 
 #include "numkong/devices.hpp" // `stream`
-#include "numkong/types.hpp"   // `a_numeric_dtype`
+#include "numkong/types.hpp"   // `a_dtype`
 
 namespace ashvardanian::numkong {
 
@@ -43,7 +43,7 @@ inline status_t scalar_status_(cpu_stream_t const &stream) noexcept {
  *  @param[in] stream The CPU's, its capabilities narrowing the choice of kernels.
  *  @return The result, or @c missing_kernel_k for a @p stream without CPU capabilities.
  */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 expected<scalar_type_> sqrt(scalar_type_ value, cpu_stream_t const &stream) noexcept {
     status_t const status = scalar_status_(stream);
     if (failed(status)) return {scalar_type_ {}, status};
@@ -57,7 +57,7 @@ expected<scalar_type_> sqrt(scalar_type_ value, cpu_stream_t const &stream) noex
 }
 
 /** The square root of @p value with the best kernels, never refused on a CPU. */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 scalar_type_ sqrt(scalar_type_ value) noexcept {
     auto const [root, status] = sqrt(value, cpu_stream_t {});
     return root;
@@ -69,7 +69,7 @@ scalar_type_ sqrt(scalar_type_ value) noexcept {
  *  @param[in] stream The CPU's, its capabilities narrowing the choice of kernels.
  *  @return The result, or @c missing_kernel_k for a @p stream without CPU capabilities.
  */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 expected<scalar_type_> rsqrt(scalar_type_ value, cpu_stream_t const &stream) noexcept {
     status_t const status = scalar_status_(stream);
     if (failed(status)) return {scalar_type_ {}, status};
@@ -83,7 +83,7 @@ expected<scalar_type_> rsqrt(scalar_type_ value, cpu_stream_t const &stream) noe
 }
 
 /** The reciprocal square root of @p value with the best kernels, never refused on a CPU. */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 scalar_type_ rsqrt(scalar_type_ value) noexcept {
     auto const [inverse_root, status] = rsqrt(value, cpu_stream_t {});
     return inverse_root;
@@ -97,7 +97,7 @@ scalar_type_ rsqrt(scalar_type_ value) noexcept {
  *  @param[in] stream The CPU's, its capabilities narrowing the choice of kernels.
  *  @return The result, or @c missing_kernel_k for a @p stream without CPU capabilities.
  */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 expected<scalar_type_> fma(scalar_type_ a, scalar_type_ b, scalar_type_ c, cpu_stream_t const &stream) noexcept {
     status_t const status = scalar_status_(stream);
     if (failed(status)) return {scalar_type_ {}, status};
@@ -112,7 +112,7 @@ expected<scalar_type_> fma(scalar_type_ a, scalar_type_ b, scalar_type_ c, cpu_s
 }
 
 /** @p a × @p b + @p c rounded once with the best kernels, never refused on a CPU. */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 scalar_type_ fma(scalar_type_ a, scalar_type_ b, scalar_type_ c) noexcept {
     auto const [fused, status] = fma(a, b, c, cpu_stream_t {});
     return fused;
@@ -125,7 +125,7 @@ scalar_type_ fma(scalar_type_ a, scalar_type_ b, scalar_type_ c) noexcept {
  *  @param[in] stream The CPU's, its capabilities narrowing the choice of kernels.
  *  @return The result, or @c missing_kernel_k for a @p stream without CPU capabilities.
  */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 expected<scalar_type_> saturating_add(scalar_type_ a, scalar_type_ b, cpu_stream_t const &stream) noexcept {
     status_t const status = scalar_status_(stream);
     if (failed(status)) return {scalar_type_ {}, status};
@@ -146,7 +146,7 @@ expected<scalar_type_> saturating_add(scalar_type_ a, scalar_type_ b, cpu_stream
 }
 
 /** @p a + @p b clamped to an integer range with the best kernels, never refused on a CPU. */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 scalar_type_ saturating_add(scalar_type_ a, scalar_type_ b) noexcept {
     auto const [sum, status] = saturating_add(a, b, cpu_stream_t {});
     return sum;
@@ -159,7 +159,7 @@ scalar_type_ saturating_add(scalar_type_ a, scalar_type_ b) noexcept {
  *  @param[in] stream The CPU's, its capabilities narrowing the choice of kernels.
  *  @return The result, or @c missing_kernel_k for a @p stream without CPU capabilities.
  */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 expected<scalar_type_> saturating_mul(scalar_type_ a, scalar_type_ b, cpu_stream_t const &stream) noexcept {
     status_t const status = scalar_status_(stream);
     if (failed(status)) return {scalar_type_ {}, status};
@@ -180,7 +180,7 @@ expected<scalar_type_> saturating_mul(scalar_type_ a, scalar_type_ b, cpu_stream
 }
 
 /** @p a × @p b clamped to an integer range with the best kernels, never refused on a CPU. */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 scalar_type_ saturating_mul(scalar_type_ a, scalar_type_ b) noexcept {
     auto const [product, status] = saturating_mul(a, b, cpu_stream_t {});
     return product;
@@ -195,7 +195,7 @@ scalar_type_ saturating_mul(scalar_type_ a, scalar_type_ b) noexcept {
  *  @return Negative, zero or positive, as @p a sorts before, with or after @p b, or
  *      @c missing_kernel_k for a @p stream without CPU capabilities.
  */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 expected<int> order(scalar_type_ a, scalar_type_ b, cpu_stream_t const &stream) noexcept {
     status_t const status = scalar_status_(stream);
     if (failed(status)) return {0, status};
@@ -212,7 +212,7 @@ expected<int> order(scalar_type_ a, scalar_type_ b, cpu_stream_t const &stream) 
 }
 
 /** The total order of @p a and @p b with the best kernels, never refused on a CPU. */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 int order(scalar_type_ a, scalar_type_ b) noexcept {
     auto const [ordering, status] = order(a, b, cpu_stream_t {});
     return ordering;

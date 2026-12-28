@@ -55,7 +55,7 @@
  *  nk_capability_t cpu;
  *  nk_workspace_t workspace;
  *  nk_capabilities_enabled_cpu(&cpu);
- *  nk_attention_pack_size_bf16_best(kv_heads, 128, 2048, 2, cpu, &workspace);    // every slot's rows
+ *  nk_attention_pack_size_bf16_best(kv_heads, 128, 2048, 2, &workspace, cpu);    // every slot's rows
  *  void *kv = aligned_alloc(64, workspace.device.fastest_bytes);
  *  nk_attention_pack_bf16_best(kv_heads, 128, offsets, lengths, 2, keys, stride, values, stride, kv, 0,
  *                              NUMKONG_SIZE_MAX, cpu, NULL);
@@ -170,8 +170,8 @@ extern "C" {
  *  @param[in] token_count Key rows across all segments' slots, <tt>key_offsets[S] − key_offsets[0]</tt>,
  *      which every pack reserves.
  *  @param[in] segment_count Number of segments packed together.
- *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[out] workspace The packed buffer's size, as its device block.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *
  *  @note The packed layout is backend-specific and must be produced by the matching pack function.
  *
@@ -180,43 +180,43 @@ extern "C" {
  */
 NUMKONG_API nk_status_t nk_attention_pack_size_bf16_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                          nk_size_t token_count, nk_size_t segment_count,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                         nk_workspace_t *workspace, nk_capability_t capabilities);
 /** @copydoc nk_attention_pack_size_bf16_best */
 NUMKONG_API nk_status_t nk_attention_pack_size_f16_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                         nk_size_t token_count, nk_size_t segment_count,
-                                                        nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                        nk_workspace_t *workspace, nk_capability_t capabilities);
 /** @copydoc nk_attention_pack_size_bf16_best */
 NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                          nk_size_t token_count, nk_size_t segment_count,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                         nk_workspace_t *workspace, nk_capability_t capabilities);
 /** @copydoc nk_attention_pack_size_bf16_best */
 NUMKONG_API nk_status_t nk_attention_pack_size_i8_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                        nk_size_t token_count, nk_size_t segment_count,
-                                                       nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                       nk_workspace_t *workspace, nk_capability_t capabilities);
 /** @copydoc nk_attention_pack_size_bf16_best */
 NUMKONG_API nk_status_t nk_attention_pack_size_nvfp4_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                           nk_size_t token_count, nk_size_t segment_count,
-                                                          nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                          nk_workspace_t *workspace, nk_capability_t capabilities);
 /** @copydoc nk_attention_pack_size_bf16_best */
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp4_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                           nk_size_t token_count, nk_size_t segment_count,
-                                                          nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                          nk_workspace_t *workspace, nk_capability_t capabilities);
 /** @copydoc nk_attention_pack_size_bf16_best */
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e2m3_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_size_t token_count, nk_size_t segment_count,
-                                                              nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities);
 /** @copydoc nk_attention_pack_size_bf16_best */
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e3m2_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_size_t token_count, nk_size_t segment_count,
-                                                              nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities);
 /** @copydoc nk_attention_pack_size_bf16_best */
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e4m3_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_size_t token_count, nk_size_t segment_count,
-                                                              nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities);
 /** @copydoc nk_attention_pack_size_bf16_best */
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e5m2_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_size_t token_count, nk_size_t segment_count,
-                                                              nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities);
 
 /**
  *  @brief Reads a packed KV cache's shape from its header, locates its slots and key counts, and
@@ -315,9 +315,9 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e5m2_best(void const *key
  *  @param[in] keys Token-major matrix, one row of @p key_value_head_count × @p depth
  *      contiguous elements per token, with strided rows. Packing fuses no transposition, so
  *      depth-major K is transposed in a separate pass first.
+ *  @param[in] key_stride Row (token) stride of @p keys in bytes.
  *  @param[in] values Token-major matrix shaped like @p keys. Depth-major V is likewise
  *      transposed in a separate pass first.
- *  @param[in] key_stride Row (token) stride of @p keys in bytes.
  *  @param[in] value_stride Row (token) stride of @p values in bytes.
  *  @param[out] key_value_packed 64-byte-aligned buffer of @c nk_attention_pack_size_* bytes.
  *  @param[in] tasks_begin First task of a window over the segments × K/V heads grid.
@@ -697,6 +697,8 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e5m2_best(nk_size_t h
  *  @param[in] query_offsets First query row of each segment, as in the forward pass.
  *  @param[in] query_token_count Query rows the call addresses, as in the forward pass.
  *  @param[in] scale Score multiplier of the forward pass.
+ *  @param[in] keys_before Keys before each query that it saw in the forward pass.
+ *  @param[in] keys_after Keys after each query that it saw in the forward pass.
  *  @param[in] queries The forward's queries, with @p query_stride bytes between token rows.
  *  @param[in] query_stride Row (token) stride of @p queries in bytes.
  *  @param[in] key_value_packed The pack the forward pass read.
@@ -710,8 +712,6 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e5m2_best(nk_size_t h
  *  @param[out] key_gradient Gradient with respect to the packed keys.
  *  @param[out] value_gradient Gradient with respect to the packed values.
  *  @param[in] key_value_gradient_stride Bytes between the gradient rows of consecutive key tokens.
- *  @param[in] keys_before Keys before each query that it saw in the forward pass.
- *  @param[in] keys_after Keys after each query that it saw in the forward pass.
  *  @param[in] tasks_begin First task of a window over the segments × key-value heads grid.
  *  @param[in] tasks_end End of that half-open window, clipped to the grid. A window partitions the
  *      outputs the call writes: segments × K/V heads own their @p key_gradient and
@@ -6231,7 +6231,7 @@ extern "C" {
 
 NUMKONG_API nk_status_t nk_attention_pack_size_bf16_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                          nk_size_t token_count, nk_size_t segment_count,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                         nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(token_count), nk_unused_(segment_count),
         nk_unused_(capabilities), nk_unused_(workspace);
@@ -6295,7 +6295,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_best(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_f16_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                         nk_size_t token_count, nk_size_t segment_count,
-                                                        nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                        nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(token_count), nk_unused_(segment_count),
         nk_unused_(capabilities), nk_unused_(workspace);
@@ -6341,7 +6341,7 @@ NUMKONG_API nk_status_t nk_attention_packed_f16_best(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                          nk_size_t token_count, nk_size_t segment_count,
-                                                         nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                         nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(token_count), nk_unused_(segment_count),
         nk_unused_(capabilities), nk_unused_(workspace);
@@ -6388,7 +6388,7 @@ NUMKONG_API nk_status_t nk_attention_packed_e4m3_best(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_i8_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                        nk_size_t token_count, nk_size_t segment_count,
-                                                       nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                       nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(token_count), nk_unused_(segment_count),
         nk_unused_(capabilities), nk_unused_(workspace);
@@ -6433,7 +6433,7 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_best(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_nvfp4_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                           nk_size_t token_count, nk_size_t segment_count,
-                                                          nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                          nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(token_count), nk_unused_(segment_count),
         nk_unused_(capabilities), nk_unused_(workspace);
@@ -6498,7 +6498,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_nvfp4_best(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp4_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                           nk_size_t token_count, nk_size_t segment_count,
-                                                          nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                          nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(token_count), nk_unused_(segment_count),
         nk_unused_(capabilities), nk_unused_(workspace);
@@ -6563,7 +6563,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp4_best(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e2m3_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_size_t token_count, nk_size_t segment_count,
-                                                              nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(token_count), nk_unused_(segment_count),
         nk_unused_(capabilities), nk_unused_(workspace);
@@ -6628,7 +6628,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp6e2m3_best(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e3m2_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_size_t token_count, nk_size_t segment_count,
-                                                              nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(token_count), nk_unused_(segment_count),
         nk_unused_(capabilities), nk_unused_(workspace);
@@ -6693,7 +6693,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp6e3m2_best(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e4m3_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_size_t token_count, nk_size_t segment_count,
-                                                              nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(token_count), nk_unused_(segment_count),
         nk_unused_(capabilities), nk_unused_(workspace);
@@ -6758,7 +6758,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e4m3_best(
 
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e5m2_best(nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_size_t token_count, nk_size_t segment_count,
-                                                              nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_size_t bytes = 0;
     nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(token_count), nk_unused_(segment_count),
         nk_unused_(capabilities), nk_unused_(workspace);

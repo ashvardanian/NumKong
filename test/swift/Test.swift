@@ -14,11 +14,11 @@ struct Kernel: Sendable, CustomTestStringConvertible {
     let testDescription: String
     let expected: Double
     let tolerance: Double
-    let run: @Sendable () -> Double?
+    let run: @Sendable () throws -> Double
 
     init(
         _ name: String, _ expected: Double, within tolerance: Double = 0.01,
-        _ run: @escaping @Sendable () -> Double?
+        _ run: @escaping @Sendable () throws -> Double
     ) {
         self.testDescription = name
         self.expected = expected
@@ -32,60 +32,56 @@ let newYorkLondon: [Float64] = [40.7128, -74.0060, 51.5074, -0.1278].map { $0 * 
 
 let kernels: [Kernel] = {
     var kernels = [
-        Kernel("Int8 angular", 0) { [Int8](arrayLiteral: 3, 97, 127).angular([3, 97, 127]).map(Double.init) },
-        Kernel("Float32 angular", 0) { [Float32](arrayLiteral: 1, 2, 3).angular([1, 2, 3]) },
-        Kernel("Float64 angular", 0) { [Float64](arrayLiteral: 1, 2, 3).angular([1, 2, 3]) },
-        Kernel("Int8 dot", 32, within: 0) { [Int8](arrayLiteral: 1, 2, 3).dot([4, 5, 6]).map(Double.init) },
-        Kernel("Float32 dot", 32) { [Float32](arrayLiteral: 1, 2, 3).dot([4, 5, 6]) },
-        Kernel("Float64 dot", 32) { [Float64](arrayLiteral: 1, 2, 3).dot([4, 5, 6]) },
-        Kernel("Int8 euclidean", 27.0.squareRoot()) {
-            [Int8](arrayLiteral: 1, 2, 3).euclidean([4, 5, 6]).map(Double.init)
-        },
-        Kernel("Float32 euclidean", 27.0.squareRoot()) { [Float32](arrayLiteral: 1, 2, 3).euclidean([4, 5, 6]) },
-        Kernel("Float64 euclidean", 27.0.squareRoot()) { [Float64](arrayLiteral: 1, 2, 3).euclidean([4, 5, 6]) },
-        Kernel("Int8 sqeuclidean", 27, within: 0) {
-            [Int8](arrayLiteral: 1, 2, 3).sqeuclidean([4, 5, 6]).map(Double.init)
-        },
-        Kernel("Float32 sqeuclidean", 27) { [Float32](arrayLiteral: 1, 2, 3).sqeuclidean([4, 5, 6]) },
-        Kernel("Float64 sqeuclidean", 27) { [Float64](arrayLiteral: 1, 2, 3).sqeuclidean([4, 5, 6]) },
+        Kernel("Int8 angular", 0) { try Double([Int8](arrayLiteral: 3, 97, 127).angular([3, 97, 127])) },
+        Kernel("Float32 angular", 0) { try [Float32](arrayLiteral: 1, 2, 3).angular([1, 2, 3]) },
+        Kernel("Float64 angular", 0) { try [Float64](arrayLiteral: 1, 2, 3).angular([1, 2, 3]) },
+        Kernel("Int8 dot", 32, within: 0) { try Double([Int8](arrayLiteral: 1, 2, 3).dot([4, 5, 6])) },
+        Kernel("Float32 dot", 32) { try [Float32](arrayLiteral: 1, 2, 3).dot([4, 5, 6]) },
+        Kernel("Float64 dot", 32) { try [Float64](arrayLiteral: 1, 2, 3).dot([4, 5, 6]) },
+        Kernel("Int8 euclidean", 27.0.squareRoot()) { try Double([Int8](arrayLiteral: 1, 2, 3).euclidean([4, 5, 6])) },
+        Kernel("Float32 euclidean", 27.0.squareRoot()) { try [Float32](arrayLiteral: 1, 2, 3).euclidean([4, 5, 6]) },
+        Kernel("Float64 euclidean", 27.0.squareRoot()) { try [Float64](arrayLiteral: 1, 2, 3).euclidean([4, 5, 6]) },
+        Kernel("Int8 sqeuclidean", 27, within: 0) { try Double([Int8](arrayLiteral: 1, 2, 3).sqeuclidean([4, 5, 6])) },
+        Kernel("Float32 sqeuclidean", 27) { try [Float32](arrayLiteral: 1, 2, 3).sqeuclidean([4, 5, 6]) },
+        Kernel("Float64 sqeuclidean", 27) { try [Float64](arrayLiteral: 1, 2, 3).sqeuclidean([4, 5, 6]) },
         Kernel("E4M3 dot", 32, within: 1.5) {
-            [E4M3(float: 1), E4M3(float: 2), E4M3(float: 3)]
-                .dot([E4M3(float: 4), E4M3(float: 5), E4M3(float: 6)]).map(Double.init)
+            try Double(
+                [E4M3(float: 1), E4M3(float: 2), E4M3(float: 3)].dot([E4M3(float: 4), E4M3(float: 5), E4M3(float: 6)]))
         },
         // Lanes (1, 2, 3, 4) . (4, 5, 6, 7) = 4 + 10 + 18 + 28
         Kernel("I4x2 dot", 60, within: 0) {
-            [I4x2(first: 1, second: 2), I4x2(first: 3, second: 4)]
-                .dot([I4x2(first: 4, second: 5), I4x2(first: 6, second: 7)]).map(Double.init)
+            try Double(
+                [I4x2(first: 1, second: 2), I4x2(first: 3, second: 4)].dot([
+                    I4x2(first: 4, second: 5), I4x2(first: 6, second: 7),
+                ]))
         },
         // Lanes (15, 15, 0, 1) . (15, 1, 15, 15) = 225 + 15 + 0 + 15
         Kernel("U4x2 dot", 255, within: 0) {
-            [U4x2(first: 15, second: 15), U4x2(first: 0, second: 1)]
-                .dot([U4x2(first: 15, second: 1), U4x2(first: 15, second: 15)]).map(Double.init)
+            try Double(
+                [U4x2(first: 15, second: 15), U4x2(first: 0, second: 1)].dot([
+                    U4x2(first: 15, second: 1), U4x2(first: 15, second: 15),
+                ]))
         },
         Kernel("I4x2 angular", 0) {
             let a = [I4x2(first: -5, second: 3), I4x2(first: 1, second: 7)]
-            return a.angular(a).map(Double.init)
+            return try Double(a.angular(a))
         },
         Kernel("U1x8 hamming", 16, within: 0) {
-            [U1x8(0xFF), U1x8(0xFF)].hamming([U1x8(0x00), U1x8(0x00)]).map(Double.init)
+            try Double([U1x8(0xFF), U1x8(0xFF)].hamming([U1x8(0x00), U1x8(0x00)]))
         },
-        Kernel("U1x8 jaccard", 0) { [U1x8(0xFF)].jaccard([U1x8(0xFF)]).map(Double.init) },
+        Kernel("U1x8 jaccard", 0) { try Double([U1x8(0xFF)].jaccard([U1x8(0xFF)])) },
         // E2M1 codes 0x7 and 0xF are 6 and -6, so both lanes differ by 12
-        Kernel("E2M1x2 sqeuclidean", 288, within: 0) {
-            [E2M1x2(0xFF)].sqeuclidean([E2M1x2(0x77)]).map(Double.init)
-        },
-        Kernel("U1x8 sqeuclidean", 8, within: 0) { [U1x8(0x00)].sqeuclidean([U1x8(0xFF)]).map(Double.init) },
+        Kernel("E2M1x2 sqeuclidean", 288, within: 0) { try Double([E2M1x2(0xFF)].sqeuclidean([E2M1x2(0x77)])) },
+        Kernel("U1x8 sqeuclidean", 8, within: 0) { try Double([U1x8(0x00)].sqeuclidean([U1x8(0xFF)])) },
     ]
     #if !((os(macOS) || targetEnvironment(macCatalyst)) && arch(x86_64))
     kernels += [
-        Kernel("Float16 angular", 0) { [Float16](arrayLiteral: 1, 2, 3).angular([1, 2, 3]).map(Double.init) },
-        Kernel("Float16 dot", 32) { [Float16](arrayLiteral: 1, 2, 3).dot([4, 5, 6]).map(Double.init) },
+        Kernel("Float16 angular", 0) { try Double([Float16](arrayLiteral: 1, 2, 3).angular([1, 2, 3])) },
+        Kernel("Float16 dot", 32) { try Double([Float16](arrayLiteral: 1, 2, 3).dot([4, 5, 6])) },
         Kernel("Float16 euclidean", 27.0.squareRoot()) {
-            [Float16](arrayLiteral: 1, 2, 3).euclidean([4, 5, 6]).map(Double.init)
+            try Double([Float16](arrayLiteral: 1, 2, 3).euclidean([4, 5, 6]))
         },
-        Kernel("Float16 sqeuclidean", 27) {
-            [Float16](arrayLiteral: 1, 2, 3).sqeuclidean([4, 5, 6]).map(Double.init)
-        },
+        Kernel("Float16 sqeuclidean", 27) { try Double([Float16](arrayLiteral: 1, 2, 3).sqeuclidean([4, 5, 6])) },
     ]
     #endif
     return kernels
@@ -125,8 +121,13 @@ let kernels: [Kernel] = {
 
 @Test(arguments: kernels)
 func kernel(_ kernel: Kernel) throws {
-    let result = try #require(kernel.run())
+    let result = try kernel.run()
     #expect(abs(result - kernel.expected) <= kernel.tolerance)
+}
+
+@Test(arguments: [([], []), ([1, 2], [1]), ([1, 2], [1, 2, 3])] as [([Float32], [Float32])])
+func mismatchedLengthsThrow(_ a: [Float32], _ b: [Float32]) {
+    #expect { try a.dot(b) } throws: { ($0 as? NumKong.Error)?.status == .unexpectedDimensions }
 }
 
 @Test func bfloat16Roundtrip() {

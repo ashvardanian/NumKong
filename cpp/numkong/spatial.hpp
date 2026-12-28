@@ -16,7 +16,7 @@
 #include "numkong/spatial.h" // `nk_euclidean_f64_best`
 
 #include "numkong/dot.hpp"     // `invoke_pairwise_`
-#include "numkong/types.hpp"   // `a_numeric_dtype`
+#include "numkong/types.hpp"   // `a_dtype`
 #include "numkong/devices.hpp" // `stream`
 
 namespace ashvardanian::numkong {
@@ -31,9 +31,10 @@ namespace ashvardanian::numkong {
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
-          nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a, an_operand_of<value_type_> auto const &b,
+template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
+          typename value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a,
+                                                             a_readable_vector_of<value_type_> auto const &b,
                                                              stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
         return invoke_pairwise_<value_type_, typename value_type_::euclidean_result_t>(a, b, kernel, stream);
@@ -69,10 +70,10 @@ expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a, a
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
-          nk_capability_t vendor_ = nk_cap_cpus_k>
+template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
+          typename value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &a,
-                                                                 an_operand_of<value_type_> auto const &b,
+                                                                 a_readable_vector_of<value_type_> auto const &b,
                                                                  stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
         return invoke_pairwise_<value_type_, typename value_type_::sqeuclidean_result_t>(a, b, kernel, stream);
@@ -109,9 +110,10 @@ expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, an_operand_of<dtype_> a_type_, typename value_type_ = dtype_of<a_type_, dtype_>,
-          nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::angular_result_t> angular(a_type_ const &a, an_operand_of<value_type_> auto const &b,
+template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
+          typename value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
+expected<typename value_type_::angular_result_t> angular(a_type_ const &a,
+                                                         a_readable_vector_of<value_type_> auto const &b,
                                                          stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
         return invoke_pairwise_<value_type_, typename value_type_::angular_result_t>(a, b, kernel, stream);

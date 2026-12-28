@@ -133,13 +133,9 @@ static int attention_packed_shape(PackedBuffer const *packed, nk_capability_t ca
                                   nk_u32_t const **lengths) {
     nk_attention_packed_shape_punned_t shape_fn = NULL;
     nk_capability_t cap = 0;
-    nk_find_kernel_punned(nk_kernel_attention_packed_shape_k, packed->dtype, capabilities,
-                          (nk_kernel_punned_t *)&shape_fn, &cap);
-    if (!shape_fn || !cap) {
-        PyErr_Format(MissingKernelError, "No attention_packed_shape kernel for dtype '%s'",
-                     nk_dtype_python_name(packed->dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_attention_packed_shape_k, packed->dtype, capabilities,
+                                            (nk_kernel_punned_t *)&shape_fn, &cap)))
         return 0;
-    }
     return check_status(shape_fn(PackedBuffer_data(packed), heads, depth, segments, offsets, lengths, stream));
 }
 
@@ -205,12 +201,9 @@ static PyObject *AttentionPackedMatrix_pack_size(PyObject *cls, PyObject *const 
     if (dtype == nk_dtype_unknown_k) return NULL;
     nk_attention_pack_size_punned_t size_fn = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_attention_pack_size_k, dtype, capabilities, (nk_kernel_punned_t *)&size_fn,
-                          &capability);
-    if (!size_fn || !capability) {
-        PyErr_Format(MissingKernelError, "No attention pack_size kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_attention_pack_size_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&size_fn, &capability)))
         return NULL;
-    }
     nk_workspace_t workspace;
     if (!check_status(size_fn(sizes[0], sizes[1], sizes[2], sizes[3], &workspace))) return NULL;
     return PyLong_FromSize_t(workspace.device.fastest_bytes);
@@ -336,8 +329,8 @@ char const doc_attention_pack[] =                                               
     "  threads (int): Threads for packing; 0 = all cores; ignored on a GPU.\n"                     //
     "  capabilities (Capability, optional): A GPU mask, like nk.capabilities_enabled_metal(0),\n"  //
     "    packs on that GPU from memory it reaches, and needs out= there too. A CPU mask\n"         //
-    "    that selects another pack kernel than the default raises ValueError.\n"                   //
-    "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0.\n\n"            //
+    "    that selects another pack kernel than the default raises MissingKernelError.\n"           //
+    "  stream (Stream, optional): The GPU stream to queue on, or None.\n\n"                        //
     "Returns:\n"                                                                                   //
     "  AttentionPackedMatrix: Opaque packed KV-cache for attention_*_packed().\n\n"                //
     "Signature:\n"                                                                                 //
@@ -373,8 +366,7 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
             if (depth == (nk_size_t)-1 && PyErr_Occurred()) return NULL;
         }
         else if (PyUnicode_CompareWithASCIIString(name, "threads") == 0) {
-            threads = (nk_size_t)PyLong_AsSize_t(value);
-            if (threads == (nk_size_t)-1 && PyErr_Occurred()) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(name, value, &capabilities, &stream)) return NULL;
     }
@@ -403,20 +395,17 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
         return NULL;
     }
 
-    Py_buffer k_buffer, v_buffer, offsets_buffer, lengths_buffer;
+    Py_buffer k_buffer = {0}, v_buffer = {0}, offsets_buffer = {0}, lengths_buffer = {0};
     nk_buffer_backing_t k_backing, v_backing, offsets_backing, lengths_backing;
+    PackedBuffer *packed = NULL;
     if (!nk_get_device_buffer(k_obj, &k_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &k_backing, on_gpu)) {
         PyErr_SetString(PyExc_TypeError, "k must support buffer protocol");
-        return NULL;
+        goto cleanup;
     }
     if (!nk_get_device_buffer(v_obj, &v_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &v_backing, on_gpu)) {
-        PyBuffer_Release(&k_buffer);
         PyErr_SetString(PyExc_TypeError, "v must support buffer protocol");
-        return NULL;
+        goto cleanup;
     }
-
-    PackedBuffer *packed = NULL;
-    int offsets_held = 0, lengths_held = 0;
 
     nk_dtype_t dtype = resolve_nk_dtype_in_py_buffer(&k_buffer);
     if (dtype == nk_dtype_unknown_k || nk_attention_output_dtype(dtype) == nk_dtype_unknown_k) {
@@ -443,7 +432,6 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
     if (!attention_parse_u32_vector(offsets_obj, "key_offsets", &offsets_buffer, &offsets_backing, &key_offsets,
                                     &offsets_count))
         goto cleanup;
-    offsets_held = 1;
     if (offsets_count < 2) {
         PyErr_SetString(PyExc_ValueError, "key_offsets must have at least 2 entries");
         goto cleanup;
@@ -453,7 +441,6 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
         if (!attention_parse_u32_vector(lengths_obj, "key_lengths", &lengths_buffer, &lengths_backing, &key_lengths,
                                         &lengths_count))
             goto cleanup;
-        lengths_held = 1;
         if (lengths_count != segment_count) {
             PyErr_SetString(PyExc_ValueError, "key_lengths must have one entry per segment");
             goto cleanup;
@@ -484,13 +471,11 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
     nk_attention_pack_size_punned_t size_fn = NULL;
     nk_attention_pack_punned_t pack_fn = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_attention_pack_size_k, dtype, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
-    if (size_fn && cap)
-        nk_find_kernel_punned(nk_kernel_attention_pack_k, dtype, capabilities, (nk_kernel_punned_t *)&pack_fn, &cap);
-    if (!size_fn || !pack_fn || !cap) {
-        PyErr_Format(MissingKernelError, "No attention pack kernels for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_attention_pack_size_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&size_fn, &cap)) ||
+        !check_status(nk_find_kernel_punned(nk_kernel_attention_pack_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&pack_fn, &cap)))
         goto cleanup;
-    }
 
     nk_workspace_t workspace;
     // A pack spans every slot's rows, spare ones included, while `tokens` counts only the keys
@@ -540,8 +525,8 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
     }
 
 cleanup:
-    if (lengths_held) PyBuffer_Release(&lengths_buffer);
-    if (offsets_held) PyBuffer_Release(&offsets_buffer);
+    PyBuffer_Release(&lengths_buffer);
+    PyBuffer_Release(&offsets_buffer);
     PyBuffer_Release(&v_buffer);
     PyBuffer_Release(&k_buffer);
     if (PyErr_Occurred()) {
@@ -551,46 +536,46 @@ cleanup:
     return (PyObject *)packed;
 }
 
-char const doc_attention_packed[] =                                                                    //
-    "attention_packed(q, kv, /, query_offsets, key_value_head_count, depth=None, out=None,\n"          //
-    "scale=None, keys_before=None, keys_after=None, log_sum_exp=None, workspace=None,\n"               //
-    "threads=1, capabilities=None, stream=None) -> Tensor\n\n"                                         //
-    "Ragged scaled-dot-product attention against a pre-packed KV-cache, under a band of keys.\n\n"     //
-    "Each segment's queries align to the end of its keys: query row r of q queries over k keys sits\n" //
-    "at position p = r + k - q and sees keys p - keys_before through p + keys_after. Causal\n"         //
-    "attention is keys_after=0, a sliding window of w keys adds keys_before=w-1, and rows that see\n"  //
-    "no key are zeros.\n\n"                                                                            //
-    "Args:\n"                                                                                          //
-    "  q (array_like): Query tokens, 2-D (tokens, heads*depth) or 3-D\n"                               //
-    "    (tokens, heads, depth), same dtype and device as the packed KV-cache.\n"                      //
-    "  kv (AttentionPackedMatrix): Packed KV-cache from attention_pack().\n"                           //
-    "  query_offsets (u32 array): Cumulative query offsets, length segments+1, the last equal to\n"    //
-    "    the query tokens; arange(segments+1) turns the call into a batched single-query pool.\n"      //
-    "    A GPU reads it too, so there it sits in pinned or unified memory.\n"                          //
-    "  key_value_head_count (int): The K/V heads kv was packed with, dividing the query heads.\n"      //
-    "  depth (int, optional): Values per head, required for a 2-D q to split its rows.\n"              //
-    "  out (Tensor, optional): Pre-allocated f32 output of the same shape as q; required, on\n"        //
-    "    the same GPU, when kv was packed on a GPU.\n"                                                 //
-    "  scale (float, optional): Score scale; default 1/sqrt(depth).\n"                                 //
-    "  keys_before (int, optional): Keys visible before each query; None is unbounded.\n"              //
-    "  keys_after (int, optional): Keys visible after each query; None is unbounded.\n"                //
-    "  log_sum_exp (array_like, optional): Writable contiguous f32 (tokens, heads) that receives\n"    //
-    "    each row's natural log-sum-exp, -inf for rows without keys, for the gradients.\n"             //
-    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"      //
-    "    least `smallest_bytes` of `attention_packed_workspace(q, kv, query_offsets)`. With it\n"      //
-    "    the call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"        //
-    "    allocates `fastest_bytes` itself, and on a GPU waits on the device to free it.\n"             //
-    "  threads (int): Threads sharing windows of the token*head grid; 0 = all;\n"                      //
-    "    ignored on a GPU, which covers the grid in one launch and returns before it ends.\n"          //
-    "  capabilities (Capability, optional): The mask of the device of kv by default; one that\n"       //
-    "    selects another pack kernel than it does raises ValueError.\n"                                //
-    "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0.\n\n"                //
-    "Returns:\n"                                                                                       //
-    "  Tensor: f32 outputs, rows covered by query_offsets are written.\n\n"                            //
-    "Signature:\n"                                                                                     //
-    "  >>> def attention_packed(q, kv, /, query_offsets, key_value_head_count, depth=None,\n"          //
-    "  ...                      out=None, scale=None, keys_before=None, keys_after=None,\n"            //
-    "  ...                      log_sum_exp=None, workspace=None, threads=1,\n"                        //
+char const doc_attention_packed[] =                                                                      //
+    "attention_packed(q, kv, /, query_offsets, key_value_head_count, depth=None, out=None,\n"            //
+    "scale=None, keys_before=None, keys_after=None, log_sum_exp=None, workspace=None,\n"                 //
+    "threads=1, capabilities=None, stream=None) -> Tensor\n\n"                                           //
+    "Ragged scaled-dot-product attention against a pre-packed KV-cache, under a band of keys.\n\n"       //
+    "Each segment's queries align to the end of its keys: query row r of q queries over k keys sits\n"   //
+    "at position p = r + k - q and sees keys p - keys_before through p + keys_after. Causal\n"           //
+    "attention is keys_after=0, a sliding window of w keys adds keys_before=w-1, and rows that see\n"    //
+    "no key are zeros.\n\n"                                                                              //
+    "Args:\n"                                                                                            //
+    "  q (array_like): Query tokens, 2-D (tokens, heads*depth) or 3-D\n"                                 //
+    "    (tokens, heads, depth), same dtype and device as the packed KV-cache.\n"                        //
+    "  kv (AttentionPackedMatrix): Packed KV-cache from attention_pack().\n"                             //
+    "  query_offsets (u32 array): Cumulative query offsets, length segments+1, the last equal to\n"      //
+    "    the query tokens; arange(segments+1) turns the call into a batched single-query pool.\n"        //
+    "    A GPU reads it too, so there it sits in pinned or unified memory.\n"                            //
+    "  key_value_head_count (int): The K/V heads kv was packed with, dividing the query heads.\n"        //
+    "  depth (int, optional): Values per head, required for a 2-D q to split its rows.\n"                //
+    "  out (Tensor, optional): Pre-allocated f32 output of the same shape as q; required, on\n"          //
+    "    the same GPU, when kv was packed on a GPU.\n"                                                   //
+    "  scale (float, optional): Score scale; default 1/sqrt(depth).\n"                                   //
+    "  keys_before (int, optional): Keys visible before each query; None is unbounded.\n"                //
+    "  keys_after (int, optional): Keys visible after each query; None is unbounded.\n"                  //
+    "  log_sum_exp (array_like, optional): Writable contiguous f32 (tokens, heads) that receives\n"      //
+    "    each row's natural log-sum-exp, -inf for rows without keys, for the gradients.\n"               //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"        //
+    "    least `device.smallest_bytes` of `attention_packed_workspace(q, kv, query_offsets)`. With it\n" //
+    "    the call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"          //
+    "    allocates `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n"        //
+    "  threads (int): Threads sharing windows of the token*head grid; 0 = all;\n"                        //
+    "    ignored on a GPU, which covers the grid in one launch and returns before it ends.\n"            //
+    "  capabilities (Capability, optional): The mask of the device of kv by default; one that\n"         //
+    "    selects another pack kernel than it does raises MissingKernelError.\n"                          //
+    "  stream (Stream, optional): The GPU stream to queue on, or None.\n\n"                              //
+    "Returns:\n"                                                                                         //
+    "  Tensor: f32 outputs, rows covered by query_offsets are written.\n\n"                              //
+    "Signature:\n"                                                                                       //
+    "  >>> def attention_packed(q, kv, /, query_offsets, key_value_head_count, depth=None,\n"            //
+    "  ...                      out=None, scale=None, keys_before=None, keys_after=None,\n"              //
+    "  ...                      log_sum_exp=None, workspace=None, threads=1,\n"                          //
     "  ...                      capabilities=None, stream=None) -> Tensor: ...";
 
 /** Python buffers and the output tensor behind an @c attention_arguments_t, held until its kernel
@@ -641,7 +626,7 @@ static int attention_arguments_parse_(char const *name, PyObject *queries_object
                                       PyObject *query_offsets_object, PyObject *output_object, PyObject *scale_object,
                                       attention_arguments_t *arguments, attention_buffers_t *buffers,
                                       PackedBuffer **packed_matrix, nk_capability_t *capabilities) {
-    buffers->log_sum_exp.obj = NULL;
+    memset(buffers, 0, sizeof(*buffers));
     arguments->log_sum_exp = NULL;
     if (!query_offsets_object) {
         PyErr_Format(PyExc_TypeError, "%s() requires 'query_offsets'", name);
@@ -685,76 +670,76 @@ static int attention_arguments_parse_(char const *name, PyObject *queries_object
     if (resolve_nk_dtype_in_py_buffer(&buffers->queries) != packed->dtype) {
         PyErr_Format(PyExc_TypeError, "q dtype must match the packed KV-cache ('%s')",
                      nk_dtype_python_name(packed->dtype));
-        goto release_queries;
+        goto cleanup;
     }
     nk_size_t query_tokens, head_count, query_stride;
     if (!attention_parse_token_matrix(&buffers->queries, "q", depth, &query_tokens, &head_count, &query_stride))
-        goto release_queries;
+        goto cleanup;
     if (buffers->queries.ndim == 3) depth = (nk_size_t)buffers->queries.shape[2];
     nk_f32_t scale = depth ? (nk_f32_t)(1.0 / sqrt((double)depth)) : 0;
     if (scale_object) {
         double const scale_f64 = PyFloat_AsDouble(scale_object);
-        if (scale_f64 == -1.0 && PyErr_Occurred()) goto release_queries;
+        if (scale_f64 == -1.0 && PyErr_Occurred()) goto cleanup;
         scale = (nk_f32_t)scale_f64;
     }
     if (!head_count || head_count % key_value_head_count) {
         PyErr_Format(PyExc_ValueError, "head_count %zu is not a multiple of key_value_head_count %zu",
                      (size_t)head_count, (size_t)key_value_head_count);
-        goto release_queries;
+        goto cleanup;
     }
 
     nk_u32_t const *query_offsets = NULL;
     nk_size_t query_offsets_count = 0;
     if (!attention_parse_u32_vector(query_offsets_object, "query_offsets", &buffers->query_offsets,
                                     &buffers->query_offsets_backing, &query_offsets, &query_offsets_count))
-        goto release_queries;
+        goto cleanup;
     if (!query_offsets_count) {
         PyErr_SetString(PyExc_ValueError, "query_offsets must have segments + 1 entries");
-        goto release_query_offsets;
+        goto cleanup;
     }
     nk_size_t const segment_count = query_offsets_count - 1;
     // Not the kernel's ordering check: the span sizes the task grid before any kernel runs
     if (query_offsets[0] > query_offsets[segment_count]) {
         PyErr_SetString(PyExc_ValueError, "query_offsets must not decrease");
-        goto release_query_offsets;
+        goto cleanup;
     }
     // A GPU kernel derives its rows from each offset as given, so the host checks them first
     for (nk_size_t segment = 0; gpu && segment < segment_count; ++segment) {
         if (query_offsets[segment] > query_offsets[segment + 1]) {
             PyErr_SetString(PyExc_ValueError, "query_offsets must not decrease");
-            goto release_query_offsets;
+            goto cleanup;
         }
     }
     if (gpu && (nk_size_t)query_offsets[segment_count] > query_tokens) {
         PyErr_SetString(PyExc_ValueError, "query_offsets exceed the number of provided query tokens");
-        goto release_query_offsets;
+        goto cleanup;
     }
 
     nk_size_t const row_values = head_count * depth;
     if (output_object) {
         if (!PyObject_TypeCheck(output_object, TensorType)) {
             PyErr_SetString(PyExc_TypeError, "out must be a numkong.Tensor");
-            goto release_query_offsets;
+            goto cleanup;
         }
         Tensor *output = (Tensor *)output_object;
-        if (!gpu && !tensor_on_host(output)) goto release_query_offsets;
+        if (!gpu && !tensor_on_host(output)) goto cleanup;
         if (output->dtype != nk_f32_k || output->rank != 2 || (nk_size_t)output->shape[0] < query_tokens ||
             (nk_size_t)output->shape[1] != row_values || output->strides[1] != (Py_ssize_t)sizeof(nk_f32_t) ||
             output->strides[0] < (Py_ssize_t)(row_values * sizeof(nk_f32_t)) || output->strides[0] % sizeof(nk_f32_t)) {
             PyErr_SetString(PyExc_ValueError, "out must be an f32 Tensor of shape (tokens, heads*depth)");
-            goto release_query_offsets;
+            goto cleanup;
         }
         Py_INCREF((PyObject *)output);
         buffers->output = output;
     }
     else if (gpu) {
         PyErr_Format(PyExc_ValueError, "%s on a GPU needs out=, a Tensor its device reaches", name);
-        goto release_query_offsets;
+        goto cleanup;
     }
     else {
         Py_ssize_t output_shape[2] = {(Py_ssize_t)query_tokens, (Py_ssize_t)row_values};
         buffers->output = Tensor_new(nk_f32_k, 2, output_shape);
-        if (!buffers->output) goto release_query_offsets;
+        if (!buffers->output) goto cleanup;
     }
 
     arguments->queries = buffers->queries.buf;
@@ -771,9 +756,8 @@ static int attention_arguments_parse_(char const *name, PyObject *queries_object
     *packed_matrix = packed;
     return 1;
 
-release_query_offsets:
+cleanup:
     PyBuffer_Release(&buffers->query_offsets);
-release_queries:
     PyBuffer_Release(&buffers->queries);
     return 0;
 }
@@ -803,10 +787,13 @@ static int attention_workspace_record_(nk_kernel_kind_t kind, nk_dtype_t dtype, 
     nk_attention_packed_workspace_punned_t query = NULL;
     nk_capability_t capability = 0;
     nk_workspace_fill_device_(workspace, 0, 0, 0);
-    nk_find_kernel_punned(kind, dtype, capabilities, (nk_kernel_punned_t *)&query, &capability);
-    return !query || check_status(query(arguments->head_count, arguments->key_value_head_count, arguments->depth,
-                                        arguments->query_token_count, arguments->keys_before, arguments->keys_after,
-                                        workspace, arguments->stream));
+    nk_status_t status = nk_find_kernel_punned(kind, dtype, capabilities, (nk_kernel_punned_t *)&query, &capability);
+    if (status == nk_missing_kernel_k) return 1;
+    if (status == nk_success_k)
+        status = query(arguments->head_count, arguments->key_value_head_count, arguments->depth,
+                       arguments->query_token_count, arguments->keys_before, arguments->keys_after, workspace,
+                       arguments->stream);
+    return check_status(status);
 }
 
 PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -840,8 +827,7 @@ PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t
             if (PyErr_Occurred()) return NULL;
         }
         else if (PyUnicode_CompareWithASCIIString(keyword, "threads") == 0) {
-            threads = (nk_size_t)PyLong_AsSize_t(value);
-            if (threads == (nk_size_t)-1 && PyErr_Occurred()) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (PyUnicode_CompareWithASCIIString(keyword, "keys_before") == 0) {
             if (!attention_parse_keys_(value, &keys_before)) return NULL;
@@ -877,13 +863,9 @@ PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t
     int const on_gpu = (capabilities & nk_cap_gpus_k) != 0;
     task.kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_attention_packed_k, packed->dtype, capabilities, (nk_kernel_punned_t *)&task.kernel,
-                          &capability);
-    if (!task.kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No attention_packed kernel for dtype '%s'",
-                     nk_dtype_python_name(packed->dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_attention_packed_k, packed->dtype, capabilities,
+                                            (nk_kernel_punned_t *)&task.kernel, &capability)))
         return attention_buffers_release_(&buffers);
-    }
     if (threads == 0) threads = nk_parallel_concurrency();
     nk_workspace_t workspace;
     nk_py_workspace_t scratch;
@@ -932,9 +914,9 @@ char const doc_attention_packed_gradients[] =                                   
     "  key_gradient, value_gradient (Tensor, optional): Pre-allocated contiguous f32 gradients\n"    //
     "    shaped as returned, whose rows past each segment's keys keep their values.\n"               //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"    //
-    "    least `smallest_bytes` of `attention_packed_gradients_workspace(q, kv,\n"                   //
+    "    least `device.smallest_bytes` of `attention_packed_gradients_workspace(q, kv,\n"            //
     "    query_offsets, key_value_head_count=...)`. With it the call allocates nothing and,\n"       //
-    "    on a GPU, enqueues and returns; without it the call allocates `fastest_bytes`\n"            //
+    "    on a GPU, enqueues and returns; without it the call allocates `device.fastest_bytes`\n"     //
     "    itself, and on a GPU waits on the device to free it.\n"                                     //
     "  threads (int): Threads over the segment*kv_head task grid; 0 = all.\n"                        //
     "  capabilities, stream: As in the forward.\n\n"                                                 //
@@ -997,8 +979,7 @@ PyObject *api_attention_packed_gradients(PyObject *self, PyObject *const *args, 
             if (value != Py_None) workspace_object = value;
         }
         else if (PyUnicode_CompareWithASCIIString(keyword, "threads") == 0) {
-            threads = (nk_size_t)PyLong_AsSize_t(value);
-            if (threads == (nk_size_t)-1 && PyErr_Occurred()) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (PyUnicode_CompareWithASCIIString(keyword, "keys_before") == 0) {
             if (!attention_parse_keys_(value, &keys_before)) return NULL;
@@ -1043,13 +1024,9 @@ PyObject *api_attention_packed_gradients(PyObject *self, PyObject *const *args, 
 
     task.kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_attention_packed_gradients_k, packed->dtype, capabilities,
-                          (nk_kernel_punned_t *)&task.kernel, &capability);
-    if (!task.kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No attention_packed_gradients kernel for dtype '%s'",
-                     nk_dtype_python_name(packed->dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_attention_packed_gradients_k, packed->dtype, capabilities,
+                                            (nk_kernel_punned_t *)&task.kernel, &capability)))
         goto release;
-    }
     nk_size_t const key_row_values = task.arguments.key_value_head_count * task.arguments.depth;
     Py_ssize_t key_shape[2] = {0, (Py_ssize_t)key_row_values};
     if (key_gradient_object && PyObject_TypeCheck(key_gradient_object, TensorType))
@@ -1167,8 +1144,7 @@ static PyObject *attention_workspace_common_(char const *name, nk_kernel_kind_t 
             if (!attention_parse_keys_(value, &arguments.keys_after)) return NULL;
         }
         else if (PyUnicode_CompareWithASCIIString(keyword, "threads") == 0) {
-            threads = (nk_size_t)PyLong_AsSize_t(value);
-            if (threads == (nk_size_t)-1 && PyErr_Occurred()) return NULL;
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(keyword, value, &capabilities, &arguments.stream)) return NULL;
     }
@@ -1251,18 +1227,18 @@ char const doc_attention_rope[] =                                               
     "  head_count (int): Number of heads per token.\n"                                                   //
     "  depth (int): Even number of channels per head.\n"                                                 //
     "  out (Tensor, optional): Output, same shape/dtype as x; may alias x. Defaults to x.\n\n"           //
-    "On a GPU, every operand lives in memory the device reaches.\n\n"                                   //
+    "On a GPU, every operand lives in memory the device reaches.\n\n"                                    //
     "Returns:\n"                                                                                         //
     "  None: The result is written into `out`, or into `x` in place.\n\n"                                //
     "Signature:\n"                                                                                       //
-    "  >>> def attention_rope(x, cos, sin, head_count, depth, /, *, out=None, capabilities=None,\n"       //
+    "  >>> def attention_rope(x, cos, sin, head_count, depth, /, *, out=None, capabilities=None,\n"      //
     "  ...                    stream=None) -> None: ...";
 
 PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                              PyObject *args_names_tuple) {
     nk_unused_(self);
     PyObject *x_object = NULL, *cos_object = NULL, *sin_object = NULL, *head_count_object = NULL, *depth_object = NULL;
-    PyObject *out_object = NULL;
+    PyObject *out_object = NULL, *return_object = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
 
@@ -1272,7 +1248,6 @@ PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t c
     memset(&y_buffer, 0, sizeof(Py_buffer));
     memset(&cos_buffer, 0, sizeof(Py_buffer));
     memset(&sin_buffer, 0, sizeof(Py_buffer));
-    int got_x = 0, got_y = 0, got_cos = 0, got_sin = 0;
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
@@ -1302,7 +1277,8 @@ PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t c
     }
     // Rotating in place writes x, so x stands in for a missing out= and nothing is allocated
     PyObject *const operands[] = {x_object, cos_object, sin_object};
-    int const on_gpu = dispatch_device(operands, 3, out_object ? out_object : x_object, "attention_rope", &capabilities);
+    int const on_gpu = dispatch_device(operands, 3, out_object ? out_object : x_object, "attention_rope",
+                                       &capabilities);
     if (on_gpu < 0) return NULL;
 
     long head_count = PyLong_AsLong(head_count_object), depth = PyLong_AsLong(depth_object);
@@ -1314,7 +1290,6 @@ PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t c
 
     int const x_flags = out_object ? (PyBUF_STRIDES | PyBUF_FORMAT) : (PyBUF_WRITABLE | PyBUF_STRIDES | PyBUF_FORMAT);
     if (!nk_get_device_buffer(x_object, &x_buffer, x_flags, &x_backing, on_gpu)) return NULL;
-    got_x = 1;
     if (x_buffer.ndim < 1 || x_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d unsupported", x_buffer.ndim);
         goto cleanup;
@@ -1348,7 +1323,6 @@ PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t c
     nk_size_t y_stride = x_stride;
     if (out_object) {
         if (!nk_get_writable_buffer(out_object, &y_buffer, &y_backing, on_gpu)) goto cleanup;
-        got_y = 1;
         if (y_buffer.ndim != rank || resolve_nk_dtype_in_py_buffer(&y_buffer) != dtype) {
             PyErr_SetString(PyExc_ValueError, "out must have the same shape and dtype as x");
             goto cleanup;
@@ -1366,10 +1340,10 @@ PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t c
         y_stride = rank >= 2 ? (nk_size_t)y_buffer.strides[rank - 2] : 0;
     }
 
-    if (!nk_get_device_buffer(cos_object, &cos_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &cos_backing, on_gpu)) goto cleanup;
-    got_cos = 1;
-    if (!nk_get_device_buffer(sin_object, &sin_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &sin_backing, on_gpu)) goto cleanup;
-    got_sin = 1;
+    if (!nk_get_device_buffer(cos_object, &cos_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &cos_backing, on_gpu))
+        goto cleanup;
+    if (!nk_get_device_buffer(sin_object, &sin_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &sin_backing, on_gpu))
+        goto cleanup;
     if (resolve_nk_dtype_in_py_buffer(&cos_buffer) != nk_f32_k ||
         resolve_nk_dtype_in_py_buffer(&sin_buffer) != nk_f32_k) {
         PyErr_SetString(PyExc_TypeError, "cos and sin must be float32");
@@ -1383,11 +1357,9 @@ PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t c
 
     nk_attention_rope_punned_t kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_attention_rope_k, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &capability);
-    if (!kernel || !capability) {
-        PyErr_Format(MissingKernelError, "No attention_rope kernel for dtype '%s'", nk_dtype_python_name(dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_attention_rope_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&kernel, &capability)))
         goto cleanup;
-    }
 
     {
         PyThreadState *gil = PyEval_SaveThread();
@@ -1395,17 +1367,12 @@ PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t c
                                           (nk_f32_t const *)sin_buffer.buf, y_data, rows, (nk_size_t)head_count,
                                           (nk_size_t)depth, x_stride, y_stride, stream);
         PyEval_RestoreThread(gil);
-        if (!check_status(status)) goto cleanup;
+        if (check_status(status)) return_object = Py_NewRef(Py_None);
     }
-    if (got_x) PyBuffer_Release(&x_buffer);
-    if (got_y) PyBuffer_Release(&y_buffer);
-    if (got_cos) PyBuffer_Release(&cos_buffer);
-    if (got_sin) PyBuffer_Release(&sin_buffer);
-    Py_RETURN_NONE;
 cleanup:
-    if (got_x) PyBuffer_Release(&x_buffer);
-    if (got_y) PyBuffer_Release(&y_buffer);
-    if (got_cos) PyBuffer_Release(&cos_buffer);
-    if (got_sin) PyBuffer_Release(&sin_buffer);
-    return NULL;
+    PyBuffer_Release(&x_buffer);
+    PyBuffer_Release(&y_buffer);
+    PyBuffer_Release(&cos_buffer);
+    PyBuffer_Release(&sin_buffer);
+    return return_object;
 }

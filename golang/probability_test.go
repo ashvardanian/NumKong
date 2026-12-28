@@ -14,7 +14,7 @@ import (
 )
 
 func TestKullbackLeiblerF64(t *testing.T) {
-	// KLD of identical distributions = 0
+	// Kullback-Leibler of identical distributions = 0
 	a := []float64{0.25, 0.25, 0.25, 0.25}
 	result, err := numkong.KullbackLeiblerF64(a, a)
 	if err != nil {
@@ -24,19 +24,19 @@ func TestKullbackLeiblerF64(t *testing.T) {
 		t.Errorf("Expected ~0 for identical distributions, got %v", result)
 	}
 
-	// KLD is non-negative
+	// Kullback-Leibler is non-negative
 	b := []float64{0.1, 0.2, 0.3, 0.4}
 	result, err = numkong.KullbackLeiblerF64(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result < -1e-6 {
-		t.Errorf("Expected non-negative KLD, got %v", result)
+		t.Errorf("Expected non-negative Kullback-Leibler, got %v", result)
 	}
 }
 
 func TestKullbackLeiblerF32(t *testing.T) {
-	// KLD of identical distributions = 0
+	// Kullback-Leibler of identical distributions = 0
 	a := []float32{0.25, 0.25, 0.25, 0.25}
 	result, err := numkong.KullbackLeiblerF32(a, a)
 	if err != nil {
@@ -46,19 +46,19 @@ func TestKullbackLeiblerF32(t *testing.T) {
 		t.Errorf("Expected ~0 for identical distributions, got %v", result)
 	}
 
-	// KLD is non-negative
+	// Kullback-Leibler is non-negative
 	b := []float32{0.1, 0.2, 0.3, 0.4}
 	result, err = numkong.KullbackLeiblerF32(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result < -1e-3 {
-		t.Errorf("Expected non-negative KLD, got %v", result)
+		t.Errorf("Expected non-negative Kullback-Leibler, got %v", result)
 	}
 }
 
 func TestJensenShannonF64(t *testing.T) {
-	// JSD of identical distributions = 0
+	// Jensen-Shannon of identical distributions = 0
 	a := []float64{0.25, 0.25, 0.25, 0.25}
 	result, err := numkong.JensenShannonF64(a, a)
 	if err != nil {
@@ -68,7 +68,7 @@ func TestJensenShannonF64(t *testing.T) {
 		t.Errorf("Expected ~0 for identical distributions, got %v", result)
 	}
 
-	// JSD is symmetric
+	// Jensen-Shannon is symmetric
 	b := []float64{0.1, 0.2, 0.3, 0.4}
 	ab, err := numkong.JensenShannonF64(a, b)
 	if err != nil {
@@ -79,17 +79,17 @@ func TestJensenShannonF64(t *testing.T) {
 		t.Fatal(err)
 	}
 	if math.Abs(ab-ba) > 1e-6 {
-		t.Errorf("JSD should be symmetric: JSD(a,b)=%v, JSD(b,a)=%v", ab, ba)
+		t.Errorf("Jensen-Shannon should be symmetric, got %v and %v", ab, ba)
 	}
 
-	// JSD is non-negative
+	// Jensen-Shannon is non-negative
 	if ab < -1e-6 {
-		t.Errorf("Expected non-negative JSD, got %v", ab)
+		t.Errorf("Expected non-negative Jensen-Shannon, got %v", ab)
 	}
 }
 
 func TestJensenShannonF32(t *testing.T) {
-	// JSD of identical distributions = 0
+	// Jensen-Shannon of identical distributions = 0
 	a := []float32{0.25, 0.25, 0.25, 0.25}
 	result, err := numkong.JensenShannonF32(a, a)
 	if err != nil {
@@ -99,7 +99,7 @@ func TestJensenShannonF32(t *testing.T) {
 		t.Errorf("Expected ~0 for identical distributions, got %v", result)
 	}
 
-	// JSD is symmetric
+	// Jensen-Shannon is symmetric
 	b := []float32{0.1, 0.2, 0.3, 0.4}
 	ab, err := numkong.JensenShannonF32(a, b)
 	if err != nil {
@@ -110,11 +110,11 @@ func TestJensenShannonF32(t *testing.T) {
 		t.Fatal(err)
 	}
 	if math.Abs(ab-ba) > 1e-3 {
-		t.Errorf("JSD should be symmetric: JSD(a,b)=%v, JSD(b,a)=%v", ab, ba)
+		t.Errorf("Jensen-Shannon should be symmetric, got %v and %v", ab, ba)
 	}
 
-	// JSD is non-negative
+	// Jensen-Shannon is non-negative
 	if ab < -1e-3 {
-		t.Errorf("Expected non-negative JSD, got %v", ab)
+		t.Errorf("Expected non-negative Jensen-Shannon, got %v", ab)
 	}
 }

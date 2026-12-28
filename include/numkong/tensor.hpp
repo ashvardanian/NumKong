@@ -39,7 +39,7 @@
 #include <tuple>       // `std::tuple_element_t`
 #include <type_traits> // `std::remove_cvref_t`
 
-#include "numkong/vector.hpp" // `aligned_allocator`
+#include "numkong/vector.hpp" // `heap_allocator`
 
 namespace ashvardanian::numkong {
 
@@ -1445,7 +1445,7 @@ struct tensor_dims_view_ {
  *  <tt>data()</tt>. Allocate at the worst-case extents, or <tt>reserve()</tt> up front, then <tt>resize()</tt> to
  *  each step's live extents; <tt>clear()</tt> drops back to an empty shape while keeping the buffer.
  */
-template <typename value_type_, typename allocator_type_ = aligned_allocator<value_type_>, std::size_t max_rank_ = 8>
+template <typename value_type_, typename allocator_type_ = heap_allocator<value_type_>, std::size_t max_rank_ = 8>
 struct tensor {
     using value_type = value_type_;
     using raw_value_type = typename raw_pod_type<value_type>::type;
@@ -1734,56 +1734,60 @@ struct tensor {
     constexpr explicit operator bool() const noexcept { return !empty(); }
 
     /** Typed pointer to data. */
-    constexpr pointer data() noexcept { return data_; }
-    constexpr value_type const *data() const noexcept { return data_; }
+    constexpr pointer data() noexcept nk_lifetime_bound_ { return data_; }
+    constexpr value_type const *data() const noexcept nk_lifetime_bound_ { return data_; }
 
     /** The storage as C kernels take it: @c raw_t for NumKong's types, else the type itself. */
-    constexpr raw_value_type *raw_values_data() noexcept { return reinterpret_cast<raw_value_type *>(data_); }
-    constexpr raw_value_type const *raw_values_data() const noexcept {
+    constexpr raw_value_type *raw_values_data() noexcept nk_lifetime_bound_ {
+        return reinterpret_cast<raw_value_type *>(data_);
+    }
+    constexpr raw_value_type const *raw_values_data() const noexcept nk_lifetime_bound_ {
         return reinterpret_cast<raw_value_type const *>(data_);
     }
 
     /** Shape storage. */
-    constexpr shape_storage_<max_rank_> const &shape() const noexcept { return shape_; }
+    constexpr shape_storage_<max_rank_> const &shape() const noexcept nk_lifetime_bound_ { return shape_; }
 
     /** Allocator. */
     constexpr allocator_type get_allocator() const noexcept { return alloc_; }
 
     /** Create an immutable view. */
-    constexpr view_type view() const noexcept { return {reinterpret_cast<byte_t const *>(data_), shape_}; }
+    constexpr view_type view() const noexcept nk_lifetime_bound_ {
+        return {reinterpret_cast<byte_t const *>(data_), shape_};
+    }
 
     /** Create a mutable span. */
-    constexpr span_type span() noexcept { return {reinterpret_cast<byte_t *>(data_), shape_}; }
+    constexpr span_type span() noexcept nk_lifetime_bound_ { return {reinterpret_cast<byte_t *>(data_), shape_}; }
 
     /** Iterate rows as immutable views. */
-    constexpr typename view_type::rows_views_t rows() const noexcept { return view().rows(); }
+    constexpr typename view_type::rows_views_t rows() const noexcept nk_lifetime_bound_ { return view().rows(); }
 
     /** Iterate rows as mutable spans. */
-    constexpr typename span_type::rows_spans_t rows() noexcept { return span().rows(); }
+    constexpr typename span_type::rows_spans_t rows() noexcept nk_lifetime_bound_ { return span().rows(); }
 
     /** Const element iterator, begin. */
-    constexpr tensor_view_iterator_<view_type> begin() const noexcept
+    constexpr tensor_view_iterator_<view_type> begin() const noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return view().begin();
     }
 
     /** Const element iterator, end. */
-    constexpr tensor_view_iterator_<view_type> end() const noexcept
+    constexpr tensor_view_iterator_<view_type> end() const noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return view().end();
     }
 
     /** Mutable element iterator, begin. */
-    constexpr tensor_span_iterator_<span_type> begin() noexcept
+    constexpr tensor_span_iterator_<span_type> begin() noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return span().begin();
     }
 
     /** Mutable element iterator, end. */
-    constexpr tensor_span_iterator_<span_type> end() noexcept
+    constexpr tensor_span_iterator_<span_type> end() noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return span().end();
@@ -1793,40 +1797,42 @@ struct tensor {
     constexpr size_type size() const noexcept { return numel(); }
 
     /** Const dimension-only view. */
-    constexpr tensor_dims_view_<tensor_view_iterator_<view_type>> dims() const noexcept
+    constexpr tensor_dims_view_<tensor_view_iterator_<view_type>> dims() const noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return view().dims();
     }
 
     /** Mutable dimension-only view. */
-    constexpr tensor_dims_view_<tensor_span_iterator_<span_type>> dims() noexcept
+    constexpr tensor_dims_view_<tensor_span_iterator_<span_type>> dims() noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return span().dims();
     }
 
     /** Reinterpret as a 2D matrix view or span. Requires rank >= 2. */
-    constexpr tensor_view<value_type_, 2> as_matrix() const noexcept { return view().as_matrix(); }
-    constexpr tensor_span<value_type_, 2> as_matrix() noexcept { return span().as_matrix(); }
+    constexpr tensor_view<value_type_, 2> as_matrix() const noexcept nk_lifetime_bound_ { return view().as_matrix(); }
+    constexpr tensor_span<value_type_, 2> as_matrix() noexcept nk_lifetime_bound_ { return span().as_matrix(); }
 
     /** Transpose: reverse dimension order, immutable view. */
-    constexpr view_type transpose() const noexcept { return view().transpose(); }
+    constexpr view_type transpose() const noexcept nk_lifetime_bound_ { return view().transpose(); }
 
     /** Transpose: reverse dimension order, mutable span. */
-    constexpr span_type transpose() noexcept { return span().transpose(); }
+    constexpr span_type transpose() noexcept nk_lifetime_bound_ { return span().transpose(); }
 
     /** Reshape, immutable view. The output rank may differ from the source; pass it as the template
      *  argument when narrowing or widening, given contiguous layout and matching element counts. */
     template <std::size_t out_rank_ = max_rank_>
-    constexpr tensor_view<value_type_, out_rank_> reshape(std::initializer_list<size_type> new_extents) const noexcept {
+    constexpr tensor_view<value_type_, out_rank_> reshape(std::initializer_list<size_type> new_extents) const noexcept
+        nk_lifetime_bound_ {
         return view().template reshape<out_rank_>(new_extents);
     }
 
     /** Reshape, mutable span. The output rank may differ from the source; pass it as the template
      *  argument when narrowing or widening, given contiguous layout and matching element counts. */
     template <std::size_t out_rank_ = max_rank_>
-    constexpr tensor_span<value_type_, out_rank_> reshape(std::initializer_list<size_type> new_extents) noexcept {
+    constexpr tensor_span<value_type_, out_rank_> reshape(std::initializer_list<size_type> new_extents) noexcept
+        nk_lifetime_bound_ {
         return span().template reshape<out_rank_>(new_extents);
     }
 
@@ -1834,38 +1840,40 @@ struct tensor {
     constexpr bool is_contiguous() const noexcept { return view().is_contiguous(); }
 
     /** Storage values as a contiguous span, refused like @c tensor_view::values. */
-    constexpr expected<std::span<value_type const>> values() const noexcept { return view().values(); }
+    constexpr expected<std::span<value_type const>> values() const noexcept nk_lifetime_bound_ {
+        return view().values();
+    }
 
     /** Mutable storage values as a contiguous span, refused like @c tensor_span::values. */
-    constexpr expected<std::span<value_type>> values() noexcept { return span().values(); }
+    constexpr expected<std::span<value_type>> values() noexcept nk_lifetime_bound_ { return span().values(); }
 
     /** Slice along leading dimension, immutable view. */
     template <std::integral index_type_>
-    constexpr view_type slice_leading(index_type_ idx) const noexcept {
+    constexpr view_type slice_leading(index_type_ idx) const noexcept nk_lifetime_bound_ {
         return view().slice_leading(idx);
     }
 
     /** Slice along leading dimension, mutable span. */
     template <std::integral index_type_>
-    constexpr span_type slice_leading(index_type_ idx) noexcept {
+    constexpr span_type slice_leading(index_type_ idx) noexcept nk_lifetime_bound_ {
         return span().slice_leading(idx);
     }
 
     /** Row access, immutable view, an alias for slice_leading. */
     template <std::integral index_type_>
-    constexpr view_type row(index_type_ i) const noexcept {
+    constexpr view_type row(index_type_ i) const noexcept nk_lifetime_bound_ {
         return view().slice_leading(i);
     }
 
     /** Row access, mutable span, an alias for slice_leading. */
     template <std::integral index_type_>
-    constexpr span_type row(index_type_ i) noexcept {
+    constexpr span_type row(index_type_ i) noexcept nk_lifetime_bound_ {
         return span().slice_leading(i);
     }
 
     /** Flat logical scalar access. */
     template <std::integral index_type_>
-    constexpr dimension_ref<value_type_> operator[](index_type_ idx) noexcept
+    constexpr dimension_ref<value_type_> operator[](index_type_ idx) noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         span_type const whole = span();
@@ -1884,7 +1892,7 @@ struct tensor {
     /** Exact multi-dimensional scalar lookup, <tt>t[i, j, k]</tt>. */
     template <std::integral... index_types_>
         requires(sizeof...(index_types_) >= 2 && a_host_accessible_allocator<allocator_type_>)
-    constexpr dimension_ref<value_type_> operator[](index_types_... idxs) noexcept {
+    constexpr dimension_ref<value_type_> operator[](index_types_... idxs) noexcept nk_lifetime_bound_ {
         span_type const whole = span();
         // nvcc's host code keeps only the first index of a multi-argument subscript in a template
         return whole.operator[](idxs...);
@@ -1899,14 +1907,14 @@ struct tensor {
     }
 
     /** Trailing @c slice returns the same tensor view/span category. */
-    constexpr span_type operator[](tensor_slice_t) noexcept { return span(); }
-    constexpr view_type operator[](tensor_slice_t) const noexcept { return view(); }
+    constexpr span_type operator[](tensor_slice_t) noexcept nk_lifetime_bound_ { return span(); }
+    constexpr view_type operator[](tensor_slice_t) const noexcept nk_lifetime_bound_ { return view(); }
 
     /** Prefix leading-axis slicing, <tt>t[i, nk::slice]</tt>, narrowed like the span's. */
     template <typename first_type_, typename second_type_, typename... rest_types_>
         requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
     constexpr tensor_span<value_type_, sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>()>
-    operator[](first_type_ first, second_type_ second, rest_types_... rest) noexcept {
+    operator[](first_type_ first, second_type_ second, rest_types_... rest) noexcept nk_lifetime_bound_ {
         span_type const whole = span();
         // nvcc's host code keeps only the first index of a multi-argument subscript in a template
         return whole.operator[](first, second, rest...);
@@ -1916,46 +1924,46 @@ struct tensor {
     template <typename first_type_, typename second_type_, typename... rest_types_>
         requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
     constexpr tensor_view<value_type_, sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>()>
-    operator[](first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
+    operator[](first_type_ first, second_type_ second, rest_types_... rest) const noexcept nk_lifetime_bound_ {
         view_type const whole = view();
         return whole.operator[](first, second, rest...);
     }
 
     /** Rank-0 mutable scalar access. */
-    constexpr value_type_ &scalar_ref() noexcept
+    constexpr value_type_ &scalar_ref() noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return span().scalar_ref();
     }
 
     /** Rank-0 const scalar access. */
-    constexpr value_type_ const &scalar() const noexcept
+    constexpr value_type_ const &scalar() const noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return view().scalar();
     }
 
     /** Convert to a vector view or span; requires rank == 1. */
-    constexpr vector_view<value_type> as_vector() const noexcept { return view().as_vector(); }
-    constexpr vector_span<value_type> as_vector() noexcept { return span().as_vector(); }
+    constexpr vector_view<value_type> as_vector() const noexcept nk_lifetime_bound_ { return view().as_vector(); }
+    constexpr vector_span<value_type> as_vector() noexcept nk_lifetime_bound_ { return span().as_vector(); }
 
     /** Flatten, immutable view. Requires contiguous layout. */
     template <std::size_t out_rank_ = max_rank_>
-    constexpr tensor_view<value_type_, out_rank_> flatten() const noexcept {
+    constexpr tensor_view<value_type_, out_rank_> flatten() const noexcept nk_lifetime_bound_ {
         return view().template flatten<out_rank_>();
     }
 
     /** Flatten, mutable span. Requires contiguous layout. */
     template <std::size_t out_rank_ = max_rank_>
-    constexpr tensor_span<value_type_, out_rank_> flatten() noexcept {
+    constexpr tensor_span<value_type_, out_rank_> flatten() noexcept nk_lifetime_bound_ {
         return span().template flatten<out_rank_>();
     }
 
     /** Squeeze, immutable view. Removes size-1 dimensions. */
-    constexpr view_type squeeze() const noexcept { return view().squeeze(); }
+    constexpr view_type squeeze() const noexcept nk_lifetime_bound_ { return view().squeeze(); }
 
     /** Squeeze, mutable span. Removes size-1 dimensions. */
-    constexpr span_type squeeze() noexcept { return span().squeeze(); }
+    constexpr span_type squeeze() noexcept nk_lifetime_bound_ { return span().squeeze(); }
 
     /** Zero-fill every element. */
     status_t fill_zeros() noexcept
@@ -1990,7 +1998,7 @@ constexpr void swap(tensor<V, A, R> &a, tensor<V, A, R> &b) noexcept {
 #pragma region Matrix Aliases
 
 /** 2D owning matrix, max_rank = 2, smaller shape_storage. */
-template <typename value_type_, typename allocator_type_ = aligned_allocator<value_type_>>
+template <typename value_type_, typename allocator_type_ = heap_allocator<value_type_>>
 using matrix = tensor<value_type_, allocator_type_, 2>;
 
 /** 2D immutable view. */
@@ -2008,7 +2016,7 @@ using matrix_span = tensor_span<value_type_, 2>;
 /** Read members every tensor handle offers, views, spans and owners alike, matrices included, so
  *  callers reach any of them without converting first. */
 template <typename tensor_type_>
-concept a_readable_tensor = requires(tensor_type_ const &tensor, std::size_t axis) {
+concept a_tensor_handle_ = requires(tensor_type_ const &tensor, std::size_t axis) {
     tensor.rank();
     tensor.extent(axis);
     tensor.stride_bytes(axis);
@@ -2028,18 +2036,19 @@ concept a_readable_tensor = requires(tensor_type_ const &tensor, std::size_t axi
 
 /** Write members every mutable tensor handle offers, spans and owners alike. */
 template <typename tensor_type_>
-concept a_writable_tensor = a_readable_tensor<tensor_type_> &&
-                            requires(tensor_type_ &tensor, typename tensor_type_::value_type value,
-                                     tensor_view<typename tensor_type_::value_type, tensor_type_::max_rank> input) {
-                                tensor.fill_zeros();
-                                tensor.fill(value);
-                                tensor.copy_from(input);
-                                tensor.scalar_ref();
-                            };
+concept a_writable_tensor_handle_ = a_tensor_handle_<tensor_type_> &&
+                                    requires(
+                                        tensor_type_ &tensor, typename tensor_type_::value_type value,
+                                        tensor_view<typename tensor_type_::value_type, tensor_type_::max_rank> input) {
+                                        tensor.fill_zeros();
+                                        tensor.fill(value);
+                                        tensor.copy_from(input);
+                                        tensor.scalar_ref();
+                                    };
 
-static_assert(a_readable_tensor<tensor_view<f32_t>> && a_writable_tensor<tensor_span<f32_t>> &&
-                  a_writable_tensor<tensor<f32_t>> && a_readable_tensor<matrix_view<u4x2_t>> &&
-                  a_writable_tensor<matrix_span<u4x2_t>> && a_writable_tensor<matrix<u4x2_t>>,
+static_assert(a_tensor_handle_<tensor_view<f32_t>> && a_writable_tensor_handle_<tensor_span<f32_t>> &&
+                  a_writable_tensor_handle_<tensor<f32_t>> && a_tensor_handle_<matrix_view<u4x2_t>> &&
+                  a_writable_tensor_handle_<matrix_span<u4x2_t>> && a_writable_tensor_handle_<matrix<u4x2_t>>,
               "every tensor handle offers the same members, so callers never convert one to reach a member");
 
 #pragma endregion Tensor Concepts
@@ -2120,7 +2129,7 @@ constexpr expected<tensor_type_> tensor_of_(operand_type_ &operand) noexcept {
 
 /** An operand as a tensor view: NumKong's tensors and vector views keep their shape and strides,
  *  every other run becomes a rank-1 tensor of its contiguous values. */
-template <a_plain_dtype dtype_, std::size_t max_rank_ = 8, a_vector_of<dtype_> operand_type_>
+template <a_plain_dtype dtype_, std::size_t max_rank_ = 8, a_run_of_<dtype_> operand_type_>
 constexpr expected<tensor_view<dtype_, max_rank_>> view_of(operand_type_ const &operand) noexcept {
     return tensor_of_<dtype_, max_rank_>(operand);
 }
@@ -2147,13 +2156,16 @@ constexpr expected<block_scaled_tensor_view<dtype_, max_rank_>> view_of(operand_
     else return {operand.template with_max_rank<max_rank_>(), status_t::success_k};
 }
 
-/** Whatever @c view_of reads as @p dtype_, or as its own value type when @p dtype_ is void. */
-template <typename operand_type_, typename dtype_ = void>
-concept an_operand_of = requires(operand_type_ const &operand) { view_of<dtype_of<operand_type_, dtype_>>(operand); };
+/** Any run of values @c view_of reads as @p dtype_, or as its own value type when @p dtype_ is
+ *  void: a standard container, a C array, or a tensor of any rank, block-scaled ones included. */
+template <typename vector_type_, typename dtype_ = void>
+concept a_readable_vector_of = requires(vector_type_ const &vector) {
+    view_of<dtype_of<vector_type_, dtype_>>(vector);
+};
 
-/** An operand with a rank, extents and strides of its own, as matrix verbs take. */
-template <typename operand_type_, typename dtype_ = void>
-concept a_tensor_operand_of = a_tensor_layout<operand_type_> && an_operand_of<operand_type_, dtype_>;
+/** A readable run with a rank, extents and strides of its own, as matrix verbs take. */
+template <typename tensor_type_, typename dtype_ = void>
+concept a_readable_tensor_of = a_tensor_layout<tensor_type_> && a_readable_vector_of<tensor_type_, dtype_>;
 
 /** The writable twin of @c view_of. */
 template <typename value_type_, typename operand_type_>
@@ -2458,8 +2470,8 @@ struct block_scaled_tensor_span {
 };
 
 /** Owning, allocating block-scaled tensor. */
-template <typename format_, typename element_allocator_ = aligned_allocator<typename format_::element_t>,
-          typename scale_allocator_ = aligned_allocator<typename format_::scale_t>, std::size_t max_rank_ = 8>
+template <typename format_, typename element_allocator_ = heap_allocator<typename format_::element_t>,
+          typename scale_allocator_ = heap_allocator<typename format_::scale_t>, std::size_t max_rank_ = 8>
 struct block_scaled_tensor {
     using value_type = format_;
     using code_type = typename format_::element_t;
@@ -2615,8 +2627,12 @@ struct block_scaled_tensor {
     }
 
     /** Immutable component accessors. */
-    constexpr typename element_tensor_type::view_type elements() const noexcept { return elements_.view(); }
-    constexpr typename scale_tensor_type::view_type block_scales() const noexcept { return block_scales_.view(); }
+    constexpr typename element_tensor_type::view_type elements() const noexcept nk_lifetime_bound_ {
+        return elements_.view();
+    }
+    constexpr typename scale_tensor_type::view_type block_scales() const noexcept nk_lifetime_bound_ {
+        return block_scales_.view();
+    }
 
     /** Per-tensor multiplier, NVFP4 only, absent for the MX family. <tt>cast()</tt> derives and writes it
      *  on encode through <tt>span().tensor_scale_slot()</tt>. */
@@ -2627,22 +2643,28 @@ struct block_scaled_tensor {
     }
 
     /** Immutable whole-tensor view. */
-    constexpr view_type view() const noexcept { return {elements_.view(), block_scales_.view(), &tensor_scale_}; }
+    constexpr view_type view() const noexcept nk_lifetime_bound_ {
+        return {elements_.view(), block_scales_.view(), &tensor_scale_};
+    }
 
     /** Mutable whole-tensor span, writes through to the per-tensor scale. */
-    constexpr span_type span() noexcept { return {elements_.span(), block_scales_.span(), &tensor_scale_}; }
+    constexpr span_type span() noexcept nk_lifetime_bound_ {
+        return {elements_.span(), block_scales_.span(), &tensor_scale_};
+    }
 
     /** Leading-axis row view. */
     template <std::integral index_type_>
-    constexpr view_type row(index_type_ i) const noexcept {
+    constexpr view_type row(index_type_ i) const noexcept nk_lifetime_bound_ {
         return view().row(i);
     }
 
     /** Block-aligned last-axis, column, range view. */
-    constexpr view_type columns(size_type start, size_type stop) const noexcept { return view().columns(start, stop); }
+    constexpr view_type columns(size_type start, size_type stop) const noexcept nk_lifetime_bound_ {
+        return view().columns(start, stop);
+    }
 
     /** Iterate leading-axis rows as immutable views. */
-    constexpr typename view_type::rows_views_t rows() const noexcept { return view().rows(); }
+    constexpr typename view_type::rows_views_t rows() const noexcept nk_lifetime_bound_ { return view().rows(); }
 };
 
 /**

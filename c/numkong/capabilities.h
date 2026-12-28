@@ -470,10 +470,10 @@ typedef enum {
     nk_kernel_mahalanobis_k = 'm',
 
     /** Kullback-Leibler divergence. */
-    nk_kernel_kld_k = 'k',
+    nk_kernel_kullbackleibler_k = 'k',
 
     /** Jensen-Shannon divergence. */
-    nk_kernel_jsd_k = 's',
+    nk_kernel_jensenshannon_k = 's',
 
     /** Sparse dot product with weighted indices. */
     nk_kernel_sparse_dot_k = 'd',
@@ -757,8 +757,8 @@ NUMKONG_CONSTEXPR char const *nk_kernel_name(nk_kernel_kind_t kind) {
     case nk_kernel_jaccard_k: return "jaccard";
     case nk_kernel_bilinear_k: return "bilinear";
     case nk_kernel_mahalanobis_k: return "mahalanobis";
-    case nk_kernel_kld_k: return "kld";
-    case nk_kernel_jsd_k: return "jsd";
+    case nk_kernel_kullbackleibler_k: return "kullbackleibler";
+    case nk_kernel_jensenshannon_k: return "jensenshannon";
     case nk_kernel_sparse_dot_k: return "sparse_dot";
     case nk_kernel_sparse_intersect_k: return "sparse_intersect";
     case nk_kernel_each_scale_k: return "each_scale";
@@ -864,8 +864,8 @@ NUMKONG_CONSTEXPR nk_kernel_kind_t nk_kernel_named(char const *name, nk_size_t l
     if (nk_same_literal_(name, length, "jaccard")) return nk_kernel_jaccard_k;
     if (nk_same_literal_(name, length, "bilinear")) return nk_kernel_bilinear_k;
     if (nk_same_literal_(name, length, "mahalanobis")) return nk_kernel_mahalanobis_k;
-    if (nk_same_literal_(name, length, "kld")) return nk_kernel_kld_k;
-    if (nk_same_literal_(name, length, "jsd")) return nk_kernel_jsd_k;
+    if (nk_same_literal_(name, length, "kullbackleibler")) return nk_kernel_kullbackleibler_k;
+    if (nk_same_literal_(name, length, "jensenshannon")) return nk_kernel_jensenshannon_k;
     if (nk_same_literal_(name, length, "sparse_dot")) return nk_kernel_sparse_dot_k;
     if (nk_same_literal_(name, length, "sparse_intersect")) return nk_kernel_sparse_intersect_k;
     if (nk_same_literal_(name, length, "each_scale")) return nk_kernel_each_scale_k;

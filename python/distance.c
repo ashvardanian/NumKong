@@ -96,7 +96,7 @@ static PyObject *implement_dense_metric( //
         else if (PyUnicode_CompareWithASCIIString(key, "out_dtype") == 0 && !out_dtype_obj) { out_dtype_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
-    capabilities &= nk_cap_cpus_k;
+    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
@@ -182,18 +182,9 @@ static PyObject *implement_dense_metric( //
     // Look up the metric and the capability
     nk_metric_dense_punned_t metric = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(metric_kind, dtype, capabilities, (nk_kernel_punned_t *)&metric, &capability);
-    if (!metric || !capability) {
-        PyErr_Format( //
-            MissingKernelError,
-            "Unsupported metric '%c' and dtype combination across vectors ('%s'/'%s' and '%s'/'%s') and " //
-            "`dtype` override ('%s'/'%s')",
-            metric_kind,                                                                             //
-            a_buffer.format ? a_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(a_parsed.dtype), //
-            b_buffer.format ? b_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(b_parsed.dtype), //
-            nk_dtype_to_pybuffer_typestr(dtype), nk_dtype_to_pybuffer_typestr(dtype));
-        goto cleanup;
-    }
+    nk_status_t const found = nk_find_kernel_punned(metric_kind, dtype, capabilities, (nk_kernel_punned_t *)&metric,
+                                                    &capability);
+    if (!check_status(found)) goto cleanup;
 
     // If the distance is computed between two vectors, rather than matrices, return a scalar
     nk_dtype_t const kernel_out_dtype = nk_kernel_output_dtype(metric_kind, dtype);
@@ -321,7 +312,7 @@ static PyObject *implement_curved_metric( //
         if (PyUnicode_CompareWithASCIIString(key, "dtype") == 0 && !dtype_obj) { dtype_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
-    capabilities &= nk_cap_cpus_k;
+    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
@@ -372,19 +363,9 @@ static PyObject *implement_curved_metric( //
     // Look up the metric and the capability
     nk_metric_curved_punned_t metric = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(metric_kind, dtype, capabilities, (nk_kernel_punned_t *)&metric, &capability);
-    if (!metric || !capability) {
-        PyErr_Format( //
-            MissingKernelError,
-            "Unsupported metric '%c' and dtype combination across vectors ('%s'/'%s' and '%s'/'%s'), " //
-            "tensor ('%s'/'%s'), and `dtype` override ('%s'/'%s')",
-            metric_kind,                                                                             //
-            a_buffer.format ? a_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(a_parsed.dtype), //
-            b_buffer.format ? b_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(b_parsed.dtype), //
-            c_buffer.format ? c_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(c_parsed.dtype), //
-            nk_dtype_to_pybuffer_typestr(dtype), nk_dtype_to_pybuffer_typestr(dtype));
-        goto cleanup;
-    }
+    nk_status_t const found = nk_find_kernel_punned(metric_kind, dtype, capabilities, (nk_kernel_punned_t *)&metric,
+                                                    &capability);
+    if (!check_status(found)) goto cleanup;
 
     // Return a scalar
     nk_dtype_t const kernel_out_dtype = nk_kernel_output_dtype(metric_kind, dtype);
@@ -411,7 +392,7 @@ static PyObject *implement_sparse_metric( //
     Py_ssize_t const kwnames_count = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < kwnames_count; ++i)
         if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
-    capabilities &= nk_cap_cpus_k;
+    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
 
     PyObject *return_obj = NULL;
     PyObject *a_obj = args[0];
@@ -442,15 +423,9 @@ static PyObject *implement_sparse_metric( //
     nk_dtype_t dtype = a_parsed.dtype;
     nk_sparse_intersect_punned_t metric = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(metric_kind, dtype, capabilities, (nk_kernel_punned_t *)&metric, &capability);
-    if (!metric || !capability) {
-        PyErr_Format( //
-            MissingKernelError, "Unsupported metric '%c' and dtype combination ('%s'/'%s' and '%s'/'%s')",
-            metric_kind,                                                                             //
-            a_buffer.format ? a_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(a_parsed.dtype), //
-            b_buffer.format ? b_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(b_parsed.dtype));
-        goto cleanup;
-    }
+    nk_status_t const found = nk_find_kernel_punned(metric_kind, dtype, capabilities, (nk_kernel_punned_t *)&metric,
+                                                    &capability);
+    if (!check_status(found)) goto cleanup;
 
     nk_size_t count = 0;
     if (check_status(metric(a_parsed.data, b_parsed.data, a_parsed.columns, b_parsed.columns, NULL, &count, stream)))
@@ -529,8 +504,9 @@ static nk_status_t cdist_batch_symmetric(                                 //
     nk_size_t threads) {
     nk_dots_symmetric_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(symmetric_kind, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
-    if (!kernel || !cap) return nk_missing_kernel_k;
+    nk_status_t const status = nk_find_kernel_punned(symmetric_kind, dtype, capabilities, (nk_kernel_punned_t *)&kernel,
+                                                     &cap);
+    if (status != nk_success_k) return status;
 
     nk_dots_symmetric_task_t const task = {.kernel = kernel,
                                            .vectors = vectors,
@@ -559,19 +535,15 @@ static nk_status_t cdist_batch_packed(                                          
     nk_dots_packed_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
 
-    nk_find_kernel_punned(nk_kernel_dots_pack_size_k, dtype, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
-    if (!size_fn || !cap) return nk_missing_kernel_k;
-
-    cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_dots_pack_k, dtype, capabilities, (nk_kernel_punned_t *)&pack_fn, &cap);
-    if (!pack_fn || !cap) return nk_missing_kernel_k;
-
-    cap = nk_cap_serial_k;
-    nk_find_kernel_punned(packed_kind, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
-    if (!kernel || !cap) return nk_missing_kernel_k;
-
     nk_workspace_t workspace;
-    nk_status_t status = size_fn(columns, depth, &workspace);
+    nk_status_t status = nk_find_kernel_punned(nk_kernel_dots_pack_size_k, dtype, capabilities,
+                                               (nk_kernel_punned_t *)&size_fn, &cap);
+    if (status == nk_success_k)
+        status = nk_find_kernel_punned(nk_kernel_dots_pack_k, dtype, capabilities, (nk_kernel_punned_t *)&pack_fn,
+                                       &cap);
+    if (status == nk_success_k)
+        status = nk_find_kernel_punned(packed_kind, dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
+    if (status == nk_success_k) status = size_fn(columns, depth, &workspace);
     if (status != nk_success_k) return status;
     void *b_packed = malloc(workspace.device.fastest_bytes);
     if (!b_packed) return nk_bad_alloc_k;
@@ -689,15 +661,9 @@ static PyObject *implement_cdist(                        //
     // Look up the metric and the capability
     nk_metric_dense_punned_t metric = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(metric_kind, dtype, capabilities, (nk_kernel_punned_t *)&metric, &capability);
-    if (!metric || !capability) {
-        PyErr_Format( //
-            MissingKernelError, "Unsupported metric '%c' and dtype combination ('%s'/'%s' and '%s'/'%s')",
-            metric_kind,                                                                             //
-            a_buffer.format ? a_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(a_parsed.dtype), //
-            b_buffer.format ? b_buffer.format : "nil", nk_dtype_to_pybuffer_typestr(b_parsed.dtype));
-        goto cleanup;
-    }
+    nk_status_t const found = nk_find_kernel_punned(metric_kind, dtype, capabilities, (nk_kernel_punned_t *)&metric,
+                                                    &capability);
+    if (!check_status(found)) goto cleanup;
 
     // If the distance is computed between two vectors, rather than matrices, return a scalar
     nk_dtype_t const kernel_out_dtype = nk_kernel_output_dtype(metric_kind, dtype);
@@ -752,15 +718,14 @@ static PyObject *implement_cdist(                        //
     int const is_symmetric = nk_kernel_is_commutative(metric_kind) && a_parsed.data == b_parsed.data &&
                              a_parsed.row_stride == b_parsed.row_stride && a_parsed.rows == b_parsed.rows;
 
-    // Batch kernels write typed values directly into the output buffer, so we can only use them
-    // when the output dtype matches the kernel's native output dtype exactly.
+    // Batch kernels write rows of their own output dtype, so any other dtype needs the loop
     nk_kernel_kind_t packed_kind = nk_kernel_unknown_k, symmetric_kind = nk_kernel_unknown_k;
-    int const has_batch = metric_to_batch_kinds(metric_kind, &packed_kind, &symmetric_kind);
-    int const dtype_ok = (out_dtype == kernel_out_dtype);
+    int const has_batch = metric_to_batch_kinds(metric_kind, &packed_kind, &symmetric_kind) &&
+                          out_dtype == kernel_out_dtype;
     nk_status_t status = nk_missing_kernel_k;
 
     // Try symmetric batch path first (A x A^T, no packing needed)
-    if (has_batch && dtype_ok && is_symmetric)
+    if (has_batch && is_symmetric)
         status = cdist_batch_symmetric(symmetric_kind, dtype, capabilities, stream, a_parsed.data, a_parsed.rows,
                                        a_columns, a_parsed.row_stride, distances_start, distances_rows_stride, threads);
 
@@ -774,13 +739,12 @@ static PyObject *implement_cdist(                        //
     }
 
     // Try packed batch path (A x B_packed)
-    if (has_batch && dtype_ok && !is_symmetric && status != nk_success_k)
+    if (has_batch && !is_symmetric)
         status = cdist_batch_packed(packed_kind, dtype, capabilities, stream, a_parsed.data, a_parsed.rows,
                                     a_parsed.row_stride, b_parsed.data, b_parsed.rows, b_parsed.row_stride, a_columns,
                                     distances_start, distances_rows_stride, threads);
 
-    // Fall back to scalar pairwise loop
-    if (status != nk_success_k)
+    if (status == nk_missing_kernel_k || status == nk_unsupported_k)
         status = cdist_pairwise_loop(metric, stream, a_parsed.data, a_parsed.rows, a_parsed.row_stride, b_parsed.data,
                                      b_parsed.rows, b_parsed.row_stride, a_columns, kernel_out_dtype, out_dtype,
                                      distances_start, distances_rows_stride, distances_columns_stride, is_symmetric);
@@ -801,11 +765,7 @@ static PyObject *implement_pointer_access(nk_kernel_kind_t metric_kind, PyObject
 
     nk_kernel_punned_t metric = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(metric_kind, dtype, nk_cap_cpus_k, &metric, &capability);
-    if (!metric || !capability) {
-        PyErr_SetString(MissingKernelError, "No such metric");
-        return NULL;
-    }
+    if (!check_status(nk_find_kernel_punned(metric_kind, dtype, nk_cap_cpus_k, &metric, &capability))) return NULL;
 
     return PyLong_FromUnsignedLongLong((unsigned long long)metric);
 }
@@ -882,13 +842,11 @@ PyObject *api_cdist( //
         else if (PyUnicode_CompareWithASCIIString(key, "out_dtype") == 0 && !out_dtype_obj) { out_dtype_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "metric") == 0 && !metric_obj) { metric_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            Py_ssize_t t = PyLong_AsSsize_t(value);
-            if (t == -1 && PyErr_Occurred()) return NULL;
-            threads = (nk_size_t)(t >= 0 ? t : 0);
+            if (!parse_count_keyword(value, &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
-    capabilities &= nk_cap_cpus_k;
+    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
 
     // Convert `metric_obj` to `metric_str` and to `metric_kind`
     if (metric_obj) {
@@ -940,13 +898,13 @@ char const doc_vdot_pointer[] = "Return an integer pointer to the `numkong.vdot`
 PyObject *api_vdot_pointer(PyObject *self, PyObject *dtype_obj) {
     return implement_pointer_access(nk_kernel_vdot_k, dtype_obj);
 }
-char const doc_kld_pointer[] = "Return an integer pointer to the `numkong.kld` kernel.";
-PyObject *api_kld_pointer(PyObject *self, PyObject *dtype_obj) {
-    return implement_pointer_access(nk_kernel_kld_k, dtype_obj);
+char const doc_kullbackleibler_pointer[] = "Return an integer pointer to the `numkong.kullbackleibler` kernel.";
+PyObject *api_kullbackleibler_pointer(PyObject *self, PyObject *dtype_obj) {
+    return implement_pointer_access(nk_kernel_kullbackleibler_k, dtype_obj);
 }
-char const doc_jsd_pointer[] = "Return an integer pointer to the `numkong.jsd` kernel.";
-PyObject *api_jsd_pointer(PyObject *self, PyObject *dtype_obj) {
-    return implement_pointer_access(nk_kernel_jsd_k, dtype_obj);
+char const doc_jensenshannon_pointer[] = "Return an integer pointer to the `numkong.jensenshannon` kernel.";
+PyObject *api_jensenshannon_pointer(PyObject *self, PyObject *dtype_obj) {
+    return implement_pointer_access(nk_kernel_jensenshannon_k, dtype_obj);
 }
 char const doc_hamming_pointer[] = "Return an integer pointer to the `numkong.hamming` kernel.";
 PyObject *api_hamming_pointer(PyObject *self, PyObject *dtype_obj) {
@@ -1036,7 +994,7 @@ char const doc_dot[] =                                                          
     "Returns:\n"                                                                                       //
     "  Tensor: The distances if `out` is not provided.\n"                                              //
     "  None: If `out` is provided. Operation will be performed in-place.\n\n"                          //
-    "Equivalent to: `numpy.inner`.\n\n"                                                                //
+    "Similar to `numpy.inner`.\n\n"                                                                    //
     "Signature:\n"                                                                                     //
     "  >>> def dot(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
 
@@ -1066,7 +1024,7 @@ PyObject *api_vdot(PyObject *self, PyObject *const *args, Py_ssize_t const posit
     return implement_dense_metric(nk_kernel_vdot_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_kld[] =                                                                               //
+char const doc_kullbackleibler[] =                                                                   //
     "Compute Kullback-Leibler divergences between two matrices.\n\n"                                 //
     "Args:\n"                                                                                        //
     "  a (Tensor): First floating-point matrix or vector.\n"                                         //
@@ -1080,14 +1038,14 @@ char const doc_kld[] =                                                          
     "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
     "Equivalent to: `scipy.special.kl_div`.\n\n"                                                     //
     "Signature:\n"                                                                                   //
-    "  >>> def kld(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
+    "  >>> def kullbackleibler(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
 
-PyObject *api_kld(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
-                  PyObject *args_names_tuple) {
-    return implement_dense_metric(nk_kernel_kld_k, args, positional_args_count, args_names_tuple);
+PyObject *api_kullbackleibler(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
+                              PyObject *args_names_tuple) {
+    return implement_dense_metric(nk_kernel_kullbackleibler_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_jsd[] =                                                                               //
+char const doc_jensenshannon[] =                                                                     //
     "Compute Jensen-Shannon distances between two matrices.\n\n"                                     //
     "Args:\n"                                                                                        //
     "  a (Tensor): First floating-point matrix or vector.\n"                                         //
@@ -1101,11 +1059,11 @@ char const doc_jsd[] =                                                          
     "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
     "Equivalent to: `scipy.spatial.distance.jensenshannon`.\n\n"                                     //
     "Signature:\n"                                                                                   //
-    "  >>> def jsd(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
+    "  >>> def jensenshannon(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
 
-PyObject *api_jsd(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
-                  PyObject *args_names_tuple) {
-    return implement_dense_metric(nk_kernel_jsd_k, args, positional_args_count, args_names_tuple);
+PyObject *api_jensenshannon(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
+                            PyObject *args_names_tuple) {
+    return implement_dense_metric(nk_kernel_jensenshannon_k, args, positional_args_count, args_names_tuple);
 }
 
 char const doc_hamming[] =                                                                           //
@@ -1186,7 +1144,7 @@ PyObject *api_mahalanobis(PyObject *self, PyObject *const *args, Py_ssize_t cons
     return implement_curved_metric(nk_kernel_mahalanobis_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_intersect[] =                                     //
+char const doc_sparse_intersect[] =                              //
     "Compute the intersection of two sorted integer arrays.\n\n" //
     "Args:\n"                                                    //
     "  a (Tensor): First sorted integer array.\n"                //
@@ -1195,9 +1153,9 @@ char const doc_intersect[] =                                     //
     "  int: The number of intersecting elements.\n\n"            //
     "Similar to: `numpy.intersect1d`.\n\n"                       //
     "Signature:\n"                                               //
-    "  >>> def intersect(a, b, /) -> int: ...";
+    "  >>> def sparse_intersect(a, b, /) -> int: ...";
 
-PyObject *api_intersect(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
+PyObject *api_sparse_intersect(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     return implement_sparse_metric(nk_kernel_sparse_intersect_k, args, nargs, kwnames);
 }
 
@@ -1225,7 +1183,7 @@ PyObject *api_sparse_dot(PyObject *self, PyObject *const *args, Py_ssize_t nargs
     Py_ssize_t const kwnames_count = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < kwnames_count; ++i)
         if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
-    capabilities &= nk_cap_cpus_k;
+    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
 
     Py_buffer a_idx_buf, a_val_buf, b_idx_buf, b_val_buf;
     nk_matrix_or_vector_view_t a_idx, a_val, b_idx, b_val;
@@ -1281,12 +1239,9 @@ PyObject *api_sparse_dot(PyObject *self, PyObject *const *args, Py_ssize_t nargs
 
     nk_sparse_dot_punned_t kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_sparse_dot_k, dispatch_dtype, capabilities, (nk_kernel_punned_t *)&kernel,
-                          &capability);
-    if (!kernel || !capability) {
-        PyErr_SetString(MissingKernelError, "No sparse_dot kernel available for this dtype combination");
+    if (!check_status(nk_find_kernel_punned(nk_kernel_sparse_dot_k, dispatch_dtype, capabilities,
+                                            (nk_kernel_punned_t *)&kernel, &capability)))
         goto cleanup;
-    }
 
     nk_scalar_buffer_t product = {0};
     nk_dtype_t product_dtype = nk_kernel_output_dtype(nk_kernel_sparse_dot_k, dispatch_dtype);

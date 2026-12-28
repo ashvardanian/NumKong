@@ -18,8 +18,8 @@ import NumKong
 
 let a: [Float32] = [1, 2, 3]
 let b: [Float32] = [4, 5, 6]
-let dot = a.dot(b) // widened to Float64
-print(dot as Any)
+let dot = try a.dot(b) // widened to Float64
+print(dot)
 ```
 
 ## Highlights
@@ -101,8 +101,8 @@ import NumKong
 let a: [UInt8] = [1, 2, 3, 4]
 let b: [UInt8] = [4, 3, 2, 1]
 
-let dot = a.dot(b) // widened to UInt32, not UInt8
-print(dot as Any)
+let dot = try a.dot(b) // widened to UInt32, not UInt8
+print(dot)
 ```
 
 For `Float32`, the scalar result widens to `Float64`.
@@ -121,11 +121,11 @@ import NumKong
 let a: [Float16] = [1, 2, 3, 4]
 let b: [Float16] = [4, 3, 2, 1]
 
-let sqeuclidean = a.sqeuclidean(b) // widens to Float32
-let euclidean = a.euclidean(b)
-let angular = a.angular(b)
+let sqeuclidean = try a.sqeuclidean(b) // widens to Float32
+let euclidean = try a.euclidean(b)
+let angular = try a.angular(b)
 
-print(sqeuclidean as Any, euclidean as Any, angular as Any)
+print(sqeuclidean, euclidean, angular)
 ```
 
 The widening is deliberate.
@@ -144,10 +144,10 @@ import NumKong
 let a: [U1x8] = [U1x8(bitPattern: 0b10101010), U1x8(bitPattern: 0b11110000)]
 let b: [U1x8] = [U1x8(bitPattern: 0b10101110), U1x8(bitPattern: 0b11000000)]
 
-let hamming = a.hamming(b) // UInt32: count of differing bits
-let jaccard = a.jaccard(b) // Float32: Jaccard distance in [0, 1]
+let hamming = try a.hamming(b) // UInt32: count of differing bits
+let jaccard = try a.jaccard(b) // Float32: Jaccard distance in [0, 1]
 
-print(hamming as Any, jaccard as Any)
+print(hamming, jaccard)
 ```
 
 `Hamming` returns `UInt32` — the count of differing bits across all packed words.
@@ -183,7 +183,7 @@ let span: MatrixSpan<Float32>  = t.span  // mutable
 
 `Tensor<T>` is fixed-capacity resizable.
 `capacity` reports the allocated element ceiling.
-`tryResize(rows:columns:)` reshapes within capacity without moving storage, so an existing `view()`, `span()`, or `row()` stays valid.
+`tryResize(rows:columns:)` reshapes within capacity without moving storage, so an existing `view`, `span`, or `row()` stays valid.
 `reserve(_:)` may reallocate to grow, which __invalidates__ any view, span, or row pointer obtained earlier.
 `clear()` empties the tensor while keeping capacity.
 
@@ -200,7 +200,7 @@ The ownership model is explicit:
 - `Tensor<Element>` owns its element storage and deallocates it on `deinit`.
 
 Both packed owners allocate their payload with `UnsafeMutableRawBufferPointer.allocate(byteCount:alignment:)`.
-They store no sizes of their own, and `shape()` reads them from the header.
+They store no sizes of their own, and `shape` reads them from the header.
 `withBytes` lends the packed bytes as a `RawSpan` for the duration of a closure.
 The alignment is 64 bytes for the owned packed buffer.
 That does _not_ mean your source matrix must be aligned.
@@ -438,7 +438,7 @@ The matrix kernel output types follow a similar pattern but vary for the mini-fl
 ## Geospatial Metrics
 
 `HaversinesPackedMatrix` and `VincentysPackedMatrix` pack a set of points once, two coordinate spans in radians.
-`shape()` reads their point count back.
+`shape` reads their point count back.
 `haversinesPacked` and `vincentysPacked` score every point of one pack against every point of another.
 Outputs are in meters, row-major with one row per point of the first pack.
 
@@ -472,7 +472,7 @@ print(enabled.contains(.neon)) // `Capabilities` is an `OptionSet`
 
 // The two raw axes, when you specifically mean one of them:
 let onThisCpu = try Device.cpu.capabilitiesDetected
-let inThisBinary = Device.cpu.capabilitiesCompiled
+let inThisBinary = try Device.cpu.capabilitiesCompiled
 
 // Set up each thread that runs kernels:
 try Device.cpu.configureThread(enabled)

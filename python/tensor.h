@@ -71,7 +71,8 @@ typedef struct Tensor {
     /** Allocated element capacity of the owned buffer (>= numel); equals numel for views. */
     size_t capacity;
 
-    /** Outstanding buffer-protocol exports; `resize()`/`reserve()` raise @c BufferError if > 0. */
+    /** Live views, buffers, capsules and packs of @c data ; while any is alive, @c resize ,
+     *  @c reserve and @c clear raise @c BufferError. */
     Py_ssize_t exports;
 
     /** @c kDLCUDA or @c kDLROCM for GPU memory from @c from_dlpack or a device copy, else
@@ -105,8 +106,9 @@ typedef struct PackedBuffer {
     /** The caller's @c out tensor or a unified copy, strongly referenced, or NULL inline. */
     Tensor *storage;
 
-    /** Inline bytes of a host pack, empty when @ref storage owns the allocation. */
-    nk_byte_t start[];
+    /** Inline bytes of a host pack, aligned for the 64-bit fields of its header, empty when
+     *  @ref storage owns the allocation. */
+    nk_align_(8) nk_byte_t start[];
 } PackedBuffer;
 
 PackedBuffer *PackedBuffer_new(PyTypeObject *type, nk_dtype_t dtype, nk_size_t bytes, Tensor *storage);
@@ -167,9 +169,6 @@ typedef struct BlockScaledTensor {
     /** Composite block-scaled dtype enum (e.g. nk_nvfp4_k) — drives `.dtype`. */
     nk_dtype_t dtype;
 
-    /** Elements per block: 16 (NVFP4) or 32 (MX). */
-    size_t block_size;
-
     /** Per-tensor f32 multiplier (NVFP4). Ignored when @ref has_tensor_scale is 0. */
     float tensor_scale;
 
@@ -221,6 +220,13 @@ extern PyType_Spec TensorIter_spec;
  */
 Tensor *Tensor_new(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape);
 
+/** Reference @p owner, the object a view or capsule borrows memory from, returning it, and count
+ *  the export when it's a Tensor, which then can't move its data. */
+PyObject *tensor_export_(PyObject *owner);
+
+/** Undo one @c tensor_export_ of @p owner. */
+void tensor_release_(PyObject *owner);
+
 /** Allocate an uninitialized Tensor in the unified memory of @p capabilities on @p stream. */
 Tensor *Tensor_new_unified(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape, nk_capability_t capabilities,
                            nk_stream_t stream);
@@ -232,14 +238,14 @@ Tensor *Tensor_new_unified(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shap
  *  that memory: @p source itself, or the owner @p source already views.
  *
  *  @param[in] source Tensor whose memory the view reads.
- *  @param[in] data Pointer to first element of view.
+ *  @param[in] offset Bytes from the data of @p source to the first element of the view.
  *  @param[in] dtype Logical dtype (usually same as source).
  *  @param[in] rank Number of dimensions.
  *  @param[in] shape Array of dimension sizes.
  *  @param[in] strides Array of byte strides.
  *  @return New Tensor view, or NULL on failure.
  */
-Tensor *Tensor_view(Tensor *source, nk_byte_t *data, nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape,
+Tensor *Tensor_view(Tensor *source, Py_ssize_t offset, nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape,
                     Py_ssize_t const *strides);
 
 /** The device @p object's memory lives on: a Tensor's own, the CPU for any other object. */
@@ -369,7 +375,7 @@ void cast_into_strided(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_
  */
 nk_byte_t *ensure_contiguous_buffer(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_dtype_t target_dtype,
                                     size_t rank, Py_ssize_t const *shape, Py_ssize_t const *strides,
-                                    size_t total_elements, int *needs_free);
+                                    size_t total_elements);
 
 /**
  *  @brief Validate that two buffers have identical shapes (element-wise compatibility).

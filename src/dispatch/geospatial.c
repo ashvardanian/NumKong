@@ -637,8 +637,8 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_best(nk_f64_t const *a, nk_size_t 
     return kernel ? kernel(a, rows, b, columns, results, results_stride, stream) : nk_kernel_miss_(lists);
 }
 
-NUMKONG_API nk_status_t nk_haversines_pack_size_f64_best(nk_size_t points, nk_capability_t capabilities,
-                                                         nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_haversines_pack_size_f64_best(nk_size_t points, nk_workspace_t *workspace,
+                                                         nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_haversines_pack_size_f64_capabilities();
     nk_geospatial_pack_size_punned_t const kernel = (nk_geospatial_pack_size_punned_t)nk_kernel_pick_(capabilities,
                                                                                                       lists);
@@ -647,8 +647,8 @@ NUMKONG_API nk_status_t nk_haversines_pack_size_f64_best(nk_size_t points, nk_ca
     return nk_kernel_miss_(lists);
 }
 
-NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_best(nk_size_t points, nk_capability_t capabilities,
-                                                        nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_best(nk_size_t points, nk_workspace_t *workspace,
+                                                        nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_vincentys_pack_size_f64_capabilities();
     nk_geospatial_pack_size_punned_t const kernel = (nk_geospatial_pack_size_punned_t)nk_kernel_pick_(capabilities,
                                                                                                       lists);
@@ -705,8 +705,8 @@ NUMKONG_API nk_status_t nk_vincentys_packed_f64_best(void const *a_packed, nk_si
     return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, stream) : nk_kernel_miss_(lists);
 }
 
-NUMKONG_API nk_status_t nk_terrain_pack_size_f32_best(nk_size_t rows, nk_size_t columns, nk_capability_t capabilities,
-                                                      nk_workspace_t *workspace) {
+NUMKONG_API nk_status_t nk_terrain_pack_size_f32_best(nk_size_t rows, nk_size_t columns, nk_workspace_t *workspace,
+                                                      nk_capability_t capabilities) {
     nk_capability_kernels_t const *lists = nk_terrain_pack_size_f32_capabilities();
     nk_terrain_pack_size_punned_t const kernel = (nk_terrain_pack_size_punned_t)nk_kernel_pick_(capabilities, lists);
     if (kernel) return kernel(rows, columns, workspace);

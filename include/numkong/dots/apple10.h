@@ -53,11 +53,10 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_apple10_(
     nk_size_t rows_begin, nk_size_t rows_end, nk_size_t column_count, nk_size_t depth, nk_size_t input_row_bytes,
     nk_size_t b_tail_bytes, nk_size_t a_stride, nk_size_t b_stride, nk_size_t c_stride, nk_u32_t upper_triangle,
     nk_size_t tile_side, nk_size_t scale_blocks, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
-    return nk_cross_launch_pieces_metal_(nk_dots_source_apple10_, NUMKONG_METAL_LANGUAGE_4_0_,
-                                         nk_cross_threads_apple10_k, tile_side, kernel, fold, norm, slab_dimensions,
-                                         slab_bytes, a, b, b_extra_offset, c, result_bytes, rows_begin, rows_end,
-                                         column_count, depth, input_row_bytes, b_tail_bytes, a_stride, b_stride,
-                                         c_stride, upper_triangle, scale_blocks, workspace, workspace_bytes, stream);
+    return nk_cross_launch_pieces_metal_(
+        nk_dots_source_apple10_, nk_cross_threads_apple10_k, tile_side, kernel, fold, norm, slab_dimensions, slab_bytes,
+        a, b, b_extra_offset, c, result_bytes, rows_begin, rows_end, column_count, depth, input_row_bytes, b_tail_bytes,
+        a_stride, b_stride, c_stride, upper_triangle, scale_blocks, workspace, workspace_bytes, stream);
 }
 
 #pragma endregion Launchers

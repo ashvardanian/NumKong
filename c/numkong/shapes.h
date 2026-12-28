@@ -159,9 +159,9 @@ extern "C" {
  *  @brief Returns the bytes of both blocks of a pack of the @p clouds that @p offsets bound.
  *  @param[in] offsets The first point of each cloud, @p clouds + 1 nondecreasing values from 0.
  *  @param[in] clouds The number of clouds.
- *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[out] workspace The size of the host block as its host part, and of the device block as
  *      its device part, each fixed.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -169,13 +169,13 @@ extern "C" {
  *    bits hold, or blocks of more bytes than @c nk_size_t holds.
  */
 NUMKONG_API nk_status_t nk_shapes_pack_size_f64_best(nk_u32_t const *offsets, nk_size_t clouds,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                     nk_workspace_t *workspace, nk_capability_t capabilities);
 /** @copydoc nk_shapes_pack_size_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_size_f32_best(nk_u32_t const *offsets, nk_size_t clouds,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                     nk_workspace_t *workspace, nk_capability_t capabilities);
 /** @copydoc nk_shapes_pack_size_f64_best */
 NUMKONG_API nk_status_t nk_shapes_pack_size_f16_best(nk_u32_t const *offsets, nk_size_t clouds,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace);
+                                                     nk_workspace_t *workspace, nk_capability_t capabilities);
 
 /**
  *  @brief Packs every cloud: centers it, rotates it onto its principal axes, keeps its constants.
@@ -2512,14 +2512,14 @@ extern "C" {
 #endif
 
 NUMKONG_API nk_status_t nk_shapes_pack_size_f16_best(nk_u32_t const *offsets, nk_size_t clouds,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                     nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_unused_(offsets), nk_unused_(clouds), nk_unused_(capabilities);
     nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_missing_library_k;
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_size_f32_best(nk_u32_t const *offsets, nk_size_t clouds,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                     nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_unused_(offsets), nk_unused_(clouds), nk_unused_(capabilities);
     nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_missing_library_k;
@@ -2726,7 +2726,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_best(
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_size_f64_best(nk_u32_t const *offsets, nk_size_t clouds,
-                                                     nk_capability_t capabilities, nk_workspace_t *workspace) {
+                                                     nk_workspace_t *workspace, nk_capability_t capabilities) {
     nk_unused_(offsets), nk_unused_(clouds), nk_unused_(capabilities);
     nk_workspace_fill_device_(workspace, 0, 0, 0);
     return nk_missing_library_k;

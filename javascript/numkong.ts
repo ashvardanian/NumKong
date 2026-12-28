@@ -32,7 +32,7 @@ import { createRequire } from "node:module";
 import * as path from "node:path";
 import { existsSync } from "node:fs";
 import { getFileName, getRoot } from "bindings";
-import { setConversionFunctions, Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, DotsPackedMatrix, DotsPackedShape, DType, dimensionsToValues, outputDType, KernelFamily, MissingKernelError, setPackedShapeReader } from "./types.js";
+import { setConversionFunctions, Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, DotsPackedShape, DType, dtypeToString, dimensionsToValues, outputDType, requireMatrix, KernelFamily, MissingKernelError } from "./types.js";
 
 function loadNativeAddon(): any {
   // Duplicate-libomp guard. We ship our own `libomp.dylib` next to
@@ -75,7 +75,6 @@ if (addon) {
     castF32ToE4M3: addon.castF32ToE4M3,
     castE5M2ToF32: addon.castE5M2ToF32,
     castF32ToE5M2: addon.castF32ToE5M2,
-    cast: addon.cast,
   });
 } else {
   throw new Error(
@@ -85,7 +84,7 @@ if (addon) {
   );
 }
 
-export { Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, DotsPackedMatrix, outputDType };
+export { Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, outputDType };
 export type { DotsPackedShape, MissingKernelError };
 
 /** Convert a single FP16 value, as uint16 bits, to FP32. */
@@ -132,21 +131,6 @@ export type NumKongArray =
   | Int8Array
   | Uint8Array
   | BinaryArray;
-
-/** Extract a TypedArray from a TensorBase for the N-API backend.
- *
- *  The native backend doesn't benefit from zero-copy TensorBase, since Node.js TypedArrays already
- *  share process memory, but accepting TensorBase keeps the API uniform. */
-function unwrapTensor(input: TensorBase): { arr: DistanceArray; dtype: DType } {
-  switch (input.dtype) {
-    case DType.F64: return { arr: new Float64Array(input.buffer, input.byteOffset, input.length), dtype: input.dtype };
-    case DType.F32: return { arr: new Float32Array(input.buffer, input.byteOffset, input.length), dtype: input.dtype };
-    case DType.F16: case DType.BF16: return { arr: new Uint16Array(input.buffer, input.byteOffset, input.length), dtype: input.dtype };
-    case DType.I8: return { arr: new Int8Array(input.buffer, input.byteOffset, input.length), dtype: input.dtype };
-    case DType.U8: case DType.U1: return { arr: new Uint8Array(input.buffer, input.byteOffset, input.length), dtype: input.dtype };
-    default: return { arr: new Uint8Array(input.buffer, input.byteOffset, input.length), dtype: input.dtype };
-  }
-}
 
 /** Which runtime a device belongs to, as the `nk_<kind>_*` C functions name it. */
 export type DeviceKind = 'cpu' | 'cuda' | 'rocm' | 'metal';
@@ -223,12 +207,6 @@ export class Device {
  *  `cpus`, `gpus` and `any` groups to theirs. */
 export const Capability: Readonly<Record<string, bigint>> = Object.freeze(addon.Capability);
 
-/** Both tensors unwrapped, as one dtype names the kernel that reads them. */
-function unwrapTensorPair(a: TensorBase, b: TensorBase) {
-  if (a.dtype !== b.dtype) throw new TypeError('Input arrays must have the same dtype');
-  return [unwrapTensor(a), unwrapTensor(b)] as const;
-}
-
 /** The dtype of the custom arrays, which extend `Uint8Array` and would read as U8. */
 function narrowDType(array: DistanceArray): DType | undefined {
   if (array instanceof E4M3Array) return DType.E4M3;
@@ -237,11 +215,17 @@ function narrowDType(array: DistanceArray): DType | undefined {
   return undefined;
 }
 
-/** The dtype both inputs share when a custom array names one. */
-function sharedNarrowDType(a: DistanceArray, b: DistanceArray): DType | undefined {
-  const dtype = narrowDType(a);
-  if (dtype !== narrowDType(b)) throw new TypeError('Input arrays must have the same dtype');
-  return dtype;
+/** Calls the addon's `kernel` for the dtype both inputs share, given or named by their types. */
+function distance(kernel: string, a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
+  if (a instanceof TensorBase) {
+    if (a.dtype !== (b as TensorBase).dtype) throw new TypeError('Input arrays must have the same dtype');
+    return addon[kernel](a.toTypedArray(), (b as TensorBase).toTypedArray(), a.dtype);
+  }
+  if (dtype === undefined) {
+    dtype = narrowDType(a);
+    if (dtype !== narrowDType(b as DistanceArray)) throw new TypeError('Input arrays must have the same dtype');
+  }
+  return dtype !== undefined ? addon[kernel](a, b, dtype) : addon[kernel](a, b);
 }
 
 /**
@@ -255,9 +239,7 @@ export function sqeuclidean(a: NumericArray, b: NumericArray): number;
 export function sqeuclidean(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function sqeuclidean(a: TensorBase, b: TensorBase): number;
 export function sqeuclidean(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const [u, v] = unwrapTensorPair(a, b as TensorBase); return addon.sqeuclidean(u.arr, v.arr, u.dtype); }
-  dtype ??= sharedNarrowDType(a, b as DistanceArray);
-  return dtype !== undefined ? addon.sqeuclidean(a, b, dtype) : addon.sqeuclidean(a, b);
+  return distance('sqeuclidean', a, b, dtype);
 }
 
 /**
@@ -271,9 +253,7 @@ export function euclidean(a: NumericArray, b: NumericArray): number;
 export function euclidean(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function euclidean(a: TensorBase, b: TensorBase): number;
 export function euclidean(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const [u, v] = unwrapTensorPair(a, b as TensorBase); return addon.euclidean(u.arr, v.arr, u.dtype); }
-  dtype ??= sharedNarrowDType(a, b as DistanceArray);
-  return dtype !== undefined ? addon.euclidean(a, b, dtype) : addon.euclidean(a, b);
+  return distance('euclidean', a, b, dtype);
 }
 
 /**
@@ -287,29 +267,11 @@ export function angular(a: NumericArray, b: NumericArray): number;
 export function angular(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function angular(a: TensorBase, b: TensorBase): number;
 export function angular(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const [u, v] = unwrapTensorPair(a, b as TensorBase); return addon.angular(u.arr, v.arr, u.dtype); }
-  dtype ??= sharedNarrowDType(a, b as DistanceArray);
-  return dtype !== undefined ? addon.angular(a, b, dtype) : addon.angular(a, b);
+  return distance('angular', a, b, dtype);
 }
 
 /**
- *  Computes the inner product of two vectors, the same as the dot product.
- *  @param a - The first vector, as TypedArray or TensorBase.
- *  @param b - The second vector, matching the type and length of `a`.
- *  @param dtype - Optional dtype for custom types, e.g. `DType.F16`, `DType.BF16`, `DType.E4M3`.
- *  @returns The inner product of `a` and `b`.
- */
-export function inner(a: NumericArray, b: NumericArray): number;
-export function inner(a: DistanceArray, b: DistanceArray, dtype: DType): number;
-export function inner(a: TensorBase, b: TensorBase): number;
-export function inner(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const [u, v] = unwrapTensorPair(a, b as TensorBase); return addon.inner(u.arr, v.arr, u.dtype); }
-  dtype ??= sharedNarrowDType(a, b as DistanceArray);
-  return dtype !== undefined ? addon.inner(a, b, dtype) : addon.inner(a, b);
-}
-
-/**
- *  Computes the dot product of two vectors, the same as the inner product.
+ *  Computes the dot product of two vectors.
  *  @param a - The first vector, as TypedArray or TensorBase.
  *  @param b - The second vector, matching the type and length of `a`.
  *  @param dtype - Optional dtype for custom types, e.g. `DType.F16`, `DType.BF16`, `DType.E4M3`.
@@ -319,9 +281,7 @@ export function dot(a: NumericArray, b: NumericArray): number;
 export function dot(a: DistanceArray, b: DistanceArray, dtype: DType): number;
 export function dot(a: TensorBase, b: TensorBase): number;
 export function dot(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const [u, v] = unwrapTensorPair(a, b as TensorBase); return addon.dot(u.arr, v.arr, u.dtype); }
-  dtype ??= sharedNarrowDType(a, b as DistanceArray);
-  return dtype !== undefined ? addon.dot(a, b, dtype) : addon.dot(a, b);
+  return distance('dot', a, b, dtype);
 }
 
 /**
@@ -336,7 +296,7 @@ export function dot(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase
  *  @returns The Hamming distance, the number of differing bits, between `a` and `b`.
  */
 export const hamming = (a: Uint8Array | BinaryArray | TensorBase, b: Uint8Array | BinaryArray | TensorBase): number => {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.hamming(u.arr, v.arr); }
+  if (a instanceof TensorBase) return addon.hamming(a.toTypedArray(), (b as TensorBase).toTypedArray());
   return addon.hamming(a, b);
 };
 
@@ -352,7 +312,7 @@ export const hamming = (a: Uint8Array | BinaryArray | TensorBase, b: Uint8Array 
  *  @returns The Jaccard distance, 1 minus the Jaccard similarity, between `a` and `b`.
  */
 export const jaccard = (a: Uint8Array | BinaryArray | TensorBase, b: Uint8Array | BinaryArray | TensorBase): number => {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.jaccard(u.arr, v.arr); }
+  if (a instanceof TensorBase) return addon.jaccard(a.toTypedArray(), (b as TensorBase).toTypedArray());
   return addon.jaccard(a, b);
 };
 
@@ -371,16 +331,15 @@ export function kullbackleibler(a: Float64Array | Float32Array, b: Float64Array 
 export function kullbackleibler(a: Float64Array | Float32Array | Uint16Array, b: Float64Array | Float32Array | Uint16Array, dtype: DType): number;
 export function kullbackleibler(a: TensorBase, b: TensorBase): number;
 export function kullbackleibler(a: Float64Array | Float32Array | Uint16Array | TensorBase, b: Float64Array | Float32Array | Uint16Array | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.kullbackleibler(u.arr, v.arr, u.dtype); }
-  return dtype !== undefined ? addon.kullbackleibler(a, b, dtype) : addon.kullbackleibler(a, b);
+  return distance('kullbackleibler', a, b, dtype);
 }
 
 /**
  *  Computes the Jensen-Shannon distance between two probability distributions.
  *
  *  Both vectors must represent valid probability distributions, non-negative and summing to 1.
- *  Supports f64 and f32, auto-detected, and f16 and bf16 with an explicit dtype. JSD is the square
- *  root of the symmetrized KL divergence:
+ *  Supports f64 and f32, auto-detected, and f16 and bf16 with an explicit dtype.
+ *  Jensen-Shannon is the square root of the symmetrized KL divergence:
  *  d_JS(a, b) = √(0.5 × (KL(a‖m) + KL(b‖m))), where m = (a + b) / 2.
  *
  *  @param a - The first probability distribution, as Float32Array, Float64Array, or TensorBase.
@@ -392,8 +351,7 @@ export function jensenshannon(a: Float64Array | Float32Array, b: Float64Array | 
 export function jensenshannon(a: Float64Array | Float32Array | Uint16Array, b: Float64Array | Float32Array | Uint16Array, dtype: DType): number;
 export function jensenshannon(a: TensorBase, b: TensorBase): number;
 export function jensenshannon(a: Float64Array | Float32Array | Uint16Array | TensorBase, b: Float64Array | Float32Array | Uint16Array | TensorBase, dtype?: DType): number {
-  if (a instanceof TensorBase) { const u = unwrapTensor(a), v = unwrapTensor(b as TensorBase); return addon.jensenshannon(u.arr, v.arr, u.dtype); }
-  return dtype !== undefined ? addon.jensenshannon(a, b, dtype) : addon.jensenshannon(a, b);
+  return distance('jensenshannon', a, b, dtype);
 }
 
 /**
@@ -432,29 +390,6 @@ export const toBinary = (vector: Float32Array | Float64Array | Int8Array): Uint8
   return packedVector;
 };
 
-/** Extract a TypedArray from a Matrix for passing to the N-API backend. */
-function unwrapMatrix(matrix: Matrix): { array: DistanceArray; dtype: DType } {
-  switch (matrix.dtype) {
-    case DType.F64: return { array: new Float64Array(matrix.buffer, matrix.byteOffset, matrix.rows * matrix.columns), dtype: matrix.dtype };
-    case DType.F32: return { array: new Float32Array(matrix.buffer, matrix.byteOffset, matrix.rows * matrix.columns), dtype: matrix.dtype };
-    case DType.F16: case DType.BF16: return { array: new Uint16Array(matrix.buffer, matrix.byteOffset, matrix.rows * matrix.columns), dtype: matrix.dtype };
-    case DType.I8: return { array: new Int8Array(matrix.buffer, matrix.byteOffset, matrix.rows * matrix.columns), dtype: matrix.dtype };
-    case DType.U8: return { array: new Uint8Array(matrix.buffer, matrix.byteOffset, matrix.rows * matrix.columns), dtype: matrix.dtype };
-    default: return { array: new Uint8Array(matrix.buffer, matrix.byteOffset, matrix.rows * matrix.columns), dtype: matrix.dtype };
-  }
-}
-
-/** Extract a result TypedArray from a Matrix matching its output dtype. */
-function unwrapResultMatrix(matrix: Matrix): Float64Array | Float32Array | Int32Array | Uint32Array {
-  switch (matrix.dtype) {
-    case DType.F64: return new Float64Array(matrix.buffer, matrix.byteOffset, matrix.rows * matrix.columns);
-    case DType.F32: return new Float32Array(matrix.buffer, matrix.byteOffset, matrix.rows * matrix.columns);
-    case DType.I32: return new Int32Array(matrix.buffer, matrix.byteOffset, matrix.rows * matrix.columns);
-    case DType.U32: return new Uint32Array(matrix.buffer, matrix.byteOffset, matrix.rows * matrix.columns);
-    default: return new Float64Array(matrix.buffer, matrix.byteOffset, matrix.rows * matrix.columns);
-  }
-}
-
 /**
  *  Queries the packed buffer's byte count for a matrix with the given __[columns,depth]__ and
  *  dtype, matching what `dotsPack` would allocate.
@@ -467,7 +402,26 @@ export function dotsPackedSize(columns: number, depth: number, dtype: DType): nu
   return addon.dotsPackedSize(columns, depth, dtype);
 }
 
-setPackedShapeReader((packed: DotsPackedMatrix): DotsPackedShape => addon.dotsPackedShape(packed.buffer, packed.dtype));
+/** Opaque packed matrix container, whose sizes `shape` reads from its header.
+ *
+ *  Packed layout is not indexable — this is a data container for packed GEMM kernels. `buffer` is
+ *  a garbage-collected `ArrayBuffer`, exactly the pack's bytes. */
+export class DotsPackedMatrix {
+  constructor(readonly buffer: ArrayBuffer, readonly dtype: DType) {
+    if (buffer.byteLength < 64) throw new RangeError('Packed buffer is shorter than its header');
+  }
+
+  /** The packed columns and depth, read from the pack. */
+  get shape(): DotsPackedShape { return addon.dotsPackedShape(this.buffer, this.dtype); }
+
+  toString(): string {
+    return `DotsPackedMatrix(${dtypeToString(this.dtype)})`;
+  }
+
+  [Symbol.for('nodejs.util.inspect.custom')](): string {
+    return this.toString();
+  }
+}
 
 /**
  *  Packs a Matrix for use with packed GEMM-like operations, such as `dotsPacked`.
@@ -475,8 +429,7 @@ setPackedShapeReader((packed: DotsPackedMatrix): DotsPackedShape => addon.dotsPa
  *  @returns The packed matrix, sized via `dotsPackedSize`.
  */
 export function dotsPack(matrix: Matrix): DotsPackedMatrix {
-  const { array, dtype } = unwrapMatrix(matrix);
-  const buffer = addon.dotsPack(array, matrix.rows, matrix.columns, matrix.rowStride, dtype);
+  const buffer = addon.dotsPack(matrix.toTypedArray(), matrix.rows, matrix.columns, matrix.rowStride, matrix.dtype);
   return new DotsPackedMatrix(buffer, matrix.dtype);
 }
 
@@ -487,24 +440,19 @@ export function dotsPack(matrix: Matrix): DotsPackedMatrix {
  *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackedSize`.
  */
 export function dotsPackTransposed(matrix: Matrix): DotsPackedMatrix {
-  const { array, dtype } = unwrapMatrix(matrix);
-  const buffer = addon.dotsPackTransposed(array, matrix.columns, matrix.rows, matrix.rowStride, dtype);
+  const buffer = addon.dotsPackTransposed(matrix.toTypedArray(), matrix.columns, matrix.rows, matrix.rowStride, matrix.dtype);
   return new DotsPackedMatrix(buffer, matrix.dtype);
 }
 
 function packedOperation(compiledName: string, family: KernelFamily, a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
   const outDType = outputDType(family, a.dtype);
-  if (!out) {
-    out = new Matrix(a.rows, packed.shape.columns, outDType);
-  }
+  out ??= new Matrix(a.rows, packed.shape.columns, outDType);
   if (packed.dtype !== a.dtype || out.dtype !== outDType || out.rows !== a.rows)
     throw new Error('Incompatible packed matrix dtype or output shape');
   if (packed.buffer.byteLength < dotsPackedSize(out.columns, a.columns, packed.dtype))
     throw new RangeError('Packed buffer is too short');
-  const aUnwrapped = unwrapMatrix(a);
-  const resultArray = unwrapResultMatrix(out);
-  (addon as any)[compiledName](
-    aUnwrapped.array, packed.buffer, resultArray,
+  addon[compiledName](
+    a.toTypedArray(), packed.buffer, out.toTypedArray(),
     a.rows, out.columns, a.columns,
     a.rowStride, out.rowStride,
     a.dtype,
@@ -515,13 +463,10 @@ function packedOperation(compiledName: string, family: KernelFamily, a: Matrix, 
 function symmetricOperation(compiledName: string, family: KernelFamily, vectors: Matrix, out?: Matrix, rowsBegin = 0, rowsEnd?: number): Matrix {
   const resolvedRowsEnd = rowsEnd ?? vectors.rows;
   const outDType = outputDType(family, vectors.dtype);
-  if (!out) {
-    out = new Matrix(vectors.rows, vectors.rows, outDType);
-  }
-  const vectorsUnwrapped = unwrapMatrix(vectors);
-  const resultArray = unwrapResultMatrix(out);
-  (addon as any)[compiledName](
-    vectorsUnwrapped.array, resultArray,
+  out ??= new Matrix(vectors.rows, vectors.rows, outDType);
+  requireMatrix(out, outDType, vectors.rows, vectors.rows);
+  addon[compiledName](
+    vectors.toTypedArray(), out.toTypedArray(),
     vectors.rows, vectors.columns,
     vectors.rowStride, out.rowStride,
     rowsBegin, resolvedRowsEnd,
@@ -557,14 +502,14 @@ export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cG
   if (a.dtype !== bTransposed.dtype || a.columns !== depth) {
     throw new Error(`a must have the dtype and ${depth} columns of the transposed pack`);
   }
-  if (cGradient.dtype !== DType.F32 || cGradient.rows !== a.rows || cGradient.columns !== columns) {
-    throw new Error(`cGradient must be a float32 [${a.rows},${columns}] Matrix`);
-  }
+  requireMatrix(cGradient, DType.F32, a.rows, columns);
   const aGradient = out?.aGradient ?? new Matrix(a.rows, depth, DType.F32);
   const bGradient = out?.bGradient ?? new Matrix(columns, depth, DType.F32);
+  requireMatrix(aGradient, DType.F32, a.rows, depth);
+  requireMatrix(bGradient, DType.F32, columns, depth);
   addon.dotsPackedGradients(
-    unwrapMatrix(a).array, bTransposed.buffer, unwrapMatrix(cGradient).array,
-    unwrapResultMatrix(aGradient), unwrapResultMatrix(bGradient),
+    a.toTypedArray(), bTransposed.buffer, cGradient.toTypedArray(),
+    aGradient.toTypedArray(), bGradient.toTypedArray(),
     a.rows, columns, depth,
     a.rowStride, cGradient.rowStride, aGradient.rowStride, bGradient.rowStride,
     a.dtype,
@@ -632,7 +577,6 @@ export function euclideansSymmetric(vectors: Matrix, out?: Matrix, options?: { r
 
 export default {
   dot,
-  inner,
   sqeuclidean,
   euclidean,
   angular,

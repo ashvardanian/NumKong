@@ -766,7 +766,7 @@ NUMKONG_INLINE nk_status_t nk_alignments_validate_serial_(nk_size_t rows, nk_siz
     if ((band_begins == NUMKONG_NULL) != (band_ends == NUMKONG_NULL)) return nk_unexpected_dimensions_k;
     for (nk_size_t row = 0; band_begins && row != rows; ++row)
         if (band_begins[row] > band_ends[row] || band_ends[row] > columns) return nk_unexpected_dimensions_k;
-    if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
     nk_size_t const grid_bytes = nk_alignments_grid_bytes_f64_serial_(rows, columns);
     if (!grid_bytes || workspace_bytes < grid_bytes) return nk_unexpected_dimensions_k;
     return nk_success_k;

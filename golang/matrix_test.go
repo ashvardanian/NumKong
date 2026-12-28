@@ -19,6 +19,7 @@ func TestWorkerPool(t *testing.T) {
 		t.Errorf("Expected pool size 4, got %d", pool.Size())
 	}
 	pool.Close()
+	pool.Close()
 }
 
 func TestWorkerPoolDefault(t *testing.T) {

@@ -16,19 +16,6 @@
 extern "C" {
 #endif
 
-/** Query or document vectors packed for late-interaction scoring. The packed header supplies
- *  the vector count and depth. The variable-sized Python object owns @c Py_SIZE bytes of pack
- *  storage, including the header and the data used to screen and refine candidate matches. */
-typedef struct MaxSimPackedMatrix {
-    PyObject_VAR_HEAD
-
-    /** Element type of the original vectors, selecting the matching shape reader. */
-    nk_dtype_t dtype;
-
-    /** Inline storage aligned for the header's 64-bit fields. */
-    nk_align_(8) nk_byte_t start[];
-} MaxSimPackedMatrix;
-
 extern PyTypeObject *MaxSimPackedMatrixType;
 extern PyType_Spec MaxSimPackedMatrix_spec;
 

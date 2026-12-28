@@ -69,7 +69,7 @@ func NewHaversinesPackedMatrixF64(latitudes, longitudes []float64) (HaversinesPa
 	}
 	var workspace C.nk_workspace_t
 	if err := statusError(C.nk_haversines_pack_size_f64_best(
-		C.nk_size_t(len(latitudes)), C.nk_cap_cpus_k, &workspace)); err != nil {
+		C.nk_size_t(len(latitudes)), &workspace, C.nk_cap_cpus_k)); err != nil {
 		return HaversinesPackedMatrix{}, err
 	}
 	data := alignedBytes(workspace.device.fastest_bytes)
@@ -89,7 +89,7 @@ func NewVincentysPackedMatrixF64(latitudes, longitudes []float64) (VincentysPack
 	}
 	var workspace C.nk_workspace_t
 	if err := statusError(C.nk_vincentys_pack_size_f64_best(
-		C.nk_size_t(len(latitudes)), C.nk_cap_cpus_k, &workspace)); err != nil {
+		C.nk_size_t(len(latitudes)), &workspace, C.nk_cap_cpus_k)); err != nil {
 		return VincentysPackedMatrix{}, err
 	}
 	data := alignedBytes(workspace.device.fastest_bytes)

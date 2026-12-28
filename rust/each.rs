@@ -6,12 +6,12 @@
 //!   - [`EachScale`]: Linear scaling (alpha * x + beta)
 //!   - [`EachSum`]: Elementwise addition of two vectors
 //!   - [`EachBlend`]: Weighted blend of two vectors
-//!   - [`EachFma`]: Fused multiply-add (a * alpha + b * beta)
-//!   - [`EachSwiGlu`], [`EachRmsNorm`] and [`EachRmsCast`]: Fused activations and normalizations
+//!   - [`EachFMA`]: Fused multiply-add (a * alpha + b * beta)
+//!   - [`EachSwiGLU`], [`EachRMSNorm`] and [`EachRMSCast`]: Fused activations and normalizations
 //!   - Every verb's `_on` twin, queued on the stream of a [`crate::Scope`]
-//! - Tensor-shaped extension traits, auto-implemented on every [`crate::tensor::TensorRef`]:
-//!   - [`ScaleOps`], [`SumOps`], [`BlendOps`], [`FmaOps`]: Tensor wrappers around the slice traits
-//!   - [`AllCloseOps`]: Tolerance-based equality for any [`crate::tensor::TensorRef`]
+//! - Tensor-shaped extension traits, auto-implemented on every [`crate::tensor::ReadableTensor`]:
+//!   - [`ScaleOps`], [`SumOps`], [`BlendOps`], [`FMAOps`]: Tensor wrappers around the slice traits
+//!   - [`AllCloseOps`]: Tolerance-based equality for any [`crate::tensor::ReadableTensor`]
 //!
 //! # In-Place vs Allocating Semantics
 //!
@@ -59,9 +59,10 @@ use core::{
 
 use crate::{
     capabilities::{
-        Capabilities, CpuStream, Scope, Status, StatusCode, Stream, Vendor, nk_capability_t, nk_size_t, nk_status_t,
+        CPUStream, Capabilities, Result, Scope, Status, StatusCode, Stream, Vendor, fail, nk_capability_t, nk_size_t,
+        nk_status_t,
     },
-    tensor::{Allocator, Error, Tensor, TensorMut, TensorRef, check_len},
+    tensor::{Allocator, ReadableTensor, Tensor, WritableTensor, check_len},
     types::{PlainDType, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c},
 };
 
@@ -991,7 +992,7 @@ type BlendKernel<Scalar, Coefficient> = unsafe extern "C" fn(
 ) -> nk_status_t;
 
 /// The C signature of every `nk_each_fma_*_best`, over the values and their coefficients.
-type FmaKernel<Scalar, Coefficient> = unsafe extern "C" fn(
+type FMAKernel<Scalar, Coefficient> = unsafe extern "C" fn(
     *const Scalar,
     *const Scalar,
     *const Scalar,
@@ -1004,7 +1005,7 @@ type FmaKernel<Scalar, Coefficient> = unsafe extern "C" fn(
 ) -> nk_status_t;
 
 /// The C signature of every `nk_each_swiglu_*_best`.
-type SwiGluKernel<Scalar> = unsafe extern "C" fn(
+type SwiGLUKernel<Scalar> = unsafe extern "C" fn(
     *const Scalar,
     *const Scalar,
     *mut Scalar,
@@ -1020,7 +1021,7 @@ type SwiGluKernel<Scalar> = unsafe extern "C" fn(
 ) -> nk_status_t;
 
 /// The C signature of every `nk_each_rmsnorm_*_best` and `nk_each_rmscast_*_best`.
-type RmsNormKernel<Input, Output> = unsafe extern "C" fn(
+type RMSNormKernel<Input, Output> = unsafe extern "C" fn(
     *const Input,
     *const f32,
     *mut Output,
@@ -1035,7 +1036,7 @@ type RmsNormKernel<Input, Output> = unsafe extern "C" fn(
 ) -> nk_status_t;
 
 mod private {
-    use super::{BlendKernel, FmaKernel, RmsNormKernel, ScaleKernel, SumKernel, SwiGluKernel};
+    use super::{BlendKernel, FMAKernel, RMSNormKernel, ScaleKernel, SumKernel, SwiGLUKernel};
 
     /// The scale kernel of one input type, over coefficients of `Coefficient`.
     pub trait Scale<Coefficient>: Sized {
@@ -1053,23 +1054,24 @@ mod private {
     }
 
     /// The fused multiply-add kernel of one input type, over coefficients of `Coefficient`.
-    pub trait Fma<Coefficient>: Sized {
-        const FMA: FmaKernel<Self, Coefficient>;
+    #[allow(clippy::upper_case_acronyms)]
+    pub trait FMA<Coefficient>: Sized {
+        const FMA: FMAKernel<Self, Coefficient>;
     }
 
     /// The SwiGLU kernel of one type.
-    pub trait SwiGlu: Sized {
-        const SWIGLU: SwiGluKernel<Self>;
+    pub trait SwiGLU: Sized {
+        const SWIGLU: SwiGLUKernel<Self>;
     }
 
     /// The RMSNorm kernel of one type.
-    pub trait RmsNorm: Sized {
-        const RMSNORM: RmsNormKernel<Self, Self>;
+    pub trait RMSNorm: Sized {
+        const RMSNORM: RMSNormKernel<Self, Self>;
     }
 
     /// The RMSNorm kernel into one type from the `Input` its dot products write.
-    pub trait RmsCast<Input>: Sized {
-        const RMSCAST: RmsNormKernel<Input, Self>;
+    pub trait RMSCast<Input>: Sized {
+        const RMSCAST: RMSNormKernel<Input, Self>;
     }
 }
 
@@ -1090,7 +1092,7 @@ unsafe extern "C" fn complex_scale<Scalar: Copy + Add<Output = Scalar> + Mul<Out
     for i in 0..n {
         unsafe { *result.add(i) = *alpha * *a.add(i) + *beta };
     }
-    Status::Success as nk_status_t
+    0
 }
 
 unsafe extern "C" fn complex_sum<Scalar: Copy + Add<Output = Scalar>>(
@@ -1107,7 +1109,7 @@ unsafe extern "C" fn complex_sum<Scalar: Copy + Add<Output = Scalar>>(
     for i in 0..n {
         unsafe { *result.add(i) = *a.add(i) + *b.add(i) };
     }
-    Status::Success as nk_status_t
+    0
 }
 
 unsafe extern "C" fn complex_blend<Scalar: Copy + Add<Output = Scalar> + Mul<Output = Scalar>>(
@@ -1126,7 +1128,7 @@ unsafe extern "C" fn complex_blend<Scalar: Copy + Add<Output = Scalar> + Mul<Out
     for i in 0..n {
         unsafe { *result.add(i) = *alpha * *a.add(i) + *beta * *b.add(i) };
     }
-    Status::Success as nk_status_t
+    0
 }
 
 unsafe extern "C" fn complex_fma<Scalar: Copy + Add<Output = Scalar> + Mul<Output = Scalar>>(
@@ -1146,7 +1148,7 @@ unsafe extern "C" fn complex_fma<Scalar: Copy + Add<Output = Scalar> + Mul<Outpu
     for i in 0..n {
         unsafe { *result.add(i) = *alpha * *a.add(i) * *b.add(i) + *beta * *c.add(i) };
     }
-    Status::Success as nk_status_t
+    0
 }
 
 // region: Scale
@@ -1155,8 +1157,8 @@ unsafe extern "C" fn complex_fma<Scalar: Copy + Add<Output = Scalar> + Mul<Outpu
 ///
 /// rᵢ = α × aᵢ + β
 ///
-/// Fails with [`Error::ShapeMismatch`] if `a` and `result` lengths differ, or
-/// [`Error::KernelFailed`] carrying the kernel's status.
+/// Fails with [`Status::UnexpectedDimensions`] if `a` and `result` lengths differ, or with the
+/// kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`,
 /// `u64`, `e4m3`, `e5m2`, `e2m3`, and `e3m2`.
@@ -1179,7 +1181,7 @@ pub trait EachScale: Sized + PlainDType + private::Scale<<Self as EachScale>::Sc
     /// let expected = [-1.0_f32, 0.0, 1.0];
     /// assert!(output.iter().zip(expected).all(|(found, wanted)| (found - wanted).abs() < 1e-5));
     /// ```
-    fn each_scale(a: &[Self], alpha: Self::Scalar, beta: Self::Scalar, result: &mut [Self]) -> Result<(), Error> {
+    fn each_scale(a: &[Self], alpha: Self::Scalar, beta: Self::Scalar, result: &mut [Self]) -> Result<()> {
         check_len(a.len(), result.len())?;
         let (n, result, capabilities) = (a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits());
         unsafe { Self::SCALE(a.as_ptr(), n, &alpha, &beta, result, capabilities, null_mut()) }.check()
@@ -1189,7 +1191,7 @@ pub trait EachScale: Sized + PlainDType + private::Scale<<Self as EachScale>::Sc
     ///
     /// Both source and destination pointers are derived from the single `&mut`, so no aliased
     /// `&[Self]` + `&mut [Self]` over the same storage is formed.
-    fn each_scale_inplace(data: &mut [Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error> {
+    fn each_scale_inplace(data: &mut [Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<()> {
         let (n, data, capabilities) = (data.len(), data.as_mut_ptr(), Capabilities::CPUS.bits());
         unsafe { Self::SCALE(data, n, &alpha, &beta, data, capabilities, null_mut()) }.check()
     }
@@ -1197,14 +1199,14 @@ pub trait EachScale: Sized + PlainDType + private::Scale<<Self as EachScale>::Sc
     /// [`each_scale`](Self::each_scale) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU the kernel reads `alpha` and `beta` there too, so every operand must lie in memory
-    /// the device reaches, like blocks of a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// the device reaches, like blocks of a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     fn each_scale_on<'scope>(
         a: &'scope [Self],
         alpha: &'scope Self::Scalar,
         beta: &'scope Self::Scalar,
         result: &'scope mut [Self],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         check_len(a.len(), result.len())?;
         let (n, result, stream) = (a.len(), result.as_mut_ptr(), scope.stream());
         unsafe { Self::SCALE(a.as_ptr(), n, alpha, beta, result, stream.capabilities().bits(), stream.as_raw()) }
@@ -1380,14 +1382,13 @@ impl private::Scale<bf16c> for bf16c {
 ///
 /// rᵢ = aᵢ + bᵢ
 ///
-/// Fails with [`Error::ShapeMismatch`] if lengths differ, or [`Error::KernelFailed`]
-/// carrying the kernel's status.
+/// Fails with [`Status::UnexpectedDimensions`] if lengths differ, or with the kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`,
 /// `u64`, `e4m3`, `e5m2`, `e2m3`, and `e3m2`.
 pub trait EachSum: Sized + PlainDType + private::Sum {
     /// Writes resultᵢ = aᵢ + bᵢ into the pre-sized output slice.
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
+    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<()> {
         check_len(a.len(), b.len())?;
         check_len(a.len(), result.len())?;
         let (n, result, capabilities) = (a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits());
@@ -1399,7 +1400,7 @@ pub trait EachSum: Sized + PlainDType + private::Sum {
     /// `data` is both the `a` operand and the result; its source and destination pointers come from
     /// the single `&mut`, while `other` is disjoint storage — no aliased `&[Self]` + `&mut [Self]`
     /// over the same buffer is formed.
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
+    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<()> {
         check_len(data.len(), other.len())?;
         let (n, data, capabilities) = (data.len(), data.as_mut_ptr(), Capabilities::CPUS.bits());
         unsafe { Self::SUM(data, other.as_ptr(), n, data, capabilities, null_mut()) }.check()
@@ -1408,13 +1409,13 @@ pub trait EachSum: Sized + PlainDType + private::Sum {
     /// [`each_sum`](Self::each_sum) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU every operand must lie in memory the device reaches, like blocks of a
-    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     fn each_sum_on<'scope>(
         a: &'scope [Self],
         b: &'scope [Self],
         result: &'scope mut [Self],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         check_len(a.len(), b.len())?;
         check_len(a.len(), result.len())?;
         let (n, result, stream) = (a.len(), result.as_mut_ptr(), scope.stream());
@@ -1550,8 +1551,7 @@ impl private::Sum for bf16c {
 ///
 /// rᵢ = α × aᵢ + β × bᵢ
 ///
-/// Fails with [`Error::ShapeMismatch`] if lengths differ, or [`Error::KernelFailed`]
-/// carrying the kernel's status.
+/// Fails with [`Status::UnexpectedDimensions`] if lengths differ, or with the kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`,
 /// `u64`, `e4m3`, `e5m2`, `e2m3`, and `e3m2`.
@@ -1560,13 +1560,7 @@ pub trait EachBlend: Sized + PlainDType + private::Blend<<Self as EachBlend>::Sc
     type Scalar;
 
     /// Writes resultᵢ = α × aᵢ + β × bᵢ into the pre-sized output slice.
-    fn each_blend(
-        a: &[Self],
-        b: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-        result: &mut [Self],
-    ) -> Result<(), Error> {
+    fn each_blend(a: &[Self], b: &[Self], alpha: Self::Scalar, beta: Self::Scalar, result: &mut [Self]) -> Result<()> {
         check_len(a.len(), b.len())?;
         check_len(a.len(), result.len())?;
         let (n, result, capabilities) = (a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits());
@@ -1578,12 +1572,7 @@ pub trait EachBlend: Sized + PlainDType + private::Blend<<Self as EachBlend>::Sc
     /// `data` is both the `a` operand and the result; its source and destination pointers come from
     /// the single `&mut`, while `other` is disjoint storage — no aliased `&[Self]` + `&mut [Self]`
     /// over the same buffer is formed.
-    fn each_blend_inplace(
-        data: &mut [Self],
-        other: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-    ) -> Result<(), Error> {
+    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<()> {
         check_len(data.len(), other.len())?;
         let (n, data, capabilities) = (data.len(), data.as_mut_ptr(), Capabilities::CPUS.bits());
         unsafe { Self::BLEND(data, other.as_ptr(), n, &alpha, &beta, data, capabilities, null_mut()) }.check()
@@ -1592,7 +1581,7 @@ pub trait EachBlend: Sized + PlainDType + private::Blend<<Self as EachBlend>::Sc
     /// [`each_blend`](Self::each_blend) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU the kernel reads `alpha` and `beta` there too, so every operand must lie in memory
-    /// the device reaches, like blocks of a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// the device reaches, like blocks of a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     fn each_blend_on<'scope>(
         a: &'scope [Self],
         b: &'scope [Self],
@@ -1600,7 +1589,7 @@ pub trait EachBlend: Sized + PlainDType + private::Blend<<Self as EachBlend>::Sc
         beta: &'scope Self::Scalar,
         result: &'scope mut [Self],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         check_len(a.len(), b.len())?;
         check_len(a.len(), result.len())?;
         let (n, result, stream) = (a.len(), result.as_mut_ptr(), scope.stream());
@@ -1777,12 +1766,11 @@ impl private::Blend<bf16c> for bf16c {
 ///
 /// rᵢ = α × aᵢ × bᵢ + β × cᵢ
 ///
-/// Fails with [`Error::ShapeMismatch`] if lengths differ, or [`Error::KernelFailed`]
-/// carrying the kernel's status.
+/// Fails with [`Status::UnexpectedDimensions`] if lengths differ, or with the kernel's status.
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`,
 /// `u64`, `e4m3`, `e5m2`, `e2m3`, and `e3m2`.
-pub trait EachFma: Sized + PlainDType + private::Fma<<Self as EachFma>::Scalar> {
+pub trait EachFMA: Sized + PlainDType + private::FMA<<Self as EachFMA>::Scalar> {
     /// Type of the fused multiply-add coefficients.
     type Scalar;
 
@@ -1794,7 +1782,7 @@ pub trait EachFma: Sized + PlainDType + private::Fma<<Self as EachFma>::Scalar> 
         alpha: Self::Scalar,
         beta: Self::Scalar,
         result: &mut [Self],
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         check_len(a.len(), b.len())?;
         check_len(a.len(), c.len())?;
         check_len(a.len(), result.len())?;
@@ -1810,7 +1798,7 @@ pub trait EachFma: Sized + PlainDType + private::Fma<<Self as EachFma>::Scalar> 
     /// `&mut`, while `b` is disjoint storage. This matches out-of-place `mul_tensor`, which wires
     /// `c = self` and is the only in-place FMA caller. No aliased `&[Self]` + `&mut [Self]` over
     /// the same buffer is formed.
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error> {
+    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<()> {
         check_len(data.len(), b.len())?;
         let (n, data, capabilities) = (data.len(), data.as_mut_ptr(), Capabilities::CPUS.bits());
         unsafe { Self::FMA(data, b.as_ptr(), data, n, &alpha, &beta, data, capabilities, null_mut()) }.check()
@@ -1819,7 +1807,7 @@ pub trait EachFma: Sized + PlainDType + private::Fma<<Self as EachFma>::Scalar> 
     /// [`each_fma`](Self::each_fma) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU the kernel reads `alpha` and `beta` there too, so every operand must lie in memory
-    /// the device reaches, like blocks of a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// the device reaches, like blocks of a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     fn each_fma_on<'scope>(
         a: &'scope [Self],
         b: &'scope [Self],
@@ -1828,7 +1816,7 @@ pub trait EachFma: Sized + PlainDType + private::Fma<<Self as EachFma>::Scalar> 
         beta: &'scope Self::Scalar,
         result: &'scope mut [Self],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         check_len(a.len(), b.len())?;
         check_len(a.len(), c.len())?;
         check_len(a.len(), result.len())?;
@@ -1838,164 +1826,164 @@ pub trait EachFma: Sized + PlainDType + private::Fma<<Self as EachFma>::Scalar> 
     }
 }
 
-impl EachFma for f64 {
+impl EachFMA for f64 {
     type Scalar = f64;
 }
 
-impl private::Fma<f64> for f64 {
-    const FMA: FmaKernel<Self, f64> = nk_each_fma_f64_best;
+impl private::FMA<f64> for f64 {
+    const FMA: FMAKernel<Self, f64> = nk_each_fma_f64_best;
 }
 
-impl EachFma for f32 {
+impl EachFMA for f32 {
     type Scalar = f32;
 }
 
-impl private::Fma<f32> for f32 {
-    const FMA: FmaKernel<Self, f32> = nk_each_fma_f32_best;
+impl private::FMA<f32> for f32 {
+    const FMA: FMAKernel<Self, f32> = nk_each_fma_f32_best;
 }
 
-impl EachFma for f16 {
+impl EachFMA for f16 {
     type Scalar = f32;
 }
 
-impl private::Fma<f32> for f16 {
-    const FMA: FmaKernel<Self, f32> = nk_each_fma_f16_best;
+impl private::FMA<f32> for f16 {
+    const FMA: FMAKernel<Self, f32> = nk_each_fma_f16_best;
 }
 
-impl EachFma for bf16 {
+impl EachFMA for bf16 {
     type Scalar = f32;
 }
 
-impl private::Fma<f32> for bf16 {
-    const FMA: FmaKernel<Self, f32> = nk_each_fma_bf16_best;
+impl private::FMA<f32> for bf16 {
+    const FMA: FMAKernel<Self, f32> = nk_each_fma_bf16_best;
 }
 
-impl EachFma for i8 {
+impl EachFMA for i8 {
     type Scalar = f32;
 }
 
-impl private::Fma<f32> for i8 {
-    const FMA: FmaKernel<Self, f32> = nk_each_fma_i8_best;
+impl private::FMA<f32> for i8 {
+    const FMA: FMAKernel<Self, f32> = nk_each_fma_i8_best;
 }
 
-impl EachFma for u8 {
+impl EachFMA for u8 {
     type Scalar = f32;
 }
 
-impl private::Fma<f32> for u8 {
-    const FMA: FmaKernel<Self, f32> = nk_each_fma_u8_best;
+impl private::FMA<f32> for u8 {
+    const FMA: FMAKernel<Self, f32> = nk_each_fma_u8_best;
 }
 
-impl EachFma for i16 {
+impl EachFMA for i16 {
     type Scalar = f32;
 }
 
-impl private::Fma<f32> for i16 {
-    const FMA: FmaKernel<Self, f32> = nk_each_fma_i16_best;
+impl private::FMA<f32> for i16 {
+    const FMA: FMAKernel<Self, f32> = nk_each_fma_i16_best;
 }
 
-impl EachFma for u16 {
+impl EachFMA for u16 {
     type Scalar = f32;
 }
 
-impl private::Fma<f32> for u16 {
-    const FMA: FmaKernel<Self, f32> = nk_each_fma_u16_best;
+impl private::FMA<f32> for u16 {
+    const FMA: FMAKernel<Self, f32> = nk_each_fma_u16_best;
 }
 
-impl EachFma for i32 {
+impl EachFMA for i32 {
     type Scalar = f64;
 }
 
-impl private::Fma<f64> for i32 {
-    const FMA: FmaKernel<Self, f64> = nk_each_fma_i32_best;
+impl private::FMA<f64> for i32 {
+    const FMA: FMAKernel<Self, f64> = nk_each_fma_i32_best;
 }
 
-impl EachFma for u32 {
+impl EachFMA for u32 {
     type Scalar = f64;
 }
 
-impl private::Fma<f64> for u32 {
-    const FMA: FmaKernel<Self, f64> = nk_each_fma_u32_best;
+impl private::FMA<f64> for u32 {
+    const FMA: FMAKernel<Self, f64> = nk_each_fma_u32_best;
 }
 
-impl EachFma for i64 {
+impl EachFMA for i64 {
     type Scalar = f64;
 }
 
-impl private::Fma<f64> for i64 {
-    const FMA: FmaKernel<Self, f64> = nk_each_fma_i64_best;
+impl private::FMA<f64> for i64 {
+    const FMA: FMAKernel<Self, f64> = nk_each_fma_i64_best;
 }
 
-impl EachFma for u64 {
+impl EachFMA for u64 {
     type Scalar = f64;
 }
 
-impl private::Fma<f64> for u64 {
-    const FMA: FmaKernel<Self, f64> = nk_each_fma_u64_best;
+impl private::FMA<f64> for u64 {
+    const FMA: FMAKernel<Self, f64> = nk_each_fma_u64_best;
 }
 
-impl EachFma for e4m3 {
+impl EachFMA for e4m3 {
     type Scalar = f32;
 }
 
-impl private::Fma<f32> for e4m3 {
-    const FMA: FmaKernel<Self, f32> = nk_each_fma_e4m3_best;
+impl private::FMA<f32> for e4m3 {
+    const FMA: FMAKernel<Self, f32> = nk_each_fma_e4m3_best;
 }
 
-impl EachFma for e5m2 {
+impl EachFMA for e5m2 {
     type Scalar = f32;
 }
 
-impl private::Fma<f32> for e5m2 {
-    const FMA: FmaKernel<Self, f32> = nk_each_fma_e5m2_best;
+impl private::FMA<f32> for e5m2 {
+    const FMA: FMAKernel<Self, f32> = nk_each_fma_e5m2_best;
 }
 
-impl EachFma for e2m3 {
+impl EachFMA for e2m3 {
     type Scalar = f32;
 }
 
-impl private::Fma<f32> for e2m3 {
-    const FMA: FmaKernel<Self, f32> = nk_each_fma_e2m3_best;
+impl private::FMA<f32> for e2m3 {
+    const FMA: FMAKernel<Self, f32> = nk_each_fma_e2m3_best;
 }
 
-impl EachFma for e3m2 {
+impl EachFMA for e3m2 {
     type Scalar = f32;
 }
 
-impl private::Fma<f32> for e3m2 {
-    const FMA: FmaKernel<Self, f32> = nk_each_fma_e3m2_best;
+impl private::FMA<f32> for e3m2 {
+    const FMA: FMAKernel<Self, f32> = nk_each_fma_e3m2_best;
 }
 
-impl EachFma for f64c {
+impl EachFMA for f64c {
     type Scalar = f64c;
 }
 
-impl private::Fma<f64c> for f64c {
-    const FMA: FmaKernel<Self, f64c> = nk_each_fma_f64c_best;
+impl private::FMA<f64c> for f64c {
+    const FMA: FMAKernel<Self, f64c> = nk_each_fma_f64c_best;
 }
 
-impl EachFma for f32c {
+impl EachFMA for f32c {
     type Scalar = f32c;
 }
 
-impl private::Fma<f32c> for f32c {
-    const FMA: FmaKernel<Self, f32c> = nk_each_fma_f32c_best;
+impl private::FMA<f32c> for f32c {
+    const FMA: FMAKernel<Self, f32c> = nk_each_fma_f32c_best;
 }
 
-impl EachFma for f16c {
+impl EachFMA for f16c {
     type Scalar = f16c;
 }
 
-impl private::Fma<f16c> for f16c {
-    const FMA: FmaKernel<Self, f16c> = complex_fma;
+impl private::FMA<f16c> for f16c {
+    const FMA: FMAKernel<Self, f16c> = complex_fma;
 }
 
-impl EachFma for bf16c {
+impl EachFMA for bf16c {
     type Scalar = bf16c;
 }
 
-impl private::Fma<bf16c> for bf16c {
-    const FMA: FmaKernel<Self, bf16c> = complex_fma;
+impl private::FMA<bf16c> for bf16c {
+    const FMA: FMAKernel<Self, bf16c> = complex_fma;
 }
 
 // endregion: FMA
@@ -2004,15 +1992,15 @@ impl private::Fma<bf16c> for bf16c {
 
 use crate::types::{FloatConvertible, NumberLike, is_close};
 
-/// Extension trait: tolerance-based equality for any [`TensorRef`] implementor.
+/// Extension trait: tolerance-based equality for any [`ReadableTensor`] implementor.
 ///
 /// Uses the formula |a − b| ≤ atol + rtol × |b| per element. Returns `false` if shapes differ.
-pub trait AllCloseOps<Scalar: FloatConvertible, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK>
+pub trait AllCloseOps<Scalar: FloatConvertible, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
-    Scalar::DimScalar: NumberLike,
+    Scalar::DimensionScalar: NumberLike,
 {
     /// Returns `true` iff both tensors share a shape and every element pair is within tolerance.
-    fn allclose(&self, other: &(impl TensorRef<Scalar, MAX_RANK> + ?Sized), atol: f64, rtol: f64) -> bool {
+    fn allclose(&self, other: &(impl ReadableTensor<Scalar, MAX_RANK> + ?Sized), atol: f64, rtol: f64) -> bool {
         let a = self.view();
         let b = other.view();
         a.ndim() == b.ndim()
@@ -2023,8 +2011,8 @@ where
 
 impl<C, Scalar: FloatConvertible, const R: usize> AllCloseOps<Scalar, R> for C
 where
-    C: TensorRef<Scalar, R>,
-    Scalar::DimScalar: NumberLike,
+    C: ReadableTensor<Scalar, R>,
+    Scalar::DimensionScalar: NumberLike,
 {
 }
 
@@ -2032,13 +2020,13 @@ where
 
 // region: Tensor-shaped scale / sum / blend / fma
 
-/// Extension trait: scalar arithmetic for any [`TensorRef`] implementor.
-pub trait ScaleOps<Scalar: Clone + EachScale, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK>
+/// Extension trait: scalar arithmetic for any [`ReadableTensor`] implementor.
+pub trait ScaleOps<Scalar: Clone + EachScale, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
     Scalar::Scalar: From<f32> + core::ops::Mul<Output = Scalar::Scalar> + Copy,
 {
     /// Element-wise add scalar into a new tensor.
-    fn add_scalar(&self, scalar: Scalar::Scalar) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>, Error>
+    fn add_scalar(&self, scalar: Scalar::Scalar) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -2046,7 +2034,7 @@ where
     }
 
     /// Element-wise subtract scalar into a new tensor.
-    fn sub_scalar(&self, scalar: Scalar::Scalar) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>, Error>
+    fn sub_scalar(&self, scalar: Scalar::Scalar) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -2054,7 +2042,7 @@ where
     }
 
     /// Element-wise multiply scalar into a new tensor.
-    fn mul_scalar(&self, scalar: Scalar::Scalar) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>, Error>
+    fn mul_scalar(&self, scalar: Scalar::Scalar) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -2062,44 +2050,44 @@ where
     }
 
     /// Writes α × aᵢ + β into the output tensor.
-    fn scale_tensor_into<OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    fn scale_tensor_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         self.view().scale_tensor_into(alpha, beta, out)
     }
 
     /// Element-wise add scalar into the output tensor.
-    fn add_scalar_into<OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    fn add_scalar_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         scalar: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         self.view().add_scalar_into(scalar, out)
     }
 
     /// Element-wise subtract scalar into the output tensor.
-    fn sub_scalar_into<OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    fn sub_scalar_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         scalar: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         self.view().sub_scalar_into(scalar, out)
     }
 
     /// Element-wise multiply scalar into the output tensor.
-    fn mul_scalar_into<OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    fn mul_scalar_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         scalar: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         self.view().mul_scalar_into(scalar, out)
     }
 }
 
-impl<Scalar: Clone + EachScale, const R: usize, C: TensorRef<Scalar, R> + ?Sized> ScaleOps<Scalar, R> for C where
+impl<Scalar: Clone + EachScale, const R: usize, C: ReadableTensor<Scalar, R> + ?Sized> ScaleOps<Scalar, R> for C where
     Scalar::Scalar: From<f32> + core::ops::Mul<Output = Scalar::Scalar> + Copy
 {
 }
@@ -2109,28 +2097,28 @@ where
     Scalar::Scalar: From<f32> + core::ops::Mul<Output = Scalar::Scalar> + Copy,
 {
     /// Element-wise add scalar in-place.
-    pub fn add_scalar_inplace(&mut self, scalar: Scalar::Scalar) -> Result<(), Error> {
+    pub fn add_scalar_inplace(&mut self, scalar: Scalar::Scalar) -> Result<()> {
         self.span().add_scalar_inplace(scalar)
     }
 
     /// Element-wise subtract scalar in-place.
-    pub fn sub_scalar_inplace(&mut self, scalar: Scalar::Scalar) -> Result<(), Error> {
+    pub fn sub_scalar_inplace(&mut self, scalar: Scalar::Scalar) -> Result<()> {
         self.span().sub_scalar_inplace(scalar)
     }
 
     /// Element-wise multiply scalar in-place.
-    pub fn mul_scalar_inplace(&mut self, scalar: Scalar::Scalar) -> Result<(), Error> {
+    pub fn mul_scalar_inplace(&mut self, scalar: Scalar::Scalar) -> Result<()> {
         self.span().mul_scalar_inplace(scalar)
     }
 }
 
-/// Extension trait: element-wise addition for any [`TensorRef`] implementor.
-pub trait SumOps<Scalar: Clone + EachSum, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+/// Extension trait: element-wise addition for any [`ReadableTensor`] implementor.
+pub trait SumOps<Scalar: Clone + EachSum, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Element-wise sum of two tensors into a new tensor.
     fn add_tensor(
         &self,
-        other: &(impl TensorRef<Scalar, MAX_RANK> + ?Sized),
-    ) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>, Error>
+        other: &(impl ReadableTensor<Scalar, MAX_RANK> + ?Sized),
+    ) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -2138,42 +2126,38 @@ pub trait SumOps<Scalar: Clone + EachSum, const MAX_RANK: usize>: TensorRef<Scal
     }
 
     /// Element-wise sum of two tensors into the output tensor.
-    fn add_tensor_into<OtherTensor, OutputTensor>(
-        &self,
-        other: &OtherTensor,
-        out: &mut OutputTensor,
-    ) -> Result<(), Error>
+    fn add_tensor_into<OtherTensor, OutputTensor>(&self, other: &OtherTensor, out: &mut OutputTensor) -> Result<()>
     where
-        OtherTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized,
+        OtherTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         self.view().add_tensor_into(&other.view(), out)
     }
 }
 
-impl<Scalar: Clone + EachSum, const R: usize, C: TensorRef<Scalar, R> + ?Sized> SumOps<Scalar, R> for C {}
+impl<Scalar: Clone + EachSum, const R: usize, C: ReadableTensor<Scalar, R> + ?Sized> SumOps<Scalar, R> for C {}
 
 impl<Scalar: Clone + EachSum, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Element-wise sum with another tensor, stored in `self`.
     pub fn add_tensor_inplace<OtherAlloc: Allocator>(
         &mut self,
         other: &Tensor<Scalar, OtherAlloc, MAX_RANK>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         let other_view = other.view();
         self.span().add_inplace(&other_view)
     }
 }
 
-/// Extension trait: element-wise subtraction for any [`TensorRef`] implementor.
-pub trait BlendOps<Scalar: Clone + EachBlend, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK>
+/// Extension trait: element-wise subtraction for any [`ReadableTensor`] implementor.
+pub trait BlendOps<Scalar: Clone + EachBlend, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
     Scalar::Scalar: From<f32> + Copy,
 {
     /// Element-wise difference of two tensors into a new tensor.
     fn sub_tensor(
         &self,
-        other: &(impl TensorRef<Scalar, MAX_RANK> + ?Sized),
-    ) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>, Error>
+        other: &(impl ReadableTensor<Scalar, MAX_RANK> + ?Sized),
+    ) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -2187,29 +2171,25 @@ where
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        OtherTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized,
+        OtherTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         self.view().blend_tensor_into(&other.view(), alpha, beta, out)
     }
 
     /// Element-wise difference of two tensors into the output tensor.
-    fn sub_tensor_into<OtherTensor, OutputTensor>(
-        &self,
-        other: &OtherTensor,
-        out: &mut OutputTensor,
-    ) -> Result<(), Error>
+    fn sub_tensor_into<OtherTensor, OutputTensor>(&self, other: &OtherTensor, out: &mut OutputTensor) -> Result<()>
     where
-        OtherTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized,
+        OtherTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         self.view().sub_tensor_into(&other.view(), out)
     }
 }
 
-impl<Scalar: Clone + EachBlend, const R: usize, C: TensorRef<Scalar, R> + ?Sized> BlendOps<Scalar, R> for C where
+impl<Scalar: Clone + EachBlend, const R: usize, C: ReadableTensor<Scalar, R> + ?Sized> BlendOps<Scalar, R> for C where
     Scalar::Scalar: From<f32> + Copy
 {
 }
@@ -2222,22 +2202,22 @@ where
     pub fn sub_tensor_inplace<OtherAlloc: Allocator>(
         &mut self,
         other: &Tensor<Scalar, OtherAlloc, MAX_RANK>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         let other_view = other.view();
         self.span().sub_inplace(&other_view)
     }
 }
 
-/// Extension trait: element-wise multiplication for any [`TensorRef`] implementor.
-pub trait FmaOps<Scalar: Clone + EachFma, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK>
+/// Extension trait: element-wise multiplication for any [`ReadableTensor`] implementor.
+pub trait FMAOps<Scalar: Clone + EachFMA, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
     Scalar::Scalar: From<f32> + Copy,
 {
     /// Element-wise product of two tensors into a new tensor.
     fn mul_tensor(
         &self,
-        other: &(impl TensorRef<Scalar, MAX_RANK> + ?Sized),
-    ) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>, Error>
+        other: &(impl ReadableTensor<Scalar, MAX_RANK> + ?Sized),
+    ) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -2252,35 +2232,31 @@ where
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        BTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        CTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized,
+        BTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        CTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         self.view().fma_tensors_into(&b.view(), &c.view(), alpha, beta, out)
     }
 
     /// Element-wise product of two tensors into the output tensor.
-    fn mul_tensor_into<OtherTensor, OutputTensor>(
-        &self,
-        other: &OtherTensor,
-        out: &mut OutputTensor,
-    ) -> Result<(), Error>
+    fn mul_tensor_into<OtherTensor, OutputTensor>(&self, other: &OtherTensor, out: &mut OutputTensor) -> Result<()>
     where
-        OtherTensor: TensorRef<Scalar, MAX_RANK> + ?Sized,
-        OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized,
+        OtherTensor: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+        OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         self.view().mul_tensor_into(&other.view(), out)
     }
 }
 
-impl<Scalar: Clone + EachFma, const R: usize, C: TensorRef<Scalar, R> + ?Sized> FmaOps<Scalar, R> for C where
+impl<Scalar: Clone + EachFMA, const R: usize, C: ReadableTensor<Scalar, R> + ?Sized> FMAOps<Scalar, R> for C where
     Scalar::Scalar: From<f32> + Copy
 {
 }
 
-impl<Scalar: Clone + EachFma, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK>
+impl<Scalar: Clone + EachFMA, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK>
 where
     Scalar::Scalar: From<f32> + Copy,
 {
@@ -2288,7 +2264,7 @@ where
     pub fn mul_tensor_inplace<OtherAlloc: Allocator>(
         &mut self,
         other: &Tensor<Scalar, OtherAlloc, MAX_RANK>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         let other_view = other.view();
         self.span().mul_inplace(&other_view)
     }
@@ -2300,7 +2276,7 @@ where
 
 /// Fused SwiGLU of a row-major __\[rows,columns\]__ slice, where `up = None` reduces it to plain
 /// SiLU over `gate.len() / rows` columns: y = silu(gate_scale × gate) × up × output_scale.
-pub trait EachSwiGlu: Sized + PlainDType + private::SwiGlu {
+pub trait EachSwiGLU: Sized + PlainDType + private::SwiGLU {
     /// Fused SwiGLU of 2D tensors: y = silu(gate_scale × gate) × up × output_scale.
     ///
     /// Strides are read from the tensors, so `gate`, `up`, and `y` may be independent strided
@@ -2312,19 +2288,19 @@ pub trait EachSwiGlu: Sized + PlainDType + private::SwiGlu {
         y: &mut YOut,
         gate_scale: f32,
         output_scale: f32,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        GIn: TensorRef<Self, RG> + ?Sized,
-        UIn: TensorRef<Self, RU> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
+        GIn: ReadableTensor<Self, RG> + ?Sized,
+        UIn: ReadableTensor<Self, RU> + ?Sized,
+        YOut: WritableTensor<Self, RY> + ?Sized,
     {
-        swiglu_with(gate, up, y, gate_scale, output_scale, &CpuStream::default())
+        swiglu_with(gate, up, y, gate_scale, output_scale, &CPUStream::default())
     }
 
     /// [`swiglu_into`](Self::swiglu_into) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU every operand must lie in memory the device reaches, like blocks of a
-    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     fn swiglu_into_on<'scope, GIn, UIn, YOut, const RG: usize, const RU: usize, const RY: usize>(
         gate: &'scope GIn,
         up: Option<&'scope UIn>,
@@ -2332,17 +2308,17 @@ pub trait EachSwiGlu: Sized + PlainDType + private::SwiGlu {
         gate_scale: f32,
         output_scale: f32,
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        GIn: TensorRef<Self, RG> + ?Sized,
-        UIn: TensorRef<Self, RU> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
+        GIn: ReadableTensor<Self, RG> + ?Sized,
+        UIn: ReadableTensor<Self, RU> + ?Sized,
+        YOut: WritableTensor<Self, RY> + ?Sized,
     {
         swiglu_with(gate, up, y, gate_scale, output_scale, scope.stream())
     }
 }
 
-/// [`EachSwiGlu::swiglu_into`] queued on `stream`, checking `up` against the gate's shape only
+/// [`EachSwiGLU::swiglu_into`] queued on `stream`, checking `up` against the gate's shape only
 /// when present, so the fused two-input and the gate-only forms share one path.
 fn swiglu_with<Scalar, GIn, UIn, YOut, const RG: usize, const RU: usize, const RY: usize>(
     gate: &GIn,
@@ -2351,45 +2327,34 @@ fn swiglu_with<Scalar, GIn, UIn, YOut, const RG: usize, const RU: usize, const R
     gate_scale: f32,
     output_scale: f32,
     stream: &Stream<impl Vendor>,
-) -> Result<(), Error>
+) -> Result<()>
 where
-    Scalar: EachSwiGlu,
-    GIn: TensorRef<Scalar, RG> + ?Sized,
-    UIn: TensorRef<Scalar, RU> + ?Sized,
-    YOut: TensorMut<Scalar, RY> + ?Sized,
+    Scalar: EachSwiGLU,
+    GIn: ReadableTensor<Scalar, RG> + ?Sized,
+    UIn: ReadableTensor<Scalar, RU> + ?Sized,
+    YOut: WritableTensor<Scalar, RY> + ?Sized,
 {
-    if gate.ndim() != 2 {
-        return Err(Error::DimensionMismatch { expected: 2, got: gate.ndim() });
-    }
-    if y.ndim() != 2 {
-        return Err(Error::DimensionMismatch { expected: 2, got: y.ndim() });
-    }
     let (&[rows, columns], &[y_rows, y_columns]) = (gate.shape(), y.shape()) else {
-        return Err(Error::DimensionMismatch { expected: 2, got: gate.ndim() });
+        return Err(fail(Status::UnexpectedDimensions, "the gate and output must have 2 dimensions"));
     };
     if (rows, columns) != (y_rows, y_columns) {
-        let (axis, expected, got) = if rows != y_rows { (0, rows, y_rows) } else { (1, columns, y_columns) };
-        return Err(Error::ShapeMismatch { axis, expected, got });
+        return Err(fail(Status::UnexpectedDimensions, "the operands must have one shape"));
     }
     if rows == 0 || columns == 0 {
         return Ok(());
     }
     if gate.stride_bytes(0) < 0 || y.stride_bytes(0) < 0 || up.is_some_and(|u| u.stride_bytes(0) < 0) {
-        return Err(Error::InvalidShape { axis: 0, size: rows, reason: "non-negative row strides" });
+        return Err(fail(Status::UnexpectedDimensions, "the row stride must not be negative"));
     }
     let gate_stride = gate.stride_bytes(0) as usize;
     let y_stride = y.stride_bytes(0) as usize;
     let (up_ptr, up_stride) = match up {
         Some(u) => {
-            if u.ndim() != 2 {
-                return Err(Error::DimensionMismatch { expected: 2, got: u.ndim() });
-            }
             let &[up_rows, up_columns] = u.shape() else {
-                return Err(Error::DimensionMismatch { expected: 2, got: u.ndim() });
+                return Err(fail(Status::UnexpectedDimensions, "the up projection must have 2 dimensions"));
             };
             if (up_rows, up_columns) != (rows, columns) {
-                let (axis, expected, got) = if up_rows != rows { (0, rows, up_rows) } else { (1, columns, up_columns) };
-                return Err(Error::ShapeMismatch { axis, expected, got });
+                return Err(fail(Status::UnexpectedDimensions, "the operands must have one shape"));
             }
             (u.as_ptr(), u.stride_bytes(0) as usize)
         }
@@ -2415,22 +2380,22 @@ where
     .check()
 }
 
-impl EachSwiGlu for f32 {}
+impl EachSwiGLU for f32 {}
 
-impl private::SwiGlu for f32 {
-    const SWIGLU: SwiGluKernel<Self> = nk_each_swiglu_f32_best;
+impl private::SwiGLU for f32 {
+    const SWIGLU: SwiGLUKernel<Self> = nk_each_swiglu_f32_best;
 }
 
-impl EachSwiGlu for bf16 {}
+impl EachSwiGLU for bf16 {}
 
-impl private::SwiGlu for bf16 {
-    const SWIGLU: SwiGluKernel<Self> = nk_each_swiglu_bf16_best;
+impl private::SwiGLU for bf16 {
+    const SWIGLU: SwiGLUKernel<Self> = nk_each_swiglu_bf16_best;
 }
 
-impl EachSwiGlu for e4m3 {}
+impl EachSwiGLU for e4m3 {}
 
-impl private::SwiGlu for e4m3 {
-    const SWIGLU: SwiGluKernel<Self> = nk_each_swiglu_e4m3_best;
+impl private::SwiGLU for e4m3 {
+    const SWIGLU: SwiGLUKernel<Self> = nk_each_swiglu_e4m3_best;
 }
 
 // endregion: Fused SwiGLU
@@ -2441,7 +2406,7 @@ impl private::SwiGlu for e4m3 {
 /// where each row holds `groups` independent `columns`-vectors, normalized separately, with
 /// `columns` equal to `x.len() / rows / groups`. `gamma` is an optional per-column gain of length
 /// `columns`, which defaults to unit scale when `None`.
-pub trait EachRmsNorm: Sized + PlainDType + private::RmsNorm {
+pub trait EachRMSNorm: Sized + PlainDType + private::RMSNorm {
     /// Grouped RMSNorm of a 2D __[rows,groups×columns]__ tensor into `y` of the same shape.
     ///
     /// Row strides are read from the tensors, so `x` and `y` may be non-contiguous sub-spans, for
@@ -2453,18 +2418,18 @@ pub trait EachRmsNorm: Sized + PlainDType + private::RmsNorm {
         y: &mut YOut,
         groups: usize,
         epsilon: f32,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        XIn: TensorRef<Self, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
+        XIn: ReadableTensor<Self, RX> + ?Sized,
+        YOut: WritableTensor<Self, RY> + ?Sized,
     {
-        rmsnorm_with(Self::RMSNORM, x, gamma, y, groups, epsilon, &CpuStream::default())
+        rmsnorm_with(Self::RMSNORM, x, gamma, y, groups, epsilon, &CPUStream::default())
     }
 
     /// [`rmsnorm_into`](Self::rmsnorm_into) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU every operand must lie in memory the device reaches, like blocks of a
-    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     fn rmsnorm_into_on<'scope, XIn, YOut, const RX: usize, const RY: usize>(
         x: &'scope XIn,
         gamma: Option<&'scope [f32]>,
@@ -2472,51 +2437,40 @@ pub trait EachRmsNorm: Sized + PlainDType + private::RmsNorm {
         groups: usize,
         epsilon: f32,
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        XIn: TensorRef<Self, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
+        XIn: ReadableTensor<Self, RX> + ?Sized,
+        YOut: WritableTensor<Self, RY> + ?Sized,
     {
         rmsnorm_with(Self::RMSNORM, x, gamma, y, groups, epsilon, scope.stream())
     }
 }
 
-/// [`EachRmsNorm::rmsnorm_into`] or [`EachRmsCast::rmscast_into`] through `kernel`, queued on
+/// [`EachRMSNorm::rmsnorm_into`] or [`EachRMSCast::rmscast_into`] through `kernel`, queued on
 /// `stream`. A zero-row tensor returns before the gamma-length check, so it never validates gamma.
 fn rmsnorm_with<Input, Output, XIn, YOut, const RX: usize, const RY: usize>(
-    kernel: RmsNormKernel<Input, Output>,
+    kernel: RMSNormKernel<Input, Output>,
     x: &XIn,
     gamma: Option<&[f32]>,
     y: &mut YOut,
     groups: usize,
     epsilon: f32,
     stream: &Stream<impl Vendor>,
-) -> Result<(), Error>
+) -> Result<()>
 where
     Input: PlainDType,
     Output: PlainDType,
-    XIn: TensorRef<Input, RX> + ?Sized,
-    YOut: TensorMut<Output, RY> + ?Sized,
+    XIn: ReadableTensor<Input, RX> + ?Sized,
+    YOut: WritableTensor<Output, RY> + ?Sized,
 {
-    if x.ndim() != 2 {
-        return Err(Error::DimensionMismatch { expected: 2, got: x.ndim() });
-    }
-    if y.ndim() != 2 {
-        return Err(Error::DimensionMismatch { expected: 2, got: y.ndim() });
-    }
     let (&[rows, width], &[y_rows, y_width]) = (x.shape(), y.shape()) else {
-        return Err(Error::DimensionMismatch { expected: 2, got: x.ndim() });
+        return Err(fail(Status::UnexpectedDimensions, "the input and output must have 2 dimensions"));
     };
     if (rows, width) != (y_rows, y_width) {
-        let (axis, expected, got) = if rows != y_rows { (0, rows, y_rows) } else { (1, width, y_width) };
-        return Err(Error::ShapeMismatch { axis, expected, got });
+        return Err(fail(Status::UnexpectedDimensions, "the operands must have one shape"));
     }
     if groups == 0 || width % groups != 0 {
-        return Err(Error::InvalidShape {
-            axis: 1,
-            size: width,
-            reason: "width must be a positive multiple of groups",
-        });
+        return Err(fail(Status::UnexpectedDimensions, "the width must be a positive multiple of the groups"));
     }
     if rows == 0 {
         return Ok(());
@@ -2525,10 +2479,10 @@ where
     if let Some(g) = gamma
         && g.len() != columns
     {
-        return Err(Error::ShapeMismatch { axis: 1, expected: columns, got: g.len() });
+        return Err(fail(Status::UnexpectedDimensions, "the scales must hold one entry per column"));
     }
     if x.stride_bytes(0) < 0 || y.stride_bytes(0) < 0 {
-        return Err(Error::InvalidShape { axis: 0, size: rows, reason: "non-negative row strides" });
+        return Err(fail(Status::UnexpectedDimensions, "the row stride must not be negative"));
     }
     let (x_stride, y_stride) = (x.stride_bytes(0) as usize, y.stride_bytes(0) as usize);
     let gamma = gamma.map_or(core::ptr::null(), <[f32]>::as_ptr);
@@ -2551,29 +2505,29 @@ where
     .check()
 }
 
-impl EachRmsNorm for f32 {}
+impl EachRMSNorm for f32 {}
 
-impl private::RmsNorm for f32 {
-    const RMSNORM: RmsNormKernel<Self, Self> = nk_each_rmsnorm_f32_best;
+impl private::RMSNorm for f32 {
+    const RMSNORM: RMSNormKernel<Self, Self> = nk_each_rmsnorm_f32_best;
 }
 
-impl EachRmsNorm for bf16 {}
+impl EachRMSNorm for bf16 {}
 
-impl private::RmsNorm for bf16 {
-    const RMSNORM: RmsNormKernel<Self, Self> = nk_each_rmsnorm_bf16_best;
+impl private::RMSNorm for bf16 {
+    const RMSNORM: RMSNormKernel<Self, Self> = nk_each_rmsnorm_bf16_best;
 }
 
-impl EachRmsNorm for e4m3 {}
+impl EachRMSNorm for e4m3 {}
 
-impl private::RmsNorm for e4m3 {
-    const RMSNORM: RmsNormKernel<Self, Self> = nk_each_rmsnorm_e4m3_best;
+impl private::RMSNorm for e4m3 {
+    const RMSNORM: RMSNormKernel<Self, Self> = nk_each_rmsnorm_e4m3_best;
 }
 
 /// Grouped RMSNorm of the values a dot product of `Self` writes back into `Self`, rounding like the
 /// cast into `Self`, so a GEMM output becomes the next GEMM's input in one pass. Integer outputs
 /// round to nearest even and saturate, with `gamma` carrying the quantization scale, and `u8` suits
 /// only non-negative activations.
-pub trait EachRmsCast: Sized + PlainDType + private::RmsCast<<Self as EachRmsCast>::Input> {
+pub trait EachRMSCast: Sized + PlainDType + private::RMSCast<<Self as EachRMSCast>::Input> {
     /// What dot products of `Self` write: `f32` for the narrow floats, `f64` for `f32`, and `i32`
     /// or `u32` for `i8` or `u8`.
     type Input: PlainDType;
@@ -2587,18 +2541,18 @@ pub trait EachRmsCast: Sized + PlainDType + private::RmsCast<<Self as EachRmsCas
         y: &mut YOut,
         groups: usize,
         epsilon: f32,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        XIn: TensorRef<Self::Input, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
+        XIn: ReadableTensor<Self::Input, RX> + ?Sized,
+        YOut: WritableTensor<Self, RY> + ?Sized,
     {
-        rmsnorm_with(Self::RMSCAST, x, gamma, y, groups, epsilon, &CpuStream::default())
+        rmsnorm_with(Self::RMSCAST, x, gamma, y, groups, epsilon, &CPUStream::default())
     }
 
     /// [`rmscast_into`](Self::rmscast_into) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU every operand must lie in memory the device reaches, like blocks of a
-    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     fn rmscast_into_on<'scope, XIn, YOut, const RX: usize, const RY: usize>(
         x: &'scope XIn,
         gamma: Option<&'scope [f32]>,
@@ -2606,85 +2560,85 @@ pub trait EachRmsCast: Sized + PlainDType + private::RmsCast<<Self as EachRmsCas
         groups: usize,
         epsilon: f32,
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
-        XIn: TensorRef<Self::Input, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
+        XIn: ReadableTensor<Self::Input, RX> + ?Sized,
+        YOut: WritableTensor<Self, RY> + ?Sized,
     {
         rmsnorm_with(Self::RMSCAST, x, gamma, y, groups, epsilon, scope.stream())
     }
 }
 
-impl EachRmsCast for bf16 {
+impl EachRMSCast for bf16 {
     type Input = f32;
 }
 
-impl private::RmsCast<f32> for bf16 {
-    const RMSCAST: RmsNormKernel<f32, Self> = nk_each_rmscast_bf16_best;
+impl private::RMSCast<f32> for bf16 {
+    const RMSCAST: RMSNormKernel<f32, Self> = nk_each_rmscast_bf16_best;
 }
 
-impl EachRmsCast for f16 {
+impl EachRMSCast for f16 {
     type Input = f32;
 }
 
-impl private::RmsCast<f32> for f16 {
-    const RMSCAST: RmsNormKernel<f32, Self> = nk_each_rmscast_f16_best;
+impl private::RMSCast<f32> for f16 {
+    const RMSCAST: RMSNormKernel<f32, Self> = nk_each_rmscast_f16_best;
 }
 
-impl EachRmsCast for e4m3 {
+impl EachRMSCast for e4m3 {
     type Input = f32;
 }
 
-impl private::RmsCast<f32> for e4m3 {
-    const RMSCAST: RmsNormKernel<f32, Self> = nk_each_rmscast_e4m3_best;
+impl private::RMSCast<f32> for e4m3 {
+    const RMSCAST: RMSNormKernel<f32, Self> = nk_each_rmscast_e4m3_best;
 }
 
-impl EachRmsCast for e5m2 {
+impl EachRMSCast for e5m2 {
     type Input = f32;
 }
 
-impl private::RmsCast<f32> for e5m2 {
-    const RMSCAST: RmsNormKernel<f32, Self> = nk_each_rmscast_e5m2_best;
+impl private::RMSCast<f32> for e5m2 {
+    const RMSCAST: RMSNormKernel<f32, Self> = nk_each_rmscast_e5m2_best;
 }
 
-impl EachRmsCast for e2m3 {
+impl EachRMSCast for e2m3 {
     type Input = f32;
 }
 
-impl private::RmsCast<f32> for e2m3 {
-    const RMSCAST: RmsNormKernel<f32, Self> = nk_each_rmscast_e2m3_best;
+impl private::RMSCast<f32> for e2m3 {
+    const RMSCAST: RMSNormKernel<f32, Self> = nk_each_rmscast_e2m3_best;
 }
 
-impl EachRmsCast for e3m2 {
+impl EachRMSCast for e3m2 {
     type Input = f32;
 }
 
-impl private::RmsCast<f32> for e3m2 {
-    const RMSCAST: RmsNormKernel<f32, Self> = nk_each_rmscast_e3m2_best;
+impl private::RMSCast<f32> for e3m2 {
+    const RMSCAST: RMSNormKernel<f32, Self> = nk_each_rmscast_e3m2_best;
 }
 
-impl EachRmsCast for f32 {
+impl EachRMSCast for f32 {
     type Input = f64;
 }
 
-impl private::RmsCast<f64> for f32 {
-    const RMSCAST: RmsNormKernel<f64, Self> = nk_each_rmscast_f32_best;
+impl private::RMSCast<f64> for f32 {
+    const RMSCAST: RMSNormKernel<f64, Self> = nk_each_rmscast_f32_best;
 }
 
-impl EachRmsCast for i8 {
+impl EachRMSCast for i8 {
     type Input = i32;
 }
 
-impl private::RmsCast<i32> for i8 {
-    const RMSCAST: RmsNormKernel<i32, Self> = nk_each_rmscast_i8_best;
+impl private::RMSCast<i32> for i8 {
+    const RMSCAST: RMSNormKernel<i32, Self> = nk_each_rmscast_i8_best;
 }
 
-impl EachRmsCast for u8 {
+impl EachRMSCast for u8 {
     type Input = u32;
 }
 
-impl private::RmsCast<u32> for u8 {
-    const RMSCAST: RmsNormKernel<u32, Self> = nk_each_rmscast_u8_best;
+impl private::RMSCast<u32> for u8 {
+    const RMSCAST: RMSNormKernel<u32, Self> = nk_each_rmscast_u8_best;
 }
 
 // endregion: Grouped RMSNorm
@@ -2692,8 +2646,8 @@ impl private::RmsCast<u32> for u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{TestableType, assert_close, assert_slices_close};
-    use crate::types::{FloatLike, NumberLike, bf16, e2m3, e3m2, e4m3, e5m2, f16};
+    use crate::testing::{TestableType, assert_close, assert_slices_close, status_of};
+    use crate::types::{NumberLike, bf16, e2m3, e3m2, e4m3, e5m2, f16};
 
     /// Test a binary elementwise op: convert inputs, apply `op`, compare element-wise.
     fn check_each_binary<Scalar, F>(
@@ -2703,8 +2657,8 @@ mod tests {
         expected_fn: fn(f64, f64) -> f64,
         label: &str,
     ) where
-        Scalar: FloatLike + TestableType,
-        F: FnOnce(&[Scalar], &[Scalar], &mut [Scalar]) -> Result<(), Error>,
+        Scalar: NumberLike + TestableType,
+        F: FnOnce(&[Scalar], &[Scalar], &mut [Scalar]) -> Result<()>,
     {
         let a: Vec<Scalar> = a_vals.iter().map(|&v| Scalar::from_f32(v)).collect();
         let b: Vec<Scalar> = b_vals.iter().map(|&v| Scalar::from_f32(v)).collect();
@@ -2728,8 +2682,8 @@ mod tests {
 
     fn check_each_scale<Scalar>(values: &[f32], alpha: f32, beta: f32)
     where
-        Scalar: FloatLike + TestableType + EachScale,
-        <Scalar as EachScale>::Scalar: FloatLike,
+        Scalar: NumberLike + TestableType + EachScale,
+        <Scalar as EachScale>::Scalar: NumberLike,
     {
         let a: Vec<Scalar> = values.iter().map(|&v| Scalar::from_f32(v)).collect();
         let mut result = vec![Scalar::zero(); a.len()];
@@ -2750,15 +2704,15 @@ mod tests {
 
     fn check_each_sum<Scalar>(values_a: &[f32], values_b: &[f32])
     where
-        Scalar: FloatLike + TestableType + EachSum,
+        Scalar: NumberLike + TestableType + EachSum,
     {
         check_each_binary::<Scalar, _>(values_a, values_b, Scalar::each_sum, |a, b| a + b, "each_sum");
     }
 
     fn check_each_blend<Scalar>(values_a: &[f32], values_b: &[f32], alpha: f32, beta: f32)
     where
-        Scalar: FloatLike + TestableType + EachBlend,
-        <Scalar as EachBlend>::Scalar: FloatLike,
+        Scalar: NumberLike + TestableType + EachBlend,
+        <Scalar as EachBlend>::Scalar: NumberLike,
     {
         let a: Vec<Scalar> = values_a.iter().map(|&v| Scalar::from_f32(v)).collect();
         let b: Vec<Scalar> = values_b.iter().map(|&v| Scalar::from_f32(v)).collect();
@@ -2780,15 +2734,15 @@ mod tests {
 
     fn check_each_fma<Scalar>(values_a: &[f32], values_b: &[f32], values_c: &[f32], alpha: f32, beta: f32)
     where
-        Scalar: FloatLike + TestableType + EachFma,
-        <Scalar as EachFma>::Scalar: FloatLike,
+        Scalar: NumberLike + TestableType + EachFMA,
+        <Scalar as EachFMA>::Scalar: NumberLike,
     {
         let a: Vec<Scalar> = values_a.iter().map(|&v| Scalar::from_f32(v)).collect();
         let b: Vec<Scalar> = values_b.iter().map(|&v| Scalar::from_f32(v)).collect();
         let c: Vec<Scalar> = values_c.iter().map(|&v| Scalar::from_f32(v)).collect();
         let mut result = vec![Scalar::zero(); a.len()];
-        let alpha_s = <<Scalar as EachFma>::Scalar>::from_f32(alpha);
-        let beta_s = <<Scalar as EachFma>::Scalar>::from_f32(beta);
+        let alpha_s = <<Scalar as EachFMA>::Scalar>::from_f32(alpha);
+        let beta_s = <<Scalar as EachFMA>::Scalar>::from_f32(beta);
         Scalar::each_fma(&a, &b, &c, alpha_s, beta_s, &mut result).unwrap();
         for (i, r) in result.iter().enumerate() {
             let expected = alpha as f64 * values_a[i] as f64 * values_b[i] as f64 + beta as f64 * values_c[i] as f64;
@@ -2847,7 +2801,7 @@ mod tests {
         let a: Vec<f32> = vec![1.0, 2.0, 3.0];
         let b: Vec<f32> = vec![4.0, 5.0];
         let mut result = vec![0.0f32; a.len()];
-        assert_eq!(f32::each_sum(&a, &b, &mut result), Err(Error::ShapeMismatch { axis: 0, expected: 3, got: 2 }));
+        assert_eq!(status_of(f32::each_sum(&a, &b, &mut result)), Some(Status::UnexpectedDimensions));
     }
 
     #[test]
@@ -3078,7 +3032,7 @@ mod tests {
 
     fn check_swiglu<Scalar>(values: &[f32], with_up: bool)
     where
-        Scalar: FloatLike + TestableType + EachSwiGlu,
+        Scalar: NumberLike + TestableType + EachSwiGLU,
     {
         let rows = 2;
         let gate: Vec<Scalar> = values.iter().map(|&v| Scalar::from_f32(v)).collect();
@@ -3153,7 +3107,7 @@ mod tests {
 
     fn check_rmsnorm<Scalar>(values: &[f32], rows: usize, groups: usize)
     where
-        Scalar: FloatLike + TestableType + EachRmsNorm,
+        Scalar: NumberLike + TestableType + EachRMSNorm,
     {
         let x: Vec<Scalar> = values.iter().map(|&v| Scalar::from_f32(v)).collect();
         let columns = x.len() / rows / groups;
@@ -3215,11 +3169,11 @@ mod tests {
     #[test]
     fn each_verbs_on_a_stream_match() {
         use crate::{
-            Allocator, Global, PackAllocator,
+            Allocator, Global, StreamAllocator,
             capabilities::{Capability, on_first_gpu},
         };
 
-        fn check<Alloc: PackAllocator + Allocator + Copy>(unified: Alloc) {
+        fn check<Alloc: StreamAllocator + Allocator + Copy>(unified: Alloc) {
             let stream = unified.stream();
             let values: Vec<f32> = (0..36).map(|i| ((i % 11) as f32 - 5.0) * 0.375).collect();
             let (mut a, mut b, mut found) = (Vec::new_in(unified), Vec::new_in(unified), Vec::new_in(unified));
@@ -3232,8 +3186,8 @@ mod tests {
             let mut expected = vec![0.0_f32; values.len()];
             // Metal has no scale, blend or FMA kernels, which C reports rather than falling back.
             let metal = stream.capabilities().contains(Capability::Metal);
-            let expect = |queued: Result<(), Error>, found: &[f32], expected: &[f32], tag: &str| match metal {
-                true => assert_eq!(queued, Err(Error::KernelFailed { status: Status::MissingKernel }), "{tag}"),
+            let expect = |queued: Result<()>, found: &[f32], expected: &[f32], tag: &str| match metal {
+                true => assert_eq!(status_of(queued), Some(Status::MissingKernel), "{tag}"),
                 false => {
                     queued.unwrap();
                     assert_slices_close(found, expected, tag);
@@ -3247,7 +3201,7 @@ mod tests {
             let complex = [f16c::from_real_imag(f16::from_f32(1.5), f16::from_f32(-2.0)); 3];
             let (mut complex_found, mut complex_expected) = ([f16c::default(); 3], [f16c::default(); 3]);
             f16c::each_fma(&complex, &complex, &complex, complex[0], complex[1], &mut complex_expected).unwrap();
-            let cpu = CpuStream::default();
+            let cpu = CPUStream::default();
             let (alpha_c, beta_c) = (&complex[0], &complex[1]);
             let queued = cpu.scope(|scope| {
                 f16c::each_fma_on(&complex, &complex, &complex, alpha_c, beta_c, &mut complex_found, scope)

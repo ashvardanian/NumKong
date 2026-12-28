@@ -1243,8 +1243,9 @@ error_stats_t test_shapes_pack_device(pack_size_type_ pack_size, pack_type_ pack
             constexpr std::size_t page = 65536;
             std::size_t const lead = nk::min_of<std::size_t>(
                 page, nk_size_round_up_to_multiple_(device_bytes / 2, nk_default_alignment_k));
-            std::vector<nk::byte_t, nk::aligned_allocator<nk::byte_t, page>> pages(
+            auto [pages, pages_status] = nk::vector<nk::byte_t, nk::heap_allocator<nk::byte_t, page>>::uninitialized(
                 page + nk_size_round_up_to_multiple_(device_bytes, page));
+            if (!stats.expect_status(pages_status)) return stats;
             auto refused_host = make_vector<nk::byte_t>(backend, host_bytes);
             std::memset(refused_host.data(), 0x5A, host_bytes);
             bool registered = false;

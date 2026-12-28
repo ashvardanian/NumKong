@@ -109,9 +109,9 @@
       assertAlmostEqual(numkong.dot(a, b), 32.0, 0.01);
     });
 
-    test("inner product (alias)", () => {
+    test("dot product", () => {
       const a = new Float32Array([1.0, 0.0, 0.0]);
-      assertAlmostEqual(numkong.inner(a, a), 1.0, 0.01);
+      assertAlmostEqual(numkong.dot(a, a), 1.0, 0.01);
     });
 
     test("euclidean distance", () => {

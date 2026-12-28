@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test inner products: nk.inner, nk.dot, nk.vdot.
+"""Test inner products: nk.dot, nk.vdot.
 
 Covers: float64, float32, float16, bfloat16, e4m3, e5m2, e2m3, e3m2, int8, uint8, complex64, complex128.
 Baselines: high-precision Decimal accumulation, NumPy np.inner.
@@ -46,15 +46,15 @@ if numpy_available:
     import numpy as np
 
 
-def baseline_inner(a, b, dtype=None):
-    """Inner product in NumPy, the reference for `nk.inner`."""
+def baseline_dot(a, b, dtype=None):
+    """Inner product in NumPy, the reference for `nk.dot`."""
     return np.inner(a, b)
 
 
-baseline_inner = baseline_inner if numpy_available else None
+baseline_dot = baseline_dot if numpy_available else None
 
 
-def precise_inner(a, b, dtype=None):
+def precise_dot(a, b, dtype=None):
     """High-precision inner product via Python Decimal, exceeding f118 accuracy."""
     with precise_decimal(dtype) as (upcast, _sqrt, _ln):
         total = upcast(0)
@@ -64,11 +64,11 @@ def precise_inner(a, b, dtype=None):
 
 
 KERNELS_DOT: dict[str, tuple[Callable | None, Callable, Callable]] = {
-    "inner": (baseline_inner, nk.inner, precise_inner),
+    "dot": (baseline_dot, nk.dot, precise_dot),
 }
 
 KERNELS_OVERFLOW: dict[str, tuple[Callable | None, Callable]] = {
-    "inner": (baseline_inner, nk.inner),
+    "dot": (baseline_dot, nk.dot),
     "euclidean": (baseline_euclidean, nk.euclidean),
     "sqeuclidean": (baseline_sqeuclidean, nk.sqeuclidean),
     "angular": (baseline_angular, nk.angular),
@@ -92,13 +92,13 @@ KERNELS_OVERFLOW: dict[str, tuple[Callable | None, Callable]] = {
     ],
 )
 @pytest.mark.parametrize("ndim", SETTINGS.dims)
-def test_inner_matches_the_precise_reference(stats, capabilities, ndim: int, dtype: str, np_rng: np.random.Generator):
+def test_dot_matches_the_precise_reference(stats, capabilities, ndim: int, dtype: str, np_rng: np.random.Generator):
     """Inner product of random vectors across all numeric dtypes, verified against high-precision Decimal baseline."""
     a_raw, a_baseline = make_random((ndim,), dtype, np_rng)
     b_raw, b_baseline = make_random((ndim,), dtype, np_rng)
     atol, rtol = tolerances_for_dtype(dtype)
 
-    baseline_kernel, simd_kernel, precise_kernel = KERNELS_DOT["inner"]
+    baseline_kernel, simd_kernel, precise_kernel = KERNELS_DOT["dot"]
 
     # High-precision baseline
     accurate_ns, accurate = timed_call(precise_kernel or baseline_kernel, a_baseline, b_baseline, dtype=dtype)
@@ -113,11 +113,11 @@ def test_inner_matches_the_precise_reference(stats, capabilities, ndim: int, dty
     # SIMD result — pass dtype for exotic types so the kernel knows the storage format
     result_ns, result = timed_call(simd_kernel, a_raw, b_raw, dtype, capabilities=capabilities)
 
-    err_msg = LazyFormat(lambda: f"\ninner({dtype}, ndim={ndim}):\n  Accurate:  {accurate}\n  Got:       {result}")
+    err_msg = LazyFormat(lambda: f"\ndot({dtype}, ndim={ndim}):\n  Accurate:  {accurate}\n  Got:       {result}")
 
     assert_allclose(result, accurate, atol=atol, rtol=rtol, err_msg=err_msg)
     collect_errors(
-        "inner",
+        "dot",
         ndim,
         dtype,
         accurate,
@@ -206,7 +206,7 @@ def test_complex_dot_and_vdot_read_float32_storage_as_complex64(capabilities, nd
 @pytest.mark.repeat(SETTINGS.repetitions)
 @pytest.mark.parametrize("dtype", ["float64", "float32", "float16"])
 @pytest.mark.parametrize("ndim", SETTINGS.dims)
-@pytest.mark.parametrize("metric", ["inner", "euclidean", "sqeuclidean", "angular"])
+@pytest.mark.parametrize("metric", ["dot", "euclidean", "sqeuclidean", "angular"])
 def test_float_kernels_overflow_to_infinity(
     stats, capabilities, ndim: int, dtype: str, metric: str, np_rng: np.random.Generator
 ):
@@ -236,45 +236,45 @@ def test_float_kernels_overflow_to_infinity(
 
 @pytest.mark.parametrize("dtype", ALGEBRAIC_DTYPES)
 @pytest.mark.parametrize("ndim", ALGEBRAIC_NDIMS)
-def test_inner_of_ones_is_the_dimension(capabilities, ndim: int, dtype: str):
-    """inner(ones, ones) should equal n."""
+def test_dot_of_ones_is_the_dimension(capabilities, ndim: int, dtype: str):
+    """dot(ones, ones) should equal n."""
     ones_vector = nk.ones((ndim,), dtype=dtype)
-    result = nk.inner(ones_vector, ones_vector, capabilities=capabilities)
+    result = nk.dot(ones_vector, ones_vector, capabilities=capabilities)
     assert abs(result - ndim) < NUMKONG_ATOL + NUMKONG_RTOL * ndim
 
 
 @pytest.mark.parametrize("dtype", ALGEBRAIC_DTYPES)
 @pytest.mark.parametrize("ndim", ALGEBRAIC_NDIMS)
-def test_inner_of_ones_and_zeros_is_zero(capabilities, ndim: int, dtype: str):
-    """inner(ones, zeros) should equal 0."""
+def test_dot_of_ones_and_zeros_is_zero(capabilities, ndim: int, dtype: str):
+    """dot(ones, zeros) should equal 0."""
     ones_vector = nk.ones((ndim,), dtype=dtype)
     zeros_vector = nk.zeros((ndim,), dtype=dtype)
-    result = nk.inner(ones_vector, zeros_vector, capabilities=capabilities)
+    result = nk.dot(ones_vector, zeros_vector, capabilities=capabilities)
     assert abs(result) < NUMKONG_ATOL
 
 
 @pytest.mark.parametrize("dtype", ALGEBRAIC_DTYPES)
 @pytest.mark.parametrize("ndim", ALGEBRAIC_NDIMS)
-def test_inner_is_commutative(capabilities, ndim: int, dtype: str, rng: random.Random):
-    """Commutativity: inner(a, b) = inner(b, a)."""
+def test_dot_is_commutative(capabilities, ndim: int, dtype: str, rng: random.Random):
+    """Commutativity: dot(a, b) = dot(b, a)."""
     a = make_random_buffer(rng, ndim, dtype)
     b = make_random_buffer(rng, ndim, dtype)
-    ab = nk.inner(a, b, capabilities=capabilities)
-    ba = nk.inner(b, a, capabilities=capabilities)
-    assert abs(ab - ba) < NUMKONG_ATOL, f"inner(a,b)={ab} != inner(b,a)={ba}"
+    ab = nk.dot(a, b, capabilities=capabilities)
+    ba = nk.dot(b, a, capabilities=capabilities)
+    assert abs(ab - ba) < NUMKONG_ATOL, f"dot(a,b)={ab} != dot(b,a)={ba}"
 
 
 @pytest.mark.parametrize("dtype", ALGEBRAIC_DTYPES)
 @pytest.mark.parametrize("ndim", ALGEBRAIC_NDIMS)
-def test_inner_obeys_cauchy_schwarz(capabilities, ndim: int, dtype: str, rng: random.Random):
-    """Cauchy-Schwarz: |inner(a,b)|^2 <= inner(a,a) * inner(b,b)."""
+def test_dot_obeys_cauchy_schwarz(capabilities, ndim: int, dtype: str, rng: random.Random):
+    """Cauchy-Schwarz: |dot(a,b)|^2 <= dot(a,a) * dot(b,b)."""
     a = make_random_buffer(rng, ndim, dtype)
     b = make_random_buffer(rng, ndim, dtype)
-    ab = nk.inner(a, b, capabilities=capabilities)
-    aa = nk.inner(a, a, capabilities=capabilities)
-    bb = nk.inner(b, b, capabilities=capabilities)
+    ab = nk.dot(a, b, capabilities=capabilities)
+    aa = nk.dot(a, a, capabilities=capabilities)
+    bb = nk.dot(b, b, capabilities=capabilities)
     assert ab * ab <= aa * bb + NUMKONG_ATOL, (
-        f"Cauchy-Schwarz violated: |inner(a,b)|²={ab * ab} > inner(a,a)*inner(b,b)={aa * bb}"
+        f"Cauchy-Schwarz violated: |dot(a,b)|²={ab * ab} > dot(a,a)*dot(b,b)={aa * bb}"
     )
 
 
@@ -282,7 +282,7 @@ def test_inner_obeys_cauchy_schwarz(capabilities, ndim: int, dtype: str, rng: ra
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.repeat(SETTINGS.repetitions)
 @pytest.mark.parametrize("ndim", [131072, 262144])
-@pytest.mark.parametrize("metric", ["inner", "euclidean", "sqeuclidean", "angular"])
+@pytest.mark.parametrize("metric", ["dot", "euclidean", "sqeuclidean", "angular"])
 def test_integer_kernels_overflow_to_infinity(stats, capabilities, ndim: int, metric: str):
     """Tests if the integral kernels are capable of detecting overflow yield the same ±inf result,
     as with 2^16 elements accumulating "u32(u16(u8)*u16(u8))+u32" products should overflow and the

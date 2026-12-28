@@ -46,7 +46,6 @@ const CONFIG = {
 const TEST_MATRIX = {
   functions: {
     dot: ["f64", "f32", "bf16", "f16", "e5m2", "e4m3", "e3m2", "e2m3", "i8", "u8"],
-    inner: ["f64", "f32", "bf16", "f16", "e5m2", "e4m3", "e3m2", "e2m3", "i8", "u8"],
     angular: ["f64", "f32", "bf16", "f16", "e5m2", "e4m3", "e3m2", "e2m3", "i8"],
     sqeuclidean: ["f64", "f32", "bf16", "f16", "e5m2", "e4m3", "e3m2", "e2m3", "i8", "u8"],
     euclidean: ["f64", "f32", "bf16", "f16", "e5m2", "e4m3", "e3m2", "e2m3", "i8", "u8"],
@@ -125,7 +124,7 @@ function generateTestData(dtype, length, rng) {
   }
 }
 
-/** Generates positive probability-like data suitable for KLD/JSD. Values are in the [0.1, 1.0]
+/** Generates positive probability-like data for both divergences. Values are in the [0.1, 1.0]
  *  range to avoid precision issues with narrow types. */
 function generateProbabilityData(dtype, length, rng) {
   // Divergences are non-negative only between distributions, so the weights sum to one
@@ -162,7 +161,6 @@ function validateResult(result, funcName, dtype) {
 function validateResultRange(result, funcName, dtype, dimension) {
   switch (funcName) {
     case "dot":
-    case "inner":
       // Dot product range depends on dtype: i8 values go up to 127, u8 up to 255
       const maxElement = dtype === "i8" ? 128 : dtype === "u8" ? 255 : 10;
       assert.ok(
@@ -219,8 +217,6 @@ function validateResultRange(result, funcName, dtype, dimension) {
 const INTEGER_KERNELS = new Set([
   "dot_i8",
   "dot_u8",
-  "inner_i8",
-  "inner_u8",
   "sqeuclidean_i8",
   "sqeuclidean_u8",
   "hamming_u1",
@@ -254,7 +250,7 @@ function testDeterminism(funcName, dtype, dimension) {
 /** Tests commutativity of symmetric functions. */
 function testCommutativity(funcName, dtype, dimension) {
   // Only symmetric functions
-  const symmetric = ["dot", "inner", "sqeuclidean", "euclidean", "hamming", "jaccard"];
+  const symmetric = ["dot", "sqeuclidean", "euclidean", "hamming", "jaccard"];
   if (!symmetric.includes(funcName)) {
     return;
   }
@@ -281,7 +277,6 @@ function testSelfDistance(funcName, dtype, dimension) {
 
   switch (funcName) {
     case "dot":
-    case "inner":
       // dot(a, a) should be positive (sum of squares)
       assert.ok(result >= 0, `${funcName}(${dtype}) with same vector should be non-negative`);
       break;
@@ -326,7 +321,7 @@ console.log(`  - ${TEST_MATRIX.dimensions.length} dimension sizes\n`);
 
 /** Known issues to skip:
  *  - sqeuclidean/euclidean e4m3 below 16 dims: SIMD overread crash in kernel
- *  - kld/jsd f16: precision loss causes NaN/Infinity with test data */
+ *  - kullbackleibler/jensenshannon f16: precision loss causes NaN/Infinity with test data */
 function isKnownBroken(funcName, dtype, dimension) {
   if ((funcName === "sqeuclidean" || funcName === "euclidean") && dtype === "e4m3" && dimension < 16) return true;
   if ((funcName === "kullbackleibler" || funcName === "jensenshannon") && dtype === "f16") return true;

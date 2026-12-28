@@ -224,7 +224,7 @@ def test_dots_symmetric_matches_the_precise_upper_triangle(
     # out= must match the allocated result (upper triangle)
     out_dtype = str(result.dtype)  # kernel output dtype depends on input
     out = nk.zeros((count, count), dtype=out_dtype)
-    assert nk.dots_symmetric_workspace(vectors_raw, dtype=dtype, capabilities=capabilities) == (0, 0, 0)
+    assert nk.dots_symmetric_workspace(vectors_raw, dtype=dtype, capabilities=capabilities) == ((0, 0, 0), (0, 0, 0))
     simd_kernel(vectors_raw, dtype=dtype, out=out, workspace=bytearray(1), capabilities=capabilities)
     out_values = np.asarray(out)
     assert_allclose(out_values[mask], result[mask], atol=1e-10, rtol=1e-10)
@@ -316,7 +316,8 @@ def test_dots_packed_matches_the_precise_matmul(
     out = nk.zeros((rows, columns), dtype=out_dtype)
     workspace = nk.dots_packed_workspace(a_tensor, b_packed, columns=out.shape[1])
     assert isinstance(workspace, nk.Workspace)
-    assert (workspace.fastest_bytes, workspace.smallest_bytes, workspace.bytes_per_slot) == (0, 0, 0)
+    assert isinstance(workspace.device, nk.WorkspaceShape)
+    assert workspace == ((0, 0, 0), (0, 0, 0))
     nk.dots_packed(a_tensor, b_packed, out=out, workspace=bytearray(1))
     assert_allclose(np.asarray(out), result, atol=1e-10, rtol=1e-10)
 
@@ -353,7 +354,7 @@ def test_dots_packed_gradients_match_the_float64_reference(dtype, rows, columns,
 
     fused = np.full((max(rows, columns), 2 * depth + 3), np.nan, dtype=np.float32)
     workspace = nk.dots_packed_gradients_workspace(make_nk(a_raw, dtype), b_transposed, threads=3)
-    assert workspace == (0, 0, 0)
+    assert workspace == ((0, 0, 0), (0, 0, 0))
     a_gradient, b_gradient = nk.dots_packed_gradients(
         make_nk(a_raw, dtype),
         b_transposed,
@@ -412,12 +413,12 @@ def test_gpu_dots_score_alike_on_a_caller_workspace_and_their_own(np_rng: np.ran
         if keywords:
             with pytest.raises(ValueError, match="columns="):
                 query(*operands, capabilities=GPU)
-        scratch = nk.zeros((max(workspace.fastest_bytes, 1),), dtype="uint8").copy(capabilities=GPU)
+        scratch = nk.zeros((max(workspace.device.fastest_bytes, 1),), dtype="uint8").copy(capabilities=GPU)
         outs = [nk.zeros(expected.shape, dtype=expected.dtype).copy(capabilities=GPU) for _ in range(2)]
         kernel(*operands, out=outs[0], workspace=scratch, capabilities=GPU)
         kernel(*operands, out=outs[1], capabilities=GPU)
-        if workspace.smallest_bytes:
-            short = nk.zeros((workspace.smallest_bytes - 1,), dtype="uint8").copy(capabilities=GPU)
+        if workspace.device.smallest_bytes:
+            short = nk.zeros((workspace.device.smallest_bytes - 1,), dtype="uint8").copy(capabilities=GPU)
             with pytest.raises(ValueError, match="workspace needs at least"):
                 kernel(*operands, out=outs[0], workspace=short, capabilities=GPU)
         nk.synchronize(GPU)

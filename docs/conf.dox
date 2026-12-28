@@ -18,7 +18,7 @@ EXCLUDE_SYMBOLS        = *_ nk_cast_serial nk_f32_fma_serial nk_f32_rsqrt_serial
                          nk_gromovwassersteins_*_serial nk_hamming_*_serial nk_hammings_*_serial \
                          nk_hausdorffs_*_serial nk_haversines_*_serial nk_i16_*_serial nk_i32_*_serial \
                          nk_i4x2_*_serial nk_i64_*_serial nk_i8_*_serial nk_jaccard_*_serial \
-                         nk_jaccards_*_serial nk_jsd_*_serial nk_kld_*_serial nk_mahalanobis_*_serial \
+                         nk_jaccards_*_serial nk_jensenshannon_*_serial nk_kullbackleibler_*_serial nk_mahalanobis_*_serial \
                          nk_maxsim_*_serial nk_memory_*_serial nk_memory_*_cuda nk_memory_*_metal \
                          nk_memory_*_rocm nk_nvfp4_*_serial nk_reduce_*_serial nk_rmsds_*_serial \
                          nk_shapes_*_serial nk_sparse_*_serial nk_sqeuclidean_*_serial \

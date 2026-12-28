@@ -1,4 +1,4 @@
-//! Core N-dimensional tensor types and the `TensorRef` / `TensorMut` structural traits.
+//! Core N-dimensional tensor types and the `ReadableTensor` / `WritableTensor` structural traits.
 //!
 //! This module provides:
 //!
@@ -6,13 +6,13 @@
 //! - [`TensorView`]: Immutable view into a tensor
 //! - [`TensorSpan`]: Mutable view into a tensor
 //! - [`Matrix`]: Type alias for 2D tensors
-//! - [`TensorRef`] / [`TensorMut`]: Structural traits implemented by all three above
+//! - [`ReadableTensor`] / [`WritableTensor`]: Structural traits implemented by all three above
 //! - [`Fill`] / [`CopyFrom`]: Container-level traits for in-place fill and copying a slice or
 //!   view into a span
 //!
 //! Operation extension traits live in their respective domain modules so each `<op>.rs` mirrors the
 //! C++ `<op>.hpp` layout:
-//! - [`crate::each`]: `ScaleOps` / `SumOps` / `BlendOps` / `FmaOps` / `TrigSinOps` /
+//! - [`crate::each`]: `ScaleOps` / `SumOps` / `BlendOps` / `FMAOps` / `TrigSinOps` /
 //!   `TrigCosOps` / `TrigAtanOps` / `AllCloseOps`
 //! - [`crate::reduce`]: `MomentsOps` / `MinMaxOps` / `BitwiseReductionsOps`
 //! - [`mod@crate::cast`]: `CastOps` dtype conversions
@@ -37,7 +37,7 @@
 //!
 //! struct MyArena;
 //! unsafe impl Allocator for MyArena {
-//!     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+//!     fn allocate(&self, layout: Layout) -> core::result::Result<NonNull<[u8]>, AllocError> {
 //!         Global.allocate(layout)
 //!     }
 //!     unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
@@ -64,7 +64,7 @@
 //!
 //! Sub-byte element types (`i4x2`, `u4x2`, `u1x8`) pack multiple logical elements per storage byte,
 //! so sub-byte tensors must be accessed via [`Tensor::flat`], [`Tensor::coords`], and the iterator
-//! APIs that yield [`crate::types::DimRef`] / [`crate::types::DimMut`] proxies.
+//! APIs that yield [`crate::types::DimensionRef`] / [`crate::types::DimensionMut`] proxies.
 //!
 //! File: rust/tensor.rs
 //! Author: Ash Vardanian
@@ -83,15 +83,16 @@ use core::{
 
 use crate::{
     capabilities::{
-        BlockAllocator, Capabilities, PackAllocator, Status, StatusCode, nk_capability_t, nk_size_t, nk_status_t,
+        BlockAllocator, Capabilities, Result, Status, StatusCode, StreamAllocator, fail, nk_capability_t, nk_size_t,
+        nk_status_t,
     },
     cast::{CastDType, cast},
     dot::Dot,
-    each::{EachBlend, EachFma, EachScale, EachSum},
+    each::{EachBlend, EachFMA, EachScale, EachSum},
     reduce::{ReduceMinMax, ReduceMoments, SumSqToF64, minmax_strided, moments_strided},
     scalar::Roots,
     trigonometry::{TrigAtan, TrigCos, TrigSin},
-    types::{DType, DimLocation, DimMut, DimRef, FloatConvertible, PlainDType},
+    types::{DType, DimensionLocation, DimensionMut, DimensionRef, FloatConvertible, PlainDType},
     vector::{Vector, VectorIndex},
 };
 
@@ -117,28 +118,30 @@ pub const DEFAULT_ALIGNMENT: usize = 128;
 ///
 /// Every owned allocation in the crate is sized here, so the value-count-to-byte-count multiply is
 /// checked in one place. A `count` that overflows describes an allocation no allocator could ever
-/// satisfy, so it reports [`Error::AllocationFailed`] rather than wrapping into a small request
-/// that the caller would then write past the end of.
-pub(crate) fn layout_for<Scalar>(count: usize) -> Result<core::alloc::Layout, Error> {
-    let bytes = count.checked_mul(core::mem::size_of::<Scalar>()).ok_or(Error::AllocationFailed)?;
+/// satisfy, so it reports [`Status::BadAlloc`] rather than wrapping into a small request that the
+/// caller would then write past the end of.
+pub(crate) fn layout_for<Scalar>(count: usize) -> Result<core::alloc::Layout> {
+    let bytes =
+        count.checked_mul(core::mem::size_of::<Scalar>()).ok_or(fail(Status::BadAlloc, "the size overflows"))?;
     layout_for_bytes(bytes)
 }
 
 /// The byte-granular twin of [`layout_for`], for the packed buffers whose size the C ABI reports in
 /// bytes rather than in typed slots.
-pub(crate) fn layout_for_bytes(bytes: usize) -> Result<core::alloc::Layout, Error> {
-    core::alloc::Layout::from_size_align(bytes, DEFAULT_ALIGNMENT).map_err(|_| Error::AllocationFailed)
+pub(crate) fn layout_for_bytes(bytes: usize) -> Result<core::alloc::Layout> {
+    core::alloc::Layout::from_size_align(bytes, DEFAULT_ALIGNMENT)
+        .map_err(|_| fail(Status::BadAlloc, "no memory for the block"))
 }
 
-/// The logical element count of `shape`, reporting [`Error::AllocationFailed`] on overflow.
+/// The logical element count of `shape`, reporting [`Status::BadAlloc`] on overflow.
 ///
 /// A wrapped product would leave the stored shape and the derived element count disagreeing, so the
 /// per-axis stride arithmetic would index outside the allocation. The empty product of a rank-0
 /// shape is 1 — a rank-0 tensor holds one element.
-pub(crate) fn shape_product(shape: &[usize]) -> Result<usize, Error> {
+pub(crate) fn shape_product(shape: &[usize]) -> Result<usize> {
     let mut total: usize = 1;
     for &extent in shape {
-        total = total.checked_mul(extent).ok_or(Error::AllocationFailed)?;
+        total = total.checked_mul(extent).ok_or(fail(Status::BadAlloc, "the size overflows"))?;
     }
     Ok(total)
 }
@@ -162,7 +165,7 @@ pub(crate) static GLOBAL: Global = Global;
 
 unsafe impl Allocator for Global {
     #[inline]
-    fn allocate(&self, layout: core::alloc::Layout) -> Result<NonNull<[u8]>, AllocError> {
+    fn allocate(&self, layout: core::alloc::Layout) -> core::result::Result<NonNull<[u8]>, AllocError> {
         if layout.size() == 0 {
             return Ok(NonNull::slice_from_raw_parts(
                 NonNull::new(core::ptr::without_provenance_mut(layout.align())).ok_or(AllocError)?,
@@ -185,7 +188,7 @@ unsafe impl Allocator for Global {
     /// The system allocator serves a large request with fresh pages the kernel already zeroed, so
     /// this returns without faulting the whole buffer in.
     #[inline]
-    fn allocate_zeroed(&self, layout: core::alloc::Layout) -> Result<NonNull<[u8]>, AllocError> {
+    fn allocate_zeroed(&self, layout: core::alloc::Layout) -> core::result::Result<NonNull<[u8]>, AllocError> {
         if layout.size() == 0 {
             return Ok(NonNull::slice_from_raw_parts(
                 NonNull::new(core::ptr::without_provenance_mut(layout.align())).ok_or(AllocError)?,
@@ -242,11 +245,11 @@ pub(crate) fn alloc_filled<Scalar: PlainDType, A: Allocator>(
     alloc: &A,
     count: usize,
     value: Scalar,
-) -> Result<(NonNull<Scalar>, usize), Error> {
+) -> Result<(NonNull<Scalar>, usize)> {
     let layout = layout_for::<Scalar>(count)?;
     match repeating_byte(&value) {
         Some(0) => {
-            let block = alloc.allocate_zeroed(layout).map_err(|_| Error::AllocationFailed)?;
+            let block = alloc.allocate_zeroed(layout).map_err(|_| fail(Status::BadAlloc, "no memory for the block"))?;
             Ok((block.cast(), block.len()))
         }
         Some(byte) => {
@@ -273,8 +276,8 @@ pub(crate) fn alloc_filled<Scalar: PlainDType, A: Allocator>(
 /// Callers record that size as their capacity, so the slack an allocator already handed over is
 /// usable rather than discarded. Deallocating with a layout sized anywhere between the request and
 /// the reported size is permitted — see the "Memory fitting" contract on [`Allocator`].
-pub(crate) fn alloc_block<A: Allocator>(alloc: &A, layout: core::alloc::Layout) -> Result<(NonNull<u8>, usize), Error> {
-    let block = alloc.allocate(layout).map_err(|_| Error::AllocationFailed)?;
+pub(crate) fn alloc_block<A: Allocator>(alloc: &A, layout: core::alloc::Layout) -> Result<(NonNull<u8>, usize)> {
+    let block = alloc.allocate(layout).map_err(|_| fail(Status::BadAlloc, "no memory for the block"))?;
     Ok((block.cast(), block.len()))
 }
 
@@ -326,9 +329,9 @@ impl<Alloc: BlockAllocator> PackedBuffer<Alloc> {
         self.data.as_ptr()
     }
 
-    pub(crate) fn packed(&self) -> Result<*const u8, Error> {
+    pub(crate) fn packed(&self) -> Result<*const u8> {
         if self.size == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "empty pack" });
+            return Err(fail(Status::UnexpectedDimensions, "the pack is empty"));
         }
         Ok(self.as_ptr())
     }
@@ -341,7 +344,7 @@ impl<Alloc: BlockAllocator> PackedBuffer<Alloc> {
     /// Make room for a fresh `needed`-byte pack, reusing the allocation when it already fits and
     /// reallocating — discarding the old contents, since packing overwrites — only when it must
     /// grow. Marks the live size and returns the writable base pointer.
-    pub(crate) fn reset_for_pack(&mut self, needed: usize) -> Result<*mut u8, Error> {
+    pub(crate) fn reset_for_pack(&mut self, needed: usize) -> Result<*mut u8> {
         if needed > self.capacity {
             self.grow_to(needed)?;
         }
@@ -352,7 +355,7 @@ impl<Alloc: BlockAllocator> PackedBuffer<Alloc> {
     /// Pre-grow the allocation to at least `needed` bytes, preserving the live bytes, so a later
     /// `reset_for_pack` call stays allocation-free with a stable pointer, doing nothing when the
     /// allocation already fits.
-    pub(crate) fn reserve(&mut self, needed: usize) -> Result<(), Error> {
+    pub(crate) fn reserve(&mut self, needed: usize) -> Result<()> {
         if needed <= self.capacity {
             return Ok(());
         }
@@ -360,7 +363,9 @@ impl<Alloc: BlockAllocator> PackedBuffer<Alloc> {
         // A packed blob is position-independent - every header offset is relative to the base
         // pointer - so the allocator is free to move it.
         let block = match self.capacity {
-            0 => self.alloc.allocate_block(new_layout).map_err(|_| Error::AllocationFailed)?,
+            0 => {
+                self.alloc.allocate_block(new_layout).map_err(|_| fail(Status::BadAlloc, "no memory for the block"))?
+            }
             current => {
                 let old_layout = layout_for_bytes(current)?;
                 // SAFETY: `self.data` is currently allocated from `self.alloc` with `old_layout`,
@@ -374,14 +379,14 @@ impl<Alloc: BlockAllocator> PackedBuffer<Alloc> {
     }
 
     /// Adopt an externally-produced blob by copying `bytes` into a size-exact allocation.
-    pub(crate) fn fill_from_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+    pub(crate) fn fill_from_bytes(&mut self, bytes: &[u8]) -> Result<()> {
         // SAFETY: a slice is valid for its length, and no block of ours overlaps it.
         unsafe { self.fill_from(bytes.as_ptr(), bytes.len()) }
     }
 
     /// # Safety
     /// `source` must be valid for `size` bytes outside this buffer.
-    unsafe fn fill_from(&mut self, source: *const u8, size: usize) -> Result<(), Error> {
+    unsafe fn fill_from(&mut self, source: *const u8, size: usize) -> Result<()> {
         self.clear();
         if size > self.capacity {
             self.grow_to(size)?;
@@ -394,12 +399,14 @@ impl<Alloc: BlockAllocator> PackedBuffer<Alloc> {
     }
 
     /// Grow to exactly `needed` bytes — dealloc old, alloc new; contents are discarded.
-    fn grow_to(&mut self, needed: usize) -> Result<(), Error> {
+    fn grow_to(&mut self, needed: usize) -> Result<()> {
         let (new_data, actual) = match needed {
             0 => (NonNull::dangling(), 0),
             _ => {
-                let block =
-                    self.alloc.allocate_block(layout_for_bytes(needed)?).map_err(|_| Error::AllocationFailed)?;
+                let block = self
+                    .alloc
+                    .allocate_block(layout_for_bytes(needed)?)
+                    .map_err(|_| fail(Status::BadAlloc, "no memory for the block"))?;
                 (block.cast(), block.len())
             }
         };
@@ -425,13 +432,13 @@ impl<Alloc: BlockAllocator> PackedBuffer<Alloc> {
     }
 }
 
-impl<Alloc: PackAllocator> PackedBuffer<Alloc> {
+impl<Alloc: StreamAllocator> PackedBuffer<Alloc> {
     /// The live bytes, refused for kernels of other capabilities than the allocator's stream.
-    pub(crate) fn packed_for(&self, capabilities: Capabilities) -> Result<*const u8, Error> {
+    pub(crate) fn packed_for(&self, capabilities: Capabilities) -> Result<*const u8> {
         let bytes = self.packed()?;
         match self.alloc.stream().capabilities() == capabilities {
             true => Ok(bytes),
-            false => Err(Error::KernelFailed { status: Status::MissingKernel }),
+            false => Err(fail(Status::MissingKernel, "the pack is of other capabilities")),
         }
     }
 }
@@ -445,7 +452,7 @@ impl<Alloc: Allocator> PackedBuffer<Alloc> {
 
 impl<Alloc: BlockAllocator + Clone> PackedBuffer<Alloc> {
     /// Copy the live bytes into a fresh size-exact buffer on the same allocator.
-    pub(crate) fn clone(&self) -> Result<Self, Error> {
+    pub(crate) fn clone(&self) -> Result<Self> {
         let mut cloned = Self::empty_in(self.alloc.clone());
         // SAFETY: the live bytes of this block are valid, and the clone allocates its own.
         unsafe { cloned.fill_from(self.as_ptr(), self.size)? };
@@ -464,117 +471,14 @@ impl<Alloc: BlockAllocator> Drop for PackedBuffer<Alloc> {
 
 // endregion: PackedBuffer
 
-// region: Error Types
-
-/// Every failure a NumKong call reports, from shape checks in this crate to a kernel's status.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Error {
-    /// Memory allocation failed.
-    AllocationFailed,
-    /// Shape mismatch: axis `axis` has size `expected` on one side and `got` on the other.
-    ShapeMismatch {
-        /// Axis that differs.
-        axis: usize,
-        /// Size expected on that axis.
-        expected: usize,
-        /// Size found on that axis.
-        got: usize,
-    },
-    /// Invalid shape specification.
-    InvalidShape {
-        /// Offending axis.
-        axis: usize,
-        /// Size given for that axis.
-        size: usize,
-        /// Why the size is invalid.
-        reason: &'static str,
-    },
-    /// Operation requires contiguous rows but array has non-contiguous rows.
-    NonContiguousRows,
-    /// Expected a specific number of dimensions.
-    DimensionMismatch {
-        /// Number of dimensions expected.
-        expected: usize,
-        /// Number of dimensions found.
-        got: usize,
-    },
-    /// Index out of bounds.
-    IndexOutOfBounds {
-        /// Index given.
-        index: usize,
-        /// Size of the indexed axis.
-        size: usize,
-    },
-    /// Too many dimensions — exceeds MAX_RANK.
-    TooManyRanks {
-        /// Number of dimensions requested.
-        got: usize,
-    },
-    /// A resize would exceed the fixed allocated capacity; grow the buffer via `reserve` first.
-    CapacityExceeded {
-        /// Number of elements requested.
-        requested: usize,
-        /// Number of elements the buffer holds.
-        capacity: usize,
-    },
-    /// Operation not supported for sub-byte types: i4x2, u4x2, u1x8.
-    SubByteUnsupported,
-    /// A kernel refused its operands with this [`Status`], like a matrix packed under other
-    /// capabilities than the current [`crate::Capabilities::enabled_cpu`].
-    KernelFailed {
-        /// Status the kernel returned.
-        status: Status,
-    },
-}
-
-#[cfg(feature = "std")]
-#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
-impl std::error::Error for Error {}
-
-impl core::fmt::Display for Error {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Error::AllocationFailed => write!(f, "memory allocation failed"),
-            Error::ShapeMismatch { axis, expected, got } => {
-                write!(f, "shape mismatch on axis {axis}: expected {expected}, got {got}")
-            }
-            Error::InvalidShape { axis, size, reason } => {
-                write!(f, "invalid shape: axis {axis} has size {size}: {reason}")
-            }
-            Error::NonContiguousRows => {
-                write!(f, "operation requires contiguous rows")
-            }
-            Error::DimensionMismatch { expected, got } => {
-                write!(f, "expected {} dimensions, got {}", expected, got)
-            }
-            Error::IndexOutOfBounds { index, size } => {
-                write!(f, "index {} out of bounds for size {}", index, size)
-            }
-            Error::TooManyRanks { got } => {
-                write!(f, "too many ranks: {}", got)
-            }
-            Error::CapacityExceeded { requested, capacity } => {
-                write!(f, "resize needs {requested} storage values but capacity is {capacity}")
-            }
-            Error::SubByteUnsupported => {
-                write!(f, "operation not supported for sub-byte types")
-            }
-            Error::KernelFailed { status } => write!(f, "kernel failed: {status}"),
-        }
-    }
-}
-
-/// `Ok(())` when a slice kernel's operand of length `got` matches the `expected` one, otherwise a
-/// [`Error::ShapeMismatch`] on axis 0.
-pub(crate) fn check_len(expected: usize, got: usize) -> Result<(), Error> {
+/// `Ok(())` when a slice kernel's operand of length `got` matches the `expected` one, otherwise
+/// [`Status::UnexpectedDimensions`] on axis 0.
+pub(crate) fn check_len(expected: usize, got: usize) -> Result<()> {
     match expected == got {
         true => Ok(()),
-        false => Err(Error::ShapeMismatch { axis: 0, expected, got }),
+        false => Err(fail(Status::UnexpectedDimensions, "the operands must have one length")),
     }
 }
-
-// endregion: Error Types
 
 // region: MinMaxResult
 
@@ -669,7 +573,7 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Drop for Tenso
 impl<Scalar: PlainDType, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Clone this tensor, returning an error on allocation failure.
     #[allow(clippy::should_implement_trait)]
-    pub fn clone(&self) -> Result<Self, Error> {
+    pub fn clone(&self) -> Result<Self> {
         Self::from_slice_in(self.as_slice(), self.shape(), self.alloc.clone())
     }
 }
@@ -683,27 +587,8 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     /// `dimensions_per_value()` packed values.
     ///
     /// Returns `Err` if allocation fails or shape is invalid.
-    pub fn full_in(shape: &[usize], value: Scalar, alloc: Alloc) -> Result<Self, Error> {
-        if shape.len() > MAX_RANK {
-            return Err(Error::TooManyRanks { got: shape.len() });
-        }
-
-        let total: usize = shape_product(shape)?;
-        if total == 0
-            && let Some(axis) = shape.iter().position(|&d| d == 0)
-        {
-            return Err(Error::InvalidShape { axis, size: 0, reason: "zero-sized dimension" });
-        }
-
-        let dims_per_value = Scalar::dimensions_per_value();
-        if dims_per_value > 1 && !shape.is_empty() && !shape[shape.len() - 1].is_multiple_of(dims_per_value) {
-            return Err(Error::InvalidShape {
-                axis: shape.len() - 1,
-                size: shape[shape.len() - 1],
-                reason: "innermost dimension must be divisible by dimensions_per_value()",
-            });
-        }
-        let storage_count = if dims_per_value == 1 { total } else { total / dims_per_value };
+    pub fn full_in(shape: &[usize], value: Scalar, alloc: Alloc) -> Result<Self> {
+        let storage_count = Self::shape_storage_count(shape)?;
 
         // Allocate a SIMD-aligned buffer and initialize every storage element
         let (data, capacity) = if storage_count == 0 {
@@ -718,7 +603,7 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
         shape_arr[..shape.len()].copy_from_slice(shape);
 
         let mut strides_arr = [0isize; MAX_RANK];
-        Self::compute_strides_into(shape, dims_per_value, &mut strides_arr);
+        Self::compute_strides_into(shape, Scalar::dimensions_per_value(), &mut strides_arr);
 
         Ok(Self { data, shape: shape_arr, strides: strides_arr, ndim: shape.len(), capacity, alloc })
     }
@@ -726,7 +611,7 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     /// Creates a zero-initialized Tensor using a custom allocator.
     ///
     /// Returns `Err` if allocation fails or shape is invalid.
-    pub fn zeros_in(shape: &[usize], alloc: Alloc) -> Result<Self, Error>
+    pub fn zeros_in(shape: &[usize], alloc: Alloc) -> Result<Self>
     where
         Scalar: Default,
     {
@@ -736,7 +621,7 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     /// Creates a Tensor filled with ones using a custom allocator.
     ///
     /// Returns `Err` if allocation fails or shape is invalid.
-    pub fn ones_in(shape: &[usize], alloc: Alloc) -> Result<Self, Error>
+    pub fn ones_in(shape: &[usize], alloc: Alloc) -> Result<Self>
     where
         Scalar: crate::types::NumberLike,
     {
@@ -748,27 +633,8 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     /// # Safety
     /// The returned tensor's contents are uninitialized; reading before writing is undefined
     /// behavior.
-    pub unsafe fn uninitialized_in(shape: &[usize], alloc: Alloc) -> Result<Self, Error> {
-        if shape.len() > MAX_RANK {
-            return Err(Error::TooManyRanks { got: shape.len() });
-        }
-
-        let total: usize = shape_product(shape)?;
-        if total == 0
-            && let Some(axis) = shape.iter().position(|&d| d == 0)
-        {
-            return Err(Error::InvalidShape { axis, size: 0, reason: "zero-sized dimension" });
-        }
-
-        let dims_per_value = Scalar::dimensions_per_value();
-        if dims_per_value > 1 && !shape.is_empty() && !shape[shape.len() - 1].is_multiple_of(dims_per_value) {
-            return Err(Error::InvalidShape {
-                axis: shape.len() - 1,
-                size: shape[shape.len() - 1],
-                reason: "innermost dimension must be divisible by dimensions_per_value()",
-            });
-        }
-        let storage_count = if dims_per_value == 1 { total } else { total / dims_per_value };
+    pub unsafe fn uninitialized_in(shape: &[usize], alloc: Alloc) -> Result<Self> {
+        let storage_count = Self::shape_storage_count(shape)?;
 
         let (data, capacity) = if storage_count == 0 {
             (NonNull::dangling(), 0)
@@ -783,7 +649,7 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
         shape_arr[..shape.len()].copy_from_slice(shape);
 
         let mut strides_arr = [0isize; MAX_RANK];
-        Self::compute_strides_into(shape, dims_per_value, &mut strides_arr);
+        Self::compute_strides_into(shape, Scalar::dimensions_per_value(), &mut strides_arr);
 
         Ok(Self { data, shape: shape_arr, strides: strides_arr, ndim: shape.len(), capacity, alloc })
     }
@@ -793,23 +659,19 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     /// The `shape` specifies logical dimensions. For sub-byte types, the `data` slice holds
     /// `shape.product()` divided by `dimensions_per_value()` storage values; for normal types,
     /// `data.len()` equals `shape.product()`.
-    pub fn from_slice_in(data: &[Scalar], shape: &[usize], alloc: Alloc) -> Result<Self, Error> {
+    pub fn from_slice_in(data: &[Scalar], shape: &[usize], alloc: Alloc) -> Result<Self> {
         if shape.len() > MAX_RANK {
-            return Err(Error::TooManyRanks { got: shape.len() });
+            return Err(fail(Status::UnexpectedDimensions, "the shape has too many axes"));
         }
 
         let total: usize = shape_product(shape)?;
         let dims_per_value = Scalar::dimensions_per_value();
         if dims_per_value > 1 && !shape.is_empty() && !shape[shape.len() - 1].is_multiple_of(dims_per_value) {
-            return Err(Error::InvalidShape {
-                axis: shape.len() - 1,
-                size: shape[shape.len() - 1],
-                reason: "innermost dimension must be divisible by dimensions_per_value()",
-            });
+            return Err(fail(Status::UnexpectedDimensions, "the last axis must fill whole values"));
         }
         let expected_storage = if dims_per_value == 1 { total } else { total / dims_per_value };
         if data.len() != expected_storage {
-            return Err(Error::ShapeMismatch { axis: 0, expected: expected_storage, got: data.len() });
+            return Err(fail(Status::UnexpectedDimensions, "the data must hold exactly the values of the shape"));
         }
 
         // Allocate SIMD-aligned buffer and copy using our allocator
@@ -839,17 +701,17 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
 
     /// Creates a Tensor from per-dimension `f32` values using a custom allocator.
     ///
-    /// Each `f32` is converted through `FloatConvertible::DimScalar::from_f32` before storage, so
-    /// this works for full-byte types (`f16`, `bf16`, `i8`, …) and sub-byte types (`i4x2`, `u4x2`,
-    /// `u1x8`) alike. The length of `scalars` must equal the product of `shape`.
-    pub fn from_scalars_in(scalars: &[f32], shape: &[usize], alloc: Alloc) -> Result<Self, Error>
+    /// Each `f32` is converted through `FloatConvertible::DimensionScalar::from_f32` before
+    /// storage, so this works for full-byte types (`f16`, `bf16`, `i8`, …) and sub-byte types
+    /// (`i4x2`, `u4x2`, `u1x8`) alike. The length of `scalars` must equal the product of `shape`.
+    pub fn from_scalars_in(scalars: &[f32], shape: &[usize], alloc: Alloc) -> Result<Self>
     where
         Scalar: FloatConvertible,
         Alloc: Clone,
     {
         let total: usize = shape_product(shape)?;
         if scalars.len() != total {
-            return Err(Error::ShapeMismatch { axis: 0, expected: total, got: scalars.len() });
+            return Err(fail(Status::UnexpectedDimensions, "the values must fill the shape"));
         }
         // Pack through a Vector so sub-byte types round-trip via `set`.
         let flat = Vector::<Scalar, Alloc>::from_scalars_in(scalars, alloc.clone())?;
@@ -860,23 +722,23 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
         Ok(tensor)
     }
 
-    /// Creates a Tensor from per-dimension `DimScalar` values using a custom allocator.
+    /// Creates a Tensor from per-dimension `DimensionScalar` values using a custom allocator.
     ///
     /// Each element of `dim_values` represents one logical dimension; for sub-byte types the values
     /// are packed into their storage representation. The length of `dim_values` must equal the
     /// product of `shape`.
     pub fn from_dims_in(
-        dim_values: &[<Scalar as FloatConvertible>::DimScalar],
+        dim_values: &[<Scalar as FloatConvertible>::DimensionScalar],
         shape: &[usize],
         alloc: Alloc,
-    ) -> Result<Self, Error>
+    ) -> Result<Self>
     where
         Scalar: FloatConvertible,
         Alloc: Clone,
     {
         let total: usize = shape_product(shape)?;
         if dim_values.len() != total {
-            return Err(Error::ShapeMismatch { axis: 0, expected: total, got: dim_values.len() });
+            return Err(fail(Status::UnexpectedDimensions, "the values must fill the shape"));
         }
         let flat = Vector::<Scalar, Alloc>::from_dims_in(dim_values, alloc.clone())?;
         let mut tensor = Self::zeros_in(shape, alloc)?;
@@ -919,13 +781,13 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     /// Convert a 1D contiguous tensor into a [`Vector`], transferring ownership without copying.
     ///
     /// Returns an error if the tensor is not 1D or not contiguous.
-    pub fn into_vector(self) -> Result<Vector<Scalar, Alloc>, Error> {
+    pub fn into_vector(self) -> Result<Vector<Scalar, Alloc>> {
         if self.ndim != 1 {
-            return Err(Error::DimensionMismatch { expected: 1, got: self.ndim });
+            return Err(fail(Status::UnexpectedDimensions, "only a tensor of rank 1 is a vector"));
         }
         let expected_stride = core::mem::size_of::<Scalar>() as isize;
         if self.strides[0] != expected_stride {
-            return Err(Error::NonContiguousRows);
+            return Err(fail(Status::UnexpectedDimensions, "the rows must be contiguous"));
         }
         let dims = self.shape[0];
         let data = self.data;
@@ -975,21 +837,17 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
         self.capacity
     }
 
-    /// Validate `shape` and return its packed storage-value count (shared by resize/reserve).
-    fn shape_storage_count(shape: &[usize]) -> Result<usize, Error> {
+    /// Validate `shape` and return its packed storage-value count.
+    fn shape_storage_count(shape: &[usize]) -> Result<usize> {
         if shape.len() > MAX_RANK {
-            return Err(Error::TooManyRanks { got: shape.len() });
+            return Err(fail(Status::UnexpectedDimensions, "the shape has too many axes"));
         }
-        if let Some(axis) = shape.iter().position(|&d| d == 0) {
-            return Err(Error::InvalidShape { axis, size: 0, reason: "zero-sized dimension" });
+        if shape.contains(&0) {
+            return Err(fail(Status::UnexpectedDimensions, "the shape has a zero-sized axis"));
         }
         let dims_per_value = Scalar::dimensions_per_value();
         if dims_per_value > 1 && !shape.is_empty() && !shape[shape.len() - 1].is_multiple_of(dims_per_value) {
-            return Err(Error::InvalidShape {
-                axis: shape.len() - 1,
-                size: shape[shape.len() - 1],
-                reason: "innermost dimension must be divisible by dimensions_per_value()",
-            });
+            return Err(fail(Status::UnexpectedDimensions, "the last axis must fill whole values"));
         }
         let total: usize = shape_product(shape)?;
         Ok(if dims_per_value == 1 { total } else { total / dims_per_value })
@@ -998,7 +856,7 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     /// Resize in place to `new_shape` without moving storage.
     ///
     /// Succeeds only when the packed storage fits `capacity()`, so `as_ptr()` stays stable — call
-    /// [`reserve`](Self::reserve) first to grow. Returns [`Error::CapacityExceeded`] when it
+    /// [`reserve`](Self::reserve) first to grow. Returns [`Status::UnexpectedDimensions`] when it
     /// would overflow or hits a shape error, leaving the tensor unchanged.
     ///
     /// # Example
@@ -1007,10 +865,10 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     /// t.resize(&[4, 4])?;                         // shrink within capacity; as_ptr() unchanged
     /// assert!(t.resize(&[9, 8]).is_err());        // beyond capacity
     /// ```
-    pub fn resize(&mut self, new_shape: &[usize]) -> Result<(), Error> {
+    pub fn resize(&mut self, new_shape: &[usize]) -> Result<()> {
         let storage_count = Self::shape_storage_count(new_shape)?;
         if storage_count > self.capacity {
-            return Err(Error::CapacityExceeded { requested: storage_count, capacity: self.capacity });
+            return Err(fail(Status::UnexpectedDimensions, "the capacity is too small, so reserve first"));
         }
         let mut shape_arr = [0usize; MAX_RANK];
         shape_arr[..new_shape.len()].copy_from_slice(new_shape);
@@ -1024,8 +882,8 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
 
     /// Grow the allocated `capacity()` to hold at least `new_shape`, reallocating and copying the
     /// live elements if needed. A no-op when already large enough. Unlike [`resize`](Self::resize)
-    /// it may move storage. Returns [`Error::AllocationFailed`] on failure, leaving it unchanged.
-    pub fn reserve(&mut self, new_shape: &[usize]) -> Result<(), Error> {
+    /// it may move storage. Returns [`Status::BadAlloc`] on failure, leaving it unchanged.
+    pub fn reserve(&mut self, new_shape: &[usize]) -> Result<()> {
         let needed = Self::shape_storage_count(new_shape)?;
         if needed <= self.capacity {
             return Ok(());
@@ -1042,7 +900,7 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
                 unsafe { self.alloc.grow(self.data.cast(), old_layout, new_layout) }
             }
         }
-        .map_err(|_| Error::AllocationFailed)?;
+        .map_err(|_| fail(Status::BadAlloc, "no memory for the block"))?;
         self.data = block.cast();
         self.capacity = block.len() / core::mem::size_of::<Scalar>();
         Ok(())
@@ -1130,19 +988,19 @@ impl<Scalar: PlainDType + Clone, const MAX_RANK: usize> Tensor<Scalar, Global, M
     /// # Examples
     ///
     /// ```rust,no_run
-    /// use numkong::tensor::{Tensor, TensorRef};
+    /// use numkong::tensor::{Tensor, ReadableTensor};
     ///
     /// let zeros = Tensor::<f32>::full(&[2, 3], 0.0).unwrap();
     /// assert_eq!(zeros.shape(), &[2, 3]);
     /// assert_eq!(zeros.numel(), 6);
     /// assert!(zeros.as_slice().iter().all(|&v| v == 0.0));
     /// ```
-    pub fn full(shape: &[usize], value: Scalar) -> Result<Self, Error> {
+    pub fn full(shape: &[usize], value: Scalar) -> Result<Self> {
         Self::full_in(shape, value, Global)
     }
 
     /// Creates a zero-initialized Tensor using the global allocator.
-    pub fn zeros(shape: &[usize]) -> Result<Self, Error>
+    pub fn zeros(shape: &[usize]) -> Result<Self>
     where
         Scalar: Default,
     {
@@ -1150,7 +1008,7 @@ impl<Scalar: PlainDType + Clone, const MAX_RANK: usize> Tensor<Scalar, Global, M
     }
 
     /// Creates a Tensor filled with ones using the global allocator.
-    pub fn ones(shape: &[usize]) -> Result<Self, Error>
+    pub fn ones(shape: &[usize]) -> Result<Self>
     where
         Scalar: crate::types::NumberLike,
     {
@@ -1162,33 +1020,33 @@ impl<Scalar: PlainDType + Clone, const MAX_RANK: usize> Tensor<Scalar, Global, M
     /// # Safety
     /// The returned tensor's contents are uninitialized; reading before writing is undefined
     /// behavior.
-    pub unsafe fn uninitialized(shape: &[usize]) -> Result<Self, Error> {
+    pub unsafe fn uninitialized(shape: &[usize]) -> Result<Self> {
         unsafe { Self::uninitialized_in(shape, Global) }
     }
 
     /// Creates a Tensor from existing slice data using the global allocator.
     ///
     /// Returns `Err` if shape doesn't match data length or allocation fails.
-    pub fn from_slice(data: &[Scalar], shape: &[usize]) -> Result<Self, Error> {
+    pub fn from_slice(data: &[Scalar], shape: &[usize]) -> Result<Self> {
         Self::from_slice_in(data, shape, Global)
     }
 
     /// Creates a Tensor from per-dimension `f32` values using the global allocator.
     ///
-    /// Each `f32` is converted through `FloatConvertible::DimScalar::from_f32` before storage. The
-    /// length of `scalars` must equal the product of `shape`.
-    pub fn from_scalars(scalars: &[f32], shape: &[usize]) -> Result<Self, Error>
+    /// Each `f32` is converted through `FloatConvertible::DimensionScalar::from_f32` before
+    /// storage. The length of `scalars` must equal the product of `shape`.
+    pub fn from_scalars(scalars: &[f32], shape: &[usize]) -> Result<Self>
     where
         Scalar: FloatConvertible,
     {
         Self::from_scalars_in(scalars, shape, Global)
     }
 
-    /// Creates a Tensor from per-dimension `DimScalar` values using the global allocator.
+    /// Creates a Tensor from per-dimension `DimensionScalar` values using the global allocator.
     ///
     /// Each element of `dim_values` represents one logical dimension. The length of `dim_values`
     /// must equal the product of `shape`.
-    pub fn from_dims(dim_values: &[<Scalar as FloatConvertible>::DimScalar], shape: &[usize]) -> Result<Self, Error>
+    pub fn from_dims(dim_values: &[<Scalar as FloatConvertible>::DimensionScalar], shape: &[usize]) -> Result<Self>
     where
         Scalar: FloatConvertible,
     {
@@ -1279,13 +1137,13 @@ impl RangeStep {
 /// Resolve a signed index against a dimension size. Negative values wrap from the end: `-1` →
 /// `dim_size - 1`, `-2` → `dim_size - 2`, etc.
 #[inline(always)]
-fn resolve_signed_(index: isize, dim_size: usize) -> Result<usize, Error> {
+fn resolve_signed_(index: isize, dim_size: usize) -> Result<usize> {
     if index >= 0 {
         Ok(index as usize)
     } else {
         dim_size
             .checked_sub(index.unsigned_abs())
-            .ok_or(Error::IndexOutOfBounds { index: index.unsigned_abs(), size: dim_size })
+            .ok_or(fail(Status::UnexpectedDimensions, "the index is out of bounds"))
     }
 }
 
@@ -1315,7 +1173,7 @@ pub trait SliceArg {
         out_strides: &mut [isize],
         new_ndim: &mut usize,
         offset: &mut isize,
-    ) -> Result<(), Error>;
+    ) -> Result<()>;
 }
 
 impl SliceArg for core::ops::RangeFull {
@@ -1328,7 +1186,7 @@ impl SliceArg for core::ops::RangeFull {
         out_strides: &mut [isize],
         new_ndim: &mut usize,
         _offset: &mut isize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         out_shape[*new_ndim] = dim_size;
         out_strides[*new_ndim] = dim_stride;
         *new_ndim += 1;
@@ -1346,9 +1204,9 @@ impl SliceArg for usize {
         _out_strides: &mut [isize],
         _new_ndim: &mut usize,
         offset: &mut isize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         if self >= dim_size {
-            return Err(Error::IndexOutOfBounds { index: self, size: dim_size });
+            return Err(fail(Status::UnexpectedDimensions, "the index is out of bounds"));
         }
         *offset += self as isize * dim_stride;
         Ok(())
@@ -1365,7 +1223,7 @@ impl SliceArg for isize {
         out_strides: &mut [isize],
         new_ndim: &mut usize,
         offset: &mut isize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         resolve_signed_(self, dim_size)?.apply(dim_size, dim_stride, out_shape, out_strides, new_ndim, offset)
     }
 }
@@ -1380,9 +1238,9 @@ impl SliceArg for core::ops::Range<usize> {
         out_strides: &mut [isize],
         new_ndim: &mut usize,
         offset: &mut isize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         if self.start > self.end || self.end > dim_size {
-            return Err(Error::IndexOutOfBounds { index: self.end, size: dim_size });
+            return Err(fail(Status::UnexpectedDimensions, "the range is out of bounds"));
         }
         out_shape[*new_ndim] = self.end - self.start;
         out_strides[*new_ndim] = dim_stride;
@@ -1402,7 +1260,7 @@ impl SliceArg for core::ops::Range<isize> {
         out_strides: &mut [isize],
         new_ndim: &mut usize,
         offset: &mut isize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         let start = resolve_signed_(self.start, dim_size)?;
         let end = resolve_signed_(self.end, dim_size)?;
         (start..end).apply(dim_size, dim_stride, out_shape, out_strides, new_ndim, offset)
@@ -1419,7 +1277,7 @@ impl SliceArg for core::ops::RangeTo<usize> {
         out_strides: &mut [isize],
         new_ndim: &mut usize,
         offset: &mut isize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         (0..self.end).apply(dim_size, dim_stride, out_shape, out_strides, new_ndim, offset)
     }
 }
@@ -1434,7 +1292,7 @@ impl SliceArg for core::ops::RangeTo<isize> {
         out_strides: &mut [isize],
         new_ndim: &mut usize,
         offset: &mut isize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         let end = resolve_signed_(self.end, dim_size)?;
         (0..end).apply(dim_size, dim_stride, out_shape, out_strides, new_ndim, offset)
     }
@@ -1450,7 +1308,7 @@ impl SliceArg for core::ops::RangeFrom<usize> {
         out_strides: &mut [isize],
         new_ndim: &mut usize,
         offset: &mut isize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         (self.start..dim_size).apply(dim_size, dim_stride, out_shape, out_strides, new_ndim, offset)
     }
 }
@@ -1465,7 +1323,7 @@ impl SliceArg for core::ops::RangeFrom<isize> {
         out_strides: &mut [isize],
         new_ndim: &mut usize,
         offset: &mut isize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         let start = resolve_signed_(self.start, dim_size)?;
         (start..dim_size).apply(dim_size, dim_stride, out_shape, out_strides, new_ndim, offset)
     }
@@ -1481,7 +1339,7 @@ impl SliceArg for core::ops::RangeInclusive<usize> {
         out_strides: &mut [isize],
         new_ndim: &mut usize,
         offset: &mut isize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         let start = *self.start();
         let end = self.end().saturating_add(1);
         (start..end).apply(dim_size, dim_stride, out_shape, out_strides, new_ndim, offset)
@@ -1498,7 +1356,7 @@ impl SliceArg for core::ops::RangeInclusive<isize> {
         out_strides: &mut [isize],
         new_ndim: &mut usize,
         offset: &mut isize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         let start = resolve_signed_(*self.start(), dim_size)?;
         let end = resolve_signed_(*self.end(), dim_size)?.saturating_add(1);
         (start..end).apply(dim_size, dim_stride, out_shape, out_strides, new_ndim, offset)
@@ -1515,15 +1373,12 @@ impl SliceArg for RangeStep {
         out_strides: &mut [isize],
         new_ndim: &mut usize,
         offset: &mut isize,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         if self.start >= dim_size || (self.end > dim_size && self.step > 0) {
-            return Err(Error::IndexOutOfBounds {
-                index: if self.start >= dim_size { self.start } else { self.end },
-                size: dim_size,
-            });
+            return Err(fail(Status::UnexpectedDimensions, "the range is out of bounds"));
         }
         if self.step == 0 {
-            return Err(Error::InvalidShape { axis: 0, size: 0, reason: "step cannot be zero" });
+            return Err(fail(Status::UnexpectedDimensions, "the step must not be zero"));
         }
         let count = if self.step > 0 {
             self.end.saturating_sub(self.start).div_ceil(self.step as usize)
@@ -1539,7 +1394,7 @@ impl SliceArg for RangeStep {
     }
 }
 
-type LayoutResult<const MAX_RANK: usize> = Result<([usize; MAX_RANK], [isize; MAX_RANK], usize, isize, usize), Error>;
+type LayoutResult<const MAX_RANK: usize> = Result<([usize; MAX_RANK], [isize; MAX_RANK], usize, isize, usize)>;
 
 /// Computes the full slice layout from shape, strides, and ndim.
 ///
@@ -1596,10 +1451,10 @@ impl<Axis0: SliceArg> SliceSpec for (Axis0,) {
         // against a stride spanning a whole storage value. Use the `&[SliceRange]` form, which
         // permits the representable sub-byte case of taking that axis whole.
         if dims_per_value > 1 {
-            return Err(Error::SubByteUnsupported);
+            return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
         }
         if ndim != 1 {
-            return Err(Error::DimensionMismatch { expected: 1, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut sliced_shape = [0usize; MAX_RANK];
         let mut sliced_strides = [0isize; MAX_RANK];
@@ -1629,10 +1484,10 @@ impl<Axis0: SliceArg, Axis1: SliceArg> SliceSpec for (Axis0, Axis1) {
         // against a stride spanning a whole storage value. Use the `&[SliceRange]` form, which
         // permits the representable sub-byte case of taking that axis whole.
         if dims_per_value > 1 {
-            return Err(Error::SubByteUnsupported);
+            return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
         }
         if ndim != 2 {
-            return Err(Error::DimensionMismatch { expected: 2, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut sliced_shape = [0usize; MAX_RANK];
         let mut sliced_strides = [0isize; MAX_RANK];
@@ -1670,10 +1525,10 @@ impl<Axis0: SliceArg, Axis1: SliceArg, Axis2: SliceArg> SliceSpec for (Axis0, Ax
         // against a stride spanning a whole storage value. Use the `&[SliceRange]` form, which
         // permits the representable sub-byte case of taking that axis whole.
         if dims_per_value > 1 {
-            return Err(Error::SubByteUnsupported);
+            return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
         }
         if ndim != 3 {
-            return Err(Error::DimensionMismatch { expected: 3, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut sliced_shape = [0usize; MAX_RANK];
         let mut sliced_strides = [0isize; MAX_RANK];
@@ -1719,10 +1574,10 @@ impl<Axis0: SliceArg, Axis1: SliceArg, Axis2: SliceArg, Axis3: SliceArg> SliceSp
         // against a stride spanning a whole storage value. Use the `&[SliceRange]` form, which
         // permits the representable sub-byte case of taking that axis whole.
         if dims_per_value > 1 {
-            return Err(Error::SubByteUnsupported);
+            return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
         }
         if ndim != 4 {
-            return Err(Error::DimensionMismatch { expected: 4, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut sliced_shape = [0usize; MAX_RANK];
         let mut sliced_strides = [0isize; MAX_RANK];
@@ -1778,10 +1633,10 @@ impl<Axis0: SliceArg, Axis1: SliceArg, Axis2: SliceArg, Axis3: SliceArg, Axis4: 
         // against a stride spanning a whole storage value. Use the `&[SliceRange]` form, which
         // permits the representable sub-byte case of taking that axis whole.
         if dims_per_value > 1 {
-            return Err(Error::SubByteUnsupported);
+            return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
         }
         if ndim != 5 {
-            return Err(Error::DimensionMismatch { expected: 5, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut sliced_shape = [0usize; MAX_RANK];
         let mut sliced_strides = [0isize; MAX_RANK];
@@ -1845,10 +1700,10 @@ impl<Axis0: SliceArg, Axis1: SliceArg, Axis2: SliceArg, Axis3: SliceArg, Axis4: 
         // against a stride spanning a whole storage value. Use the `&[SliceRange]` form, which
         // permits the representable sub-byte case of taking that axis whole.
         if dims_per_value > 1 {
-            return Err(Error::SubByteUnsupported);
+            return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
         }
         if ndim != 6 {
-            return Err(Error::DimensionMismatch { expected: 6, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut sliced_shape = [0usize; MAX_RANK];
         let mut sliced_strides = [0isize; MAX_RANK];
@@ -1927,10 +1782,10 @@ impl<
         // against a stride spanning a whole storage value. Use the `&[SliceRange]` form, which
         // permits the representable sub-byte case of taking that axis whole.
         if dims_per_value > 1 {
-            return Err(Error::SubByteUnsupported);
+            return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
         }
         if ndim != 7 {
-            return Err(Error::DimensionMismatch { expected: 7, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut sliced_shape = [0usize; MAX_RANK];
         let mut sliced_strides = [0isize; MAX_RANK];
@@ -2018,10 +1873,10 @@ impl<
         // against a stride spanning a whole storage value. Use the `&[SliceRange]` form, which
         // permits the representable sub-byte case of taking that axis whole.
         if dims_per_value > 1 {
-            return Err(Error::SubByteUnsupported);
+            return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
         }
         if ndim != 8 {
-            return Err(Error::DimensionMismatch { expected: 8, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut sliced_shape = [0usize; MAX_RANK];
         let mut sliced_strides = [0isize; MAX_RANK];
@@ -2101,20 +1956,15 @@ impl<
 pub trait TensorCoordinates {
     const ARITY: usize;
 
-    fn resolve<const MAX_RANK: usize>(self, shape: &[usize; MAX_RANK], ndim: usize)
-    -> Result<[usize; MAX_RANK], Error>;
+    fn resolve<const MAX_RANK: usize>(self, shape: &[usize; MAX_RANK], ndim: usize) -> Result<[usize; MAX_RANK]>;
 }
 
 impl<I0: VectorIndex, I1: VectorIndex> TensorCoordinates for (I0, I1) {
     const ARITY: usize = 2;
 
-    fn resolve<const MAX_RANK: usize>(
-        self,
-        shape: &[usize; MAX_RANK],
-        ndim: usize,
-    ) -> Result<[usize; MAX_RANK], Error> {
+    fn resolve<const MAX_RANK: usize>(self, shape: &[usize; MAX_RANK], ndim: usize) -> Result<[usize; MAX_RANK]> {
         if ndim != Self::ARITY {
-            return Err(Error::DimensionMismatch { expected: Self::ARITY, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut resolved = [0usize; MAX_RANK];
         resolved[0] = resolve_index_for_size_(self.0, shape[0])?;
@@ -2126,13 +1976,9 @@ impl<I0: VectorIndex, I1: VectorIndex> TensorCoordinates for (I0, I1) {
 impl<I0: VectorIndex, I1: VectorIndex, I2: VectorIndex> TensorCoordinates for (I0, I1, I2) {
     const ARITY: usize = 3;
 
-    fn resolve<const MAX_RANK: usize>(
-        self,
-        shape: &[usize; MAX_RANK],
-        ndim: usize,
-    ) -> Result<[usize; MAX_RANK], Error> {
+    fn resolve<const MAX_RANK: usize>(self, shape: &[usize; MAX_RANK], ndim: usize) -> Result<[usize; MAX_RANK]> {
         if ndim != Self::ARITY {
-            return Err(Error::DimensionMismatch { expected: Self::ARITY, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut resolved = [0usize; MAX_RANK];
         resolved[0] = resolve_index_for_size_(self.0, shape[0])?;
@@ -2145,13 +1991,9 @@ impl<I0: VectorIndex, I1: VectorIndex, I2: VectorIndex> TensorCoordinates for (I
 impl<I0: VectorIndex, I1: VectorIndex, I2: VectorIndex, I3: VectorIndex> TensorCoordinates for (I0, I1, I2, I3) {
     const ARITY: usize = 4;
 
-    fn resolve<const MAX_RANK: usize>(
-        self,
-        shape: &[usize; MAX_RANK],
-        ndim: usize,
-    ) -> Result<[usize; MAX_RANK], Error> {
+    fn resolve<const MAX_RANK: usize>(self, shape: &[usize; MAX_RANK], ndim: usize) -> Result<[usize; MAX_RANK]> {
         if ndim != Self::ARITY {
-            return Err(Error::DimensionMismatch { expected: Self::ARITY, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut resolved = [0usize; MAX_RANK];
         resolved[0] = resolve_index_for_size_(self.0, shape[0])?;
@@ -2167,13 +2009,9 @@ impl<I0: VectorIndex, I1: VectorIndex, I2: VectorIndex, I3: VectorIndex, I4: Vec
 {
     const ARITY: usize = 5;
 
-    fn resolve<const MAX_RANK: usize>(
-        self,
-        shape: &[usize; MAX_RANK],
-        ndim: usize,
-    ) -> Result<[usize; MAX_RANK], Error> {
+    fn resolve<const MAX_RANK: usize>(self, shape: &[usize; MAX_RANK], ndim: usize) -> Result<[usize; MAX_RANK]> {
         if ndim != Self::ARITY {
-            return Err(Error::DimensionMismatch { expected: Self::ARITY, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut resolved = [0usize; MAX_RANK];
         resolved[0] = resolve_index_for_size_(self.0, shape[0])?;
@@ -2190,13 +2028,9 @@ impl<I0: VectorIndex, I1: VectorIndex, I2: VectorIndex, I3: VectorIndex, I4: Vec
 {
     const ARITY: usize = 6;
 
-    fn resolve<const MAX_RANK: usize>(
-        self,
-        shape: &[usize; MAX_RANK],
-        ndim: usize,
-    ) -> Result<[usize; MAX_RANK], Error> {
+    fn resolve<const MAX_RANK: usize>(self, shape: &[usize; MAX_RANK], ndim: usize) -> Result<[usize; MAX_RANK]> {
         if ndim != Self::ARITY {
-            return Err(Error::DimensionMismatch { expected: Self::ARITY, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut resolved = [0usize; MAX_RANK];
         resolved[0] = resolve_index_for_size_(self.0, shape[0])?;
@@ -2221,13 +2055,9 @@ impl<
 {
     const ARITY: usize = 7;
 
-    fn resolve<const MAX_RANK: usize>(
-        self,
-        shape: &[usize; MAX_RANK],
-        ndim: usize,
-    ) -> Result<[usize; MAX_RANK], Error> {
+    fn resolve<const MAX_RANK: usize>(self, shape: &[usize; MAX_RANK], ndim: usize) -> Result<[usize; MAX_RANK]> {
         if ndim != Self::ARITY {
-            return Err(Error::DimensionMismatch { expected: Self::ARITY, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut resolved = [0usize; MAX_RANK];
         resolved[0] = resolve_index_for_size_(self.0, shape[0])?;
@@ -2254,13 +2084,9 @@ impl<
 {
     const ARITY: usize = 8;
 
-    fn resolve<const MAX_RANK: usize>(
-        self,
-        shape: &[usize; MAX_RANK],
-        ndim: usize,
-    ) -> Result<[usize; MAX_RANK], Error> {
+    fn resolve<const MAX_RANK: usize>(self, shape: &[usize; MAX_RANK], ndim: usize) -> Result<[usize; MAX_RANK]> {
         if ndim != Self::ARITY {
-            return Err(Error::DimensionMismatch { expected: Self::ARITY, got: ndim });
+            return Err(fail(Status::UnexpectedDimensions, "the tuple must index every axis"));
         }
         let mut resolved = [0usize; MAX_RANK];
         resolved[0] = resolve_index_for_size_(self.0, shape[0])?;
@@ -2345,13 +2171,14 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize> TensorView<'a, Scalar, MAX_R
     /// - The pointed-to memory must outlive `'a`.
     ///
     /// Returns `Err` if `shape.len() > MAX_RANK` or `shape.len() != strides_bytes.len()`.
-    pub unsafe fn from_raw_parts(data: *const Scalar, shape: &[usize], strides_bytes: &[isize]) -> Result<Self, Error> {
+    pub unsafe fn from_raw_parts(data: *const Scalar, shape: &[usize], strides_bytes: &[isize]) -> Result<Self> {
         unsafe { Self::from_raw_parts_in(data, shape, strides_bytes, &GLOBAL) }
     }
 }
 
 impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
-    /// Reborrow the view itself, which generic code takes from [`TensorRef`] or [`Operand`].
+    /// Reborrow the view itself, which generic code takes from [`ReadableTensor`] or
+    /// [`ReadableVector`].
     pub fn view(&self) -> TensorView<'a, Scalar, MAX_RANK, Alloc> {
         *self
     }
@@ -2365,7 +2192,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView
         shape: &[usize],
         strides_bytes: &[isize],
         allocator: &'a Alloc,
-    ) -> Result<Self, Error> {
+    ) -> Result<Self> {
         validate_raw_parts::<MAX_RANK>(shape, strides_bytes)?;
         let ndim = shape.len();
         let mut shape_storage = [0usize; MAX_RANK];
@@ -2405,9 +2232,9 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView
 
     /// Get an element by flat logical row-major index.
     ///
-    /// Negative `isize` indices wrap from the end (`-1` is the last element).
-    /// Returns [`Error::DimensionMismatch`] on a rank-0 view and
-    /// [`Error::IndexOutOfBounds`] when the index is outside the logical element count.
+    /// Negative `isize` indices wrap from the end (`-1` is the last element). Returns
+    /// [`Status::UnexpectedDimensions`] on a rank-0 view and when the index is outside the logical
+    /// element count.
     ///
     /// # Examples
     ///
@@ -2419,9 +2246,9 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView
     /// assert_eq!(*view.flat(0_usize).unwrap(), 1.0);
     /// assert_eq!(*view.flat(-1_i32).unwrap(), 4.0);
     /// ```
-    pub fn flat<AnyIndex: VectorIndex>(&self, index: AnyIndex) -> Result<&Scalar, Error> {
+    pub fn flat<AnyIndex: VectorIndex>(&self, index: AnyIndex) -> Result<&Scalar> {
         if self.ndim == 0 {
-            return Err(Error::DimensionMismatch { expected: 1, got: 0 });
+            return Err(fail(Status::UnexpectedDimensions, "a rank-0 tensor has no flat index"));
         }
         let logical_index = resolve_index_for_size_(index, self.shape[..self.ndim].iter().product::<usize>())?;
         let offset = offset_from_flat_::<Scalar, MAX_RANK>(&self.shape, &self.strides, self.ndim, logical_index);
@@ -2429,16 +2256,16 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView
     }
 
     /// Get an element by exact coordinates.
-    pub fn coords<C: TensorCoordinates>(&self, coords: C) -> Result<&Scalar, Error> {
+    pub fn coords<C: TensorCoordinates>(&self, coords: C) -> Result<&Scalar> {
         let resolved = coords.resolve(&self.shape, self.ndim)?;
         let offset = offset_from_coords_::<Scalar, MAX_RANK>(&self.strides, &resolved, self.ndim);
         Ok(unsafe { &*((self.data as *const u8).offset(offset) as *const Scalar) })
     }
 
     /// Access the scalar value of a rank-0 tensor view.
-    pub fn scalar(&self) -> Result<&Scalar, Error> {
+    pub fn scalar(&self) -> Result<&Scalar> {
         if self.ndim != 0 {
-            return Err(Error::DimensionMismatch { expected: 0, got: self.ndim });
+            return Err(fail(Status::UnexpectedDimensions, "only a tensor of rank 0 is a scalar"));
         }
         Ok(unsafe { &*self.data })
     }
@@ -2447,7 +2274,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView
     pub fn slice_leading<AnyIndex: VectorIndex>(
         &self,
         index: AnyIndex,
-    ) -> Result<TensorView<'a, Scalar, MAX_RANK, Alloc>, Error> {
+    ) -> Result<TensorView<'a, Scalar, MAX_RANK, Alloc>> {
         let (shape, strides, ndim, offset, _) = slice_leading_layout_(&self.shape, &self.strides, self.ndim, index)?;
         Ok(TensorView {
             data: unsafe { (self.data as *const u8).offset(offset) as *const Scalar },
@@ -2480,7 +2307,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView
     /// let same_row = view.slice(&[SliceRange::index(1), SliceRange::full()]).unwrap();
     /// assert_eq!(row.shape(), same_row.shape());
     /// ```
-    pub fn slice(&self, spec: impl SliceSpec) -> Result<TensorView<'a, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn slice(&self, spec: impl SliceSpec) -> Result<TensorView<'a, Scalar, MAX_RANK, Alloc>> {
         let (shape, strides, ndim, offset, _) =
             spec.apply_layout(&self.shape, &self.strides, self.ndim, Scalar::dimensions_per_value())?;
         Ok(TensorView {
@@ -2496,7 +2323,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView
 
 impl<'a, Scalar: Clone + PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
     /// Copy the view contents to a new owned Tensor.
-    pub fn to_owned(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    pub fn to_owned(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -2661,7 +2488,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize> TensorSpan<'a, Scalar, MAX_R
     /// - No other references to the memory may exist for the duration of `'a`.
     ///
     /// Returns `Err` if `shape.len() > MAX_RANK` or `shape.len() != strides_bytes.len()`.
-    pub unsafe fn from_raw_parts(data: *mut Scalar, shape: &[usize], strides_bytes: &[isize]) -> Result<Self, Error> {
+    pub unsafe fn from_raw_parts(data: *mut Scalar, shape: &[usize], strides_bytes: &[isize]) -> Result<Self> {
         unsafe { Self::from_raw_parts_in(data, shape, strides_bytes, &GLOBAL) }
     }
 
@@ -2690,15 +2517,15 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize> TensorSpan<'a, Scalar, MAX_R
     /// };
     /// assert_eq!(span.shape(), &[2, 3]);
     /// ```
-    pub fn from_slice(data: &'a mut [Scalar], shape: &[usize]) -> Result<Self, Error> {
+    pub fn from_slice(data: &'a mut [Scalar], shape: &[usize]) -> Result<Self> {
         if shape.len() > MAX_RANK {
-            return Err(Error::TooManyRanks { got: shape.len() });
+            return Err(fail(Status::UnexpectedDimensions, "the shape has too many axes"));
         }
         let value_bytes = core::mem::size_of::<Scalar>();
         let mut strides_bytes = [0isize; MAX_RANK];
         let mut inner_values: usize = 1;
         for axis in (0..shape.len()).rev() {
-            let overflow = || Error::InvalidShape { axis, size: shape[axis], reason: "extent overflows usize" };
+            let overflow = || fail(Status::UnexpectedDimensions, "the extent overflows");
             strides_bytes[axis] = inner_values
                 .checked_mul(value_bytes)
                 .and_then(|bytes| isize::try_from(bytes).ok())
@@ -2710,7 +2537,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize> TensorSpan<'a, Scalar, MAX_R
         let length = data.len();
         let span = Self::from_slice_strided(data, shape, &strides_bytes[..shape.len()])?;
         if length != inner_values {
-            return Err(Error::ShapeMismatch { axis: 0, expected: inner_values, got: length });
+            return Err(fail(Status::UnexpectedDimensions, "the data must hold exactly the values of the shape"));
         }
         Ok(span)
     }
@@ -2730,21 +2557,23 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize> TensorSpan<'a, Scalar, MAX_R
     /// assert_eq!(span.shape(), &[2, 3]);
     /// assert!(TensorSpan::<f32>::from_slice_strided(&mut storage, &[2, 3], &[8, 4]).is_err());
     /// ```
-    pub fn from_slice_strided(data: &'a mut [Scalar], shape: &[usize], strides_bytes: &[isize]) -> Result<Self, Error> {
+    pub fn from_slice_strided(data: &'a mut [Scalar], shape: &[usize], strides_bytes: &[isize]) -> Result<Self> {
         validate_raw_parts::<MAX_RANK>(shape, strides_bytes)?;
         let value_bytes = core::mem::size_of::<Scalar>();
-        let refuse = |axis: usize, reason| Error::InvalidShape { axis, size: shape[axis], reason };
-        for (axis, &stride) in strides_bytes.iter().enumerate() {
+        for &stride in strides_bytes {
             if stride < 0 || !(stride as usize).is_multiple_of(value_bytes) {
-                return Err(refuse(axis, "strides must be non-negative multiples of the entry size"));
+                return Err(fail(
+                    Status::UnexpectedDimensions,
+                    "a stride must be a non-negative multiple of the entry",
+                ));
             }
         }
         if let Some(last) = shape.len().checked_sub(1) {
             if strides_bytes[last] != value_bytes as isize {
-                return Err(Error::NonContiguousRows);
+                return Err(fail(Status::UnexpectedDimensions, "the rows must be contiguous"));
             }
             if !shape[last].is_multiple_of(Scalar::dimensions_per_value()) {
-                return Err(refuse(last, "innermost dimension must be divisible by dimensions_per_value()"));
+                return Err(fail(Status::UnexpectedDimensions, "the last axis must fill whole values"));
             }
         }
         let mut extent_values: usize = 1;
@@ -2755,16 +2584,16 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize> TensorSpan<'a, Scalar, MAX_R
             for axis in (0..last).rev().filter(|&axis| shape[axis] > 1) {
                 let stride_values = strides_bytes[axis] as usize / value_bytes;
                 if stride_values < extent_values {
-                    return Err(refuse(axis, "axes must nest without overlap"));
+                    return Err(fail(Status::UnexpectedDimensions, "the axes must nest without overlap"));
                 }
                 extent_values = stride_values
                     .checked_mul(shape[axis] - 1)
                     .and_then(|outer| outer.checked_add(extent_values))
-                    .ok_or_else(|| refuse(axis, "extent overflows usize"))?;
+                    .ok_or_else(|| fail(Status::UnexpectedDimensions, "the extent overflows"))?;
             }
         }
         if extent_values > data.len() {
-            return Err(Error::ShapeMismatch { axis: 0, expected: extent_values, got: data.len() });
+            return Err(fail(Status::UnexpectedDimensions, "the last entry lies past the data"));
         }
         // SAFETY: the checks above keep every entry inside `data`, which stays borrowed for `'a`.
         unsafe { Self::from_raw_parts(data.as_mut_ptr(), shape, strides_bytes) }
@@ -2781,7 +2610,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
         shape: &[usize],
         strides_bytes: &[isize],
         allocator: &'a Alloc,
-    ) -> Result<Self, Error> {
+    ) -> Result<Self> {
         validate_raw_parts::<MAX_RANK>(shape, strides_bytes)?;
         let ndim = shape.len();
         let mut shape_storage = [0usize; MAX_RANK];
@@ -2834,9 +2663,9 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
     }
 
     /// Get an element by flat logical row-major index.
-    pub fn flat<AnyIndex: VectorIndex>(&self, index: AnyIndex) -> Result<&Scalar, Error> {
+    pub fn flat<AnyIndex: VectorIndex>(&self, index: AnyIndex) -> Result<&Scalar> {
         if self.ndim == 0 {
-            return Err(Error::DimensionMismatch { expected: 1, got: 0 });
+            return Err(fail(Status::UnexpectedDimensions, "a rank-0 tensor has no flat index"));
         }
         let logical_index = resolve_index_for_size_(index, self.shape[..self.ndim].iter().product::<usize>())?;
         let offset = offset_from_flat_::<Scalar, MAX_RANK>(&self.shape, &self.strides, self.ndim, logical_index);
@@ -2845,8 +2674,8 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
 
     /// Get a mutable element by flat logical row-major index.
     ///
-    /// Negative `isize` indices wrap from the end. Returns [`Error::DimensionMismatch`] on a
-    /// rank-0 span and [`Error::IndexOutOfBounds`] when the index is out of range.
+    /// Negative `isize` indices wrap from the end. Returns [`Status::UnexpectedDimensions`] on a
+    /// rank-0 span and when the index is out of range.
     ///
     /// # Examples
     ///
@@ -2858,9 +2687,9 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
     /// *span.flat_mut(-1_i32).unwrap() = 9.0;
     /// assert_eq!(*span.flat(2_usize).unwrap(), 9.0);
     /// ```
-    pub fn flat_mut<AnyIndex: VectorIndex>(&mut self, index: AnyIndex) -> Result<&mut Scalar, Error> {
+    pub fn flat_mut<AnyIndex: VectorIndex>(&mut self, index: AnyIndex) -> Result<&mut Scalar> {
         if self.ndim == 0 {
-            return Err(Error::DimensionMismatch { expected: 1, got: 0 });
+            return Err(fail(Status::UnexpectedDimensions, "a rank-0 tensor has no flat index"));
         }
         let logical_index = resolve_index_for_size_(index, self.shape[..self.ndim].iter().product::<usize>())?;
         let offset = offset_from_flat_::<Scalar, MAX_RANK>(&self.shape, &self.strides, self.ndim, logical_index);
@@ -2868,31 +2697,31 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
     }
 
     /// Get an element by exact coordinates.
-    pub fn coords<C: TensorCoordinates>(&self, coords: C) -> Result<&Scalar, Error> {
+    pub fn coords<C: TensorCoordinates>(&self, coords: C) -> Result<&Scalar> {
         let resolved = coords.resolve(&self.shape, self.ndim)?;
         let offset = offset_from_coords_::<Scalar, MAX_RANK>(&self.strides, &resolved, self.ndim);
         Ok(unsafe { &*((self.data as *const u8).offset(offset) as *const Scalar) })
     }
 
     /// Get a mutable element by exact coordinates.
-    pub fn coords_mut<C: TensorCoordinates>(&mut self, coords: C) -> Result<&mut Scalar, Error> {
+    pub fn coords_mut<C: TensorCoordinates>(&mut self, coords: C) -> Result<&mut Scalar> {
         let resolved = coords.resolve(&self.shape, self.ndim)?;
         let offset = offset_from_coords_::<Scalar, MAX_RANK>(&self.strides, &resolved, self.ndim);
         Ok(unsafe { &mut *((self.data as *mut u8).offset(offset) as *mut Scalar) })
     }
 
     /// Access the scalar value of a rank-0 tensor span.
-    pub fn scalar(&self) -> Result<&Scalar, Error> {
+    pub fn scalar(&self) -> Result<&Scalar> {
         if self.ndim != 0 {
-            return Err(Error::DimensionMismatch { expected: 0, got: self.ndim });
+            return Err(fail(Status::UnexpectedDimensions, "only a tensor of rank 0 is a scalar"));
         }
         Ok(unsafe { &*self.data })
     }
 
     /// Access the mutable scalar value of a rank-0 tensor span.
-    pub fn scalar_mut(&mut self) -> Result<&mut Scalar, Error> {
+    pub fn scalar_mut(&mut self) -> Result<&mut Scalar> {
         if self.ndim != 0 {
-            return Err(Error::DimensionMismatch { expected: 0, got: self.ndim });
+            return Err(fail(Status::UnexpectedDimensions, "only a tensor of rank 0 is a scalar"));
         }
         Ok(unsafe { &mut *self.data })
     }
@@ -2901,23 +2730,15 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
     pub fn slice_leading<AnyIndex: VectorIndex>(
         &self,
         index: AnyIndex,
-    ) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>, Error> {
-        let (shape, strides, ndim, offset, _) = slice_leading_layout_(&self.shape, &self.strides, self.ndim, index)?;
-        Ok(TensorView {
-            data: unsafe { (self.data as *const u8).offset(offset) as *const Scalar },
-            shape,
-            strides,
-            ndim,
-            allocator: self.allocator,
-            _marker: PhantomData,
-        })
+    ) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>> {
+        self.as_view().slice_leading(index)
     }
 
     /// Slice the leading axis mutably by one index, reducing rank by one.
     pub fn slice_leading_mut<AnyIndex: VectorIndex>(
         &mut self,
         index: AnyIndex,
-    ) -> Result<TensorSpan<'_, Scalar, MAX_RANK, Alloc>, Error> {
+    ) -> Result<TensorSpan<'_, Scalar, MAX_RANK, Alloc>> {
         let (shape, strides, ndim, offset, _) = slice_leading_layout_(&self.shape, &self.strides, self.ndim, index)?;
         Ok(TensorSpan {
             data: unsafe { (self.data as *mut u8).offset(offset) as *mut Scalar },
@@ -2932,23 +2753,14 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
     /// Slice the span along multiple dimensions.
     ///
     /// Accepts tuples of Rust range types or `&[SliceRange]`.
-    pub fn slice(&self, spec: impl SliceSpec) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>, Error> {
-        let (shape, strides, ndim, offset, _) =
-            spec.apply_layout(&self.shape, &self.strides, self.ndim, Scalar::dimensions_per_value())?;
-        Ok(TensorView {
-            data: unsafe { (self.data as *const u8).offset(offset) as *const Scalar },
-            shape,
-            strides,
-            ndim,
-            allocator: self.allocator,
-            _marker: PhantomData,
-        })
+    pub fn slice(&self, spec: impl SliceSpec) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>> {
+        self.as_view().slice(spec)
     }
 
     /// Slice the span mutably along multiple dimensions.
     ///
     /// Accepts tuples of Rust range types or `&[SliceRange]`.
-    pub fn slice_mut(&mut self, spec: impl SliceSpec) -> Result<TensorSpan<'_, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn slice_mut(&mut self, spec: impl SliceSpec) -> Result<TensorSpan<'_, Scalar, MAX_RANK, Alloc>> {
         let (shape, strides, ndim, offset, _) =
             spec.apply_layout(&self.shape, &self.strides, self.ndim, Scalar::dimensions_per_value())?;
         Ok(TensorSpan {
@@ -2989,18 +2801,18 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
 
 // endregion: TensorSpan
 
-// region: TensorRef / TensorMut Traits
+// region: ReadableTensor / WritableTensor Traits
 
 /// Read-only structural access to N-dimensional tensor containers.
 ///
 /// Implemented by [`Tensor`], [`TensorView`], and [`TensorSpan`], enabling generic code over any
-/// tensor-like container. Most operations in this crate accept `&(impl TensorRef<Scalar, MAX_RANK>
-/// + ?Sized)` so you can mix owned tensors, views, and spans freely without copying.
+/// tensor-like container. Most operations in this crate accept `&(impl ReadableTensor<Scalar,
+/// MAX_RANK> + ?Sized)` so you can mix owned tensors, views, and spans freely without copying.
 ///
 /// The trait only exposes _structural_ accessors — shape, strides, pointer, and a borrow-as-view
-/// constructor. Element reads happen through the resulting [`TensorView`]. See [`TensorMut`] for
-/// the mutable counterpart.
-pub trait TensorRef<Scalar: PlainDType, const MAX_RANK: usize> {
+/// constructor. Element reads happen through the resulting [`TensorView`]. See [`WritableTensor`]
+/// for the mutable counterpart.
+pub trait ReadableTensor<Scalar: PlainDType, const MAX_RANK: usize> {
     /// The allocator of the owning tensor, which allocating operations clone for their result.
     ///
     /// An arena that is not `Clone` works by reference: `&Arena` is itself a `Clone` allocator.
@@ -3054,7 +2866,7 @@ pub trait TensorRef<Scalar: PlainDType, const MAX_RANK: usize> {
         self.shape().iter().product()
     }
 
-    /// Alias for [`ndim`](TensorRef::ndim) — number of dimensions.
+    /// Alias for [`ndim`](ReadableTensor::ndim) — number of dimensions.
     fn rank(&self) -> usize {
         self.ndim()
     }
@@ -3094,18 +2906,18 @@ pub trait TensorRef<Scalar: PlainDType, const MAX_RANK: usize> {
 
 /// Mutable structural access to N-dimensional tensor containers.
 ///
-/// `TensorMut` is a supertrait of [`TensorRef`] that adds a single method — a mutable raw pointer
+/// `WritableTensor` extends [`ReadableTensor`] with a single method — a mutable raw pointer
 /// to the first element. It is implemented by [`Tensor`], which owns its memory, and by
 /// [`TensorSpan`], which borrows a mutable sub-region. Immutable views ([`TensorView`])
-/// deliberately do not implement `TensorMut`.
+/// deliberately do not implement `WritableTensor`.
 ///
-/// Generic write-access helpers accept `&mut (impl TensorMut<Scalar, R>)` so they work uniformly
-/// against owned tensors and span reborrows.
-pub trait TensorMut<Scalar: PlainDType, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK> {
+/// Generic write-access helpers accept `&mut (impl WritableTensor<Scalar, R>)` so they work
+/// uniformly against owned tensors and span reborrows.
+pub trait WritableTensor<Scalar: PlainDType, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Raw mutable pointer to the first storage element.
     ///
     /// The pointer is valid for `numel()` divided by `dimensions_per_value()` writes and preserves
-    /// whatever stride layout [`TensorRef::stride_bytes`] reports — callers must honour the
+    /// whatever stride layout [`ReadableTensor::stride_bytes`] reports — callers must honour the
     /// per-axis strides when striding through non-contiguous memory.
     fn as_mut_ptr(&mut self) -> *mut Scalar;
 }
@@ -3137,10 +2949,10 @@ pub trait Fill<Scalar: PlainDType> {
 pub trait CopyFrom<Source> {
     /// Copy from `source` into self. Returns an error on a shape or storage mismatch and does not
     /// modify the destination on error.
-    fn copy_from(&mut self, source: Source) -> Result<(), Error>;
+    fn copy_from(&mut self, source: Source) -> Result<()>;
 }
 
-impl<Scalar: PlainDType, Alloc: Allocator, const R: usize> TensorRef<Scalar, R> for Tensor<Scalar, Alloc, R> {
+impl<Scalar: PlainDType, Alloc: Allocator, const R: usize> ReadableTensor<Scalar, R> for Tensor<Scalar, Alloc, R> {
     type Alloc = Alloc;
     fn allocator(&self) -> &Alloc {
         &self.alloc
@@ -3158,24 +2970,17 @@ impl<Scalar: PlainDType, Alloc: Allocator, const R: usize> TensorRef<Scalar, R> 
         self.data.as_ptr()
     }
     fn view(&self) -> TensorView<'_, Scalar, R, Alloc> {
-        TensorView {
-            data: self.data.as_ptr(),
-            shape: self.shape,
-            strides: self.strides,
-            ndim: self.ndim,
-            allocator: &self.alloc,
-            _marker: PhantomData,
-        }
+        Tensor::view(self)
     }
 }
 
-impl<Scalar: PlainDType, Alloc: Allocator, const R: usize> TensorMut<Scalar, R> for Tensor<Scalar, Alloc, R> {
+impl<Scalar: PlainDType, Alloc: Allocator, const R: usize> WritableTensor<Scalar, R> for Tensor<Scalar, Alloc, R> {
     fn as_mut_ptr(&mut self) -> *mut Scalar {
         self.data.as_ptr()
     }
 }
 
-impl<'a, Scalar: PlainDType, const R: usize, Alloc: Allocator> TensorRef<Scalar, R>
+impl<'a, Scalar: PlainDType, const R: usize, Alloc: Allocator> ReadableTensor<Scalar, R>
     for TensorView<'a, Scalar, R, Alloc>
 {
     type Alloc = Alloc;
@@ -3199,7 +3004,7 @@ impl<'a, Scalar: PlainDType, const R: usize, Alloc: Allocator> TensorRef<Scalar,
     }
 }
 
-impl<'a, Scalar: PlainDType, const R: usize, Alloc: Allocator> TensorRef<Scalar, R>
+impl<'a, Scalar: PlainDType, const R: usize, Alloc: Allocator> ReadableTensor<Scalar, R>
     for TensorSpan<'a, Scalar, R, Alloc>
 {
     type Alloc = Alloc;
@@ -3223,7 +3028,7 @@ impl<'a, Scalar: PlainDType, const R: usize, Alloc: Allocator> TensorRef<Scalar,
     }
 }
 
-impl<'a, Scalar: PlainDType, const R: usize, Alloc: Allocator> TensorMut<Scalar, R>
+impl<'a, Scalar: PlainDType, const R: usize, Alloc: Allocator> WritableTensor<Scalar, R>
     for TensorSpan<'a, Scalar, R, Alloc>
 {
     fn as_mut_ptr(&mut self) -> *mut Scalar {
@@ -3231,7 +3036,7 @@ impl<'a, Scalar: PlainDType, const R: usize, Alloc: Allocator> TensorMut<Scalar,
     }
 }
 
-// endregion: TensorRef / TensorMut Traits
+// endregion: ReadableTensor / WritableTensor Traits
 
 // region: Fill / CopyFrom Implementations
 
@@ -3298,10 +3103,10 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Fill<Scalar> f
 impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> CopyFrom<&[Scalar]>
     for Tensor<Scalar, Alloc, MAX_RANK>
 {
-    fn copy_from(&mut self, source: &[Scalar]) -> Result<(), Error> {
+    fn copy_from(&mut self, source: &[Scalar]) -> Result<()> {
         let storage_count = self.storage_len();
         if source.len() != storage_count {
-            return Err(Error::ShapeMismatch { axis: 0, expected: storage_count, got: source.len() });
+            return Err(fail(Status::UnexpectedDimensions, "the source must be as long as the target"));
         }
         if storage_count == 0 {
             return Ok(());
@@ -3365,9 +3170,9 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> Fill<Scala
 impl<'a, 'b, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator, SourceAlloc: Allocator>
     CopyFrom<&'b TensorView<'_, Scalar, MAX_RANK, SourceAlloc>> for TensorSpan<'a, Scalar, MAX_RANK, Alloc>
 {
-    fn copy_from(&mut self, source: &'b TensorView<'_, Scalar, MAX_RANK, SourceAlloc>) -> Result<(), Error> {
+    fn copy_from(&mut self, source: &'b TensorView<'_, Scalar, MAX_RANK, SourceAlloc>) -> Result<()> {
         if self.shape() != source.shape() {
-            return Err(Error::ShapeMismatch { axis: 0, expected: source.numel(), got: self.numel() });
+            return Err(fail(Status::UnexpectedDimensions, "the source must be shaped as the target"));
         }
         if self.is_empty() {
             return Ok(());
@@ -3528,10 +3333,10 @@ impl<'a, Scalar, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar,
     pub fn axis_views<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-    ) -> Result<AxisIterator<'a, Scalar, MAX_RANK, Alloc>, Error> {
+    ) -> Result<AxisIterator<'a, Scalar, MAX_RANK, Alloc>> {
         let axis = normalize_axis(axis, self.ndim)?;
         if self.ndim == 0 {
-            return Err(Error::IndexOutOfBounds { index: 0, size: self.ndim });
+            return Err(fail(Status::UnexpectedDimensions, "a rank-0 tensor has no axes"));
         }
         Ok(AxisIterator {
             data: self.data,
@@ -3553,7 +3358,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView
     ///
     /// Returns an error for sub-byte types with ndim >= 2, since transposing would produce
     /// non-contiguous strides that break packed element addressing.
-    pub fn transpose(&self) -> Result<TensorView<'a, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn transpose(&self) -> Result<TensorView<'a, Scalar, MAX_RANK, Alloc>> {
         if self.ndim < 2 {
             return Ok(TensorView {
                 data: self.data,
@@ -3565,7 +3370,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView
             });
         }
         if Scalar::dimensions_per_value() > 1 {
-            return Err(Error::SubByteUnsupported);
+            return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
         }
         let (shape, strides) = transpose_layout(&self.shape, &self.strides, self.ndim);
         Ok(TensorView {
@@ -3582,9 +3387,9 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView
     ///
     /// For sub-byte types this returns an error, since a reshape would invalidate the packed
     /// element layout.
-    pub fn reshape(&self, new_shape: &[usize]) -> Result<TensorView<'a, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn reshape(&self, new_shape: &[usize]) -> Result<TensorView<'a, Scalar, MAX_RANK, Alloc>> {
         if Scalar::dimensions_per_value() > 1 {
-            return Err(Error::SubByteUnsupported);
+            return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
         }
         let (shape, strides, ndim) =
             reshape_layout::<Scalar, MAX_RANK>(&self.shape, &self.strides, self.ndim, self.numel(), new_shape)?;
@@ -3592,7 +3397,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorView
     }
 
     /// Flatten to 1D; requires contiguous layout.
-    pub fn flatten(&self) -> Result<TensorView<'a, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn flatten(&self) -> Result<TensorView<'a, Scalar, MAX_RANK, Alloc>> {
         self.reshape(&[self.numel()])
     }
 
@@ -3607,7 +3412,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
     /// Transpose — reverse all dimensions, no data copy.
     ///
     /// Returns an error for sub-byte types with ndim >= 2.
-    pub fn transpose(&self) -> Result<TensorSpan<'a, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn transpose(&self) -> Result<TensorSpan<'a, Scalar, MAX_RANK, Alloc>> {
         if self.ndim < 2 {
             return Ok(TensorSpan {
                 data: self.data,
@@ -3619,7 +3424,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
             });
         }
         if Scalar::dimensions_per_value() > 1 {
-            return Err(Error::SubByteUnsupported);
+            return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
         }
         let (shape, strides) = transpose_layout(&self.shape, &self.strides, self.ndim);
         Ok(TensorSpan {
@@ -3635,9 +3440,9 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
     /// Reshape the span — must have same total elements, contiguous only.
     ///
     /// Returns an error for sub-byte types.
-    pub fn reshape(&self, new_shape: &[usize]) -> Result<TensorSpan<'a, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn reshape(&self, new_shape: &[usize]) -> Result<TensorSpan<'a, Scalar, MAX_RANK, Alloc>> {
         if Scalar::dimensions_per_value() > 1 {
-            return Err(Error::SubByteUnsupported);
+            return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
         }
         let (shape, strides, ndim) =
             reshape_layout::<Scalar, MAX_RANK>(&self.shape, &self.strides, self.ndim, self.numel(), new_shape)?;
@@ -3645,7 +3450,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
     }
 
     /// Flatten to 1D; requires contiguous layout.
-    pub fn flatten(&self) -> Result<TensorSpan<'a, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn flatten(&self) -> Result<TensorSpan<'a, Scalar, MAX_RANK, Alloc>> {
         self.reshape(&[self.numel()])
     }
 
@@ -3658,7 +3463,7 @@ impl<'a, Scalar: PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan
 
 impl<'a, Scalar: Clone + PlainDType, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// Copy the span contents to a new owned Tensor.
-    pub fn to_owned(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    pub fn to_owned(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -3671,10 +3476,10 @@ impl<'a, Scalar, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar,
     pub fn axis_spans<AnyIndex: VectorIndex>(
         &mut self,
         axis: AnyIndex,
-    ) -> Result<AxisIteratorMut<'a, Scalar, MAX_RANK, Alloc>, Error> {
+    ) -> Result<AxisIteratorMut<'a, Scalar, MAX_RANK, Alloc>> {
         let axis = normalize_axis(axis, self.ndim)?;
         if self.ndim == 0 {
-            return Err(Error::IndexOutOfBounds { index: 0, size: self.ndim });
+            return Err(fail(Status::UnexpectedDimensions, "a rank-0 tensor has no axes"));
         }
         Ok(AxisIteratorMut {
             data: self.data,
@@ -3696,7 +3501,7 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     pub fn axis_views<AnyIndex: VectorIndex>(
         &self,
         axis: AnyIndex,
-    ) -> Result<AxisIterator<'_, Scalar, MAX_RANK, Alloc>, Error> {
+    ) -> Result<AxisIterator<'_, Scalar, MAX_RANK, Alloc>> {
         self.view().axis_views(axis)
     }
 
@@ -3704,10 +3509,10 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     pub fn axis_spans<AnyIndex: VectorIndex>(
         &mut self,
         axis: AnyIndex,
-    ) -> Result<AxisIteratorMut<'_, Scalar, MAX_RANK, Alloc>, Error> {
+    ) -> Result<AxisIteratorMut<'_, Scalar, MAX_RANK, Alloc>> {
         let axis = normalize_axis(axis, self.ndim)?;
         if self.ndim == 0 {
-            return Err(Error::IndexOutOfBounds { index: 0, size: self.ndim });
+            return Err(fail(Status::UnexpectedDimensions, "a rank-0 tensor has no axes"));
         }
         Ok(AxisIteratorMut {
             data: self.data.as_ptr(),
@@ -3754,8 +3559,8 @@ impl<Scalar: PlainDType + core::fmt::Debug, Alloc: Allocator, const MAX_RANK: us
 
 /// Lazy element iterator over possibly non-contiguous tensor data.
 ///
-/// Yields `(position, DimRef<'a, Scalar>)` pairs in row-major order at the logical-scalar level.
-/// For sub-byte types, the innermost dimension is expanded by `dimensions_per_value`; use
+/// Yields `(position, DimensionRef<'a, Scalar>)` pairs in row-major order at the logical-scalar
+/// level. For sub-byte types, the innermost dimension is expanded by `dimensions_per_value`; use
 /// [`.dims()`](TensorViewIterator::dims) when only the dimension proxies are needed.
 ///
 /// Cost per `next()` is O(1) amortized (O(ndim) only on carry propagation).
@@ -3775,7 +3580,7 @@ pub type TensorIterator<'a, Scalar, const MAX_RANK: usize = DEFAULT_MAX_RANK> =
     TensorViewIterator<'a, Scalar, MAX_RANK>;
 
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorViewIterator<'a, Scalar, MAX_RANK> {
-    type Item = ([usize; MAX_RANK], DimRef<'a, Scalar>);
+    type Item = ([usize; MAX_RANK], DimensionRef<'a, Scalar>);
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.remaining == 0 {
@@ -3795,7 +3600,7 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorVie
             offset += storage_inner as isize * self.strides[self.ndim - 1];
             let sub_index = inner_logical % self.dims_per_value;
             let ptr = unsafe { (self.data as *const u8).offset(offset) as *const Scalar };
-            let scalar = unsafe { DimLocation { value_index: storage_inner, sub_index }.read_from(ptr) };
+            let scalar = unsafe { DimensionLocation { value_index: storage_inner, sub_index }.read_from(ptr) };
 
             // Advance indices
             self.remaining -= 1;
@@ -3806,13 +3611,13 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorVie
                 }
                 self.indices[d] = 0;
             }
-            Some((pos, DimRef::new(scalar)))
+            Some((pos, DimensionRef::new(scalar)))
         } else {
             // Scalar tensor (ndim == 0)
             self.remaining -= 1;
             let ptr = self.data;
-            let scalar = unsafe { DimLocation { value_index: 0, sub_index: 0 }.read_from(ptr) };
-            Some((pos, DimRef::new(scalar)))
+            let scalar = unsafe { DimensionLocation { value_index: 0, sub_index: 0 }.read_from(ptr) };
+            Some((pos, DimensionRef::new(scalar)))
         }
     }
 
@@ -3832,28 +3637,23 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> core::iter::FusedItera
 
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> TensorViewIterator<'a, Scalar, MAX_RANK> {
     /// Adapt this iterator to yield only dimension proxies, discarding positions.
-    pub fn dims(self) -> TensorViewDims<'a, Scalar, MAX_RANK> {
-        TensorViewDims { inner: self }
+    pub fn dims(self) -> TensorViewDimensions<'a, Scalar, MAX_RANK> {
+        TensorViewDimensions { inner: self }
     }
 }
 
-/// Dimension-only adapter over [`TensorViewIterator`], yielding [`DimRef`] without positions.
+/// Dimension-only adapter over [`TensorViewIterator`], yielding [`DimensionRef`] without positions.
 ///
 /// Created by [`TensorViewIterator::dims()`].
-pub struct TensorViewDims<'a, Scalar: FloatConvertible, const MAX_RANK: usize = DEFAULT_MAX_RANK> {
+pub struct TensorViewDimensions<'a, Scalar: FloatConvertible, const MAX_RANK: usize = DEFAULT_MAX_RANK> {
     inner: TensorViewIterator<'a, Scalar, MAX_RANK>,
 }
 
-/// Backward-compatible alias for [`TensorViewDims`].
-pub type TensorDims<'a, Scalar, const MAX_RANK: usize = DEFAULT_MAX_RANK> = TensorViewDims<'a, Scalar, MAX_RANK>;
-/// Backward-compatible alias for [`TensorViewDims`].
-pub type TensorValues<'a, Scalar, const MAX_RANK: usize = DEFAULT_MAX_RANK> = TensorViewDims<'a, Scalar, MAX_RANK>;
-
-impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorViewDims<'a, Scalar, MAX_RANK> {
-    type Item = DimRef<'a, Scalar>;
+impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorViewDimensions<'a, Scalar, MAX_RANK> {
+    type Item = DimensionRef<'a, Scalar>;
 
     #[inline]
-    fn next(&mut self) -> Option<DimRef<'a, Scalar>> {
+    fn next(&mut self) -> Option<DimensionRef<'a, Scalar>> {
         self.inner.next().map(|(_, v)| v)
     }
 
@@ -3862,9 +3662,12 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorVie
     }
 }
 
-impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> ExactSizeIterator for TensorViewDims<'a, Scalar, MAX_RANK> {}
+impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> ExactSizeIterator
+    for TensorViewDimensions<'a, Scalar, MAX_RANK>
+{
+}
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> core::iter::FusedIterator
-    for TensorViewDims<'a, Scalar, MAX_RANK>
+    for TensorViewDimensions<'a, Scalar, MAX_RANK>
 {
 }
 
@@ -3874,8 +3677,8 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> core::iter::FusedItera
 
 /// Mutable element iterator over possibly non-contiguous tensor data.
 ///
-/// Yields `(position, DimMut<'a, Scalar>)` pairs in row-major order at the logical-scalar level.
-/// For sub-byte types, each proxy performs a read-modify-write on drop.
+/// Yields `(position, DimensionMut<'a, Scalar>)` pairs in row-major order at the logical-scalar
+/// level. For sub-byte types, each proxy performs a read-modify-write on drop.
 pub struct TensorSpanIterator<'a, Scalar: FloatConvertible, const MAX_RANK: usize = DEFAULT_MAX_RANK> {
     data: *mut Scalar,
     shape: [usize; MAX_RANK],
@@ -3888,7 +3691,7 @@ pub struct TensorSpanIterator<'a, Scalar: FloatConvertible, const MAX_RANK: usiz
 }
 
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorSpanIterator<'a, Scalar, MAX_RANK> {
-    type Item = ([usize; MAX_RANK], DimMut<'a, Scalar>);
+    type Item = ([usize; MAX_RANK], DimensionMut<'a, Scalar>);
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.remaining == 0 {
@@ -3906,7 +3709,7 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorSpa
             offset += storage_inner as isize * self.strides[self.ndim - 1];
             let sub_index = inner_logical % self.dims_per_value;
             let ptr = unsafe { (self.data as *mut u8).offset(offset) as *mut Scalar };
-            let scalar = unsafe { DimLocation { value_index: storage_inner, sub_index }.read_from(ptr) };
+            let scalar = unsafe { DimensionLocation { value_index: storage_inner, sub_index }.read_from(ptr) };
 
             self.remaining -= 1;
             for d in (0..self.ndim).rev() {
@@ -3916,12 +3719,12 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorSpa
                 }
                 self.indices[d] = 0;
             }
-            Some((pos, unsafe { DimMut::new(ptr, sub_index, scalar) }))
+            Some((pos, unsafe { DimensionMut::new(ptr, sub_index, scalar) }))
         } else {
             self.remaining -= 1;
             let ptr = self.data;
-            let scalar = unsafe { DimLocation { value_index: 0, sub_index: 0 }.read_from(ptr) };
-            Some((pos, unsafe { DimMut::new(ptr, 0, scalar) }))
+            let scalar = unsafe { DimensionLocation { value_index: 0, sub_index: 0 }.read_from(ptr) };
+            Some((pos, unsafe { DimensionMut::new(ptr, 0, scalar) }))
         }
     }
 
@@ -3941,22 +3744,22 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> core::iter::FusedItera
 
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> TensorSpanIterator<'a, Scalar, MAX_RANK> {
     /// Adapt this iterator to yield only mutable dimension proxies, discarding positions.
-    pub fn dims(self) -> TensorSpanDims<'a, Scalar, MAX_RANK> {
-        TensorSpanDims { inner: self }
+    pub fn dims(self) -> TensorSpanDimensions<'a, Scalar, MAX_RANK> {
+        TensorSpanDimensions { inner: self }
     }
 }
 
-/// A mutable dimension-only adapter over [`TensorSpanIterator`], yielding [`DimMut`] items and
-/// discarding positions.
-pub struct TensorSpanDims<'a, Scalar: FloatConvertible, const MAX_RANK: usize = DEFAULT_MAX_RANK> {
+/// A mutable dimension-only adapter over [`TensorSpanIterator`], yielding [`DimensionMut`] items
+/// and discarding positions.
+pub struct TensorSpanDimensions<'a, Scalar: FloatConvertible, const MAX_RANK: usize = DEFAULT_MAX_RANK> {
     inner: TensorSpanIterator<'a, Scalar, MAX_RANK>,
 }
 
-impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorSpanDims<'a, Scalar, MAX_RANK> {
-    type Item = DimMut<'a, Scalar>;
+impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorSpanDimensions<'a, Scalar, MAX_RANK> {
+    type Item = DimensionMut<'a, Scalar>;
 
     #[inline]
-    fn next(&mut self) -> Option<DimMut<'a, Scalar>> {
+    fn next(&mut self) -> Option<DimensionMut<'a, Scalar>> {
         self.inner.next().map(|(_, v)| v)
     }
 
@@ -3965,9 +3768,12 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> Iterator for TensorSpa
     }
 }
 
-impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> ExactSizeIterator for TensorSpanDims<'a, Scalar, MAX_RANK> {}
+impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> ExactSizeIterator
+    for TensorSpanDimensions<'a, Scalar, MAX_RANK>
+{
+}
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize> core::iter::FusedIterator
-    for TensorSpanDims<'a, Scalar, MAX_RANK>
+    for TensorSpanDimensions<'a, Scalar, MAX_RANK>
 {
 }
 
@@ -3991,8 +3797,8 @@ fn logical_shape<const MAX_RANK: usize>(shape: &[usize; MAX_RANK], ndim: usize) 
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
     /// Returns a lazy iterator over all logical scalars in row-major order.
     ///
-    /// Yields `(position, DimRef)` pairs. Use `.iter().dims()` for just dimensions. For sub-byte
-    /// types, the innermost dimension is expanded.
+    /// Yields `(position, DimensionRef)` pairs. Use `.iter().dims()` for just dimensions. For
+    /// sub-byte types, the innermost dimension is expanded.
     pub fn iter(&self) -> TensorViewIterator<'a, Scalar, MAX_RANK> {
         let dims_per_value = Scalar::dimensions_per_value();
         let (logical, total) = logical_shape::<MAX_RANK>(&self.shape, self.ndim);
@@ -4012,26 +3818,15 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize, Alloc: Allocator> Tens
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// Returns a lazy iterator over all logical scalars in row-major order.
     ///
-    /// Yields `(position, DimRef)` pairs. Use `.iter().dims()` for just dimensions. For sub-byte
-    /// types, the innermost dimension is expanded.
+    /// Yields `(position, DimensionRef)` pairs. Use `.iter().dims()` for just dimensions. For
+    /// sub-byte types, the innermost dimension is expanded.
     pub fn iter(&self) -> TensorViewIterator<'_, Scalar, MAX_RANK> {
-        let dims_per_value = Scalar::dimensions_per_value();
-        let (logical, total) = logical_shape::<MAX_RANK>(&self.shape, self.ndim);
-        TensorViewIterator {
-            data: self.data,
-            shape: logical,
-            strides: self.strides,
-            ndim: self.ndim,
-            dims_per_value,
-            indices: [0; MAX_RANK],
-            remaining: total,
-            _marker: PhantomData,
-        }
+        self.as_view().iter()
     }
 
     /// Returns a mutable iterator over all logical scalars in row-major order.
     ///
-    /// Yields `(position, DimMut)` pairs. Use `.iter_mut().dims()` for just dimensions.
+    /// Yields `(position, DimensionMut)` pairs. Use `.iter_mut().dims()` for just dimensions.
     pub fn iter_mut(&mut self) -> TensorSpanIterator<'_, Scalar, MAX_RANK> {
         let dims_per_value = Scalar::dimensions_per_value();
         let (logical, total) = logical_shape::<MAX_RANK>(&self.shape, self.ndim);
@@ -4051,14 +3846,14 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize, Alloc: Allocator> Tens
 impl<Scalar: FloatConvertible, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Returns a lazy iterator over all logical scalars in row-major order.
     ///
-    /// Yields `(position, DimRef)` pairs. Use `.iter().dims()` for just dimensions.
+    /// Yields `(position, DimensionRef)` pairs. Use `.iter().dims()` for just dimensions.
     pub fn iter(&self) -> TensorViewIterator<'_, Scalar, MAX_RANK> {
         self.view().iter()
     }
 
     /// Returns a mutable iterator over all logical scalars in row-major order.
     ///
-    /// Yields `(position, DimMut)` pairs. Use `.iter_mut().dims()` for just dimensions.
+    /// Yields `(position, DimensionMut)` pairs. Use `.iter_mut().dims()` for just dimensions.
     pub fn iter_mut(&mut self) -> TensorSpanIterator<'_, Scalar, MAX_RANK> {
         let dims_per_value = Scalar::dimensions_per_value();
         let (logical, total) = logical_shape::<MAX_RANK>(&self.shape, self.ndim);
@@ -4082,7 +3877,7 @@ impl<Scalar: FloatConvertible, Alloc: Allocator, const MAX_RANK: usize> Tensor<S
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator, const MAX_RANK: usize> IntoIterator
     for &'a Tensor<Scalar, Alloc, MAX_RANK>
 {
-    type Item = ([usize; MAX_RANK], DimRef<'a, Scalar>);
+    type Item = ([usize; MAX_RANK], DimensionRef<'a, Scalar>);
     type IntoIter = TensorViewIterator<'a, Scalar, MAX_RANK>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -4092,7 +3887,7 @@ impl<'a, Scalar: FloatConvertible, Alloc: Allocator, const MAX_RANK: usize> Into
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize, Alloc: Allocator> IntoIterator
     for &'a TensorView<'a, Scalar, MAX_RANK, Alloc>
 {
-    type Item = ([usize; MAX_RANK], DimRef<'a, Scalar>);
+    type Item = ([usize; MAX_RANK], DimensionRef<'a, Scalar>);
     type IntoIter = TensorViewIterator<'a, Scalar, MAX_RANK>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -4102,7 +3897,7 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize, Alloc: Allocator> Into
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize, Alloc: Allocator> IntoIterator
     for &'a TensorSpan<'a, Scalar, MAX_RANK, Alloc>
 {
-    type Item = ([usize; MAX_RANK], DimRef<'a, Scalar>);
+    type Item = ([usize; MAX_RANK], DimensionRef<'a, Scalar>);
     type IntoIter = TensorViewIterator<'a, Scalar, MAX_RANK>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -4116,7 +3911,7 @@ impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize, Alloc: Allocator> Into
 impl<'a, Scalar: FloatConvertible, Alloc: Allocator, const MAX_RANK: usize> IntoIterator
     for &'a mut Tensor<Scalar, Alloc, MAX_RANK>
 {
-    type Item = ([usize; MAX_RANK], DimMut<'a, Scalar>);
+    type Item = ([usize; MAX_RANK], DimensionMut<'a, Scalar>);
     type IntoIter = TensorSpanIterator<'a, Scalar, MAX_RANK>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter_mut()
@@ -4126,7 +3921,7 @@ impl<'a, Scalar: FloatConvertible, Alloc: Allocator, const MAX_RANK: usize> Into
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize, Alloc: Allocator> IntoIterator
     for &'a mut TensorSpan<'a, Scalar, MAX_RANK, Alloc>
 {
-    type Item = ([usize; MAX_RANK], DimMut<'a, Scalar>);
+    type Item = ([usize; MAX_RANK], DimensionMut<'a, Scalar>);
     type IntoIter = TensorSpanIterator<'a, Scalar, MAX_RANK>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter_mut()
@@ -4150,7 +3945,7 @@ impl<Scalar: PlainDType + PartialEq, Alloc: Allocator, const MAX_RANK: usize> Pa
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize, Alloc: Allocator> PartialEq
     for TensorView<'a, Scalar, MAX_RANK, Alloc>
 where
-    Scalar::DimScalar: PartialEq,
+    Scalar::DimensionScalar: PartialEq,
 {
     fn eq(&self, other: &Self) -> bool {
         self.ndim == other.ndim
@@ -4162,7 +3957,7 @@ where
 impl<'a, Scalar: FloatConvertible, const MAX_RANK: usize, Alloc: Allocator> PartialEq
     for TensorSpan<'a, Scalar, MAX_RANK, Alloc>
 where
-    Scalar::DimScalar: PartialEq,
+    Scalar::DimensionScalar: PartialEq,
 {
     fn eq(&self, other: &Self) -> bool {
         self.ndim == other.ndim
@@ -4202,7 +3997,7 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     ///
     /// The returned [`TensorSpan`] borrows `self` exclusively for `'_`. Use it to apply in-place
     /// kernels, write to individual elements via [`TensorSpan::flat_mut`] /
-    /// [`TensorSpan::coords_mut`], or pass it to APIs that need `&mut (impl TensorMut<_, _>)`.
+    /// [`TensorSpan::coords_mut`], or pass it to APIs that need `&mut (impl WritableTensor<_, _>)`.
     ///
     /// # Examples
     ///
@@ -4226,9 +4021,9 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     }
 
     /// Get an element by flat logical row-major index.
-    pub fn flat<AnyIndex: VectorIndex>(&self, index: AnyIndex) -> Result<&Scalar, Error> {
+    pub fn flat<AnyIndex: VectorIndex>(&self, index: AnyIndex) -> Result<&Scalar> {
         if self.ndim == 0 {
-            return Err(Error::DimensionMismatch { expected: 1, got: 0 });
+            return Err(fail(Status::UnexpectedDimensions, "a rank-0 tensor has no flat index"));
         }
         let logical_index = resolve_index_for_size_(index, self.shape[..self.ndim].iter().product::<usize>())?;
         let offset = offset_from_flat_::<Scalar, MAX_RANK>(&self.shape, &self.strides, self.ndim, logical_index);
@@ -4236,9 +4031,9 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     }
 
     /// Get a mutable element by flat logical row-major index.
-    pub fn flat_mut<AnyIndex: VectorIndex>(&mut self, index: AnyIndex) -> Result<&mut Scalar, Error> {
+    pub fn flat_mut<AnyIndex: VectorIndex>(&mut self, index: AnyIndex) -> Result<&mut Scalar> {
         if self.ndim == 0 {
-            return Err(Error::DimensionMismatch { expected: 1, got: 0 });
+            return Err(fail(Status::UnexpectedDimensions, "a rank-0 tensor has no flat index"));
         }
         let logical_index = resolve_index_for_size_(index, self.shape[..self.ndim].iter().product::<usize>())?;
         let offset = offset_from_flat_::<Scalar, MAX_RANK>(&self.shape, &self.strides, self.ndim, logical_index);
@@ -4246,31 +4041,31 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     }
 
     /// Get an element by exact coordinates.
-    pub fn coords<C: TensorCoordinates>(&self, coords: C) -> Result<&Scalar, Error> {
+    pub fn coords<C: TensorCoordinates>(&self, coords: C) -> Result<&Scalar> {
         let resolved = coords.resolve(&self.shape, self.ndim)?;
         let offset = offset_from_coords_::<Scalar, MAX_RANK>(&self.strides, &resolved, self.ndim);
         Ok(unsafe { &*((self.data.as_ptr() as *const u8).offset(offset) as *const Scalar) })
     }
 
     /// Get a mutable element by exact coordinates.
-    pub fn coords_mut<C: TensorCoordinates>(&mut self, coords: C) -> Result<&mut Scalar, Error> {
+    pub fn coords_mut<C: TensorCoordinates>(&mut self, coords: C) -> Result<&mut Scalar> {
         let resolved = coords.resolve(&self.shape, self.ndim)?;
         let offset = offset_from_coords_::<Scalar, MAX_RANK>(&self.strides, &resolved, self.ndim);
         Ok(unsafe { &mut *((self.data.as_ptr() as *mut u8).offset(offset) as *mut Scalar) })
     }
 
     /// Access the scalar value of a rank-0 tensor.
-    pub fn scalar(&self) -> Result<&Scalar, Error> {
+    pub fn scalar(&self) -> Result<&Scalar> {
         if self.ndim != 0 {
-            return Err(Error::DimensionMismatch { expected: 0, got: self.ndim });
+            return Err(fail(Status::UnexpectedDimensions, "only a tensor of rank 0 is a scalar"));
         }
         Ok(unsafe { &*self.data.as_ptr() })
     }
 
     /// Access the mutable scalar value of a rank-0 tensor.
-    pub fn scalar_mut(&mut self) -> Result<&mut Scalar, Error> {
+    pub fn scalar_mut(&mut self) -> Result<&mut Scalar> {
         if self.ndim != 0 {
-            return Err(Error::DimensionMismatch { expected: 0, got: self.ndim });
+            return Err(fail(Status::UnexpectedDimensions, "only a tensor of rank 0 is a scalar"));
         }
         Ok(unsafe { &mut *self.data.as_ptr() })
     }
@@ -4279,7 +4074,7 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     pub fn slice_leading<AnyIndex: VectorIndex>(
         &self,
         index: AnyIndex,
-    ) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>, Error> {
+    ) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>> {
         let (shape, strides, ndim, offset, _) = slice_leading_layout_(&self.shape, &self.strides, self.ndim, index)?;
         Ok(TensorView {
             data: unsafe { (self.data.as_ptr() as *const u8).offset(offset) as *const Scalar },
@@ -4295,7 +4090,7 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     pub fn slice_leading_mut<AnyIndex: VectorIndex>(
         &mut self,
         index: AnyIndex,
-    ) -> Result<TensorSpan<'_, Scalar, MAX_RANK, Alloc>, Error> {
+    ) -> Result<TensorSpan<'_, Scalar, MAX_RANK, Alloc>> {
         let (shape, strides, ndim, offset, _) = slice_leading_layout_(&self.shape, &self.strides, self.ndim, index)?;
         Ok(TensorSpan {
             data: unsafe { (self.data.as_ptr() as *mut u8).offset(offset) as *mut Scalar },
@@ -4329,14 +4124,14 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
     /// let same_block = arr.slice(&[SliceRange::range(0, 2), SliceRange::full()]).unwrap();
     /// assert_eq!(block.shape(), same_block.shape());
     /// ```
-    pub fn slice(&self, spec: impl SliceSpec) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn slice(&self, spec: impl SliceSpec) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>> {
         self.view().slice(spec)
     }
 
     /// Slice the array mutably along multiple dimensions.
     ///
     /// Accepts tuples of Rust range types or `&[SliceRange]`.
-    pub fn slice_mut(&mut self, spec: impl SliceSpec) -> Result<TensorSpan<'_, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn slice_mut(&mut self, spec: impl SliceSpec) -> Result<TensorSpan<'_, Scalar, MAX_RANK, Alloc>> {
         let (shape, strides, ndim, offset, _) =
             spec.apply_layout(&self.shape, &self.strides, self.ndim, Scalar::dimensions_per_value())?;
         Ok(TensorSpan {
@@ -4352,17 +4147,17 @@ impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar,
 
 impl<Scalar: PlainDType, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Transpose — reverse all dimensions, no data copy.
-    pub fn transpose(&self) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn transpose(&self) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>> {
         self.view().transpose()
     }
 
     /// Reshape the array — must have same total elements, contiguous only.
-    pub fn reshape(&self, new_shape: &[usize]) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn reshape(&self, new_shape: &[usize]) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>> {
         self.view().reshape(new_shape)
     }
 
     /// Flatten to 1D; requires contiguous layout.
-    pub fn flatten(&self) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>, Error> {
+    pub fn flatten(&self) -> Result<TensorView<'_, Scalar, MAX_RANK, Alloc>> {
         self.view().flatten()
     }
 
@@ -4389,52 +4184,27 @@ pub type MatrixSpan<'a, Scalar, Alloc = Global> = TensorSpan<'a, Scalar, 2, Allo
 
 // region: Tensor Internal Helpers
 
-fn validate_raw_parts<const MAX_RANK: usize>(shape: &[usize], strides_bytes: &[isize]) -> Result<(), Error> {
+fn validate_raw_parts<const MAX_RANK: usize>(shape: &[usize], strides_bytes: &[isize]) -> Result<()> {
     if shape.len() > MAX_RANK {
-        return Err(Error::TooManyRanks { got: shape.len() });
+        return Err(fail(Status::UnexpectedDimensions, "the shape has too many axes"));
     }
     if shape.len() != strides_bytes.len() {
-        return Err(Error::DimensionMismatch { expected: shape.len(), got: strides_bytes.len() });
+        return Err(fail(Status::UnexpectedDimensions, "the strides must hold one entry per axis"));
     }
     Ok(())
 }
 
 #[inline]
-fn validate_same_shape(left: &[usize], right: &[usize]) -> Result<(), Error> {
-    if left == right {
-        return Ok(());
+fn validate_same_shape(left: &[usize], right: &[usize]) -> Result<()> {
+    match left == right {
+        true => Ok(()),
+        false => Err(fail(Status::UnexpectedDimensions, "the operands must have one shape")),
     }
-    if left.len() != right.len() {
-        return Err(Error::DimensionMismatch { expected: left.len(), got: right.len() });
-    }
-    for (i, (&l, &r)) in left.iter().zip(right).enumerate() {
-        if l != r {
-            return Err(Error::ShapeMismatch { axis: i, expected: l, got: r });
-        }
-    }
-    Ok(())
 }
 
 #[inline]
-fn normalize_axis<AnyIndex: VectorIndex>(axis: AnyIndex, ndim: usize) -> Result<usize, Error> {
-    if ndim == 0 {
-        return Err(Error::IndexOutOfBounds { index: 0, size: ndim });
-    }
-    axis.resolve(ndim).ok_or(Error::IndexOutOfBounds { index: 0, size: ndim })
-}
-
-#[inline]
-fn compute_strides_into_<Scalar, const MAX_RANK: usize>(shape: &[usize], strides: &mut [isize; MAX_RANK]) {
-    let elem_size = core::mem::size_of::<Scalar>();
-    if shape.is_empty() {
-        return;
-    }
-
-    let mut stride = elem_size as isize;
-    for dim in (0..shape.len()).rev() {
-        strides[dim] = stride;
-        stride *= shape[dim] as isize;
-    }
+fn normalize_axis<AnyIndex: VectorIndex>(axis: AnyIndex, ndim: usize) -> Result<usize> {
+    axis.resolve(ndim).ok_or(fail(Status::UnexpectedDimensions, "the axis is out of bounds"))
 }
 
 /// Compute the transposed layout; reverse all dimensions.
@@ -4455,27 +4225,31 @@ fn reshape_layout<Scalar, const R: usize>(
     ndim: usize,
     len: usize,
     new_shape: &[usize],
-) -> Result<([usize; R], [isize; R], usize), Error> {
+) -> Result<([usize; R], [isize; R], usize)> {
     if new_shape.len() > R {
-        return Err(Error::TooManyRanks { got: new_shape.len() });
+        return Err(fail(Status::UnexpectedDimensions, "the shape has too many axes"));
     }
     let new_len: usize = shape_product(new_shape)?;
     if new_len != len {
-        return Err(Error::ShapeMismatch { axis: 0, expected: new_len, got: len });
+        return Err(fail(Status::UnexpectedDimensions, "a reshape must keep the number of elements"));
     }
     // Check contiguous
     let elem_size = core::mem::size_of::<Scalar>() as isize;
     let mut expected = elem_size;
     for i in (0..ndim).rev() {
         if strides[i] != expected {
-            return Err(Error::NonContiguousRows);
+            return Err(fail(Status::UnexpectedDimensions, "the rows must be contiguous"));
         }
         expected *= shape[i] as isize;
     }
     let mut shape_arr = [0usize; R];
     shape_arr[..new_shape.len()].copy_from_slice(new_shape);
     let mut strides_arr = [0isize; R];
-    compute_strides_into_::<Scalar, R>(new_shape, &mut strides_arr);
+    let mut stride = elem_size;
+    for dim in (0..new_shape.len()).rev() {
+        strides_arr[dim] = stride;
+        stride *= new_shape[dim] as isize;
+    }
     Ok((shape_arr, strides_arr, new_shape.len()))
 }
 
@@ -4504,8 +4278,8 @@ fn squeeze_layout<Scalar, const R: usize>(
 }
 
 #[inline]
-fn resolve_index_for_size_<AnyIndex: VectorIndex>(index: AnyIndex, size: usize) -> Result<usize, Error> {
-    index.resolve(size).ok_or(Error::IndexOutOfBounds { index: 0, size })
+fn resolve_index_for_size_<AnyIndex: VectorIndex>(index: AnyIndex, size: usize) -> Result<usize> {
+    index.resolve(size).ok_or(fail(Status::UnexpectedDimensions, "the index is out of bounds"))
 }
 
 #[inline]
@@ -4559,10 +4333,10 @@ fn slice_layout_<const MAX_RANK: usize>(
     // times too much and hand back a view outside the allocation. Taking that axis whole — which is
     // what a leading-axis row slice does — is the case that stays representable.
     if dims_per_value > 1 && ndim > 0 && !matches!(ranges[ndim - 1], SliceRange::Full) {
-        return Err(Error::SubByteUnsupported);
+        return Err(fail(Status::Unsupported, "sub-byte values have no elements to index"));
     }
     if ranges.len() != ndim {
-        return Err(Error::DimensionMismatch { expected: ndim, got: ranges.len() });
+        return Err(fail(Status::UnexpectedDimensions, "the slice must hold one range per axis"));
     }
 
     let mut new_shape = [0usize; MAX_RANK];
@@ -4582,13 +4356,13 @@ fn slice_layout_<const MAX_RANK: usize>(
             }
             SliceRange::Index(index) => {
                 if index >= dim_size {
-                    return Err(Error::IndexOutOfBounds { index, size: dim_size });
+                    return Err(fail(Status::UnexpectedDimensions, "the index is out of bounds"));
                 }
                 offset += index as isize * dim_stride;
             }
             SliceRange::Range { start, end } => {
                 if start > end || end > dim_size {
-                    return Err(Error::IndexOutOfBounds { index: end, size: dim_size });
+                    return Err(fail(Status::UnexpectedDimensions, "the range is out of bounds"));
                 }
                 new_shape[new_ndim] = end - start;
                 new_strides[new_ndim] = dim_stride;
@@ -4597,13 +4371,10 @@ fn slice_layout_<const MAX_RANK: usize>(
             }
             SliceRange::RangeStep { start, end, step } => {
                 if start >= dim_size || (end > dim_size && step > 0) {
-                    return Err(Error::IndexOutOfBounds {
-                        index: if start >= dim_size { start } else { end },
-                        size: dim_size,
-                    });
+                    return Err(fail(Status::UnexpectedDimensions, "the range is out of bounds"));
                 }
                 if step == 0 {
-                    return Err(Error::InvalidShape { axis: dim, size: 0, reason: "step cannot be zero" });
+                    return Err(fail(Status::UnexpectedDimensions, "the step must not be zero"));
                 }
                 let count = if step > 0 {
                     end.saturating_sub(start).div_ceil(step as usize)
@@ -4630,7 +4401,7 @@ fn slice_leading_layout_<AnyIndex: VectorIndex, const MAX_RANK: usize>(
     index: AnyIndex,
 ) -> LayoutResult<MAX_RANK> {
     if ndim == 0 {
-        return Err(Error::IndexOutOfBounds { index: 0, size: 0 });
+        return Err(fail(Status::UnexpectedDimensions, "a rank-0 tensor has no leading axis"));
     }
 
     let leading = resolve_index_for_size_(index, shape[0])?;
@@ -4671,90 +4442,16 @@ fn reduced_shape_into(shape: &[usize], axis: usize, keep_dims: KeepDims, out: &m
     ndim
 }
 
-fn shared_contiguous_tail_2(
-    shape: &[usize],
-    first_strides: &[isize],
-    first_item_size: isize,
-    second_strides: &[isize],
-    second_item_size: isize,
-) -> usize {
+/// Trailing dimensions along which every operand, given as its strides and item size, is dense.
+fn shared_contiguous_tail<const OPERANDS: usize>(shape: &[usize], operands: [(&[isize], usize); OPERANDS]) -> usize {
+    let mut expected = operands.map(|(_, item_size)| item_size as isize);
     let mut tail_dims = 0usize;
-    let mut expected_first = first_item_size;
-    let mut expected_second = second_item_size;
-    for dim_index in (0..shape.len()).rev() {
-        if first_strides[dim_index] == expected_first && second_strides[dim_index] == expected_second {
-            tail_dims += 1;
-            let dim_extent = shape[dim_index] as isize;
-            expected_first = expected_first.saturating_mul(dim_extent);
-            expected_second = expected_second.saturating_mul(dim_extent);
-        } else {
+    for (dim_index, &extent) in shape.iter().enumerate().rev() {
+        if operands.iter().zip(&expected).any(|((strides, _), &stride)| strides[dim_index] != stride) {
             break;
         }
-    }
-    tail_dims
-}
-
-fn shared_contiguous_tail_3(
-    shape: &[usize],
-    first_strides: &[isize],
-    first_item_size: isize,
-    second_strides: &[isize],
-    second_item_size: isize,
-    third_strides: &[isize],
-    third_item_size: isize,
-) -> usize {
-    let mut tail_dims = 0usize;
-    let mut expected_first = first_item_size;
-    let mut expected_second = second_item_size;
-    let mut expected_third = third_item_size;
-    for dim_index in (0..shape.len()).rev() {
-        if first_strides[dim_index] == expected_first
-            && second_strides[dim_index] == expected_second
-            && third_strides[dim_index] == expected_third
-        {
-            tail_dims += 1;
-            let dim_extent = shape[dim_index] as isize;
-            expected_first = expected_first.saturating_mul(dim_extent);
-            expected_second = expected_second.saturating_mul(dim_extent);
-            expected_third = expected_third.saturating_mul(dim_extent);
-        } else {
-            break;
-        }
-    }
-    tail_dims
-}
-
-fn shared_contiguous_tail_4(
-    shape: &[usize],
-    first_strides: &[isize],
-    first_item_size: isize,
-    second_strides: &[isize],
-    second_item_size: isize,
-    third_strides: &[isize],
-    third_item_size: isize,
-    fourth_strides: &[isize],
-    fourth_item_size: isize,
-) -> usize {
-    let mut tail_dims = 0usize;
-    let mut expected_first = first_item_size;
-    let mut expected_second = second_item_size;
-    let mut expected_third = third_item_size;
-    let mut expected_fourth = fourth_item_size;
-    for dim_index in (0..shape.len()).rev() {
-        if first_strides[dim_index] == expected_first
-            && second_strides[dim_index] == expected_second
-            && third_strides[dim_index] == expected_third
-            && fourth_strides[dim_index] == expected_fourth
-        {
-            tail_dims += 1;
-            let dim_extent = shape[dim_index] as isize;
-            expected_first = expected_first.saturating_mul(dim_extent);
-            expected_second = expected_second.saturating_mul(dim_extent);
-            expected_third = expected_third.saturating_mul(dim_extent);
-            expected_fourth = expected_fourth.saturating_mul(dim_extent);
-        } else {
-            break;
-        }
+        tail_dims += 1;
+        expected = expected.map(|stride| stride.saturating_mul(extent as isize));
     }
     tail_dims
 }
@@ -4766,17 +4463,14 @@ unsafe fn walk_contiguous_blocks_2<TIn, TOut, Kernel>(
     target_strides: &[isize],
     shape: &[usize],
     mut kernel: Kernel,
-) -> Result<(), Error>
+) -> Result<()>
 where
-    Kernel: FnMut(*const TIn, *mut TOut, usize) -> Result<(), Error>,
+    Kernel: FnMut(*const TIn, *mut TOut, usize) -> Result<()>,
 {
     unsafe {
-        let tail_dims = shared_contiguous_tail_2(
+        let tail_dims = shared_contiguous_tail(
             shape,
-            source_strides,
-            core::mem::size_of::<TIn>() as isize,
-            target_strides,
-            core::mem::size_of::<TOut>() as isize,
+            [(source_strides, core::mem::size_of::<TIn>()), (target_strides, core::mem::size_of::<TOut>())],
         );
         let tail_len = if tail_dims == 0 { 1 } else { shape[shape.len() - tail_dims..].iter().product() };
         let outer_dims = shape.len().saturating_sub(tail_dims);
@@ -4791,9 +4485,9 @@ where
             shape: &[usize],
             tail_len: usize,
             kernel: &mut Kernel,
-        ) -> Result<(), Error>
+        ) -> Result<()>
         where
-            Kernel: FnMut(*const TIn, *mut TOut, usize) -> Result<(), Error>,
+            Kernel: FnMut(*const TIn, *mut TOut, usize) -> Result<()>,
         {
             unsafe {
                 if dim_index == outer_dims {
@@ -4841,19 +4535,18 @@ unsafe fn walk_contiguous_blocks_3<TFirst, TSecond, TOut, Kernel>(
     target_strides: &[isize],
     shape: &[usize],
     mut kernel: Kernel,
-) -> Result<(), Error>
+) -> Result<()>
 where
-    Kernel: FnMut(*const TFirst, *const TSecond, *mut TOut, usize) -> Result<(), Error>,
+    Kernel: FnMut(*const TFirst, *const TSecond, *mut TOut, usize) -> Result<()>,
 {
     unsafe {
-        let tail_dims = shared_contiguous_tail_3(
+        let tail_dims = shared_contiguous_tail(
             shape,
-            first_strides,
-            core::mem::size_of::<TFirst>() as isize,
-            second_strides,
-            core::mem::size_of::<TSecond>() as isize,
-            target_strides,
-            core::mem::size_of::<TOut>() as isize,
+            [
+                (first_strides, core::mem::size_of::<TFirst>()),
+                (second_strides, core::mem::size_of::<TSecond>()),
+                (target_strides, core::mem::size_of::<TOut>()),
+            ],
         );
         let tail_len = if tail_dims == 0 { 1 } else { shape[shape.len() - tail_dims..].iter().product() };
         let outer_dims = shape.len().saturating_sub(tail_dims);
@@ -4870,9 +4563,9 @@ where
             shape: &[usize],
             tail_len: usize,
             kernel: &mut Kernel,
-        ) -> Result<(), Error>
+        ) -> Result<()>
         where
-            Kernel: FnMut(*const TFirst, *const TSecond, *mut TOut, usize) -> Result<(), Error>,
+            Kernel: FnMut(*const TFirst, *const TSecond, *mut TOut, usize) -> Result<()>,
         {
             unsafe {
                 if dim_index == outer_dims {
@@ -4932,21 +4625,19 @@ unsafe fn walk_contiguous_blocks_4<TFirst, TSecond, TThird, TOut, Kernel>(
     target_strides: &[isize],
     shape: &[usize],
     mut kernel: Kernel,
-) -> Result<(), Error>
+) -> Result<()>
 where
-    Kernel: FnMut(*const TFirst, *const TSecond, *const TThird, *mut TOut, usize) -> Result<(), Error>,
+    Kernel: FnMut(*const TFirst, *const TSecond, *const TThird, *mut TOut, usize) -> Result<()>,
 {
     unsafe {
-        let tail_dims = shared_contiguous_tail_4(
+        let tail_dims = shared_contiguous_tail(
             shape,
-            first_strides,
-            core::mem::size_of::<TFirst>() as isize,
-            second_strides,
-            core::mem::size_of::<TSecond>() as isize,
-            third_strides,
-            core::mem::size_of::<TThird>() as isize,
-            target_strides,
-            core::mem::size_of::<TOut>() as isize,
+            [
+                (first_strides, core::mem::size_of::<TFirst>()),
+                (second_strides, core::mem::size_of::<TSecond>()),
+                (third_strides, core::mem::size_of::<TThird>()),
+                (target_strides, core::mem::size_of::<TOut>()),
+            ],
         );
         let tail_len = if tail_dims == 0 { 1 } else { shape[shape.len() - tail_dims..].iter().product() };
         let outer_dims = shape.len().saturating_sub(tail_dims);
@@ -4965,9 +4656,9 @@ where
             shape: &[usize],
             tail_len: usize,
             kernel: &mut Kernel,
-        ) -> Result<(), Error>
+        ) -> Result<()>
         where
-            Kernel: FnMut(*const TFirst, *const TSecond, *const TThird, *mut TOut, usize) -> Result<(), Error>,
+            Kernel: FnMut(*const TFirst, *const TSecond, *const TThird, *mut TOut, usize) -> Result<()>,
         {
             unsafe {
                 if dim_index == outer_dims {
@@ -5062,8 +4753,7 @@ fn for_each_axis_lane<Scalar, const MAX_RANK: usize, Alloc, Kernel>(
         other_strides[i] = view.strides[other_dims[i]];
         other_extents[i] = view.shape[other_dims[i]];
     }
-    let (other_tail, _other_count, _other_stride) =
-        uniform_stride_tail(&other_extents[..other_ndim], &other_strides[..other_ndim]);
+    let (other_tail, _) = uniform_stride_tail(&other_extents[..other_ndim], &other_strides[..other_ndim]);
     if other_tail == other_ndim {
         let byte_increment = other_strides[other_ndim - 1];
         let mut ptr = view.data as *const u8;
@@ -5119,11 +4809,11 @@ fn logical_index_byte_offset(flat_index: usize, shape: &[usize], strides: &[isiz
 }
 
 /// Detect trailing dimensions where `stride[i] == stride[i+1] * shape[i+1]`.
-/// Returns `(tail_dims, element_count, abs_stride)`.
-fn uniform_stride_tail(shape: &[usize], strides: &[isize]) -> (usize, usize, usize) {
+/// Returns `(tail_dims, element_count)`.
+fn uniform_stride_tail(shape: &[usize], strides: &[isize]) -> (usize, usize) {
     let rank = shape.len();
     if rank == 0 {
-        return (0, 1, 0);
+        return (0, 1);
     }
     let mut tail: usize = 1;
     let innermost_stride = strides[rank - 1];
@@ -5136,8 +4826,7 @@ fn uniform_stride_tail(shape: &[usize], strides: &[isize]) -> (usize, usize, usi
         tail += 1;
     }
     let count: usize = shape[rank - tail..].iter().product();
-    let stride_magnitude = innermost_stride.unsigned_abs();
-    (tail, count, stride_magnitude)
+    (tail, count)
 }
 
 unsafe fn normalize_reduction_lane<Scalar>(
@@ -5179,7 +4868,7 @@ unsafe fn reduce_moments_recursive<Scalar>(
     data: *const Scalar,
     shape: &[usize],
     strides: &[isize],
-) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput), Error>
+) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput)>
 where
     Scalar: ReduceMoments,
     Scalar::SumOutput: Default + core::ops::AddAssign,
@@ -5194,7 +4883,7 @@ where
         }
         // Re-analyze remaining dimensions for collapsibility at each recursive level.
         if shape.len() >= 2 {
-            let (tail, count, _stride_magnitude) = uniform_stride_tail(shape, strides);
+            let (tail, count) = uniform_stride_tail(shape, strides);
             if tail == shape.len() {
                 let (ptr, count, stride, _) = normalize_reduction_lane(data, count, strides[shape.len() - 1]);
                 return moments_strided(ptr, count, stride);
@@ -5233,7 +4922,7 @@ unsafe fn reduce_minmax_recursive<Scalar>(
     shape: &[usize],
     strides: &[isize],
     logical_offset: usize,
-) -> Result<Option<MinMaxResult<Scalar::Output>>, Error>
+) -> Result<Option<MinMaxResult<Scalar::Output>>>
 where
     Scalar: ReduceMinMax,
     Scalar::Output: Clone + PartialOrd,
@@ -5248,7 +4937,7 @@ where
         }
         // Re-analyze remaining dimensions for collapsibility at each recursive level.
         if shape.len() >= 2 {
-            let (tail, count, _stride_magnitude) = uniform_stride_tail(shape, strides);
+            let (tail, count) = uniform_stride_tail(shape, strides);
             if tail == shape.len() {
                 let (lane_ptr, lane_len, lane_stride, reversed) =
                     normalize_reduction_lane(data, count, strides[shape.len() - 1]);
@@ -5323,11 +5012,11 @@ fn alloc_output_like<Destination, Alloc, Kernel, const MAX_RANK: usize>(
     shape: &[usize],
     alloc: Alloc,
     fill: Kernel,
-) -> Result<Tensor<Destination, Alloc, MAX_RANK>, Error>
+) -> Result<Tensor<Destination, Alloc, MAX_RANK>>
 where
     Destination: Clone + PlainDType,
     Alloc: Allocator,
-    Kernel: FnOnce(&mut TensorSpan<'_, Destination, MAX_RANK, Alloc>) -> Result<(), Error>,
+    Kernel: FnOnce(&mut TensorSpan<'_, Destination, MAX_RANK, Alloc>) -> Result<()>,
 {
     let mut result = unsafe { Tensor::<Destination, Alloc, MAX_RANK>::uninitialized_in(shape, alloc) }?;
     {
@@ -5339,9 +5028,9 @@ where
 
 fn rebind_view_rank<'a, Scalar, Alloc, const TARGET_MAX_RANK: usize, const SOURCE_MAX_RANK: usize>(
     view: &TensorView<'a, Scalar, SOURCE_MAX_RANK, Alloc>,
-) -> Result<TensorView<'a, Scalar, TARGET_MAX_RANK, Alloc>, Error> {
+) -> Result<TensorView<'a, Scalar, TARGET_MAX_RANK, Alloc>> {
     if view.ndim > TARGET_MAX_RANK {
-        return Err(Error::DimensionMismatch { expected: TARGET_MAX_RANK, got: view.ndim });
+        return Err(fail(Status::UnexpectedDimensions, "the view has more axes than the target rank"));
     }
     let mut shape = [0usize; TARGET_MAX_RANK];
     let mut strides = [0isize; TARGET_MAX_RANK];
@@ -5354,13 +5043,13 @@ fn unary_kernel_into<Source, SourceAlloc, Destination, OutputTensor, Kernel, con
     source: &TensorView<'_, Source, MAX_RANK, SourceAlloc>,
     out: &mut OutputTensor,
     mut kernel: Kernel,
-) -> Result<(), Error>
+) -> Result<()>
 where
     Source: PlainDType,
     SourceAlloc: Allocator,
     Destination: PlainDType,
-    OutputTensor: TensorMut<Destination, MAX_RANK> + ?Sized,
-    Kernel: FnMut(&[Source], &mut [Destination]) -> Result<(), Error>,
+    OutputTensor: WritableTensor<Destination, MAX_RANK> + ?Sized,
+    Kernel: FnMut(&[Source], &mut [Destination]) -> Result<()>,
 {
     validate_same_shape(source.shape(), out.shape())?;
     let mut target_strides = [0isize; MAX_RANK];
@@ -5399,15 +5088,15 @@ fn binary_kernel_into<
     second: &TensorView<'_, Second, MAX_RANK, SecondAlloc>,
     out: &mut OutputTensor,
     mut kernel: Kernel,
-) -> Result<(), Error>
+) -> Result<()>
 where
     First: PlainDType,
     FirstAlloc: Allocator,
     Second: PlainDType,
     SecondAlloc: Allocator,
     Destination: PlainDType,
-    OutputTensor: TensorMut<Destination, MAX_RANK> + ?Sized,
-    Kernel: FnMut(&[First], &[Second], &mut [Destination]) -> Result<(), Error>,
+    OutputTensor: WritableTensor<Destination, MAX_RANK> + ?Sized,
+    Kernel: FnMut(&[First], &[Second], &mut [Destination]) -> Result<()>,
 {
     validate_same_shape(first.shape(), second.shape())?;
     validate_same_shape(first.shape(), out.shape())?;
@@ -5453,7 +5142,7 @@ fn ternary_kernel_into<
     third: &TensorView<'_, Third, MAX_RANK, ThirdAlloc>,
     out: &mut OutputTensor,
     mut kernel: Kernel,
-) -> Result<(), Error>
+) -> Result<()>
 where
     First: PlainDType,
     Second: PlainDType,
@@ -5462,8 +5151,8 @@ where
     SecondAlloc: Allocator,
     ThirdAlloc: Allocator,
     Destination: PlainDType,
-    OutputTensor: TensorMut<Destination, MAX_RANK> + ?Sized,
-    Kernel: FnMut(&[First], &[Second], &[Third], &mut [Destination]) -> Result<(), Error>,
+    OutputTensor: WritableTensor<Destination, MAX_RANK> + ?Sized,
+    Kernel: FnMut(&[First], &[Second], &[Third], &mut [Destination]) -> Result<()>,
 {
     validate_same_shape(first.shape(), second.shape())?;
     validate_same_shape(first.shape(), third.shape())?;
@@ -5510,7 +5199,7 @@ where
     Scalar::Scalar: From<f32> + core::ops::Mul<Output = Scalar::Scalar> + Copy,
 {
     /// In-place affine: selfᵢ = α × selfᵢ + β.
-    pub fn scale_inplace(&mut self, alpha: Scalar::Scalar, beta: Scalar::Scalar) -> Result<(), Error> {
+    pub fn scale_inplace(&mut self, alpha: Scalar::Scalar, beta: Scalar::Scalar) -> Result<()> {
         let ptr = self.data;
         let ndim = self.ndim;
         unsafe {
@@ -5526,17 +5215,17 @@ where
     }
 
     /// In-place add scalar: selfᵢ = selfᵢ + scalar.
-    pub fn add_scalar_inplace(&mut self, scalar: Scalar::Scalar) -> Result<(), Error> {
+    pub fn add_scalar_inplace(&mut self, scalar: Scalar::Scalar) -> Result<()> {
         self.scale_inplace(Scalar::Scalar::from(1.0f32), scalar)
     }
 
     /// In-place subtract scalar: selfᵢ = selfᵢ − scalar.
-    pub fn sub_scalar_inplace(&mut self, scalar: Scalar::Scalar) -> Result<(), Error> {
+    pub fn sub_scalar_inplace(&mut self, scalar: Scalar::Scalar) -> Result<()> {
         self.scale_inplace(Scalar::Scalar::from(1.0f32), Scalar::Scalar::from(-1.0f32) * scalar)
     }
 
     /// In-place multiply scalar: selfᵢ = selfᵢ × scalar.
-    pub fn mul_scalar_inplace(&mut self, scalar: Scalar::Scalar) -> Result<(), Error> {
+    pub fn mul_scalar_inplace(&mut self, scalar: Scalar::Scalar) -> Result<()> {
         self.scale_inplace(scalar, Scalar::Scalar::from(0.0f32))
     }
 }
@@ -5546,7 +5235,7 @@ impl<'a, Scalar: Clone + EachSum, const MAX_RANK: usize, Alloc: Allocator> Tenso
     pub fn add_inplace<OtherAlloc: Allocator>(
         &mut self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         validate_same_shape(self.shape(), other.shape())?;
         let ptr = self.data;
         let ndim = self.ndim;
@@ -5576,7 +5265,7 @@ where
     pub fn sub_inplace<OtherAlloc: Allocator>(
         &mut self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         validate_same_shape(self.shape(), other.shape())?;
         let ptr = self.data;
         let ndim = self.ndim;
@@ -5602,7 +5291,7 @@ where
     }
 }
 
-impl<'a, Scalar: Clone + EachFma, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc>
+impl<'a, Scalar: Clone + EachFMA, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc>
 where
     Scalar::Scalar: From<f32> + Copy,
 {
@@ -5614,7 +5303,7 @@ where
     pub fn mul_inplace<OtherAlloc: Allocator>(
         &mut self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         validate_same_shape(self.shape(), other.shape())?;
         let ptr = self.data;
         let ndim = self.ndim;
@@ -5642,7 +5331,7 @@ where
 
 impl<'a, Scalar: Clone + TrigSin, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// In-place sine: selfᵢ = sin(selfᵢ).
-    pub fn sin_inplace(&mut self) -> Result<(), Error> {
+    pub fn sin_inplace(&mut self) -> Result<()> {
         let ptr = self.data;
         let ndim = self.ndim;
         unsafe {
@@ -5660,7 +5349,7 @@ impl<'a, Scalar: Clone + TrigSin, const MAX_RANK: usize, Alloc: Allocator> Tenso
 
 impl<'a, Scalar: Clone + TrigCos, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// In-place cosine: selfᵢ = cos(selfᵢ).
-    pub fn cos_inplace(&mut self) -> Result<(), Error> {
+    pub fn cos_inplace(&mut self) -> Result<()> {
         let ptr = self.data;
         let ndim = self.ndim;
         unsafe {
@@ -5678,7 +5367,7 @@ impl<'a, Scalar: Clone + TrigCos, const MAX_RANK: usize, Alloc: Allocator> Tenso
 
 impl<'a, Scalar: Clone + TrigAtan, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// In-place arctangent: selfᵢ = atan(selfᵢ).
-    pub fn atan_inplace(&mut self) -> Result<(), Error> {
+    pub fn atan_inplace(&mut self) -> Result<()> {
         let ptr = self.data;
         let ndim = self.ndim;
         unsafe {
@@ -5705,7 +5394,7 @@ where
     /// Apply element-wise scale: result\[i\] = α × self\[i\] + β
     ///
     /// Returns a new array with the scaled values.
-    pub fn scale(&self, alpha: Scalar::Scalar, beta: Scalar::Scalar) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    pub fn scale(&self, alpha: Scalar::Scalar, beta: Scalar::Scalar) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -5713,7 +5402,7 @@ where
     }
 
     /// Apply element-wise scale in-place: self\[i\] = α × self\[i\] + β
-    pub fn scale_inplace(&mut self, alpha: Scalar::Scalar, beta: Scalar::Scalar) -> Result<(), Error> {
+    pub fn scale_inplace(&mut self, alpha: Scalar::Scalar, beta: Scalar::Scalar) -> Result<()> {
         self.span().scale_inplace(alpha, beta)
     }
 }
@@ -5725,7 +5414,7 @@ impl<Scalar: Clone + EachSum, Alloc: Allocator, const MAX_RANK: usize> Tensor<Sc
     pub fn add<OtherAlloc: Allocator, const OTHER_MAX_RANK: usize>(
         &self,
         other: &Tensor<Scalar, OtherAlloc, OTHER_MAX_RANK>,
-    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -5738,7 +5427,7 @@ impl<Scalar: Clone + EachSum, Alloc: Allocator, const MAX_RANK: usize> Tensor<Sc
     pub fn add_inplace<OtherAlloc: Allocator, const OTHER_MAX_RANK: usize>(
         &mut self,
         other: &Tensor<Scalar, OtherAlloc, OTHER_MAX_RANK>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         validate_same_shape(self.shape(), other.shape())?;
         let other_view = rebind_view_rank::<Scalar, OtherAlloc, MAX_RANK, OTHER_MAX_RANK>(&other.view())?;
         self.span().add_inplace(&other_view)
@@ -5757,7 +5446,7 @@ where
         other: &Tensor<Scalar, OtherAlloc, OTHER_MAX_RANK>,
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
-    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -5767,7 +5456,7 @@ where
     }
 }
 
-impl<Scalar: Clone + EachFma, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK>
+impl<Scalar: Clone + EachFMA, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK>
 where
     Scalar::Scalar: From<f32> + Copy,
 {
@@ -5780,7 +5469,7 @@ where
         addend: &Tensor<Scalar, CAlloc, C_MAX_RANK>,
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
-    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -5801,11 +5490,7 @@ where
     Scalar::Scalar: From<f32> + core::ops::Mul<Output = Scalar::Scalar> + Copy,
 {
     /// Writes α × aᵢ + β into a new tensor.
-    pub fn scale_tensor(
-        &self,
-        alpha: Scalar::Scalar,
-        beta: Scalar::Scalar,
-    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    pub fn scale_tensor(&self, alpha: Scalar::Scalar, beta: Scalar::Scalar) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -5813,26 +5498,26 @@ where
     }
 
     /// Writes α × aᵢ + β into the output tensor.
-    pub fn scale_tensor_into<OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    pub fn scale_tensor_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         self.affine_into(alpha, beta, out)
     }
 
-    fn affine_into<OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    fn affine_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unary_kernel_into(self, out, |source, target| Scalar::each_scale(source, alpha, beta, target))
     }
 
     /// Element-wise add scalar into a new tensor.
-    pub fn add_scalar(&self, scalar: Scalar::Scalar) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    pub fn add_scalar(&self, scalar: Scalar::Scalar) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -5840,7 +5525,7 @@ where
     }
 
     /// Element-wise subtract scalar into a new tensor.
-    pub fn sub_scalar(&self, scalar: Scalar::Scalar) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    pub fn sub_scalar(&self, scalar: Scalar::Scalar) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -5848,7 +5533,7 @@ where
     }
 
     /// Element-wise multiply scalar into a new tensor.
-    pub fn mul_scalar(&self, scalar: Scalar::Scalar) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    pub fn mul_scalar(&self, scalar: Scalar::Scalar) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -5856,29 +5541,29 @@ where
     }
 
     /// Element-wise add scalar into the output tensor.
-    pub fn add_scalar_into<OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    pub fn add_scalar_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         scalar: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         self.affine_into(Scalar::Scalar::from(1.0f32), scalar, out)
     }
 
     /// Element-wise subtract scalar into the output tensor.
-    pub fn sub_scalar_into<OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    pub fn sub_scalar_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         scalar: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         self.affine_into(Scalar::Scalar::from(1.0f32), Scalar::Scalar::from(-1.0f32) * scalar, out)
     }
 
     /// Element-wise multiply scalar into the output tensor.
-    pub fn mul_scalar_into<OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    pub fn mul_scalar_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         scalar: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         self.affine_into(scalar, Scalar::Scalar::from(0.0f32), out)
     }
 }
@@ -5888,7 +5573,7 @@ impl<'a, Scalar: Clone + EachSum, const MAX_RANK: usize, Alloc: Allocator> Tenso
     pub fn add_tensor<OtherAlloc: Allocator>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
-    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -5896,11 +5581,11 @@ impl<'a, Scalar: Clone + EachSum, const MAX_RANK: usize, Alloc: Allocator> Tenso
     }
 
     /// Element-wise sum of two tensors into the output tensor.
-    pub fn add_tensor_into<OtherAlloc: Allocator, OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    pub fn add_tensor_into<OtherAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         binary_kernel_into(self, other, out, |first, second, target| Scalar::each_sum(first, second, target))
     }
 }
@@ -5915,7 +5600,7 @@ where
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
-    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -5923,13 +5608,13 @@ where
     }
 
     /// Writes α × aᵢ + β × otherᵢ into the output tensor.
-    pub fn blend_tensor_into<OtherAlloc: Allocator, OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    pub fn blend_tensor_into<OtherAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         binary_kernel_into(self, other, out, |first, second, target| {
             Scalar::each_blend(first, second, alpha, beta, target)
         })
@@ -5939,7 +5624,7 @@ where
     pub fn sub_tensor<OtherAlloc: Allocator>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
-    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -5947,16 +5632,16 @@ where
     }
 
     /// Element-wise difference of two tensors into the output tensor.
-    pub fn sub_tensor_into<OtherAlloc: Allocator, OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    pub fn sub_tensor_into<OtherAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         self.blend_tensor_into(other, Scalar::Scalar::from(1.0f32), Scalar::Scalar::from(-1.0f32), out)
     }
 }
 
-impl<'a, Scalar: Clone + EachFma, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
+impl<'a, Scalar: Clone + EachFMA, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
 where
     Scalar::Scalar: From<f32> + Copy,
 {
@@ -5967,7 +5652,7 @@ where
         c: &TensorView<'_, Scalar, MAX_RANK, CAlloc>,
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
-    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -5978,7 +5663,7 @@ where
     pub fn fma_tensors_into<
         BAlloc: Allocator,
         CAlloc: Allocator,
-        OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized,
+        OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized,
     >(
         &self,
         b: &TensorView<'_, Scalar, MAX_RANK, BAlloc>,
@@ -5986,7 +5671,7 @@ where
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         ternary_kernel_into(self, b, c, out, |first, second, third, target| {
             Scalar::each_fma(first, second, third, alpha, beta, target)
         })
@@ -5996,7 +5681,7 @@ where
     pub fn mul_tensor<OtherAlloc: Allocator>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
-    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -6004,18 +5689,18 @@ where
     }
 
     /// Element-wise product of two tensors into the output tensor.
-    pub fn mul_tensor_into<OtherAlloc: Allocator, OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    pub fn mul_tensor_into<OtherAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         self.fma_tensors_into(other, self, Scalar::Scalar::from(1.0f32), Scalar::Scalar::from(0.0f32), out)
     }
 }
 
 impl<'a, Source: Clone + CastDType, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Source, MAX_RANK, Alloc> {
     /// Casts every element to `Destination`, returning a new tensor of the same shape.
-    pub fn cast<Destination: Clone + CastDType>(&self) -> Result<Tensor<Destination, Alloc, MAX_RANK>, Error>
+    pub fn cast<Destination: Clone + CastDType>(&self) -> Result<Tensor<Destination, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -6023,10 +5708,10 @@ impl<'a, Source: Clone + CastDType, const MAX_RANK: usize, Alloc: Allocator> Ten
     }
 
     /// Casts every element to `Destination`, writing into the output tensor.
-    pub fn cast_into<Destination, OutputTensor>(&self, out: &mut OutputTensor) -> Result<(), Error>
+    pub fn cast_into<Destination, OutputTensor>(&self, out: &mut OutputTensor) -> Result<()>
     where
         Destination: Clone + CastDType,
-        OutputTensor: TensorMut<Destination, MAX_RANK> + ?Sized,
+        OutputTensor: WritableTensor<Destination, MAX_RANK> + ?Sized,
     {
         unary_kernel_into(self, out, |source, target: &mut [Destination]| cast(source, target))
     }
@@ -6038,7 +5723,7 @@ impl<'a, Source: Clone + CastDType, const MAX_RANK: usize, Alloc: Allocator> Ten
 
 impl<'a, Scalar: Clone + TrigSin, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
     /// Element-wise sine into a new tensor.
-    pub fn sin(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    pub fn sin(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -6046,17 +5731,17 @@ impl<'a, Scalar: Clone + TrigSin, const MAX_RANK: usize, Alloc: Allocator> Tenso
     }
 
     /// Element-wise sine into the output tensor.
-    pub fn sin_into<OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    pub fn sin_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unary_kernel_into(self, out, |source, target| Scalar::sin(source, target))
     }
 }
 
 impl<'a, Scalar: Clone + TrigCos, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
     /// Element-wise cosine into a new tensor.
-    pub fn cos(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    pub fn cos(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -6064,17 +5749,17 @@ impl<'a, Scalar: Clone + TrigCos, const MAX_RANK: usize, Alloc: Allocator> Tenso
     }
 
     /// Element-wise cosine into the output tensor.
-    pub fn cos_into<OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    pub fn cos_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unary_kernel_into(self, out, |source, target| Scalar::cos(source, target))
     }
 }
 
 impl<'a, Scalar: Clone + TrigAtan, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
     /// Element-wise arctangent into a new tensor.
-    pub fn atan(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>, Error>
+    pub fn atan(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -6082,10 +5767,10 @@ impl<'a, Scalar: Clone + TrigAtan, const MAX_RANK: usize, Alloc: Allocator> Tens
     }
 
     /// Element-wise arctangent into the output tensor.
-    pub fn atan_into<OutputTensor: TensorMut<Scalar, MAX_RANK> + ?Sized>(
+    pub fn atan_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         out: &mut OutputTensor,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         unary_kernel_into(self, out, |source, target| Scalar::atan(source, target))
     }
 }
@@ -6094,10 +5779,10 @@ impl<'a, Scalar: Clone + TrigAtan, const MAX_RANK: usize, Alloc: Allocator> Tens
 
 // region: Tensor Reductions
 
-fn reduction_writer<Scalar: PlainDType, Out: TensorMut<Scalar, MAX_RANK> + ?Sized, const MAX_RANK: usize>(
+fn reduction_writer<Scalar: PlainDType, Out: WritableTensor<Scalar, MAX_RANK> + ?Sized, const MAX_RANK: usize>(
     shape: &[usize],
     out: &mut Out,
-) -> Result<impl FnMut(usize, Scalar), Error> {
+) -> Result<impl FnMut(usize, Scalar)> {
     validate_same_shape(shape, out.shape())?;
     let mut strides = [0isize; MAX_RANK];
     for (dim, stride) in strides.iter_mut().enumerate().take(shape.len()) {
@@ -6110,13 +5795,10 @@ fn reduction_writer<Scalar: PlainDType, Out: TensorMut<Scalar, MAX_RANK> + ?Size
     })
 }
 
-pub(crate) type MomentsAxisResult<Scalar, const MAX_RANK: usize, Alloc> = Result<
-    (
-        Tensor<<Scalar as ReduceMoments>::SumOutput, Alloc, MAX_RANK>,
-        Tensor<<Scalar as ReduceMoments>::SumSqOutput, Alloc, MAX_RANK>,
-    ),
-    Error,
->;
+pub(crate) type MomentsAxisResult<Scalar, const MAX_RANK: usize, Alloc> = Result<(
+    Tensor<<Scalar as ReduceMoments>::SumOutput, Alloc, MAX_RANK>,
+    Tensor<<Scalar as ReduceMoments>::SumSqOutput, Alloc, MAX_RANK>,
+)>;
 
 impl<'a, Scalar: Clone + ReduceMoments, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
 where
@@ -6124,7 +5806,7 @@ where
     Scalar::SumSqOutput: Clone + Default + core::ops::AddAssign + SumSqToF64,
 {
     /// Sum and sum of squares over all elements.
-    pub fn moments(&self) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput), Error> {
+    pub fn moments(&self) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput)> {
         unsafe { reduce_moments_recursive::<Scalar>(self.data, self.shape(), &self.strides[..self.ndim]) }
     }
 
@@ -6154,11 +5836,11 @@ where
         keep_dims: KeepDims,
         sum_out: &mut SumTensor,
         sumsq_out: &mut SumSqTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
         AnyIndex: VectorIndex,
-        SumTensor: TensorMut<Scalar::SumOutput, MAX_RANK> + ?Sized,
-        SumSqTensor: TensorMut<Scalar::SumSqOutput, MAX_RANK> + ?Sized,
+        SumTensor: WritableTensor<Scalar::SumOutput, MAX_RANK> + ?Sized,
+        SumSqTensor: WritableTensor<Scalar::SumSqOutput, MAX_RANK> + ?Sized,
     {
         let axis = normalize_axis(axis, self.ndim)?;
         let mut shape_buf = [0usize; MAX_RANK];
@@ -6176,7 +5858,7 @@ where
         &self,
         axis: usize,
         mut visit: impl FnMut(usize, Scalar::SumOutput, Scalar::SumSqOutput),
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         let mut outcome = Ok(());
         for_each_axis_lane(self, axis, |ptr, len, stride, index| {
             if outcome.is_err() {
@@ -6192,7 +5874,7 @@ where
     }
 
     /// Sum over all elements.
-    pub fn sum(&self) -> Result<Scalar::SumOutput, Error> {
+    pub fn sum(&self) -> Result<Scalar::SumOutput> {
         Ok(self.moments()?.0)
     }
 
@@ -6201,7 +5883,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-    ) -> Result<Tensor<Scalar::SumOutput, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar::SumOutput, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -6220,10 +5902,10 @@ where
         axis: AnyIndex,
         keep_dims: KeepDims,
         out: &mut SumTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
         AnyIndex: VectorIndex,
-        SumTensor: TensorMut<Scalar::SumOutput, MAX_RANK> + ?Sized,
+        SumTensor: WritableTensor<Scalar::SumOutput, MAX_RANK> + ?Sized,
     {
         let axis = normalize_axis(axis, self.ndim)?;
         let mut shape_buf = [0usize; MAX_RANK];
@@ -6234,7 +5916,7 @@ where
     }
 
     /// Euclidean norm over all elements.
-    pub fn norm(&self) -> Result<f64, Error> {
+    pub fn norm(&self) -> Result<f64> {
         let (_, sumsq) = self.moments()?;
         Ok(Roots::sqrt(sumsq.to_f64()))
     }
@@ -6244,7 +5926,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-    ) -> Result<Tensor<f64, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<f64, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -6262,10 +5944,10 @@ where
         axis: AnyIndex,
         keep_dims: KeepDims,
         out: &mut NormTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
         AnyIndex: VectorIndex,
-        NormTensor: TensorMut<f64, MAX_RANK> + ?Sized,
+        NormTensor: WritableTensor<f64, MAX_RANK> + ?Sized,
     {
         let axis = normalize_axis(axis, self.ndim)?;
         let mut shape_buf = [0usize; MAX_RANK];
@@ -6276,24 +5958,17 @@ where
     }
 }
 
-pub(crate) type MinMaxAxisResult<Scalar, const MAX_RANK: usize, Alloc> = Result<
-    MinMaxResult<Tensor<<Scalar as ReduceMinMax>::Output, Alloc, MAX_RANK>, Tensor<usize, Alloc, MAX_RANK>>,
-    Error,
->;
+pub(crate) type MinMaxAxisResult<Scalar, const MAX_RANK: usize, Alloc> =
+    Result<MinMaxResult<Tensor<<Scalar as ReduceMinMax>::Output, Alloc, MAX_RANK>, Tensor<usize, Alloc, MAX_RANK>>>;
 
 impl<'a, Scalar: Clone + ReduceMinMax, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
 where
     Scalar::Output: Clone + Default + PartialOrd,
 {
     /// Minimum and maximum with their indices over all elements.
-    pub fn minmax(&self) -> Result<MinMaxResult<Scalar::Output>, Error> {
-        unsafe { reduce_minmax_recursive::<Scalar>(self.data, self.shape(), &self.strides[..self.ndim], 0) }?.ok_or(
-            Error::InvalidShape {
-                axis: 0,
-                size: self.numel(),
-                reason: "min/max reduction undefined for empty or NaN-only input",
-            },
-        )
+    pub fn minmax(&self) -> Result<MinMaxResult<Scalar::Output>> {
+        unsafe { reduce_minmax_recursive::<Scalar>(self.data, self.shape(), &self.strides[..self.ndim], 0) }?
+            .ok_or(fail(Status::UnexpectedDimensions, "no minimum in empty or NaN-only input"))
     }
 
     /// Minimum and maximum with their indices along one axis, into new tensors.
@@ -6331,11 +6006,11 @@ where
         argmin_out: &mut IndexTensor,
         max_out: &mut ValueTensor,
         argmax_out: &mut IndexTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
         AnyIndex: VectorIndex,
-        ValueTensor: TensorMut<Scalar::Output, MAX_RANK> + ?Sized,
-        IndexTensor: TensorMut<usize, MAX_RANK> + ?Sized,
+        ValueTensor: WritableTensor<Scalar::Output, MAX_RANK> + ?Sized,
+        IndexTensor: WritableTensor<usize, MAX_RANK> + ?Sized,
     {
         let axis = normalize_axis(axis, self.ndim)?;
         let mut shape_buf = [0usize; MAX_RANK];
@@ -6357,11 +6032,7 @@ where
             let MinMaxResult { min_value, min_index, max_value, max_index } = match lane {
                 Ok(Some(extremes)) => extremes,
                 Ok(None) => {
-                    outcome = Err(Error::InvalidShape {
-                        axis,
-                        size: lane_len,
-                        reason: "min/max reduction undefined for empty or NaN-only lanes",
-                    });
+                    outcome = Err(fail(Status::UnexpectedDimensions, "no minimum in empty or NaN-only lanes"));
                     return;
                 }
                 Err(error) => {
@@ -6378,22 +6049,22 @@ where
     }
 
     /// Minimum over all elements.
-    pub fn min(&self) -> Result<Scalar::Output, Error> {
+    pub fn min(&self) -> Result<Scalar::Output> {
         Ok(self.minmax()?.min_value)
     }
 
     /// Index of the minimum over all elements.
-    pub fn argmin(&self) -> Result<usize, Error> {
+    pub fn argmin(&self) -> Result<usize> {
         Ok(self.minmax()?.min_index)
     }
 
     /// Maximum over all elements.
-    pub fn max(&self) -> Result<Scalar::Output, Error> {
+    pub fn max(&self) -> Result<Scalar::Output> {
         Ok(self.minmax()?.max_value)
     }
 
     /// Index of the maximum over all elements.
-    pub fn argmax(&self) -> Result<usize, Error> {
+    pub fn argmax(&self) -> Result<usize> {
         Ok(self.minmax()?.max_index)
     }
 
@@ -6402,7 +6073,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-    ) -> Result<Tensor<Scalar::Output, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar::Output, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -6414,7 +6085,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-    ) -> Result<Tensor<usize, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<usize, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -6426,7 +6097,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-    ) -> Result<Tensor<Scalar::Output, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar::Output, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -6438,7 +6109,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-    ) -> Result<Tensor<usize, Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<usize, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
@@ -6452,7 +6123,7 @@ where
 
 // region: Block-Scaled Tensor
 
-use self::operand::LendsRaw;
+use self::readable::LendsRaw;
 use crate::cast::BlockScaledDType;
 
 /// An owning block-scaled tensor: two composed [`Tensor`]s plus an optional per-tensor scale.
@@ -6491,22 +6162,14 @@ impl<F: BlockScaledDType, A: Allocator> BlockScaledTensor<F, A> {
         elements: Tensor<F::Element, A>,
         block_scales: Tensor<F::Scale, A>,
         tensor_scale: Option<f32>,
-    ) -> Result<Self, Error> {
+    ) -> Result<Self> {
         let mut expected = [0usize; DEFAULT_MAX_RANK];
         let expected_ndim = Self::scales_shape_into(elements.shape(), &mut expected)?;
         if block_scales.shape() != &expected[..expected_ndim] {
-            return Err(Error::ShapeMismatch {
-                axis: expected_ndim - 1,
-                expected: expected[expected_ndim - 1],
-                got: block_scales.shape().last().copied().unwrap_or(0),
-            });
+            return Err(fail(Status::UnexpectedDimensions, "the scales must hold one entry per block"));
         }
         if tensor_scale.is_some() != F::HAS_TENSOR_SCALE {
-            return Err(Error::InvalidShape {
-                axis: 0,
-                size: 0,
-                reason: "per-tensor scale must be present exactly when the format defines one",
-            });
+            return Err(fail(Status::UnexpectedDimensions, "a per-tensor scale belongs only to formats defining one"));
         }
         Ok(BlockScaledTensor { elements, block_scales, tensor_scale })
     }
@@ -6556,17 +6219,13 @@ impl<F: BlockScaledDType, A: Allocator> BlockScaledTensor<F, A> {
     }
 
     /// Derive the paired scales shape for an element `shape`, with the last axis counted in blocks.
-    fn scales_shape_into(shape: &[usize], out: &mut [usize]) -> Result<usize, Error> {
-        let (&last, leading) = shape.split_last().ok_or(Error::DimensionMismatch { expected: 1, got: 0 })?;
+    fn scales_shape_into(shape: &[usize], out: &mut [usize]) -> Result<usize> {
+        let &last = shape.last().ok_or(fail(Status::UnexpectedDimensions, "a block-scaled shape needs an axis"))?;
         if last % F::BLOCK_SIZE != 0 {
-            return Err(Error::InvalidShape {
-                axis: leading.len(),
-                size: last,
-                reason: "last axis must be divisible by the format block size",
-            });
+            return Err(fail(Status::UnexpectedDimensions, "the last axis must fill whole blocks"));
         }
         if shape.len() > out.len() {
-            return Err(Error::TooManyRanks { got: shape.len() });
+            return Err(fail(Status::UnexpectedDimensions, "the shape has too many axes"));
         }
         out[..shape.len()].copy_from_slice(shape);
         out[shape.len() - 1] = last / F::BLOCK_SIZE;
@@ -6577,18 +6236,18 @@ impl<F: BlockScaledDType, A: Allocator> BlockScaledTensor<F, A> {
     ///
     /// Atomic: fails leaving both children unchanged if either would exceed its capacity — call
     /// [`reserve`](Self::reserve) first to grow.
-    pub fn resize(&mut self, new_shape: &[usize]) -> Result<(), Error> {
+    pub fn resize(&mut self, new_shape: &[usize]) -> Result<()> {
         let mut scales_buf = [0usize; DEFAULT_MAX_RANK];
         let scales_ndim = Self::scales_shape_into(new_shape, &mut scales_buf)?;
         let scales_shape = &scales_buf[..scales_ndim];
         // Pre-validate both capacities so neither child is mutated on failure.
         let elem_storage = Tensor::<F::Element, A>::shape_storage_count(new_shape)?;
         if elem_storage > self.elements.capacity() {
-            return Err(Error::CapacityExceeded { requested: elem_storage, capacity: self.elements.capacity() });
+            return Err(fail(Status::UnexpectedDimensions, "the capacity is too small, so reserve first"));
         }
         let scale_storage = Tensor::<F::Scale, A>::shape_storage_count(scales_shape)?;
         if scale_storage > self.block_scales.capacity() {
-            return Err(Error::CapacityExceeded { requested: scale_storage, capacity: self.block_scales.capacity() });
+            return Err(fail(Status::UnexpectedDimensions, "the capacity is too small, so reserve first"));
         }
         self.elements.resize(new_shape)?;
         self.block_scales.resize(scales_shape)?;
@@ -6597,7 +6256,7 @@ impl<F: BlockScaledDType, A: Allocator> BlockScaledTensor<F, A> {
 
     /// Grow both children's capacity to hold `new_shape` and its paired scales, reallocating if
     /// needed. May move storage. A no-op when already large enough.
-    pub fn reserve(&mut self, new_shape: &[usize]) -> Result<(), Error> {
+    pub fn reserve(&mut self, new_shape: &[usize]) -> Result<()> {
         let mut scales_buf = [0usize; DEFAULT_MAX_RANK];
         let scales_ndim = Self::scales_shape_into(new_shape, &mut scales_buf)?;
         let scales_shape = &scales_buf[..scales_ndim];
@@ -6652,7 +6311,7 @@ impl<'a, F: BlockScaledDType, A: Allocator> BlockScaledTensorView<'a, F, A> {
     }
 
     /// Dot product with another vector of this format, like [`crate::DotOps`] of plain tensors.
-    pub fn dot(&self, other: &(impl Operand<F> + ?Sized)) -> Result<F::Output, Error>
+    pub fn dot(&self, other: &(impl ReadableVector<F> + ?Sized)) -> Result<F::Output>
     where
         F: Dot,
     {
@@ -6661,17 +6320,18 @@ impl<'a, F: BlockScaledDType, A: Allocator> BlockScaledTensorView<'a, F, A> {
 
     /// Borrow leading-axis index `i` as a new [`BlockScaledTensorView`], slicing both sub-tensors
     /// in lockstep and keeping the rank, with the leading extent reduced to 1 rather than dropped.
-    pub fn row(&self, i: usize) -> Result<BlockScaledTensorView<'a, F, A>, Error> {
+    pub fn row(&self, i: usize) -> Result<BlockScaledTensorView<'a, F, A>> {
         self.rows(i, i + 1)
     }
 
     /// Slice a contiguous leading-axis range `start..end`, slicing both sub-tensors in lockstep.
-    pub fn rows(&self, start: usize, end: usize) -> Result<BlockScaledTensorView<'a, F, A>, Error> {
+    pub fn rows(&self, start: usize, end: usize) -> Result<BlockScaledTensorView<'a, F, A>> {
         let leading = self.elements.shape().first().copied().unwrap_or(0);
         if end > leading || start > end {
-            return Err(Error::IndexOutOfBounds { index: end, size: leading });
+            return Err(fail(Status::UnexpectedDimensions, "the range is out of bounds"));
         }
-        // Slice the leading axis; keep every trailing axis, including the quantized last axis, intact.
+        // Slice the leading axis; keep every trailing axis, including the quantized last axis,
+        // intact.
         let ndim = self.elements.ndim();
         let mut spec = [SliceRange::Full; DEFAULT_MAX_RANK];
         spec[0] = SliceRange::range(start, end);
@@ -6723,25 +6383,22 @@ impl<'a, F: BlockScaledDType, A: Allocator> BlockScaledTensorSpan<'a, F, A> {
 
 // endregion: Block-Scaled Tensor
 
-// region: Operand
+// region: ReadableVector
 
-pub(crate) mod operand {
-    use super::Error;
+pub(crate) mod readable {
+    use super::Result;
 
     pub trait Sealed {}
 
     /// A view that lends a kernel the pointer to the one vector it holds, and its dimensions.
     pub trait LendsRaw<Raw> {
-        fn with_raw<Output>(
-            &self,
-            kernel: impl FnOnce(*const Raw, usize) -> Result<Output, Error>,
-        ) -> Result<Output, Error>;
+        fn with_raw<Output>(&self, kernel: impl FnOnce(*const Raw, usize) -> Result<Output>) -> Result<Output>;
     }
 }
 
 /// Anything that holds values of `D`: slices, arrays, `Vec` and `Box` of plain dtypes, and the
 /// owners, spans and views of both tensor families.
-pub trait Operand<D: DType>: operand::Sealed {
+pub trait ReadableVector<D: DType>: readable::Sealed {
     /// Borrow the whole operand, as [`Tensor::view`] and [`BlockScaledTensor::view`] do.
     fn view(&self) -> D::View<'_>;
 }
@@ -6752,10 +6409,10 @@ pub(crate) type PairwiseKernel<Raw, Output> =
 /// What `kernel` computes over two equally long vectors, on the CPU.
 #[inline]
 pub(crate) fn pairwise<D: DType, Output: Default>(
-    a: &(impl Operand<D> + ?Sized),
-    b: &(impl Operand<D> + ?Sized),
+    a: &(impl ReadableVector<D> + ?Sized),
+    b: &(impl ReadableVector<D> + ?Sized),
     kernel: PairwiseKernel<D::Raw, Output>,
-) -> Result<Output, Error> {
+) -> Result<Output> {
     a.view().with_raw(|a, a_dimensions| {
         b.view().with_raw(|b, b_dimensions| {
             check_len(a_dimensions, b_dimensions)?;
@@ -6768,10 +6425,10 @@ pub(crate) fn pairwise<D: DType, Output: Default>(
 
 /// A row `[1, D]` passes, a matrix would be flattened.
 #[inline]
-fn check_one_vector(shape: &[usize]) -> Result<(), Error> {
-    match shape.iter().enumerate().rev().skip(1).find(|&(_, &extent)| extent != 1) {
-        Some((axis, &size)) => Err(Error::InvalidShape { axis, size, reason: "distances take one vector each" }),
-        None => Ok(()),
+fn check_one_vector(shape: &[usize]) -> Result<()> {
+    match shape.iter().rev().skip(1).all(|&extent| extent == 1) {
+        true => Ok(()),
+        false => Err(fail(Status::UnexpectedDimensions, "a distance takes one vector per side")),
     }
 }
 
@@ -6791,33 +6448,41 @@ impl<'a, S, A, const R: usize> TensorView<'a, S, R, A> {
     }
 }
 
-impl<S: PlainDType> operand::LendsRaw<S::Raw> for TensorView<'_, S> {
+impl<S: PlainDType> readable::LendsRaw<S::Raw> for TensorView<'_, S> {
     #[inline]
-    fn with_raw<Output>(
-        &self,
-        kernel: impl FnOnce(*const S::Raw, usize) -> Result<Output, Error>,
-    ) -> Result<Output, Error> {
+    fn with_raw<Output>(&self, kernel: impl FnOnce(*const S::Raw, usize) -> Result<Output>) -> Result<Output> {
         check_one_vector(self.shape())?;
-        kernel(self.as_packed_slice().ok_or(Error::NonContiguousRows)?.as_ptr().cast(), self.numel())
+        kernel(
+            self.as_packed_slice()
+                .ok_or(fail(Status::UnexpectedDimensions, "the rows must be contiguous"))?
+                .as_ptr()
+                .cast(),
+            self.numel(),
+        )
     }
 }
 
-impl<F: BlockScaledDType> operand::LendsRaw<F::Raw> for BlockScaledTensorView<'_, F> {
+impl<F: BlockScaledDType> readable::LendsRaw<F::Raw> for BlockScaledTensorView<'_, F> {
     #[inline]
-    fn with_raw<Output>(
-        &self,
-        kernel: impl FnOnce(*const F::Raw, usize) -> Result<Output, Error>,
-    ) -> Result<Output, Error> {
+    fn with_raw<Output>(&self, kernel: impl FnOnce(*const F::Raw, usize) -> Result<Output>) -> Result<Output> {
         check_one_vector(self.shape())?;
-        let elements = self.elements.as_packed_slice().ok_or(Error::NonContiguousRows)?.as_ptr();
-        let scales = self.block_scales.as_packed_slice().ok_or(Error::NonContiguousRows)?.as_ptr();
+        let elements = self
+            .elements
+            .as_packed_slice()
+            .ok_or(fail(Status::UnexpectedDimensions, "the rows must be contiguous"))?
+            .as_ptr();
+        let scales = self
+            .block_scales
+            .as_packed_slice()
+            .ok_or(fail(Status::UnexpectedDimensions, "the rows must be contiguous"))?
+            .as_ptr();
         let tensor_scale = self.tensor_scale.as_ref().map_or(null(), |scale| scale as *const f32);
         kernel(&F::raw(elements, scales, tensor_scale), self.shape().iter().product())
     }
 }
 
-impl<S> operand::Sealed for [S] {}
-impl<S: PlainDType> Operand<S> for [S] {
+impl<S> readable::Sealed for [S] {}
+impl<S: PlainDType> ReadableVector<S> for [S] {
     #[inline]
     fn view(&self) -> TensorView<'_, S> {
         let mut view = TensorView {
@@ -6833,61 +6498,61 @@ impl<S: PlainDType> Operand<S> for [S] {
         view
     }
 }
-impl<S, const N: usize> operand::Sealed for [S; N] {}
-impl<S: PlainDType, const N: usize> Operand<S> for [S; N] {
+impl<S, const N: usize> readable::Sealed for [S; N] {}
+impl<S: PlainDType, const N: usize> ReadableVector<S> for [S; N] {
     #[inline]
     fn view(&self) -> TensorView<'_, S> {
         self.as_slice().view()
     }
 }
 #[cfg(feature = "alloc")]
-impl<S, A: core::alloc::Allocator> operand::Sealed for alloc::vec::Vec<S, A> {}
+impl<S, A: core::alloc::Allocator> readable::Sealed for alloc::vec::Vec<S, A> {}
 #[cfg(feature = "alloc")]
-impl<S: PlainDType, A: core::alloc::Allocator> Operand<S> for alloc::vec::Vec<S, A> {
+impl<S: PlainDType, A: core::alloc::Allocator> ReadableVector<S> for alloc::vec::Vec<S, A> {
     #[inline]
     fn view(&self) -> TensorView<'_, S> {
         self.as_slice().view()
     }
 }
 #[cfg(feature = "alloc")]
-impl<S: ?Sized, A: core::alloc::Allocator> operand::Sealed for alloc::boxed::Box<S, A> {}
+impl<S: ?Sized, A: core::alloc::Allocator> readable::Sealed for alloc::boxed::Box<S, A> {}
 #[cfg(feature = "alloc")]
-impl<S: PlainDType, A: core::alloc::Allocator> Operand<S> for alloc::boxed::Box<[S], A> {
+impl<S: PlainDType, A: core::alloc::Allocator> ReadableVector<S> for alloc::boxed::Box<[S], A> {
     #[inline]
     fn view(&self) -> TensorView<'_, S> {
         (**self).view()
     }
 }
-impl<T: operand::Sealed + ?Sized> operand::Sealed for &T {}
-impl<D: DType, T: Operand<D> + ?Sized> Operand<D> for &T {
+impl<T: readable::Sealed + ?Sized> readable::Sealed for &T {}
+impl<D: DType, T: ReadableVector<D> + ?Sized> ReadableVector<D> for &T {
     #[inline]
     fn view(&self) -> D::View<'_> {
         (**self).view()
     }
 }
-impl<S, A, const R: usize> operand::Sealed for TensorView<'_, S, R, A> {}
-impl<S: PlainDType, A: Allocator, const R: usize> Operand<S> for TensorView<'_, S, R, A> {
+impl<S, A, const R: usize> readable::Sealed for TensorView<'_, S, R, A> {}
+impl<S: PlainDType, A: Allocator, const R: usize> ReadableVector<S> for TensorView<'_, S, R, A> {
     #[inline]
     fn view(&self) -> TensorView<'_, S> {
         self.as_default()
     }
 }
-impl<S: PlainDType, A: Allocator, const R: usize> operand::Sealed for Tensor<S, A, R> {}
-impl<S: PlainDType, A: Allocator, const R: usize> Operand<S> for Tensor<S, A, R> {
+impl<S: PlainDType, A: Allocator, const R: usize> readable::Sealed for Tensor<S, A, R> {}
+impl<S: PlainDType, A: Allocator, const R: usize> ReadableVector<S> for Tensor<S, A, R> {
     #[inline]
     fn view(&self) -> TensorView<'_, S> {
-        TensorRef::view(self).as_default()
+        ReadableTensor::view(self).as_default()
     }
 }
-impl<S, A, const R: usize> operand::Sealed for TensorSpan<'_, S, R, A> {}
-impl<S: PlainDType, A: Allocator, const R: usize> Operand<S> for TensorSpan<'_, S, R, A> {
+impl<S, A, const R: usize> readable::Sealed for TensorSpan<'_, S, R, A> {}
+impl<S: PlainDType, A: Allocator, const R: usize> ReadableVector<S> for TensorSpan<'_, S, R, A> {
     #[inline]
     fn view(&self) -> TensorView<'_, S> {
         self.as_view().as_default()
     }
 }
-impl<F: BlockScaledDType, A> operand::Sealed for BlockScaledTensorView<'_, F, A> {}
-impl<F: BlockScaledDType, A: Allocator> Operand<F> for BlockScaledTensorView<'_, F, A> {
+impl<F: BlockScaledDType, A> readable::Sealed for BlockScaledTensorView<'_, F, A> {}
+impl<F: BlockScaledDType, A: Allocator> ReadableVector<F> for BlockScaledTensorView<'_, F, A> {
     #[inline]
     fn view(&self) -> BlockScaledTensorView<'_, F> {
         BlockScaledTensorView {
@@ -6897,8 +6562,8 @@ impl<F: BlockScaledDType, A: Allocator> Operand<F> for BlockScaledTensorView<'_,
         }
     }
 }
-impl<F: BlockScaledDType, A> operand::Sealed for BlockScaledTensorSpan<'_, F, A> {}
-impl<F: BlockScaledDType, A: Allocator> Operand<F> for BlockScaledTensorSpan<'_, F, A> {
+impl<F: BlockScaledDType, A> readable::Sealed for BlockScaledTensorSpan<'_, F, A> {}
+impl<F: BlockScaledDType, A: Allocator> ReadableVector<F> for BlockScaledTensorSpan<'_, F, A> {
     #[inline]
     fn view(&self) -> BlockScaledTensorView<'_, F> {
         BlockScaledTensorView {
@@ -6908,8 +6573,8 @@ impl<F: BlockScaledDType, A: Allocator> Operand<F> for BlockScaledTensorSpan<'_,
         }
     }
 }
-impl<F: BlockScaledDType, A: Allocator> operand::Sealed for BlockScaledTensor<F, A> {}
-impl<F: BlockScaledDType, A: Allocator> Operand<F> for BlockScaledTensor<F, A> {
+impl<F: BlockScaledDType, A: Allocator> readable::Sealed for BlockScaledTensor<F, A> {}
+impl<F: BlockScaledDType, A: Allocator> ReadableVector<F> for BlockScaledTensor<F, A> {
     #[inline]
     fn view(&self) -> BlockScaledTensorView<'_, F> {
         BlockScaledTensorView {
@@ -6920,7 +6585,7 @@ impl<F: BlockScaledDType, A: Allocator> Operand<F> for BlockScaledTensor<F, A> {
     }
 }
 
-// endregion: Operand
+// endregion: ReadableVector
 
 // region: Tests
 
@@ -6928,11 +6593,11 @@ impl<F: BlockScaledDType, A: Allocator> Operand<F> for BlockScaledTensor<F, A> {
 mod tests {
     use super::*;
     use crate::{
-        cast::{CastOps, Nvfp4, PlainToBlockScaledOps},
+        cast::{CastOps, CastToBlockScaledOps, NVFP4},
         dot::{Dot, DotOps},
         each::{AllCloseOps, ScaleOps, SumOps},
         reduce::MomentsOps,
-        testing::{TestableType, assert_close, assert_slices_close},
+        testing::{TestableType, assert_close, assert_slices_close, status_of},
         trigonometry::TrigSinOps,
         types::{bf16c, f16, f16c, f32c},
     };
@@ -6948,12 +6613,12 @@ mod tests {
         assert_eq!(row.view().view().shape(), [1, 32]);
 
         let matrix = Tensor::<f32>::full(&[2, 16], 1.0).unwrap();
-        assert!(matches!(f32::dot(&values, &matrix), Err(Error::InvalidShape { axis: 0, size: 2, .. })));
+        assert_eq!(status_of(f32::dot(&values, &matrix)), Some(Status::UnexpectedDimensions));
 
-        let scaled = row.cast_to_block_scaled::<Nvfp4>().unwrap();
-        let mut copy = row.cast_to_block_scaled::<Nvfp4>().unwrap();
-        assert_eq!(Nvfp4::dot(&scaled, &scaled.view()), Ok(32.0));
-        assert_eq!(Nvfp4::dot(&copy.span(), &scaled), Ok(32.0));
+        let scaled = row.cast_to_block_scaled::<NVFP4>().unwrap();
+        let mut copy = row.cast_to_block_scaled::<NVFP4>().unwrap();
+        assert_eq!(NVFP4::dot(&scaled, &scaled.view()), Ok(32.0));
+        assert_eq!(NVFP4::dot(&copy.span(), &scaled), Ok(32.0));
     }
 
     #[test]
@@ -7011,7 +6676,7 @@ mod tests {
         assert_eq!(t.capacity(), 64);
         assert_eq!(t.as_ptr(), ptr, "resize must not move storage");
         // Beyond capacity fails, leaving the tensor unchanged.
-        assert!(matches!(t.resize(&[9, 8]), Err(Error::CapacityExceeded { .. })));
+        assert_eq!(status_of(t.resize(&[9, 8])), Some(Status::UnexpectedDimensions));
         assert_eq!(t.shape(), &[4, 4]);
         // Reserve grows capacity and preserves the live contents.
         let mut u = Tensor::<f32>::from_slice(&[1.0, 2.0, 3.0, 4.0], &[4]).unwrap();
@@ -7030,7 +6695,7 @@ mod tests {
     fn block_scaled_tensors_resize_their_elements_and_scales() {
         let data = vec![0.5f32; 2 * 32];
         let dense = Tensor::<f32>::from_slice(&data, &[2, 32]).unwrap();
-        let mut scaled = dense.cast_to_block_scaled::<crate::cast::Nvfp4>().unwrap();
+        let mut scaled = dense.cast_to_block_scaled::<crate::cast::NVFP4>().unwrap();
         assert_eq!(scaled.shape(), &[2, 32]);
         let cap = scaled.capacity();
         // Shrink within capacity — elements and scales move in lockstep, neither buffer relocates.
@@ -7039,7 +6704,7 @@ mod tests {
         assert_eq!(scaled.block_scales().shape(), &[2, 1]);
         assert_eq!(scaled.capacity(), cap);
         // Beyond capacity fails atomically — both children unchanged.
-        assert!(matches!(scaled.resize(&[4, 32]), Err(Error::CapacityExceeded { .. })));
+        assert_eq!(status_of(scaled.resize(&[4, 32])), Some(Status::UnexpectedDimensions));
         assert_eq!(scaled.shape(), &[2, 16]);
         // Reserve both children, then resize into the grown envelope.
         scaled.reserve(&[4, 32]).unwrap();
@@ -7099,7 +6764,7 @@ mod tests {
             live_bytes: AtomicUsize,
         }
         unsafe impl Allocator for Counting {
-            fn allocate(&self, layout: core::alloc::Layout) -> Result<NonNull<[u8]>, AllocError> {
+            fn allocate(&self, layout: core::alloc::Layout) -> core::result::Result<NonNull<[u8]>, AllocError> {
                 self.live_bytes.fetch_add(layout.size(), Ordering::Relaxed);
                 Global.allocate(layout)
             }
@@ -7138,7 +6803,7 @@ mod tests {
             allocations: AtomicUsize,
         }
         unsafe impl Allocator for Counting {
-            fn allocate(&self, layout: core::alloc::Layout) -> Result<NonNull<[u8]>, AllocError> {
+            fn allocate(&self, layout: core::alloc::Layout) -> core::result::Result<NonNull<[u8]>, AllocError> {
                 self.allocations.fetch_add(1, Ordering::Relaxed);
                 Global.allocate(layout)
             }
@@ -7201,13 +6866,13 @@ mod tests {
         assert_send::<MatrixView<'_, f32>>();
         assert_sync::<MatrixView<'_, f32>>();
         assert_send::<MatrixSpan<'_, f32>>();
-        assert_sync::<BlockScaledTensorView<'_, crate::cast::Mxfp4>>();
-        assert_send::<BlockScaledTensorSpan<'_, crate::cast::Mxfp4>>();
+        assert_sync::<BlockScaledTensorView<'_, crate::cast::MXFP4>>();
+        assert_send::<BlockScaledTensorSpan<'_, crate::cast::MXFP4>>();
     }
 
     #[test]
     fn sub_byte_indexing_stays_inside_storage() {
-        use crate::types::{DimLocation, i4x2, u1x8, u4x2};
+        use crate::types::{DimensionLocation, i4x2, u1x8, u4x2};
 
         // 64 logical bits live in 8 bytes. The bounds check counts dimensions, the offset counts
         // storage values, and locating the dimension is what keeps the two in the same units —
@@ -7221,9 +6886,9 @@ mod tests {
         assert!(packed.flat(64_usize).is_err());
 
         // Eight consecutive dimensions share one byte, and the nibble types pair up.
-        assert_eq!(u1x8::locate_dim(63), DimLocation { value_index: 7, sub_index: 7 });
-        assert_eq!(i4x2::locate_dim(5), DimLocation { value_index: 2, sub_index: 1 });
-        assert_eq!(f32::locate_dim(5), DimLocation { value_index: 5, sub_index: 0 });
+        assert_eq!(u1x8::locate_dim(63), DimensionLocation { value_index: 7, sub_index: 7 });
+        assert_eq!(i4x2::locate_dim(5), DimensionLocation { value_index: 2, sub_index: 1 });
+        assert_eq!(f32::locate_dim(5), DimensionLocation { value_index: 5, sub_index: 0 });
         assert_eq!(u1x8::dimensions_to_values(16), 2);
         assert_eq!(f32::dimensions_to_values(9), 9);
 
@@ -7237,64 +6902,60 @@ mod tests {
         let leading_only = [SliceRange::range(0, 1), SliceRange::Full];
         assert!(nibbles.view().slice(&leading_only[..]).is_ok());
         let narrows_innermost = [SliceRange::Full, SliceRange::range(0, 2)];
-        assert_eq!(nibbles.view().slice(&narrows_innermost[..]).unwrap_err(), Error::SubByteUnsupported);
+        assert_eq!(status_of(nibbles.view().slice(&narrows_innermost[..])), Some(Status::Unsupported));
     }
 
     #[test]
     fn mismatched_parts_and_ranks_are_errors() {
-        use crate::cast::Mxfp4;
+        use crate::cast::MXFP4;
 
         // Decoding derives the scale count from the elements shape alone, so a short scale tensor
         // would be read past its end by the kernel.
         let dense = Tensor::<f32>::zeros(&[1, 64]).unwrap();
-        let scaled = dense.view().cast_to_block_scaled::<Mxfp4>().unwrap();
+        let scaled = dense.view().cast_to_block_scaled::<MXFP4>().unwrap();
         let (elements, scales) = (scaled.elements(), scaled.block_scales());
         assert_eq!(elements.shape(), &[1, 64]);
         assert_eq!(scales.shape(), &[1, 2]);
         let too_few = Tensor::<crate::types::Ue8m0>::zeros(&[1, 1]).unwrap();
         let elements_owned = Tensor::<crate::types::e2m1x2>::zeros(&[1, 64]).unwrap();
-        assert!(matches!(
-            BlockScaledTensor::<Mxfp4>::from_parts(elements_owned, too_few, None).unwrap_err(),
-            Error::ShapeMismatch { .. }
-        ));
+        let refused = BlockScaledTensor::<MXFP4>::from_parts(elements_owned, too_few, None);
+        assert_eq!(status_of(refused), Some(Status::UnexpectedDimensions));
 
         // A rank past `DEFAULT_MAX_RANK` overran the fixed scratch buffer instead of reporting.
         let deep = [1usize, 1, 1, 1, 1, 1, 1, 1, 32];
-        assert_eq!(
-            BlockScaledTensor::<Mxfp4>::scales_shape_into(&deep, &mut [0usize; DEFAULT_MAX_RANK]).unwrap_err(),
-            Error::TooManyRanks { got: 9 }
-        );
+        let refused = BlockScaledTensor::<MXFP4>::scales_shape_into(&deep, &mut [0usize; DEFAULT_MAX_RANK]);
+        assert_eq!(status_of(refused), Some(Status::UnexpectedDimensions));
     }
 
     #[test]
     fn slice_spans_refuse_overlapping_axes() {
         let mut storage = [0.0f32; 8];
         let overlapping = TensorSpan::<f32>::from_slice_strided(&mut storage, &[2, 3], &[8, 4]);
-        assert!(matches!(overlapping, Err(Error::InvalidShape { axis: 0, .. })));
+        assert_eq!(status_of(overlapping), Some(Status::UnexpectedDimensions));
         let aliased = TensorSpan::<f32>::from_slice_strided(&mut storage, &[2, 3], &[0, 4]);
-        assert!(matches!(aliased, Err(Error::InvalidShape { axis: 0, .. })));
+        assert_eq!(status_of(aliased), Some(Status::UnexpectedDimensions));
         let column = TensorSpan::<f32>::from_slice_strided(&mut storage, &[2, 3], &[16, 8]);
-        assert_eq!(column.unwrap_err(), Error::NonContiguousRows);
+        assert_eq!(status_of(column), Some(Status::UnexpectedDimensions));
     }
 
     #[test]
     fn slice_spans_refuse_slices_too_short_for_their_last_entry() {
         let mut storage = [0.0f32; 6];
         let dense = TensorSpan::<f32>::from_slice(&mut storage[..5], &[2, 3]);
-        assert_eq!(dense.unwrap_err(), Error::ShapeMismatch { axis: 0, expected: 6, got: 5 });
+        assert_eq!(status_of(dense), Some(Status::UnexpectedDimensions));
         let padded = TensorSpan::<f32>::from_slice_strided(&mut storage, &[2, 3], &[16, 4]);
-        assert_eq!(padded.unwrap_err(), Error::ShapeMismatch { axis: 0, expected: 7, got: 6 });
+        assert_eq!(status_of(padded), Some(Status::UnexpectedDimensions));
         let strided = crate::vector::VectorSpan::from_slice_strided(&mut storage, 4, 8);
-        assert!(matches!(strided, Err(Error::ShapeMismatch { axis: 0, expected: 7, got: 6 })));
+        assert_eq!(status_of(strided), Some(Status::UnexpectedDimensions));
     }
 
     #[test]
     fn slice_spans_refuse_negative_strides() {
         let mut storage = [0.0f32; 6];
         let reversed = TensorSpan::<f32>::from_slice_strided(&mut storage, &[2, 3], &[-12, 4]);
-        assert!(matches!(reversed, Err(Error::InvalidShape { axis: 0, .. })));
+        assert_eq!(status_of(reversed), Some(Status::UnexpectedDimensions));
         let backwards = crate::vector::VectorSpan::from_slice_strided(&mut storage, 3, -8);
-        assert!(matches!(backwards, Err(Error::InvalidShape { axis: 0, .. })));
+        assert_eq!(status_of(backwards), Some(Status::UnexpectedDimensions));
     }
 
     #[test]
@@ -7304,9 +6965,9 @@ mod tests {
         let mut storage = [u1x8(0); 4];
         assert_eq!(TensorSpan::<u1x8>::from_slice(&mut storage, &[2, 16]).unwrap().stride_bytes(0), 2);
         let ragged = TensorSpan::<u1x8>::from_slice(&mut storage[..3], &[2, 12]);
-        assert!(matches!(ragged, Err(Error::InvalidShape { axis: 1, .. })));
+        assert_eq!(status_of(ragged), Some(Status::UnexpectedDimensions));
         let short = TensorSpan::<u1x8>::from_slice(&mut storage[..3], &[2, 16]);
-        assert_eq!(short.unwrap_err(), Error::ShapeMismatch { axis: 0, expected: 4, got: 3 });
+        assert_eq!(status_of(short), Some(Status::UnexpectedDimensions));
         assert_eq!(crate::vector::VectorSpan::from_slice(&mut storage).unwrap().dims(), 32);
         assert!(crate::vector::VectorSpan::from_slice_strided(&mut storage, 12, 1).is_err());
     }
@@ -7316,22 +6977,12 @@ mod tests {
         // A quarter of the address space in `f32` slots is its whole size in bytes, which wraps to
         // zero, so an unchecked multiply produced a zero-sized layout, a dangling pointer, and a
         // constructor that then wrote that many elements through it.
-        assert_eq!(Tensor::<f32>::full(&[1_usize << (usize::BITS - 2), 1], 1.0).unwrap_err(), Error::AllocationFailed);
-        assert_eq!(Vector::<f32>::zeros(usize::MAX).unwrap_err(), Error::AllocationFailed);
+        assert_eq!(status_of(Tensor::<f32>::full(&[1_usize << (usize::BITS - 2), 1], 1.0)), Some(Status::BadAlloc));
+        assert_eq!(status_of(Vector::<f32>::zeros(usize::MAX)), Some(Status::BadAlloc));
         // The shape product wraps before any byte count is involved, which would leave the stored
         // shape and the derived element count disagreeing.
-        assert_eq!(
-            Tensor::<u8>::zeros(&[1_usize << (usize::BITS / 2 + 1), 1_usize << (usize::BITS / 2 + 1), 4]).unwrap_err(),
-            Error::AllocationFailed
-        );
-    }
-
-    #[test]
-    fn errors_display_as_readable_messages() {
-        let err = Error::AllocationFailed;
-        assert_eq!(format!("{}", err), "memory allocation failed");
-        let err = Error::TooManyRanks { got: 10 };
-        assert_eq!(format!("{}", err), "too many ranks: 10");
+        let half = 1_usize << (usize::BITS / 2 + 1);
+        assert_eq!(status_of(Tensor::<u8>::zeros(&[half, half, 4])), Some(Status::BadAlloc));
     }
 
     #[test]
@@ -7617,18 +7268,18 @@ mod tests {
     }
     #[test]
     fn tensor_ref_reads_owners_and_views_alike() {
-        fn shape_of<Scalar: PlainDType, const R: usize>(t: &impl TensorRef<Scalar, R>) -> Vec<usize> {
+        fn shape_of<Scalar: PlainDType, const R: usize>(t: &impl ReadableTensor<Scalar, R>) -> Vec<usize> {
             t.shape().to_vec()
         }
         let t = Tensor::<f32>::full(&[3, 4], 1.0).unwrap();
         assert_eq!(shape_of(&t), vec![3, 4]);
         assert_eq!(shape_of(&t.view()), vec![3, 4]);
 
-        // TensorRef default methods
-        assert_eq!(TensorRef::rank(&t), 2);
-        assert!(!TensorRef::is_empty(&t));
-        assert!(TensorRef::is_contiguous(&t));
-        assert!(TensorRef::has_contiguous_rows(&t));
+        // ReadableTensor default methods
+        assert_eq!(ReadableTensor::rank(&t), 2);
+        assert!(!ReadableTensor::is_empty(&t));
+        assert!(ReadableTensor::is_contiguous(&t));
+        assert!(ReadableTensor::has_contiguous_rows(&t));
     }
 
     #[test]
@@ -7656,7 +7307,7 @@ mod tests {
         let row = t.slice((0_usize, ..)).unwrap();
         assert_eq!(row.dot(&row).unwrap(), 16.0);
         let column = t.slice((.., 0_usize)).unwrap();
-        assert_eq!(column.dot(&column).unwrap_err(), Error::NonContiguousRows);
+        assert_eq!(status_of(column.dot(&column)), Some(Status::UnexpectedDimensions));
 
         // MomentsOps works on both
         let sum_t = MomentsOps::sum(&t).unwrap();
@@ -7805,9 +7456,9 @@ mod tests {
 
         // Length mismatch is reported as a shape error, not a panic.
         let bad = Tensor::<f32>::from_scalars(&scalars, &[2, 2]);
-        assert!(matches!(bad, Err(Error::ShapeMismatch { .. })));
+        assert_eq!(status_of(bad), Some(Status::UnexpectedDimensions));
 
-        // from_dims on a full-byte type: DimScalar = Scalar for f32.
+        // from_dims on a full-byte type: DimensionScalar = Scalar for f32.
         let dims: Vec<f32> = scalars.clone();
         let tensor = Tensor::<f32>::from_dims(&dims, &[3, 2]).unwrap();
         assert_eq!(tensor.shape(), &[3, 2]);

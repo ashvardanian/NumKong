@@ -47,7 +47,7 @@
 #include <type_traits> // `std::conditional_t`, `std::remove_const_t`
 #include <utility>     // `std::exchange`, `std::swap`
 
-#include "numkong/memory.hpp" // `aligned_allocator`, `a_host_accessible_allocator`
+#include "numkong/memory.hpp" // `heap_allocator`, `a_host_accessible_allocator`
 #include "numkong/types.hpp"  // `byte_t`, `i`
 
 namespace ashvardanian::numkong {
@@ -127,7 +127,7 @@ struct vector_span;
 
 #pragma endregion Forward Declarations
 
-#pragma region Dim Iterator
+#pragma region Dimension Iterator
 
 template <typename value_type_, typename allocator_type_>
 struct vector;
@@ -139,7 +139,7 @@ struct vector;
  *  For normal types, dereference returns a direct reference.
  */
 template <typename container_type_>
-class dim_iterator {
+class dimension_iterator {
     static constexpr bool is_const_ = std::is_const<container_type_>::value;
     using container_t = typename std::remove_reference<container_type_>::type;
     using container_ptr_t = std::conditional_t<is_const_, container_t const *, container_t *>;
@@ -154,8 +154,8 @@ class dim_iterator {
     using difference_type = std::ptrdiff_t;
     using size_type = std::size_t;
 
-    constexpr dim_iterator() noexcept : container_(nullptr), index_(0) {}
-    constexpr dim_iterator(container_type &c, size_type i) noexcept : container_(&c), index_(i) {}
+    constexpr dimension_iterator() noexcept : container_(nullptr), index_(0) {}
+    constexpr dimension_iterator(container_type &c, size_type i) noexcept : container_(&c), index_(i) {}
 
     constexpr decltype(auto) operator*() const noexcept { return (*container_)[index_]; }
 
@@ -163,53 +163,55 @@ class dim_iterator {
         return (*container_)[static_cast<difference_type>(index_) + n];
     }
 
-    constexpr dim_iterator &operator++() noexcept {
+    constexpr dimension_iterator &operator++() noexcept {
         ++index_;
         return *this;
     }
-    constexpr dim_iterator operator++(int) noexcept {
+    constexpr dimension_iterator operator++(int) noexcept {
         auto tmp = *this;
         ++index_;
         return tmp;
     }
-    constexpr dim_iterator &operator--() noexcept {
+    constexpr dimension_iterator &operator--() noexcept {
         --index_;
         return *this;
     }
-    constexpr dim_iterator operator--(int) noexcept {
+    constexpr dimension_iterator operator--(int) noexcept {
         auto tmp = *this;
         --index_;
         return tmp;
     }
 
-    constexpr dim_iterator &operator+=(difference_type n) noexcept {
+    constexpr dimension_iterator &operator+=(difference_type n) noexcept {
         index_ += n;
         return *this;
     }
-    constexpr dim_iterator &operator-=(difference_type n) noexcept {
+    constexpr dimension_iterator &operator-=(difference_type n) noexcept {
         index_ -= n;
         return *this;
     }
-    constexpr dim_iterator operator+(difference_type n) const noexcept {
+    constexpr dimension_iterator operator+(difference_type n) const noexcept {
         return {*container_, index_ + static_cast<size_type>(n)};
     }
-    constexpr dim_iterator operator-(difference_type n) const noexcept {
+    constexpr dimension_iterator operator-(difference_type n) const noexcept {
         return {*container_, index_ - static_cast<size_type>(n)};
     }
-    constexpr difference_type operator-(dim_iterator const &other) const noexcept {
+    constexpr difference_type operator-(dimension_iterator const &other) const noexcept {
         return static_cast<difference_type>(index_) - static_cast<difference_type>(other.index_);
     }
 
-    constexpr bool operator==(dim_iterator const &other) const noexcept { return index_ == other.index_; }
-    constexpr bool operator!=(dim_iterator const &other) const noexcept { return index_ != other.index_; }
-    constexpr bool operator<(dim_iterator const &other) const noexcept { return index_ < other.index_; }
-    constexpr bool operator<=(dim_iterator const &other) const noexcept { return index_ <= other.index_; }
-    constexpr bool operator>(dim_iterator const &other) const noexcept { return index_ > other.index_; }
-    constexpr bool operator>=(dim_iterator const &other) const noexcept { return index_ >= other.index_; }
+    constexpr bool operator==(dimension_iterator const &other) const noexcept { return index_ == other.index_; }
+    constexpr bool operator!=(dimension_iterator const &other) const noexcept { return index_ != other.index_; }
+    constexpr bool operator<(dimension_iterator const &other) const noexcept { return index_ < other.index_; }
+    constexpr bool operator<=(dimension_iterator const &other) const noexcept { return index_ <= other.index_; }
+    constexpr bool operator>(dimension_iterator const &other) const noexcept { return index_ > other.index_; }
+    constexpr bool operator>=(dimension_iterator const &other) const noexcept { return index_ >= other.index_; }
 
     constexpr size_type index() const noexcept { return index_; }
 
-    friend constexpr dim_iterator operator+(difference_type n, dim_iterator const &it) noexcept { return it + n; }
+    friend constexpr dimension_iterator operator+(difference_type n, dimension_iterator const &it) noexcept {
+        return it + n;
+    }
 };
 
 /** Lightweight view yielding (index, value) pairs from a container's iterator. */
@@ -255,7 +257,7 @@ constexpr enumerate_view_<container_type_ const> enumerate(container_type_ const
     return {c};
 }
 
-#pragma endregion Dim Iterator
+#pragma endregion Dimension Iterator
 
 #pragma region Vector View
 
@@ -273,7 +275,7 @@ struct vector_view {
     using size_type = std::size_t;
     using difference_type = std::ptrdiff_t;
 
-    using const_iterator = dim_iterator<vector_view const>;
+    using const_iterator = dimension_iterator<vector_view const>;
 
   private:
     byte_t const *data_ = nullptr;
@@ -420,8 +422,8 @@ struct vector_span {
     using size_type = std::size_t;
     using difference_type = std::ptrdiff_t;
 
-    using iterator = dim_iterator<vector_span>;
-    using const_iterator = dim_iterator<vector_span const>;
+    using iterator = dimension_iterator<vector_span>;
+    using const_iterator = dimension_iterator<vector_span const>;
 
   private:
     byte_t *data_ = nullptr;
@@ -733,9 +735,9 @@ constexpr vector_span<value_type_> as_writable_values(vector_span<std::byte> byt
  *  <tt>operator[](range_t)</tt>.
  *
  *  @tparam value_type_ Element type.
- *  @tparam allocator_type_ Allocator (default: aligned_allocator).
+ *  @tparam allocator_type_ Allocator (default: heap_allocator).
  */
-template <typename value_type_, typename allocator_type_ = aligned_allocator<value_type_>>
+template <typename value_type_, typename allocator_type_ = heap_allocator<value_type_>>
 struct vector {
     using value_type = value_type_;
     using raw_value_type = typename raw_pod_type<value_type>::type;
@@ -747,8 +749,8 @@ struct vector {
     using pointer = value_type_ *;
     using const_pointer = value_type_ const *;
 
-    using iterator = dim_iterator<vector>;
-    using const_iterator = dim_iterator<vector const>;
+    using iterator = dimension_iterator<vector>;
+    using const_iterator = dimension_iterator<vector const>;
 
   private:
     pointer data_ = nullptr;
@@ -950,15 +952,17 @@ struct vector {
     constexpr size_type size_bytes() const noexcept { return dimensions_to_values(dimensions_) * sizeof(value_type_); }
 
     /** Pointer to underlying data. */
-    constexpr value_type *values_data() noexcept { return data_; }
-    constexpr value_type const *values_data() const noexcept { return data_; }
+    constexpr value_type *values_data() noexcept nk_lifetime_bound_ { return data_; }
+    constexpr value_type const *values_data() const noexcept nk_lifetime_bound_ { return data_; }
 
-    /** Pointer to underlying data, so the vector satisfies @c a_vector_of through @c std::data. */
-    constexpr value_type *data() noexcept { return data_; }
-    constexpr value_type const *data() const noexcept { return data_; }
+    /** Pointer to the storage, by which @c a_readable_vector_of reads the vector. */
+    constexpr value_type *data() noexcept nk_lifetime_bound_ { return data_; }
+    constexpr value_type const *data() const noexcept nk_lifetime_bound_ { return data_; }
 
-    constexpr raw_value_type *raw_values_data() noexcept { return reinterpret_cast<raw_value_type *>(data_); }
-    constexpr raw_value_type const *raw_values_data() const noexcept {
+    constexpr raw_value_type *raw_values_data() noexcept nk_lifetime_bound_ {
+        return reinterpret_cast<raw_value_type *>(data_);
+    }
+    constexpr raw_value_type const *raw_values_data() const noexcept nk_lifetime_bound_ {
         return reinterpret_cast<raw_value_type const *>(data_);
     }
 
@@ -969,16 +973,18 @@ struct vector {
     constexpr bool is_contiguous() const noexcept { return view().is_contiguous(); }
 
     /** Storage values as a contiguous span; @c unexpected_dimensions_k when ending mid-value. */
-    constexpr expected<std::span<value_type const>> values() const noexcept { return view().values(); }
-    constexpr expected<std::span<value_type>> values() noexcept { return span().values(); }
+    constexpr expected<std::span<value_type const>> values() const noexcept nk_lifetime_bound_ {
+        return view().values();
+    }
+    constexpr expected<std::span<value_type>> values() noexcept nk_lifetime_bound_ { return span().values(); }
 
     /** The storage values as one contiguous span, with sub-byte types as packed tuples. */
-    constexpr operator std::span<value_type>() noexcept
+    constexpr operator std::span<value_type>() noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return {data_, dimensions_to_values(dimensions_)};
     }
-    constexpr operator std::span<value_type const>() const noexcept
+    constexpr operator std::span<value_type const>() const noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return {data_, dimensions_to_values(dimensions_)};
@@ -986,19 +992,20 @@ struct vector {
 
     /** The planar row of a block-scaled vector from @p first_dimension on, as kernels read it. */
     template <a_block_scaled_dtype block_scaled_type_ = value_type>
-    constexpr typename block_scaled_type_::cref_t cref(std::size_t first_dimension = 0) const noexcept {
+    constexpr typename block_scaled_type_::cref_t cref(std::size_t first_dimension = 0) const noexcept
+        nk_lifetime_bound_ {
         return view().template cref<block_scaled_type_>(first_dimension);
     }
 
     /** The writable twin of @ref cref. */
     template <a_block_scaled_dtype block_scaled_type_ = value_type>
-    constexpr typename block_scaled_type_::ref_t ref(std::size_t first_dimension = 0) noexcept {
+    constexpr typename block_scaled_type_::ref_t ref(std::size_t first_dimension = 0) noexcept nk_lifetime_bound_ {
         return span().template ref<block_scaled_type_>(first_dimension);
     }
 
     /** A reversed view or span. */
-    constexpr vector_view<value_type> rev() const noexcept { return view().rev(); }
-    constexpr vector_span<value_type> rev() noexcept { return span().rev(); }
+    constexpr vector_view<value_type> rev() const noexcept nk_lifetime_bound_ { return view().rev(); }
+    constexpr vector_span<value_type> rev() noexcept nk_lifetime_bound_ { return span().rev(); }
 
     /** Get a copy of the allocator. */
     constexpr allocator_type get_allocator() const noexcept { return alloc_; }
@@ -1009,7 +1016,7 @@ struct vector {
      */
     template <std::integral index_type_>
         requires(a_host_accessible_allocator<allocator_type_>)
-    constexpr decltype(auto) operator[](index_type_ idx) noexcept {
+    constexpr dimension_ref<value_type> operator[](index_type_ idx) noexcept nk_lifetime_bound_ {
         auto i = resolve_index_(idx, dimensions_);
         nk_assert_(i < dimensions_);
         constexpr auto dims_per_value = dimensions_per_value<value_type>();
@@ -1026,7 +1033,7 @@ struct vector {
     }
 
     /** Slice via range_t, returns a vector_span. */
-    constexpr vector_span<value_type> operator[](range_t r) noexcept {
+    constexpr vector_span<value_type> operator[](range_t r) noexcept nk_lifetime_bound_ {
         size_type start, stop;
         resolve_range_(r, dimensions_, start, stop);
         auto count = range_extent_(start, stop, r.step);
@@ -1037,7 +1044,7 @@ struct vector {
     }
 
     /** Slice via range_t (const), returns a vector_view. */
-    constexpr vector_view<value_type> operator[](range_t r) const noexcept {
+    constexpr vector_view<value_type> operator[](range_t r) const noexcept nk_lifetime_bound_ {
         size_type start, stop;
         resolve_range_(r, dimensions_, start, stop);
         auto count = range_extent_(start, stop, r.step);
@@ -1048,46 +1055,46 @@ struct vector {
     }
 
     /** Select all elements as a span. */
-    constexpr vector_span<value_type> operator[](all_t) noexcept { return span(); }
+    constexpr vector_span<value_type> operator[](all_t) noexcept nk_lifetime_bound_ { return span(); }
 
     /** Select all elements as a view. */
-    constexpr vector_view<value_type> operator[](all_t) const noexcept { return view(); }
+    constexpr vector_view<value_type> operator[](all_t) const noexcept nk_lifetime_bound_ { return view(); }
 
     /** Create an immutable view. */
-    constexpr vector_view<value_type> view() const noexcept { return {data_, dimensions_}; }
+    constexpr vector_view<value_type> view() const noexcept nk_lifetime_bound_ { return {data_, dimensions_}; }
 
     /** Create a mutable span. */
-    constexpr vector_span<value_type> span() noexcept { return {data_, dimensions_}; }
+    constexpr vector_span<value_type> span() noexcept nk_lifetime_bound_ { return {data_, dimensions_}; }
 
     /** Dimension iterator to beginning. */
-    constexpr iterator begin() noexcept
+    constexpr iterator begin() noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return {*this, 0};
     }
-    constexpr const_iterator begin() const noexcept
+    constexpr const_iterator begin() const noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return {*this, 0};
     }
-    constexpr const_iterator cbegin() const noexcept
+    constexpr const_iterator cbegin() const noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return {*this, 0};
     }
 
     /** Dimension iterator to end. */
-    constexpr iterator end() noexcept
+    constexpr iterator end() noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return {*this, dimensions_};
     }
-    constexpr const_iterator end() const noexcept
+    constexpr const_iterator end() const noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return {*this, dimensions_};
     }
-    constexpr const_iterator cend() const noexcept
+    constexpr const_iterator cend() const noexcept nk_lifetime_bound_
         requires(a_host_accessible_allocator<allocator_type_>)
     {
         return {*this, dimensions_};
@@ -1121,6 +1128,61 @@ constexpr void swap(vector<value_type_, allocator_type_> &a, vector<value_type_,
     a.swap(b);
 }
 
+/**
+ *  @brief The move-only owner behind every pack in one buffer, like @c dots_packed_matrix.
+ *  @tparam kind_ An incomplete tag of the verb that packs it, so packs of two kinds never mix.
+ *  @tparam value_type_ The input type of the packed operand.
+ *  @tparam allocator_type_ Allocator rebound to @c byte_t for the buffer.
+ */
+template <typename kind_, a_dtype value_type_, typename allocator_type_>
+class packed_matrix_ {
+    using byte_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<byte_t>;
+    vector<byte_t, byte_allocator_t> storage_;
+
+  public:
+    using value_type = value_type_;
+    using allocator_type = allocator_type_;
+    packed_matrix_() noexcept = default;
+    explicit packed_matrix_(allocator_type_ alloc) noexcept : storage_(byte_allocator_t(alloc)) {}
+    packed_matrix_(packed_matrix_ &&) noexcept = default;
+    packed_matrix_ &operator=(packed_matrix_ &&) noexcept
+        requires(std::allocator_traits<byte_allocator_t>::is_always_equal::value ||
+                 std::allocator_traits<byte_allocator_t>::propagate_on_container_move_assignment::value)
+    = default;
+
+    /** True before the first pack, after a failed one and after moving the storage out. */
+    bool empty() const noexcept { return storage_.empty(); }
+
+    /** Borrows the buffer in the allocator's address space for a raw kernel call. */
+    void const *data() const noexcept nk_lifetime_bound_ { return storage_.data(); }
+
+    /** The allocator, whose stream decides the device of the pack. */
+    allocator_type get_allocator() const noexcept { return allocator_type(storage_.get_allocator()); }
+
+    /** Bytes occupied by the packed data, including headers and alignment padding. */
+    std::size_t size_bytes() const noexcept { return storage_.size_bytes(); }
+
+    /** Bytes the next pack can take without moving the buffer. */
+    std::size_t capacity_bytes() const noexcept { return storage_.capacity(); }
+
+    /** Grows the buffer to at least @p bytes while preserving the current pack, which the host
+     *  copies once all prior reads and writes finish. A failed allocation leaves it untouched. */
+    status_t reserve(std::size_t bytes) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return storage_.reserve(bytes);
+    }
+
+    /** Sizes the buffer for work queued on @p stream next and has @p pack write it. A failed
+     *  allocation keeps the previous pack, and a failed @p pack leaves none. */
+    status_t repack_(std::size_t bytes, nk_stream_t stream, auto &&pack) noexcept {
+        if (status_t const status = storage_.resize_uninitialized(bytes, stream); failed(status)) return status;
+        status_t const status = static_cast<status_t>(pack(storage_.data()));
+        if (failed(status)) storage_.clear();
+        return status;
+    }
+};
+
 static_assert(std::ranges::random_access_range<vector<f32_t>>, "Owning vectors feed std::ranges algorithms and views");
 static_assert(std::ranges::random_access_range<vector_span<i4x2_t>>,
               "Mutable spans of sub-byte values feed std::ranges algorithms and views");
@@ -1138,7 +1200,7 @@ static_assert(std::convertible_to<vector<e2m1x2_t> const &, std::span<e2m1x2_t c
 /** Read members every vector handle offers, views, spans and owners alike, so callers reach any
  *  of them without converting first. */
 template <typename vector_type_>
-concept a_readable_vector = requires(vector_type_ const &vector) {
+concept a_vector_handle_ = requires(vector_type_ const &vector) {
     vector.size();
     vector.size_values();
     vector.size_bytes();
@@ -1153,21 +1215,21 @@ concept a_readable_vector = requires(vector_type_ const &vector) {
 
 /** Write members every mutable vector handle offers, spans and owners alike. */
 template <typename vector_type_>
-concept a_writable_vector = a_readable_vector<vector_type_> &&
-                            requires(vector_type_ &vector, typename vector_type_::value_type value,
-                                     vector_view<typename vector_type_::value_type> input) {
-                                vector.fill_zeros();
-                                vector.fill(value);
-                                vector.copy_from(input);
-                            } &&
-                            (a_plain_dtype<typename vector_type_::value_type> ||
-                             requires(vector_type_ &vector) { vector.ref(); });
+concept a_writable_vector_handle_ = a_vector_handle_<vector_type_> &&
+                                    requires(vector_type_ &vector, typename vector_type_::value_type value,
+                                             vector_view<typename vector_type_::value_type> input) {
+                                        vector.fill_zeros();
+                                        vector.fill(value);
+                                        vector.copy_from(input);
+                                    } &&
+                                    (a_plain_dtype<typename vector_type_::value_type> ||
+                                     requires(vector_type_ &vector) { vector.ref(); });
 
-static_assert(a_readable_vector<vector_view<f32_t>> && a_writable_vector<vector_span<f32_t>> &&
-                  a_writable_vector<vector<f32_t>> && a_readable_vector<vector_view<u4x2_t>> &&
-                  a_writable_vector<vector_span<u4x2_t>> && a_writable_vector<vector<u4x2_t>> &&
-                  a_readable_vector<vector_view<nvfp4_t>> && a_writable_vector<vector_span<nvfp4_t>> &&
-                  a_writable_vector<vector<nvfp4_t>>,
+static_assert(a_vector_handle_<vector_view<f32_t>> && a_writable_vector_handle_<vector_span<f32_t>> &&
+                  a_writable_vector_handle_<vector<f32_t>> && a_vector_handle_<vector_view<u4x2_t>> &&
+                  a_writable_vector_handle_<vector_span<u4x2_t>> && a_writable_vector_handle_<vector<u4x2_t>> &&
+                  a_vector_handle_<vector_view<nvfp4_t>> && a_writable_vector_handle_<vector_span<nvfp4_t>> &&
+                  a_writable_vector_handle_<vector<nvfp4_t>>,
               "every vector handle offers the same members, so callers never convert one to reach a member");
 
 #pragma endregion Vector Concepts

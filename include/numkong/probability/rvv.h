@@ -6,8 +6,9 @@
  *
  *  @sa c/numkong/probability.h
  *
- *  Implements KLD and JSD with RVV 1.0 vector intrinsics for f32, f64, f16, and bf16, porting the
- *  log2 polynomial of the Haswell implementation to RVV's vector fused-multiply-add instructions.
+ *  Implements Kullback-Leibler and Jensen-Shannon with RVV 1.0 vector intrinsics for f32, f64, f16,
+ *  and bf16, porting the log2 polynomial of the Haswell implementation to RVV's vector
+ *  fused-multiply-add instructions.
  *
  *  For f64, uses the s-series 14-term Horner log2 approximation, matching Skylake. For f16 and
  *  bf16, converts to f32 using the cast helpers from cast/rvv.h, then uses the f32 algorithm.
@@ -20,8 +21,8 @@
 
 #include "numkong/types.h"              // `nk_size_t`
 #include "numkong/probability/serial.h" // `NUMKONG_F32_DIVISION_EPSILON`
-#include "numkong/cast/rvv.h"    // `nk_f16m1_to_f32m2_rvv_`, `nk_bf16m1_to_f32m2_rvv_`
-#include "numkong/spatial/rvv.h" // `nk_f32m2_reciprocal_rvv_`
+#include "numkong/cast/rvv.h"           // `nk_f16m1_to_f32m2_rvv_`, `nk_bf16m1_to_f32m2_rvv_`
+#include "numkong/spatial/rvv.h"        // `nk_f32m2_reciprocal_rvv_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -133,8 +134,8 @@ NUMKONG_INLINE void nk_kahan_add_f64m4_rvv_(vfloat64m4_t term, vfloat64m4_t *sum
 
 #pragma region Kullback Leibler Divergence
 
-NUMKONG_API nk_status_t nk_kld_f32_rvv(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
-                                       nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_f32_rvv(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
+                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t vector_length_max = __riscv_vsetvlmax_e64m4();
@@ -161,8 +162,8 @@ NUMKONG_API nk_status_t nk_kld_f32_rvv(nk_f32_t const *a, nk_f32_t const *b, nk_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_kld_f64_rvv(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
-                                       nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_f64_rvv(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
+                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t max_vector_length = __riscv_vsetvlmax_e64m4();
@@ -192,8 +193,8 @@ NUMKONG_API nk_status_t nk_kld_f64_rvv(nk_f64_t const *a, nk_f64_t const *b, nk_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_kld_f16_rvv(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
-                                       nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_f16_rvv(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
+                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
@@ -224,8 +225,8 @@ NUMKONG_API nk_status_t nk_kld_f16_rvv(nk_f16_t const *a, nk_f16_t const *b, nk_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_kld_bf16_rvv(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
-                                        nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_bf16_rvv(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
+                                                    nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
@@ -260,8 +261,8 @@ NUMKONG_API nk_status_t nk_kld_bf16_rvv(nk_bf16_t const *a, nk_bf16_t const *b, 
 
 #pragma region Jensen Shannon Divergence
 
-NUMKONG_API nk_status_t nk_jsd_f32_rvv(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
-                                       nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_f32_rvv(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
+                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t vector_length_max = __riscv_vsetvlmax_e64m4();
@@ -298,8 +299,8 @@ NUMKONG_API nk_status_t nk_jsd_f32_rvv(nk_f32_t const *a, nk_f32_t const *b, nk_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_jsd_f64_rvv(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
-                                       nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_f64_rvv(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
+                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t max_vector_length = __riscv_vsetvlmax_e64m4();
@@ -330,7 +331,7 @@ NUMKONG_API nk_status_t nk_jsd_f64_rvv(nk_f64_t const *a, nk_f64_t const *b, nk_
     }
     // Single horizontal reduction after loop
     vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-    // JSD = sqrt((sum_a + sum_b) * ln(2) / 2)
+    // Jensen-Shannon = sqrt((sum_a + sum_b) * ln(2) / 2)
     nk_f64_t sum = __riscv_vfmv_f_s_f64m1_f64(__riscv_vfredusum_vs_f64m4_f64m1(
                        __riscv_vfsub_vv_f64m4(sum_f64m4, compensation_f64m4, max_vector_length), zero_f64m1,
                        max_vector_length)) *
@@ -339,8 +340,8 @@ NUMKONG_API nk_status_t nk_jsd_f64_rvv(nk_f64_t const *a, nk_f64_t const *b, nk_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_jsd_f16_rvv(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
-                                       nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_f16_rvv(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
+                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
@@ -381,8 +382,8 @@ NUMKONG_API nk_status_t nk_jsd_f16_rvv(nk_f16_t const *a, nk_f16_t const *b, nk_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_jsd_bf16_rvv(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
-                                        nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_bf16_rvv(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
+                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();

@@ -22,14 +22,6 @@ NUMKONG_API nk_metal_context_t *nk_contexts_metal_(os_unfair_lock_t *contexts_lo
     return contexts;
 }
 
-NUMKONG_API nk_status_t nk_memory_allocate_unified_metal(nk_size_t bytes, void **pointer, nk_stream_t stream) {
-    return nk_memory_allocate_unified_metal_(bytes, pointer, stream);
-}
-
-NUMKONG_API void nk_memory_free_unified_metal(void *pointer, nk_size_t bytes, nk_stream_t stream) {
-    nk_memory_free_unified_metal_(pointer, bytes, stream);
-}
-
 NUMKONG_API nk_status_t nk_memory_copy_metal(void *target, void const *source, nk_size_t bytes, nk_stream_t stream) {
     return nk_memory_copy_metal_(target, source, bytes, stream);
 }

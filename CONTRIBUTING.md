@@ -852,14 +852,44 @@ These rules are shared by every sibling library, and the pre-commit hook enforce
   An allocator member is declared `[[no_unique_address]]`, so a container over a stateless allocator is no larger than its own state.
   Checked by `check_empty_member_bytes`.
 - One allocator type per memory.
-  C++ and Rust name each after the vendor's API and the kind of memory, like `cuda_device_allocator` and `CudaDeviceAllocator`, and make it from a stream of that vendor.
+  C++ and Rust name each after the vendor's API and the kind of memory, like `cuda_device_allocator` and `CUDADeviceAllocator`, and make it from a stream of that vendor.
   One whose blocks the host can't write declares `host_accessible_k` false beside the `handle` of the stream its blocks follow, so containers refuse to fill or index them and CPU verbs refuse their packs.
   A container never takes the device as a parameter of its own.
 - No wrapper without its own state or invariant.
   A type that only forwards to one member is a name for that member, so use an alias or a function instead.
 - Concepts are `a_`/`an_` noun phrases.
   A concept names what satisfies it, as `an_allocator` or `a_task_callback`: `an_` before a vowel sound, singular, with no `is_` or `has_` prefix and no `_concept` or `_t` suffix.
-  Checked by `check_concept_names`.
+  One that takes a caller's data says how a verb uses it, `a_readable_` or `a_writable_`.
+  Checked by `check_concept_names` and `check_concepts_say_readable`.
+
+## Failures and Lifetimes
+
+These rules are shared by every sibling library too, and hold in each language's own idiom.
+
+- Report what can fail.
+  A verb that takes sizes, memory, files or a GPU reports its status, while a CPU verb with nothing to refuse returns a plain value and stops the program if its kernel was left out of the build.
+  No failure becomes an empty mask, "not found", zero or a slower path.
+  Checked by `check_statuses_checked_in_release` and `check_statuses_never_discarded`.
+- Look kernels up through their status.
+  A binding passes what `nk_find_kernel_punned` returns to its own status check, never a hand-written error.
+  Checked by `check_kernel_lookups_checked`.
+- One error type per binding.
+  It holds the status and a message, Swift spells it in every `throws(Error)`, and what a call must report beside its status, such as the index of a malformed string, is an output parameter.
+  Checked by `check_rust_one_error_type` and `check_swift_throws_typed`.
+- Allocators answer null.
+  `allocate` never throws, a container turns null into a status, and `construct` refuses standard containers, which would write through it.
+  Checked by `check_allocators_answer_null`.
+- Owners outlive views.
+  An object with live views, exported buffers or capsules refuses to move or free its storage, and is never initialized twice.
+- A borrow ends at the join.
+  A Rust stream's scope aborts when its join fails, since the device may still write what the scope borrowed, and it goes last in every signature.
+  Checked by `check_rust_scope_last`.
+- One path in, one path out.
+  Check the arguments, find the kernel, ask the size, allocate, call, and release everything in one place, with what is not held yet zeroed instead of flagged.
+  Checked by `check_ownership_flags_absent`.
+- Acronyms keep their capitals.
+  Rust and Mojo types say `CUDAStream` and `EachSwiGLU`.
+  Checked by `check_acronyms_capitalized`.
 
 ## Wording & Styling
 
@@ -965,8 +995,11 @@ A function that touches a device is either a producer or a consumer:
 
 - A __producer__ reports a device's capabilities or opens a stream on it.
   It ends with its group, and it is the only kind of function that takes a device's `ordinal`: `nk_count_devices_cuda(&count)`, `nk_capabilities_enabled_cuda(ordinal, &capabilities)` and `nk_stream_init_cuda(ordinal, &stream)`.
-- A __consumer__ takes the `capabilities` it picks from and a trailing `nk_stream_t stream`, but never an ordinal, since the stream names its device: `nk_memory_allocate_unified_best(bytes, &pointer, capabilities, stream)`.
-  It ends in `best` like any dispatch point, and its twins end in their capability, like `nk_memory_allocate_unified_cuda(bytes, &pointer, stream)`.
+- A __consumer__ takes the `capabilities` it picks from and a trailing `nk_stream_t stream`, but never an ordinal, since the stream names its device: `nk_memory_copy_best(target, source, bytes, capabilities, stream)`.
+  It ends in `best` like any dispatch point, and its twins end in their capability, like `nk_memory_copy_cuda(target, source, bytes, stream)`.
+
+Arguments come in one order: inputs, outputs, workspace, allocator, capabilities, stream, as in `nk_dots_pack_size_f32_best(columns, depth, &workspace, capabilities)`.
+The exception is a copy, which takes its target first, like `memcpy`.
 
 A null stream is the default stream of the default device: the calling thread's current device on CUDA and ROCm, and the system default device on Metal.
 On the CPU the stream must be null.
@@ -981,7 +1014,7 @@ Each of these words has one meaning across the library:
 | `device`                                         | A processor kernels run on, which a stream belongs to        | `nk_count_devices_cuda`, `nk_device_current_simt_`               |
 | `ordinal`                                        | A device's index within its group, as its runtime numbers it | Producer parameters only                                         |
 | `stream`                                         | A vendor queue ², which names its device                     | The trailing `nk_stream_t stream` of every consumer              |
-| `unified`                                        | Memory both the host and the stream's device address         | `nk_memory_allocate_unified_best`                                |
+| `unified`                                        | Memory both the host and the stream's device address         | `nk_allocator_init_unified_best`                                 |
 | A capability, like `hopper`, `cdna4` or `apple9` | One bit of a mask                                            | The last token before the role suffix                            |
 | `kernel`                                         | A GPU entry point                                            | `_kernel_`, right after the capability                           |
 

@@ -18,7 +18,7 @@
 
 #include "numkong/spatials.h" // `nk_angulars_packed_workspace_f32_best`
 
-#include "numkong/dots.hpp" // `dots_packed_matrix`
+#include "numkong/dots.hpp"    // `dots_packed_matrix`
 #include "numkong/tensor.hpp"  // `extent`
 #include "numkong/types.hpp"   // `f64_t`
 #include "numkong/devices.hpp" // `stream`
@@ -27,7 +27,7 @@ namespace ashvardanian::numkong {
 
 /** Reports the scratch @c angulars_symmetric accepts for the result rows from @p rows_begin up to
  *  @p rows_end, clamped to @p vector_count, all zero when it never takes any. */
-template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <a_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> angulars_symmetric_workspace(std::size_t vector_count, std::size_t depth,
                                                       std::size_t rows_begin, std::size_t rows_end,
                                                       stream<vendor_> const &stream = {}) noexcept {
@@ -64,7 +64,7 @@ expected<nk_workspace_t> angulars_symmetric_workspace(std::size_t vector_count, 
 }
 
 /** Reports the scratch @c euclideans_symmetric accepts, as @c angulars_symmetric_workspace does. */
-template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <a_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> euclideans_symmetric_workspace(std::size_t vector_count, std::size_t depth,
                                                         std::size_t rows_begin, std::size_t rows_end,
                                                         stream<vendor_> const &stream = {}) noexcept {
@@ -101,7 +101,7 @@ expected<nk_workspace_t> euclideans_symmetric_workspace(std::size_t vector_count
 }
 
 /** Reports the scratch @c angulars_packed accepts, all zero when it never takes any. */
-template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <a_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> angulars_packed_workspace(std::size_t rows, std::size_t columns, std::size_t depth,
                                                    stream<vendor_> const &stream = {}) noexcept {
     auto const call = [rows, columns, depth, &stream](auto kernel) {
@@ -137,7 +137,7 @@ expected<nk_workspace_t> angulars_packed_workspace(std::size_t rows, std::size_t
 }
 
 /** Reports the scratch @c euclideans_packed accepts, all zero when it never takes any. */
-template <a_numeric_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
+template <a_dtype value_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<nk_workspace_t> euclideans_packed_workspace(std::size_t rows, std::size_t columns, std::size_t depth,
                                                      stream<vendor_> const &stream = {}) noexcept {
     auto const call = [rows, columns, depth, &stream](auto kernel) {
@@ -190,10 +190,10 @@ expected<nk_workspace_t> euclideans_packed_workspace(std::size_t rows, std::size
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, typename input_matrix_, a_numeric_dtype value_type_ = dtype_of<input_matrix_, dtype_>,
-          a_mutable_matrix_of<typename value_type_::angular_result_t> output_matrix_,
+template <typename dtype_ = void, typename input_matrix_, a_dtype value_type_ = dtype_of<input_matrix_, dtype_>,
+          a_writable_tensor_of<typename value_type_::angular_result_t> output_matrix_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-    requires a_tensor_operand_of<input_matrix_, value_type_>
+    requires a_readable_tensor_of<input_matrix_, value_type_>
 status_t angulars_symmetric(input_matrix_ const &input_operand, output_matrix_ &&output, std::size_t rows_begin,
                             std::size_t rows_end, std::span<byte_t> workspace,
                             stream<vendor_> const &stream = {}) noexcept {
@@ -246,10 +246,10 @@ status_t angulars_symmetric(input_matrix_ const &input_operand, output_matrix_ &
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
-template <typename dtype_ = void, typename input_matrix_, a_numeric_dtype value_type_ = dtype_of<input_matrix_, dtype_>,
-          a_mutable_matrix_of<typename value_type_::euclidean_result_t> output_matrix_,
+template <typename dtype_ = void, typename input_matrix_, a_dtype value_type_ = dtype_of<input_matrix_, dtype_>,
+          a_writable_tensor_of<typename value_type_::euclidean_result_t> output_matrix_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
-    requires a_tensor_operand_of<input_matrix_, value_type_>
+    requires a_readable_tensor_of<input_matrix_, value_type_>
 status_t euclideans_symmetric(input_matrix_ const &input_operand, output_matrix_ &&output, std::size_t rows_begin,
                               std::size_t rows_end, std::span<byte_t> workspace,
                               stream<vendor_> const &stream = {}) noexcept {
@@ -302,8 +302,8 @@ status_t euclideans_symmetric(input_matrix_ const &input_operand, output_matrix_
  *      another device's capabilities; the kernel refuses a pack of another shape on the CPU, and a
  *      GPU launch trusts it.
  */
-template <a_numeric_dtype value_type_, typename packed_allocator_type_, a_tensor_operand_of<value_type_> input_matrix_,
-          a_mutable_matrix_of<typename value_type_::angular_result_t> output_matrix_,
+template <a_dtype value_type_, typename packed_allocator_type_, a_readable_tensor_of<value_type_> input_matrix_,
+          a_writable_tensor_of<typename value_type_::angular_result_t> output_matrix_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
     requires(vendor_ == allocator_vendor_<packed_allocator_type_>())
 status_t angulars_packed(input_matrix_ const &a_operand,
@@ -354,8 +354,8 @@ status_t angulars_packed(input_matrix_ const &a_operand,
  *      another device's capabilities; the kernel refuses a pack of another shape on the CPU, and a
  *      GPU launch trusts it.
  */
-template <a_numeric_dtype value_type_, typename packed_allocator_type_, a_tensor_operand_of<value_type_> input_matrix_,
-          a_mutable_matrix_of<typename value_type_::euclidean_result_t> output_matrix_,
+template <a_dtype value_type_, typename packed_allocator_type_, a_readable_tensor_of<value_type_> input_matrix_,
+          a_writable_tensor_of<typename value_type_::euclidean_result_t> output_matrix_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
     requires(vendor_ == allocator_vendor_<packed_allocator_type_>())
 status_t euclideans_packed(input_matrix_ const &a_operand,

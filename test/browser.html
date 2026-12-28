@@ -140,7 +140,7 @@
           3 / Math.sqrt(14),
         ]);
         assertAlmostEqual(
-          numkong.inner(f32sNormalized, f32sNormalized),
+          numkong.dot(f32sNormalized, f32sNormalized),
           1.0,
           0.01,
         );
@@ -166,7 +166,7 @@
         const a = new Float32Array([1.0, 0.0, 0.0]);
         const b = new Float32Array([0.0, 1.0, 0.0]);
 
-        assertAlmostEqual(numkong.inner(a, b), 0.0, 0.01);
+        assertAlmostEqual(numkong.dot(a, b), 0.0, 0.01);
         assertAlmostEqual(numkong.angular(a, b), 1.0, 0.01);
       });
 
@@ -198,7 +198,6 @@
       // Expanded test coverage - comprehensive dtype/function/dimension testing
       const testMatrix = {
         dot: ["f64", "f32", "i8", "u8"],
-        inner: ["f64", "f32", "i8", "u8"],
         sqeuclidean: ["f64", "f32", "i8", "u8"],
         euclidean: ["f64", "f32", "i8", "u8"],
         angular: ["f64", "f32", "i8"],

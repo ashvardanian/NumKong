@@ -127,6 +127,19 @@
 #error "NumKong's C++ interface requires C++23; the C interface in `numkong.h` has no such floor."
 #endif
 
+/** On members returning a view of their owner, so Clang and MSVC warn when that is a temporary. */
+#if !defined(__has_cpp_attribute) || defined(__NVCC__) // It moves the attribute past `requires`
+#define nk_lifetime_bound_
+#elif __has_cpp_attribute(msvc::lifetimebound)
+#define nk_lifetime_bound_ [[msvc::lifetimebound]]
+#elif __has_cpp_attribute(clang::lifetimebound)
+#define nk_lifetime_bound_ [[clang::lifetimebound]]
+#elif __has_cpp_attribute(lifetimebound)
+#define nk_lifetime_bound_ [[lifetimebound]]
+#else
+#define nk_lifetime_bound_
+#endif
+
 namespace ashvardanian::numkong {
 
 using byte_t = nk_byte_t;
@@ -253,7 +266,7 @@ struct u4x2_t;
 struct u1x8_t;
 
 template <typename scalar_type_>
-concept a_numeric_dtype = requires {
+concept a_dtype = requires {
     { scalar_type_::dtype() } -> std::same_as<nk_dtype_t>;
     { scalar_type_::bits_per_word() } -> std::same_as<unsigned>;
     { scalar_type_::bits_per_dimension() } -> std::same_as<unsigned>;
@@ -262,25 +275,25 @@ concept a_numeric_dtype = requires {
 
 /** A NumKong dtype that can hold NaN, like the IEEE floats and their complex forms. */
 template <typename scalar_type_>
-concept a_nan_capable_dtype = a_numeric_dtype<scalar_type_> && scalar_type_::has_nan();
+concept a_nan_capable_dtype = a_dtype<scalar_type_> && scalar_type_::has_nan();
 
 /** A block-scaled NumKong dtype, like NVFP4 and the MX formats, whose rows kernels take as a
  *  reference to their codes and scales. */
 template <typename scalar_type_>
-concept a_block_scaled_dtype = a_numeric_dtype<scalar_type_> && (nk_dtype_is_block_scaled(scalar_type_::dtype()) != 0);
+concept a_block_scaled_dtype = a_dtype<scalar_type_> && (nk_dtype_is_block_scaled(scalar_type_::dtype()) != 0);
 
 /** Dtypes whose values stand alone, packed sub-byte ones included. */
 template <typename scalar_type_>
-concept a_plain_dtype = a_numeric_dtype<scalar_type_> && !a_block_scaled_dtype<scalar_type_>;
+concept a_plain_dtype = a_dtype<scalar_type_> && !a_block_scaled_dtype<scalar_type_>;
 
 /** A NumKong dtype that can hold both infinities. */
 template <typename scalar_type_>
-concept an_infinity_capable_dtype = a_numeric_dtype<scalar_type_> && scalar_type_::has_infinity();
+concept an_infinity_capable_dtype = a_dtype<scalar_type_> && scalar_type_::has_infinity();
 
 /** Detect NumKong wrapper types with required static members. */
 template <typename scalar_type_>
 constexpr bool is_numeric_dtype() noexcept {
-    return a_numeric_dtype<scalar_type_>;
+    return a_dtype<scalar_type_>;
 }
 
 /** Check if a type is an integer type. */
@@ -351,7 +364,7 @@ struct f32_t {
     using euclidean_result_t = f64_t;     // `nk_euclidean_f32` output
     using angular_result_t = f64_t;       // `nk_angular_f32` output
     using curved_result_t = f64_t;        // `nk_bilinear_f32` output
-    using probability_result_t = f64_t;   // `nk_kld_f32` output
+    using probability_result_t = f64_t;   // `nk_kullbackleibler_f32` output
     using reduce_moments_sum_t = f64_t;   // `nk_reduce_moments_f32` sum output
     using reduce_moments_sumsq_t = f64_t; // `nk_reduce_moments_f32` sumsq output
     using reduce_minmax_value_t = f32_t;  // `nk_reduce_minmax_f32` value output
@@ -648,7 +661,7 @@ struct f64_t {
     using euclidean_result_t = f64_t;     // `nk_euclidean_f64` output
     using angular_result_t = f64_t;       // `nk_angular_f64` output
     using curved_result_t = f64_t;        // `nk_bilinear_f64` output
-    using probability_result_t = f64_t;   // `nk_kld_f64` output
+    using probability_result_t = f64_t;   // `nk_kullbackleibler_f64` output
     using reduce_moments_sum_t = f64_t;   // `nk_reduce_moments_f64` sum output
     using reduce_moments_sumsq_t = f64_t; // `nk_reduce_moments_f64` sumsq output
     using reduce_minmax_value_t = f64_t;  // `nk_reduce_minmax_f64` value output
@@ -1429,7 +1442,7 @@ struct f16_t {
     using euclidean_result_t = f32_t;     // `nk_euclidean_f16` output
     using angular_result_t = f32_t;       // `nk_angular_f16` output
     using curved_result_t = f32_t;        // `nk_bilinear_f16` output
-    using probability_result_t = f32_t;   // `nk_kld_f16` output
+    using probability_result_t = f32_t;   // `nk_kullbackleibler_f16` output
     using reduce_moments_sum_t = f32_t;   // `nk_reduce_moments_f16` sum output
     using reduce_moments_sumsq_t = f32_t; // `nk_reduce_moments_f16` sumsq output
     using reduce_minmax_value_t = f16_t;  // `nk_reduce_minmax_f16` value output
@@ -1607,7 +1620,7 @@ struct bf16_t {
     using euclidean_result_t = f32_t;     // `nk_euclidean_bf16` output
     using angular_result_t = f32_t;       // `nk_angular_bf16` output
     using curved_result_t = f32_t;        // `nk_bilinear_bf16` output
-    using probability_result_t = f32_t;   // `nk_kld_bf16` output
+    using probability_result_t = f32_t;   // `nk_kullbackleibler_bf16` output
     using reduce_moments_sum_t = f32_t;   // `nk_reduce_moments_bf16` sum output
     using reduce_moments_sumsq_t = f32_t; // `nk_reduce_moments_bf16` sumsq output
     using reduce_minmax_value_t = bf16_t; // `nk_reduce_minmax_bf16` value output
@@ -3256,12 +3269,6 @@ struct f118_t {
         return f118_t(0.0); // Both zero
     }
 
-    /** Computes both sin(x) and cos(x), returning them in an array. */
-    constexpr void sin_cos(f118_t &out_sin, f118_t &out_cos) const noexcept {
-        out_sin = sin();
-        out_cos = cos();
-    }
-
     /** Hyperbolic sine with ~102 bits precision, max rel err ~1.4e-31 vs __float128. */
     constexpr f118_t sinh() const noexcept {
         // Use Taylor series for |x| < 1 to avoid catastrophic cancellation
@@ -3486,13 +3493,6 @@ struct f118_t {
         double product = a * b;
         double error = std::fma(a, b, -product);
         return f118_t(product, error);
-    }
-
-    /** Multiply double-double by scalar with extended precision. */
-    constexpr f118_t mul_scalar_(double k) const noexcept {
-        f118_t p = two_prod_(high_, k);
-        p.low_ += low_ * k;
-        return quick_two_sum_(p.high_, p.low_);
     }
 };
 
@@ -6286,7 +6286,7 @@ struct numeric_limits_of<scalar_type_> {
 };
 
 /** Whether a value is NaN, never true for a type without one. */
-template <a_numeric_dtype scalar_type_>
+template <a_dtype scalar_type_>
 constexpr bool is_nan(scalar_type_ value) noexcept {
     if constexpr (a_nan_capable_dtype<scalar_type_>) return value.is_nan();
     else return false;
@@ -6439,21 +6439,6 @@ template <typename value_type_>
 using dimension_cref =
     std::conditional_t<dimensions_per_value<value_type_>() == 1, value_type_ const &, dimension_copy<value_type_>>;
 
-template <typename in_type_>
-struct operand_pointer_ {
-    using type = in_type_ const *;
-};
-
-template <a_block_scaled_dtype in_type_>
-struct operand_pointer_<in_type_> {
-    using type = typename in_type_::cref_t const *;
-};
-
-/** What a kernel takes for a matrix of @p in_type_: a pointer to its values, or for a block-scaled
- *  format a pointer to its @c cref_t, holding the codes, their scales and the tensor scale. */
-template <typename in_type_>
-using operand_pointer = typename operand_pointer_<in_type_>::type;
-
 /**
  *  @brief Trait: is <tt>memset(ptr, 0, n * sizeof(T))</tt> equivalent to value-initialization?
  *
@@ -6526,24 +6511,21 @@ concept a_writing_pointer_to_ = std::convertible_to<pointer_type_, value_type_ *
 
 /** A run of @p value_type_ or its raw storage, NumKong's tensors of any rank included. */
 template <typename vector_type_, typename value_type_>
-concept a_vector_of = requires(vector_type_ const &vector) {
+concept a_run_of_ = requires(vector_type_ const &vector) {
     { std::size(vector) } -> std::convertible_to<std::size_t>;
     { std::data(vector) } -> a_reading_pointer_to_<value_type_>;
 };
 
+/** Any run of @p value_type_ a verb writes, tensors of any rank included. */
 template <typename vector_type_, typename value_type_>
-concept a_mutable_vector_of = a_vector_of<vector_type_, value_type_> && requires(vector_type_ &vector) {
+concept a_writable_vector_of = a_run_of_<vector_type_, value_type_> && requires(vector_type_ &vector) {
     { std::data(vector) } -> a_writing_pointer_to_<value_type_>;
 };
 
-template <typename matrix_type_, typename element_type_>
-concept a_const_matrix_of = a_tensor_layout<matrix_type_> && requires(matrix_type_ const &matrix) {
-    { matrix.data() } -> a_reading_pointer_to_<element_type_>;
-};
-
-template <typename matrix_type_, typename element_type_>
-concept a_mutable_matrix_of = a_tensor_layout<matrix_type_> && requires(matrix_type_ &matrix) {
-    { matrix.data() } -> a_writing_pointer_to_<element_type_>;
+/** A tensor the host or a kernel writes, keeping its rank, extents and strides. */
+template <typename tensor_type_, typename element_type_>
+concept a_writable_tensor_of = a_tensor_layout<tensor_type_> && requires(tensor_type_ &tensor) {
+    { tensor.data() } -> a_writing_pointer_to_<element_type_>;
 };
 
 /** The point types of shape packs: @c f64_t and @c f32_t compute in @c f64_t, and @c f16_t in

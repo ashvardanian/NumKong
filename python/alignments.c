@@ -92,11 +92,10 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
     PyObject *const operands[] = {args[0], outputs[1], outputs[2], outputs[3], workspace_object};
     int const on_gpu = dispatch_device(operands, 5, outputs[0], name, &capabilities);
     if (on_gpu < 0) return NULL;
-    Py_buffer matrix, views[4];
+    Py_buffer matrix, views[4] = {{0}};
     nk_dtype_t dtype;
     nk_buffer_backing_t backing, backings[4];
     if (!alignments_matrix_buffer(args[0], 0, "matrix", &matrix, &dtype, &backing, on_gpu)) return NULL;
-    views[0].obj = views[1].obj = views[2].obj = views[3].obj = NULL;
     nk_py_workspace_t scratch = {.data = NULL};
     nk_size_t const rows = (nk_size_t)matrix.shape[0], columns = (nk_size_t)matrix.shape[1];
     nk_size_t const stride = rows > 1 ? (nk_size_t)matrix.strides[0] : columns * nk_dtype_bytes_per_value(dtype);
@@ -104,12 +103,10 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
     Tensor *rows_path = NULL, *columns_path = NULL;
     nk_kernel_punned_t kernel = NULL, workspace_kernel = NULL;
     nk_capability_t capability = 0;
-    nk_find_kernel_punned(kind, dtype, capabilities, &kernel, &capability);
-    nk_find_kernel_punned(nk_kernel_alignment_workspace_k, dtype, capabilities, &workspace_kernel, &capability);
-    if (!kernel || !workspace_kernel) {
-        PyErr_Format(MissingKernelError, "No %s kernel for dtype '%s'", name, nk_dtype_to_pybuffer_typestr(dtype));
+    if (!check_status(nk_find_kernel_punned(kind, dtype, capabilities, &kernel, &capability)) ||
+        !check_status(nk_find_kernel_punned(nk_kernel_alignment_workspace_k, dtype, capabilities, &workspace_kernel,
+                                            &capability)))
         goto cleanup;
-    }
     nk_workspace_t workspace;
     if (!check_status(((nk_alignment_workspace_punned_t)workspace_kernel)(rows, columns, &workspace, stream)) ||
         !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(workspace.device.smallest_bytes, 1),
@@ -169,27 +166,27 @@ cleanup:
     return returned;
 }
 
-char const doc_alignment[] =                                                                      //
-    "alignment(similarities, /, *, gap_open=0.0, gap_extend=0.0, out=None, workspace=None,\n"     //
-    "          capabilities=None, stream=None) -> tuple\n\n"                                      //
-    "Semiglobal alignment of a similarity matrix with affine gaps, by Gotoh's states.\n\n"        //
-    "Leading and trailing gaps are free, so the score is the best cell of the last row or\n"      //
-    "column, or zero. Ties prefer the diagonal, then the row gap, then the column gap.\n\n"       //
-    "Args:\n"                                                                                     //
-    "  similarities (array_like): The [rows,columns] float64 or float32 scores.\n"                //
-    "  gap_open (float, optional): The cost of a gap's first step.\n"                             //
-    "  gap_extend (float, optional): The cost of each further step of a gap.\n"                   //
-    "  out (tuple, optional): The uint32 path rows and path columns, each of at least\n"          //
-    "    rows + columns values, a uint64 count and a float64 score, filled in place.\n"           //
-    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n" //
-    "    least `smallest_bytes` of `alignment_workspace(rows, columns, dtype)`. With it the\n"    //
-    "    call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"       //
-    "    allocates `fastest_bytes` itself, and on a GPU waits on the device to free it.\n\n"      //
-    "Returns:\n"                                                                                  //
-    "  tuple: The uint32 rows and columns of the matched pairs and the score, or out.\n\n"        //
-    "On a GPU, out= is required in memory the device reaches.\n\n"                                //
-    "Signature:\n"                                                                                //
-    "  >>> def alignment(similarities, /, *, gap_open=0.0, gap_extend=0.0, out=None,\n"           //
+char const doc_alignment[] =                                                                          //
+    "alignment(similarities, /, *, gap_open=0.0, gap_extend=0.0, out=None, workspace=None,\n"         //
+    "          capabilities=None, stream=None) -> tuple\n\n"                                          //
+    "Semiglobal alignment of a similarity matrix with affine gaps, by Gotoh's states.\n\n"            //
+    "Leading and trailing gaps are free, so the score is the best cell of the last row or\n"          //
+    "column, or zero. Ties prefer the diagonal, then the row gap, then the column gap.\n\n"           //
+    "Args:\n"                                                                                         //
+    "  similarities (array_like): The [rows,columns] float64 or float32 scores.\n"                    //
+    "  gap_open (float, optional): The cost of a gap's first step.\n"                                 //
+    "  gap_extend (float, optional): The cost of each further step of a gap.\n"                       //
+    "  out (tuple, optional): The uint32 path rows and path columns, each of at least\n"              //
+    "    rows + columns values, a uint64 count and a float64 score, filled in place.\n"               //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"     //
+    "    least `device.smallest_bytes` of `alignment_workspace(rows, columns, dtype)`. With it the\n" //
+    "    call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"           //
+    "    allocates `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n\n"   //
+    "Returns:\n"                                                                                      //
+    "  tuple: The uint32 rows and columns of the matched pairs and the score, or out.\n\n"            //
+    "On a GPU, out= is required in memory the device reaches.\n\n"                                    //
+    "Signature:\n"                                                                                    //
+    "  >>> def alignment(similarities, /, *, gap_open=0.0, gap_extend=0.0, out=None,\n"               //
     "  ...               workspace=None, capabilities=None, stream=None) -> tuple: ...";
 
 PyObject *api_alignment(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -197,20 +194,20 @@ PyObject *api_alignment(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
     return alignments_program_common(args, nargs, kwnames, nk_kernel_alignment_k);
 }
 
-char const doc_warping[] =                                                                        //
-    "warping(costs, /, *, out=None, workspace=None, capabilities=None, stream=None) -> tuple\n\n" //
-    "Dynamic time warping of a cost matrix, anchored at both corners.\n\n"                        //
-    "Args:\n"                                                                                     //
-    "  costs (array_like): The [rows,columns] float64 or float32 costs.\n"                        //
-    "  out: As in alignment().\n"                                                                 //
-    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n" //
-    "    least `smallest_bytes` of `alignment_workspace(rows, columns, dtype)`. With it the\n"    //
-    "    call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"       //
-    "    allocates `fastest_bytes` itself, and on a GPU waits on the device to free it.\n\n"      //
-    "Returns:\n"                                                                                  //
-    "  tuple: The uint32 rows and columns of the warping path and its cost, or out.\n\n"          //
-    "Signature:\n"                                                                                //
-    "  >>> def warping(costs, /, *, out=None, workspace=None, capabilities=None,\n"               //
+char const doc_warping[] =                                                                            //
+    "warping(costs, /, *, out=None, workspace=None, capabilities=None, stream=None) -> tuple\n\n"     //
+    "Dynamic time warping of a cost matrix, anchored at both corners.\n\n"                            //
+    "Args:\n"                                                                                         //
+    "  costs (array_like): The [rows,columns] float64 or float32 costs.\n"                            //
+    "  out: As in alignment().\n"                                                                     //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"     //
+    "    least `device.smallest_bytes` of `alignment_workspace(rows, columns, dtype)`. With it the\n" //
+    "    call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"           //
+    "    allocates `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n\n"   //
+    "Returns:\n"                                                                                      //
+    "  tuple: The uint32 rows and columns of the warping path and its cost, or out.\n\n"              //
+    "Signature:\n"                                                                                    //
+    "  >>> def warping(costs, /, *, out=None, workspace=None, capabilities=None,\n"                   //
     "  ...             stream=None) -> tuple: ...";
 
 PyObject *api_warping(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -256,17 +253,14 @@ PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t na
     PyObject *const operands[] = {args[0], args[1], args[2], args[3], outputs[1], outputs[2]};
     int const on_gpu = dispatch_device(operands, 6, outputs[0], "superposition", &capabilities);
     if (on_gpu < 0) return NULL;
-    Py_buffer a, b, views[2], out_views[3];
+    Py_buffer a = {0}, b = {0}, views[2] = {{0}}, out_views[3] = {{0}};
     nk_dtype_t a_dtype, b_dtype;
     nk_buffer_backing_t a_backing, b_backing, backings[2], out_backings[3];
-    if (!alignments_matrix_buffer(args[0], 3, "a", &a, &a_dtype, &a_backing, on_gpu)) return NULL;
-    if (!alignments_matrix_buffer(args[1], 3, "b", &b, &b_dtype, &b_backing, on_gpu)) {
-        PyBuffer_Release(&a);
-        return NULL;
-    }
-    views[0].obj = views[1].obj = out_views[0].obj = out_views[1].obj = out_views[2].obj = NULL;
     PyObject *returned = NULL, *deviation = NULL;
     Tensor *rotation = NULL, *translation = NULL;
+    if (!alignments_matrix_buffer(args[0], 3, "a", &a, &a_dtype, &a_backing, on_gpu) ||
+        !alignments_matrix_buffer(args[1], 3, "b", &b, &b_dtype, &b_backing, on_gpu))
+        goto cleanup;
     if (a_dtype != b_dtype) {
         PyErr_SetString(PyExc_TypeError, "a and b must share a dtype");
         goto cleanup;
@@ -277,12 +271,8 @@ PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t na
         goto cleanup;
     nk_kernel_punned_t kernel = NULL;
     nk_capability_t capability = 0;
-    nk_find_kernel_punned(nk_kernel_superposition_k, a_dtype, capabilities, &kernel, &capability);
-    if (!kernel) {
-        PyErr_Format(MissingKernelError, "No superposition kernel for dtype '%s'",
-                     nk_dtype_to_pybuffer_typestr(a_dtype));
+    if (!check_status(nk_find_kernel_punned(nk_kernel_superposition_k, a_dtype, capabilities, &kernel, &capability)))
         goto cleanup;
-    }
     nk_f64_t rmsd = 0, *rmsd_pointer = &rmsd;
     void *rotation_data, *translation_data;
     if (out_object) {
@@ -320,12 +310,12 @@ cleanup:
     return returned;
 }
 
-char const doc_alignment_workspace[] =                                                                   //
+char const doc_alignment_workspace[] =                                                                 //
     "alignment_workspace(rows, columns, dtype, /, *, capabilities=None, stream=None) -> Workspace\n\n" //
     "The workspace alignment() and warping() take for a [rows,columns] matrix of dtype,\n"             //
     "any buffer alignment included.\n\n"                                                               //
-    "Signature:\n"                                                                                      //
-    "  >>> def alignment_workspace(rows, columns, dtype, /, *, capabilities=None,\n"                    //
+    "Signature:\n"                                                                                     //
+    "  >>> def alignment_workspace(rows, columns, dtype, /, *, capabilities=None,\n"                   //
     "  ...                         stream=None) -> Workspace: ...";
 
 PyObject *api_alignment_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -345,10 +335,9 @@ PyObject *api_alignment_workspace(PyObject *self, PyObject *const *args, Py_ssiz
     if (dtype == nk_dtype_unknown_k) return NULL;
     nk_kernel_punned_t kernel = NULL;
     nk_capability_t capability = 0;
-    nk_find_kernel_punned(nk_kernel_alignment_workspace_k, dtype, capabilities, &kernel, &capability);
-    if (!kernel)
-        return PyErr_Format(MissingKernelError, "No alignment_workspace kernel for dtype '%s'",
-                            nk_dtype_python_name(dtype));
+    nk_status_t const found = nk_find_kernel_punned(nk_kernel_alignment_workspace_k, dtype, capabilities, &kernel,
+                                                    &capability);
+    if (!check_status(found)) return NULL;
     nk_workspace_t workspace;
     if (!check_status(((nk_alignment_workspace_punned_t)kernel)(rows, columns, &workspace, stream))) return NULL;
     return workspace_from_record(&workspace, 1);

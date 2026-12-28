@@ -196,12 +196,12 @@ concept a_read_pack_ = requires(
     nk::matrix_span<nk::f64_t> products, std::span<nk::byte_t> workspace,
     nk::stream<vendor_> const &stream) { nk::dots_packed(a, packed, products, workspace, stream); };
 
-static_assert(nk::a_writable_vector<nk::vector<nk::f32_t, nk::cuda_unified_allocator<nk::f32_t>>> &&
+static_assert(nk::a_writable_vector_handle_<nk::vector<nk::f32_t, nk::cuda_unified_allocator<nk::f32_t>>> &&
                   a_zeroed_tensor_<nk::hip_unified_allocator<nk::f32_t>> &&
                   an_indexed_tensor_<nk::metal_pinned_allocator<nk::f32_t>> &&
                   nk::a_reachable_allocator_<nk::cuda_pinned_allocator_t, nk_cap_cpus_k>,
               "the host reaches unified and page-locked memory, so containers and CPU verbs take both");
-static_assert(!nk::a_writable_vector<nk::vector<nk::f32_t, nk::cuda_device_allocator<nk::f32_t>>> &&
+static_assert(!nk::a_writable_vector_handle_<nk::vector<nk::f32_t, nk::cuda_device_allocator<nk::f32_t>>> &&
                   !a_zeroed_tensor_<nk::hip_device_allocator<nk::f32_t>> &&
                   !an_indexed_tensor_<nk::metal_device_allocator<nk::f32_t>> &&
                   !a_host_walked_<nk::vector<nk::f32_t, nk::cuda_device_allocator<nk::f32_t>>> &&
@@ -213,7 +213,7 @@ static_assert(a_made_allocator_<nk::cuda_unified_allocator_t, nk_cap_cuda_k> &&
                   !a_made_allocator_<nk::cuda_unified_allocator_t, nk_cap_rocm_k> &&
                   !a_made_allocator_<nk::cuda_unified_allocator_t, nk_cap_cpus_k>,
               "an allocator takes the streams of its own vendor alone");
-static_assert(a_read_pack_<nk::aligned_allocator<nk::byte_t>, nk_cap_cpus_k> &&
+static_assert(a_read_pack_<nk::heap_allocator<nk::byte_t>, nk_cap_cpus_k> &&
                   a_read_pack_<nk::cuda_device_allocator_t, nk_cap_cuda_k> &&
                   !a_read_pack_<nk::cuda_unified_allocator_t, nk_cap_cpus_k> &&
                   !a_read_pack_<nk::cuda_unified_allocator_t, nk_cap_rocm_k>,
@@ -292,7 +292,7 @@ error_stats_t test_policy_allocators() {
 
 error_stats_t test_custom_allocator() {
     error_stats_t stats(comparison_family_t::exact_k);
-    using custom_alloc_t = nk::aligned_allocator<nk::f32_t, 128>;
+    using custom_alloc_t = nk::heap_allocator<nk::f32_t, 128>;
     auto [v, v_status] = nk::vector<nk::f32_t, custom_alloc_t>::zeros(256);
     stats.expect_true(nk::succeeded(v_status), "custom allocator allocation failed");
     stats.expect_true(v.size() == 256, "custom allocator size mismatch");
@@ -787,6 +787,9 @@ error_stats_t test_tensor_maxsim() {
     nk::maxsim_packed_matrix<value_type_> pq, pd;
     if (!stats.expect_status(nk::maxsim_pack(q, pq)) || !stats.expect_status(nk::maxsim_pack(d, pd))) return stats;
     stats.expect_status(nk::maxsim(pq, pd).status);
+    stats.expect_true(nk::maxsim(pq, pd, nk::cpu_stream_t::from_raw(nk_cap_serial_k, nullptr)).status ==
+                          nk::status_t::missing_kernel_k,
+                      "a pack was read under other capabilities than it was laid out for");
     return stats;
 }
 
@@ -908,9 +911,9 @@ struct counting_allocator {
 
     value_type_ *allocate(std::size_t n) noexcept {
         if (allocations) ++*allocations;
-        return nk::aligned_allocator<value_type_>().allocate(n);
+        return nk::heap_allocator<value_type_>().allocate(n);
     }
-    void deallocate(value_type_ *p, std::size_t n) noexcept { nk::aligned_allocator<value_type_>().deallocate(p, n); }
+    void deallocate(value_type_ *p, std::size_t n) noexcept { nk::heap_allocator<value_type_>().deallocate(p, n); }
 
     template <typename other_type_>
     bool operator==(counting_allocator<other_type_> const &other) const noexcept {

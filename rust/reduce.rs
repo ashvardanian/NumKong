@@ -7,7 +7,7 @@
 //!   - [`ReduceMinMax`]: Minimum and maximum over a strided slice
 //!   - [`Reductions`]: Blanket trait combining `ReduceMoments + ReduceMinMax`
 //!   - Every verb's `_on` twin, queued on the stream of a [`crate::Scope`]
-//! - Tensor-shaped extension traits, auto-implemented on every [`crate::tensor::TensorRef`]:
+//! - Tensor-shaped extension traits, auto-implemented on every [`crate::tensor::ReadableTensor`]:
 //!   - [`MomentsOps`]: Per-axis and full-tensor moments / sums / norms
 //!   - [`MinMaxOps`]: Per-axis and full-tensor min / max / argmin / argmax
 //!   - [`BitwiseReductionsOps`]: `popcount` / `any_set` / `none_set` / `all_set` for `u1x8`
@@ -21,8 +21,10 @@
 use core::{ffi::c_void, mem::size_of, ptr::null_mut};
 
 use crate::{
-    capabilities::{Capabilities, Scope, StatusCode, Vendor, nk_capability_t, nk_size_t, nk_status_t},
-    tensor::{Error, KeepDims, MinMaxAxisResult, MinMaxResult, MomentsAxisResult, Tensor, TensorMut, TensorRef},
+    capabilities::{
+        Capabilities, Result, Scope, Status, StatusCode, Vendor, fail, nk_capability_t, nk_size_t, nk_status_t,
+    },
+    tensor::{KeepDims, MinMaxAxisResult, MinMaxResult, MomentsAxisResult, ReadableTensor, Tensor, WritableTensor},
     types::{PlainDType, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
     vector::VectorIndex,
 };
@@ -461,8 +463,8 @@ mod private {
 ///
 /// # Errors
 ///
-/// [`Error::InvalidShape`] for a stride wider than an element, and [`Error::KernelFailed`] when no
-/// capability of the current [`Capabilities`] has the kernel.
+/// [`Status::UnexpectedDimensions`] for a stride wider than an element, and
+/// [`Status::MissingKernel`] when no capability of the current [`Capabilities`] has the kernel.
 pub trait ReduceMoments:
     PlainDType + private::Moments<<Self as ReduceMoments>::SumOutput, <Self as ReduceMoments>::SumSqOutput>
 {
@@ -475,14 +477,10 @@ pub trait ReduceMoments:
     ///
     /// Reads `data.len()` logical elements starting at `data.as_ptr()`, advancing by `stride`
     /// between each — pass `size_of::<Self>()` for contiguous storage. A wider stride would read
-    /// past `data`, so it fails with [`Error::InvalidShape`].
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
+    /// past `data`, so it fails with [`Status::UnexpectedDimensions`].
+    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput)> {
         if stride > size_of::<Self>() {
-            return Err(Error::InvalidShape {
-                axis: 0,
-                size: stride,
-                reason: "a stride past the element reads past the slice",
-            });
+            return Err(fail(Status::UnexpectedDimensions, "a stride past the element reads past the slice"));
         }
         unsafe { moments_strided(data.as_ptr(), data.len(), stride) }
     }
@@ -491,20 +489,16 @@ pub trait ReduceMoments:
     /// capabilities, writing `sum` and `sum_of_squares` by the time the stream joins.
     ///
     /// On a GPU `data`, `sum` and `sum_of_squares` must lie in memory the device reaches, like
-    /// blocks of a [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// blocks of a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     fn reduce_moments_on<'scope>(
         data: &'scope [Self],
         stride: usize,
         sum: &'scope mut Self::SumOutput,
         sum_of_squares: &'scope mut Self::SumSqOutput,
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         if stride > size_of::<Self>() {
-            return Err(Error::InvalidShape {
-                axis: 0,
-                size: stride,
-                reason: "a stride past the element reads past the slice",
-            });
+            return Err(fail(Status::UnexpectedDimensions, "a stride past the element reads past the slice"));
         }
         let (count, stream) = (data.len() * Self::dimensions_per_value(), scope.stream());
         let (capabilities, stream) = (stream.capabilities().bits(), stream.as_raw());
@@ -521,7 +515,7 @@ pub(crate) unsafe fn moments_strided<Scalar: ReduceMoments>(
     data: *const Scalar,
     count: usize,
     stride: usize,
-) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput), Error> {
+) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput)> {
     let (mut sum, mut sum_of_squares) = (Scalar::SumOutput::default(), Scalar::SumSqOutput::default());
     let (count, capabilities) = (count * Scalar::dimensions_per_value(), Capabilities::CPUS.bits());
     unsafe { Scalar::MOMENTS(data, count, stride, &mut sum, &mut sum_of_squares, capabilities, null_mut()) }.check()?;
@@ -703,7 +697,7 @@ impl private::Moments<u64, u64> for u1x8 {
 ///
 /// Returns `Ok(Some(MinMaxResult))` for all elements in a slice, or `Ok(None)` if all elements are
 /// NaN, for NaN-masking formats. The output value type matches the logical reduced scalar type. A
-/// refusing kernel fails with [`Error::KernelFailed`].
+/// refusing kernel fails with its own status.
 pub trait ReduceMinMax: PlainDType + private::MinMax<<Self as ReduceMinMax>::Output> {
     /// Output type for the min/max values — matches the C layer's native type.
     type Output: PlainDType;
@@ -713,14 +707,10 @@ pub trait ReduceMinMax: PlainDType + private::MinMax<<Self as ReduceMinMax>::Out
     ///
     /// Reads `data.len()` logical elements starting at `data.as_ptr()`, advancing by `stride`
     /// between each — pass `size_of::<Self>()` for contiguous storage. A wider stride would read
-    /// past `data`, so it fails with [`Error::InvalidShape`].
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
+    /// past `data`, so it fails with [`Status::UnexpectedDimensions`].
+    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>> {
         if stride > size_of::<Self>() {
-            return Err(Error::InvalidShape {
-                axis: 0,
-                size: stride,
-                reason: "a stride past the element reads past the slice",
-            });
+            return Err(fail(Status::UnexpectedDimensions, "a stride past the element reads past the slice"));
         }
         unsafe { minmax_strided(data.as_ptr(), data.len(), stride) }
     }
@@ -730,19 +720,15 @@ pub trait ReduceMinMax: PlainDType + private::MinMax<<Self as ReduceMinMax>::Out
     /// NaN-masking type leaves `min_index` at `usize::MAX`.
     ///
     /// On a GPU `data` and `result` must lie in memory the device reaches, like blocks of a
-    /// [`CudaUnifiedAllocator`](crate::CudaUnifiedAllocator).
+    /// [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     fn reduce_minmax_on<'scope>(
         data: &'scope [Self],
         stride: usize,
         result: &'scope mut MinMaxResult<Self::Output>,
         scope: &'scope Scope<'scope, '_, impl Vendor>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         if stride > size_of::<Self>() {
-            return Err(Error::InvalidShape {
-                axis: 0,
-                size: stride,
-                reason: "a stride past the element reads past the slice",
-            });
+            return Err(fail(Status::UnexpectedDimensions, "a stride past the element reads past the slice"));
         }
         let (count, stream) = (data.len() * Self::dimensions_per_value(), scope.stream());
         let MinMaxResult { min_value, min_index, max_value, max_index } = result;
@@ -763,7 +749,7 @@ pub(crate) unsafe fn minmax_strided<Scalar: ReduceMinMax>(
     data: *const Scalar,
     count: usize,
     stride: usize,
-) -> Result<Option<MinMaxResult<Scalar::Output>>, Error> {
+) -> Result<Option<MinMaxResult<Scalar::Output>>> {
     let (min_value, max_value) = (Scalar::Output::default(), Scalar::Output::default());
     let mut result = MinMaxResult { min_value, min_index: 0, max_value, max_index: 0 };
     let (count, capabilities) = (count * Scalar::dimensions_per_value(), Capabilities::CPUS.bits());
@@ -955,13 +941,13 @@ impl<Scalar: ReduceMoments + ReduceMinMax> Reductions for Scalar {}
 ///
 /// At rank ≤ 1 the view's logical bit count divides cleanly into a contiguous storage slice —
 /// sub-byte stride is always one byte per `u1x8`, so rank-1 is trivially contiguous. At higher
-/// ranks we recurse on the leading axis via the `TensorRef`-supplied structural accessors so that
-/// matrices and higher-rank tensors of bits work without flattening first. Non-contiguous outer
-/// strides fall out of the recursion naturally — only the leaf storage slice has to be dense, and
-/// sub-byte storage always is.
-fn popcount_via_tensor_ref<View, const MAX_RANK: usize>(view: &View) -> Result<u64, Error>
+/// ranks we recurse on the leading axis via the `ReadableTensor`-supplied structural accessors so
+/// that matrices and higher-rank tensors of bits work without flattening first. Non-contiguous
+/// outer strides fall out of the recursion naturally — only the leaf storage slice has to be dense,
+/// and sub-byte storage always is.
+fn popcount_via_tensor_ref<View, const MAX_RANK: usize>(view: &View) -> Result<u64>
 where
-    View: TensorRef<u1x8, MAX_RANK> + ?Sized,
+    View: ReadableTensor<u1x8, MAX_RANK> + ?Sized,
 {
     let dims_per_value = u1x8::dimensions_per_value();
     let logical_count: usize = view.shape().iter().product();
@@ -986,37 +972,37 @@ where
 
 /// Population count, any/none/all reductions over packed-bit (`u1x8`) tensors.
 ///
-/// Blanket-impl'd on every [`TensorRef<u1x8, R>`], so `Tensor<u1x8>`, `TensorView<u1x8>`, and
+/// Blanket-impl'd on every [`ReadableTensor<u1x8, R>`], so `Tensor<u1x8>`, `TensorView<u1x8>`, and
 /// `TensorSpan<u1x8>` all expose `.popcount()` / `.any_set()` / `.none_set()` / `.all_set()` with
 /// identical spellings. Mirrors `numkong::popcount(tensor_view)` in `cpp/numkong/reduce.hpp`.
 ///
 /// Method names use the `_set` suffix to leave room for a future generic `any` / `none` / `all`
 /// over arbitrary scalar predicates and to avoid colliding with the `all` slice marker exported
 /// from [`crate::vector`].
-pub trait BitwiseReductionsOps<const MAX_RANK: usize>: TensorRef<u1x8, MAX_RANK> {
+pub trait BitwiseReductionsOps<const MAX_RANK: usize>: ReadableTensor<u1x8, MAX_RANK> {
     /// Number of set bits across the entire tensor.
-    fn popcount(&self) -> Result<u64, Error> {
+    fn popcount(&self) -> Result<u64> {
         popcount_via_tensor_ref::<_, MAX_RANK>(self)
     }
 
     /// `true` if at least one bit in the tensor is set.
-    fn any_set(&self) -> Result<bool, Error> {
+    fn any_set(&self) -> Result<bool> {
         Ok(self.popcount()? != 0)
     }
 
     /// `true` if no bit in the tensor is set.
-    fn none_set(&self) -> Result<bool, Error> {
+    fn none_set(&self) -> Result<bool> {
         Ok(self.popcount()? == 0)
     }
 
     /// `true` if every bit in the tensor is set.
-    fn all_set(&self) -> Result<bool, Error> {
+    fn all_set(&self) -> Result<bool> {
         Ok(self.popcount()? == self.numel() as u64)
     }
 }
 
 impl<Container, const MAX_RANK: usize> BitwiseReductionsOps<MAX_RANK> for Container where
-    Container: TensorRef<u1x8, MAX_RANK> + ?Sized
+    Container: ReadableTensor<u1x8, MAX_RANK> + ?Sized
 {
 }
 
@@ -1052,14 +1038,14 @@ impl SumSqToF64 for i64 {
 
 // region: MomentsOps / MinMaxOps
 
-/// Extension trait: statistical reductions for any [`TensorRef`] implementor.
-pub trait MomentsOps<Scalar: Clone + ReduceMoments, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK>
+/// Extension trait: statistical reductions for any [`ReadableTensor`] implementor.
+pub trait MomentsOps<Scalar: Clone + ReduceMoments, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
     Scalar::SumOutput: Clone + Default + core::ops::AddAssign,
     Scalar::SumSqOutput: Clone + Default + core::ops::AddAssign + SumSqToF64,
 {
     /// Sum and sum of squares over all elements.
-    fn moments(&self) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput), Error> {
+    fn moments(&self) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput)> {
         self.view().moments()
     }
 
@@ -1082,17 +1068,17 @@ where
         keep_dims: KeepDims,
         sum_out: &mut SumTensor,
         sumsq_out: &mut SumSqTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
         AnyIndex: VectorIndex,
-        SumTensor: TensorMut<Scalar::SumOutput, MAX_RANK> + ?Sized,
-        SumSqTensor: TensorMut<Scalar::SumSqOutput, MAX_RANK> + ?Sized,
+        SumTensor: WritableTensor<Scalar::SumOutput, MAX_RANK> + ?Sized,
+        SumSqTensor: WritableTensor<Scalar::SumSqOutput, MAX_RANK> + ?Sized,
     {
         self.view().moments_axis_into(axis, keep_dims, sum_out, sumsq_out)
     }
 
     /// Sum over all elements.
-    fn sum(&self) -> Result<Scalar::SumOutput, Error> {
+    fn sum(&self) -> Result<Scalar::SumOutput> {
         self.view().sum()
     }
 
@@ -1101,7 +1087,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-    ) -> Result<Tensor<Scalar::SumOutput, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar::SumOutput, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -1109,21 +1095,16 @@ where
     }
 
     /// Sum along one axis, into the output tensor.
-    fn sum_axis_into<AnyIndex, SumTensor>(
-        &self,
-        axis: AnyIndex,
-        keep_dims: KeepDims,
-        out: &mut SumTensor,
-    ) -> Result<(), Error>
+    fn sum_axis_into<AnyIndex, SumTensor>(&self, axis: AnyIndex, keep_dims: KeepDims, out: &mut SumTensor) -> Result<()>
     where
         AnyIndex: VectorIndex,
-        SumTensor: TensorMut<Scalar::SumOutput, MAX_RANK> + ?Sized,
+        SumTensor: WritableTensor<Scalar::SumOutput, MAX_RANK> + ?Sized,
     {
         self.view().sum_axis_into(axis, keep_dims, out)
     }
 
     /// Euclidean norm over all elements.
-    fn norm(&self) -> Result<f64, Error> {
+    fn norm(&self) -> Result<f64> {
         self.view().norm()
     }
 
@@ -1132,7 +1113,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-    ) -> Result<Tensor<f64, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<f64, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -1145,29 +1126,29 @@ where
         axis: AnyIndex,
         keep_dims: KeepDims,
         out: &mut NormTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
         AnyIndex: VectorIndex,
-        NormTensor: TensorMut<f64, MAX_RANK> + ?Sized,
+        NormTensor: WritableTensor<f64, MAX_RANK> + ?Sized,
     {
         self.view().norm_axis_into(axis, keep_dims, out)
     }
 }
 
-impl<Scalar: Clone + ReduceMoments, const R: usize, C: TensorRef<Scalar, R>> MomentsOps<Scalar, R> for C
+impl<Scalar: Clone + ReduceMoments, const R: usize, C: ReadableTensor<Scalar, R>> MomentsOps<Scalar, R> for C
 where
     Scalar::SumOutput: Clone + Default + core::ops::AddAssign,
     Scalar::SumSqOutput: Clone + Default + core::ops::AddAssign + SumSqToF64,
 {
 }
 
-/// Extension trait: min/max reductions for any [`TensorRef`] implementor.
-pub trait MinMaxOps<Scalar: Clone + ReduceMinMax, const MAX_RANK: usize>: TensorRef<Scalar, MAX_RANK>
+/// Extension trait: min/max reductions for any [`ReadableTensor`] implementor.
+pub trait MinMaxOps<Scalar: Clone + ReduceMinMax, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
     Scalar::Output: Clone + Default + PartialOrd,
 {
     /// Minimum and maximum with their indices over all elements.
-    fn minmax(&self) -> Result<MinMaxResult<Scalar::Output>, Error> {
+    fn minmax(&self) -> Result<MinMaxResult<Scalar::Output>> {
         self.view().minmax()
     }
 
@@ -1192,32 +1173,32 @@ where
         argmin_out: &mut IndexTensor,
         max_out: &mut ValueTensor,
         argmax_out: &mut IndexTensor,
-    ) -> Result<(), Error>
+    ) -> Result<()>
     where
         AnyIndex: VectorIndex,
-        ValueTensor: TensorMut<Scalar::Output, MAX_RANK> + ?Sized,
-        IndexTensor: TensorMut<usize, MAX_RANK> + ?Sized,
+        ValueTensor: WritableTensor<Scalar::Output, MAX_RANK> + ?Sized,
+        IndexTensor: WritableTensor<usize, MAX_RANK> + ?Sized,
     {
         self.view().minmax_axis_into(axis, keep_dims, min_out, argmin_out, max_out, argmax_out)
     }
 
     /// Minimum over all elements.
-    fn min(&self) -> Result<Scalar::Output, Error> {
+    fn min(&self) -> Result<Scalar::Output> {
         self.view().min()
     }
 
     /// Index of the minimum over all elements.
-    fn argmin(&self) -> Result<usize, Error> {
+    fn argmin(&self) -> Result<usize> {
         self.view().argmin()
     }
 
     /// Maximum over all elements.
-    fn max(&self) -> Result<Scalar::Output, Error> {
+    fn max(&self) -> Result<Scalar::Output> {
         self.view().max()
     }
 
     /// Index of the maximum over all elements.
-    fn argmax(&self) -> Result<usize, Error> {
+    fn argmax(&self) -> Result<usize> {
         self.view().argmax()
     }
 
@@ -1226,7 +1207,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-    ) -> Result<Tensor<Scalar::Output, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar::Output, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -1238,7 +1219,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-    ) -> Result<Tensor<usize, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<usize, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -1250,7 +1231,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-    ) -> Result<Tensor<Scalar::Output, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<Scalar::Output, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -1262,7 +1243,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-    ) -> Result<Tensor<usize, Self::Alloc, MAX_RANK>, Error>
+    ) -> Result<Tensor<usize, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -1270,7 +1251,7 @@ where
     }
 }
 
-impl<Scalar: Clone + ReduceMinMax, const R: usize, C: TensorRef<Scalar, R>> MinMaxOps<Scalar, R> for C where
+impl<Scalar: Clone + ReduceMinMax, const R: usize, C: ReadableTensor<Scalar, R>> MinMaxOps<Scalar, R> for C where
     Scalar::Output: Clone + Default + PartialOrd
 {
 }
@@ -1280,16 +1261,16 @@ impl<Scalar: Clone + ReduceMinMax, const R: usize, C: TensorRef<Scalar, R>> MinM
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{TestableType, assert_close, assert_slices_close};
-    use crate::types::{FloatLike, NumberLike, bf16, e2m3, e3m2, e4m3, e5m2, f16};
+    use crate::testing::{TestableType, assert_close, assert_slices_close, status_of};
+    use crate::types::{NumberLike, bf16, e2m3, e3m2, e4m3, e5m2, f16};
 
     // region: ReduceMoments
 
     fn check_reduce_moments<Scalar>(input_values: &[f32])
     where
-        Scalar: FloatLike + TestableType + ReduceMoments,
-        Scalar::SumOutput: FloatLike,
-        Scalar::SumSqOutput: FloatLike,
+        Scalar: NumberLike + TestableType + ReduceMoments,
+        Scalar::SumOutput: NumberLike,
+        Scalar::SumSqOutput: NumberLike,
     {
         let data: Vec<Scalar> = input_values.iter().map(|&v| Scalar::from_f32(v)).collect();
         let stride = core::mem::size_of::<Scalar>();
@@ -1315,7 +1296,7 @@ mod tests {
 
     #[test]
     fn moments_sum_values_and_squares_across_types() {
-        // Float types — SumOutput/SumSqOutput are FloatLike, either f32 or f64
+        // Float types — SumOutput/SumSqOutput are NumberLike, either f32 or f64
         let input_values = &[1.0, 2.0, 3.0, 4.0, 5.0];
         check_reduce_moments::<f64>(input_values);
         check_reduce_moments::<f32>(input_values);
@@ -1326,7 +1307,7 @@ mod tests {
         check_reduce_moments::<e2m3>(&[1.0, 2.0, 3.0]);
         check_reduce_moments::<e3m2>(&[1.0, 2.0, 3.0]);
 
-        // Integer types — now also go through generics with FloatLike for i64/u64
+        // Integer types — now also go through generics with NumberLike for i64/u64
         let signed = &[1.0_f32, -2.0, 3.0, -4.0, 5.0];
         let unsigned = &[1.0_f32, 2.0, 3.0, 4.0, 5.0];
         check_reduce_moments::<i8>(signed);
@@ -1345,8 +1326,8 @@ mod tests {
 
     fn check_reduce_minmax<Scalar>(input_values: &[f32])
     where
-        Scalar: FloatLike + TestableType + ReduceMinMax,
-        Scalar::Output: FloatLike,
+        Scalar: NumberLike + TestableType + ReduceMinMax,
+        Scalar::Output: NumberLike,
     {
         let data: Vec<Scalar> = input_values.iter().map(|&v| Scalar::from_f32(v)).collect();
         let stride = core::mem::size_of::<Scalar>();
@@ -1390,7 +1371,7 @@ mod tests {
 
     #[test]
     fn minmax_finds_extremes_and_their_indices_across_types() {
-        // All FloatLike types — Output is also FloatLike
+        // All NumberLike types — Output is also NumberLike
         let input_values = &[3.0, 1.0, 4.0, 1.5, 5.0, 2.0];
         check_reduce_minmax::<f64>(input_values);
         check_reduce_minmax::<f32>(input_values);
@@ -1405,7 +1386,7 @@ mod tests {
         check_reduce_minmax::<i32>(input_values);
         check_reduce_minmax::<u32>(input_values);
 
-        // i16, u16, i64, u64 — now also go through generics with FloatLike
+        // i16, u16, i64, u64 — now also go through generics with NumberLike
         check_reduce_minmax::<i16>(&[3.0, -1.0, 4.0, -5.0, 2.0]);
         check_reduce_minmax::<u16>(&[3.0, 1.0, 4.0, 5.0, 2.0]);
         check_reduce_minmax::<i64>(&[3.0, -1.0, 4.0, -5.0, 2.0]);
@@ -1585,9 +1566,9 @@ mod tests {
     /// on the CPU's stream and the first CUDA or ROCm one, as Metal has no reductions.
     #[test]
     fn reductions_on_a_stream_match() {
-        use crate::{Allocator, Global, PackAllocator, capabilities::on_first_gpu};
+        use crate::{Allocator, Global, StreamAllocator, capabilities::on_first_gpu};
 
-        fn check<Alloc: PackAllocator + Allocator + Copy>(unified: Alloc) {
+        fn check<Alloc: StreamAllocator + Allocator + Copy>(unified: Alloc) {
             let stream = unified.stream();
             let mut data = Vec::new_in(unified);
             data.extend((0..1000).map(|i| ((i * 37 % 1009) as f32 - 500.0) * 0.25));
@@ -1606,10 +1587,10 @@ mod tests {
             assert_close(*sum_of_squares, expected_sum_of_squares, 0.0, 1e-12, "reduce_moments_on squares");
             assert_eq!(Some(*extremes), f32::reduce_minmax(&data, stride).unwrap());
             // A stride past the element would read `data.len()` values past the slice.
-            assert!(matches!(f32::reduce_minmax(&data, 2 * stride), Err(Error::InvalidShape { .. })));
+            assert_eq!(status_of(f32::reduce_minmax(&data, 2 * stride)), Some(Status::UnexpectedDimensions));
             let refused =
                 stream.scope(|scope| f32::reduce_moments_on(&data, 2 * stride, &mut sum, &mut sum_of_squares, scope));
-            assert!(matches!(refused, Err(Error::InvalidShape { .. })));
+            assert_eq!(status_of(refused), Some(Status::UnexpectedDimensions));
         }
         check(Global);
         on_first_gpu(|unified| check(unified), |unified| check(unified), |_| {});

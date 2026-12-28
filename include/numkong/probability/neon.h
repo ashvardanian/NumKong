@@ -90,8 +90,8 @@ NUMKONG_INLINE float64x2_t nk_log2_f64x2_neon_(float64x2_t x) {
 #if NUMKONG_TARGET_NEON
 #if NUMKONG_FAMILY_PROBABILITY
 
-NUMKONG_API nk_status_t nk_kld_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
-                                        nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
+                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t epsilon = NUMKONG_F32_DIVISION_EPSILON;
@@ -100,7 +100,7 @@ NUMKONG_API nk_status_t nk_kld_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk
     float64x2_t sum_high_f64x2 = vdupq_n_f64(0.0);
     float32x4_t a_f32x4, b_f32x4;
 
-nk_kld_f32_neon_cycle:
+nk_kullbackleibler_f32_neon_cycle:
     if (n < 4) {
         nk_b128_vec_t a_vec, b_vec;
         nk_partial_load_b32x4_neon_(a, &a_vec, n);
@@ -120,7 +120,7 @@ nk_kld_f32_neon_cycle:
     float32x4_t contribution_f32x4 = vmulq_f32(a_f32x4, log_ratio_f32x4);
     sum_low_f64x2 = vaddq_f64(sum_low_f64x2, vcvt_f64_f32(vget_low_f32(contribution_f32x4)));
     sum_high_f64x2 = vaddq_f64(sum_high_f64x2, vcvt_high_f64_f32(contribution_f32x4));
-    if (n != 0) goto nk_kld_f32_neon_cycle;
+    if (n != 0) goto nk_kullbackleibler_f32_neon_cycle;
 
     nk_f64_t log2_normalizer = NUMKONG_F64_LN2_;
     nk_f64_t sum = vaddvq_f64(vaddq_f64(sum_low_f64x2, sum_high_f64x2)) * log2_normalizer;
@@ -128,8 +128,8 @@ nk_kld_f32_neon_cycle:
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_jsd_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
-                                        nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
+                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t epsilon = NUMKONG_F32_DIVISION_EPSILON;
@@ -138,7 +138,7 @@ NUMKONG_API nk_status_t nk_jsd_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk
     float64x2_t sum_high_f64x2 = vdupq_n_f64(0.0);
     float32x4_t a_f32x4, b_f32x4;
 
-nk_jsd_f32_neon_cycle:
+nk_jensenshannon_f32_neon_cycle:
     if (n < 4) {
         nk_b128_vec_t a_vec, b_vec;
         nk_partial_load_b32x4_neon_(a, &a_vec, n);
@@ -163,7 +163,7 @@ nk_jsd_f32_neon_cycle:
     float32x4_t contribution_f32x4 = vaddq_f32(contribution_a_f32x4, contribution_b_f32x4);
     sum_low_f64x2 = vaddq_f64(sum_low_f64x2, vcvt_f64_f32(vget_low_f32(contribution_f32x4)));
     sum_high_f64x2 = vaddq_f64(sum_high_f64x2, vcvt_high_f64_f32(contribution_f32x4));
-    if (n != 0) goto nk_jsd_f32_neon_cycle;
+    if (n != 0) goto nk_jensenshannon_f32_neon_cycle;
 
     nk_f64_t log2_normalizer = NUMKONG_F64_LN2_;
     nk_f64_t sum = vaddvq_f64(vaddq_f64(sum_low_f64x2, sum_high_f64x2)) * log2_normalizer / 2.0;
@@ -171,15 +171,15 @@ nk_jsd_f32_neon_cycle:
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_kld_f64_neon(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
-                                        nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_f64_neon(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
+                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     float64x2_t epsilon_f64x2 = vdupq_n_f64(NUMKONG_F64_DIVISION_EPSILON);
     float64x2_t sum_f64x2 = vdupq_n_f64(0.0), compensation_f64x2 = vdupq_n_f64(0.0);
     float64x2_t a_f64x2, b_f64x2;
 
-nk_kld_f64_neon_cycle:
+nk_kullbackleibler_f64_neon_cycle:
     if (n < 2) {
         nk_b128_vec_t a_vec, b_vec;
         nk_partial_load_b64x2_neon_(a, &a_vec, n);
@@ -201,21 +201,21 @@ nk_kld_f64_neon_cycle:
     float64x2_t tentative_f64x2 = vaddq_f64(sum_f64x2, compensated_f64x2);
     compensation_f64x2 = vsubq_f64(vsubq_f64(tentative_f64x2, sum_f64x2), compensated_f64x2);
     sum_f64x2 = tentative_f64x2;
-    if (n != 0) goto nk_kld_f64_neon_cycle;
+    if (n != 0) goto nk_kullbackleibler_f64_neon_cycle;
 
     *result = vaddvq_f64(vsubq_f64(sum_f64x2, compensation_f64x2)) * NUMKONG_F64_LN2_;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_jsd_f64_neon(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
-                                        nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_f64_neon(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
+                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     float64x2_t epsilon_f64x2 = vdupq_n_f64(NUMKONG_F64_DIVISION_EPSILON);
     float64x2_t sum_f64x2 = vdupq_n_f64(0.0), compensation_f64x2 = vdupq_n_f64(0.0);
     float64x2_t a_f64x2, b_f64x2;
 
-nk_jsd_f64_neon_cycle:
+nk_jensenshannon_f64_neon_cycle:
     if (n < 2) {
         nk_b128_vec_t a_vec, b_vec;
         nk_partial_load_b64x2_neon_(a, &a_vec, n);
@@ -245,15 +245,15 @@ nk_jsd_f64_neon_cycle:
     float64x2_t tentative_b_f64x2 = vaddq_f64(sum_f64x2, compensated_b_f64x2);
     compensation_f64x2 = vsubq_f64(vsubq_f64(tentative_b_f64x2, sum_f64x2), compensated_b_f64x2);
     sum_f64x2 = tentative_b_f64x2;
-    if (n != 0) goto nk_jsd_f64_neon_cycle;
+    if (n != 0) goto nk_jensenshannon_f64_neon_cycle;
 
     nk_f64_t sum = vaddvq_f64(vsubq_f64(sum_f64x2, compensation_f64x2)) * NUMKONG_F64_LN2_ / 2.0;
     *result = sum < 0 ? 0 : vget_lane_f64(vsqrt_f64(vdup_n_f64(sum)), 0);
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_kld_f16_neon(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
-                                        nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_kullbackleibler_f16_neon(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
+                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
@@ -261,7 +261,7 @@ NUMKONG_API nk_status_t nk_kld_f16_neon(nk_f16_t const *a, nk_f16_t const *b, nk
     float32x4_t epsilon_f32x4 = vdupq_n_f32(epsilon);
     float32x4_t a_low_f32x4, a_high_f32x4, b_low_f32x4, b_high_f32x4;
 
-nk_kld_f16_neon_cycle:
+nk_kullbackleibler_f16_neon_cycle:
     if (n < 8) {
         nk_b128_vec_t a_vec, b_vec;
         nk_partial_load_b16x8_neon_(a, &a_vec, n);
@@ -292,7 +292,7 @@ nk_kld_f16_neon_cycle:
     float32x4_t log_ratio_high_f32x4 = nk_log2_f32x4_neon_(ratio_high_f32x4);
     sum_f32x4 = vfmaq_f32(sum_f32x4, a_low_f32x4, log_ratio_low_f32x4);
     sum_f32x4 = vfmaq_f32(sum_f32x4, a_high_f32x4, log_ratio_high_f32x4);
-    if (n) goto nk_kld_f16_neon_cycle;
+    if (n) goto nk_kullbackleibler_f16_neon_cycle;
 
     nk_f32_t log2_normalizer = NUMKONG_F32_LN2_;
     nk_f32_t sum = vaddvq_f32(sum_f32x4) * log2_normalizer;
@@ -300,8 +300,8 @@ nk_kld_f16_neon_cycle:
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_jsd_f16_neon(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
-                                        nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_jensenshannon_f16_neon(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
+                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
@@ -309,7 +309,7 @@ NUMKONG_API nk_status_t nk_jsd_f16_neon(nk_f16_t const *a, nk_f16_t const *b, nk
     float32x4_t epsilon_f32x4 = vdupq_n_f32(epsilon);
     float32x4_t a_low_f32x4, a_high_f32x4, b_low_f32x4, b_high_f32x4;
 
-nk_jsd_f16_neon_cycle:
+nk_jensenshannon_f16_neon_cycle:
     if (n < 8) {
         nk_b128_vec_t a_vec, b_vec;
         nk_partial_load_b16x8_neon_(a, &a_vec, n);
@@ -350,7 +350,7 @@ nk_jsd_f16_neon_cycle:
     sum_f32x4 = vfmaq_f32(sum_f32x4, a_high_f32x4, log_ratio_a_high_f32x4);
     sum_f32x4 = vfmaq_f32(sum_f32x4, b_low_f32x4, log_ratio_b_low_f32x4);
     sum_f32x4 = vfmaq_f32(sum_f32x4, b_high_f32x4, log_ratio_b_high_f32x4);
-    if (n) goto nk_jsd_f16_neon_cycle;
+    if (n) goto nk_jensenshannon_f16_neon_cycle;
 
     nk_f32_t log2_normalizer = NUMKONG_F32_LN2_;
     nk_f32_t sum = vaddvq_f32(sum_f32x4) * log2_normalizer / 2;

@@ -103,13 +103,13 @@ NUMKONG_INLINE nk_status_t nk_cast_call_metal_(char const *kernel, void const *c
         addresses[index] = nk_count_metal_(buffer, "gpuAddress") + offset, resolved = 1;
     }
     if (!resolved) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    void *const pipeline = nk_pipeline_metal_(call.context, nk_cast_source_metal_, kernel, NUMKONG_METAL_LANGUAGE_4_0_);
+    void *const pipeline = nk_pipeline_metal_(call.context, nk_cast_source_metal_, kernel);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
     // Every launch record opens with its operands' addresses, which the static assertions above pin
     memcpy(arguments, addresses, addresses_count * sizeof(nk_u64_t));
     nk_bind_bytes_metal_(call.encoder, arguments, arguments_bytes, 0);
-    nk_size_t const resident = nk_resident_groups_metal_(call.context, pipeline, nk_cast_threads_metal_k);
+    nk_size_t const resident = nk_resident_groups_metal_(call.context, nk_cast_threads_metal_k);
     nk_size_t groups = nk_size_divide_round_up_(threads, nk_cast_threads_metal_k);
     if (groups > resident) groups = resident;
     nk_metal_size_t const grid = {groups, 1, 1}, group = {nk_cast_threads_metal_k, 1, 1};

@@ -158,14 +158,15 @@ Reach for the `enabled_` ones unless you specifically mean one of the raw axes.
 `detected_cpu()` describes the machine and says nothing about whether a kernel was compiled in, so a build whose ISA probes failed still reports your CPU's full feature set while containing no SIMD kernels at all.
 The crate keeps no process state: every CPU kernel call passes `Capabilities::CPUS`, and the library clamps it to the CPU capabilities it settles as it loads.
 GPU kernels accept buffers the device can reach, which the runtime checks per call.
-The type of a stream names its vendor: `CpuStream`, `CudaStream`, `HipStream` and `MetalStream` are `Stream<V>` over the vendors `Cpu`, `Cuda`, `Hip` and `Metal`.
-`CudaStream::new(ordinal)` makes a stream on a device and dispatches with the capabilities enabled there, `CpuStream::default()` names the CPU, and `stream.synchronize()` waits for it.
-The unsafe `CudaStream::from_raw(capabilities, handle)` borrows a stream you made, or the vendor's default when null.
+The type of a stream names its vendor: `CPUStream`, `CUDAStream`, `HIPStream` and `MetalStream` are `Stream<V>` over the vendors `CPU`, `CUDA`, `HIP` and `Metal`.
+`CUDAStream::new(ordinal)` makes a stream on a device and dispatches with the capabilities enabled there, `CPUStream::default()` names the CPU, and `stream.synchronize()` waits for it.
+The unsafe `CUDAStream::adopt(ordinal, handle)` borrows a stream you made on a device, with the capabilities enabled there, and `from_raw(capabilities, handle)` takes the capabilities from you.
+Either borrows the vendor's default stream when the handle is null.
 Nine allocators, each made from a stream of its own vendor, name the vendor and the kind of their memory.
 
-- `CudaUnifiedAllocator`, `HipUnifiedAllocator` and `MetalUnifiedAllocator` back containers the host and that stream's device both address.
-- `CudaPinnedAllocator`, `HipPinnedAllocator` and `MetalPinnedAllocator` back host containers that device copies without staging.
-- `CudaDeviceAllocator`, `HipDeviceAllocator` and `MetalDeviceAllocator` back packs only the device addresses, and no `Tensor` or `Vector`.
+- `CUDAUnifiedAllocator`, `HIPUnifiedAllocator` and `MetalUnifiedAllocator` back containers the host and that stream's device both address.
+- `CUDAPinnedAllocator`, `HIPPinnedAllocator` and `MetalPinnedAllocator` back host containers that device copies without staging.
+- `CUDADeviceAllocator`, `HIPDeviceAllocator` and `MetalDeviceAllocator` back packs only the device addresses, and no `Tensor` or `Vector`.
 
 The unsafe `scope.copy(target, source, bytes)` queues a byte copy between such blocks behind the stream's work, and the CPU copies at once.
 `stream.scope(|scope| ...)` runs the safe `_on` verbs, each queueing on that stream with its capabilities, and joins it before anything they borrow is released.
@@ -184,7 +185,7 @@ The crate root re-exports the main metric families:
 - `SqEuclideans3D`
 - `Bilinear`, `Mahalanobis`
 - `ReduceMoments`, `ReduceMinMax`
-- `EachScale`, `EachSum`, `EachBlend`, `EachFma`
+- `EachScale`, `EachSum`, `EachBlend`, `EachFMA`
 
 The standard call shape is:
 
@@ -201,12 +202,13 @@ let jaccard = u1x8::jaccard(&bits_a, &bits_b).unwrap();
 
 let p = [0.2_f32, 0.3, 0.5];
 let q = [0.1_f32, 0.3, 0.6];
-let jsd = f32::jensenshannon(&p, &q).unwrap();
+let jensenshannon = f32::jensenshannon(&p, &q).unwrap();
 
-println!("{dot} {jaccard} {jsd}");
+println!("{dot} {jaccard} {jensenshannon}");
 ```
 
-Every slice kernel returns a `Result`, failing with `Error::ShapeMismatch` when operand lengths differ and with `Error::KernelFailed` carrying the kernel's `Status` when it refuses its operands.
+Every slice kernel returns a `Result`, failing with `Status::UnexpectedDimensions` when operand lengths differ and with the kernel's own `Status` when it refuses its operands.
+The one `Error` of the crate pairs that `status` with a static `message`, empty when the library itself reported the failure, and implements `core::error::Error` also without `std`.
 `ReduceMinMax` returns `Ok(None)` for an all-NaN input, which is an empty result rather than a failure.
 
 ## Dot Products
@@ -244,11 +246,11 @@ println!("{distance}");
 Block-scaled formats implement `Dot` and all three distances too, over tensors, spans or views that carry their codes and scales together:
 
 ```rust
-use numkong::{Angular, Nvfp4, PlainToBlockScaledOps, Tensor};
+use numkong::{Angular, NVFP4, CastToBlockScaledOps, Tensor};
 
-let a = Tensor::<f32>::full(&[64], 1.0).unwrap().cast_to_block_scaled::<Nvfp4>().unwrap();
-let b = Tensor::<f32>::full(&[64], 2.0).unwrap().cast_to_block_scaled::<Nvfp4>().unwrap();
-let distance = Nvfp4::angular(&a, &b).unwrap();
+let a = Tensor::<f32>::full(&[64], 1.0).unwrap().cast_to_block_scaled::<NVFP4>().unwrap();
+let b = Tensor::<f32>::full(&[64], 2.0).unwrap().cast_to_block_scaled::<NVFP4>().unwrap();
+let distance = NVFP4::angular(&a, &b).unwrap();
 ```
 
 ## Scalar Types
@@ -316,11 +318,11 @@ let p = [0.2_f32, 0.3, 0.5];
 let q = [0.1_f32, 0.3, 0.6];
 let kl_forward = f32::kullbackleibler(&p, &q).unwrap();
 let kl_reverse = f32::kullbackleibler(&q, &p).unwrap();
-assert!(kl_forward != kl_reverse); // KLD is asymmetric
+assert!(kl_forward != kl_reverse); // Kullback-Leibler is asymmetric
 
 let js_forward = f32::jensenshannon(&p, &q).unwrap();
 let js_reverse = f32::jensenshannon(&q, &p).unwrap();
-assert!((js_forward - js_reverse).abs() < 1e-6, "JSD is symmetric");
+assert!((js_forward - js_reverse).abs() < 1e-6, "Jensen-Shannon is symmetric");
 ```
 
 ## Geospatial Metrics
@@ -366,7 +368,7 @@ assert_eq!(squares[2], 10_000); // a meter apart
 ```
 
 `haversines_into_on` and `vincentys_into_on` queue on a `Stream::scope`, as the shapes verbs do, on CUDA and ROCm.
-Every capability reads the packs `new_in` writes, so `new_in` with a `CudaUnifiedAllocator` places them for a GPU.
+Every capability reads the packs `new_in` writes, so `new_in` with a `CUDAUnifiedAllocator` places them for a GPU.
 The results matrix names both point counts, so no verb reads a pack before launching, and `shape()?` or `shape_on(&stream)?` reads one on demand.
 `pack_into` repacks in place, and `reserve` pre-grows a pack for the points and capabilities that will pack.
 `new_on` packs on a stream's device instead, and `pack_size` takes the capabilities the pack is sized for.
@@ -405,7 +407,7 @@ The container model is unusual enough that it needs direct documentation.
 
 Import `numkong::prelude::*` to use the same operations on owned tensors, views and spans.
 For two contiguous vectors of equal length, `a.dot(&b)` returns the widened scalar product.
-A stepped or reversed view gives `Error::NonContiguousRows` so callers can decide whether to materialize a contiguous copy.
+A stepped or reversed view gives `Status::UnexpectedDimensions` so callers can decide whether to materialize a contiguous copy.
 
 `Tensor` and `DotsPackedMatrix` are generic over `core::alloc::Allocator` and default to `numkong::Global`, which forwards to the system heap.
 Views and spans borrow their owner's allocator, and every allocating operation, like `view.sin()` or `view.dots_packed(&packed)`, allocates its result through a clone of its first operand's allocator.
@@ -452,8 +454,8 @@ Negative `isize` values wrap from the dimension end, like Python.
 
 Iteration works at the logical-dimension level.
 For sub-byte types like `i4x2`, iteration yields one item per dimension, so a 6-dimension vector stored in 3 bytes yields 6 items.
-Immutable iterators (`iter()`) yield `DimRef<T>`, which dereferences to `T::DimScalar`.
-Mutable iterators (`iter_mut()`) yield `DimMut<T>`, which writes back on drop — the only way to mutate individual nibbles or bits.
+Immutable iterators (`iter()`) yield `DimensionRef<T>`, which dereferences to `T::DimensionScalar`.
+Mutable iterators (`iter_mut()`) yield `DimensionMut<T>`, which writes back on drop — the only way to mutate individual nibbles or bits.
 
 ```rust
 use numkong::{Vector, i4x2};
@@ -490,7 +492,7 @@ The main layout rules are:
 Sub-byte types (`i4x2`, `u4x2`, `u1x8`) use logical shapes.
 A shape of `[8]` for `i4x2` means 8 nibbles (stored in 4 bytes), not 8 bytes.
 The innermost extent counts dimensions, a multiple of the values per byte: 2 for nibble types, 8 for bit types.
-Transpose and reshape are not supported for sub-byte types — they return `SubByteUnsupported`.
+Transpose and reshape are not supported for sub-byte types — they return `Status::Unsupported`.
 
 ## Elementwise and Reductions
 
@@ -525,10 +527,10 @@ A GPU kernel reads the coefficients on the device too, so `alpha` and `beta` com
 Metal has no scale, blend, FMA or reduction kernels, so those verbs fail on it with `Status::MissingKernel`, as C reports.
 
 ```rust
-use numkong::{CudaStream, CudaUnifiedAllocator, EachScale};
+use numkong::{CUDAStream, CUDAUnifiedAllocator, EachScale};
 
-let stream = CudaStream::new(0)?;
-let unified = CudaUnifiedAllocator::new(&stream)?;
+let stream = CUDAStream::new(0)?;
+let unified = CUDAUnifiedAllocator::new(&stream)?;
 let (mut x, mut y, mut coefficients) = (Vec::new_in(unified), Vec::new_in(unified), Vec::new_in(unified));
 x.resize(4096, 1.0_f32);
 y.resize(4096, 0.0_f32);
@@ -656,10 +658,11 @@ assert_eq!(b_gradient.shape(), &[256, 512]);
 ```
 
 `DotsPackedMatrix::new_in` takes any of the nine allocators, packs in the layout of its stream's device and waits for it.
-The type of the pack then names that vendor, as in `DotsPackedMatrix<f32, CudaDeviceAllocator<'_>>`, and a verb of another vendor refuses to compile with it: a pack on the heap on a GPU's stream, or a pack in unified memory on the CPU.
+The type of the pack then names that vendor, as in `DotsPackedMatrix<f32, CUDADeviceAllocator<'_>>`, and a verb of another vendor refuses to compile with it: a pack on the heap on a GPU's stream, or a pack in unified memory on the CPU.
 Two devices of one vendor can differ too, so a verb on a stream of other capabilities than the pack's returns `Status::MissingKernel`.
-An allocator of your own holds these packs once it implements `PackAllocator`, with `Cpu` as its vendor and the stream of `Global` for one on the heap.
-`dots_packed_into_on`, `angulars_packed_into_on` and `euclideans_packed_into_on` queue on a `Stream::scope`, as the shapes verbs do.
+An allocator of your own holds these packs once it implements `StreamAllocator`, with `CPU` as its vendor and the stream of `Global` for one on the heap.
+`dots_packed_into_on`, `angulars_packed_into_on` and `euclideans_packed_into_on` queue on a `Stream::scope`, as the shapes verbs do, in a `workspace` the device reaches.
+`Dots::dots_packed_workspace` and its kin size it, and an empty one is enough where they ask for none, as on the CPU.
 `pack_into` repacks in place, so a loop over operands of one shape allocates only on its first pack.
 Read a pack's columns and depth with `shape()?`, which waits for the writes of its stream.
 Products, distances and attention never read the packed header before launch: the query and output views name every dimension, and the CPU kernels check them against the header.
@@ -676,16 +679,18 @@ The unsafe `from_packed_bytes_in` adopts bytes packed for the device of its allo
 `attention_rope_into_on` rotates on a `Stream::scope`.
 
 ```rust
-use numkong::{CudaDeviceAllocator, CudaStream, CudaUnifiedAllocator, DotsPackedMatrix, DotsPackedOps, Tensor};
+use numkong::{CUDADeviceAllocator, CUDAStream, CUDAUnifiedAllocator, Dots, DotsPackedMatrix, DotsPackedOps, Tensor};
 
-let stream = CudaStream::new(0)?;
-let unified = CudaUnifiedAllocator::new(&stream)?;
+let stream = CUDAStream::new(0)?;
+let unified = CUDAUnifiedAllocator::new(&stream)?;
 let a = Tensor::<f32, _>::full_in(&[1024, 512], 1.0, unified)?;
 let b = Tensor::<f32, _>::full_in(&[256, 512], 1.0, unified)?;
 
-let b_packed = DotsPackedMatrix::new_in(&b, CudaDeviceAllocator::new(&stream)?)?;
+let b_packed = DotsPackedMatrix::new_in(&b, CUDADeviceAllocator::new(&stream)?)?;
 let mut c = Tensor::<f64, _>::full_in(&[1024, 256], 0.0, unified)?;
-stream.scope(|scope| a.dots_packed_into_on(&b_packed, &mut c, scope))?;
+let mut workspace = Vec::new_in(unified);
+workspace.resize(f32::dots_packed_workspace(1024, 256, 512, &stream)?.device.fastest_bytes, 0_u8);
+stream.scope(|scope| a.dots_packed_into_on(&b_packed, &mut c, &mut workspace, scope))?;
 ```
 
 ## Symmetric Kernels
@@ -703,7 +708,7 @@ let gram = vectors.view().dots_symmetric().unwrap();
 assert_eq!(gram.shape(), &[100, 100]);
 ```
 
-`dots_symmetric_into_on`, `angulars_symmetric_into_on` and `euclideans_symmetric_into_on` queue the same work on a `Stream::scope`, with no pack to match.
+`dots_symmetric_into_on`, `angulars_symmetric_into_on` and `euclideans_symmetric_into_on` queue the same work on a `Stream::scope`, with no pack to match, in the workspace `Dots::dots_symmetric_workspace` and its kin size.
 
 This family is also where row-window partitioning becomes the natural parallel model.
 That is structurally different from packed `GEMM`-style work against a shared packed RHS.
@@ -732,7 +737,7 @@ assert!(score.is_finite());
 `ShapesPackedMatrix` packs point clouds of any sizes once each, centered and rotated onto their principal axes.
 The clouds arrive end to end as `[T; 3]` points, cut by `offsets`, which holds one more entry than there are clouds, rising from 0 to the number of points.
 `pack_into` and `pack_normalized_into` repack into the buffer a matrix already owns, reallocating only when it must grow.
-A matrix owns a host block, from which `clouds()` and `shape(i)?` read the sizes and the pose of cloud `i` once the pack's stream joins, and a device block that [kernels read](../include/numkong/shapes/README.md#packing).
+A matrix owns a host block, from which `clouds()` and `pose(i)?` read the sizes and the pose of cloud `i` once the pack's stream joins, and a device block that [kernels read](../include/numkong/shapes/README.md#packing).
 Its methods score every cloud of one set against every cloud of another into caller-provided slices.
 Distances are `f32` for `f16` clouds and `f64` for the others, and the optional rotations are row-major `[f32; 9]` matrices taking each column cloud onto each row cloud.
 On equal sizes, Wasserstein-Procrustes is at most the Kabsch RMSD of a known correspondence, and equals it when that correspondence is an optimal plan.
@@ -766,8 +771,8 @@ normalized.wassersteinprocrustes_into(&similar, &mut distances[..1], None).unwra
 assert!(distances[0] < 1e-6 && similar.pose(0).unwrap().scale > 3.0 * normalized.pose(0).unwrap().scale);
 ```
 
-`ShapesPackedMatrix::new_normalized` also divides every cloud by its RMS distance from the centroid, kept as the `scale` of `shape(i)?`, so every kind ignores size as well as pose.
-The pack layout is private, and the `points`, `centroid`, `frame`, `spreads` and `max_radius` of `shape(i)?` report the rest of each cloud's pose and bounds.
+`ShapesPackedMatrix::new_normalized` also divides every cloud by its RMS distance from the centroid, kept as the `scale` of `pose(i)?`, so every kind ignores size as well as pose.
+The pack layout is private, and the `points`, `centroid`, `frame`, `spreads` and `max_radius` of `pose(i)?` report the rest of each cloud's pose and bounds.
 `unpack(i, &mut points)` writes cloud `i` back interleaved, in its original pose and scale, within one rounding to the cloud type.
 Between normalized packs, the rotation also scales by `scale_a / scale_b`, and each kind compares the packed coordinates, so mixing absolute and normalized packs in one call is the caller's choice.
 
@@ -775,14 +780,14 @@ Between normalized packs, the rotation also scales by `scale_a / scale_b`, and e
 The transport kinds, `wassersteinprocrustes_into` and `gromovwassersteins_into`, and `warpingprocrustes_into` allocate their workspace through the row set's allocator for the call.
 
 Every kind has a safe `_into_on` verb, which runs the capabilities of a `Stream::scope` and keeps every borrow until the stream joins.
-`new_in` with a `CudaUnifiedAllocator` packs on the host into a device block the GPU reads as it stands, as every capability reads every pack, and `new_on` packs on the device of a stream.
+`new_in` with a `CUDAUnifiedAllocator` packs on the host into a device block the GPU reads as it stands, as every capability reads every pack, and `new_on` packs on the device of a stream.
 The scoped methods use caller-provided `results` and `workspace` buffers and return `Status::DeviceMemoryMismatch` if the device cannot reach them.
 
 ```rust
-use numkong::{CudaStream, CudaUnifiedAllocator, Shapes, ShapesPackedMatrix, f16};
+use numkong::{CUDAStream, CUDAUnifiedAllocator, Shapes, ShapesPackedMatrix, f16};
 
-let stream = CudaStream::new(0)?;
-let unified = CudaUnifiedAllocator::new(&stream)?;
+let stream = CUDAStream::new(0)?;
+let unified = CUDAUnifiedAllocator::new(&stream)?;
 let packs = ShapesPackedMatrix::<f16, _>::new_in(&points, &offsets, unified)?;
 
 let (mut results, mut workspace) = (Vec::new_in(unified), Vec::new_in(unified));
@@ -799,10 +804,10 @@ Paths land in the caller's `path_rows` and `path_columns`, each at least `rows +
 `workspace_bytes` takes the stream whose device runs them, as the GPUs need other workspaces than the CPU.
 
 ```rust
-use numkong::{Alignments, CpuStream, DEFAULT_ALIGNMENT};
+use numkong::{Alignments, CPUStream, DEFAULT_ALIGNMENT};
 
 let costs = [0.0_f64, 1.0, 1.0, 0.0];
-let bytes = f64::workspace_bytes(2, 2, &CpuStream::default()).unwrap();
+let bytes = f64::workspace_bytes(2, 2, &CPUStream::default()).unwrap();
 let mut backing = vec![0_u8; bytes + DEFAULT_ALIGNMENT];
 let offset = backing.as_ptr().align_offset(DEFAULT_ALIGNMENT);
 let (mut rows, mut columns) = ([0_u32; 4], [0_u32; 4]);
@@ -826,7 +831,7 @@ $$
 $$
 
 Available on `Vector`, `VectorView`, `VectorSpan`, `Tensor`, `TensorView`, and `TensorSpan`.
-For tensors, `allclose` is provided by the `AllCloseOps` trait — import it if calling on a `TensorRef` implementor.
+For tensors, `allclose` is provided by the `AllCloseOps` trait — import it if calling on a `ReadableTensor` implementor.
 Shape mismatch returns `false`.
 The scalar helper `is_close` is re-exported at crate root.
 
@@ -936,13 +941,13 @@ let strides = [64 * 4, 4]; // row-major f32
 let matrix = unsafe { TensorView::<f32>::from_raw_parts(embeddings_ptr, &shape, &strides) }.unwrap();
 ```
 
-Owned containers accept any [`core::alloc::Allocator`](https://doc.rust-lang.org/core/alloc/trait.Allocator.html), such as the `CudaUnifiedAllocator` and `CudaPinnedAllocator` of a stream:
+Owned containers accept any [`core::alloc::Allocator`](https://doc.rust-lang.org/core/alloc/trait.Allocator.html), such as the `CUDAUnifiedAllocator` and `CUDAPinnedAllocator` of a stream:
 
 ```rust
-use numkong::{CudaStream, CudaUnifiedAllocator, Vector};
+use numkong::{CUDAStream, CUDAUnifiedAllocator, Vector};
 
-let stream = CudaStream::new(0)?;
-let queries = Vector::<f32, _>::zeros_in(1024, CudaUnifiedAllocator::new(&stream)?)?;
+let stream = CUDAStream::new(0)?;
+let queries = Vector::<f32, _>::zeros_in(1024, CUDAUnifiedAllocator::new(&stream)?)?;
 ```
 
 `core` also implements the trait for `&A`, so an allocator that is not `Clone` — a bump arena holding a cursor, say — goes in by reference and the container borrows it:

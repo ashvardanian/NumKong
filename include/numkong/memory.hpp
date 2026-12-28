@@ -13,8 +13,8 @@
 #include <type_traits> // `std::true_type`, `std::false_type`
 
 #include "numkong/capabilities.h" // `nk_capability_t`, `nk_cap_cpus_k`
-#include "numkong/memory.h"  // `nk_allocator_t`, `nk_allocator_init_heap`
-#include "numkong/types.hpp" // `expected`
+#include "numkong/memory.h"       // `nk_allocator_t`, `nk_allocator_init_heap`
+#include "numkong/types.hpp"      // `expected`
 
 namespace ashvardanian::numkong {
 
@@ -26,11 +26,12 @@ class stream;
  *  @tparam value_type_ Value type to allocate.
  *  @tparam alignment_ Alignment in bytes (default: @c nk_default_alignment_k).
  *
- *  Allocation returns @c nullptr on failure instead of throwing.
- *  It is stateless and always compares equal.
+ *  Allocation returns @c nullptr on failure instead of throwing, so most standard containers refuse
+ *  to compile over it; @c std::basic_string and @c std::vector<bool> skip that check, and must not
+ *  use it either. It is stateless and always compares equal.
  */
 template <typename value_type_, std::size_t alignment_ = nk_default_alignment_k>
-struct aligned_allocator {
+struct heap_allocator {
     using value_type = value_type_;
     using size_type = std::size_t;
     using difference_type = std::ptrdiff_t;
@@ -39,17 +40,17 @@ struct aligned_allocator {
 
     template <typename other_type_>
     struct rebind {
-        using other = aligned_allocator<other_type_, alignment_>;
+        using other = heap_allocator<other_type_, alignment_>;
     };
 
     static_assert(alignment_ && !(alignment_ & (alignment_ - 1)) && alignment_ >= alignof(value_type),
                   "the heap policy aligns only to powers of two, and every element it holds needs its own alignment");
     static constexpr std::size_t alignment = alignment_;
 
-    constexpr aligned_allocator() noexcept = default;
+    constexpr heap_allocator() noexcept = default;
 
     template <typename other_type_>
-    constexpr aligned_allocator(aligned_allocator<other_type_, alignment_> const &) noexcept {}
+    constexpr heap_allocator(heap_allocator<other_type_, alignment_> const &) noexcept {}
 
     [[nodiscard]] value_type *allocate(std::size_t n) noexcept {
         if (n > (std::numeric_limits<std::size_t>::max)() / sizeof(value_type)) return nullptr;
@@ -64,8 +65,14 @@ struct aligned_allocator {
         policy.free(pointer, n * sizeof(value_type), policy.handle, nullptr);
     }
 
+    /** Refuses standard containers, which write through the null of a failed @c allocate . */
+    template <typename element_type_, typename... arguments_types_>
+    void construct(element_type_ *, arguments_types_ &&...) noexcept {
+        static_assert(sizeof(element_type_) == 0, "Standard containers don't check for null, use nk::vector");
+    }
+
     template <typename other_type_>
-    constexpr bool operator==(aligned_allocator<other_type_, alignment_> const &) const noexcept {
+    constexpr bool operator==(heap_allocator<other_type_, alignment_> const &) const noexcept {
         return true;
     }
 };
@@ -80,8 +87,9 @@ enum class memory_access_t_ { host_and_device_k, device_only_k };
  *  @tparam init_ The C function filling the policy, or null when the caller brings one.
  *  @tparam access_ Who reads and writes the blocks.
  *
- *  Allocation returns @c nullptr on failure instead of throwing. Containers hold and move blocks
- *  the host can't access, but refuse to compile what would read or write them.
+ *  Allocation returns @c nullptr on failure instead of throwing, which standard containers refuse
+ *  like those of @ref heap_allocator . Our own containers hold and move blocks the host can't
+ *  access, but refuse to compile what would read or write them.
  *
  *  Blocks only the device reaches free behind the work queued on the stream, without waiting, so it
  *  must outlive them, and equality compares its handle. Blocks the host reaches name no stream to
@@ -141,11 +149,10 @@ struct stream_allocator_ {
                     host_accessible_k ? nullptr : handle);
     }
 
-    /** Refuses the writes of a standard container, which constructs through its allocator. */
+    /** Refuses standard containers, which write through the null of a failed @c allocate . */
     template <typename element_type_, typename... arguments_types_>
-        requires(!host_accessible_k)
     void construct(element_type_ *, arguments_types_ &&...) noexcept {
-        static_assert(sizeof(element_type_) == 0, "The host can't write device memory");
+        static_assert(sizeof(element_type_) == 0, "Standard containers don't check for null, use nk::vector");
     }
 
     template <typename other_type_>

@@ -21,7 +21,7 @@ struct host_backend_t {
 
     /** The allocator every kernel operand comes from. */
     template <typename value_type_>
-    using allocator = nk::aligned_allocator<value_type_>;
+    using allocator = nk::heap_allocator<value_type_>;
 
     /** Row stride for @p row_bytes: exactly one row, keeping the tightest stride covered. */
     static constexpr std::size_t row_stride(std::size_t row_bytes) noexcept { return row_bytes; }

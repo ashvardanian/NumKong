@@ -263,7 +263,7 @@ typedef struct {
     Py_buffer view;
     nk_byte_t *data;
     void *allocated;
-    nk_size_t bytes, allocated_bytes, slot_bytes;
+    nk_size_t allocated_bytes, slot_bytes;
 
     /** The mask @c nk_py_workspace_begin allocated with, and @c nk_py_workspace_end frees with. */
     nk_capability_t capabilities;
@@ -360,14 +360,21 @@ int parse_memory_keyword(PyObject *value, nk_py_allocator_init_t *initialize);
 /**
  *  @brief Parse the `capabilities=` or `stream=` keyword of every kernel-running function.
  *  @param[in] key Keyword name; any other than these two raises @c TypeError.
- *  @param[in] value A @c Capability mask, or a @c numkong.Stream or a stream pointer as an integer;
- *      None keeps a default.
- *  @param[in,out] capabilities Mask to find kernels with, GPU bits included: a verb without GPU
- *      kernels keeps @c nk_cap_cpus_k of it, and one with them resolves it by @c dispatch_device.
+ *  @param[in] value A @c Capability mask, or a @c numkong.Stream; None keeps a default.
+ *  @param[in,out] capabilities Mask to find kernels with, GPU bits included, which a verb without
+ *      GPU kernels refuses by @c check_cpu_dispatch and any other resolves by @c dispatch_device.
  *  @param[in,out] stream Stream to pass kernels, null on the CPU.
  *  @return 1 on success, 0 on failure (Python exception set).
  */
 int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capabilities, nk_stream_t *stream);
+
+/** Whether a verb with only CPU kernels can serve @p capabilities on @p stream ; a GPU mask or a
+ *  stream raises @c BufferError. */
+int check_cpu_dispatch(nk_capability_t capabilities, nk_stream_t stream);
+
+/** Parse a non-negative count, like @c threads= , where 0 means every core of the affinity mask;
+ *  a negative one raises. */
+int parse_count_keyword(PyObject *value, nk_size_t *count);
 
 /** The ordinal of the device of @p stream , a @c numkong.Stream of the vendor of @p capabilities ,
  *  or −1 for any other object. */
@@ -393,8 +400,9 @@ extern PyObject *MissingKernelError;
  */
 int check_status(nk_status_t status);
 
-/** Whether @p capabilities select the @p pack_kind kernel that @p pack_capabilities do, the mask
- *  of the device holding the pack, as every tier has its own layout; raises when they do not. */
+/** Whether @p capabilities select the @p pack_kind kernel that @p pack_capabilities do, the mask of
+ *  the device holding the pack, as every tier has its own layout; raises @c MissingKernelError when
+ *  they do not. */
 int check_pack_capability(nk_kernel_kind_t pack_kind, nk_dtype_t dtype, nk_capability_t pack_capabilities,
                           nk_capability_t capabilities);
 

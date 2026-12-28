@@ -153,11 +153,9 @@ static napi_value dense(napi_env env, napi_callback_info info, nk_kernel_kind_t 
 
     nk_metric_dense_punned_t metric = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    nk_find_kernel_punned(kernel_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&metric, &capability);
-    if (!metric || !capability) {
-        napi_throw_error(env, missing_kernel_code, "Unsupported dtype for given metric");
+    if (!check_status(
+            env, nk_find_kernel_punned(kernel_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&metric, &capability)))
         return NULL;
-    }
 
     nk_dtype_t out_dtype = nk_kernel_output_dtype(kernel_kind, dtype);
     if (out_dtype == nk_dtype_unknown_k) {
@@ -195,13 +193,13 @@ napi_value api_euclidean(napi_env env, napi_callback_info info) {
 }
 
 /** N-API entry for Kullback-Leibler divergence. */
-napi_value api_kld(napi_env env, napi_callback_info info) {
-    return dense(env, info, nk_kernel_kld_k, nk_dtype_unknown_k);
+napi_value api_kullbackleibler(napi_env env, napi_callback_info info) {
+    return dense(env, info, nk_kernel_kullbackleibler_k, nk_dtype_unknown_k);
 }
 
 /** N-API entry for Jensen-Shannon distance. */
-napi_value api_jsd(napi_env env, napi_callback_info info) {
-    return dense(env, info, nk_kernel_jsd_k, nk_dtype_unknown_k);
+napi_value api_jensenshannon(napi_env env, napi_callback_info info) {
+    return dense(env, info, nk_kernel_jensenshannon_k, nk_dtype_unknown_k);
 }
 
 /** N-API entry for Hamming distance. */
@@ -231,8 +229,23 @@ static int read_device_arguments(napi_env env, napi_callback_info info, size_t c
     return 1;
 }
 
-/** Returns @p capabilities as a BigInt, or throws when @p status failed. */
-static napi_value capabilities_or_throw(napi_env env, nk_status_t status, nk_capability_t capabilities) {
+typedef nk_status_t (*cpu_query_t)(nk_capability_t *);
+typedef nk_status_t (*gpu_query_t)(nk_size_t, nk_capability_t *);
+
+/** Returns the mask that the query of the device's kind writes as a BigInt, or throws. */
+static napi_value query_capabilities(napi_env env, napi_callback_info info, cpu_query_t cpu, gpu_query_t cuda,
+                                     gpu_query_t rocm, gpu_query_t metal) {
+    uint32_t kind, ordinal;
+    if (!read_device_arguments(env, info, 2, &kind, &ordinal)) return NULL;
+    nk_capability_t capabilities = 0;
+    nk_status_t status;
+    switch (kind) {
+    case device_cpu_k: status = cpu(&capabilities); break;
+    case device_cuda_k: status = cuda(ordinal, &capabilities); break;
+    case device_rocm_k: status = rocm(ordinal, &capabilities); break;
+    case device_metal_k: status = metal(ordinal, &capabilities); break;
+    default: status = nk_missing_gpu_k;
+    }
     if (!check_status(env, status)) return NULL;
     napi_value result;
     if (napi_create_bigint_uint64(env, (uint64_t)capabilities, &result) != napi_ok) return NULL;
@@ -261,51 +274,21 @@ napi_value api_device_count(napi_env env, napi_callback_info info) {
 
 /** The capabilities a device of a kind and ordinal runs, whether or not they were compiled in. */
 napi_value api_capabilities_detected(napi_env env, napi_callback_info info) {
-    uint32_t kind, ordinal;
-    if (!read_device_arguments(env, info, 2, &kind, &ordinal)) return NULL;
-    nk_capability_t capabilities = 0;
-    nk_status_t status;
-    switch (kind) {
-    case device_cpu_k: status = nk_capabilities_detected_cpu(&capabilities); break;
-    case device_cuda_k: status = nk_capabilities_detected_cuda(ordinal, &capabilities); break;
-    case device_rocm_k: status = nk_capabilities_detected_rocm(ordinal, &capabilities); break;
-    case device_metal_k: status = nk_capabilities_detected_metal(ordinal, &capabilities); break;
-    default: status = nk_missing_gpu_k;
-    }
-    return capabilities_or_throw(env, status, capabilities);
+    return query_capabilities(env, info, nk_capabilities_detected_cpu, nk_capabilities_detected_cuda,
+                              nk_capabilities_detected_rocm, nk_capabilities_detected_metal);
 }
 
 /** The capabilities compiled in, on a GPU only those whose code the device runs, whether or not it
  *  offers them. */
 napi_value api_capabilities_compiled(napi_env env, napi_callback_info info) {
-    uint32_t kind, ordinal;
-    if (!read_device_arguments(env, info, 2, &kind, &ordinal)) return NULL;
-    nk_capability_t capabilities = 0;
-    nk_status_t status;
-    switch (kind) {
-    case device_cpu_k: status = nk_capabilities_compiled_cpu(&capabilities); break;
-    case device_cuda_k: status = nk_capabilities_compiled_cuda(ordinal, &capabilities); break;
-    case device_rocm_k: status = nk_capabilities_compiled_rocm(ordinal, &capabilities); break;
-    case device_metal_k: status = nk_capabilities_compiled_metal(ordinal, &capabilities); break;
-    default: status = nk_missing_gpu_k;
-    }
-    return capabilities_or_throw(env, status, capabilities);
+    return query_capabilities(env, info, nk_capabilities_compiled_cpu, nk_capabilities_compiled_cuda,
+                              nk_capabilities_compiled_rocm, nk_capabilities_compiled_metal);
 }
 
 /** The mask a device's kernel calls run within; on the CPU, what the library settled as it loaded. */
 napi_value api_capabilities_enabled(napi_env env, napi_callback_info info) {
-    uint32_t kind, ordinal;
-    if (!read_device_arguments(env, info, 2, &kind, &ordinal)) return NULL;
-    nk_capability_t capabilities = 0;
-    nk_status_t status;
-    switch (kind) {
-    case device_cpu_k: status = nk_capabilities_enabled_cpu(&capabilities); break;
-    case device_cuda_k: status = nk_capabilities_enabled_cuda(ordinal, &capabilities); break;
-    case device_rocm_k: status = nk_capabilities_enabled_rocm(ordinal, &capabilities); break;
-    case device_metal_k: status = nk_capabilities_enabled_metal(ordinal, &capabilities); break;
-    default: status = nk_missing_gpu_k;
-    }
-    return capabilities_or_throw(env, status, capabilities);
+    return query_capabilities(env, info, nk_capabilities_enabled_cpu, nk_capabilities_enabled_cuda,
+                              nk_capabilities_enabled_rocm, nk_capabilities_enabled_metal);
 }
 
 /** Exports @c Capability, mapping each capability's name to its BigInt bit, and the @c cpus,
@@ -353,8 +336,7 @@ static napi_value cast_to_f32(napi_env env, napi_callback_info info, nk_dtype_t 
     }
 
     nk_f32_t f32_val;
-    if (!check_status(env, nk_cast_best(&bits, src_dtype, &f32_val, nk_f32_k, 1, nk_cap_cpus_k, NULL)))
-        return NULL;
+    if (!check_status(env, nk_cast_best(&bits, src_dtype, &f32_val, nk_f32_k, 1, nk_cap_cpus_k, NULL))) return NULL;
 
     napi_value result;
     if (napi_create_double(env, (double)f32_val, &result) != napi_ok) return NULL;
@@ -378,8 +360,7 @@ static napi_value cast_from_f32(napi_env env, napi_callback_info info, nk_dtype_
 
     nk_f32_t f32_val = (nk_f32_t)f32_dbl;
     uint32_t bits = 0;
-    if (!check_status(env, nk_cast_best(&f32_val, nk_f32_k, &bits, dst_dtype, 1, nk_cap_cpus_k, NULL)))
-        return NULL;
+    if (!check_status(env, nk_cast_best(&f32_val, nk_f32_k, &bits, dst_dtype, 1, nk_cap_cpus_k, NULL))) return NULL;
 
     napi_value result;
     if (napi_create_uint32(env, bits, &result) != napi_ok) return NULL;
@@ -473,15 +454,11 @@ static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
 
     nk_dots_pack_size_punned_t size_fn = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_dots_pack_size_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&size_fn,
-                          &cap);
-    if (!size_fn) {
-        napi_throw_error(env, missing_kernel_code, "dots_pack_size not available for this dtype");
-        return NULL;
-    }
-
     nk_workspace_t workspace;
-    if (!check_status(env, size_fn((nk_size_t)columns, (nk_size_t)depth, &workspace))) return NULL;
+    if (!check_status(env, nk_find_kernel_punned(nk_kernel_dots_pack_size_k, dtype, nk_cap_cpus_k,
+                                                 (nk_kernel_punned_t *)&size_fn, &cap)) ||
+        !check_status(env, size_fn((nk_size_t)columns, (nk_size_t)depth, &workspace)))
+        return NULL;
 
     napi_value result;
     if (napi_create_double(env, (double)workspace.device.fastest_bytes, &result) != napi_ok) return NULL;
@@ -514,17 +491,16 @@ static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk
         return NULL;
     }
 
-    // Get packed size
     nk_dots_pack_size_punned_t size_fn = NULL;
+    nk_dots_pack_punned_t pack_fn = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_dots_pack_size_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&size_fn,
-                          &cap);
-    if (!size_fn) {
-        napi_throw_error(env, missing_kernel_code, "dots_pack_size not available for this dtype");
-        return NULL;
-    }
     nk_workspace_t workspace;
-    if (!check_status(env, size_fn((nk_size_t)columns, (nk_size_t)depth, &workspace))) return NULL;
+    if (!check_status(env, nk_find_kernel_punned(nk_kernel_dots_pack_size_k, dtype, nk_cap_cpus_k,
+                                                 (nk_kernel_punned_t *)&size_fn, &cap)) ||
+        !check_status(env,
+                      nk_find_kernel_punned(pack_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&pack_fn, &cap)) ||
+        !check_status(env, size_fn((nk_size_t)columns, (nk_size_t)depth, &workspace)))
+        return NULL;
 
     // Allocate V8-managed ArrayBuffer for packed data
     void *packed_data = NULL;
@@ -534,14 +510,6 @@ static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk
         return NULL;
     }
 
-    // Pack
-    nk_dots_pack_punned_t pack_fn = NULL;
-    cap = nk_cap_serial_k;
-    nk_find_kernel_punned(pack_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&pack_fn, &cap);
-    if (!pack_fn) {
-        napi_throw_error(env, missing_kernel_code, "Packing not available for this dtype");
-        return NULL;
-    }
     if (!check_status(env, pack_fn(data, (nk_size_t)columns, (nk_size_t)depth, (nk_size_t)stride, packed_data,
                                    (nk_size_t)0, (nk_size_t)columns, NULL)))
         return NULL;
@@ -575,14 +543,11 @@ static napi_value api_dots_packed_shape(napi_env env, napi_callback_info info) {
 
     nk_dots_packed_shape_punned_t shape_fn = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_dots_packed_shape_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&shape_fn, &cap);
-    if (!shape_fn) {
-        napi_throw_error(env, missing_kernel_code, "dots_packed_shape not available for this dtype");
-        return NULL;
-    }
-
     nk_size_t columns = 0, depth = 0;
-    if (!check_status(env, shape_fn(packed_data, &columns, &depth, NULL))) return NULL;
+    if (!check_status(env, nk_find_kernel_punned(nk_kernel_dots_packed_shape_k, dtype, nk_cap_cpus_k,
+                                                 (nk_kernel_punned_t *)&shape_fn, &cap)) ||
+        !check_status(env, shape_fn(packed_data, &columns, &depth, NULL)))
+        return NULL;
 
     napi_value result, js_columns, js_depth;
     if (napi_create_object(env, &result) != napi_ok ||
@@ -648,11 +613,9 @@ static napi_value api_packed_common(napi_env env, napi_callback_info info, nk_ke
 
     nk_dots_packed_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(kernel_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&kernel, &cap);
-    if (!kernel) {
-        napi_throw_error(env, missing_kernel_code, "Packed kernel not available for this dtype");
+    if (!check_status(env,
+                      nk_find_kernel_punned(kernel_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&kernel, &cap)))
         return NULL;
-    }
 
     uint32_t threads = 1;
     if (argc == 10 && napi_get_value_uint32(env, args[9], &threads) != napi_ok) {
@@ -727,16 +690,13 @@ static napi_value api_dots_packed_gradients(napi_env env, napi_callback_info inf
     nk_dots_packed_gradients_punned_t b_kernel = NULL;
     nk_dots_packed_gradients_workspace_punned_t b_workspace_kernel = NULL;
     nk_capability_t a_capability = 0, b_capability = 0;
-    nk_find_kernel_punned(nk_kernel_dots_packed_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&a_kernel,
-                          &a_capability);
-    nk_find_kernel_punned(nk_kernel_dots_packed_gradients_k, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&b_kernel,
-                          &b_capability);
-    nk_find_kernel_punned(nk_kernel_dots_packed_gradients_workspace_k, dtype, b_capability,
-                          (nk_kernel_punned_t *)&b_workspace_kernel, &b_capability);
-    if (!a_kernel || !b_kernel || !b_workspace_kernel) {
-        napi_throw_error(env, missing_kernel_code, "dotsPackedGradients not available for this dtype");
+    if (!check_status(env, nk_find_kernel_punned(nk_kernel_dots_packed_k, dtype, nk_cap_cpus_k,
+                                                 (nk_kernel_punned_t *)&a_kernel, &a_capability)) ||
+        !check_status(env, nk_find_kernel_punned(nk_kernel_dots_packed_gradients_k, dtype, nk_cap_cpus_k,
+                                                 (nk_kernel_punned_t *)&b_kernel, &b_capability)) ||
+        !check_status(env, nk_find_kernel_punned(nk_kernel_dots_packed_gradients_workspace_k, dtype, b_capability,
+                                                 (nk_kernel_punned_t *)&b_workspace_kernel, &b_capability)))
         return NULL;
-    }
     nk_workspace_t b_workspace = {0};
     nk_status_t status = b_workspace_kernel(rows, columns, depth, &b_workspace, NULL);
     if (status != nk_success_k) {
@@ -818,11 +778,9 @@ static napi_value api_symmetric_common(napi_env env, napi_callback_info info, nk
 
     nk_dots_symmetric_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(kernel_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&kernel, &cap);
-    if (!kernel) {
-        napi_throw_error(env, missing_kernel_code, "Symmetric kernel not available for this dtype");
+    if (!check_status(env,
+                      nk_find_kernel_punned(kernel_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&kernel, &cap)))
         return NULL;
-    }
 
     uint32_t threads = 1;
     if (argc == 10 && napi_get_value_uint32(env, args[9], &threads) != napi_ok) {
@@ -868,14 +826,13 @@ static napi_status export_function(napi_env env, napi_value exports, char const 
 /** Module initialization — exports all functions, detects CPU capabilities. */
 napi_value Init(napi_env env, napi_value exports) {
     if (export_function(env, exports, "dot", api_ip) != napi_ok ||
-        export_function(env, exports, "inner", api_ip) != napi_ok ||
         export_function(env, exports, "sqeuclidean", api_sqeuclidean) != napi_ok ||
         export_function(env, exports, "euclidean", api_euclidean) != napi_ok ||
         export_function(env, exports, "angular", api_angular) != napi_ok ||
         export_function(env, exports, "hamming", api_hamming) != napi_ok ||
         export_function(env, exports, "jaccard", api_jaccard) != napi_ok ||
-        export_function(env, exports, "kullbackleibler", api_kld) != napi_ok ||
-        export_function(env, exports, "jensenshannon", api_jsd) != napi_ok ||
+        export_function(env, exports, "kullbackleibler", api_kullbackleibler) != napi_ok ||
+        export_function(env, exports, "jensenshannon", api_jensenshannon) != napi_ok ||
         export_function(env, exports, "deviceCount", api_device_count) != napi_ok ||
         export_function(env, exports, "capabilitiesDetected", api_capabilities_detected) != napi_ok ||
         export_function(env, exports, "capabilitiesCompiled", api_capabilities_compiled) != napi_ok ||

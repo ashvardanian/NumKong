@@ -356,11 +356,24 @@ def test_cdist_jaccard_matches_scipy(capabilities, ndim, out_dtype, np_rng: np.r
     assert_allclose(result, expected, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
 
 
+def test_threads_refuse_a_negative_count():
+    """Every verb parses `threads=` alike, and -1 is no count."""
+    rows = nk.ones((4, 8), dtype="float32")
+    for call in (
+        lambda **keywords: nk.cdist(rows, rows, **keywords),
+        lambda **keywords: nk.add(rows, rows, **keywords),
+        lambda **keywords: nk.dots_symmetric(rows, **keywords),
+        lambda **keywords: nk.dots_packed(rows, nk.dots_pack(rows), **keywords),
+    ):
+        with pytest.raises(ValueError, match="non-negative"):
+            call(threads=-1)
+
+
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.skipif(not scipy_available, reason="SciPy is not installed")
 @pytest.mark.parametrize("dtype", ["float64", "float32"])
 @pytest.mark.parametrize("ndim", SETTINGS.dims)
-@pytest.mark.parametrize("metric", ["kld", "jsd"])
+@pytest.mark.parametrize("metric", ["kullbackleibler", "jensenshannon"])
 def test_cdist_divergences_match_scipy(capabilities, ndim, dtype, metric, np_rng: np.random.Generator):
     """Verify cdist for Kullback-Leibler divergence and Jensen-Shannon distance.
 
@@ -368,12 +381,12 @@ def test_cdist_divergences_match_scipy(capabilities, ndim, dtype, metric, np_rng
     asymmetric 7 x 11 matrix sizes.
 
     Baselines:
-        * **KLD** — ``scipy_entropy(p, q)`` which computes
-          ``sum(p * ln(p/q))`` in natural log (nats), matching ``nk.kld``.
-          Note: KLD is asymmetric, so ``cdist(A, B)`` != ``cdist(B, A)``.
-        * **JSD** — ``scipy.spatial.distance.jensenshannon`` with default
+        * **Kullback-Leibler** — ``scipy_entropy(p, q)`` which computes
+          ``sum(p * ln(p/q))`` in natural log (nats), matching ``nk.kullbackleibler``.
+          Note: Kullback-Leibler is asymmetric, so ``cdist(A, B)`` != ``cdist(B, A)``.
+        * **Jensen-Shannon** — ``scipy.spatial.distance.jensenshannon`` with default
           ``base=e`` (natural log), returning ``sqrt(JS divergence)`` which
-          matches ``nk.jsd`` directly.
+          matches ``nk.jensenshannon`` directly.
 
     Only float64 and float32 input dtypes are supported. No ``out_dtype``
     variants — probability divergences always produce float64 output.
@@ -388,8 +401,8 @@ def test_cdist_divergences_match_scipy(capabilities, ndim, dtype, metric, np_rng
     a_matrix = (a_raw / a_raw.sum(axis=1, keepdims=True)).astype(dtype)
     b_matrix = (b_raw / b_raw.sum(axis=1, keepdims=True)).astype(dtype)
 
-    if metric == "kld":
-        # scipy_entropy(p, q) = sum(p * ln(p/q)), natural log, matches nk.kld
+    if metric == "kullbackleibler":
+        # scipy_entropy(p, q) = sum(p * ln(p/q)), natural log, matches nk.kullbackleibler
         expected = spd.cdist(
             a_matrix.astype(np.float64),
             b_matrix.astype(np.float64),

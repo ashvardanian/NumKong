@@ -44,14 +44,6 @@ NUMKONG_API nk_status_t nk_allocator_init_pinned_cuda(nk_allocator_t *allocator)
     nk_unused_(allocator);
     return nk_missing_gpu_k;
 }
-NUMKONG_API nk_status_t nk_memory_allocate_unified_cuda(nk_size_t bytes, void **pointer, nk_stream_t stream) {
-    nk_unused_(bytes), nk_unused_(stream);
-    *pointer = NUMKONG_NULL;
-    return nk_missing_gpu_k;
-}
-NUMKONG_API void nk_memory_free_unified_cuda(void *pointer, nk_size_t bytes, nk_stream_t stream) {
-    nk_unused_(pointer), nk_unused_(bytes), nk_unused_(stream);
-}
 NUMKONG_API nk_status_t nk_memory_copy_cuda(void *target, void const *source, nk_size_t bytes, nk_stream_t stream) {
     nk_unused_(target), nk_unused_(source), nk_unused_(bytes), nk_unused_(stream);
     return nk_missing_gpu_k;

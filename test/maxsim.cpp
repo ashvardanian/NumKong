@@ -8,7 +8,7 @@
 
 #include "harness.hpp" // `run_kernel_case`, `error_stats_t`
 
-#include "numkong/maxsim.h" // `nk_maxsim_pack_size_bf16_best`
+#include "numkong/maxsim.h"   // `nk_maxsim_pack_size_bf16_best`
 #include "numkong/maxsim.hpp" // `nk::matrix_view`
 
 namespace ashvardanian::numkong::test {
@@ -23,7 +23,7 @@ namespace ashvardanian::numkong::test {
  *  reference is independent of the packed norms. Two zero vectors have distance zero, a single
  *  zero vector has distance one, and a clamped cosine keeps its rounding bound.
  */
-template <nk::a_numeric_dtype in_type_, nk::a_numeric_dtype result_type_>
+template <nk::a_dtype in_type_, nk::a_dtype result_type_>
 result_type_ maxsim_reference(nk::matrix_view<in_type_> queries, nk::matrix_view<in_type_> documents) noexcept {
     std::size_t const depth = queries.extent(1);
     result_type_ const zero(0), one(1);

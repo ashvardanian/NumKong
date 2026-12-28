@@ -23,11 +23,12 @@
 
 namespace nk = ashvardanian::numkong;
 
-static_assert(nk::an_operand_of<std::vector<nk::f32_t>>, "Standard vectors pass to every verb as themselves");
-static_assert(nk::an_operand_of<std::array<nk::f32_t, 4>>, "Standard arrays pass to every verb as themselves");
-static_assert(nk::an_operand_of<std::span<nk::f32_t const>>, "Spans pass to every verb as themselves");
-static_assert(nk::an_operand_of<nk::f32_t[4]>, "C arrays pass to every verb as themselves");
-static_assert(nk::an_operand_of<nk::vector<nk::u4x2_t>>, "Owning sub-byte vectors pass to every verb as themselves");
+static_assert(nk::a_readable_vector_of<std::vector<nk::f32_t>>, "Standard vectors pass to every verb as themselves");
+static_assert(nk::a_readable_vector_of<std::array<nk::f32_t, 4>>, "Standard arrays pass to every verb as themselves");
+static_assert(nk::a_readable_vector_of<std::span<nk::f32_t const>>, "Spans pass to every verb as themselves");
+static_assert(nk::a_readable_vector_of<nk::f32_t[4]>, "C arrays pass to every verb as themselves");
+static_assert(nk::a_readable_vector_of<nk::vector<nk::u4x2_t>>,
+              "Owning sub-byte vectors pass to every verb as themselves");
 
 #pragma region Run
 
@@ -144,8 +145,9 @@ static void check_scaled_pairwise() noexcept {
     auto [none, none_status] = tensor_t::uninitialized({0});
     auto const [nothing, nothing_status] = nk::sqeuclidean(none, none);
     expect_true(nk::succeeded(none_status) && nk::succeeded(nothing_status) && nothing.raw() == 0);
-    static_assert(!nk::an_operand_of<tensor_t, nk::f32_t>, "codes read as plain values would lose their scales");
-    static_assert(!nk::a_tensor_operand_of<nk::vector<format_>>, "matrix kernels need a pitch vectors do not have");
+    static_assert(!nk::a_readable_vector_of<tensor_t, nk::f32_t>, "codes read as plain values would lose their scales");
+    static_assert(!nk::a_readable_tensor_of<nk::vector<format_>>, "matrix kernels need a pitch vectors do not have");
+    static_assert(!requires { nk::kullbackleibler(a.view(), b.view()); }, "no divergence kernel reads block scales");
     typename tensor_t::view_type const missing_scales {a.view().elements(), {}};
     expect_true(nk::sqeuclidean(missing_scales, b.view()).status == nk::status_t::unexpected_dimensions_k);
 }
@@ -207,10 +209,10 @@ static void test_cast() noexcept {
     for (std::size_t index = 0; index != source.size(); ++index)
         expect_true(float(wide[index]) == float(source[index]) && nk::to_f32(narrow[index]) == float(source[index]) &&
                     raw_narrow[index] == narrow[index].to_bits());
-    using mxfp8_rank2_t = nk::block_scaled_tensor<nk::mxfp8e4m3_t, nk::aligned_allocator<nk::mxfp8e4m3_t::element_t>,
-                                                  nk::aligned_allocator<nk::mxfp8e4m3_t::scale_t>, 2>;
-    using mxfp4_rank2_t = nk::block_scaled_tensor<nk::mxfp4_t, nk::aligned_allocator<nk::mxfp4_t::element_t>,
-                                                  nk::aligned_allocator<nk::mxfp4_t::scale_t>, 2>;
+    using mxfp8_rank2_t = nk::block_scaled_tensor<nk::mxfp8e4m3_t, nk::heap_allocator<nk::mxfp8e4m3_t::element_t>,
+                                                  nk::heap_allocator<nk::mxfp8e4m3_t::scale_t>, 2>;
+    using mxfp4_rank2_t = nk::block_scaled_tensor<nk::mxfp4_t, nk::heap_allocator<nk::mxfp4_t::element_t>,
+                                                  nk::heap_allocator<nk::mxfp4_t::scale_t>, 2>;
     std::vector<nk::f32_t> const ones(32, nk::f32_t {1});
     std::vector<nk::f32_t> decoded(ones.size());
     auto [mxfp8, mxfp8_status] = mxfp8_rank2_t::uninitialized({ones.size()});

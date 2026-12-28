@@ -237,10 +237,10 @@ p = np.array([0.2, 0.3, 0.5], dtype=np.float32)
 q = np.array([0.1, 0.3, 0.6], dtype=np.float32)
 
 kl_forward, kl_reverse = nk.kullbackleibler(p, q), nk.kullbackleibler(q, p)
-assert kl_forward != kl_reverse, "KLD is asymmetric"
+assert kl_forward != kl_reverse, "Kullback-Leibler is asymmetric"
 
 js_forward, js_reverse = nk.jensenshannon(p, q), nk.jensenshannon(q, p)
-np.testing.assert_allclose(js_forward, js_reverse, atol=1e-6)  # JSD is symmetric
+np.testing.assert_allclose(js_forward, js_reverse, atol=1e-6)  # Jensen-Shannon is symmetric
 ```
 
 ## Geospatial Metrics
@@ -611,7 +611,7 @@ import numpy as np
 import numkong as nk
 
 idx_a, idx_b = np.array([1, 3, 5, 7], dtype=np.uint32), np.array([3, 4, 5, 8], dtype=np.uint32)
-intersection_size = nk.intersect(idx_a, idx_b) # len(np.intersect1d(idx_a, idx_b))
+intersection_size = nk.sparse_intersect(idx_a, idx_b) # len(np.intersect1d(idx_a, idx_b))
 assert intersection_size == 2, "indices 3 and 5"
 
 val_a, val_b = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32), np.array([5.0, 6.0, 7.0, 8.0], dtype=np.float32)
@@ -731,7 +731,7 @@ Between normalized packs, the rotation also scales by `scale_a / scale_b`, and e
 The pack layout is private, and the `centroids`, `frames`, `scales`, `spreads` and `max_radii` properties report every cloud's pose and bounds.
 `unpack(index)` returns one cloud as a `[points, 3]` tensor in the pack dtype and its original pose and scale, within one storage rounding.
 Chamfer and Hausdorff take `limit=`: distances up to it are exact, and a pair past it may stop early and report a lower bound that also lies past it.
-Chamfer, Wasserstein-Procrustes, Gromov-Wasserstein and Warping-Procrustes allocate their workspace inside the call, or take a writable `workspace=` of at least the `smallest_bytes` of the `nk.Workspace` that `nk.chamfers_packed_workspace(a, b, threads=threads)` returns, `fastest_bytes` at full speed, with its `wassersteinprocrustes`, `gromovwassersteins` and `warpingprocrustes` siblings.
+Chamfer, Wasserstein-Procrustes, Gromov-Wasserstein and Warping-Procrustes allocate their workspace inside the call, or take a writable `workspace=` of at least the `device.smallest_bytes` of the `nk.Workspace` that `nk.chamfers_packed_workspace(a, b, threads=threads)` returns, `fastest_bytes` at full speed, with its `wassersteinprocrustes`, `gromovwassersteins` and `warpingprocrustes` siblings.
 `nk.rmsds_packed(a, b)` scores clouds of equally many points, point i matching point i under the best rotation.
 Every kind takes `out=`, a writable C-contiguous `[rows, columns]` buffer of its output dtype.
 Float16 packs write `float32` and float32 packs write `float64`.
@@ -858,7 +858,7 @@ With `threads=`, attention cuts its grid of query tokens × heads into 16 window
 ## Training Gradients
 
 The backward kernels recompute what they need from the forward's inputs and return `float32` gradients, or write them into the outputs given.
-`swiglu_gradients` and `rmsnorm_gradients` differentiate `swiglu` and `rmsnorm`, and `cross_entropy_gradients` writes the gradient of `cross_entropy` along with the losses and the log-sum-exp in the same pass.
+`swiglu_gradients` and `rmsnorm_gradients` differentiate `swiglu` and `rmsnorm`, and `crossentropy_gradients` writes the gradient of `crossentropy` along with the losses and the log-sum-exp in the same pass.
 `dots_packed_gradients` returns the gradients of `c = a @ b.T` for `a` and `b`, taking `b` packed by `dots_pack(b, transposed=True)`.
 
 ```python
@@ -869,7 +869,7 @@ rows, classes = 4, 10
 logits = np.random.randn(rows, classes).astype(np.float32)
 targets = np.random.randint(0, classes, size=rows).astype(np.uint32)
 losses = np.empty(rows, dtype=np.float32)
-logits_gradient = nk.cross_entropy_gradients(logits, targets, losses=losses, scale=1 / rows)
+logits_gradient = nk.crossentropy_gradients(logits, targets, losses=losses, scale=1 / rows)
 
 a = nk.Tensor(np.random.randn(8, 16).astype(np.float32)).astype("bfloat16")
 b = nk.Tensor(np.random.randn(4, 16).astype(np.float32)).astype("bfloat16")
@@ -901,13 +901,13 @@ a = np.random.randn(1536).astype(np.float32)
 print(nk.dot(a, a, capabilities=nk.Capability.SERIAL)) # the reference kernel
 ```
 
-Every function that runs kernels takes the mask as `capabilities=` and a GPU stream as `stream=`, an integer pointer left `None` on the CPU.
+Every function that runs kernels takes the mask as `capabilities=` and an `nk.Stream` as `stream=`, left `None` on the CPU.
 It defaults to every CPU capability, which the library clamps to the enabled ones, so the binding keeps no mask of its own.
-A GPU bit in it runs a function with GPU kernels on that GPU, which then needs `out=` there, while a function without them keeps the CPU bits.
+A GPU bit in it runs a function with GPU kernels on that GPU, which then needs `out=` there, while a function without them raises `BufferError`.
 GPU tensors dispatch with their own device's mask, see [GPU Tensors through DLPack](#gpu-tensors-through-dlpack).
 Read the logical dimensions of any pack through `packed.shape`, a named tuple read on the pack's own device.
 Every tier lays out dots, attention and MaxSim packs its own way, and a pack does not name the tier that made it.
-So their `_pack` and `_packed` functions raise `ValueError` for a mask that selects another pack kernel than the device holding the pack does, this CPU or a GPU.
+So their `_pack` and `_packed` functions raise `MissingKernelError` for a mask that selects another pack kernel than the device holding the pack does, this CPU or a GPU.
 `nk.cdist` and `nk.maxsim` pack within the call, so they still narrow to any tier.
 The mask model is the one in [Dispatch Points & Capability Masks](../README.md#dispatch-points--capability-masks).
 
@@ -965,15 +965,16 @@ Only `dots_pack`, the dots, angulars and euclideans `_packed` and `_symmetric` f
 `add` there takes two contiguous tensors of the dtype of `out=`, and either `astype` a C-contiguous tensor.
 `moments` and `minmax` reduce every element of a C-contiguous Tensor into the 0-D Tensors of `out=`, as per-axis reductions would need a launch per slice.
 `alignment`, `warping` and `superposition` fill an `out=` tuple as the kernels lay it out, the first two with a `workspace=` that `nk.alignment_workspace` sizes.
-`multiply` and `add` of a scalar stage through host memory, so a GPU mask makes them raise `ValueError`.
+`multiply` and `add` of a scalar stage through host memory, so a GPU mask makes them raise `BufferError`.
 `scale`, `blend` and `fma` read `alpha` and `beta` on the device, so a GPU call takes them as 0-D Tensors of the scale dtype in memory it reaches.
 `attention_packed_gradients` writes into its `query_gradient=`, `key_gradient=` and `value_gradient=`, and `attention_rope` rotates `x` in place unless given `out=`.
 The shape functions, `haversines_packed` and `vincentys_packed` also take it for their outputs, and run a pack copied by `copy(capabilities)` when given the same `capabilities=`.
 Element access, NumPy conversion, `cdist`, `maxsim` and every other CPU kernel raise `BufferError` rather than read device memory.
 No verb allocates, so every GPU call writes into an `out=` its device reaches.
 The dots and attention families take that as a Tensor on the same device, and mixing devices raises `ValueError`.
-The dots, angulars and euclideans `_packed` and `_symmetric` functions also take a `workspace=` on a GPU, which their `*_workspace` query sizes from the same rows, `stream=` and row bounds, as `nk.Workspace(fastest_bytes, smallest_bytes, bytes_per_slot)`.
-Where `smallest_bytes` is nonzero, pass writable, C-contiguous scratch the device reaches, of at least that size, and keep it alive and apart from the inputs and `out=` until the stream finishes.
+The dots, angulars and euclideans `_packed` and `_symmetric` functions also take a `workspace=` on a GPU, which their `*_workspace` query sizes from the same rows, `stream=` and row bounds.
+It returns an `nk.Workspace` of a `host` and a `device` side, each of `fastest_bytes`, `smallest_bytes` and `bytes_per_slot`, and `workspace=` takes the `device` one.
+Where `device.smallest_bytes` is nonzero, pass writable, C-contiguous scratch the device reaches, of at least that size, and keep it alive and apart from the inputs and `out=` until the stream finishes.
 On the CPU every query reports zeros and the keyword goes unused.
 On CUDA and ROCm their runtime also checks per call that the device reaches every operand, raising `BufferError` for the rest.
 The shape functions take any memory the device reaches, a Tensor or a buffer over managed or pinned memory, which the runtime checks per call, raising `BufferError` for the rest.
@@ -982,13 +983,13 @@ Unified memory comes only when asked for, as in `nk.shapes_pack(points, offsets)
 The last three write their values on the CPU, so they raise `BufferError` for `DEVICE` memory of CUDA and ROCm: copy a host tensor there.
 `memory=` picks the block of either by its `nk.MemoryKind`: `PINNED`, the default, host memory the device reads and copies without staging, `DEVICE`, which only the device addresses, or `UNIFIED`, whose pages migrate to whichever side touches them.
 Metal and the CPU address all three from the host, and anything else, a string included, raises `TypeError`.
-`nk.Stream.cuda(ordinal)`, beside `rocm` and `metal`, owns a stream on one device, serves every `stream=`, and is what `DEVICE` memory of CUDA and ROCm names its device by.
+`nk.Stream.cuda(ordinal)`, beside `rocm` and `metal`, owns a stream on one device, serves every `stream=`, and is what `DEVICE` memory of CUDA and ROCm names its device by, raising `ValueError` without one.
 A pinned or unified tensor passes beside device ones of its vendor, so `nk.dots_packed(a, packed, out=out)` takes `a` in device memory and `out` in pinned.
-A copy that a GPU's tensor takes part in is queued on `stream=`, so keep its source and target alive until `nk.synchronize`, then read it.
-One of strides, or into a tensor without `capabilities=`, finishes before it returns.
+A copy follows the work queued on `stream=` and finishes before it returns, so its target is ready to read and its source free to go.
+An `out=` that overlaps the tensor it copies raises `ValueError`.
 `BlockScaledTensor.copy(capabilities=gpu)` copies its codes and block scales the same way.
-A GPU call queues one launch on `stream=`, a `Stream` or an integer handle, `None` for the legacy stream, and returns before it finishes, as PyTorch does, and `nk.synchronize(capabilities, stream=stream)` waits for it.
-`nk.stream_init_cuda(ordinal)` makes such a handle on any device by its ordinal, and `nk.stream_free_cuda(stream)` frees it once synchronized, with `rocm_` and `metal_` twins.
+A GPU call queues one launch on `stream=`, a `Stream`, or `None` for the vendor's default stream, and returns before it finishes, as PyTorch does, and `nk.synchronize(capabilities, stream=stream)` waits for it.
+`nk.Stream.adopt_cuda(ordinal, handle)`, beside `adopt_rocm` and `adopt_metal`, wraps a stream another library made, which that library keeps alive and frees.
 Metal tensors are host-readable and keep running on the CPU kernels, except where the mask picks Metal, over blocks of its allocator.
 The shape functions take it from their packs, while `dots_pack`, `attention_pack`, the `_symmetric` functions, `add`, `rmsnorm`, `rmscast`, `swiglu` and `Tensor.astype` take it from `capabilities=nk.capabilities_enabled_metal(0)`, and the `_packed` functions from their packs.
 Metal memory never crosses libraries: NumKong and StringZilla each keep their own registry of unified blocks, so a block one library copied is not one the other's Metal kernels reach.
@@ -1004,7 +1005,7 @@ packed_storage = torch.empty(nk.DotsPackedMatrix.pack_size(8192, 768, "bf16", ca
                              device="cuda", dtype=torch.uint8)
 result = torch.empty(4096, 8192, device="cuda", dtype=torch.float32)
 
-stream = torch.cuda.current_stream().cuda_stream
+stream = nk.Stream.adopt_cuda(right.device.index, torch.cuda.current_stream().cuda_stream)
 packed = nk.dots_pack(nk.from_dlpack(right), out=nk.from_dlpack(packed_storage), stream=stream)
 nk.dots_packed(nk.from_dlpack(left), packed, out=nk.from_dlpack(result), stream=stream)
 nk.synchronize(capabilities, stream=stream)

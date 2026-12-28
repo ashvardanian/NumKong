@@ -1879,17 +1879,11 @@ NUMKONG_INLINE nk_status_t nk_cross_schedule_cuda_(void const *kernel, unsigned 
     int caller = 0;
     status = nk_device_enter_cuda_(stream, &caller);
     if (status != nk_success_k) return status;
-    int device = 0, multiprocessors = 0, per_multiprocessor = 0;
-    cudaError_t queried = cudaGetDevice(&device);
-    if (queried == cudaSuccess)
-        queried = cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device);
-    if (queried == cudaSuccess)
-        queried = cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_multiprocessor, kernel, (int)threads,
-                                                                shared_bytes);
+    nk_size_t resident = 0;
+    status = nk_resident_blocks_cuda_(kernel, threads, shared_bytes, &resident);
     nk_device_leave_cuda_(caller);
-    if (queried != cudaSuccess || !per_multiprocessor) return nk_device_code_mismatch_k;
-    *blocks = nk_cross_spread_simt_(*tiles, nk_size_divide_round_up_(depth_bytes, 64),
-                                    (nk_size_t)multiprocessors * (nk_size_t)per_multiprocessor, tile, tile, slab_bytes,
+    if (status != nk_success_k || !resident) return nk_device_code_mismatch_k;
+    *blocks = nk_cross_spread_simt_(*tiles, nk_size_divide_round_up_(depth_bytes, 64), resident, tile, tile, slab_bytes,
                                     partial_bytes, whole_tiles, spread_blocks);
     return nk_success_k;
 }
