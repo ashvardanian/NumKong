@@ -302,6 +302,17 @@ error_stats_t test_custom_allocator() {
     stats.expect_true(custom_alloc_t().allocate((std::numeric_limits<std::size_t>::max)()) == nullptr,
                       "allocation size overflow accepted");
 
+    // The bytes of 2^60 such rows wrap to zero, which leaves the 16 of the last one.
+    std::size_t const wrapped_rows = (std::size_t {1} << 60) + 1;
+    auto [wrapped, wrapped_status] = nk::tensor<nk::f32_t>::uninitialized({wrapped_rows, 4});
+    stats.expect_true(wrapped_status == nk::status_t::unexpected_dimensions_k && wrapped.empty(),
+                      "tensor of a wrapped size allocated");
+    auto [row, row_status] = nk::tensor<nk::f32_t>::zeros({1, 4});
+    stats.expect_true(nk::succeeded(row_status) &&
+                          row.resize({wrapped_rows, 4}) == nk::status_t::unexpected_dimensions_k && row.extent(0) == 1,
+                      "tensor resized to a wrapped size");
+    stats.expect_true(row.view().reshape({wrapped_rows, 4}).empty(), "view reshaped to a wrapped size");
+
     alignas(64) char storage[256];
     nk_allocator_t policy;
     stats.expect_true(nk_allocator_init_arena(&policy, storage, sizeof(storage), 64) == nk_success_k,

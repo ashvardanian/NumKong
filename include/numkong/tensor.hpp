@@ -131,11 +131,11 @@ struct shape_storage_ {
                                                std::size_t elem_bytes) noexcept {
         shape_storage_ s;
         s.rank = rank_val;
-        auto stride = static_cast<std::ptrdiff_t>(elem_bytes);
+        std::size_t stride_bytes = elem_bytes;
         for (std::size_t i = rank_val; i > 0; --i) {
             s.extents[i - 1] = exts[i - 1];
-            s.strides[i - 1] = stride;
-            stride *= static_cast<std::ptrdiff_t>(exts[i - 1]);
+            s.strides[i - 1] = static_cast<std::ptrdiff_t>(stride_bytes);
+            stride_bytes *= exts[i - 1];
         }
         s.normalize_spare_();
         return s;
@@ -169,13 +169,12 @@ template <typename value_type_, std::size_t max_rank_>
 constexpr shape_storage_<max_rank_> make_contiguous_shape_(std::size_t const *exts, std::size_t rank_val) noexcept {
     shape_storage_<max_rank_> s;
     s.rank = rank_val;
-    auto stride = static_cast<std::ptrdiff_t>(sizeof(value_type_));
+    // Unsigned, as an oversized product wraps here and `is_tensor_contiguous_` refuses it
+    std::size_t stride_bytes = sizeof(value_type_);
     for (std::size_t i = rank_val; i > 0; --i) {
         s.extents[i - 1] = exts[i - 1];
-        s.strides[i - 1] = stride;
-        auto const extent_factor = i == rank_val ? dimensions_to_values_<value_type_>(exts[i - 1])
-                                                 : static_cast<std::size_t>(exts[i - 1]);
-        stride *= static_cast<std::ptrdiff_t>(extent_factor);
+        s.strides[i - 1] = static_cast<std::ptrdiff_t>(stride_bytes);
+        stride_bytes *= i == rank_val ? dimensions_to_values_<value_type_>(exts[i - 1]) : exts[i - 1];
     }
     s.normalize_spare_();
     return s;
@@ -500,7 +499,7 @@ struct tensor_view {
         auto new_rank = new_extents.size();
         if (!is_contiguous() || new_rank > out_rank_ || new_rank == 0) return {};
         auto new_shape = make_contiguous_shape_<value_type, out_rank_>(new_extents.begin(), new_rank);
-        if (!shape_fills_whole_values_<value_type>(new_shape) ||
+        if (!shape_fills_whole_values_<value_type>(new_shape) || !is_tensor_contiguous_<value_type>(new_shape) ||
             storage_values_for_shape_<value_type>(new_shape) != storage_values_for_shape_<value_type>(shape_))
             return {};
         return {data_, new_shape};
@@ -819,7 +818,7 @@ struct tensor_span {
         auto new_rank = new_extents.size();
         if (!is_contiguous() || new_rank > out_rank_ || new_rank == 0) return {};
         auto new_shape = make_contiguous_shape_<value_type, out_rank_>(new_extents.begin(), new_rank);
-        if (!shape_fills_whole_values_<value_type>(new_shape) ||
+        if (!shape_fills_whole_values_<value_type>(new_shape) || !is_tensor_contiguous_<value_type>(new_shape) ||
             storage_values_for_shape_<value_type>(new_shape) != storage_values_for_shape_<value_type>(shape_))
             return {};
         return {data_, new_shape};
@@ -1513,7 +1512,7 @@ struct tensor {
     constexpr status_t resize(size_type const *extents, size_type rank) noexcept {
         if (rank > max_rank_) return status_t::unexpected_dimensions_k;
         shape_storage_<max_rank_> const resized = make_contiguous_shape_<value_type_, max_rank_>(extents, rank);
-        if (!shape_fills_whole_values_<value_type_>(resized) ||
+        if (!shape_fills_whole_values_<value_type_>(resized) || !is_tensor_contiguous_<value_type_>(resized) ||
             storage_values_for_shape_<value_type_>(resized) > capacity_)
             return status_t::unexpected_dimensions_k;
         shape_ = resized;
@@ -1567,15 +1566,15 @@ struct tensor {
      *  @warning Contents are uninitialized. Caller must fill before reading.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p rank exceeds @c max_rank_ or the last extent is not a whole
-     *    number of storage values.
+     *  - @c unexpected_dimensions_k @p rank exceeds @c max_rank_, the last extent is not a whole
+     *    number of storage values, or the bytes exceed the largest @c std::ptrdiff_t.
      */
     static expected<tensor> uninitialized(size_type const *extents, size_type rank,
                                           allocator_type_ alloc = {}) noexcept {
         tensor t(alloc);
         if (rank > max_rank_) return {std::move(t), status_t::unexpected_dimensions_k};
         t.shape_ = make_contiguous_shape_<value_type_, max_rank_>(extents, rank);
-        if (!shape_fills_whole_values_<value_type_>(t.shape_))
+        if (!shape_fills_whole_values_<value_type_>(t.shape_) || !is_tensor_contiguous_<value_type_>(t.shape_))
             return {tensor(alloc), status_t::unexpected_dimensions_k};
         auto storage_values = storage_values_for_shape_<value_type_>(t.shape_);
         if (storage_values == 0) return {std::move(t), status_t::success_k};
@@ -2575,7 +2574,8 @@ struct block_scaled_tensor {
         // Pre-check both fit so we never apply a half-resize that would desync elements/scales.
         auto const elem_shape = make_contiguous_shape_<code_type, max_rank_>(extents, rank);
         auto const scale_shape = make_contiguous_shape_<scale_type, max_rank_>(scale_extents, rank);
-        if (storage_values_for_shape_<code_type>(elem_shape) > elements_.capacity())
+        if (!is_tensor_contiguous_<code_type>(elem_shape) ||
+            storage_values_for_shape_<code_type>(elem_shape) > elements_.capacity())
             return status_t::unexpected_dimensions_k;
         if (storage_values_for_shape_<scale_type>(scale_shape) > block_scales_.capacity())
             return status_t::unexpected_dimensions_k;
