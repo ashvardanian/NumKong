@@ -414,7 +414,8 @@ The table below documents the promotion for scalar collection extensions.
 | `I4x2`     | `Int32`   | `Float32`    | `Float32`      | `UInt32`         | …            | …            |
 | `UInt8`    | `UInt32`  | `Float32`    | `Float32`      | `UInt32`         | …            | …            |
 | `U4x2`     | `UInt32`  | `Float32`    | `Float32`      | `UInt32`         | …            | …            |
-| `U1x8`     | …         | …            | …              | …                | `UInt32`     | `Float32`    |
+| `E2M1x2`   | …         | …            | …              | `Float32`        | …            | …            |
+| `U1x8`     | …         | …            | …              | `UInt32`         | `UInt32`     | `Float32`    |
 
 The matrix kernel output types follow a similar pattern but vary for the mini-float formats:
 

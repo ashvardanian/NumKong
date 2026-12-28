@@ -188,11 +188,44 @@ func TestSqEuclideanU8(t *testing.T) {
 	}
 }
 
+// One is 0x3C00 in float16 and 0x3F80 in bfloat16, so both pairs are orthogonal unit vectors.
+func TestSpatialHalfPrecision(t *testing.T) {
+	f16s := [][]numkong.Float16{{0x3C00, 0}, {0, 0x3C00}}
+	bf16s := [][]numkong.BFloat16{{0x3F80, 0}, {0, 0x3F80}}
+	check := func(name string, result float32, err error, expected float64) {
+		if err != nil || math.Abs(float64(result)-expected) > 1e-3 {
+			t.Errorf("%s: expected %v, got %v, %v", name, expected, result, err)
+		}
+	}
+	result, err := numkong.AngularF16(f16s[0], f16s[1])
+	check("AngularF16", result, err, 1)
+	result, err = numkong.AngularBF16(bf16s[0], bf16s[1])
+	check("AngularBF16", result, err, 1)
+	result, err = numkong.EuclideanF16(f16s[0], f16s[1])
+	check("EuclideanF16", result, err, math.Sqrt2)
+	result, err = numkong.EuclideanBF16(bf16s[0], bf16s[1])
+	check("EuclideanBF16", result, err, math.Sqrt2)
+	result, err = numkong.SqEuclideanF16(f16s[0], f16s[1])
+	check("SqEuclideanF16", result, err, 2)
+	result, err = numkong.SqEuclideanBF16(bf16s[0], bf16s[1])
+	check("SqEuclideanBF16", result, err, 2)
+}
+
+func TestSqEuclideanU1(t *testing.T) {
+	result, err := numkong.SqEuclideanU1([]byte{0x0F, 0x00}, []byte{0xFF, 0x01}, 16)
+	if err != nil || result != 5 {
+		t.Errorf("Expected 5 differing bits, got %v, %v", result, err)
+	}
+}
+
 func TestVectorLengthMismatch(t *testing.T) {
 	if _, err := numkong.AngularI8([]int8{1, 0}, []int8{0}); err == nil {
 		t.Errorf("Expected an error for mismatched lengths")
 	}
 	if _, err := numkong.HammingU1([]byte{0xFF}, []byte{0xFF}, 7); err == nil {
 		t.Errorf("Expected an error for a depth that splits a byte")
+	}
+	if _, err := numkong.SqEuclideanU1([]byte{0xFF}, []byte{0xFF}, 16); err == nil {
+		t.Errorf("Expected an error for a depth past the bytes")
 	}
 }

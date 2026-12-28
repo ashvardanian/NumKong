@@ -535,6 +535,23 @@ extension E2M3: NumKongSqEuclidean {
     }
 }
 
+extension E2M1x2: NumKongSqEuclidean {
+    public typealias SqEuclideanOutput = Float32
+
+    @inlinable @inline(__always)
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> Float32?
+    where A: Sequence, B: Sequence, A.Element == E2M1x2, B.Element == E2M1x2 {
+        _nkWithDensePair(a, b) { ap, bp, n in
+            let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_e2m1x2_t.self)
+            let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_e2m1x2_t.self)
+            var result: Float32 = 0
+            let status = nk_sqeuclidean_e2m1_best(
+                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_e2m1_k)), &result, Capabilities.cpus.native, nil)
+            return status == nk_success_k ? result : nil
+        }
+    }
+}
+
 // MARK: - Signed Integer Scalars
 
 extension Int8: NumKongDot {
@@ -798,6 +815,23 @@ extension U1x8: NumKongDot {
             let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_u1x8_t.self)
             var result: UInt32 = 0
             let status = nk_dot_u1_best(
+                aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u1_k)), &result, Capabilities.cpus.native, nil)
+            return status == nk_success_k ? result : nil
+        }
+    }
+}
+
+extension U1x8: NumKongSqEuclidean {
+    public typealias SqEuclideanOutput = UInt32
+
+    @inlinable @inline(__always)
+    public static func sqeuclidean<A, B>(_ a: A, _ b: B) -> UInt32?
+    where A: Sequence, B: Sequence, A.Element == U1x8, B.Element == U1x8 {
+        _nkWithDensePair(a, b) { ap, bp, n in
+            let aPtr = UnsafeRawPointer(ap).assumingMemoryBound(to: nk_u1x8_t.self)
+            let bPtr = UnsafeRawPointer(bp).assumingMemoryBound(to: nk_u1x8_t.self)
+            var result: UInt32 = 0
+            let status = nk_sqeuclidean_u1_best(
                 aPtr, bPtr, nk_size_t(valuesToDimensions(n, nk_u1_k)), &result, Capabilities.cpus.native, nil)
             return status == nk_success_k ? result : nil
         }

@@ -178,7 +178,7 @@ The function is idempotent and cheap to call more than once on the same thread.
 
 The crate root re-exports the main metric families:
 
-- `Dot`, `VDot`, `Angular`, `Euclidean`
+- `Dot`, `VDot`, `Angular`, `SqEuclidean`, `Euclidean`
 - `Hamming`, `Jaccard`
 - `KullbackLeibler`, `JensenShannon`
 - `SqEuclideans3D`
@@ -239,6 +239,8 @@ let b = [4_i8, 3, 2, 1];
 let distance = i8::euclidean(&a, &b).unwrap(); // widened output, not int8
 println!("{distance}");
 ```
+
+`e2m1x2` and `u1x8` implement only `SqEuclidean`.
 
 ## Scalar Types
 

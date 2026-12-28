@@ -958,7 +958,7 @@ char const doc_sqeuclidean[] =                                                  
     "  b (Tensor): Second matrix or vector.\n"                                                       //
     "  dtype (Union[IntegralType, FloatType], optional): Override the presumed input type name.\n"   //
     "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"           //
-    "    'i8', 'u8', 'i4', 'u4'.\n"                                                                  //
+    "    'e2m1', 'i8', 'u8', 'i4', 'u4', 'u1'.\n"                                                    //
     "  out (Tensor, optional): Vector for resulting distances. Allocates a new tensor by default.\n" //
     "  out_dtype (FloatType, optional): Result type, default is 'float64'.\n\n"                      //
     "Returns:\n"                                                                                     //
@@ -1002,7 +1002,7 @@ char const doc_dot[] =                                                          
     "  b (Tensor): Second matrix or vector.\n"                                                         //
     "  dtype (Union[IntegralType, FloatType, ComplexType], optional): Override the input type.\n"      //
     "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2', 'i8', 'u8',\n" //
-    "    'i4', 'u4', 'u1', 'complex64', 'complex128', 'complex32', 'bcomplex32'.\n"                    //
+    "    'e2m1', 'i4', 'u4', 'u1', 'complex64', 'complex128', 'complex32', 'bcomplex32'.\n"            //
     "  out (Tensor, optional): Vector for resulting distances. Allocates a new tensor by default.\n"   //
     "  out_dtype (Union[FloatType, ComplexType], optional): Result type, default is 'float64'.\n\n"    //
     "Returns:\n"                                                                                       //

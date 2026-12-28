@@ -3,7 +3,8 @@
 //! This module provides:
 //!
 //! - [`Angular`]: Cosine distance (1 - cosine similarity)
-//! - [`Euclidean`]: Squared L2 distance
+//! - [`SqEuclidean`]: Squared L2 distance
+//! - [`Euclidean`]: L2 distance
 //! - [`SpatialSimilarity`]: Blanket trait combining [`Dot`] + `Angular` + `Euclidean`
 //!
 //! # Accumulator Widening — The Core Value Proposition
@@ -45,7 +46,7 @@ use crate::{
     capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
     dot::Dot,
     tensor::{Error, check_len},
-    types::{StorageElement, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2},
+    types::{StorageElement, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
 };
 
 #[link(name = "numkong")]
@@ -305,6 +306,22 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_sqeuclidean_u4_best(
+        a: *const u8,
+        b: *const u8,
+        n: nk_size_t,
+        result: *mut u32,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_sqeuclidean_e2m1_best(
+        a: *const u8,
+        b: *const u8,
+        n: nk_size_t,
+        result: *mut f32,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_sqeuclidean_u1_best(
         a: *const u8,
         b: *const u8,
         n: nk_size_t,
@@ -582,6 +599,24 @@ impl Angular for u4x2 {
 
 // region: Euclidean
 
+/// Computes the __squared Euclidean distance__, the squared L2 norm of the difference, between two
+/// vectors.
+///
+/// d = ∑ᵢ (aᵢ − bᵢ)²
+///
+/// Range: \[0, ∞). Fails with [`Error::ShapeMismatch`] if lengths differ, or
+/// [`Error::KernelFailed`] carrying the kernel's status.
+///
+/// Implemented for every [`Euclidean`] type, and for `e2m1x2` and `u1x8`, which have no Euclidean
+/// kernel. On `u1x8` it counts the differing bits.
+pub trait SqEuclidean: StorageElement {
+    /// Result type of the squared Euclidean distance.
+    type SqEuclideanOutput;
+
+    /// Squared Euclidean distance, i.e. L2². Faster than `euclidean` for comparisons.
+    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error>;
+}
+
 /// Computes the __Euclidean distance__, the L2 norm of the difference, between two vectors.
 ///
 /// d = √(∑ᵢ (aᵢ − bᵢ)²)
@@ -591,22 +626,16 @@ impl Angular for u4x2 {
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `e4m3`, `e5m2`, `e2m3`, `e3m2`,
 /// `i4x2`, and `u4x2`.
-pub trait Euclidean: StorageElement {
-    /// Result type of the squared Euclidean distance.
-    type SqEuclideanOutput;
+pub trait Euclidean: SqEuclidean {
     /// Result type of the Euclidean distance.
     type EuclideanOutput;
-
-    /// Squared Euclidean distance, i.e. L2². Faster than `euclidean` for comparisons.
-    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error>;
 
     /// Euclidean distance, i.e. L2. True metric distance.
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error>;
 }
 
-impl Euclidean for f64 {
+impl SqEuclidean for f64 {
     type SqEuclideanOutput = f64;
-    type EuclideanOutput = f64;
 
     fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -617,6 +646,10 @@ impl Euclidean for f64 {
         .check()?;
         Ok(result)
     }
+}
+
+impl Euclidean for f64 {
+    type EuclideanOutput = f64;
 
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -629,9 +662,8 @@ impl Euclidean for f64 {
     }
 }
 
-impl Euclidean for f32 {
+impl SqEuclidean for f32 {
     type SqEuclideanOutput = f64;
-    type EuclideanOutput = f64;
 
     fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -642,6 +674,10 @@ impl Euclidean for f32 {
         .check()?;
         Ok(result)
     }
+}
+
+impl Euclidean for f32 {
+    type EuclideanOutput = f64;
 
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -654,9 +690,8 @@ impl Euclidean for f32 {
     }
 }
 
-impl Euclidean for f16 {
+impl SqEuclidean for f16 {
     type SqEuclideanOutput = f32;
-    type EuclideanOutput = f32;
 
     fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -674,6 +709,10 @@ impl Euclidean for f16 {
         .check()?;
         Ok(result)
     }
+}
+
+impl Euclidean for f16 {
+    type EuclideanOutput = f32;
 
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -693,9 +732,8 @@ impl Euclidean for f16 {
     }
 }
 
-impl Euclidean for bf16 {
+impl SqEuclidean for bf16 {
     type SqEuclideanOutput = f32;
-    type EuclideanOutput = f32;
 
     fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -713,6 +751,10 @@ impl Euclidean for bf16 {
         .check()?;
         Ok(result)
     }
+}
+
+impl Euclidean for bf16 {
+    type EuclideanOutput = f32;
 
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -732,9 +774,8 @@ impl Euclidean for bf16 {
     }
 }
 
-impl Euclidean for i8 {
+impl SqEuclidean for i8 {
     type SqEuclideanOutput = u32;
-    type EuclideanOutput = f32;
 
     fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -745,6 +786,10 @@ impl Euclidean for i8 {
         .check()?;
         Ok(result)
     }
+}
+
+impl Euclidean for i8 {
+    type EuclideanOutput = f32;
 
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -757,9 +802,8 @@ impl Euclidean for i8 {
     }
 }
 
-impl Euclidean for u8 {
+impl SqEuclidean for u8 {
     type SqEuclideanOutput = u32;
-    type EuclideanOutput = f32;
 
     fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -770,6 +814,10 @@ impl Euclidean for u8 {
         .check()?;
         Ok(result)
     }
+}
+
+impl Euclidean for u8 {
+    type EuclideanOutput = f32;
 
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -782,9 +830,8 @@ impl Euclidean for u8 {
     }
 }
 
-impl Euclidean for e4m3 {
+impl SqEuclidean for e4m3 {
     type SqEuclideanOutput = f32;
-    type EuclideanOutput = f32;
 
     fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -802,6 +849,10 @@ impl Euclidean for e4m3 {
         .check()?;
         Ok(result)
     }
+}
+
+impl Euclidean for e4m3 {
+    type EuclideanOutput = f32;
 
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -821,9 +872,8 @@ impl Euclidean for e4m3 {
     }
 }
 
-impl Euclidean for e5m2 {
+impl SqEuclidean for e5m2 {
     type SqEuclideanOutput = f32;
-    type EuclideanOutput = f32;
 
     fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -841,6 +891,10 @@ impl Euclidean for e5m2 {
         .check()?;
         Ok(result)
     }
+}
+
+impl Euclidean for e5m2 {
+    type EuclideanOutput = f32;
 
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -860,9 +914,8 @@ impl Euclidean for e5m2 {
     }
 }
 
-impl Euclidean for e2m3 {
+impl SqEuclidean for e2m3 {
     type SqEuclideanOutput = f32;
-    type EuclideanOutput = f32;
 
     fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -880,6 +933,10 @@ impl Euclidean for e2m3 {
         .check()?;
         Ok(result)
     }
+}
+
+impl Euclidean for e2m3 {
+    type EuclideanOutput = f32;
 
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -899,9 +956,8 @@ impl Euclidean for e2m3 {
     }
 }
 
-impl Euclidean for e3m2 {
+impl SqEuclidean for e3m2 {
     type SqEuclideanOutput = f32;
-    type EuclideanOutput = f32;
 
     fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -919,6 +975,10 @@ impl Euclidean for e3m2 {
         .check()?;
         Ok(result)
     }
+}
+
+impl Euclidean for e3m2 {
+    type EuclideanOutput = f32;
 
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -938,9 +998,8 @@ impl Euclidean for e3m2 {
     }
 }
 
-impl Euclidean for i4x2 {
+impl SqEuclidean for i4x2 {
     type SqEuclideanOutput = u32;
-    type EuclideanOutput = f32;
 
     fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -959,6 +1018,10 @@ impl Euclidean for i4x2 {
         .check()?;
         Ok(result)
     }
+}
+
+impl Euclidean for i4x2 {
+    type EuclideanOutput = f32;
 
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -979,9 +1042,8 @@ impl Euclidean for i4x2 {
     }
 }
 
-impl Euclidean for u4x2 {
+impl SqEuclidean for u4x2 {
     type SqEuclideanOutput = u32;
-    type EuclideanOutput = f32;
 
     fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -1000,6 +1062,10 @@ impl Euclidean for u4x2 {
         .check()?;
         Ok(result)
     }
+}
+
+impl Euclidean for u4x2 {
+    type EuclideanOutput = f32;
 
     fn euclidean(a: &[Self], b: &[Self]) -> Result<Self::EuclideanOutput, Error> {
         check_len(a.len(), b.len())?;
@@ -1007,6 +1073,50 @@ impl Euclidean for u4x2 {
         let element_count = a.len() * Self::dimensions_per_value();
         unsafe {
             nk_euclidean_u4_best(
+                a.as_ptr() as *const u8,
+                b.as_ptr() as *const u8,
+                element_count,
+                &mut result,
+                Capabilities::CPUS.bits(),
+                null_mut(),
+            )
+        }
+        .check()?;
+        Ok(result)
+    }
+}
+
+impl SqEuclidean for e2m1x2 {
+    type SqEuclideanOutput = f32;
+
+    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
+        check_len(a.len(), b.len())?;
+        let mut result: Self::SqEuclideanOutput = 0.0;
+        let element_count = a.len() * Self::dimensions_per_value();
+        unsafe {
+            nk_sqeuclidean_e2m1_best(
+                a.as_ptr() as *const u8,
+                b.as_ptr() as *const u8,
+                element_count,
+                &mut result,
+                Capabilities::CPUS.bits(),
+                null_mut(),
+            )
+        }
+        .check()?;
+        Ok(result)
+    }
+}
+
+impl SqEuclidean for u1x8 {
+    type SqEuclideanOutput = u32;
+
+    fn sqeuclidean(a: &[Self], b: &[Self]) -> Result<Self::SqEuclideanOutput, Error> {
+        check_len(a.len(), b.len())?;
+        let mut result: Self::SqEuclideanOutput = 0;
+        let element_count = a.len() * Self::dimensions_per_value();
+        unsafe {
+            nk_sqeuclidean_u1_best(
                 a.as_ptr() as *const u8,
                 b.as_ptr() as *const u8,
                 element_count,
@@ -1118,6 +1228,14 @@ mod tests {
         let expected_packed = 54.0_f64.sqrt(); // i4x2 duplicates each value into both nibbles
         check_euclidean::<i4x2>(&[1.0, 2.0, 3.0], &[4.0, 5.0, 6.0], expected_packed);
         check_euclidean::<u4x2>(&[1.0, 2.0, 3.0], &[4.0, 5.0, 6.0], expected_packed);
+    }
+
+    #[test]
+    fn sqeuclidean_sums_packed_dimensions() {
+        // E2M1 codes 0x7 and 0xF are 6 and -6, so both nibbles differ by 12.
+        assert_eq!(e2m1x2::sqeuclidean(&[e2m1x2(0xFF)], &[e2m1x2(0x77)]).unwrap(), 2.0 * 12.0 * 12.0);
+        assert_eq!(u1x8::sqeuclidean(&[u1x8(0x00)], &[u1x8(0xFF)]).unwrap(), 8);
+        assert_eq!(u1x8::sqeuclidean(&[u1x8(0x00)], &[]), Err(Error::ShapeMismatch { axis: 0, expected: 1, got: 0 }));
     }
 
     // endregion

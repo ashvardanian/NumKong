@@ -3,9 +3,12 @@
 // # Operations
 //
 //   - Dot products: [DotF64], [DotF32], [DotI8], [DotU8]
-//   - Angular distances: [AngularF64], [AngularF32], [AngularI8], [AngularU8]
-//   - Euclidean distances: [EuclideanF64], [EuclideanF32], [EuclideanI8], [EuclideanU8]
-//   - Squared Euclidean: [SqEuclideanF64], [SqEuclideanF32], [SqEuclideanI8], [SqEuclideanU8]
+//   - Angular distances: [AngularF64], [AngularF32], [AngularF16], [AngularBF16], [AngularI8],
+//     [AngularU8]
+//   - Euclidean distances: [EuclideanF64], [EuclideanF32], [EuclideanF16], [EuclideanBF16],
+//     [EuclideanI8], [EuclideanU8]
+//   - Squared Euclidean: [SqEuclideanF64], [SqEuclideanF32], [SqEuclideanF16], [SqEuclideanBF16],
+//     [SqEuclideanI8], [SqEuclideanU8], [SqEuclideanU1]
 //   - Set similarities: [HammingU8], [HammingU1], [JaccardU1], [JaccardU16], [JaccardU32]
 //   - Divergences: [KullbackLeiblerF64], [KullbackLeiblerF32], [JensenShannonF64],
 //     [JensenShannonF32]

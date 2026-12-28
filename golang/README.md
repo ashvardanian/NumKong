@@ -152,6 +152,8 @@ The `int8` and `uint8` families widen their outputs.
 `AngularF32` and `EuclideanF32` return `float64`.
 `AngularI8`, `AngularU8`, `EuclideanI8`, `EuclideanU8` return `float32`.
 `SqEuclideanI8` and `SqEuclideanU8` return `uint32`.
+The `F16` and `BF16` families take `Float16` and `BFloat16` bits and return `float32`.
+`SqEuclideanU1` counts the differing bits of two packed binary vectors.
 
 ## Set Similarity
 

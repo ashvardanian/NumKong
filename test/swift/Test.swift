@@ -70,6 +70,11 @@ let kernels: [Kernel] = {
             [U1x8(0xFF), U1x8(0xFF)].hamming([U1x8(0x00), U1x8(0x00)]).map(Double.init)
         },
         Kernel("U1x8 jaccard", 0) { [U1x8(0xFF)].jaccard([U1x8(0xFF)]).map(Double.init) },
+        // E2M1 codes 0x7 and 0xF are 6 and -6, so both lanes differ by 12
+        Kernel("E2M1x2 sqeuclidean", 288, within: 0) {
+            [E2M1x2(0xFF)].sqeuclidean([E2M1x2(0x77)]).map(Double.init)
+        },
+        Kernel("U1x8 sqeuclidean", 8, within: 0) { [U1x8(0x00)].sqeuclidean([U1x8(0xFF)]).map(Double.init) },
     ]
     #if !((os(macOS) || targetEnvironment(macCatalyst)) && arch(x86_64))
     kernels += [

@@ -92,11 +92,34 @@ static void test_dot() noexcept {
     auto [weighted, weighted_status] = nk::sparse_dot(left, right, a, b);
     expect_true(nk::succeeded(weighted_status) && double(weighted) == 26);
 
-    auto [distance, distance_status] = nk::sqeuclidean(a, b);
-    expect_true(nk::succeeded(distance_status) && double(distance) == 27);
-
     std::vector<nk::f32_t> const shorter {1, 2};
     expect_true(nk::dot(a, shorter).status == nk::status_t::unexpected_dimensions_k);
+}
+
+/** A vector may be empty but cannot end in the middle of a storage value. */
+template <nk::a_packed_dtype format_>
+static void check_packed_sqeuclidean(nk::vector_view<format_> input) noexcept {
+    nk::vector_view<format_> const empty {input.data(), 0u}, incomplete {input.data(), input.size() - 1};
+    auto [empty_distance, empty_status] = nk::sqeuclidean(empty, empty);
+    expect_true(nk::succeeded(empty_status) && empty_distance.raw() == 0);
+    expect_true(nk::sqeuclidean(input, empty).status == nk::status_t::unexpected_dimensions_k);
+    expect_true(nk::sqeuclidean(incomplete, incomplete).status == nk::status_t::unexpected_dimensions_k);
+}
+
+/** Squared differences sum over logical dimensions, including packed vectors. */
+static void test_sqeuclidean() noexcept {
+    std::vector<nk::f32_t> const a {1, 2, 3}, b {4, 5, 6};
+    auto [distance, status] = nk::sqeuclidean(a, b);
+    expect_true(nk::succeeded(status) && double(distance) == 27);
+
+    nk::e2m1x2_t const low[] {nk::e2m1x2_t::finite_min()}, high[] {nk::e2m1x2_t::finite_max()};
+    check_packed_sqeuclidean<nk::e2m1x2_t>(std::span(low));
+    auto [squares, squares_status] = nk::sqeuclidean(low, high);
+    expect_true(nk::succeeded(squares_status) && squares.raw() == 2 * 12 * 12);
+    nk::u1x8_t const zeros[] {nk::u1x8_t::zero()}, ones[] {nk::u1x8_t::all_ones()};
+    check_packed_sqeuclidean<nk::u1x8_t>(std::span(zeros));
+    auto [bits, bits_status] = nk::sqeuclidean(zeros, ones);
+    expect_true(nk::succeeded(bits_status) && bits.raw() == 8);
 }
 
 /** The scalar types hold storage only, so converting, ordering, rooting and saturating go through
@@ -187,6 +210,7 @@ int main() {
     run_test_case("nk::tensor::from", test_tensor_from);
     run_test_case("nk::vector::full", test_vector_full);
     run_test_case("nk::dot", test_dot);
+    run_test_case("nk::sqeuclidean", test_sqeuclidean);
     run_test_case("nk::cast<f32_t, f16_t>, nk::order, nk::sqrt", test_scalar_verbs);
     run_test_case("nk::cast", test_cast);
     run_test_case("nk::dots_pack", test_dots_pack);

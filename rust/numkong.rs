@@ -42,7 +42,7 @@
 //! ## Example
 //!
 //! ```rust
-//! use numkong::{Dot, Angular, Euclidean};
+//! use numkong::{Dot, Angular, SqEuclidean};
 //!
 //! let a = &[1.0_f32, 2.0, 3.0];
 //! let b = &[4.0_f32, 5.0, 6.0];
@@ -164,7 +164,7 @@ pub use scalar::Roots;
 
 // Re-export dot / spatial traits
 pub use dot::{Dot, DotOps, VDot};
-pub use spatial::{Angular, Euclidean, SpatialSimilarity};
+pub use spatial::{Angular, Euclidean, SpatialSimilarity, SqEuclidean};
 
 // Re-export set traits
 pub use set::{BinarySimilarity, Hamming, Jaccard};
