@@ -219,6 +219,8 @@ type _MiniFloatType = (
 
 type _BufferType = NDArray[Any] | Buffer
 """Buffer-compatible tensor inputs accepted by most functions."""
+type _BufferOrScaledType = _BufferType | ScaledTensor
+"""Plain or block-scaled inputs of the dot products and spatial distances."""
 
 class MemoryKind(IntEnum):
     """The memory a copy or a new Tensor takes for a GPU mask, or the heap for a CPU one."""
@@ -1083,8 +1085,8 @@ def cdist(
 # Vector-vector dot products for real and complex numbers.
 
 def inner(
-    a: _BufferType,
-    b: _BufferType,
+    a: _BufferOrScaledType,
+    b: _BufferOrScaledType,
     /,
     dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     *,
@@ -1099,7 +1101,7 @@ def inner(
     or into `out`, returning None.
 
     Args:
-      a: First real or complex vector or matrix.
+      a: First real or complex vector or matrix, plain or block-scaled.
       b: Second real or complex vector or matrix, of the dtype of `a`.
       dtype: Input dtype to read both buffers as, overriding the one they report.
       out: Output vector for the results.
@@ -1108,8 +1110,8 @@ def inner(
     ...
 
 def dot(
-    a: _BufferType,
-    b: _BufferType,
+    a: _BufferOrScaledType,
+    b: _BufferOrScaledType,
     /,
     dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     *,
@@ -1124,7 +1126,7 @@ def dot(
     into `out`, returning None.
 
     Args:
-      a: First real or complex vector or matrix.
+      a: First real or complex vector or matrix, plain or block-scaled.
       b: Second real or complex vector or matrix, of the dtype of `a`.
       dtype: Input dtype to read both buffers as, overriding the one they report.
       out: Output vector for the results.
@@ -1163,8 +1165,8 @@ def vdot(
 # Vector-vector spatial distance metrics for real and integer numbers.
 
 def sqeuclidean(
-    a: _BufferType,
-    b: _BufferType,
+    a: _BufferOrScaledType,
+    b: _BufferOrScaledType,
     /,
     dtype: _IntegralTypeName | _FloatTypeName | _MiniFloatType | None = None,
     *,
@@ -1179,7 +1181,7 @@ def sqeuclidean(
     one result per pair, or into `out`, returning None.
 
     Args:
-      a: First real or integer vector or matrix.
+      a: First real or integer vector or matrix, plain or block-scaled.
       b: Second real or integer vector or matrix, of the dtype of `a`.
       dtype: Input dtype to read both buffers as, overriding the one they report.
       out: Output vector for the results.
@@ -1188,8 +1190,8 @@ def sqeuclidean(
     ...
 
 def angular(
-    a: _BufferType,
-    b: _BufferType,
+    a: _BufferOrScaledType,
+    b: _BufferOrScaledType,
     /,
     dtype: _IntegralTypeName | _FloatTypeName | _MiniFloatType | None = None,
     *,
@@ -1204,7 +1206,7 @@ def angular(
     one result per pair, or into `out`, returning None.
 
     Args:
-      a: First real or integer vector or matrix.
+      a: First real or integer vector or matrix, plain or block-scaled.
       b: Second real or integer vector or matrix, of the dtype of `a`.
       dtype: Input dtype to read both buffers as, overriding the one they report.
       out: Output vector for the results.
@@ -1213,8 +1215,8 @@ def angular(
     ...
 
 def euclidean(
-    a: _BufferType,
-    b: _BufferType,
+    a: _BufferOrScaledType,
+    b: _BufferOrScaledType,
     /,
     dtype: _IntegralTypeName | _FloatTypeName | _MiniFloatType | None = None,
     *,
@@ -1229,7 +1231,7 @@ def euclidean(
     one result per pair, or into `out`, returning None.
 
     Args:
-      a: First real or integer vector or matrix.
+      a: First real or integer vector or matrix, plain or block-scaled.
       b: Second real or integer vector or matrix, of the dtype of `a`.
       dtype: Input dtype to read both buffers as, overriding the one they report.
       out: Output vector for the results.

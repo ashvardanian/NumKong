@@ -50,6 +50,15 @@ typedef struct {
 
     /** Logical dtype. */
     nk_dtype_t dtype;
+
+    /** Scales of the first row's blocks, null unless @c dtype is block-scaled. */
+    nk_byte_t const *scales;
+
+    /** Stride between the scales of neighbouring rows in bytes, 0 for 1D. */
+    size_t scales_row_stride;
+
+    /** The NVFP4 multiplier, null without one. */
+    nk_f32_t const *tensor_scale;
 } nk_matrix_or_vector_view_t;
 
 /**

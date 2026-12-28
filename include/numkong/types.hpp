@@ -5692,10 +5692,18 @@ struct nvfp4_t {
     /** Output of @c nk_euclideans_packed_nvfp4. */
     using euclidean_result_t = f32_t;
 
+    /** Output of @c nk_sqeuclidean_nvfp4_best. */
+    using sqeuclidean_result_t = f32_t;
+
     /** Output of @c nk_attention_packed_nvfp4. */
     using attention_result_t = f32_t;
     using gradient_t = f32_t;
     using dimension_proxy_t = dimension_proxy<nvfp4_t>;
+
+    using dot_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using angular_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using euclidean_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using sqeuclidean_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_nvfp4_k; }
     static constexpr char const *dtype_name() noexcept { return "nvfp4"; }
@@ -5753,10 +5761,18 @@ struct mxfp4_t {
     /** Output of @c nk_euclideans_packed_mxfp4. */
     using euclidean_result_t = f32_t;
 
+    /** Output of @c nk_sqeuclidean_mxfp4_best. */
+    using sqeuclidean_result_t = f32_t;
+
     /** Output of @c nk_attention_packed_mxfp4. */
     using attention_result_t = f32_t;
     using gradient_t = f32_t;
     using dimension_proxy_t = dimension_proxy<mxfp4_t>;
+
+    using dot_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using angular_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using euclidean_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using sqeuclidean_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp4_k; }
     static constexpr char const *dtype_name() noexcept { return "mxfp4"; }
@@ -5815,9 +5831,17 @@ struct mxfp6e2m3_t {
     /** Output of @c nk_euclideans_packed_mxfp6e2m3_best. */
     using euclidean_result_t = f32_t;
 
+    /** Output of @c nk_sqeuclidean_mxfp6e2m3_best. */
+    using sqeuclidean_result_t = f32_t;
+
     /** Output of @c nk_attention_packed_mxfp6e2m3_best. */
     using attention_result_t = f32_t;
     using gradient_t = f32_t;
+
+    using dot_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using angular_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using euclidean_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using sqeuclidean_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp6e2m3_k; }
     static constexpr char const *dtype_name() noexcept { return "mxfp6e2m3"; }
@@ -5876,9 +5900,17 @@ struct mxfp6e3m2_t {
     /** Output of @c nk_euclideans_packed_mxfp6e3m2_best. */
     using euclidean_result_t = f32_t;
 
+    /** Output of @c nk_sqeuclidean_mxfp6e3m2_best. */
+    using sqeuclidean_result_t = f32_t;
+
     /** Output of @c nk_attention_packed_mxfp6e3m2_best. */
     using attention_result_t = f32_t;
     using gradient_t = f32_t;
+
+    using dot_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using angular_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using euclidean_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using sqeuclidean_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp6e3m2_k; }
     static constexpr char const *dtype_name() noexcept { return "mxfp6e3m2"; }
@@ -5936,10 +5968,18 @@ struct mxfp8e4m3_t {
     /** Output of @c nk_euclideans_packed_mxfp8e4m3. */
     using euclidean_result_t = f32_t;
 
+    /** Output of @c nk_sqeuclidean_mxfp8e4m3_best. */
+    using sqeuclidean_result_t = f32_t;
+
     /** Output of @c nk_attention_packed_mxfp8e4m3. */
     using attention_result_t = f32_t;
     using gradient_t = f32_t;
     using dimension_proxy_t = dimension_proxy<mxfp8e4m3_t>;
+
+    using dot_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using angular_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using euclidean_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using sqeuclidean_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp8e4m3_k; }
     static constexpr char const *dtype_name() noexcept { return "mxfp8e4m3"; }
@@ -5997,10 +6037,18 @@ struct mxfp8e5m2_t {
     /** Output of @c nk_euclideans_packed_mxfp8e5m2. */
     using euclidean_result_t = f32_t;
 
+    /** Output of @c nk_sqeuclidean_mxfp8e5m2_best. */
+    using sqeuclidean_result_t = f32_t;
+
     /** Output of @c nk_attention_packed_mxfp8e5m2. */
     using attention_result_t = f32_t;
     using gradient_t = f32_t;
     using dimension_proxy_t = dimension_proxy<mxfp8e5m2_t>;
+
+    using dot_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using angular_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using euclidean_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
+    using sqeuclidean_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp8e5m2_k; }
     static constexpr char const *dtype_name() noexcept { return "mxfp8e5m2"; }
@@ -6462,10 +6510,12 @@ concept a_tensor_layout = requires(tensor_type_ const &tensor, std::size_t axis)
     { tensor.stride_bytes(axis) } -> std::convertible_to<std::ptrdiff_t>;
 };
 
-/** A pointer that reads @p value_type_ or its raw storage. */
+/** A pointer that reads @p value_type_, its raw storage, or the planes of a block-scaled one. */
 template <typename pointer_type_, typename value_type_>
 concept a_reading_pointer_to_ = std::convertible_to<pointer_type_, value_type_ const *> ||
-                                std::convertible_to<pointer_type_, typename value_type_::raw_t const *>;
+                                std::convertible_to<pointer_type_, typename value_type_::raw_t const *> ||
+                                (a_block_scaled_dtype<value_type_> &&
+                                 std::convertible_to<pointer_type_, typename value_type_::cref_t const *>);
 
 /** A pointer that writes @p value_type_ or its raw storage. */
 template <typename pointer_type_, typename value_type_>

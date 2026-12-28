@@ -75,11 +75,18 @@ extern crate alloc;
 
 pub use core::alloc::{AllocError, Allocator};
 
-use core::{marker::PhantomData, ptr::NonNull};
+use core::{
+    ffi::c_void,
+    marker::PhantomData,
+    ptr::{NonNull, null, null_mut},
+};
 
 use crate::{
-    capabilities::{BlockAllocator, Capabilities, PackAllocator, Status},
+    capabilities::{
+        BlockAllocator, Capabilities, PackAllocator, Status, StatusCode, nk_capability_t, nk_size_t, nk_status_t,
+    },
     cast::{CastDType, cast},
+    dot::Dot,
     each::{EachBlend, EachFma, EachScale, EachSum},
     reduce::{ReduceMinMax, ReduceMoments, SumSqToF64, minmax_strided, moments_strided},
     scalar::Roots,
@@ -6441,7 +6448,7 @@ where
 
 // region: Block-Scaled Tensor
 
-use crate::cast::BlockScaledFormat;
+use crate::cast::{BlockScaledFormat, ffi::Cref};
 
 /// An owning block-scaled tensor: two composed [`Tensor`]s plus an optional per-tensor scale.
 ///
@@ -6636,6 +6643,52 @@ impl<'a, F: BlockScaledFormat, A: Allocator> ScaledTensorView<'a, F, A> {
     /// Logical `(rows, columns)` shape.
     pub fn shape(&self) -> &[usize] {
         self.elements.shape()
+    }
+
+    /// Dot product with another vector of this format, like [`crate::DotOps`] of plain tensors.
+    pub fn dot<'b, B: Allocator>(
+        &self,
+        other: &ScaledTensorView<'b, F, B>,
+    ) -> Result<<F as Dot<Self, ScaledTensorView<'b, F, B>>>::Output, Error>
+    where
+        F: Dot<Self, ScaledTensorView<'b, F, B>>,
+    {
+        F::dot(self, other)
+    }
+
+    /// The planes and dimensions of the one vector this view holds, as pairwise kernels take them.
+    fn as_vector(&self) -> Result<(Cref, usize), Error> {
+        // A row `[1, D]` passes, a matrix would be flattened
+        let shape = self.shape();
+        if let Some((axis, &size)) = shape.iter().enumerate().rev().skip(1).find(|&(_, &extent)| extent != 1) {
+            return Err(Error::InvalidShape { axis, size, reason: "distances take one vector each" });
+        }
+        let elements = self.elements.as_packed_slice().ok_or(Error::NonContiguousRows)?.as_ptr();
+        let scales = self.block_scales.as_packed_slice().ok_or(Error::NonContiguousRows)?.as_ptr();
+        let tensor_scale = self.tensor_scale.as_ref().map_or(null(), |scale| scale as *const f32);
+        let planes = Cref::new(&F::descriptor(), elements.cast(), scales.cast(), tensor_scale);
+        Ok((planes, shape.iter().product()))
+    }
+
+    /// What `kernel` of this format computes over this vector and `other`, on the CPU.
+    pub(crate) fn pairwise<B: Allocator>(
+        &self,
+        other: &ScaledTensorView<'_, F, B>,
+        kernel: unsafe extern "C" fn(
+            *const c_void,
+            *const c_void,
+            nk_size_t,
+            *mut f32,
+            nk_capability_t,
+            *mut c_void,
+        ) -> nk_status_t,
+    ) -> Result<f32, Error> {
+        let ((a, dimensions), (b, b_dimensions)) = (self.as_vector()?, other.as_vector()?);
+        check_len(dimensions, b_dimensions)?;
+        let mut result = 0.0;
+        unsafe { kernel(a.as_ptr(), b.as_ptr(), dimensions, &mut result, Capabilities::CPUS.bits(), null_mut()) }
+            .check()?;
+        Ok(result)
     }
 
     /// Borrow leading-axis index `i` as a new [`ScaledTensorView`], slicing both sub-tensors in

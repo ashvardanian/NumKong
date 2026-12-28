@@ -122,6 +122,7 @@ angular = nk.angular(a, b)
 
 For `float16`, a naive same-dtype implementation is exactly the kind of path that loses precision or widens too late.
 NumKong's API makes the widening policy part of the kernel contract.
+Block-scaled tensors, like `dense.astype("mxfp4")`, go to the same functions, as vectors or matrices.
 
 ### Output Control: `out=`, `dtype=`, and `out_dtype=`
 

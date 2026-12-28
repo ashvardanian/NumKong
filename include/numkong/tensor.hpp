@@ -2216,6 +2216,9 @@ struct scaled_tensor_view {
     /** Total number of logical elements. */
     constexpr size_type numel() const noexcept { return elements().numel(); }
 
+    /** The same count, as @c std::size reads it. */
+    constexpr size_type size() const noexcept { return numel(); }
+
     /** True if empty. */
     constexpr bool empty() const noexcept { return elements().empty(); }
 

@@ -2867,27 +2867,8 @@ static PyObject *Tensor_argmax(PyObject *self, PyObject *const *args, Py_ssize_t
     return reduce_axis_dispatch(&view, &parsed, &out_dtype, 1, argmax_slice);
 }
 
-/** Room for the reference of any block-scaled dtype, which cast kernels read by its own type. */
-typedef union {
-    nk_nvfp4_cref_t nvfp4_source;
-    nk_nvfp4_ref_t nvfp4_target;
-    nk_mxfp4_cref_t mxfp4_source;
-    nk_mxfp4_ref_t mxfp4_target;
-    nk_mxfp6e2m3_cref_t mxfp6e2m3_source;
-    nk_mxfp6e2m3_ref_t mxfp6e2m3_target;
-    nk_mxfp6e3m2_cref_t mxfp6e3m2_source;
-    nk_mxfp6e3m2_ref_t mxfp6e3m2_target;
-    nk_mxfp8e4m3_cref_t mxfp8e4m3_source;
-    nk_mxfp8e4m3_ref_t mxfp8e4m3_target;
-    nk_mxfp8e5m2_cref_t mxfp8e5m2_source;
-    nk_mxfp8e5m2_ref_t mxfp8e5m2_target;
-    nk_mxint8_cref_t mxint8_source;
-    nk_mxint8_ref_t mxint8_target;
-} block_scaled_reference_t;
-
-/** The @c nk_<format>_cref_t of @p dtype over @p elements and @p scales, built in @p storage. */
-static void const *block_scaled_source_(nk_dtype_t dtype, void const *elements, void const *scales,
-                                        nk_f32_t const *tensor_scale, block_scaled_reference_t *storage) {
+void const *block_scaled_source(nk_dtype_t dtype, void const *elements, void const *scales,
+                                nk_f32_t const *tensor_scale, block_scaled_reference_t *storage) {
     switch (dtype) {
     case nk_nvfp4_k:
         storage->nvfp4_source = (nk_nvfp4_cref_t) {(nk_e2m1x2_t const *)elements, (nk_ue4m3_t const *)scales,
@@ -4027,8 +4008,8 @@ static PyObject *ScaledTensor_transcode(ScaledTensor *scaled, nk_dtype_t target_
     nk_f32_t from_tensor_scale = scaled->tensor_scale;
     nk_f32_t to_tensor_scale = 0.0f; // zero → kernel derives the destination per-tensor scale (NVFP4)
     block_scaled_reference_t from_storage, to_storage;
-    void const *from_operand = block_scaled_source_(
-        scaled->dtype, elem_buf, scale_buf, scaled->has_tensor_scale ? &from_tensor_scale : NULL, &from_storage);
+    void const *from_operand = block_scaled_source(scaled->dtype, elem_buf, scale_buf,
+                                                   scaled->has_tensor_scale ? &from_tensor_scale : NULL, &from_storage);
     void *to_operand = block_scaled_target_(target_dtype, dst_elements->data, dst_scales->data,
                                             to_has_tensor_scale ? &to_tensor_scale : NULL, &to_storage);
 
@@ -4104,8 +4085,8 @@ static PyObject *ScaledTensor_astype(PyObject *self, PyObject *dtype_arg) {
 
     nk_f32_t from_tensor_scale = scaled->tensor_scale;
     block_scaled_reference_t from_storage;
-    void const *from_operand = block_scaled_source_(
-        scaled->dtype, elem_buf, scale_buf, scaled->has_tensor_scale ? &from_tensor_scale : NULL, &from_storage);
+    void const *from_operand = block_scaled_source(scaled->dtype, elem_buf, scale_buf,
+                                                   scaled->has_tensor_scale ? &from_tensor_scale : NULL, &from_storage);
 
     PyThreadState *gil = PyEval_SaveThread();
     nk_status_t const status = nk_cast_best(from_operand, scaled->dtype, f32_result->data, nk_f32_k,

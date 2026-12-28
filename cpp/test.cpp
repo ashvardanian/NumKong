@@ -106,6 +106,42 @@ static void check_packed_sqeuclidean(nk::vector_view<format_> input) noexcept {
     expect_true(nk::sqeuclidean(incomplete, incomplete).status == nk::status_t::unexpected_dimensions_k);
 }
 
+/** Ones and twos can share all their codes and differ only in scale. */
+template <nk::a_block_scaled_dtype format_>
+static void check_scaled_pairwise() noexcept {
+    using tensor_t = nk::scaled_tensor<format_>;
+    constexpr std::size_t depth = format_::dimensions_per_value();
+    auto [a, a_status] = tensor_t::uninitialized({depth});
+    auto [b, b_status] = tensor_t::uninitialized({depth});
+    if (!expect_true(nk::succeeded(a_status) && nk::succeeded(b_status))) return;
+    std::array<nk::f32_t, depth> values;
+    values.fill(1);
+    if (!expect_true(nk::succeeded(nk::cast(values, a.span())))) return;
+    values.fill(2);
+    if (!expect_true(nk::succeeded(nk::cast(values, b.span())))) return;
+    auto [product, product_status] = nk::dot(a.view(), b.view());
+    expect_true(nk::succeeded(product_status) && product.raw() == 2 * depth);
+    auto [distance, status] = nk::sqeuclidean(a.view(), b.view());
+    expect_true(nk::succeeded(status) && distance.raw() == depth);
+    auto [length, length_status] = nk::euclidean(a.view(), b.view());
+    float const expected_length = float(nk::sqrt(distance));
+    nk_error_bound_t const bound = nk_euclidean_error_bound(format_::dtype(), depth);
+    float const tolerance = static_cast<float>((bound.relative + bound.magnitude) * expected_length + bound.absolute);
+    expect_true(nk::succeeded(length_status) && float(length) >= expected_length - tolerance &&
+                float(length) <= expected_length + tolerance);
+    auto [zeros, zeros_status] = nk::vector<format_>::zeros(depth);
+    if (!expect_true(nk::succeeded(zeros_status))) return;
+    check_packed_sqeuclidean(zeros.view());
+    auto [squares, squares_status] = nk::sqeuclidean(zeros.view(), b.view());
+    expect_true(nk::succeeded(squares_status) && squares.raw() == 4 * depth);
+    auto [angle, angle_status] = nk::angular(zeros.view(), b.view());
+    expect_true(nk::succeeded(angle_status) && angle.raw() == 1);
+    auto [zero_angle, zero_status] = nk::angular(zeros.view(), zeros.view());
+    expect_true(nk::succeeded(zero_status) && zero_angle.raw() == 0);
+    typename tensor_t::view_type const missing_scales {a.view().elements(), {}};
+    expect_true(nk::sqeuclidean(missing_scales, b.view()).status == nk::status_t::unexpected_dimensions_k);
+}
+
 /** Squared differences sum over logical dimensions, including packed vectors. */
 static void test_sqeuclidean() noexcept {
     std::vector<nk::f32_t> const a {1, 2, 3}, b {4, 5, 6};
@@ -120,6 +156,16 @@ static void test_sqeuclidean() noexcept {
     check_packed_sqeuclidean<nk::u1x8_t>(std::span(zeros));
     auto [bits, bits_status] = nk::sqeuclidean(zeros, ones);
     expect_true(nk::succeeded(bits_status) && bits.raw() == 8);
+}
+
+/** Every block-scaled format reaches its dot, squared Euclidean, Euclidean and angular kernels. */
+static void test_scaled_pairwise() noexcept {
+    check_scaled_pairwise<nk::nvfp4_t>();
+    check_scaled_pairwise<nk::mxfp4_t>();
+    check_scaled_pairwise<nk::mxfp6e2m3_t>();
+    check_scaled_pairwise<nk::mxfp6e3m2_t>();
+    check_scaled_pairwise<nk::mxfp8e4m3_t>();
+    check_scaled_pairwise<nk::mxfp8e5m2_t>();
 }
 
 /** The scalar types hold storage only, so converting, ordering, rooting and saturating go through
@@ -211,6 +257,7 @@ int main() {
     run_test_case("nk::vector::full", test_vector_full);
     run_test_case("nk::dot", test_dot);
     run_test_case("nk::sqeuclidean", test_sqeuclidean);
+    run_test_case("test_scaled_pairwise", test_scaled_pairwise);
     run_test_case("nk::cast<f32_t, f16_t>, nk::order, nk::sqrt", test_scalar_verbs);
     run_test_case("nk::cast", test_cast);
     run_test_case("nk::dots_pack", test_dots_pack);

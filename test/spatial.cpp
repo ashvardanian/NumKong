@@ -352,13 +352,14 @@ error_stats_t test_euclidean(typename scalar_type_::euclidean_kernel_t kernel) {
  *  oracle, each within its bound, also for a row with blocks under the smallest scale, the largest
  *  whose squares stay finite and a zero scale code; equal largest values beside a smallest one kept
  *  only by subtracting first, and NaN for a NaN scale. */
-template <typename scalar_type_, typename angular_kernel_type_, typename euclidean_kernel_type_,
-          typename sqeuclidean_kernel_type_>
-error_stats_t test_spatial_block_scaled(angular_kernel_type_ angular_kernel, euclidean_kernel_type_ euclidean_kernel,
-                                        sqeuclidean_kernel_type_ sqeuclidean_kernel) {
+template <typename scalar_type_>
+error_stats_t test_spatial_block_scaled(typename scalar_type_::angular_kernel_t angular_kernel,
+                                        typename scalar_type_::euclidean_kernel_t euclidean_kernel,
+                                        typename scalar_type_::sqeuclidean_kernel_t sqeuclidean_kernel) {
     using reference_t = tracked<reference_for<scalar_type_>>;
     using angular_t = typename scalar_type_::angular_result_t;
     using euclidean_t = typename scalar_type_::euclidean_result_t;
+    using sqeuclidean_t = typename scalar_type_::sqeuclidean_result_t;
     using cref_t = typename scalar_type_::cref_t;
     using scale_t = typename scalar_type_::scale_t;
     constexpr std::size_t block = scalar_type_::dimensions_per_value();
@@ -385,7 +386,7 @@ error_stats_t test_spatial_block_scaled(angular_kernel_type_ angular_kernel, euc
         if (angular < zero) angular = zero;
         angular_t angular_result;
         euclidean_t euclidean_result;
-        f32_t sqeuclidean_result;
+        sqeuclidean_t sqeuclidean_result;
         angular_stats.expect_status(angular_kernel(&a_row, &b_row, n, &angular_result.raw_, nullptr));
         angular_stats.accumulate(angular_result, angular);
         euclidean_stats.expect_status(euclidean_kernel(&a_row, &b_row, n, &euclidean_result.raw_, nullptr));
@@ -431,7 +432,7 @@ error_stats_t test_spatial_block_scaled(angular_kernel_type_ angular_kernel, euc
     first_row_buffer.scales[0] = second_row_buffer.scales[0] = wide;
     first_row_buffer.scales[1] = second_row_buffer.scales[1] = narrow;
     cref_t const first_row = first.view().cref(), second_row = second.view().cref();
-    f32_t pair_result;
+    sqeuclidean_t pair_result;
     sqeuclidean_stats.expect_status(sqeuclidean_kernel(&first_row, &second_row, 2 * block, &pair_result.raw_, nullptr));
     sqeuclidean_stats.accumulate_bounded(pair_result, smallest * narrow_scale * smallest * narrow_scale, 0.0);
     euclidean_t distance;
@@ -444,6 +445,8 @@ error_stats_t test_spatial_block_scaled(angular_kernel_type_ angular_kernel, euc
     angular_stats.expect_true(std::isnan(nan_result.raw_), "a NaN scale gives a number for the angular");
     euclidean_stats.expect_status(euclidean_kernel(&a_row, &b_row, n, &distance.raw_, nullptr));
     euclidean_stats.expect_true(std::isnan(distance.raw_), "a NaN scale gives a number for the Euclidean");
+    sqeuclidean_stats.expect_status(sqeuclidean_kernel(&a_row, &b_row, n, &pair_result.raw_, nullptr));
+    sqeuclidean_stats.expect_true(std::isnan(pair_result.raw_), "a NaN scale gives a number for the squared Euclidean");
     angular_stats.merge(euclidean_stats);
     angular_stats.merge(sqeuclidean_stats);
     return angular_stats;

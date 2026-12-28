@@ -178,6 +178,28 @@ typedef struct ScaledTensor {
     int has_tensor_scale;
 } ScaledTensor;
 
+/** Room for the reference of any block-scaled dtype, which cast kernels read by its own type. */
+typedef union {
+    nk_nvfp4_cref_t nvfp4_source;
+    nk_nvfp4_ref_t nvfp4_target;
+    nk_mxfp4_cref_t mxfp4_source;
+    nk_mxfp4_ref_t mxfp4_target;
+    nk_mxfp6e2m3_cref_t mxfp6e2m3_source;
+    nk_mxfp6e2m3_ref_t mxfp6e2m3_target;
+    nk_mxfp6e3m2_cref_t mxfp6e3m2_source;
+    nk_mxfp6e3m2_ref_t mxfp6e3m2_target;
+    nk_mxfp8e4m3_cref_t mxfp8e4m3_source;
+    nk_mxfp8e4m3_ref_t mxfp8e4m3_target;
+    nk_mxfp8e5m2_cref_t mxfp8e5m2_source;
+    nk_mxfp8e5m2_ref_t mxfp8e5m2_target;
+    nk_mxint8_cref_t mxint8_source;
+    nk_mxint8_ref_t mxint8_target;
+} block_scaled_reference_t;
+
+/** The @c nk_<format>_cref_t of @p dtype over @p elements and @p scales, built in @p storage. */
+void const *block_scaled_source(nk_dtype_t dtype, void const *elements, void const *scales,
+                                nk_f32_t const *tensor_scale, block_scaled_reference_t *storage);
+
 /** Tensor Python type object. */
 extern PyTypeObject *TensorType;
 extern PyType_Spec Tensor_spec;

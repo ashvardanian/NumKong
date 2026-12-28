@@ -11,6 +11,38 @@
 #include "parallel.h" // `nk_parallel_dots_pack`, `nk_parallel_dots_packed`, `nk_parallel_dots_symmetric`
 #include "tensor.h"   // `Tensor`, `Tensor_new`
 
+/** @c parse_tensor for the rows of a pairwise kernel, which can also be block-scaled. */
+static int parse_rows(PyObject *object, Py_buffer *buffer, nk_matrix_or_vector_view_t *parsed,
+                      nk_buffer_backing_t *backing, nk_dtype_t dtype_hint) {
+    if (!PyObject_TypeCheck(object, ScaledTensorType)) return parse_tensor(object, buffer, parsed, backing, dtype_hint);
+    ScaledTensor const *const scaled = (ScaledTensor const *)object;
+    Tensor const *const elements = scaled->elements, *const scales = scaled->block_scales;
+    if (!tensor_on_host(elements) || !tensor_on_host(scales)) return 0;
+    if (elements->rank != 1 && elements->rank != 2) {
+        PyErr_SetString(PyExc_ValueError, "Input tensors must be 1D or 2D");
+        return 0;
+    }
+    if (dtype_hint != nk_dtype_unknown_k && dtype_hint != scaled->dtype) {
+        PyErr_SetString(PyExc_TypeError, "dtype= cannot reinterpret a ScaledTensor");
+        return 0;
+    }
+    int const matrix = elements->rank == 2;
+    parsed->data = elements->data, parsed->dtype = scaled->dtype, parsed->rank = elements->rank;
+    parsed->rows = matrix ? (size_t)elements->shape[0] : 1, parsed->columns = (size_t)elements->shape[matrix];
+    parsed->row_stride = matrix ? (size_t)elements->strides[0] : 0;
+    parsed->scales = scales->data, parsed->scales_row_stride = matrix ? (size_t)scales->strides[0] : 0;
+    parsed->tensor_scale = scaled->has_tensor_scale ? &scaled->tensor_scale : NULL;
+    return 1;
+}
+
+/** Row @p row as its kernel reads it: its first element, or both planes held by @p storage. */
+static void const *row_operand(nk_matrix_or_vector_view_t const *rows, size_t row, block_scaled_reference_t *storage) {
+    nk_byte_t const *const elements = rows->data + row * rows->row_stride;
+    if (!rows->scales) return elements;
+    return block_scaled_source(rows->dtype, elements, rows->scales + row * rows->scales_row_stride, rows->tensor_scale,
+                               storage);
+}
+
 static PyObject *implement_dense_metric( //
     nk_kernel_kind_t metric_kind,        //
     PyObject *const *args, Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {
@@ -79,8 +111,8 @@ static PyObject *implement_dense_metric( //
 
     // Convert `a_obj` to `a_buffer` and to `a_parsed`. Same for `b_obj` and `out_obj`.
     nk_buffer_backing_t a_backing, b_backing, out_backing;
-    if (!parse_tensor(a_obj, &a_buffer, &a_parsed, &a_backing, dtype) ||
-        !parse_tensor(b_obj, &b_buffer, &b_parsed, &b_backing, dtype))
+    if (!parse_rows(a_obj, &a_buffer, &a_parsed, &a_backing, dtype) ||
+        !parse_rows(b_obj, &b_buffer, &b_parsed, &b_backing, dtype))
         goto cleanup;
     if (out_obj && !parse_tensor(out_obj, &out_buffer, &out_parsed, &out_backing, nk_dtype_unknown_k)) goto cleanup;
 
@@ -164,16 +196,14 @@ static PyObject *implement_dense_metric( //
 
     // If the distance is computed between two vectors, rather than matrices, return a scalar
     nk_dtype_t const kernel_out_dtype = nk_kernel_output_dtype(metric_kind, dtype);
+    block_scaled_reference_t a_reference, b_reference;
     if (a_parsed.rank == 1 && b_parsed.rank == 1) {
         nk_scalar_buffer_t distance;
-        if (check_status(metric(a_parsed.data, b_parsed.data, a_columns, &distance, stream)))
+        if (check_status(metric(row_operand(&a_parsed, 0, &a_reference), row_operand(&b_parsed, 0, &b_reference),
+                                a_columns, &distance, stream)))
             return_obj = nk_scalar_buffer_to_py_number(&distance, kernel_out_dtype);
         goto cleanup;
     }
-
-    // Local working copies for broadcast stride override
-    size_t a_row_stride = a_parsed.rows == 1 ? 0 : a_parsed.row_stride;
-    size_t b_row_stride = b_parsed.rows == 1 ? 0 : b_parsed.row_stride;
 
     // We take the maximum of the two counts, because if only one entry is present in one of the arrays,
     // all distances will be computed against that single entry.
@@ -221,11 +251,8 @@ static PyObject *implement_dense_metric( //
     nk_status_t status = nk_success_k;
     for (size_t i = 0; i < count_pairs; ++i) {
         nk_scalar_buffer_t result;
-        status = metric(                      //
-            a_parsed.data + i * a_row_stride, //
-            b_parsed.data + i * b_row_stride, //
-            a_columns,                        //
-            &result, stream);
+        status = metric(row_operand(&a_parsed, a_parsed.rows == 1 ? 0 : i, &a_reference),
+                        row_operand(&b_parsed, b_parsed.rows == 1 ? 0 : i, &b_reference), a_columns, &result, stream);
         if (status != nk_success_k) break;
 
         // Export out:
@@ -932,8 +959,8 @@ PyObject *api_jaccard_pointer(PyObject *self, PyObject *dtype_obj) {
 char const doc_euclidean[] =                                                                         //
     "Compute Euclidean distances between two matrices.\n\n"                                          //
     "Args:\n"                                                                                        //
-    "  a (Tensor): First matrix or vector.\n"                                                        //
-    "  b (Tensor): Second matrix or vector.\n"                                                       //
+    "  a (Union[Tensor, ScaledTensor]): First matrix or vector.\n"                                   //
+    "  b (Union[Tensor, ScaledTensor]): Second matrix or vector.\n"                                  //
     "  dtype (Union[IntegralType, FloatType], optional): Override the presumed input type name.\n"   //
     "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"           //
     "    'i8', 'u8', 'i4', 'u4'.\n"                                                                  //
@@ -954,8 +981,8 @@ PyObject *api_euclidean(PyObject *self, PyObject *const *args, Py_ssize_t const 
 char const doc_sqeuclidean[] =                                                                       //
     "Compute squared Euclidean distances between two matrices.\n\n"                                  //
     "Args:\n"                                                                                        //
-    "  a (Tensor): First matrix or vector.\n"                                                        //
-    "  b (Tensor): Second matrix or vector.\n"                                                       //
+    "  a (Union[Tensor, ScaledTensor]): First matrix or vector.\n"                                   //
+    "  b (Union[Tensor, ScaledTensor]): Second matrix or vector.\n"                                  //
     "  dtype (Union[IntegralType, FloatType], optional): Override the presumed input type name.\n"   //
     "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"           //
     "    'e2m1', 'i8', 'u8', 'i4', 'u4', 'u1'.\n"                                                    //
@@ -976,8 +1003,8 @@ PyObject *api_sqeuclidean(PyObject *self, PyObject *const *args, Py_ssize_t cons
 char const doc_angular[] =                                                                           //
     "Compute angular distances between two matrices.\n\n"                                            //
     "Args:\n"                                                                                        //
-    "  a (Tensor): First matrix or vector.\n"                                                        //
-    "  b (Tensor): Second matrix or vector.\n"                                                       //
+    "  a (Union[Tensor, ScaledTensor]): First matrix or vector.\n"                                   //
+    "  b (Union[Tensor, ScaledTensor]): Second matrix or vector.\n"                                  //
     "  dtype (Union[IntegralType, FloatType], optional): Override the presumed input type name.\n"   //
     "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"           //
     "    'i8', 'u8', 'i4', 'u4'.\n"                                                                  //
@@ -998,8 +1025,8 @@ PyObject *api_angular(PyObject *self, PyObject *const *args, Py_ssize_t const po
 char const doc_dot[] =                                                                                 //
     "Compute the dot product between two matrices, real or complex.\n\n"                               //
     "Args:\n"                                                                                          //
-    "  a (Tensor): First matrix or vector.\n"                                                          //
-    "  b (Tensor): Second matrix or vector.\n"                                                         //
+    "  a (Union[Tensor, ScaledTensor]): First matrix or vector.\n"                                     //
+    "  b (Union[Tensor, ScaledTensor]): Second matrix or vector.\n"                                    //
     "  dtype (Union[IntegralType, FloatType, ComplexType], optional): Override the input type.\n"      //
     "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2', 'i8', 'u8',\n" //
     "    'e2m1', 'i4', 'u4', 'u1', 'complex64', 'complex128', 'complex32', 'bcomplex32'.\n"            //

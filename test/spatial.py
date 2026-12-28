@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Test spatial distances: nk.euclidean, nk.sqeuclidean, nk.angular.
 
-Covers: float64, float32, float16, bfloat16, e4m3, e5m2, e2m3, e3m2, int8, uint8.
+Covers: float64, float32, float16, bfloat16, e4m3, e5m2, e2m3, e3m2, int8, uint8,
+and the six block-scaled formats.
 Baselines: high-precision Decimal accumulation, SciPy spatial.distance.
 Matches C++ suite: test/spatial.cpp.
 Run: python -m pytest test/spatial.py
@@ -238,3 +239,23 @@ def test_euclidean_obeys_the_triangle_inequality(capabilities, ndim: int, dtype:
     assert d_ac <= d_ab + d_bc + NUMKONG_ATOL, (
         f"Triangle inequality violated: d(a,c)={d_ac} > d(a,b)+d(b,c)={d_ab + d_bc}"
     )
+
+
+@pytest.mark.parametrize("dtype", ["nvfp4", "mxfp4", "mxfp6e2m3", "mxfp6e3m2", "mxfp8e4m3", "mxfp8e5m2"])
+def test_block_scaled_ones_and_twos_differ_only_in_scale(capabilities, dtype: str):
+    """Block-scaled vectors pass their code and scale planes, so ones and twos are a scale apart."""
+    ones = nk.full((64,), 1.0, dtype="float32").astype(dtype)
+    twos = nk.full((64,), 2.0, dtype="float32").astype(dtype)
+    assert nk.dot(ones, twos, capabilities=capabilities) == 128
+    assert nk.sqeuclidean(ones, twos, capabilities=capabilities) == 64
+    assert abs(nk.euclidean(ones, twos, capabilities=capabilities) - 8) < NUMKONG_ATOL + NUMKONG_RTOL * 8
+    assert abs(nk.angular(ones, twos, capabilities=capabilities)) < NUMKONG_ATOL
+    assert nk.sqeuclidean(ones[32:], twos[:32], capabilities=capabilities) == 32
+    ones_rows, twos_rows = (nk.full((2, 64), value, dtype="float32").astype(dtype) for value in (1.0, 2.0))
+    distances = nk.zeros((2,), dtype="float32")
+    assert nk.sqeuclidean(ones_rows, twos_rows, out=distances, capabilities=capabilities) is None
+    assert (distances[0], distances[1]) == (64, 64)
+    broadcast = nk.sqeuclidean(ones_rows, twos_rows[1], out_dtype="float32", capabilities=capabilities)
+    assert (broadcast[0], broadcast[1]) == (64, 64)
+    with pytest.raises(TypeError, match="reinterpret"):
+        nk.sqeuclidean(ones, twos, dtype="uint8", capabilities=capabilities)

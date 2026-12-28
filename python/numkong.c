@@ -875,6 +875,7 @@ int parse_tensor(PyObject *tensor, Py_buffer *buffer, nk_matrix_or_vector_view_t
     }
 
     parsed->data = buffer->buf;
+    parsed->scales = NULL, parsed->scales_row_stride = 0, parsed->tensor_scale = NULL;
     if (dtype_hint != nk_dtype_unknown_k) { parsed->dtype = dtype_hint; }
     else {
         parsed->dtype = resolve_nk_dtype_in_py_buffer(buffer);

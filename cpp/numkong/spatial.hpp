@@ -11,25 +11,23 @@
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
 
-#include <cstdint> // `std::uint32_t`
-
 #include <type_traits> // `std::is_same_v`
 
 #include "numkong/spatial.h" // `nk_euclidean_f64_best`
 
-#include "numkong/tensor.hpp"  // `a_vector_operand`
-#include "numkong/types.hpp"   // `f64_t`
+#include "numkong/dot.hpp"     // `invoke_pairwise_`
+#include "numkong/types.hpp"   // `a_numeric_dtype`
 #include "numkong/devices.hpp" // `stream`
 
 namespace ashvardanian::numkong {
 
 /**
  *  @brief L₂ (Euclidean) distance: √Σ(aᵢ − bᵢ)².
- *  @param[in] a First input vector, contiguous and filling whole values.
+ *  @param[in] a First contiguous vector or rank-one scaled tensor view, filling whole values.
  *  @param[in] b Second input vector, of as many dimensions as @p a.
  *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
- *  @return The distance, or @c unexpected_dimensions_k when the vectors differ in length, either is
- *      strided, ends mid-value or is a tensor of another rank than one.
+ *  @return The distance, or zero for two empty vectors. Unequal lengths, incomplete values,
+ *      unpacked planes and tensors of another rank return @c unexpected_dimensions_k.
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
@@ -37,17 +35,8 @@ template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename val
           nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a, a_vector_of<value_type_> auto const &b,
                                                              stream<vendor_> const &stream = {}) noexcept {
-    using result_t = typename value_type_::euclidean_result_t;
-    auto const [a_values, a_status] = values_of<value_type_ const>(a);
-    auto const [b_values, b_status] = values_of<value_type_ const>(b);
-    if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size())
-        return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&a_values, &b_values, &stream](auto kernel) {
-        result_t result {};
-        status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
-                                                             a_values.size() * dimensions_per_value<value_type_>(),
-                                                             &result.raw_, stream.capabilities(), stream.get()));
-        return expected<result_t> {result, status};
+    auto const call = [&a, &b, &stream](auto kernel) {
+        return invoke_pairwise_<value_type_, typename value_type_::euclidean_result_t>(a, b, kernel, stream);
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_euclidean_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_euclidean_f32_best);
@@ -57,6 +46,12 @@ expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a, a
     else if constexpr (std::is_same_v<value_type_, e5m2_t>) return call(nk_euclidean_e5m2_best);
     else if constexpr (std::is_same_v<value_type_, e2m3_t>) return call(nk_euclidean_e2m3_best);
     else if constexpr (std::is_same_v<value_type_, e3m2_t>) return call(nk_euclidean_e3m2_best);
+    else if constexpr (std::is_same_v<value_type_, nvfp4_t>) return call(nk_euclidean_nvfp4_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp4_t>) return call(nk_euclidean_mxfp4_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp6e2m3_t>) return call(nk_euclidean_mxfp6e2m3_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp6e3m2_t>) return call(nk_euclidean_mxfp6e3m2_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp8e4m3_t>) return call(nk_euclidean_mxfp8e4m3_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp8e5m2_t>) return call(nk_euclidean_mxfp8e5m2_best);
     else if constexpr (std::is_same_v<value_type_, i8_t>) return call(nk_euclidean_i8_best);
     else if constexpr (std::is_same_v<value_type_, u8_t>) return call(nk_euclidean_u8_best);
     else if constexpr (std::is_same_v<value_type_, i4x2_t>) return call(nk_euclidean_i4_best);
@@ -66,10 +61,11 @@ expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a, a
 
 /**
  *  @brief Squared L₂ distance: Σ(aᵢ − bᵢ)².
- *  @param[in] a First input vector, contiguous and filling whole values.
+ *  @param[in] a First contiguous vector or rank-one scaled tensor view, filling whole values.
  *  @param[in] b Second input vector, of as many dimensions as @p a.
  *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return The distance, refusing like @c euclidean.
+ *  @note E2M1 dimensions fill pairs and U1 bits fill octets.
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
@@ -78,17 +74,8 @@ template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename val
 expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &a,
                                                                  a_vector_of<value_type_> auto const &b,
                                                                  stream<vendor_> const &stream = {}) noexcept {
-    using result_t = typename value_type_::sqeuclidean_result_t;
-    auto const [a_values, a_status] = values_of<value_type_ const>(a);
-    auto const [b_values, b_status] = values_of<value_type_ const>(b);
-    if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size())
-        return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&a_values, &b_values, &stream](auto kernel) {
-        result_t result {};
-        status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
-                                                             a_values.size() * dimensions_per_value<value_type_>(),
-                                                             &result.raw_, stream.capabilities(), stream.get()));
-        return expected<result_t> {result, status};
+    auto const call = [&a, &b, &stream](auto kernel) {
+        return invoke_pairwise_<value_type_, typename value_type_::sqeuclidean_result_t>(a, b, kernel, stream);
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_sqeuclidean_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_sqeuclidean_f32_best);
@@ -99,6 +86,12 @@ expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &
     else if constexpr (std::is_same_v<value_type_, e2m3_t>) return call(nk_sqeuclidean_e2m3_best);
     else if constexpr (std::is_same_v<value_type_, e3m2_t>) return call(nk_sqeuclidean_e3m2_best);
     else if constexpr (std::is_same_v<value_type_, e2m1x2_t>) return call(nk_sqeuclidean_e2m1_best);
+    else if constexpr (std::is_same_v<value_type_, nvfp4_t>) return call(nk_sqeuclidean_nvfp4_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp4_t>) return call(nk_sqeuclidean_mxfp4_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp6e2m3_t>) return call(nk_sqeuclidean_mxfp6e2m3_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp6e3m2_t>) return call(nk_sqeuclidean_mxfp6e3m2_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp8e4m3_t>) return call(nk_sqeuclidean_mxfp8e4m3_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp8e5m2_t>) return call(nk_sqeuclidean_mxfp8e5m2_best);
     else if constexpr (std::is_same_v<value_type_, i8_t>) return call(nk_sqeuclidean_i8_best);
     else if constexpr (std::is_same_v<value_type_, u8_t>) return call(nk_sqeuclidean_u8_best);
     else if constexpr (std::is_same_v<value_type_, i4x2_t>) return call(nk_sqeuclidean_i4_best);
@@ -109,7 +102,7 @@ expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &
 
 /**
  *  @brief Angular (cosine) distance: 1 − ⟨a,b⟩ / (‖a‖ × ‖b‖).
- *  @param[in] a First input vector, contiguous and filling whole values.
+ *  @param[in] a First contiguous vector or rank-one scaled tensor view, filling whole values.
  *  @param[in] b Second input vector, of as many dimensions as @p a.
  *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return The distance, refusing like @c euclidean.
@@ -120,17 +113,8 @@ template <typename dtype_ = void, a_vector_operand<dtype_> a_type_, typename val
           nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<typename value_type_::angular_result_t> angular(a_type_ const &a, a_vector_of<value_type_> auto const &b,
                                                          stream<vendor_> const &stream = {}) noexcept {
-    using result_t = typename value_type_::angular_result_t;
-    auto const [a_values, a_status] = values_of<value_type_ const>(a);
-    auto const [b_values, b_status] = values_of<value_type_ const>(b);
-    if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size())
-        return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&a_values, &b_values, &stream](auto kernel) {
-        result_t result {};
-        status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
-                                                             a_values.size() * dimensions_per_value<value_type_>(),
-                                                             &result.raw_, stream.capabilities(), stream.get()));
-        return expected<result_t> {result, status};
+    auto const call = [&a, &b, &stream](auto kernel) {
+        return invoke_pairwise_<value_type_, typename value_type_::angular_result_t>(a, b, kernel, stream);
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_angular_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_angular_f32_best);
@@ -140,6 +124,12 @@ expected<typename value_type_::angular_result_t> angular(a_type_ const &a, a_vec
     else if constexpr (std::is_same_v<value_type_, e5m2_t>) return call(nk_angular_e5m2_best);
     else if constexpr (std::is_same_v<value_type_, e2m3_t>) return call(nk_angular_e2m3_best);
     else if constexpr (std::is_same_v<value_type_, e3m2_t>) return call(nk_angular_e3m2_best);
+    else if constexpr (std::is_same_v<value_type_, nvfp4_t>) return call(nk_angular_nvfp4_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp4_t>) return call(nk_angular_mxfp4_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp6e2m3_t>) return call(nk_angular_mxfp6e2m3_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp6e3m2_t>) return call(nk_angular_mxfp6e3m2_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp8e4m3_t>) return call(nk_angular_mxfp8e4m3_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp8e5m2_t>) return call(nk_angular_mxfp8e5m2_best);
     else if constexpr (std::is_same_v<value_type_, i8_t>) return call(nk_angular_i8_best);
     else if constexpr (std::is_same_v<value_type_, u8_t>) return call(nk_angular_u8_best);
     else if constexpr (std::is_same_v<value_type_, i4x2_t>) return call(nk_angular_i4_best);
