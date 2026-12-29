@@ -70,19 +70,19 @@ interface EmscriptenModule {
 
 /** A pointer or an `nk_size_t`, both pointer-width, as raw C functions take them: number in
  *  wasm32, bigint in wasm64. */
-type WasmWord = number | bigint;
+type WASMWord = number | bigint;
 
 let Module: EmscriptenModule | null = null;
 
-/** Bytes in a pointer or an `nk_size_t`: 4 in wasm32 and 8 in memory64, set in {@link initWasm}.
+/** Bytes in a pointer or an `nk_size_t`: 4 in wasm32 and 8 in memory64, set in {@link initWASM}.
  *
  *  In memory64 mode, Emscripten wraps `_malloc`/`_free` to accept and return a plain number, but
  *  raw C function exports take both pointers and sizes as BigInt, an i64. */
 let wasmWordBytes = 4;
 
 /** Pre-allocated 8-byte result buffer for f64, f32, i32 and u32, allocated once in
- *  {@link initWasm}. It is always a plain number from the Emscripten-wrapped `_malloc`, converted
- *  to `WasmWord` for C calls. */
+ *  {@link initWASM}. It is always a plain number from the Emscripten-wrapped `_malloc`, converted
+ *  to `WASMWord` for C calls. */
 let resultPtr: number = 0;
 
 /** Heap views, created from the `wasmMemory` buffer. */
@@ -97,7 +97,7 @@ const heapBuffers = new WeakSet<ArrayBuffer>();
 
 /** The initialized module, with the heap views current. */
 function requireModule(): EmscriptenModule {
-  if (!Module) throw new Error('WASM module not initialized. Call initWasm() first.');
+  if (!Module) throw new Error('WASM module not initialized. Call initWASM() first.');
   const buffer = Module.wasmMemory.buffer;
   if (HEAPU8?.buffer === buffer) return Module;
   heapBuffers.add(buffer);
@@ -123,12 +123,12 @@ const cpus: bigint = (1n << 48n) - 1n;
 
 /** Convert a pointer, e.g. from `_malloc` or `byteOffset`, or a size to the word raw C function
  *  exports take. */
-function toWasmWord(n: number): WasmWord {
+function toWASMWord(n: number): WASMWord {
   return wasmWordBytes === 8 ? BigInt(n) : n;
 }
 
 /** Read the `nk_size_t` a C function wrote at heap offset `ptr`. */
-function readWasmWord(ptr: number): number {
+function readWASMWord(ptr: number): number {
   const buffer = requireModule().wasmMemory.buffer;
   const view = new DataView(buffer, ptr, wasmWordBytes);
   return wasmWordBytes === 8 ? Number(view.getBigUint64(0, true)) : view.getUint32(0, true);
@@ -164,7 +164,7 @@ function castToF32(bits: number, dtype: DType): number {
   const module = requireModule(), word = resultPtr / 4;
   HEAPU32[word] = bits;
   checkStatus(module._nk_cast_best(
-    toWasmWord(resultPtr), dtype, toWasmWord(resultPtr + 4), DType.F32, toWasmWord(1), cpus, toWasmWord(0)));
+    toWASMWord(resultPtr), dtype, toWASMWord(resultPtr + 4), DType.F32, toWASMWord(1), cpus, toWASMWord(0)));
   return HEAPF32[word + 1];
 }
 
@@ -174,14 +174,14 @@ function castFromF32(value: number, dtype: DType): number {
   HEAPF32[word] = value;
   HEAPU32[word + 1] = 0;
   checkStatus(module._nk_cast_best(
-    toWasmWord(resultPtr), DType.F32, toWasmWord(resultPtr + 4), dtype, toWasmWord(1), cpus, toWasmWord(0)));
+    toWASMWord(resultPtr), DType.F32, toWASMWord(resultPtr + 4), dtype, toWASMWord(1), cpus, toWASMWord(0)));
   return HEAPU32[word + 1];
 }
 
 /** Runs a C query writing one `nk_capability_t` through its pointer argument, and returns it. */
 function queryCapabilities(fnName: string): bigint {
   const module = requireModule();
-  checkStatus(module[fnName](toWasmWord(resultPtr)));
+  checkStatus(module[fnName](toWASMWord(resultPtr)));
   return new DataView(module.wasmMemory.buffer).getBigUint64(resultPtr, true);
 }
 
@@ -189,7 +189,7 @@ function queryCapabilities(fnName: string): bigint {
  *  Initializes the WASM backend with an Emscripten module instance.
  *  @param wasmModule - The Emscripten-compiled WASM module to use.
  */
-export function initWasm(wasmModule: EmscriptenModule): void {
+export function initWASM(wasmModule: EmscriptenModule): void {
   Module = wasmModule;
 
   // Only a memory64 export accepts BigInt for every pointer and size; a wasm32 one throws on them.
@@ -211,7 +211,7 @@ export function initWasm(wasmModule: EmscriptenModule): void {
   const namePtr = allocate(1024);
   let gpus = 0n;
   for (let bit = 1n; bit <= any; bit <<= 1n) {
-    const length = Number(wasmModule._nk_capabilities_name(bit, toWasmWord(namePtr), toWasmWord(1024)));
+    const length = Number(wasmModule._nk_capabilities_name(bit, toWASMWord(namePtr), toWASMWord(1024)));
     if (!length) continue;
     names[String.fromCharCode(...HEAPU8.subarray(namePtr, namePtr + length))] = bit;
     if (bit > cpus) gpus |= bit;
@@ -301,7 +301,7 @@ function pairwise(metric: string, dtype: DType, resultType: ResultType, a: Tenso
   try {
     if (!isOnHeapA) aOff = allocAndCopy(a.buffer, a.byteOffset, a.byteLength);
     if (!isOnHeapB) bOff = allocAndCopy(b.buffer, b.byteOffset, b.byteLength);
-    checkStatus(kernel(toWasmWord(aOff), toWasmWord(bOff), toWasmWord(dimensions), toWasmWord(resultPtr), cpus, toWasmWord(0)));
+    checkStatus(kernel(toWASMWord(aOff), toWASMWord(bOff), toWASMWord(dimensions), toWASMWord(resultPtr), cpus, toWASMWord(0)));
     return readResult(resultPtr, resultType);
   } finally {
     // _free is Emscripten-wrapped: always takes number
@@ -455,8 +455,22 @@ export class Device {
   }
 }
 
+/** Where a call runs. A WebAssembly module runs it on the calling thread, whatever the count. */
+export class Stream {
+  private constructor(readonly threads: number) {}
+
+  /**
+   *  A CPU stream over the most threads a call may use.
+   *  @param threads - How many, where 0 is every core the module runs on, one.
+   */
+  static cpu(threads: number = 0): Stream {
+    if (threads >>> 0 !== threads) throw new RangeError(`Invalid thread count: ${threads}`);
+    return new Stream(threads || 1);
+  }
+}
+
 /** Lowercase capability names, like `v128` or `ampere`, mapped to their bits, and the `cpus`,
- *  `gpus` and `any` groups to theirs, by {@link initWasm}. */
+ *  `gpus` and `any` groups to theirs, by {@link initWASM}. */
 export let Capability: Readonly<Record<string, bigint>>;
 
 /** `FinalizationRegistry` for {@link DotsPackedMatrix} cleanup, from ES2021 and Node 14. */
@@ -524,15 +538,15 @@ function allocAndCopyMatrix(matrix: Matrix): number {
  *  @param dtype - Element dtype of the source matrix.
  *  @returns The byte count of the packed buffer.
  */
-export function dotsPackedSize(columns: number, depth: number, dtype: DType): number {
+export function dotsPackSize(columns: number, depth: number, dtype: DType): number {
   const module = requireModule();
 
   const kernel = requireKernel(`_nk_dots_pack_size_${dtypeToString(dtype)}_best`);
   // The record holds a host and a device shape of three words each
   const packSizePtr = allocate(6 * wasmWordBytes);
   try {
-    checkStatus(kernel(toWasmWord(columns), toWasmWord(depth), toWasmWord(packSizePtr), cpus));
-    return readWasmWord(packSizePtr + 3 * wasmWordBytes);
+    checkStatus(kernel(toWASMWord(columns), toWASMWord(depth), toWASMWord(packSizePtr), cpus));
+    return readWASMWord(packSizePtr + 3 * wasmWordBytes);
   } finally {
     module._free(packSizePtr);
   }
@@ -547,8 +561,8 @@ function dotsPackedShape(packed: DotsPackedMatrix): DotsPackedShape {
   const pointer = packedPointer(packed);
   const outPtr = allocate(2 * wasmWordBytes);
   try {
-    checkStatus(kernel(toWasmWord(pointer), toWasmWord(outPtr), toWasmWord(outPtr + wasmWordBytes), cpus, toWasmWord(0)));
-    return { columns: readWasmWord(outPtr), depth: readWasmWord(outPtr + wasmWordBytes) };
+    checkStatus(kernel(toWASMWord(pointer), toWASMWord(outPtr), toWASMWord(outPtr + wasmWordBytes), cpus, toWASMWord(0)));
+    return { columns: readWASMWord(outPtr), depth: readWASMWord(outPtr + wasmWordBytes) };
   } finally {
     module._free(outPtr);
   }
@@ -560,18 +574,18 @@ function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: nu
 
   const kernel = requireKernel(`_nk_${packPrefix}_${dtypeToString(matrix.dtype)}_best`);
 
-  const packed = new DotsPackedMatrix(dotsPackedSize(columns, depth, matrix.dtype), matrix.dtype);
+  const packed = new DotsPackedMatrix(dotsPackSize(columns, depth, matrix.dtype), matrix.dtype);
   let matrixPtr = 0;
 
   try {
     matrixPtr = allocAndCopyMatrix(matrix);
     checkStatus(kernel(
-      toWasmWord(matrixPtr),
-      toWasmWord(columns), toWasmWord(depth),
-      toWasmWord(matrix.rowStride),
-      toWasmWord(packedPointer(packed)),
-      toWasmWord(0), toWasmWord(columns),
-      cpus, toWasmWord(0),
+      toWASMWord(matrixPtr),
+      toWASMWord(columns), toWASMWord(depth),
+      toWASMWord(matrix.rowStride),
+      toWASMWord(packedPointer(packed)),
+      toWASMWord(0), toWASMWord(columns),
+      cpus, toWASMWord(0),
     ));
   } catch (error) {
     packed.dispose();
@@ -586,9 +600,10 @@ function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: nu
 /**
  *  Packs a Matrix for use with packed GEMM-like operations, such as `dotsPacked`.
  *  @param matrix - The matrix to pack, __[rows,columns]__ shaped.
- *  @returns The packed matrix, sized via `dotsPackedSize`.
+ *  @param options - Optional CPU `stream` whose threads share the call.
+ *  @returns The packed matrix, sized via `dotsPackSize`.
  */
-export function dotsPack(matrix: Matrix): DotsPackedMatrix {
+export function dotsPack(matrix: Matrix, options?: { stream?: Stream }): DotsPackedMatrix {
   return wasmPack('dots_pack', matrix, matrix.rows, matrix.columns);
 }
 
@@ -596,9 +611,10 @@ export function dotsPack(matrix: Matrix): DotsPackedMatrix {
  *  Packs the transpose of a Matrix into the layout `dotsPack` writes for it, without a copy, like
  *  a weight W of y = x @ W.T for `dotsPackedGradients`.
  *  @param matrix - The matrix whose transpose to pack, __[depth,columns]__ shaped.
- *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackedSize`.
+ *  @param options - Optional CPU `stream` whose threads share the call.
+ *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackSize`.
  */
-export function dotsPackTransposed(matrix: Matrix): DotsPackedMatrix {
+export function dotsPackTransposed(matrix: Matrix, options?: { stream?: Stream }): DotsPackedMatrix {
   return wasmPack('dots_pack_transposed', matrix, matrix.columns, matrix.rows);
 }
 
@@ -609,7 +625,7 @@ function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matr
   out ??= new Matrix(a.rows, packed.shape.columns, outDType);
   if (packed.dtype !== a.dtype || out.dtype !== outDType || out.rows !== a.rows)
     throw new Error('Incompatible packed matrix dtype or output shape');
-  if (packed.byteLength < dotsPackedSize(out.columns, a.columns, packed.dtype))
+  if (packed.byteLength < dotsPackSize(out.columns, a.columns, packed.dtype))
     throw new RangeError('Packed buffer is too short');
 
   const kernel = requireKernel(`_nk_${metricPrefix}_${dtypeToString(a.dtype)}_best`);
@@ -623,11 +639,11 @@ function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matr
     // Copied in, as the kernels leave the padding and the rows out of range untouched
     resultPtr = allocAndCopyMatrix(out);
     checkStatus(kernel(
-      toWasmWord(aPtr), toWasmWord(pointer), toWasmWord(resultPtr),
-      toWasmWord(a.rows), toWasmWord(out.columns), toWasmWord(a.columns),
-      toWasmWord(a.rowStride), toWasmWord(out.rowStride),
-      toWasmWord(0), toWasmWord(0), // workspace, workspace_bytes: the CPU path takes no scratch
-      cpus, toWasmWord(0),
+      toWASMWord(aPtr), toWASMWord(pointer), toWASMWord(resultPtr),
+      toWASMWord(a.rows), toWASMWord(out.columns), toWASMWord(a.columns),
+      toWASMWord(a.rowStride), toWASMWord(out.rowStride),
+      toWASMWord(0), toWASMWord(0), // workspace, workspace_bytes: the CPU path takes no scratch
+      cpus, toWASMWord(0),
     ));
 
     // Copy result back
@@ -659,13 +675,13 @@ function wasmSymmetricOperation(metricPrefix: string, family: KernelFamily, vect
     // Copied in, as the kernels leave the padding and the rows out of range untouched
     resultPtr = allocAndCopyMatrix(out);
     checkStatus(kernel(
-      toWasmWord(vectorsPtr),
-      toWasmWord(vectors.rows), toWasmWord(vectors.columns),
-      toWasmWord(vectors.rowStride),
-      toWasmWord(resultPtr), toWasmWord(out.rowStride),
-      toWasmWord(rowsBegin), toWasmWord(resolvedRowsEnd),
-      toWasmWord(0), toWasmWord(0), // workspace, workspace_bytes: the CPU path takes no scratch
-      cpus, toWasmWord(0),
+      toWASMWord(vectorsPtr),
+      toWASMWord(vectors.rows), toWASMWord(vectors.columns),
+      toWASMWord(vectors.rowStride),
+      toWASMWord(resultPtr), toWASMWord(out.rowStride),
+      toWASMWord(rowsBegin), toWASMWord(resolvedRowsEnd),
+      toWASMWord(0), toWASMWord(0), // workspace, workspace_bytes: the CPU path takes no scratch
+      cpus, toWASMWord(0),
     ));
 
     // Copy result back
@@ -684,9 +700,10 @@ function wasmSymmetricOperation(metricPrefix: string, family: KernelFamily, vect
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
  *  @param packed - The packed matrix produced by `dotsPack`.
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
+ *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function dotsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
+export function dotsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix, options?: { stream?: Stream }): Matrix {
   return wasmPackedOperation('dots_packed', 'dots', a, packed, out);
 }
 
@@ -699,9 +716,10 @@ export function dotsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): M
  *  @param cGradient - The float32 gradient of `c`, __[rows,columns]__ shaped.
  *  @param out - Optional float32 outputs, `aGradient` __[rows,depth]__ and `bGradient`
  *      __[columns,depth]__.
+ *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The gradients of `a` and `b`: the given ones, otherwise newly allocated Matrices.
  */
-export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cGradient: Matrix, out?: { aGradient?: Matrix; bGradient?: Matrix }): { aGradient: Matrix; bGradient: Matrix } {
+export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cGradient: Matrix, out?: { aGradient?: Matrix; bGradient?: Matrix }, options?: { stream?: Stream }): { aGradient: Matrix; bGradient: Matrix } {
   const module = requireModule();
   const { columns: depth, depth: columns } = bTransposed.shape;
   if (a.dtype !== bTransposed.dtype || a.columns !== depth) {
@@ -732,30 +750,30 @@ export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cG
     const workspaceRecordPtr = own(allocate(6 * wasmWordBytes));
     for (let row = 0; row < rows; ++row)
       checkStatus(module._nk_cast_best(
-        toWasmWord(cGradientPtr + row * cGradient.rowStride), DType.F32,
-        toWasmWord(narrowedPtr + row * narrowedStride), a.dtype,
-        toWasmWord(columns), cpus, toWasmWord(0),
+        toWASMWord(cGradientPtr + row * cGradient.rowStride), DType.F32,
+        toWASMWord(narrowedPtr + row * narrowedStride), a.dtype,
+        toWASMWord(columns), cpus, toWASMWord(0),
       ));
     checkStatus(dotsFn(
-      toWasmWord(narrowedPtr), toWasmWord(packedPtr), toWasmWord(aGradientPtr),
-      toWasmWord(rows), toWasmWord(depth), toWasmWord(columns),
-      toWasmWord(narrowedStride), toWasmWord(outputRowBytes),
-      toWasmWord(0), toWasmWord(0), // workspace, workspace_bytes: the CPU path takes no scratch
-      cpus, toWasmWord(0),
+      toWASMWord(narrowedPtr), toWASMWord(packedPtr), toWASMWord(aGradientPtr),
+      toWASMWord(rows), toWASMWord(depth), toWASMWord(columns),
+      toWASMWord(narrowedStride), toWASMWord(outputRowBytes),
+      toWASMWord(0), toWASMWord(0), // workspace, workspace_bytes: the CPU path takes no scratch
+      cpus, toWASMWord(0),
     ));
     checkStatus(workspaceFn(
-      toWasmWord(rows), toWasmWord(columns), toWasmWord(depth), toWasmWord(workspaceRecordPtr), cpus, toWasmWord(0),
+      toWASMWord(rows), toWASMWord(columns), toWASMWord(depth), toWASMWord(workspaceRecordPtr), cpus, toWASMWord(0),
     ));
-    const workspaceBytes = readWasmWord(workspaceRecordPtr + 3 * wasmWordBytes), workspaceAlignment = 64;
+    const workspaceBytes = readWASMWord(workspaceRecordPtr + 3 * wasmWordBytes), workspaceAlignment = 64;
     const workspacePtr = workspaceBytes
       ? Math.ceil(own(allocate(workspaceBytes + workspaceAlignment - 1)) / workspaceAlignment) * workspaceAlignment
       : 0;
     checkStatus(gradientsFn(
-      toWasmWord(cGradientPtr), toWasmWord(aPtr), toWasmWord(bGradientPtr),
-      toWasmWord(rows), toWasmWord(columns), toWasmWord(depth),
-      toWasmWord(cGradient.rowStride), toWasmWord(a.rowStride), toWasmWord(outputRowBytes),
-      toWasmWord(workspacePtr), toWasmWord(workspaceBytes),
-      cpus, toWasmWord(0),
+      toWASMWord(cGradientPtr), toWASMWord(aPtr), toWASMWord(bGradientPtr),
+      toWASMWord(rows), toWASMWord(columns), toWASMWord(depth),
+      toWASMWord(cGradient.rowStride), toWASMWord(a.rowStride), toWASMWord(outputRowBytes),
+      toWASMWord(workspacePtr), toWASMWord(workspaceBytes),
+      cpus, toWASMWord(0),
     ));
     for (const [target, sourcePtr, count] of [[aGradient, aGradientPtr, rows], [bGradient, bGradientPtr, columns]] as const)
       for (let row = 0; row < count; ++row)
@@ -772,9 +790,10 @@ export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cG
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
  *  @param packed - The packed matrix produced by `dotsPack`.
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
+ *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function angularsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
+export function angularsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix, options?: { stream?: Stream }): Matrix {
   return wasmPackedOperation('angulars_packed', 'angulars', a, packed, out);
 }
 
@@ -783,9 +802,10 @@ export function angularsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
  *  @param packed - The packed matrix produced by `dotsPack`.
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
+ *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function euclideansPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
+export function euclideansPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix, options?: { stream?: Stream }): Matrix {
   return wasmPackedOperation('euclideans_packed', 'euclideans', a, packed, out);
 }
 
@@ -794,10 +814,11 @@ export function euclideansPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matr
  *  @param vectors - The matrix of vectors, __[rows,columns]__ shaped.
  *  @param out - Optional output matrix to write into, __[vectors.rows,vectors.rows]__ shaped.
  *  @param options - Optional row range: `rowsBegin` and `rowsEnd` restrict which rows of the
- *      symmetric matrix are computed, defaulting to all rows.
+ *      symmetric matrix are computed, defaulting to all rows. A CPU `stream` shares the call
+ *      between its threads.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function dotsSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number }): Matrix {
+export function dotsSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number; stream?: Stream }): Matrix {
   return wasmSymmetricOperation('dots_symmetric', 'dots', vectors, out, options?.rowsBegin ?? 0, options?.rowsEnd);
 }
 
@@ -806,10 +827,11 @@ export function dotsSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBeg
  *  @param vectors - The matrix of vectors, __[rows,columns]__ shaped.
  *  @param out - Optional output matrix to write into, __[vectors.rows,vectors.rows]__ shaped.
  *  @param options - Optional row range: `rowsBegin` and `rowsEnd` restrict which rows of the
- *      symmetric matrix are computed, defaulting to all rows.
+ *      symmetric matrix are computed, defaulting to all rows. A CPU `stream` shares the call
+ *      between its threads.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function angularsSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number }): Matrix {
+export function angularsSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number; stream?: Stream }): Matrix {
   return wasmSymmetricOperation('angulars_symmetric', 'angulars', vectors, out, options?.rowsBegin ?? 0, options?.rowsEnd);
 }
 
@@ -818,9 +840,10 @@ export function angularsSymmetric(vectors: Matrix, out?: Matrix, options?: { row
  *  @param vectors - The matrix of vectors, __[rows,columns]__ shaped.
  *  @param out - Optional output matrix to write into, __[vectors.rows,vectors.rows]__ shaped.
  *  @param options - Optional row range: `rowsBegin` and `rowsEnd` restrict which rows of the
- *      symmetric matrix are computed, defaulting to all rows.
+ *      symmetric matrix are computed, defaulting to all rows. A CPU `stream` shares the call
+ *      between its threads.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function euclideansSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number }): Matrix {
+export function euclideansSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number; stream?: Stream }): Matrix {
   return wasmSymmetricOperation('euclideans_symmetric', 'euclideans', vectors, out, options?.rowsBegin ?? 0, options?.rowsEnd);
 }

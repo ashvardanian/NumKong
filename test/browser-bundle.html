@@ -145,7 +145,7 @@
     });
 
     test("capability detection", () => {
-      const caps = numkong.Device.cpu().capabilitiesEnabled();
+      const caps = numkong.Device.cpu.capabilitiesEnabled;
       if (typeof caps !== "bigint") throw new Error("should return bigint");
       if (!(caps & numkong.Capability.serial))
         throw new Error("serial should be enabled");

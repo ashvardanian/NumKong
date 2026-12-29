@@ -371,14 +371,14 @@ def test_shapes_threads_match_serial(capabilities, kind: str, threads: int, np_r
     b_clouds = [random_cloud(np_rng, points) for points in (8, 0, 6)]
     serial_a, serial_b = nk.shapes_pack(*concatenated(*a_clouds)), nk.shapes_pack(*concatenated(*b_clouds))
     parallel_a, parallel_b = (
-        nk.shapes_pack(*concatenated(*a_clouds), threads=threads),
-        nk.shapes_pack(*concatenated(*b_clouds), threads=threads),
+        nk.shapes_pack(*concatenated(*a_clouds), stream=nk.Stream.cpu(threads)),
+        nk.shapes_pack(*concatenated(*b_clouds), stream=nk.Stream.cpu(threads)),
     )
     assert_allclose(np.asarray(parallel_a.frames), np.asarray(serial_a.frames))
     serial_rotations, parallel_rotations = rotations_buffer(serial_a, serial_b), rotations_buffer(serial_a, serial_b)
     serial = KINDS[kind](serial_a, serial_b, rotations=serial_rotations, capabilities=capabilities)
     parallel = KINDS[kind](
-        parallel_a, parallel_b, rotations=parallel_rotations, threads=threads, capabilities=capabilities
+        parallel_a, parallel_b, rotations=parallel_rotations, stream=nk.Stream.cpu(threads), capabilities=capabilities
     )
     assert_allclose(np.asarray(parallel), np.asarray(serial))
     assert_allclose(parallel_rotations, serial_rotations)
@@ -793,17 +793,19 @@ def test_workspace_matches_the_allocated_one(capabilities, kind: str, threads: i
     a = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, size) for size in (9, 21, 14, 7)]), dtype="float32")
     b = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, size) for size in (17, 11)]), dtype="float32")
     packed = getattr(nk, f"{kind}_packed")
-    record = getattr(nk, f"{kind}_packed_workspace")(a, b, threads=threads, capabilities=capabilities)
+    record = getattr(nk, f"{kind}_packed_workspace")(a, b, stream=nk.Stream.cpu(threads), capabilities=capabilities)
     assert isinstance(record, nk.Workspace)
-    expected = np.asarray(packed(a, b, threads=threads, capabilities=capabilities))
+    expected = np.asarray(packed(a, b, stream=nk.Stream.cpu(threads), capabilities=capabilities))
     for size in (record.device.smallest_bytes, record.device.fastest_bytes):
         workspace = np.zeros(size, dtype=np.uint8)
-        distances = np.asarray(packed(a, b, workspace=workspace, threads=threads, capabilities=capabilities))
+        distances = np.asarray(
+            packed(a, b, workspace=workspace, stream=nk.Stream.cpu(threads), capabilities=capabilities)
+        )
         assert_allclose(distances, expected)
     if record.device.smallest_bytes:
         short = np.zeros(record.device.smallest_bytes - 1, dtype=np.uint8)
         with pytest.raises(ValueError, match="workspace needs at least"):
-            packed(a, b, workspace=short, threads=threads, capabilities=capabilities)
+            packed(a, b, workspace=short, stream=nk.Stream.cpu(threads), capabilities=capabilities)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

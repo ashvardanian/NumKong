@@ -10,17 +10,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert";
-import build from "node-gyp-build";
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import * as numkong from "numkong";
 import { Random, streamKey } from "./random.mjs";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const builddir = path.join(__dirname, ".."); // Root directory where binding.gyp is
-
-/** NumKong native addon. */
-const numkong = build(builddir);
 
 /** DTypes that need an explicit dtype argument, as the TypedArray type does not reveal them. */
 const CUSTOM_DTYPES = new Set(["bf16", "f16", "e5m2", "e4m3", "e3m2", "e2m3"]);

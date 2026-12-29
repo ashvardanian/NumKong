@@ -434,7 +434,15 @@ napi_value api_cast(napi_env env, napi_callback_info info) {
 
 #pragma region Packed API
 
-/** Query packed buffer byte count, dotsPackedSize(columns, depth, dtype) → number. */
+/** Processors this process may run on, what @c Stream.cpu(0) stands for. */
+static napi_value api_concurrency(napi_env env, napi_callback_info info) {
+    nk_unused_(info);
+    napi_value result;
+    if (napi_create_int64(env, (int64_t)nk_parallel_concurrency(), &result) != napi_ok) return NULL;
+    return result;
+}
+
+/** Query packed buffer byte count, dotsPackSize(columns, depth, dtype) → number. */
 static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
     size_t argc = 3;
     napi_value args[3];
@@ -442,7 +450,7 @@ static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
     if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 3 ||
         napi_get_value_uint32(env, args[0], &columns) != napi_ok ||
         napi_get_value_uint32(env, args[1], &depth) != napi_ok) {
-        napi_throw_error(env, NULL, "dotsPackedSize requires 3 arguments: (columns, depth, dtype)");
+        napi_throw_error(env, NULL, "dotsPackSize requires 3 arguments: (columns, depth, dtype)");
         return NULL;
     }
 
@@ -468,20 +476,21 @@ static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
 /** Packs matrix B, or with @c nk_kernel_dots_pack_transposed_k its transpose read as depth rows
  *  of columns values, returning a packed ArrayBuffer for dotsPacked, angularsPacked, or
  *  euclideansPacked:
- *  dotsPack(data, columns, depth, stride, dtype) → ArrayBuffer. */
+ *  dotsPack(data, columns, depth, stride, dtype, threads) → ArrayBuffer. */
 static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk_kernel_kind_t pack_kind) {
-    size_t argc = 5;
-    napi_value args[5];
+    size_t argc = 6;
+    napi_value args[6];
     void *data;
     size_t data_len;
     napi_typedarray_type arr_type;
-    uint32_t columns, depth, stride;
-    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 5 ||
+    uint32_t columns, depth, stride, threads;
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 6 ||
         napi_get_typedarray_info(env, args[0], &arr_type, &data_len, &data, NULL, NULL) != napi_ok ||
         napi_get_value_uint32(env, args[1], &columns) != napi_ok ||
         napi_get_value_uint32(env, args[2], &depth) != napi_ok ||
-        napi_get_value_uint32(env, args[3], &stride) != napi_ok) {
-        napi_throw_error(env, NULL, "Packing requires 5 arguments: (data, columns, depth, stride, dtype)");
+        napi_get_value_uint32(env, args[3], &stride) != napi_ok ||
+        napi_get_value_uint32(env, args[5], &threads) != napi_ok) {
+        napi_throw_error(env, NULL, "Packing requires 6 arguments: (data, columns, depth, stride, dtype, threads)");
         return NULL;
     }
 
@@ -510,11 +519,14 @@ static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk
         return NULL;
     }
 
-    if (!check_status(env, pack_fn(data, (nk_size_t)columns, (nk_size_t)depth, (nk_size_t)stride, packed_data,
-                                   (nk_size_t)0, (nk_size_t)columns, NULL)))
-        return NULL;
-
-    return arraybuffer;
+    nk_dots_pack_task_t const task = {.kernel = pack_fn,
+                                      .b = data,
+                                      .columns = columns,
+                                      .depth = depth,
+                                      .b_stride = stride,
+                                      .b_packed = packed_data,
+                                      .threads = threads};
+    return check_status(env, nk_parallel_dots_pack(&task)) ? arraybuffer : NULL;
 }
 
 /** Reads the sizes back from a pack's header:
@@ -571,28 +583,29 @@ static napi_value api_dots_pack_transposed(napi_env env, napi_callback_info info
  *
  *  @code{.ts}
  *  (a: TypedArray, packed: ArrayBuffer, result: TypedArray, rows: number, columns: number,
- *      depth: number, aStride: number, resultStride: number, dtype: DType, threads?: number)
+ *      depth: number, aStride: number, resultStride: number, dtype: DType, threads: number)
  *  @endcode
  */
 static napi_value api_packed_common(napi_env env, napi_callback_info info, nk_kernel_kind_t kernel_kind) {
     size_t argc = 10;
     napi_value args[10];
-    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc < 9 || argc > 10) {
-        napi_throw_error(env, NULL, "Packed operation requires 9-10 arguments (last is optional threads)");
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 10) {
+        napi_throw_error(env, NULL, "Packed operation requires 10 arguments, in the order numkong.ts passes");
         return NULL;
     }
 
     void *a_data, *result_data;
     size_t a_len, result_len;
     napi_typedarray_type a_type, result_type;
-    uint32_t rows, columns, depth, a_stride, result_stride;
+    uint32_t rows, columns, depth, a_stride, result_stride, threads;
     if (napi_get_typedarray_info(env, args[0], &a_type, &a_len, &a_data, NULL, NULL) != napi_ok ||
         napi_get_typedarray_info(env, args[2], &result_type, &result_len, &result_data, NULL, NULL) != napi_ok ||
         napi_get_value_uint32(env, args[3], &rows) != napi_ok ||
         napi_get_value_uint32(env, args[4], &columns) != napi_ok ||
         napi_get_value_uint32(env, args[5], &depth) != napi_ok ||
         napi_get_value_uint32(env, args[6], &a_stride) != napi_ok ||
-        napi_get_value_uint32(env, args[7], &result_stride) != napi_ok) {
+        napi_get_value_uint32(env, args[7], &result_stride) != napi_ok ||
+        napi_get_value_uint32(env, args[9], &threads) != napi_ok) {
         napi_throw_error(env, NULL, "Packed operation takes typed arrays a and result, then integer sizes");
         return NULL;
     }
@@ -617,12 +630,6 @@ static napi_value api_packed_common(napi_env env, napi_callback_info info, nk_ke
                       nk_find_kernel_punned(kernel_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&kernel, &cap)))
         return NULL;
 
-    uint32_t threads = 1;
-    if (argc == 10 && napi_get_value_uint32(env, args[9], &threads) != napi_ok) {
-        napi_throw_error(env, NULL, "threads must be an integer");
-        return NULL;
-    }
-
     nk_dots_packed_task_t const task = {.kernel = kernel,
                                         .a = a_data,
                                         .b_packed = packed_data,
@@ -631,8 +638,9 @@ static napi_value api_packed_common(napi_env env, napi_callback_info info, nk_ke
                                         .columns = columns,
                                         .depth = depth,
                                         .a_stride = a_stride,
-                                        .c_stride = result_stride};
-    check_status(env, nk_parallel_dots_packed(&task, threads));
+                                        .c_stride = result_stride,
+                                        .threads = threads};
+    check_status(env, nk_parallel_dots_packed(&task));
     return NULL;
 }
 
@@ -649,21 +657,22 @@ static napi_value api_dots_packed(napi_env env, napi_callback_info info) {
  *  @code{.ts}
  *  (a: TypedArray, packed: ArrayBuffer, cGradient: Float32Array, aGradient: Float32Array,
  *      bGradient: Float32Array, rows: number, columns: number, depth: number, aStride: number,
- *      cGradientStride: number, aGradientStride: number, bGradientStride: number, dtype: DType)
+ *      cGradientStride: number, aGradientStride: number, bGradientStride: number, dtype: DType,
+ *      threads: number)
  *  @endcode
  */
 static napi_value api_dots_packed_gradients(napi_env env, napi_callback_info info) {
-    size_t argc = 13;
-    napi_value args[13];
-    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 13) {
-        napi_throw_error(env, NULL, "dotsPackedGradients requires 13 arguments, in the order numkong.ts passes");
+    size_t argc = 14;
+    napi_value args[14];
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 14) {
+        napi_throw_error(env, NULL, "dotsPackedGradients requires 14 arguments, in the order numkong.ts passes");
         return NULL;
     }
 
     void *a_data, *packed_data, *c_gradient_data, *a_gradient_data, *b_gradient_data;
     size_t length;
     napi_typedarray_type array_type;
-    uint32_t rows, columns, depth, a_stride, c_gradient_stride, a_gradient_stride, b_gradient_stride;
+    uint32_t rows, columns, depth, a_stride, c_gradient_stride, a_gradient_stride, b_gradient_stride, threads;
     if (napi_get_typedarray_info(env, args[0], &array_type, &length, &a_data, NULL, NULL) != napi_ok ||
         napi_get_arraybuffer_info(env, args[1], &packed_data, &length) != napi_ok ||
         napi_get_typedarray_info(env, args[2], &array_type, &length, &c_gradient_data, NULL, NULL) != napi_ok ||
@@ -675,7 +684,8 @@ static napi_value api_dots_packed_gradients(napi_env env, napi_callback_info inf
         napi_get_value_uint32(env, args[8], &a_stride) != napi_ok ||
         napi_get_value_uint32(env, args[9], &c_gradient_stride) != napi_ok ||
         napi_get_value_uint32(env, args[10], &a_gradient_stride) != napi_ok ||
-        napi_get_value_uint32(env, args[11], &b_gradient_stride) != napi_ok) {
+        napi_get_value_uint32(env, args[11], &b_gradient_stride) != napi_ok ||
+        napi_get_value_uint32(env, args[13], &threads) != napi_ok) {
         napi_throw_error(env, NULL, "dotsPackedGradients takes typed arrays, an ArrayBuffer pack and integer sizes");
         return NULL;
     }
@@ -686,47 +696,47 @@ static napi_value api_dots_packed_gradients(napi_env env, napi_callback_info inf
         return NULL;
     }
 
-    nk_dots_packed_punned_t a_kernel = NULL;
-    nk_dots_packed_gradients_punned_t b_kernel = NULL;
-    nk_dots_packed_gradients_workspace_punned_t b_workspace_kernel = NULL;
-    nk_capability_t a_capability = 0, b_capability = 0;
+    nk_dots_packed_gradients_task_t task = {
+        .b_transposed_packed = packed_data,
+        .a = a_data,
+        .c_gradient = c_gradient_data,
+        .a_gradient = a_gradient_data,
+        .b_gradient = b_gradient_data,
+        .dtype = dtype,
+        .rows = rows,
+        .columns = columns,
+        .depth = depth,
+        .a_stride = a_stride,
+        .c_gradient_stride = c_gradient_stride,
+        .a_gradient_stride = a_gradient_stride,
+        .b_gradient_stride = b_gradient_stride,
+        .threads = threads,
+    };
+    nk_capability_t capability = 0;
+    nk_workspace_t workspace;
+    nk_size_t slots, wide_bytes;
     if (!check_status(env, nk_find_kernel_punned(nk_kernel_dots_packed_k, dtype, nk_cap_cpus_k,
-                                                 (nk_kernel_punned_t *)&a_kernel, &a_capability)) ||
+                                                 (nk_kernel_punned_t *)&task.a_kernel, &capability)) ||
+        !check_status(env, nk_cast_find_kernel(nk_kernel_cast_k, nk_dtype_unknown_k, nk_cap_cpus_k,
+                                               (nk_kernel_punned_t *)&task.cast_kernel, &capability)) ||
         !check_status(env, nk_find_kernel_punned(nk_kernel_dots_packed_gradients_k, dtype, nk_cap_cpus_k,
-                                                 (nk_kernel_punned_t *)&b_kernel, &b_capability)) ||
-        !check_status(env, nk_find_kernel_punned(nk_kernel_dots_packed_gradients_workspace_k, dtype, b_capability,
-                                                 (nk_kernel_punned_t *)&b_workspace_kernel, &b_capability)))
+                                                 (nk_kernel_punned_t *)&task.b_kernel, &capability)) ||
+        !check_status(env, nk_find_kernel_punned(nk_kernel_dots_packed_gradients_workspace_k, dtype, capability,
+                                                 (nk_kernel_punned_t *)&task.b_workspace_kernel, &capability)) ||
+        !check_status(env, nk_parallel_dots_packed_gradients_plan(&task, &workspace, &slots, &wide_bytes)))
         return NULL;
-    nk_workspace_t b_workspace = {0};
-    nk_status_t status = b_workspace_kernel(rows, columns, depth, &b_workspace, NULL);
-    if (status != nk_success_k) {
-        check_status(env, status);
-        return NULL;
-    }
 
-    nk_size_t const narrowed_stride = (nk_size_t)columns * nk_dtype_bits(dtype) / NUMKONG_BITS_PER_BYTE;
-    nk_byte_t *const narrowed = malloc(rows * narrowed_stride + 1);
-    nk_byte_t *const b_workspace_allocation =
-        b_workspace.device.fastest_bytes ? malloc(b_workspace.device.fastest_bytes + nk_default_alignment_k - 1) : NULL;
-    if (!narrowed || (b_workspace.device.fastest_bytes && !b_workspace_allocation)) {
-        free(narrowed), free(b_workspace_allocation);
-        napi_throw_error(env, NULL, "Failed to allocate the narrowed gradient of C or the workspace of B's");
+    nk_size_t const slot_bytes = nk_size_round_up_to_multiple_(workspace.device.fastest_bytes, nk_default_alignment_k);
+    nk_byte_t *const scratch = malloc(wide_bytes + slots * slot_bytes + nk_default_alignment_k);
+    if (!scratch) {
+        napi_throw_error(env, NULL, "Failed to allocate the scratch of dotsPackedGradients");
         return NULL;
     }
-    nk_size_t const b_workspace_padding =
-        (nk_default_alignment_k - (uintptr_t)b_workspace_allocation % nk_default_alignment_k) % nk_default_alignment_k;
-    nk_byte_t *const b_workspace_data = b_workspace_allocation ? b_workspace_allocation + b_workspace_padding : NULL;
-    nk_byte_t const *const c_gradient_bytes = c_gradient_data;
-    for (nk_size_t row = 0; row < rows && status == nk_success_k; ++row)
-        status = nk_cast_best(c_gradient_bytes + row * c_gradient_stride, nk_f32_k, narrowed + row * narrowed_stride,
-                              dtype, columns, nk_cap_cpus_k, NULL);
-    if (status == nk_success_k)
-        status = a_kernel(narrowed, packed_data, a_gradient_data, rows, depth, columns, narrowed_stride,
-                          a_gradient_stride, NULL, 0, NULL);
-    if (status == nk_success_k)
-        status = b_kernel(c_gradient_data, a_data, b_gradient_data, rows, columns, depth, c_gradient_stride, a_stride,
-                          b_gradient_stride, b_workspace_data, b_workspace.device.fastest_bytes, NULL);
-    free(narrowed), free(b_workspace_allocation);
+    nk_size_t const padding = nk_default_alignment_k - (uintptr_t)scratch % nk_default_alignment_k;
+    task.b_workspace = scratch + padding, task.b_workspace_bytes = slot_bytes;
+    if (wide_bytes) task.wide_rows = task.b_workspace + slots * slot_bytes;
+    nk_status_t const status = nk_parallel_dots_packed_gradients(&task);
+    free(scratch);
     check_status(env, status);
     return NULL;
 }
@@ -743,21 +753,21 @@ static napi_value api_euclideans_packed(napi_env env, napi_callback_info info) {
  *  @code{.ts}
  *  (vectors: TypedArray, result: TypedArray, nVectors: number, depth: number,
  *      vectorsStride: number, resultStride: number, rowsBegin: number, rowsEnd: number,
- *      dtype: DType, threads?: number)
+ *      dtype: DType, threads: number)
  *  @endcode
  */
 static napi_value api_symmetric_common(napi_env env, napi_callback_info info, nk_kernel_kind_t kernel_kind) {
     size_t argc = 10;
     napi_value args[10];
-    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc < 9 || argc > 10) {
-        napi_throw_error(env, NULL, "Symmetric operation requires 9-10 arguments (last is optional threads)");
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 10) {
+        napi_throw_error(env, NULL, "Symmetric operation requires 10 arguments, in the order numkong.ts passes");
         return NULL;
     }
 
     void *vectors_data, *result_data;
     size_t vectors_len, result_len;
     napi_typedarray_type vectors_type, result_type;
-    uint32_t vector_count, depth, vectors_stride, result_stride, rows_begin, rows_end;
+    uint32_t vector_count, depth, vectors_stride, result_stride, rows_begin, rows_end, threads;
     if (napi_get_typedarray_info(env, args[0], &vectors_type, &vectors_len, &vectors_data, NULL, NULL) != napi_ok ||
         napi_get_typedarray_info(env, args[1], &result_type, &result_len, &result_data, NULL, NULL) != napi_ok ||
         napi_get_value_uint32(env, args[2], &vector_count) != napi_ok ||
@@ -765,7 +775,8 @@ static napi_value api_symmetric_common(napi_env env, napi_callback_info info, nk
         napi_get_value_uint32(env, args[4], &vectors_stride) != napi_ok ||
         napi_get_value_uint32(env, args[5], &result_stride) != napi_ok ||
         napi_get_value_uint32(env, args[6], &rows_begin) != napi_ok ||
-        napi_get_value_uint32(env, args[7], &rows_end) != napi_ok) {
+        napi_get_value_uint32(env, args[7], &rows_end) != napi_ok ||
+        napi_get_value_uint32(env, args[9], &threads) != napi_ok) {
         napi_throw_error(env, NULL, "Symmetric operation takes typed arrays vectors and result, then integer sizes");
         return NULL;
     }
@@ -782,12 +793,6 @@ static napi_value api_symmetric_common(napi_env env, napi_callback_info info, nk
                       nk_find_kernel_punned(kernel_kind, dtype, nk_cap_cpus_k, (nk_kernel_punned_t *)&kernel, &cap)))
         return NULL;
 
-    uint32_t threads = 1;
-    if (argc == 10 && napi_get_value_uint32(env, args[9], &threads) != napi_ok) {
-        napi_throw_error(env, NULL, "threads must be an integer");
-        return NULL;
-    }
-
     nk_dots_symmetric_task_t const task = {.kernel = kernel,
                                            .vectors = vectors_data,
                                            .vector_count = vector_count,
@@ -796,8 +801,9 @@ static napi_value api_symmetric_common(napi_env env, napi_callback_info info, nk
                                            .result = result_data,
                                            .result_stride = result_stride,
                                            .rows_begin = rows_begin,
-                                           .rows_end = rows_end};
-    check_status(env, nk_parallel_dots_symmetric(&task, threads));
+                                           .rows_end = rows_end,
+                                           .threads = threads};
+    check_status(env, nk_parallel_dots_symmetric(&task));
     return NULL;
 }
 
@@ -847,7 +853,8 @@ napi_value Init(napi_env env, napi_value exports) {
         export_function(env, exports, "castE5M2ToF32", api_cast_e5m2_to_f32) != napi_ok ||
         export_function(env, exports, "castF32ToE5M2", api_cast_f32_to_e5m2) != napi_ok ||
         export_function(env, exports, "cast", api_cast) != napi_ok ||
-        export_function(env, exports, "dotsPackedSize", api_dots_pack_size) != napi_ok ||
+        export_function(env, exports, "concurrency", api_concurrency) != napi_ok ||
+        export_function(env, exports, "dotsPackSize", api_dots_pack_size) != napi_ok ||
         export_function(env, exports, "dotsPack", api_dots_pack) != napi_ok ||
         export_function(env, exports, "dotsPackTransposed", api_dots_pack_transposed) != napi_ok ||
         export_function(env, exports, "dotsPackedShape", api_dots_packed_shape) != napi_ok ||

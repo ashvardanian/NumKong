@@ -221,8 +221,8 @@ PyObject *Tensor_matmul(PyObject *self, PyObject *other) {
     if (!result) return NULL;
 
     nk_size_t c_stride = n * nk_dtype_bytes_per_value(out_dtype);
-    // `@` takes no `threads`: every core once nk_parallel_worthwhile() clears the product, else inline.
-    // Explicit control lives in dots_packed(a, packed, threads=N), which honors the caller literally.
+    // `@` takes no `stream`: every core once nk_parallel_worthwhile() clears the product, or one.
+    // A caller picks the threads of dots_packed(a, packed, stream=) instead.
     nk_size_t const available_threads = nk_parallel_concurrency();
     nk_size_t const threads = nk_parallel_worthwhile(rows * n * k, available_threads) ? available_threads : 1;
     nk_dots_packed_task_t const task = {.kernel = matmul_fn,
@@ -233,9 +233,10 @@ PyObject *Tensor_matmul(PyObject *self, PyObject *other) {
                                         .columns = n,
                                         .depth = k,
                                         .a_stride = row_stride,
-                                        .c_stride = c_stride};
+                                        .c_stride = c_stride,
+                                        .threads = threads};
     PyThreadState *save = PyEval_SaveThread();
-    nk_status_t const status = nk_parallel_dots_packed(&task, threads);
+    nk_status_t const status = nk_parallel_dots_packed(&task);
     PyEval_RestoreThread(save);
     if (!check_status(status)) {
         Py_DECREF(result);
@@ -361,7 +362,6 @@ static PyObject *api_packed_common( //
     PyObject *out_obj = NULL;
     PyObject *workspace_object = NULL;
     Py_ssize_t rows_begin = -1, rows_end = -1;
-    nk_size_t threads = 1;
 
     Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     if (nargs != 2) {
@@ -377,7 +377,7 @@ static PyObject *api_packed_common( //
     }
     PackedBuffer *packed = (PackedBuffer *)b_obj;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
 
     for (Py_ssize_t i = 0; i < nkw; i++) {
         PyObject *name = PyTuple_GetItem(kwnames, i);
@@ -390,9 +390,6 @@ static PyObject *api_packed_common( //
         else if (PyUnicode_CompareWithASCIIString(name, "rows_end") == 0) {
             if (args[nargs + i] != Py_None) rows_end = PyLong_AsSsize_t(args[nargs + i]);
             if (rows_end == -1 && PyErr_Occurred()) return NULL;
-        }
-        else if (PyUnicode_CompareWithASCIIString(name, "threads") == 0) {
-            if (!parse_count_keyword(args[nargs + i], &threads)) return NULL;
         }
         else if (!parse_dispatch_keyword(name, args[nargs + i], &capabilities, &stream)) return NULL;
     }
@@ -413,6 +410,7 @@ static PyObject *api_packed_common( //
         return NULL;
     }
     capabilities = on_gpu ? gpu : capabilities & nk_cap_cpus_k;
+    if (!settle_stream(capabilities, &stream)) return NULL;
     nk_capability_t pack_capabilities;
     if (!PackedBuffer_capabilities(packed, &pack_capabilities) ||
         !check_pack_capability(nk_kernel_dots_pack_k, packed->dtype, pack_capabilities, capabilities))
@@ -486,7 +484,7 @@ static PyObject *api_packed_common( //
         }
         columns = (nk_size_t)((Tensor *)out_obj)->shape[1];
     }
-    else if (!dots_packed_shape(packed, capabilities, stream, &columns, &packed_depth)) goto cleanup;
+    else if (!dots_packed_shape(packed, capabilities, stream.handle, &columns, &packed_depth)) goto cleanup;
 
     nk_byte_t *out_data = NULL;
     nk_size_t output_row_stride = 0;
@@ -509,12 +507,12 @@ static PyObject *api_packed_common( //
         nk_workspace_t workspace = {0};
         if ((on_gpu && (!check_status(nk_find_kernel_punned(spec->packed_workspace_kind, packed->dtype, capabilities,
                                                             (nk_kernel_punned_t *)&query, &query_capability)) ||
-                        !check_status(query(slice_height, columns, depth, &workspace, stream)))) ||
+                        !check_status(query(slice_height, columns, depth, &workspace, stream.handle)))) ||
             !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(workspace.device.smallest_bytes, 1),
                                   capabilities))
             goto cleanup;
         PyThreadState *save = PyEval_SaveThread();
-        nk_status_t status = nk_py_workspace_begin(&scratch, workspace, 1, capabilities, stream);
+        nk_status_t status = nk_py_workspace_begin(&scratch, workspace, 1, capabilities, stream.handle);
         nk_dots_packed_task_t const task = {.kernel = kernel,
                                             .a = a_ptr,
                                             .b_packed = PackedBuffer_data(packed),
@@ -524,13 +522,13 @@ static PyObject *api_packed_common( //
                                             .depth = depth,
                                             .a_stride = input_row_stride,
                                             .c_stride = output_row_stride,
-                                            .stream = stream};
+                                            .threads = stream.threads};
         // A GPU parallelizes the whole slice itself, in one launch rather than the thread pool
         if (status == nk_success_k)
             status = on_gpu ? kernel(task.a, task.b_packed, task.c, task.rows, task.columns, task.depth, task.a_stride,
-                                     task.c_stride, scratch.data, scratch.slot_bytes, stream)
-                            : nk_parallel_dots_packed(&task, threads);
-        nk_py_workspace_end(&scratch, stream);
+                                     task.c_stride, scratch.data, scratch.slot_bytes, stream.handle)
+                            : nk_parallel_dots_packed(&task);
+        nk_py_workspace_end(&scratch, stream.handle);
         PyEval_RestoreThread(save);
         if (!check_status(status)) goto cleanup;
     }
@@ -552,16 +550,15 @@ static PyObject *api_symmetric_common( //
     PyObject *out_obj = NULL;
     PyObject *workspace_object = NULL;
     Py_ssize_t rows_begin = -1, rows_end = -1;
-    nk_size_t threads = 1;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
-    if (args_count < 1 || args_count > 9 || positional_args_count > 1) {
+    if (args_count < 1 || args_count > 8 || positional_args_count > 1) {
         PyErr_Format(PyExc_TypeError,
                      "%s_symmetric(vectors, *, dtype=None, out=None, workspace=None, rows_begin=None, " //
-                     "rows_end=None, threads=1, capabilities=None, stream=None)",
+                     "rows_end=None, capabilities=None, stream=None)",
                      spec->name);
         return NULL;
     }
@@ -581,15 +578,12 @@ static PyObject *api_symmetric_common( //
             rows_end = PyLong_AsSsize_t(value);
             if (rows_end == -1 && PyErr_Occurred()) return NULL;
         }
-        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!parse_count_keyword(value, &threads)) return NULL;
-        }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
 
     if (out_obj == Py_None) out_obj = NULL;
     if (workspace_object == Py_None) workspace_object = NULL;
-    int const on_gpu = dispatch_device(&vectors_obj, 1, out_obj, spec->name, &capabilities);
+    int const on_gpu = dispatch_device(&vectors_obj, 1, out_obj, spec->name, &capabilities, &stream);
     if (on_gpu < 0) return NULL;
 
     Py_buffer vec_buf;
@@ -657,14 +651,15 @@ static PyObject *api_symmetric_common( //
         nk_dots_symmetric_workspace_punned_t query = NULL;
         nk_capability_t query_capability = nk_cap_serial_k;
         nk_workspace_t workspace = {0};
-        if ((on_gpu && (!check_status(nk_find_kernel_punned(spec->symmetric_workspace_kind, dtype, capabilities,
-                                                            (nk_kernel_punned_t *)&query, &query_capability)) ||
-                        !check_status(query(vector_count, depth, window_begin, window_end, &workspace, stream)))) ||
+        if ((on_gpu &&
+             (!check_status(nk_find_kernel_punned(spec->symmetric_workspace_kind, dtype, capabilities,
+                                                  (nk_kernel_punned_t *)&query, &query_capability)) ||
+              !check_status(query(vector_count, depth, window_begin, window_end, &workspace, stream.handle)))) ||
             !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(workspace.device.smallest_bytes, 1),
                                   capabilities))
             goto cleanup;
         PyThreadState *save = PyEval_SaveThread();
-        nk_status_t status = nk_py_workspace_begin(&scratch, workspace, 1, capabilities, stream);
+        nk_status_t status = nk_py_workspace_begin(&scratch, workspace, 1, capabilities, stream.handle);
         nk_dots_symmetric_task_t const task = {.kernel = kernel,
                                                .vectors = vec_buf.buf,
                                                .vector_count = vector_count,
@@ -674,13 +669,13 @@ static PyObject *api_symmetric_common( //
                                                .result_stride = result_stride,
                                                .rows_begin = window_begin,
                                                .rows_end = window_end,
-                                               .stream = stream};
+                                               .threads = stream.threads};
         if (status == nk_success_k)
             status = on_gpu ? kernel(task.vectors, task.vector_count, task.depth, task.vectors_stride, task.result,
                                      task.result_stride, task.rows_begin, task.rows_end, scratch.data,
-                                     scratch.slot_bytes, stream)
-                            : nk_parallel_dots_symmetric(&task, threads);
-        nk_py_workspace_end(&scratch, stream);
+                                     scratch.slot_bytes, stream.handle)
+                            : nk_parallel_dots_symmetric(&task);
+        nk_py_workspace_end(&scratch, stream.handle);
         PyEval_RestoreThread(save);
         if (!check_status(status)) goto cleanup;
     }
@@ -709,7 +704,7 @@ static PyObject *packed_workspace_common( //
     PackedBuffer *packed = (PackedBuffer *)args[1];
     PyObject *columns_object = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_ssize_t rows_begin = -1, rows_end = -1;
 
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
@@ -735,6 +730,7 @@ static PyObject *packed_workspace_common( //
     if (device.device_type != kDLCPU && !device_capabilities(device, &capabilities)) return NULL;
     nk_capability_t const gpu = capabilities & nk_cap_gpus_k;
     capabilities = gpu ? gpu : capabilities & nk_cap_cpus_k;
+    if (!settle_stream(capabilities, &stream)) return NULL;
 
     Py_buffer a_buffer;
     nk_buffer_backing_t a_backing;
@@ -773,8 +769,9 @@ static PyObject *packed_workspace_common( //
                      spec->name);
         return NULL;
     }
-    else if (!dots_packed_shape(packed, capabilities, stream, &columns, &packed_depth)) return NULL;
-    if (!check_status(query((nk_size_t)(rows_end - rows_begin), columns, depth, &workspace, stream))) return NULL;
+    else if (!dots_packed_shape(packed, capabilities, stream.handle, &columns, &packed_depth)) return NULL;
+    if (!check_status(query((nk_size_t)(rows_end - rows_begin), columns, depth, &workspace, stream.handle)))
+        return NULL;
     return workspace_from_record(&workspace, 1);
 }
 
@@ -791,7 +788,7 @@ static PyObject *symmetric_workspace_common( //
     PyObject *dtype_obj = NULL;
     Py_ssize_t rows_begin = -1, rows_end = -1;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
 
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
@@ -813,6 +810,7 @@ static PyObject *symmetric_workspace_common( //
     DLDevice const device = py_object_device(args[0]);
     if (device.device_type != kDLCPU && !device_capabilities(device, &capabilities)) return NULL;
     if (capabilities & nk_cap_gpus_k) capabilities &= nk_cap_gpus_k;
+    if (!settle_stream(capabilities, &stream)) return NULL;
 
     Py_buffer vectors_buffer;
     nk_buffer_backing_t vectors_backing;
@@ -852,41 +850,40 @@ static PyObject *symmetric_workspace_common( //
                                             (nk_kernel_punned_t *)&query, &cap)))
         return NULL;
     nk_workspace_t workspace = {0};
-    if (!check_status(query(vector_count, depth, window_begin, window_end, &workspace, stream))) return NULL;
+    if (!check_status(query(vector_count, depth, window_begin, window_end, &workspace, stream.handle))) return NULL;
     return workspace_from_record(&workspace, 1);
 }
 
-char const doc_dots_pack[] =                                                                     //
-    "dots_pack(b, /, dtype=None, *, out=None, transposed=False, threads=1, capabilities=None,\n" //
-    "stream=None) -> DotsPackedMatrix\n\n"                                                       //
-    "Pack a 2D matrix for repeated dot-product style cross operations.\n\n"                      //
-    "Args:\n"                                                                                    //
-    "  b (array_like): Source matrix with shape [columns,depth] and contiguous rows,\n"          //
-    "    or a CUDA or ROCm Tensor from from_dlpack() to pack on that GPU.\n"                     //
-    "  dtype (str, optional): Packing dtype. Default: inferred from input.\n"                    //
-    "    Supported values: 'bf16', 'f16', 'f32', 'f64', 'i8', 'u8',\n"                           //
-    "    'e4m3', 'e5m2', 'e3m2', 'e2m3', 'e2m1', 'i4', 'u4', 'u1'.\n"                            //
-    "  out (Tensor, optional): Required for a GPU b: a C-contiguous Tensor on its GPU,\n"        //
-    "    of DotsPackedMatrix.pack_size(..., capabilities=capabilities_enabled_cuda(0))\n"        //
-    "    bytes or more, holding the packed bytes for the DotsPackedMatrix's lifetime.\n"         //
-    "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"            //
-    "  capabilities (Capability, optional): A GPU mask, like\n"                                  //
-    "    nk.capabilities_enabled_metal(0), packs on that GPU from memory it reaches,\n"          //
-    "    such as a Tensor.copy(capabilities=...), and needs out= there too. A CPU mask\n"        //
-    "    that selects another pack kernel than the default raises MissingKernelError.\n"         //
-    "  stream (Stream, optional): The GPU stream to queue on, or None for\n"                     //
-    "    the default one. The call returns before the packing finishes.\n\n"                     //
-    "Returns:\n"                                                                                 //
-    "  DotsPackedMatrix: Opaque packed matrix accepted by dots_packed(),\n"                      //
-    "    angulars_packed(), euclideans_packed(), and Tensor @ DotsPackedMatrix.\n"               //
-    "    A GPU pack borrows the storage of out until the pack is released.\n\n"                  //
-    "Example:\n"                                                                                 //
-    "  >>> b_packed = nk.dots_pack(b, dtype=nk.bfloat16)\n"                                      //
-    "  >>> distances = nk.dots_packed(a, b_packed)  # shape: [100,200]\n\n"                      //
-    "With transposed=True, b is read as [depth,columns], packing b.T for the same products\n"    //
-    "without a copy, like a weight W of y = x @ W.T for dots_packed_gradients().\n\n"            //
-    "Signature:\n"                                                                               //
-    "  >>> def dots_pack(b, /, dtype=None, *, out=None, transposed=False, threads=1,\n"          //
+char const doc_dots_pack[] =                                                                       //
+    "dots_pack(b, /, dtype=None, *, out=None, transposed=False, capabilities=None,\n"              //
+    "stream=None) -> DotsPackedMatrix\n\n"                                                         //
+    "Pack a 2D matrix for repeated dot-product style cross operations.\n\n"                        //
+    "Args:\n"                                                                                      //
+    "  b (array_like): Source matrix with shape [columns,depth] and contiguous rows,\n"            //
+    "    or a CUDA or ROCm Tensor from from_dlpack() to pack on that GPU.\n"                       //
+    "  dtype (str, optional): Packing dtype. Default: inferred from input.\n"                      //
+    "    Supported values: 'bf16', 'f16', 'f32', 'f64', 'i8', 'u8',\n"                             //
+    "    'e4m3', 'e5m2', 'e3m2', 'e2m3', 'e2m1', 'i4', 'u4', 'u1'.\n"                              //
+    "  out (Tensor, optional): Required for a GPU b: a C-contiguous Tensor on its GPU,\n"          //
+    "    of DotsPackedMatrix.pack_size(..., capabilities=capabilities_enabled_cuda(0))\n"          //
+    "    bytes or more, holding the packed bytes for the DotsPackedMatrix's lifetime.\n"           //
+    "  capabilities (Capability, optional): A GPU mask, like\n"                                    //
+    "    nk.capabilities_enabled_metal(0), packs on that GPU from memory it reaches,\n"            //
+    "    such as a Tensor.copy(capabilities=...), and needs out= there too. A CPU mask\n"          //
+    "    that selects another pack kernel than the default raises MissingKernelError.\n"           //
+    "  stream (Stream, optional): A GPU stream to queue on, a Stream.cpu() of threads, or None.\n" //
+    "    A GPU call returns before the packing finishes.\n\n"                                      //
+    "Returns:\n"                                                                                   //
+    "  DotsPackedMatrix: Opaque packed matrix accepted by dots_packed(),\n"                        //
+    "    angulars_packed(), euclideans_packed(), and Tensor @ DotsPackedMatrix.\n"                 //
+    "    A GPU pack borrows the storage of out until the pack is released.\n\n"                    //
+    "Example:\n"                                                                                   //
+    "  >>> b_packed = nk.dots_pack(b, dtype=nk.bfloat16)\n"                                        //
+    "  >>> distances = nk.dots_packed(a, b_packed)  # shape: [100,200]\n\n"                        //
+    "With transposed=True, b is read as [depth,columns], packing b.T for the same products\n"      //
+    "without a copy, like a weight W of y = x @ W.T for dots_packed_gradients().\n\n"              //
+    "Signature:\n"                                                                                 //
+    "  >>> def dots_pack(b, /, dtype=None, *, out=None, transposed=False,\n"                       //
     "  ...               capabilities=None, stream=None) -> DotsPackedMatrix: ...";
 
 static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames, nk_dtype_t default_dtype) {
@@ -894,15 +891,14 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
     PyObject *b_obj = NULL;
     PyObject *dtype_obj = NULL;
     PyObject *out_obj = NULL;
-    nk_size_t threads = 1;
     int transposed = 0;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
 
     Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     Py_ssize_t total = nargs + nkw;
 
-    if (nargs < 1 || nargs > 2 || total > 7) {
+    if (nargs < 1 || nargs > 2 || total > 6) {
         PyErr_SetString(PyExc_TypeError, "pack requires 1-2 arguments: b, dtype");
         return NULL;
     }
@@ -926,9 +922,6 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
             transposed = PyObject_IsTrue(args[nargs + i]);
             if (transposed < 0) return NULL;
         }
-        else if (PyUnicode_CompareWithASCIIString(name, "threads") == 0) {
-            if (!parse_count_keyword(args[nargs + i], &threads)) return NULL;
-        }
         else if (!parse_dispatch_keyword(name, args[nargs + i], &capabilities, &stream)) return NULL;
     }
     if (nargs >= 2) dtype_obj = args[1];
@@ -943,6 +936,7 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
     // A GPU pack runs the GPU bits of the mask, from the device of b or out or from `capabilities=`
     int const on_gpu = (capabilities & nk_cap_gpus_k) != 0;
     if (on_gpu) capabilities &= nk_cap_gpus_k;
+    if (!settle_stream(capabilities, &stream)) return NULL;
     if (out_obj && !PyObject_TypeCheck(out_obj, TensorType)) {
         PyErr_SetString(PyExc_TypeError, "out must be a Tensor");
         return NULL;
@@ -1037,11 +1031,12 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
                                       .depth = depth,
                                       .b_stride = row_stride,
                                       .b_packed = PackedBuffer_data(packed),
-                                      .stream = stream};
+                                      .threads = stream.threads};
     PyThreadState *save = PyEval_SaveThread();
     // A GPU packs every column itself, in one launch rather than the thread pool
-    nk_status_t const status = on_gpu ? pack_fn(task.b, columns, depth, row_stride, task.b_packed, 0, columns, stream)
-                                      : nk_parallel_dots_pack(&task, threads);
+    nk_status_t const status = on_gpu ? pack_fn(task.b, columns, depth, row_stride, task.b_packed, 0, columns,
+                                                stream.handle)
+                                      : nk_parallel_dots_pack(&task);
     PyEval_RestoreThread(save);
     if (!check_status(status)) Py_CLEAR(packed);
 
@@ -1057,7 +1052,7 @@ PyObject *api_dots_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
 
 char const doc_dots_packed[] =                                                                         //
     "dots_packed(a, b, /, *, out=None, workspace=None, rows_begin=None, rows_end=None,\n"              //
-    "threads=1, capabilities=None, stream=None) -> Tensor\n\n"                                         //
+    "capabilities=None, stream=None) -> Tensor\n\n"                                                    //
     "Compute row-wise dot products between matrix a and pre-packed matrix b.\n\n"                      //
     "Args:\n"                                                                                          //
     "  a (array_like): Query matrix with shape [rows,depth], on the device of b.\n"                    //
@@ -1071,10 +1066,9 @@ char const doc_dots_packed[] =                                                  
     "    `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n"                //
     "  rows_begin (int, optional): First row of a to process, defaulting to 0.\n"                      //
     "  rows_end (int, optional): One-past-last row of a to process, defaulting to rows.\n"             //
-    "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"                  //
     "  capabilities (Capability, optional): The mask of the device of b by default; one that\n"        //
     "    selects another pack kernel than it does raises MissingKernelError.\n"                        //
-    "  stream (Stream, optional): The GPU stream to queue on, or None.\n\n"                            //
+    "  stream (Stream, optional): A GPU stream to queue on, a Stream.cpu() of threads, or None.\n\n"   //
     "Returns:\n"                                                                                       //
     "  Tensor: Dot-product matrix with shape [rows,columns].\n"                                        //
     "  Returns out when provided.\n\n"                                                                 //
@@ -1083,90 +1077,12 @@ char const doc_dots_packed[] =                                                  
     "  On a GPU it runs the device's kernel and returns before it finishes.\n\n"                       //
     "Signature:\n"                                                                                     //
     "  >>> def dots_packed(a, b, /, *, out=None, workspace=None, rows_begin=None,\n"                   //
-    "  ...                 rows_end=None, threads=1, capabilities=None,\n"                             //
+    "  ...                 rows_end=None, capabilities=None,\n"                                        //
     "  ...                 stream=None) -> Tensor: ...";
 
 PyObject *api_dots_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
     return api_packed_common(args, nargs, kwnames, &spec_dots);
-}
-
-/** dB tile shapes as columns by depth, largest first: multiples of the micro-kernels' 8 and 12
- *  columns and 12 and 32 depth values, then whole 96-deep NEON blocks. */
-static nk_size_t const dots_gradients_b_shapes_[4][2] = {{96, 256}, {96, 96}, {48, 96}, {24, 96}};
-
-/** Bytes of narrowed dC a dA tile keeps on its worker's stack, within macOS's 512 KiB stacks. */
-enum { dots_gradients_narrowed_bytes_k = 256 * 1024 };
-
-/** Both gradients of C = A × Bᵀ: the first @c b_tiles tiles are 2D tiles of dB, each summing every
- *  row, and the rest narrow 64 rows of dC into the pack's dtype, as many at a time as the stack
- *  buffer holds, and multiply them by the transposed pack for dA, filling in around them. Rows too
- *  wide for the stack narrow one at a time into @c wide_rows, one row per worker. */
-typedef struct {
-    nk_dots_packed_punned_t a_kernel;
-    nk_dots_packed_gradients_punned_t b_kernel;
-    nk_dots_packed_gradients_workspace_punned_t b_workspace_kernel;
-    nk_kernel_cast_punned_t cast_kernel;
-    void const *b_transposed_packed;
-    nk_byte_t const *a;
-    nk_byte_t const *c_gradient;
-    nk_byte_t *a_gradient;
-    nk_byte_t *b_gradient;
-    nk_byte_t *wide_rows;
-    nk_byte_t *b_workspace;
-    nk_size_t b_workspace_bytes;
-    nk_dtype_t dtype;
-    nk_size_t rows, columns, depth;
-    nk_size_t a_stride, c_gradient_stride, a_gradient_stride, b_gradient_stride;
-    nk_size_t b_tiles, b_column_tiles, b_tile_columns, b_tile_depth;
-    nk_stream_t stream;
-} dots_gradients_task_t;
-
-static nk_status_t dots_gradients_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
-    dots_gradients_task_t const *task = (dots_gradients_task_t const *)context;
-    nk_size_t const value_bytes = nk_dtype_bytes_per_value(task->dtype);
-    if (tile_index >= task->b_tiles) {
-        nk_size_t const a_tile = tile_index - task->b_tiles;
-        nk_size_t const tile_begin = a_tile * NUMKONG_PARALLEL_PACKED_TILE;
-        nk_size_t const tile_end = nk_min_of_two(tile_begin + NUMKONG_PARALLEL_PACKED_TILE, task->rows);
-        if (!task->depth) return nk_success_k;
-        // A product over no columns is zero
-        if (!task->columns) {
-            for (nk_size_t row = tile_begin; row < tile_end; ++row)
-                memset(task->a_gradient + row * task->a_gradient_stride, 0, task->depth * sizeof(nk_f32_t));
-            return nk_success_k;
-        }
-        nk_byte_t stack_rows[dots_gradients_narrowed_bytes_k];
-        nk_size_t const narrowed_stride = task->columns * value_bytes;
-        nk_size_t const fitting_rows = dots_gradients_narrowed_bytes_k / narrowed_stride;
-        nk_byte_t *narrowed = task->wide_rows ? task->wide_rows + worker_index * narrowed_stride : stack_rows;
-        // Whole groups of 4 rows feed the 4-row micro-kernels
-        nk_size_t const step = task->wide_rows ? 1
-                                               : nk_min_of_two(NUMKONG_PARALLEL_PACKED_TILE,
-                                                               fitting_rows < 4 ? fitting_rows : fitting_rows / 4 * 4);
-        nk_status_t status = nk_success_k;
-        for (nk_size_t begin = tile_begin; begin < tile_end && status == nk_success_k; begin += step) {
-            nk_size_t const count = nk_min_of_two(step, tile_end - begin);
-            for (nk_size_t row = 0; row < count && status == nk_success_k; ++row)
-                status = task->cast_kernel(task->c_gradient + (begin + row) * task->c_gradient_stride, nk_f32_k,
-                                           narrowed + row * narrowed_stride, task->dtype, task->columns, task->stream);
-            if (status == nk_success_k)
-                status = task->a_kernel(narrowed, task->b_transposed_packed,
-                                        task->a_gradient + begin * task->a_gradient_stride, count, task->depth,
-                                        task->columns, narrowed_stride, task->a_gradient_stride, NULL, 0, task->stream);
-        }
-        return status;
-    }
-    nk_size_t const column_begin = (tile_index % task->b_column_tiles) * task->b_tile_columns;
-    nk_size_t const depth_begin = (tile_index / task->b_column_tiles) * task->b_tile_depth;
-    return task->b_kernel(
-        (nk_f32_t const *)(task->c_gradient + column_begin * sizeof(nk_f32_t)), task->a + depth_begin * value_bytes,
-        (nk_f32_t *)(task->b_gradient + column_begin * task->b_gradient_stride + depth_begin * sizeof(nk_f32_t)),
-        task->rows, nk_min_of_two(task->b_tile_columns, task->columns - column_begin),
-        nk_min_of_two(task->b_tile_depth, task->depth - depth_begin), task->c_gradient_stride, task->a_stride,
-        task->b_gradient_stride,
-        task->b_workspace_bytes ? task->b_workspace + worker_index * task->b_workspace_bytes : NULL,
-        task->b_workspace_bytes, task->stream);
 }
 
 /** Checks @p view is a row-contiguous @p dtype matrix of @p rows by @p columns, or raises. */
@@ -1233,33 +1149,9 @@ static int dots_gradients_out_(PyObject *given, nk_size_t rows, nk_size_t column
     return 1;
 }
 
-/** Picks the largest dB tiles that still give each of @p workers one, as each sums every row, and
- *  reports the @p slots workers that run at once, each in a slot sized for the largest tile by the
- *  @p slice_workspace it fills. */
-static int dots_gradients_plan_(dots_gradients_task_t *task, nk_size_t workers, nk_workspace_t *slice_workspace,
-                                nk_size_t *slots) {
-    nk_workspace_fill_device_(slice_workspace, 0, 0, 0);
-    nk_size_t const shapes = sizeof(dots_gradients_b_shapes_) / sizeof(dots_gradients_b_shapes_[0]);
-    for (nk_size_t shape = 0; shape != shapes; ++shape) {
-        task->b_tile_columns = dots_gradients_b_shapes_[shape][0];
-        task->b_tile_depth = dots_gradients_b_shapes_[shape][1];
-        task->b_column_tiles = nk_size_divide_round_up_(task->columns, task->b_tile_columns);
-        task->b_tiles = task->b_column_tiles * nk_size_divide_round_up_(task->depth, task->b_tile_depth);
-        if (task->b_tiles >= workers) break;
-    }
-    *slots = nk_min_of_two(workers, task->b_tiles + nk_size_divide_round_up_(task->rows, NUMKONG_PARALLEL_PACKED_TILE));
-    if (!check_status(task->b_workspace_kernel(task->rows, nk_min_of_two(task->b_tile_columns, task->columns),
-                                               nk_min_of_two(task->b_tile_depth, task->depth), slice_workspace, NULL)))
-        return 0;
-    // Edge tiles share the slot size, which only the largest tile's fastest size fits for all
-    slice_workspace->device.smallest_bytes = slice_workspace->device.fastest_bytes,
-    slice_workspace->device.bytes_per_slot = 0;
-    return 1;
-}
-
 char const doc_dots_packed_gradients[] =                                                                //
     "dots_packed_gradients(a, b_transposed, c_gradient, /, *, a_gradient=None, b_gradient=None,\n"      //
-    "workspace=None, threads=1, capabilities=None) -> tuple\n\n"                                        //
+    "workspace=None, stream=None, capabilities=None) -> tuple\n\n"                                      //
     "Gradients of c = a @ b.T for a and for b, in float32.\n\n"                                         //
     "Args:\n"                                                                                           //
     "  a (array_like): The forward's [rows,depth] bfloat16 or float16 input with contiguous rows.\n"    //
@@ -1269,10 +1161,10 @@ char const doc_dots_packed_gradients[] =                                        
     "  b_gradient (Tensor, optional): float32 [columns,depth] output, overwritten.\n"                   //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"       //
     "    least `device.smallest_bytes` of `dots_packed_gradients_workspace(a, b_transposed,\n"          //
-    "    threads=threads)`. With it the call allocates nothing and, on a GPU, enqueues and\n"           //
+    "    stream=stream)`. With it the call allocates nothing and, on a GPU, enqueues and\n"             //
     "    returns; without it the call allocates `device.fastest_bytes` itself, and on a GPU waits on\n" //
     "    the device to free it.\n"                                                                      //
-    "  threads (int, optional): Worker threads, defaulting to 1, 0 for every allowed core.\n"           //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n"      //
     "  capabilities (Capability, optional): CPU tiers for the gradient of b and the cast, every\n"      //
     "    enabled one by default. The gradient of a runs on the tier that packed b_transposed,\n"        //
     "    and a mask that selects another raises MissingKernelError.\n\n"                                //
@@ -1290,15 +1182,14 @@ char const doc_dots_packed_gradients[] =                                        
     "  tuple[Tensor, Tensor]: The gradients of a and b, the given ones or new ones.\n\n"                //
     "Signature:\n"                                                                                      //
     "  >>> def dots_packed_gradients(a, b_transposed, c_gradient, /, *, a_gradient=None,\n"             //
-    "  ...                           b_gradient=None, workspace=None, threads=1,\n"                     //
+    "  ...                           b_gradient=None, workspace=None, stream=None,\n"                   //
     "  ...                           capabilities=None) -> tuple: ...";
 
 PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
     PyObject *result = NULL, *a_gradient_object = NULL, *b_gradient_object = NULL;
     PyObject *a_gradient_given = NULL, *b_gradient_given = NULL, *workspace_given = NULL;
-    nk_size_t threads = 1;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     if (nargs != 3) {
         PyErr_SetString(PyExc_TypeError, "dots_packed_gradients() takes a, b_transposed and c_gradient positionally");
         return NULL;
@@ -1318,18 +1209,17 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
         else if (PyUnicode_CompareWithASCIIString(name, "workspace") == 0) {
             if (value != Py_None) workspace_given = value;
         }
-        else if (PyUnicode_CompareWithASCIIString(name, "threads") == 0) {
-            if (!parse_count_keyword(value, &threads)) return NULL;
-        }
         else if (!parse_dispatch_keyword(name, value, &capabilities, &stream)) return NULL;
     }
 
-    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
     if (packed->storage) {
         PyErr_SetString(PyExc_BufferError, "dots_packed_gradients() takes a CPU pack");
         return NULL;
     }
-    dots_gradients_task_t task = {.b_transposed_packed = PackedBuffer_data(packed), .dtype = packed->dtype};
+    nk_dots_packed_gradients_task_t task = {.b_transposed_packed = PackedBuffer_data(packed),
+                                            .dtype = packed->dtype,
+                                            .threads = stream.threads};
     Py_buffer a_buffer = {0}, c_gradient_buffer = {0}, a_gradient_buffer = {0}, b_gradient_buffer = {0};
     nk_buffer_backing_t a_backing, c_gradient_backing, a_gradient_backing, b_gradient_backing;
     nk_py_workspace_t scratch = {.data = NULL};
@@ -1378,34 +1268,21 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
         PyErr_SetString(PyExc_ValueError, "a_gradient and b_gradient must be disjoint from the inputs and each other");
         goto cleanup;
     }
-    nk_size_t const workers = threads ? threads : nk_parallel_concurrency();
-    nk_size_t const a_tiles = nk_size_divide_round_up_(task.rows, NUMKONG_PARALLEL_PACKED_TILE);
     nk_workspace_t b_slice_workspace;
-    nk_size_t b_slots;
-    if (!dots_gradients_plan_(&task, workers, &b_slice_workspace, &b_slots) ||
+    nk_size_t slots, wide_bytes;
+    if (!check_status(nk_parallel_dots_packed_gradients_plan(&task, &b_slice_workspace, &slots, &wide_bytes)) ||
         !nk_py_workspace_open(&scratch, workspace_given,
-                              nk_py_workspace_span(b_slice_workspace.device.smallest_bytes, b_slots), capabilities))
+                              nk_py_workspace_span(b_slice_workspace.device.smallest_bytes, slots), capabilities))
         goto cleanup;
-    nk_size_t const narrowed_stride = task.columns * nk_dtype_bytes_per_value(task.dtype);
-    if (a_tiles && narrowed_stride > dots_gradients_narrowed_bytes_k) {
-        // No more workers run than there are tiles
-        nk_size_t wide_bytes;
-        if (!nk_size_mul_checked_(nk_min_of_two(workers, task.b_tiles + a_tiles), narrowed_stride, &wide_bytes)) {
-            PyErr_SetString(PyExc_OverflowError, "dots_packed_gradients() scratch rows overflow the address space");
-            goto cleanup;
-        }
-        task.wide_rows = PyMem_Malloc(wide_bytes);
-        if (!task.wide_rows) {
-            PyErr_NoMemory();
-            goto cleanup;
-        }
+    if (wide_bytes && !(task.wide_rows = PyMem_Malloc(wide_bytes))) {
+        PyErr_NoMemory();
+        goto cleanup;
     }
     {
         PyThreadState *save = PyEval_SaveThread();
-        nk_status_t status = nk_py_workspace_begin(&scratch, b_slice_workspace, b_slots, capabilities, NULL);
+        nk_status_t status = nk_py_workspace_begin(&scratch, b_slice_workspace, slots, capabilities, NULL);
         task.b_workspace = scratch.data, task.b_workspace_bytes = scratch.slot_bytes;
-        if (status == nk_success_k)
-            status = nk_parallel_for_tiles(task.b_tiles + a_tiles, workers, dots_gradients_tile_, &task);
+        if (status == nk_success_k) status = nk_parallel_dots_packed_gradients(&task);
         nk_py_workspace_end(&scratch, NULL);
         PyEval_RestoreThread(save);
         if (check_status(status)) result = PyTuple_Pack(2, a_gradient_object, b_gradient_object);
@@ -1422,13 +1299,13 @@ cleanup:
     return result;
 }
 
-char const doc_dots_packed_gradients_workspace[] =                                           //
-    "dots_packed_gradients_workspace(a, b_transposed, /, *, threads=1, capabilities=None)\n" //
-    "-> Workspace\n\n"                                                                       //
-    "The workspace dots_packed_gradients() takes for these operands and threads.\n"          //
-    "Every CPU kernel reports a Workspace of zeros.\n\n"                                     //
-    "Signature:\n"                                                                           //
-    "  >>> def dots_packed_gradients_workspace(a, b_transposed, /, *, threads=1,\n"          //
+char const doc_dots_packed_gradients_workspace[] =                                             //
+    "dots_packed_gradients_workspace(a, b_transposed, /, *, stream=None, capabilities=None)\n" //
+    "-> Workspace\n\n"                                                                         //
+    "The workspace dots_packed_gradients() takes for these operands and stream.\n"             //
+    "Every CPU kernel reports a Workspace of zeros.\n\n"                                       //
+    "Signature:\n"                                                                             //
+    "  >>> def dots_packed_gradients_workspace(a, b_transposed, /, *, stream=None,\n"          //
     "  ...                                     capabilities=None) -> Workspace: ...";
 
 PyObject *api_dots_packed_gradients_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
@@ -1439,19 +1316,15 @@ PyObject *api_dots_packed_gradients_workspace(PyObject *self, PyObject *const *a
         return NULL;
     }
     PackedBuffer const *packed = (PackedBuffer const *)args[1];
-    nk_size_t threads = 1;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
         PyObject *name = PyTuple_GetItem(kwnames, i);
         PyObject *value = args[nargs + i];
-        if (PyUnicode_CompareWithASCIIString(name, "threads") == 0) {
-            if (!parse_count_keyword(value, &threads)) return NULL;
-        }
-        else if (!parse_dispatch_keyword(name, value, &capabilities, &stream)) return NULL;
+        if (!parse_dispatch_keyword(name, value, &capabilities, &stream)) return NULL;
     }
-    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
     if (packed->storage) {
         PyErr_SetString(PyExc_BufferError, "dots_packed_gradients_workspace() takes a CPU pack");
         return NULL;
@@ -1465,7 +1338,7 @@ PyObject *api_dots_packed_gradients_workspace(PyObject *self, PyObject *const *a
         PyErr_SetString(PyExc_ValueError, "a must be a 2D matrix");
         return NULL;
     }
-    dots_gradients_task_t task = {.dtype = packed->dtype, .rows = (nk_size_t)rows};
+    nk_dots_packed_gradients_task_t task = {.dtype = packed->dtype, .rows = (nk_size_t)rows, .threads = stream.threads};
     // A transposed pack holds depth vectors of columns values
     if (!dots_packed_shape(packed, nk_cap_cpus_k, NULL, &task.depth, &task.columns)) return NULL;
     nk_capability_t b_capability = 0;
@@ -1475,14 +1348,14 @@ PyObject *api_dots_packed_gradients_workspace(PyObject *self, PyObject *const *a
                                             (nk_kernel_punned_t *)&task.b_workspace_kernel, &b_capability)))
         return NULL;
     nk_workspace_t slice_workspace;
-    nk_size_t slots;
-    if (!dots_gradients_plan_(&task, threads ? threads : nk_parallel_concurrency(), &slice_workspace, &slots))
+    nk_size_t slots, wide_bytes;
+    if (!check_status(nk_parallel_dots_packed_gradients_plan(&task, &slice_workspace, &slots, &wide_bytes)))
         return NULL;
     return workspace_from_record(&slice_workspace, slots);
 }
 
 char const doc_hammings_pack[] =                                                                        //
-    "hammings_pack(b, /, dtype=None, *, out=None, threads=1, capabilities=None, stream=None)\n"         //
+    "hammings_pack(b, /, dtype=None, *, out=None, capabilities=None, stream=None)\n"                    //
     "-> DotsPackedMatrix\n\n"                                                                           //
     "Pack a matrix for repeated Hamming and Jaccard cross operations.\n\n"                              //
     "Args:\n"                                                                                           //
@@ -1490,13 +1363,12 @@ char const doc_hammings_pack[] =                                                
     "  dtype (str, optional): Packing dtype, 'uint1' when None.\n"                                      //
     "  out (Tensor, optional): Required for GPU packing, on the same device as b and holding\n"         //
     "    at least DotsPackedMatrix.pack_size() bytes. CPU packing allocates its own storage.\n"         //
-    "  threads (int, optional): Worker threads, defaulting to 1 and ignored on a GPU.\n"                //
     "  capabilities (Capability, optional): Select the kernels used to pack b.\n"                       //
-    "  stream (Stream, optional): GPU stream on which to queue the pack.\n\n"                           //
+    "  stream (Stream, optional): A GPU stream to queue on, a Stream.cpu() of threads, or None.\n\n"    //
     "Returns:\n"                                                                                        //
     "  DotsPackedMatrix: Opaque packed matrix accepted by hammings_packed() and jaccards_packed().\n\n" //
     "Signature:\n"                                                                                      //
-    "  >>> def hammings_pack(b, /, dtype=None, *, out=None, threads=1, capabilities=None,\n"            //
+    "  >>> def hammings_pack(b, /, dtype=None, *, out=None, capabilities=None,\n"                       //
     "  ...                   stream=None) -> DotsPackedMatrix: ...";
 
 PyObject *api_hammings_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1504,99 +1376,98 @@ PyObject *api_hammings_pack(PyObject *self, PyObject *const *args, Py_ssize_t na
     return api_pack_common(args, nargs, kwnames, nk_u1_k);
 }
 
-char const doc_hammings_packed[] =                                                                //
-    "hammings_packed(a, b, /, *, out=None, workspace=None, rows_begin=None, rows_end=None,\n"     //
-    "threads=1) -> Tensor\n\n"                                                                    //
-    "Compute row-wise Hamming distances between matrix a and pre-packed b.\n\n"                   //
-    "Args:\n"                                                                                     //
-    "  a (array_like): Query matrix with shape [rows,depth].\n"                                   //
-    "  b (DotsPackedMatrix): Matrix packed with hammings_pack();\n"                               //
-    "    shape [columns,depth].\n"                                                                //
-    "  out (Tensor, optional): C-contiguous output tensor with shape\n"                           //
-    "    [rows,columns] and dtype uint32.\n"                                                      //
-    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n" //
-    "    least `device.smallest_bytes` of `hammings_packed_workspace(a, b)`. With it the call\n"  //
-    "    allocates nothing and, on a GPU, enqueues and returns; without it the call allocates\n"  //
-    "    `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n"           //
-    "  rows_begin (int, optional): First row of a to process, defaulting to 0.\n"                 //
-    "  rows_end (int, optional): One-past-last row of a to process, defaulting to rows.\n"        //
-    "  threads (int, optional): Worker threads, defaulting to 1.\n\n"                             //
-    "Returns:\n"                                                                                  //
-    "  Tensor: Hamming-distance matrix with shape [rows,columns].\n"                              //
-    "  Returns out when provided.\n\n"                                                            //
-    "Note:\n"                                                                                     //
-    "  Output dtype is uint32; Hamming distances are unsigned integer counts.\n\n"                //
-    "Signature:\n"                                                                                //
-    "  >>> def hammings_packed(a, b, /, *, out=None, workspace=None, rows_begin=None,\n"          //
-    "  ...                     rows_end=None, threads=1) -> Tensor: ...";
+char const doc_hammings_packed[] =                                                                   //
+    "hammings_packed(a, b, /, *, out=None, workspace=None, rows_begin=None, rows_end=None,\n"        //
+    "stream=None) -> Tensor\n\n"                                                                     //
+    "Compute row-wise Hamming distances between matrix a and pre-packed b.\n\n"                      //
+    "Args:\n"                                                                                        //
+    "  a (array_like): Query matrix with shape [rows,depth].\n"                                      //
+    "  b (DotsPackedMatrix): Matrix packed with hammings_pack();\n"                                  //
+    "    shape [columns,depth].\n"                                                                   //
+    "  out (Tensor, optional): C-contiguous output tensor with shape\n"                              //
+    "    [rows,columns] and dtype uint32.\n"                                                         //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"    //
+    "    least `device.smallest_bytes` of `hammings_packed_workspace(a, b)`. With it the call\n"     //
+    "    allocates nothing and, on a GPU, enqueues and returns; without it the call allocates\n"     //
+    "    `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n"              //
+    "  rows_begin (int, optional): First row of a to process, defaulting to 0.\n"                    //
+    "  rows_end (int, optional): One-past-last row of a to process, defaulting to rows.\n"           //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n" //
+    "Returns:\n"                                                                                     //
+    "  Tensor: Hamming-distance matrix with shape [rows,columns].\n"                                 //
+    "  Returns out when provided.\n\n"                                                               //
+    "Note:\n"                                                                                        //
+    "  Output dtype is uint32; Hamming distances are unsigned integer counts.\n\n"                   //
+    "Signature:\n"                                                                                   //
+    "  >>> def hammings_packed(a, b, /, *, out=None, workspace=None, rows_begin=None,\n"             //
+    "  ...                     rows_end=None, stream=None) -> Tensor: ...";
 
 PyObject *api_hammings_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
     return api_packed_common(args, nargs, kwnames, &spec_hammings);
 }
 
-char const doc_jaccards_packed[] =                                                                //
-    "jaccards_packed(a, b, /, *, out=None, workspace=None, rows_begin=None, rows_end=None,\n"     //
-    "threads=1) -> Tensor\n\n"                                                                    //
-    "Compute row-wise Jaccard distances between matrix a and pre-packed b.\n\n"                   //
-    "Args:\n"                                                                                     //
-    "  a (array_like): Query matrix with shape [rows,depth].\n"                                   //
-    "  b (DotsPackedMatrix): Matrix packed with hammings_pack();\n"                               //
-    "    shape [columns,depth].\n"                                                                //
-    "  out (Tensor, optional): C-contiguous output tensor with\n"                                 //
-    "    shape [rows,columns] and matching output dtype.\n"                                       //
-    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n" //
-    "    least `device.smallest_bytes` of `jaccards_packed_workspace(a, b)`. With it the call\n"  //
-    "    allocates nothing and, on a GPU, enqueues and returns; without it the call allocates\n"  //
-    "    `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n"           //
-    "  rows_begin (int, optional): First row of a to process, defaulting to 0.\n"                 //
-    "  rows_end (int, optional): One-past-last row of a to process, defaulting to rows.\n"        //
-    "  threads (int, optional): Worker threads, defaulting to 1.\n\n"                             //
-    "Returns:\n"                                                                                  //
-    "  Tensor: Jaccard-distance matrix with shape [rows,columns].\n"                              //
-    "  Returns out when provided.\n\n"                                                            //
-    "Note:\n"                                                                                     //
-    "  Jaccard distances reuse the Hamming packing format.\n"                                     //
-    "  Use hammings_pack() to prepare the packed matrix.\n\n"                                     //
-    "Signature:\n"                                                                                //
-    "  >>> def jaccards_packed(a, b, /, *, out=None, workspace=None, rows_begin=None,\n"          //
-    "  ...                     rows_end=None, threads=1) -> Tensor: ...";
+char const doc_jaccards_packed[] =                                                                   //
+    "jaccards_packed(a, b, /, *, out=None, workspace=None, rows_begin=None, rows_end=None,\n"        //
+    "stream=None) -> Tensor\n\n"                                                                     //
+    "Compute row-wise Jaccard distances between matrix a and pre-packed b.\n\n"                      //
+    "Args:\n"                                                                                        //
+    "  a (array_like): Query matrix with shape [rows,depth].\n"                                      //
+    "  b (DotsPackedMatrix): Matrix packed with hammings_pack();\n"                                  //
+    "    shape [columns,depth].\n"                                                                   //
+    "  out (Tensor, optional): C-contiguous output tensor with\n"                                    //
+    "    shape [rows,columns] and matching output dtype.\n"                                          //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"    //
+    "    least `device.smallest_bytes` of `jaccards_packed_workspace(a, b)`. With it the call\n"     //
+    "    allocates nothing and, on a GPU, enqueues and returns; without it the call allocates\n"     //
+    "    `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n"              //
+    "  rows_begin (int, optional): First row of a to process, defaulting to 0.\n"                    //
+    "  rows_end (int, optional): One-past-last row of a to process, defaulting to rows.\n"           //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n" //
+    "Returns:\n"                                                                                     //
+    "  Tensor: Jaccard-distance matrix with shape [rows,columns].\n"                                 //
+    "  Returns out when provided.\n\n"                                                               //
+    "Note:\n"                                                                                        //
+    "  Jaccard distances reuse the Hamming packing format.\n"                                        //
+    "  Use hammings_pack() to prepare the packed matrix.\n\n"                                        //
+    "Signature:\n"                                                                                   //
+    "  >>> def jaccards_packed(a, b, /, *, out=None, workspace=None, rows_begin=None,\n"             //
+    "  ...                     rows_end=None, stream=None) -> Tensor: ...";
 
 PyObject *api_jaccards_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
     return api_packed_common(args, nargs, kwnames, &spec_jaccards);
 }
 
-char const doc_angulars_packed[] =                                                                //
-    "angulars_packed(a, b, /, *, out=None, workspace=None, rows_begin=None, rows_end=None,\n"     //
-    "threads=1, capabilities=None, stream=None) -> Tensor\n\n"                                    //
-    "Compute row-wise angular distances between matrix a and pre-packed b.\n\n"                   //
-    "Args:\n"                                                                                     //
-    "  a (array_like): Query matrix with shape [rows,depth], on the device of b.\n"               //
-    "  b (DotsPackedMatrix): Matrix packed with dots_pack();\n"                                   //
-    "    shape [columns,depth].\n"                                                                //
-    "  out (Tensor, optional): C-contiguous output tensor with\n"                                 //
-    "    shape [rows,columns] and matching output dtype. Required, on the\n"                      //
-    "    same GPU, when b was packed on a GPU.\n"                                                 //
-    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n" //
-    "    least `device.smallest_bytes` of `angulars_packed_workspace(a, b)`. With it the call\n"  //
-    "    allocates nothing and, on a GPU, enqueues and returns; without it the call allocates\n"  //
-    "    `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n"           //
-    "  rows_begin (int, optional): First row of a to process, defaulting to 0.\n"                 //
-    "  rows_end (int, optional): One-past-last row of a to process, defaulting to rows.\n"        //
-    "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"             //
-    "  capabilities (Capability, optional): The mask of the device of b by default; one that\n"   //
-    "    selects another pack kernel than it does raises MissingKernelError.\n"                   //
-    "  stream (Stream, optional): The GPU stream to queue on, or None.\n\n"                       //
-    "Returns:\n"                                                                                  //
-    "  Tensor: Angular-distance matrix with shape [rows,columns].\n"                              //
-    "  Returns out when provided.\n\n"                                                            //
-    "Note:\n"                                                                                     //
-    "  Use dots_pack() to prepare the packed matrix — angular\n"                                  //
-    "  distances reuse the dot-product packing layout.\n\n"                                       //
-    "Signature:\n"                                                                                //
-    "  >>> def angulars_packed(a, b, /, *, out=None, workspace=None, rows_begin=None,\n"          //
-    "  ...                     rows_end=None, threads=1, capabilities=None,\n"                    //
+char const doc_angulars_packed[] =                                                                   //
+    "angulars_packed(a, b, /, *, out=None, workspace=None, rows_begin=None, rows_end=None,\n"        //
+    "capabilities=None, stream=None) -> Tensor\n\n"                                                  //
+    "Compute row-wise angular distances between matrix a and pre-packed b.\n\n"                      //
+    "Args:\n"                                                                                        //
+    "  a (array_like): Query matrix with shape [rows,depth], on the device of b.\n"                  //
+    "  b (DotsPackedMatrix): Matrix packed with dots_pack();\n"                                      //
+    "    shape [columns,depth].\n"                                                                   //
+    "  out (Tensor, optional): C-contiguous output tensor with\n"                                    //
+    "    shape [rows,columns] and matching output dtype. Required, on the\n"                         //
+    "    same GPU, when b was packed on a GPU.\n"                                                    //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"    //
+    "    least `device.smallest_bytes` of `angulars_packed_workspace(a, b)`. With it the call\n"     //
+    "    allocates nothing and, on a GPU, enqueues and returns; without it the call allocates\n"     //
+    "    `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n"              //
+    "  rows_begin (int, optional): First row of a to process, defaulting to 0.\n"                    //
+    "  rows_end (int, optional): One-past-last row of a to process, defaulting to rows.\n"           //
+    "  capabilities (Capability, optional): The mask of the device of b by default; one that\n"      //
+    "    selects another pack kernel than it does raises MissingKernelError.\n"                      //
+    "  stream (Stream, optional): A GPU stream to queue on, a Stream.cpu() of threads, or None.\n\n" //
+    "Returns:\n"                                                                                     //
+    "  Tensor: Angular-distance matrix with shape [rows,columns].\n"                                 //
+    "  Returns out when provided.\n\n"                                                               //
+    "Note:\n"                                                                                        //
+    "  Use dots_pack() to prepare the packed matrix — angular\n"                                     //
+    "  distances reuse the dot-product packing layout.\n\n"                                          //
+    "Signature:\n"                                                                                   //
+    "  >>> def angulars_packed(a, b, /, *, out=None, workspace=None, rows_begin=None,\n"             //
+    "  ...                     rows_end=None, capabilities=None,\n"                                  //
     "  ...                     stream=None) -> Tensor: ...";
 
 PyObject *api_angulars_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1604,36 +1475,35 @@ PyObject *api_angulars_packed(PyObject *self, PyObject *const *args, Py_ssize_t 
     return api_packed_common(args, nargs, kwnames, &spec_angulars);
 }
 
-char const doc_euclideans_packed[] =                                                               //
-    "euclideans_packed(a, b, /, *, out=None, workspace=None, rows_begin=None, rows_end=None,\n"    //
-    "threads=1, capabilities=None, stream=None) -> Tensor\n\n"                                     //
-    "Compute row-wise Euclidean distances between matrix a and pre-packed b.\n\n"                  //
-    "Args:\n"                                                                                      //
-    "  a (array_like): Query matrix with shape [rows,depth], on the device of b.\n"                //
-    "  b (DotsPackedMatrix): Matrix packed with dots_pack();\n"                                    //
-    "    shape [columns,depth].\n"                                                                 //
-    "  out (Tensor, optional): C-contiguous output tensor with\n"                                  //
-    "    shape [rows,columns] and matching output dtype. Required, on the\n"                       //
-    "    same GPU, when b was packed on a GPU.\n"                                                  //
-    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"  //
-    "    least `device.smallest_bytes` of `euclideans_packed_workspace(a, b)`. With it the call\n" //
-    "    allocates nothing and, on a GPU, enqueues and returns; without it the call allocates\n"   //
-    "    `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n"            //
-    "  rows_begin (int, optional): First row of a to process, defaulting to 0.\n"                  //
-    "  rows_end (int, optional): One-past-last row of a to process, defaulting to rows.\n"         //
-    "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"              //
-    "  capabilities (Capability, optional): The mask of the device of b by default; one that\n"    //
-    "    selects another pack kernel than it does raises MissingKernelError.\n"                    //
-    "  stream (Stream, optional): The GPU stream to queue on, or None.\n\n"                        //
-    "Returns:\n"                                                                                   //
-    "  Tensor: Euclidean-distance matrix with shape [rows,columns].\n"                             //
-    "  Returns out when provided.\n\n"                                                             //
-    "Note:\n"                                                                                      //
-    "  Use dots_pack() to prepare the packed matrix — Euclidean\n"                                 //
-    "  distances reuse the dot-product packing layout.\n\n"                                        //
-    "Signature:\n"                                                                                 //
-    "  >>> def euclideans_packed(a, b, /, *, out=None, workspace=None, rows_begin=None,\n"         //
-    "  ...                       rows_end=None, threads=1, capabilities=None,\n"                   //
+char const doc_euclideans_packed[] =                                                                 //
+    "euclideans_packed(a, b, /, *, out=None, workspace=None, rows_begin=None, rows_end=None,\n"      //
+    "capabilities=None, stream=None) -> Tensor\n\n"                                                  //
+    "Compute row-wise Euclidean distances between matrix a and pre-packed b.\n\n"                    //
+    "Args:\n"                                                                                        //
+    "  a (array_like): Query matrix with shape [rows,depth], on the device of b.\n"                  //
+    "  b (DotsPackedMatrix): Matrix packed with dots_pack();\n"                                      //
+    "    shape [columns,depth].\n"                                                                   //
+    "  out (Tensor, optional): C-contiguous output tensor with\n"                                    //
+    "    shape [rows,columns] and matching output dtype. Required, on the\n"                         //
+    "    same GPU, when b was packed on a GPU.\n"                                                    //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"    //
+    "    least `device.smallest_bytes` of `euclideans_packed_workspace(a, b)`. With it the call\n"   //
+    "    allocates nothing and, on a GPU, enqueues and returns; without it the call allocates\n"     //
+    "    `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n"              //
+    "  rows_begin (int, optional): First row of a to process, defaulting to 0.\n"                    //
+    "  rows_end (int, optional): One-past-last row of a to process, defaulting to rows.\n"           //
+    "  capabilities (Capability, optional): The mask of the device of b by default; one that\n"      //
+    "    selects another pack kernel than it does raises MissingKernelError.\n"                      //
+    "  stream (Stream, optional): A GPU stream to queue on, a Stream.cpu() of threads, or None.\n\n" //
+    "Returns:\n"                                                                                     //
+    "  Tensor: Euclidean-distance matrix with shape [rows,columns].\n"                               //
+    "  Returns out when provided.\n\n"                                                               //
+    "Note:\n"                                                                                        //
+    "  Use dots_pack() to prepare the packed matrix — Euclidean\n"                                   //
+    "  distances reuse the dot-product packing layout.\n\n"                                          //
+    "Signature:\n"                                                                                   //
+    "  >>> def euclideans_packed(a, b, /, *, out=None, workspace=None, rows_begin=None,\n"           //
+    "  ...                       rows_end=None, capabilities=None,\n"                                //
     "  ...                       stream=None) -> Tensor: ...";
 
 PyObject *api_euclideans_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
@@ -1711,7 +1581,7 @@ PyObject *api_jaccards_packed_workspace(PyObject *self, PyObject *const *args, P
 
 char const doc_dots_symmetric[] =                                                                       //
     "dots_symmetric(vectors, /, *, dtype=None, out=None, workspace=None, rows_begin=None,\n"            //
-    "rows_end=None, threads=1) -> Tensor\n\n"                                                           //
+    "rows_end=None, stream=None) -> Tensor\n\n"                                                         //
     "Compute the symmetric all-pairs dot-product matrix, the Gram matrix. Only the upper triangle of\n" //
     "the output is guaranteed to be initialized.\n\n"                                                   //
     "Args:\n"                                                                                           //
@@ -1727,12 +1597,11 @@ char const doc_dots_symmetric[] =                                               
     "  rows_begin (int, optional): First row to compute, defaulting to 0.\n"                            //
     "  rows_end (int, optional): One-past-last row to compute, defaulting to count.\n"                  //
     "    Only the upper triangle overlapping with the specified row range is filled.\n"                 //
-    "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"                   //
     "  capabilities (Capability, optional): A GPU mask, like nk.capabilities_enabled_metal(0),\n"       //
     "    runs on that GPU from memory it reaches, such as a Tensor.copy(capabilities=...),\n"           //
     "    and needs out= there too.\n"                                                                   //
-    "  stream (Stream, optional): The GPU stream to queue on, or None. A GPU call\n"                    //
-    "    returns before the kernel finishes.\n\n"                                                       //
+    "  stream (Stream, optional): A GPU stream to queue on, a Stream.cpu() of threads, or None.\n"      //
+    "    A GPU call returns before the kernel finishes.\n\n"                                            //
     "Returns:\n"                                                                                        //
     "  Tensor: Symmetric dot-product matrix with shape [count,count].\n"                                //
     "  Returns out when provided.\n\n"                                                                  //
@@ -1740,7 +1609,7 @@ char const doc_dots_symmetric[] =                                               
     "  >>> gram = nk.dots_symmetric(vectors)  # shape: [N,N]\n\n"                                       //
     "Signature:\n"                                                                                      //
     "  >>> def dots_symmetric(vectors, /, *, dtype=None, out=None, workspace=None,\n"                   //
-    "  ...                    rows_begin=None, rows_end=None, threads=1) -> Tensor: ...";
+    "  ...                    rows_begin=None, rows_end=None, stream=None) -> Tensor: ...";
 
 PyObject *api_dots_symmetric( //
     PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {
@@ -1750,7 +1619,7 @@ PyObject *api_dots_symmetric( //
 
 char const doc_hammings_symmetric[] =                                                                     //
     "hammings_symmetric(vectors, /, *, dtype=None, out=None, workspace=None, rows_begin=None,\n"          //
-    "rows_end=None, threads=1) -> Tensor\n\n"                                                             //
+    "rows_end=None, stream=None) -> Tensor\n\n"                                                           //
     "Compute the symmetric all-pairs Hamming-distance matrix. Only the upper triangle of the output is\n" //
     "guaranteed to be initialized.\n\n"                                                                   //
     "Args:\n"                                                                                             //
@@ -1766,7 +1635,7 @@ char const doc_hammings_symmetric[] =                                           
     "  rows_begin (int, optional): First row to compute, defaulting to 0.\n"                              //
     "  rows_end (int, optional): One-past-last row to compute, defaulting to count.\n"                    //
     "    Only the upper triangle overlapping with the specified row range is filled.\n"                   //
-    "  threads (int, optional): Worker threads, defaulting to 1.\n\n"                                     //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n"      //
     "Returns:\n"                                                                                          //
     "  Tensor: Symmetric Hamming-distance matrix with shape [count,count].\n"                             //
     "  Returns out when provided.\n\n"                                                                    //
@@ -1774,7 +1643,7 @@ char const doc_hammings_symmetric[] =                                           
     "  >>> gram = nk.hammings_symmetric(vectors)  # shape: [N,N]\n\n"                                     //
     "Signature:\n"                                                                                        //
     "  >>> def hammings_symmetric(vectors, /, *, dtype=None, out=None, workspace=None,\n"                 //
-    "  ...                        rows_begin=None, rows_end=None, threads=1) -> Tensor: ...";
+    "  ...                        rows_begin=None, rows_end=None, stream=None) -> Tensor: ...";
 
 PyObject *api_hammings_symmetric( //
     PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {
@@ -1784,7 +1653,7 @@ PyObject *api_hammings_symmetric( //
 
 char const doc_jaccards_symmetric[] =                                                                     //
     "jaccards_symmetric(vectors, /, *, dtype=None, out=None, workspace=None, rows_begin=None,\n"          //
-    "rows_end=None, threads=1) -> Tensor\n\n"                                                             //
+    "rows_end=None, stream=None) -> Tensor\n\n"                                                           //
     "Compute the symmetric all-pairs Jaccard-distance matrix. Only the upper triangle of the output is\n" //
     "guaranteed to be initialized.\n\n"                                                                   //
     "Args:\n"                                                                                             //
@@ -1800,7 +1669,7 @@ char const doc_jaccards_symmetric[] =                                           
     "  rows_begin (int, optional): First row to compute, defaulting to 0.\n"                              //
     "  rows_end (int, optional): One-past-last row to compute, defaulting to count.\n"                    //
     "    Only the upper triangle overlapping with the specified row range is filled.\n"                   //
-    "  threads (int, optional): Worker threads, defaulting to 1.\n\n"                                     //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n"      //
     "Returns:\n"                                                                                          //
     "  Tensor: Symmetric Jaccard-distance matrix with shape [count,count].\n"                             //
     "  Returns out when provided.\n\n"                                                                    //
@@ -1808,7 +1677,7 @@ char const doc_jaccards_symmetric[] =                                           
     "  >>> gram = nk.jaccards_symmetric(vectors)  # shape: [N,N]\n\n"                                     //
     "Signature:\n"                                                                                        //
     "  >>> def jaccards_symmetric(vectors, /, *, dtype=None, out=None, workspace=None,\n"                 //
-    "  ...                        rows_begin=None, rows_end=None, threads=1) -> Tensor: ...";
+    "  ...                        rows_begin=None, rows_end=None, stream=None) -> Tensor: ...";
 
 PyObject *api_jaccards_symmetric( //
     PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {
@@ -1818,7 +1687,7 @@ PyObject *api_jaccards_symmetric( //
 
 char const doc_angulars_symmetric[] =                                                                     //
     "angulars_symmetric(vectors, /, *, dtype=None, out=None, workspace=None, rows_begin=None,\n"          //
-    "rows_end=None, threads=1) -> Tensor\n\n"                                                             //
+    "rows_end=None, stream=None) -> Tensor\n\n"                                                           //
     "Compute the symmetric all-pairs angular-distance matrix. Only the upper triangle of the output is\n" //
     "guaranteed to be initialized.\n\n"                                                                   //
     "Args:\n"                                                                                             //
@@ -1834,12 +1703,11 @@ char const doc_angulars_symmetric[] =                                           
     "  rows_begin (int, optional): First row to compute, defaulting to 0.\n"                              //
     "  rows_end (int, optional): One-past-last row to compute, defaulting to count.\n"                    //
     "    Only the upper triangle overlapping with the specified row range is filled.\n"                   //
-    "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"                     //
     "  capabilities (Capability, optional): A GPU mask, like nk.capabilities_enabled_metal(0),\n"         //
     "    runs on that GPU from memory it reaches, such as a Tensor.copy(capabilities=...),\n"             //
     "    and needs out= there too.\n"                                                                     //
-    "  stream (Stream, optional): The GPU stream to queue on, or None. A GPU call\n"                      //
-    "    returns before the kernel finishes.\n\n"                                                         //
+    "  stream (Stream, optional): A GPU stream to queue on, a Stream.cpu() of threads, or None.\n"        //
+    "    A GPU call returns before the kernel finishes.\n\n"                                              //
     "Returns:\n"                                                                                          //
     "  Tensor: Symmetric angular-distance matrix with shape [count,count].\n"                             //
     "  Returns out when provided.\n\n"                                                                    //
@@ -1847,7 +1715,7 @@ char const doc_angulars_symmetric[] =                                           
     "  >>> gram = nk.angulars_symmetric(vectors)  # shape: [N,N]\n\n"                                     //
     "Signature:\n"                                                                                        //
     "  >>> def angulars_symmetric(vectors, /, *, dtype=None, out=None, workspace=None,\n"                 //
-    "  ...                        rows_begin=None, rows_end=None, threads=1) -> Tensor: ...";
+    "  ...                        rows_begin=None, rows_end=None, stream=None) -> Tensor: ...";
 
 PyObject *api_angulars_symmetric( //
     PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {
@@ -1857,7 +1725,7 @@ PyObject *api_angulars_symmetric( //
 
 char const doc_euclideans_symmetric[] =                                                                  //
     "euclideans_symmetric(vectors, /, *, dtype=None, out=None, workspace=None, rows_begin=None,\n"       //
-    "rows_end=None, threads=1) -> Tensor\n\n"                                                            //
+    "rows_end=None, stream=None) -> Tensor\n\n"                                                          //
     "Compute the symmetric all-pairs Euclidean-distance matrix. Only the upper triangle of the output\n" //
     "is guaranteed to be initialized.\n\n"                                                               //
     "Args:\n"                                                                                            //
@@ -1873,12 +1741,11 @@ char const doc_euclideans_symmetric[] =                                         
     "  rows_begin (int, optional): First row to compute, defaulting to 0.\n"                             //
     "  rows_end (int, optional): One-past-last row to compute, defaulting to count.\n"                   //
     "    Only the upper triangle overlapping with the specified row range is filled.\n"                  //
-    "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"                    //
     "  capabilities (Capability, optional): A GPU mask, like nk.capabilities_enabled_metal(0),\n"        //
     "    runs on that GPU from memory it reaches, such as a Tensor.copy(capabilities=...),\n"            //
     "    and needs out= there too.\n"                                                                    //
-    "  stream (Stream, optional): The GPU stream to queue on, or None. A GPU call\n"                     //
-    "    returns before the kernel finishes.\n\n"                                                        //
+    "  stream (Stream, optional): A GPU stream to queue on, a Stream.cpu() of threads, or None.\n"       //
+    "    A GPU call returns before the kernel finishes.\n\n"                                             //
     "Returns:\n"                                                                                         //
     "  Tensor: Symmetric Euclidean-distance matrix with shape [count,count].\n"                          //
     "  Returns out when provided.\n\n"                                                                   //
@@ -1886,7 +1753,7 @@ char const doc_euclideans_symmetric[] =                                         
     "  >>> gram = nk.euclideans_symmetric(vectors)  # shape: [N,N]\n\n"                                  //
     "Signature:\n"                                                                                       //
     "  >>> def euclideans_symmetric(vectors, /, *, dtype=None, out=None, workspace=None,\n"              //
-    "  ...                          rows_begin=None, rows_end=None, threads=1) -> Tensor: ...";
+    "  ...                          rows_begin=None, rows_end=None, stream=None) -> Tensor: ...";
 
 PyObject *api_euclideans_symmetric( //
     PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {

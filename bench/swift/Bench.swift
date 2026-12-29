@@ -72,7 +72,7 @@ private func packed<T: NumKongDotsMatrixElement & SendableMetatype>(
     Workload(testDescription: "\(name) packed") { () throws(Error) in
         let a = try Tensor<T>.fromArray(make(matrixHeight * depth), rows: matrixHeight, columns: depth)
         let b = try Tensor<T>.fromArray(make(matrixWidth * depth), rows: matrixWidth, columns: depth)
-        let packed = try b.packForDots()
+        let packed = try b.dotsPack()
         return { _ = op(a, packed) }
     }
 }

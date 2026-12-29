@@ -139,7 +139,7 @@ async function loadEmscripten() {
         const wrapperPath = path.join(rootDir, 'javascript', 'dist', 'esm', 'numkong-wasm.js');
         const { default: NumKongModule } = await import(pathToFileURL(wasmPath).href);
         const numkong = await import(pathToFileURL(wrapperPath).href);
-        numkong.initWasm(await NumKongModule());
+        numkong.initWASM(await NumKongModule());
         console.log('✓ Loaded NumKong Emscripten WASM');
         return numkong;
     } catch (e) {

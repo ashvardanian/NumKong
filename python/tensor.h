@@ -312,10 +312,11 @@ int device_capabilities(DLDevice device, nk_capability_t *capabilities);
  *  @brief Resolve where a verb over @p count @p operands and @p out runs: the GPU
  *      @c operands_device finds or that of a GPU @p capabilities, keeping its GPU bits and needing
  *      @p out, or else the CPU, keeping @c nk_cap_cpus_k. Operands and @p out may be NULL or None.
+ *      Settles @p stream too.
  *  @return 1 on a GPU, 0 on the CPU, -1 with a Python error set.
  */
 int dispatch_device(PyObject *const *operands, size_t count, PyObject *out, char const *name,
-                    nk_capability_t *capabilities);
+                    nk_capability_t *capabilities, nk_stream_or_threads_t *stream);
 
 /** Drain the recycled view-header free-list; call once at interpreter teardown. */
 void nk_tensor_view_freelist_clear(void);

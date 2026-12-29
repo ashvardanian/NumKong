@@ -168,12 +168,12 @@ NUMKONG_DEVICE void nk_f32_to_bf16_simt_(nk_f32_t const *src, nk_bf16_t *dest) {
                                   : (unsigned short)((bits + 0x7FFFu + ((bits >> 16) & 1u)) >> 16);
 }
 
-/** Narrows one F32 value to F16, rounding to nearest even and keeping NaN payloads like the serial
- *  cast. */
+/** Narrows one F32 value to F16, rounding to nearest even and quieting NaNs over their payload
+ *  like the serial cast. */
 NUMKONG_DEVICE void nk_f32_to_f16_simt_(nk_f32_t const *src, nk_f16_t *dest) {
-    nk_u32_t const bits = __float_as_uint(*src), payload = (bits & 0x7FFFFFu) >> 13;
+    nk_u32_t const bits = __float_as_uint(*src), payload = ((bits & 0x7FFFFFu) >> 13) | 0x200u;
     *(unsigned short *)dest = (bits & 0x7FFFFFFFu) > 0x7F800000u
-                                  ? (unsigned short)(((bits >> 16) & 0x8000u) | 0x7C00u | (payload ? payload : 1u))
+                                  ? (unsigned short)(((bits >> 16) & 0x8000u) | 0x7C00u | payload)
                                   : __half_as_ushort(__float2half_rn(*src));
 }
 

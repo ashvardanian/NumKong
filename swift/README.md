@@ -183,7 +183,7 @@ let span: MatrixSpan<Float32>  = t.span  // mutable
 
 `Tensor<T>` is fixed-capacity resizable.
 `capacity` reports the allocated element ceiling.
-`tryResize(rows:columns:)` reshapes within capacity without moving storage, so an existing `view`, `span`, or `row()` stays valid.
+`resize(rows:columns:)` reshapes within capacity without moving storage, so an existing `view`, `span`, or `row()` stays valid.
 `reserve(_:)` may reallocate to grow, which __invalidates__ any view, span, or row pointer obtained earlier.
 `clear()` empties the tensor while keeping capacity.
 
@@ -226,7 +226,7 @@ try a.withUnsafeBufferPointer { aPtr in
 // With Tensor — no closures at the call site
 let a = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6], rows: 2, columns: 3)
 let b = try Tensor<Float32>.fromArray([7, 8, 9, 1, 0, 1], rows: 2, columns: 3)
-let packed = try b.packForDots()
+let packed = try b.dotsPack()
 let c = try a.dotsPacked(packed) // returns Tensor<Float64>
 ```
 
@@ -241,7 +241,7 @@ import NumKong
 let a = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6], rows: 2, columns: 3)
 let b = try Tensor<Float32>.fromArray([7, 8, 9, 1, 0, 1], rows: 2, columns: 3)
 
-let packed = try b.packForDots()           // DotsPackedMatrix<Float32>, owned
+let packed = try b.dotsPack()           // DotsPackedMatrix<Float32>, owned
 let shape  = try packed.shape              // DotsPackedShape(columns: 2, depth: 3)
 let dots   = try a.dotsPacked(packed)      // Tensor<Float64>, 2x2
 let angs   = try a.angularsPacked(packed)  // Tensor<Float64>, 2x2
@@ -250,14 +250,14 @@ let eucs   = try a.euclideansPacked(packed)// Tensor<Float64>, 2x2
 assert(dots.rows == 2 && dots.columns == 2)
 ```
 
-For training C = A × Bᵀ, `packTransposedForDots` packs a weight from B itself, read as its transpose.
+For training C = A × Bᵀ, `dotsPackTransposed` packs a weight from B itself, read as its transpose.
 `dotsPackedGradients` then returns both `Float32` gradients, of A and of B, from the gradient of C.
 
 ```swift
 let x = try Tensor<BFloat16>.fromArray([1.0, 2.0, 3.0, 4.0], rows: 2, columns: 2)
 let w = try Tensor<BFloat16>.fromArray([1.0, 0.0, 2.0, 1.0, -1.0, 3.0], rows: 3, columns: 2)
 let yGradient = try Tensor<Float32>.fromArray([1, -2, 0.5, 3, 1, -1], rows: 2, columns: 3)
-let (xGradient, wGradient) = try x.dotsPackedGradients(w.packTransposedForDots(), yGradient)
+let (xGradient, wGradient) = try x.dotsPackedGradients(w.dotsPackTransposed(), yGradient)
 ```
 
 The free-function API (`dotsPacked`, `angularsPacked`, etc.) accepts `MatrixView`, `DotsPackedMatrix`, and `MatrixSpan` directly for cases where you need manual buffer management — see the verbosity comparison in the Tensors section above.

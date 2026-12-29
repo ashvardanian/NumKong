@@ -124,6 +124,22 @@ def test_trigonometry_matches_the_precise_reference(
     )
 
 
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+@pytest.mark.parametrize("metric", list(KERNELS_TRIGONOMETRY.keys()))
+def test_trigonometry_threads_never_change_bytes(capabilities, dtype: str, metric: str, np_rng: np.random.Generator):
+    """Splitting a scalar, rows short of a register, a strided or reversed array between threads keeps every byte."""
+    kernel = KERNELS_TRIGONOMETRY[metric][1]
+    values = np_rng.uniform(-1000, 1000, 40_003).astype(dtype)
+    rows = values[: 13 * 3077].reshape(3077, 13)
+    for a in (values[7:8].reshape(()), values, values[::-1], rows, rows[::-1], rows[:, ::-1], rows[:, 1:12], rows.T):
+        results = [
+            np.asarray(kernel(a, stream=nk.Stream.cpu(threads), capabilities=capabilities)).tobytes()
+            for threads in (1, 2, 7, 64)
+        ]
+        assert results.count(results[0]) == len(results), (a.shape, a.strides)
+
+
 @pytest.mark.parametrize("dtype", ALGEBRAIC_DTYPES)
 @pytest.mark.parametrize("ndim", ALGEBRAIC_NDIMS)
 def test_trigonometry_holds_at_zero(capabilities, ndim: int, dtype: str):

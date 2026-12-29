@@ -926,10 +926,22 @@ class _Dispatch(TypedDict, total=False):
     over them raise MissingKernelError for a mask selecting another pack kernel than the pack's device does.
     """
     stream: Stream | None
-    """The `Stream` a GPU queues the call on, None for its default one and on the CPU."""
+    """The `Stream` a GPU queues the call on, None for its default one.
+
+    On the CPU, a `Stream.cpu` whose threads share the call, None for the calling thread alone. A stream of the other
+    device raises BufferError. `maxsim_packed`, `haversines_packed`, `vincentys_packed`, `sum`, `norm` and `astype`
+    run on one thread whatever its count, which never changes the bytes of a result.
+    """
 
 class Stream:
     """A stream on one device, for every `stream=`: opened and freed by this object, or adopted from its owner."""
+
+    @classmethod
+    def cpu(cls, threads: int = 0, /) -> Stream:
+        """A thread count for CPU calls to share, the calling thread included, 0 for every core the affinity mask allows.
+
+        Resolved once here, and a negative count raises ValueError."""
+        ...
 
     @classmethod
     def cuda(cls, ordinal: int, /) -> Stream:
@@ -1067,7 +1079,6 @@ def cdist(
     /,
     metric: _MetricName = "euclidean",
     *,
-    threads: int = 1,
     dtype: _PlainDTypeLike | None = None,
     out: _PlainTensorLike | None = None,
     out_dtype: _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
@@ -1084,7 +1095,6 @@ def cdist(
       a: First vector or matrix.
       b: Second vector or matrix, of the dtype of `a`.
       metric: Name of the distance, 'euclidean' by default.
-      threads: Worker threads.
       dtype: Input dtype to read both buffers as, overriding the one they report.
       out: Output matrix for the distances.
       out_dtype: Result dtype, by default that of `out`, else float64, complex128 for complex input.
@@ -1436,9 +1446,7 @@ def mahalanobis(
 
 # Squared distances between every row and every column point in 3D, exact on int32 whenever every
 # axis difference fits 32 bits, as Earth-fixed centimetres below 4,359 km of altitude do.
-def sqeuclideans3d(
-    a: _PlainTensorLike, b: _PlainTensorLike, /, *, threads: int = 1, **dispatch: Unpack[_Dispatch]
-) -> Tensor:
+def sqeuclideans3d(a: _PlainTensorLike, b: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]) -> Tensor:
     """Compute [rows,columns] squared distances of [rows,3] and [columns,3] points, both int32 or both float64."""
     ...
 
@@ -1941,7 +1949,6 @@ def fma(
     alpha: float | Tensor = 1,
     beta: float | Tensor = 1,
     out: _PlainTensorLike | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Compute alpha × a × b + beta × c element-wise over three tensors of one shape.
@@ -1956,7 +1963,6 @@ def fma(
       alpha: Scale of the product of `a` and `b`.
       beta: Scale of `c`.
       out: Output tensor for the result.
-      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
 
     On a GPU, `out=` is required and `alpha` and `beta` are 0-D Tensors of the scale dtype the device reads.
     """
@@ -1971,7 +1977,6 @@ def blend(
     alpha: float | Tensor = 1,
     beta: float | Tensor = 1,
     out: _PlainTensorLike | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Compute alpha × a + beta × b element-wise over two tensors of one shape.
@@ -1985,7 +1990,6 @@ def blend(
       alpha: Scale of `a`.
       beta: Scale of `b`.
       out: Output tensor for the result.
-      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
 
     On a GPU, `out=` is required and `alpha` and `beta` are 0-D Tensors of the scale dtype the device reads.
     """
@@ -2064,7 +2068,6 @@ def scale(
     alpha: float | Tensor = 1,
     beta: float | Tensor = 0,
     out: _PlainTensorLike | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Compute alpha × a + beta element-wise over a tensor of any rank.
@@ -2077,7 +2080,6 @@ def scale(
       alpha: Multiplicative scale.
       beta: Additive offset.
       out: Output tensor for the result.
-      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
 
     On a GPU, `out=` is required and `alpha` and `beta` are 0-D Tensors of the scale dtype the device reads.
     """
@@ -2092,7 +2094,6 @@ def add(
     a_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     b_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Add two tensors, or a tensor and a scalar, element-wise with NumPy broadcasting.
@@ -2106,7 +2107,6 @@ def add(
       a_dtype: Override of the dtype of `a`.
       b_dtype: Override of the dtype of `b`.
       out_dtype: Override of the dtype of the result.
-      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
 
     On a GPU, `out=` is required, and `add` takes two contiguous tensors of the dtype of `out`.
     """
@@ -2121,7 +2121,6 @@ def multiply(
     a_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     b_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Multiply two tensors, or a tensor and a scalar, element-wise with NumPy broadcasting.
@@ -2135,7 +2134,6 @@ def multiply(
       a_dtype: Override of the dtype of `a`.
       b_dtype: Override of the dtype of `b`.
       out_dtype: Override of the dtype of the result.
-      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -2151,7 +2149,6 @@ def rmsnorm(
     out: _PlainTensorLike | None = None,
     groups: int = 1,
     epsilon: float = 1e-6,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Grouped RMSNorm, `y = x * rsqrt(mean(x^2) + epsilon) * gamma`, in place unless `out` is given.
@@ -2165,7 +2162,6 @@ def rmsnorm(
       out: Output buffer, same shape and dtype as `x`, may alias `x`.
       groups: Independent sub-vectors per row.
       epsilon: Variance epsilon. For e4m3, pass it in code units and fold the output scale into `gamma`.
-      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
 
     On a GPU, `out=` is required and every operand lives in memory the device reaches.
     """
@@ -2180,7 +2176,6 @@ def rmscast(
     out: _PlainTensorLike | None = None,
     groups: int = 1,
     epsilon: float = 1e-6,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Grouped RMSNorm of dot products back into the `dtype` they multiplied, rounding like the cast.
@@ -2196,7 +2191,6 @@ def rmscast(
       out: Output buffer of the shape of `x` and of `dtype`.
       groups: Independent sub-vectors per row.
       epsilon: Variance epsilon, added to the mean square of the raw input.
-      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
 
     Integer outputs round to nearest even and saturate, with `gamma` carrying the quantization
     scale; uint8 suits only non-negative activations.
@@ -2213,7 +2207,6 @@ def swiglu(
     out: _PlainTensorLike | None = None,
     gate_scale: float = 1.0,
     output_scale: float = 1.0,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Fused SwiGLU, `y = silu(gate) * up`, in place unless `out` is given.
@@ -2227,7 +2220,6 @@ def swiglu(
       out: Output buffer, same shape and dtype as `gate`, may alias `gate`.
       gate_scale: Tensor scale of `gate`.
       output_scale: Multiplier on the result.
-      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
 
     On a GPU, `out=` is required and every operand lives in memory the device reaches.
     """
@@ -2243,7 +2235,6 @@ def swiglu_gradients(
     up_gradient: _PlainTensorLike | None = None,
     gate_scale: float = 1.0,
     output_scale: float = 1.0,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> tuple[Tensor, Tensor | None]:
     """Gradients of swiglu() for `gate` and `up`, in float32, recomputed from the forward's inputs.
@@ -2256,7 +2247,6 @@ def swiglu_gradients(
       up_gradient: float32 output shaped like `up`.
       gate_scale: The forward's gate scale.
       output_scale: The forward's output scale.
-      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
 
     Returns:
       The gate and up gradients, the given ones or new ones, with None for `up` under plain SiLU.
@@ -2273,7 +2263,6 @@ def rmsnorm_gradients(
     gamma_gradient: _PlainTensorLike | None = None,
     groups: int = 1,
     epsilon: float = 1e-6,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> tuple[Tensor, Tensor | None]:
     """Gradients of rmsnorm() for `x` and `gamma`, in float32, recomputed from the forward's input.
@@ -2289,7 +2278,6 @@ def rmsnorm_gradients(
       gamma_gradient: float32 vector of `columns` values, overwritten with the sum over all rows.
       groups: Independent sub-vectors per row.
       epsilon: The forward's variance epsilon.
-      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
 
     Returns:
       The gradients of `x` and `gamma`, the given ones or new ones, with None for `gamma` when it is None.
@@ -2303,7 +2291,6 @@ def crossentropy(
     *,
     out: _PlainTensorLike | None = None,
     log_sum_exp: _PlainTensorLike | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Softmax cross-entropy of each row of `logits` against its target class, in float32.
@@ -2314,7 +2301,6 @@ def crossentropy(
         ignored with a zero loss.
       out: Contiguous float32 vector of the losses, one per row.
       log_sum_exp: Contiguous float32 vector receiving each row's log-sum-exp.
-      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -2327,7 +2313,6 @@ def crossentropy_gradients(
     losses: _PlainTensorLike | None = None,
     log_sum_exp: _PlainTensorLike | None = None,
     scale: float = 1.0,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Gradient of crossentropy() for `logits`, `scale * (softmax(logits) - one_hot(targets))`, in float32.
@@ -2341,7 +2326,6 @@ def crossentropy_gradients(
       losses: Contiguous float32 vector receiving each row's loss.
       log_sum_exp: Contiguous float32 vector receiving each row's log-sum-exp.
       scale: Multiplies every gradient, like `1 / rows` for the mean loss.
-      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -2357,7 +2341,6 @@ def dots_symmetric(
     workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute the Gram matrix, the symmetric all-pairs dot products, of the rows of `vectors`.
@@ -2377,7 +2360,6 @@ def dots_symmetric(
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
-      threads: Worker threads, ignored on a GPU.
     """
     ...
 
@@ -2390,7 +2372,6 @@ def hammings_symmetric(
     workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute the symmetric all-pairs Hamming-distance matrix of the rows of `vectors`.
@@ -2409,7 +2390,6 @@ def hammings_symmetric(
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
-      threads: Worker threads.
     """
     ...
 
@@ -2422,7 +2402,6 @@ def jaccards_symmetric(
     workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute the symmetric all-pairs Jaccard-distance matrix of the rows of `vectors`.
@@ -2441,7 +2420,6 @@ def jaccards_symmetric(
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
-      threads: Worker threads.
     """
     ...
 
@@ -2454,7 +2432,6 @@ def angulars_symmetric(
     workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute the symmetric all-pairs angular-distance matrix of the rows of `vectors`.
@@ -2474,7 +2451,6 @@ def angulars_symmetric(
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
-      threads: Worker threads, ignored on a GPU.
     """
     ...
 
@@ -2487,7 +2463,6 @@ def euclideans_symmetric(
     workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute the symmetric all-pairs Euclidean-distance matrix of the rows of `vectors`.
@@ -2507,7 +2482,6 @@ def euclideans_symmetric(
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
-      threads: Worker threads, ignored on a GPU.
     """
     ...
 
@@ -2582,7 +2556,6 @@ def dots_pack(
     *,
     out: Tensor | None = None,
     transposed: bool = False,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> DotsPackedMatrix:
     """Pack a matrix with contiguous rows for repeated dot-product cross operations.
@@ -2598,7 +2571,6 @@ def dots_pack(
         least DotsPackedMatrix.pack_size() bytes.
       transposed: Read `b` as [depth,columns], packing its transpose, as dots_packed_gradients() needs
         for a weight `w` of `y = x @ w.T`; CPU only.
-      threads: Worker threads, ignored on a GPU.
     """
     ...
 
@@ -2611,7 +2583,6 @@ def dots_packed(
     workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute dot products between rows of `a` and a matrix packed by dots_pack(), like `a @ b.T`.
@@ -2629,7 +2600,6 @@ def dots_packed(
         to free it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
-      threads: Worker threads, ignored on a GPU.
     """
     ...
 
@@ -2642,7 +2612,6 @@ def dots_packed_gradients(
     a_gradient: _PlainTensorLike | None = None,
     b_gradient: _PlainTensorLike | None = None,
     workspace: _PlainTensorLike | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> tuple[Tensor, Tensor]:
     """Gradients of `c = a @ b.T` for `a` and for `b`, in float32.
@@ -2668,9 +2637,8 @@ def dots_packed_gradients(
       a_gradient: float32 [rows,depth] output, such as a slice of a fused buffer.
       b_gradient: float32 [columns,depth] output, overwritten.
       workspace: Writable contiguous scratch, at least `device.smallest_bytes` of
-        `dots_packed_gradients_workspace(a, b_transposed, threads=threads)`. With it the call allocates
+        `dots_packed_gradients_workspace(a, b_transposed, stream=stream)`. With it the call allocates
         nothing; without it the call allocates `device.fastest_bytes` itself.
-      threads: Worker threads, 0 for every core the affinity mask allows.
 
     Returns:
       The gradients of `a` and `b`, the given ones or new ones.
@@ -2681,11 +2649,9 @@ def dots_packed_gradients_workspace(
     a: _PlainTensorLike,
     b_transposed: DotsPackedMatrix,
     /,
-    *,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` dots_packed_gradients() takes for these operands and threads."""
+    """Return the `workspace` dots_packed_gradients() takes for these operands and `stream`."""
     ...
 
 def hammings_pack(
@@ -2694,7 +2660,6 @@ def hammings_pack(
     dtype: _PlainDTypeLike | None = None,
     *,
     out: Tensor | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> DotsPackedMatrix:
     """Pack a matrix for repeated Hamming and Jaccard cross operations.
@@ -2706,7 +2671,6 @@ def hammings_pack(
       dtype: Packing dtype, 'uint1' when None.
       out: C-contiguous Tensor on the GPU of `b` holding the pack, required for a GPU `b`, of at
         least DotsPackedMatrix.pack_size() bytes.
-      threads: Worker threads, ignored on a GPU.
     """
     ...
 
@@ -2719,7 +2683,6 @@ def hammings_packed(
     workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute Hamming distances between rows of `a` and a matrix packed by hammings_pack().
@@ -2736,7 +2699,6 @@ def hammings_packed(
         device to free it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
-      threads: Worker threads.
     """
     ...
 
@@ -2749,7 +2711,6 @@ def jaccards_packed(
     workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute Jaccard distances between rows of `a` and a matrix packed by hammings_pack().
@@ -2766,7 +2727,6 @@ def jaccards_packed(
         device to free it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
-      threads: Worker threads.
     """
     ...
 
@@ -2779,7 +2739,6 @@ def angulars_packed(
     workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute angular distances between rows of `a` and a matrix packed by dots_pack().
@@ -2797,7 +2756,6 @@ def angulars_packed(
         device to free it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
-      threads: Worker threads, ignored on a GPU.
     """
     ...
 
@@ -2810,7 +2768,6 @@ def euclideans_packed(
     workspace: _PlainTensorLike | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute Euclidean distances between rows of `a` and a matrix packed by dots_pack().
@@ -2828,7 +2785,6 @@ def euclideans_packed(
         device to free it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
-      threads: Worker threads, ignored on a GPU.
     """
     ...
 
@@ -2949,7 +2905,6 @@ def attention_pack(
     key_lengths: _PlainTensorLike | None = None,
     depth: int | None = None,
     out: Tensor | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> AttentionPackedMatrix:
     """Pack ragged K/V token matrices into a backend-opaque KV-cache blob.
@@ -2972,7 +2927,6 @@ def attention_packed(
     keys_after: int | None = None,
     log_sum_exp: _PlainTensorLike | None = None,
     workspace: _PlainTensorLike | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Ragged scaled-dot-product attention against a pre-packed KV-cache, under a band of keys.
@@ -2999,10 +2953,9 @@ def attention_packed_workspace(
     depth: int | None = None,
     keys_before: int | None = None,
     keys_after: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` attention_packed() takes for these operands, band and threads."""
+    """Return the `workspace` attention_packed() takes for these operands, band and `stream`."""
     ...
 
 def attention_packed_gradients(
@@ -3023,7 +2976,6 @@ def attention_packed_gradients(
     key_gradient: Tensor | None = None,
     value_gradient: Tensor | None = None,
     workspace: _PlainTensorLike | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> tuple[Tensor, Tensor, Tensor]:
     """Compute the float32 query, key and value gradients of `attention_packed` under the same band.
@@ -3048,10 +3000,9 @@ def attention_packed_gradients_workspace(
     depth: int | None = None,
     keys_before: int | None = None,
     keys_after: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` attention_packed_gradients() takes for these operands, band and threads."""
+    """Return the `workspace` attention_packed_gradients() takes for these operands, band and `stream`."""
     ...
 
 # NeoX split-half rotary position embedding.
@@ -3182,12 +3133,10 @@ def shapes_pack(
     offsets: _PlainTensorLike,
     /,
     dtype: Literal["f16", "float16", "f32", "float32", "f64", "float64"] | type[float16] | None = None,
-    *,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> ShapesPackedMatrix:
     """Center every cloud and rotate it onto its principal axes on the host, float16 input as float16, else
-    float32. Packing takes no `stream=`, raising BufferError for one."""
+    float32. Packing takes no GPU `stream=`, raising BufferError for one."""
     ...
 
 # Pack like shapes_pack(), dividing each cloud by its RMS radius, which `scales` keeps.
@@ -3196,8 +3145,6 @@ def shapes_pack_normalized(
     offsets: _PlainTensorLike,
     /,
     dtype: Literal["f16", "float16", "f32", "float32", "f64", "float64"] | type[float16] | None = None,
-    *,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> ShapesPackedMatrix:
     """Pack every cloud like shapes_pack() and divide it by its RMS radius, so every kind ignores its size."""
@@ -3215,7 +3162,6 @@ def rmsds_packed(
     out: _PlainTensorLike | None = None,
     rows_begin: int = 0,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute superposed RMSDs of clouds with equally many points, point i matching point i."""
@@ -3231,7 +3177,6 @@ def hausdorffs_packed(
     out: _PlainTensorLike | None = None,
     rows_begin: int = 0,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute Hausdorff distances, the worst nearest-partner distance either way, best of 8 axis flips."""
@@ -3248,14 +3193,13 @@ def chamfers_packed(
     out: _PlainTensorLike | None = None,
     rows_begin: int = 0,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute Chamfer distances, the mean nearest-partner distance both ways, halved, best of 8 axis flips.
 
     Args:
       workspace: Writable contiguous scratch the call's device reaches, at least `device.smallest_bytes` of
-        `chamfers_packed_workspace(a, b, threads=threads)`. With it the call allocates nothing and, on a
+        `chamfers_packed_workspace(a, b, stream=stream)`. With it the call allocates nothing and, on a
         GPU, enqueues and returns; without it the call allocates `device.fastest_bytes` itself, and on a GPU
         waits on the device to free it.
     """
@@ -3271,14 +3215,13 @@ def wassersteinprocrustes_packed(
     out: _PlainTensorLike | None = None,
     rows_begin: int = 0,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute Wasserstein-Procrustes distances, the exact transport RMSD after the best rotation or reflection.
 
     Args:
       workspace: Writable contiguous scratch the call's device reaches, at least `device.smallest_bytes` of
-        `wassersteinprocrustes_packed_workspace(a, b, threads=threads)`. With it the call allocates
+        `wassersteinprocrustes_packed_workspace(a, b, stream=stream)`. With it the call allocates
         nothing and, on a GPU, enqueues and returns; without it the call allocates `device.fastest_bytes`
         itself, and on a GPU waits on the device to free it.
     """
@@ -3294,14 +3237,13 @@ def gromovwassersteins_packed(
     out: _PlainTensorLike | None = None,
     rows_begin: int = 0,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute Gromov-Wasserstein distances between the clouds' own distance matrices.
 
     Args:
       workspace: Writable contiguous scratch the call's device reaches, at least `device.smallest_bytes` of
-        `gromovwassersteins_packed_workspace(a, b, threads=threads)`. With it the call allocates nothing
+        `gromovwassersteins_packed_workspace(a, b, stream=stream)`. With it the call allocates nothing
         and, on a GPU, enqueues and returns; without it the call allocates `device.fastest_bytes` itself, and
         on a GPU waits on the device to free it.
     """
@@ -3317,14 +3259,13 @@ def warpingprocrustes_packed(
     out: _PlainTensorLike | None = None,
     rows_begin: int = 0,
     rows_end: int | None = None,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Compute Warping-Procrustes distances between ordered chains, the path residual after the best proper fit.
 
     Args:
       workspace: Writable contiguous scratch the call's device reaches, at least `device.smallest_bytes` of
-        `warpingprocrustes_packed_workspace(a, b, threads=threads)`. With it the call allocates nothing
+        `warpingprocrustes_packed_workspace(a, b, stream=stream)`. With it the call allocates nothing
         and, on a GPU, enqueues and returns; without it the call allocates `device.fastest_bytes` itself, and
         on a GPU waits on the device to free it.
     """
@@ -3334,44 +3275,36 @@ def chamfers_packed_workspace(
     a: ShapesPackedMatrix,
     b: ShapesPackedMatrix,
     /,
-    *,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` chamfers_packed() takes for these threads, any alignment included."""
+    """Return the `workspace` chamfers_packed() takes for this `stream`, any alignment included."""
     ...
 
 def wassersteinprocrustes_packed_workspace(
     a: ShapesPackedMatrix,
     b: ShapesPackedMatrix,
     /,
-    *,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` wassersteinprocrustes_packed() takes for these threads, any alignment included."""
+    """Return the `workspace` wassersteinprocrustes_packed() takes for this `stream`, any alignment included."""
     ...
 
 def gromovwassersteins_packed_workspace(
     a: ShapesPackedMatrix,
     b: ShapesPackedMatrix,
     /,
-    *,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` gromovwassersteins_packed() takes for these threads, any alignment included."""
+    """Return the `workspace` gromovwassersteins_packed() takes for this `stream`, any alignment included."""
     ...
 
 def warpingprocrustes_packed_workspace(
     a: ShapesPackedMatrix,
     b: ShapesPackedMatrix,
     /,
-    *,
-    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` warpingprocrustes_packed() takes for these threads, any alignment included."""
+    """Return the `workspace` warpingprocrustes_packed() takes for this `stream`, any alignment included."""
     ...
 
 # endregion Shapes

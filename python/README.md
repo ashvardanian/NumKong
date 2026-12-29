@@ -77,8 +77,8 @@ RISC-V builds need GCC 16 or Clang 22, as older GCC ignores the target pragmas t
 Power and LoongArch kernels need GCC 15 or newer, and the ppc64le wheels carry none of them.
 On Windows, MSVC 19.50+ (Visual Studio 2026) is recommended for full AVX-512 with FP16/BF16/VNNI.
 Build parallelism is controlled by `CMAKE_BUILD_PARALLEL_LEVEL`, which should be lowered in memory-constrained containers.
-Python-side parallelism uses the `threads=` argument on the GIL-free kernels, or `concurrent.futures` around them.
-The `threads=` argument runs on OpenMP on Linux and FreeBSD where the compiler provides it and on POSIX threads otherwise, on Grand Central Dispatch on macOS, and on the system thread pool on Windows.
+Python-side parallelism uses `stream=nk.Stream.cpu(threads)` on the GIL-free kernels, or `concurrent.futures` around them.
+A CPU stream runs on OpenMP on Linux and FreeBSD where the compiler provides it and on POSIX threads otherwise, on Grand Central Dispatch on macOS, and on the system thread pool on Windows.
 
 ```sh
 CMAKE_BUILD_PARALLEL_LEVEL=2 pip install . --no-build-isolation
@@ -277,7 +277,7 @@ That form stays conditioned from a millimetre to the antipode, and reads within 
 A pair near the antipode that never settles reports its last iterate after 100 iterations.
 `nk.sqeuclideans3d` takes two `[n, 3]` matrices, both `int32` or both `float64`, and returns `uint64` or `float64` squares.
 The `int32` squares are exact whenever every axis difference fits 32 bits, which Earth-fixed centimetres below 4,359 km of altitude always satisfy.
-Its `threads=` argument splits the row points across workers.
+A CPU `stream=` splits the row points across workers.
 `nk.HaversinesPackedMatrix.pack_size(points)` and `nk.VincentysPackedMatrix.pack_size(points)` return the bytes a pack takes.
 A pack keeps its point count in a header ahead of its planar arrays, so a view of fewer points would need a header of its own.
 Indexing therefore returns the pack itself for a key selecting every point in order, and raises `ValueError` for any other.
@@ -504,7 +504,7 @@ assert np.asarray(pairwise).shape == (100, 100)
 assert np.asarray(all_pairs).shape == (100, 10_000)
 ```
 
-`cdist` and the packed and symmetric kernels take a `threads=` argument, where `0` means every logical processor, and row ranges are still available for partitioning the work yourself.
+`cdist` and the packed and symmetric kernels take a CPU stream, where `nk.Stream.cpu(0)` means every logical processor, and row ranges are still available for partitioning the work yourself.
 `dots_pack` and `hammings_pack` take it too, splitting the packed matrix by columns.
 
 ## Elementwise and Reductions
@@ -731,21 +731,21 @@ Between normalized packs, the rotation also scales by `scale_a / scale_b`, and e
 The pack layout is private, and the `centroids`, `frames`, `scales`, `spreads` and `max_radii` properties report every cloud's pose and bounds.
 `unpack(index)` returns one cloud as a `[points, 3]` tensor in the pack dtype and its original pose and scale, within one storage rounding.
 Chamfer and Hausdorff take `limit=`: distances up to it are exact, and a pair past it may stop early and report a lower bound that also lies past it.
-Chamfer, Wasserstein-Procrustes, Gromov-Wasserstein and Warping-Procrustes allocate their workspace inside the call, or take a writable `workspace=` of at least the `device.smallest_bytes` of the `nk.Workspace` that `nk.chamfers_packed_workspace(a, b, threads=threads)` returns, `fastest_bytes` at full speed, with its `wassersteinprocrustes`, `gromovwassersteins` and `warpingprocrustes` siblings.
+Chamfer, Wasserstein-Procrustes, Gromov-Wasserstein and Warping-Procrustes allocate their workspace inside the call, or take a writable `workspace=` of at least the `device.smallest_bytes` of the `nk.Workspace` that `nk.chamfers_packed_workspace(a, b, stream=stream)` returns, `fastest_bytes` at full speed, with its `wassersteinprocrustes`, `gromovwassersteins` and `warpingprocrustes` siblings.
 `nk.rmsds_packed(a, b)` scores clouds of equally many points, point i matching point i under the best rotation.
 Every kind takes `out=`, a writable C-contiguous `[rows, columns]` buffer of its output dtype.
 Float16 packs write `float32` and float32 packs write `float64`.
 To reuse storage across different batch sizes, take the required prefix of a flat buffer and then reshape it to the current result dimensions.
-Every kind takes `threads=`, splitting the rows into min(threads, rows) windows with a workspace each, and both packing functions take it to split the clouds.
+Every kind takes a CPU `stream=`, splitting the rows into min(threads, rows) windows with a workspace each, and both packing functions take it to split the clouds.
 A few rows against many columns fill fewer workers, so pass the larger set as `a` and read the transposed result.
 Every kind takes `rows_begin=` and `rows_end=`, scoring only those rows of `a` into their rows of `out=` and leaving the others, so concurrent calls over disjoint row ranges of one `out=` are safe.
 
 Packs need no GPU kernel: the host packs them, and `copy` places the device block in unified memory on the GPU the mask names.
-Every shape function then runs that mask in one launch on `stream=`, ignoring `threads=`, so it needs `out=` and, where the workspace size is not zero, a single window of `workspace=`.
+Every shape function then runs that mask in one launch on a GPU `stream=`, so it needs `out=` and, where the workspace size is not zero, a single window of `workspace=`.
 
 ```python
 gpu = nk.capabilities_enabled_cuda(0)
-packs = nk.shapes_pack(points, offsets, dtype="f16", threads=8).copy(capabilities=gpu)
+packs = nk.shapes_pack(points, offsets, dtype="f16", stream=nk.Stream.cpu(8)).copy(capabilities=gpu)
 distances = nk.from_dlpack(torch.empty((n, n), device="cuda"))
 nk.chamfers_packed(packs, packs, out=distances, limit=2.5, stream=stream)
 nk.synchronize(gpu, stream=stream)
@@ -853,7 +853,7 @@ query_gradient, key_gradient, value_gradient = nk.attention_packed_gradients(
 ```
 
 `query_gradient=` takes a pre-allocated `(tokens, heads * depth)` f32 tensor, whose rows may sit in a wider buffer.
-With `threads=`, attention cuts its grid of query tokens × heads into 16 windows of equal task counts per thread, which the pool hands out dynamically, so a single decode token still spreads over its heads.
+With a CPU `stream=`, attention cuts its grid of query tokens × heads into 16 windows of equal task counts per thread, which the pool hands out dynamically, so a single decode token still spreads over its heads.
 
 ## Training Gradients
 
@@ -901,7 +901,7 @@ a = np.random.randn(1536).astype(np.float32)
 print(nk.dot(a, a, capabilities=nk.Capability.SERIAL)) # the reference kernel
 ```
 
-Every function that runs kernels takes the mask as `capabilities=` and an `nk.Stream` as `stream=`, left `None` on the CPU.
+Every function that runs kernels takes the mask as `capabilities=` and an `nk.Stream` as `stream=`, which defaults to one thread on the CPU and to the default stream of a GPU.
 It defaults to every CPU capability, which the library clamps to the enabled ones, so the binding keeps no mask of its own.
 A GPU bit in it runs a function with GPU kernels on that GPU, which then needs `out=` there, while a function without them raises `BufferError`.
 GPU tensors dispatch with their own device's mask, see [GPU Tensors through DLPack](#gpu-tensors-through-dlpack).

@@ -26,24 +26,24 @@ export {
     isFloat16Array, isBFloat16Array, isE4M3Array, isE5M2Array, isBinaryArray,
 } from './types.js';
 
-import { initWasm } from './numkong-wasm.js';
+import { initWASM } from './numkong-wasm.js';
 export {
     dot, euclidean, sqeuclidean, angular,
     hamming, jaccard, kullbackleibler, jensenshannon,
-    Device, Capability,
-    DotsPackedMatrix, dotsPack, dotsPackTransposed, dotsPackedSize,
+    Device, Capability, Stream,
+    DotsPackedMatrix, dotsPack, dotsPackTransposed, dotsPackSize,
     dotsPacked, dotsPackedGradients, angularsPacked, euclideansPacked,
     dotsSymmetric, angularsSymmetric, euclideansSymmetric,
 } from './numkong-wasm.js';
 export type { DeviceKind } from './numkong-wasm.js';
-import { detectWasmSimdTier, type WasmSimdTier } from './wasm-probes.js';
+import { detectWASMTier, type WASMTier } from './wasm-probes.js';
 
 /** Literal subpaths, which bundlers and Node resolve through the package `exports`. */
-const modules: Record<WasmSimdTier, () => Promise<{ default: () => Promise<any> }>> = {
+const modules: Record<WASMTier, () => Promise<{ default: () => Promise<any> }>> = {
     v128relaxed: () => import('numkong/wasm32-v128relaxed'),
     v128: () => import('numkong/wasm32-v128'),
     serial: () => import('numkong/wasm32-serial'),
 };
 
-const { default: NumKongModule } = await modules[detectWasmSimdTier()]();
-initWasm(await NumKongModule());
+const { default: NumKongModule } = await modules[detectWASMTier()]();
+initWASM(await NumKongModule());

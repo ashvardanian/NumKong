@@ -592,9 +592,8 @@ NUMKONG_INLINE void nk_f32_to_f16_serial_(nk_f32_t const *src, nk_f16_t *dest) {
         result = (unsigned short)(sign << 15);
     }
     else if (exponent == 255) {
-        // Infinity or NaN
-        unsigned short payload = (unsigned short)(mantissa >> 13);
-        if (mantissa != 0 && payload == 0) payload = 1; // Preserve NaN-ness
+        // Infinity, or a NaN quieted as hardware does, which also keeps a truncated payload nonzero
+        unsigned short payload = mantissa ? (unsigned short)((mantissa >> 13) | 0x200) : 0;
         result = (unsigned short)((sign << 15) | 0x7C00 | payload);
     }
     else if (exponent <= 102) {

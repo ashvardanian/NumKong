@@ -1549,18 +1549,18 @@ def test_dots_packed_threads_match_serial(threads, count, np_rng: np.random.Gene
     thread counts.
 
     The packed row and column tiles are 64, so heights straddling one and two tiles exercise both the
-    whole-tile and tail-chunk branches of the parallel loops. threads=0 (all cores) must land within
-    tolerance of threads=1 regardless of any prior explicit count, as the num_threads() clause fixes, not the
+    whole-tile and tail-chunk branches of the parallel loops. Zero threads, all cores, must land within
+    tolerance of one regardless of any prior explicit count, as the num_threads() clause fixes, not the
     poisoned global ICV.
     """
     depth, columns = 64, count
     left_matrix, _ = make_random((count, depth), "float32", np_rng)
     right_matrix, _ = make_random((columns, depth), "float32", np_rng)
     right_packed = nk.dots_pack(right_matrix, dtype="float32")
-    right_packed_parallel = nk.dots_pack(right_matrix, dtype="float32", threads=threads)
+    right_packed_parallel = nk.dots_pack(right_matrix, dtype="float32", stream=nk.Stream.cpu(threads))
 
-    serial = np.array(nk.dots_packed(left_matrix, right_packed, threads=1))
-    parallel = np.array(nk.dots_packed(left_matrix, right_packed_parallel, threads=threads))
+    serial = np.array(nk.dots_packed(left_matrix, right_packed))
+    parallel = np.array(nk.dots_packed(left_matrix, right_packed_parallel, stream=nk.Stream.cpu(threads)))
     assert_allclose(parallel, serial, err_msg=f"threads={threads} diverges from threads=1 at count={count}")
     # the @ operator auto-threads and must land within tolerance of the serial result too
     at_result = np.array(make_nk(left_matrix, "float32") @ nk.dots_pack(right_matrix, dtype="float32"))
@@ -1573,16 +1573,16 @@ def test_dots_packed_threads_match_serial(threads, count, np_rng: np.random.Gene
 def test_dots_symmetric_threads_match_serial(capabilities, threads, count, np_rng: np.random.Generator):
     """Verify dots_symmetric lands within tolerance of the serial path across tile boundaries and thread counts.
 
-    The symmetric row tile is 32; only the upper triangle is guaranteed written. threads=0 (all cores)
-    must land within tolerance of threads=1 regardless of any prior explicit count — the num_threads()
+    The symmetric row tile is 32; only the upper triangle is guaranteed written. Zero threads, all cores,
+    must land within tolerance of one regardless of any prior explicit count — the num_threads()
     clause fix.
     """
     depth = 32
     vectors, _ = make_random((count, depth), "float32", np_rng)
     mask = np.triu(np.ones((count, count), dtype=bool))
 
-    serial = np.array(nk.dots_symmetric(vectors, threads=1, capabilities=capabilities))
-    parallel = np.array(nk.dots_symmetric(vectors, threads=threads, capabilities=capabilities))
+    serial = np.array(nk.dots_symmetric(vectors, capabilities=capabilities))
+    parallel = np.array(nk.dots_symmetric(vectors, stream=nk.Stream.cpu(threads), capabilities=capabilities))
     assert_allclose(parallel[mask], serial[mask], err_msg=f"threads={threads} diverges from threads=1 at count={count}")
 
 

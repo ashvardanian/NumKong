@@ -12,7 +12,7 @@
 #include "numkong.h" // `PyObject`
 
 /** Below this many multiply-accumulates an auto-threaded op stays serial: waking the thread pool
- *  dominates small products. Explicit dots_packed(..., threads=N) / cdist(..., threads=N) paths are
+ *  dominates small products. Explicit dots_packed(..., stream=) / cdist(..., stream=) paths are
  *  unaffected — they honor the caller's request as given; only auto-deciders and the `@` operator
  *  look at it. */
 #define NUMKONG_PARALLEL_MIN_MACS ((nk_size_t)1 << 20)
@@ -22,8 +22,7 @@
  *
  *  The single home for the "big enough to wake the pool?" decision used by auto-deciders like the
  *  `@` operator. Returns true only when more than one thread is available and the work clears the
- *  pool wake-up floor, while call sites passing an explicit `threads=N` honor it literally and
- *  never consult this.
+ *  pool wake-up floor, while a verb given a CPU stream runs on all its threads.
  *
  *  @param[in] work_units Problem size in multiply-accumulates (or an equivalent work proxy).
  *  @param[in] threads Resolved thread count the pool would use.

@@ -83,7 +83,8 @@ static PyObject *MaxSimPackedMatrix_pack_size(PyObject *cls, PyObject *const *ar
         }
     }
 
-    if (!check_cpu_dispatch(capabilities, NULL)) return NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
     if (!dtype_obj) {
         PyErr_SetString(PyExc_TypeError, "pack_size() requires 'dtype' argument");
         return NULL;
@@ -155,7 +156,7 @@ PyObject *api_maxsim_pack(PyObject *self, PyObject *const *args, Py_ssize_t narg
     PyObject *b_obj = NULL;
     PyObject *dtype_obj = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
 
     Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     Py_ssize_t total = nargs + nkw;
@@ -178,7 +179,7 @@ PyObject *api_maxsim_pack(PyObject *self, PyObject *const *args, Py_ssize_t narg
         }
         else if (!parse_dispatch_keyword(name, args[nargs + i], &capabilities, &stream)) return NULL;
     }
-    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
     if (nargs >= 2) dtype_obj = args[1];
     if (dtype_obj == Py_None) dtype_obj = NULL;
 
@@ -258,7 +259,8 @@ PyObject *api_maxsim_pack(PyObject *self, PyObject *const *args, Py_ssize_t narg
     if (!packed) goto cleanup;
 
     PyThreadState *save = PyEval_SaveThread();
-    nk_status_t const status = pack_fn(b_buffer.buf, vectors, depth, row_stride, PackedBuffer_data(packed), stream);
+    nk_status_t const status = pack_fn(b_buffer.buf, vectors, depth, row_stride, PackedBuffer_data(packed),
+                                       stream.handle);
     PyEval_RestoreThread(save);
     if (!check_status(status)) Py_CLEAR(packed);
 
@@ -267,16 +269,17 @@ cleanup:
     return (PyObject *)packed;
 }
 
-char const doc_maxsim_packed[] =                                             //
-    "maxsim_packed(queries, documents, /) -> float\n\n"                      //
-    "Compute MaxSim late-interaction score between two packed matrices.\n\n" //
-    "Args:\n"                                                                //
-    "  queries (MaxSimPackedMatrix): Packed query vectors.\n"                //
-    "  documents (MaxSimPackedMatrix): Packed document vectors.\n\n"         //
-    "Returns:\n"                                                             //
-    "  float: Sum of per-query minimum angular distances.\n\n"               //
-    "Signature:\n"                                                           //
-    "  >>> def maxsim_packed(queries, documents, /) -> float: ...";
+char const doc_maxsim_packed[] =                                                                    //
+    "maxsim_packed(queries, documents, /, *, stream=None) -> float\n\n"                             //
+    "Compute MaxSim late-interaction score between two packed matrices.\n\n"                        //
+    "Args:\n"                                                                                       //
+    "  queries (MaxSimPackedMatrix): Packed query vectors.\n"                                       //
+    "  documents (MaxSimPackedMatrix): Packed document vectors.\n"                                  //
+    "  stream (Stream, optional): A Stream.cpu(), which runs on one thread whatever its count.\n\n" //
+    "Returns:\n"                                                                                    //
+    "  float: Sum of per-query minimum angular distances.\n\n"                                      //
+    "Signature:\n"                                                                                  //
+    "  >>> def maxsim_packed(queries, documents, /, *, stream=None) -> float: ...";
 
 static PyObject *maxsim_result_to_py_number(                                      //
     nk_maxsim_packed_punned_t kernel, nk_stream_t stream, nk_dtype_t input_dtype, //
@@ -318,11 +321,11 @@ PyObject *api_maxsim_packed(PyObject *self, PyObject *const *args, Py_ssize_t na
     PackedBuffer *queries = (PackedBuffer *)args[0];
     PackedBuffer *documents = (PackedBuffer *)args[1];
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_ssize_t const kwnames_count = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < kwnames_count; ++i)
         if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
-    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
 
     if (queries->dtype != documents->dtype) {
         PyErr_Format(PyExc_TypeError, "dtype mismatch: queries is '%s' but documents is '%s'",
@@ -336,7 +339,7 @@ PyObject *api_maxsim_packed(PyObject *self, PyObject *const *args, Py_ssize_t na
         return NULL;
     if (!check_pack_capability(nk_kernel_maxsim_pack_k, queries->dtype, nk_cap_cpus_k, capabilities)) return NULL;
 
-    return maxsim_result_to_py_number(kernel, stream, queries->dtype, PackedBuffer_data(queries),
+    return maxsim_result_to_py_number(kernel, stream.handle, queries->dtype, PackedBuffer_data(queries),
                                       PackedBuffer_data(documents));
 }
 
@@ -359,7 +362,7 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
     PyObject *queries_obj = NULL, *documents_obj = NULL;
     PyObject *dtype_obj = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
 
     Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     Py_ssize_t total = nargs + nkw;
@@ -383,7 +386,7 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
         }
         else if (!parse_dispatch_keyword(name, args[nargs + i], &capabilities, &stream)) return NULL;
     }
-    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
     if (nargs >= 3) dtype_obj = args[2];
     if (dtype_obj == Py_None) dtype_obj = NULL;
 
@@ -501,14 +504,14 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
 
         PyThreadState *save = PyEval_SaveThread();
         nk_status_t status = pack_fn(queries_buffer.buf, query_count, query_depth, query_stride,
-                                     PackedBuffer_data(query_packed), stream);
+                                     PackedBuffer_data(query_packed), stream.handle);
         if (status == nk_success_k)
             status = pack_fn(documents_buffer.buf, document_count, document_depth, document_stride,
-                             PackedBuffer_data(document_packed), stream);
+                             PackedBuffer_data(document_packed), stream.handle);
         PyEval_RestoreThread(save);
         if (!check_status(status)) goto cleanup;
 
-        return_obj = maxsim_result_to_py_number(kernel, stream, target_dtype, PackedBuffer_data(query_packed),
+        return_obj = maxsim_result_to_py_number(kernel, stream.handle, target_dtype, PackedBuffer_data(query_packed),
                                                 PackedBuffer_data(document_packed));
     }
 

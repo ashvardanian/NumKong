@@ -32,7 +32,7 @@
 import test from "node:test";
 import assert from "node:assert";
 
-import * as numkong from "../javascript/dist/esm/numkong.js";
+import * as numkong from "numkong";
 import { relaxedProbe, simd128Probe } from "../javascript/dist/esm/wasm-probes.js";
 import { Random } from "./random.mjs";
 
@@ -219,15 +219,15 @@ test("Matrix.fromTypedArray", () => {
 test("Vector resize within capacity, reserve, and clear", () => {
   const v = new numkong.Vector(8, numkong.DType.F32); // capacity 8
   assert.strictEqual(v.capacity, 8);
-  assert.strictEqual(v.tryResize(4), true);
+  assert.strictEqual(v.resize(4), true);
   assert.strictEqual(v.length, 4);
   assert.strictEqual(v.capacity, 8); // capacity unchanged by resize
   assert.strictEqual(v.toTypedArray().length, 4);
-  assert.strictEqual(v.tryResize(9), false); // beyond capacity, unchanged
+  assert.strictEqual(v.resize(9), false); // beyond capacity, unchanged
   assert.strictEqual(v.length, 4);
   assert.strictEqual(v.reserve(32), true); // grow, may reallocate
   assert(v.capacity >= 32);
-  assert.strictEqual(v.tryResize(32), true);
+  assert.strictEqual(v.resize(32), true);
   assert.strictEqual(v.length, 32);
   v.clear();
   assert.strictEqual(v.length, 0);
@@ -245,16 +245,16 @@ test("Vector reserve preserves contents", () => {
 test("Matrix resize within capacity, reserve, and clear", () => {
   const m = new numkong.Matrix(4, 4, numkong.DType.F32); // capacity 16
   assert.strictEqual(m.capacity, 16);
-  assert.strictEqual(m.tryResize(2, 4), true);
+  assert.strictEqual(m.resize(2, 4), true);
   assert.strictEqual(m.rows, 2);
   assert.strictEqual(m.columns, 4);
   assert.strictEqual(m.rowStride, 4 * 4); // C-contiguous strides re-derived
   assert.strictEqual(m.toTypedArray().length, 8);
-  assert.strictEqual(m.tryResize(5, 4), false); // 20 > 16, unchanged
+  assert.strictEqual(m.resize(5, 4), false); // 20 > 16, unchanged
   assert.strictEqual(m.rows, 2);
   assert.strictEqual(m.reserve(64), true);
   assert(m.capacity >= 64);
-  assert.strictEqual(m.tryResize(8, 8), true);
+  assert.strictEqual(m.resize(8, 8), true);
   assert.strictEqual(m.rows, 8);
   m.clear();
   assert.strictEqual(m.rows, 0);
@@ -397,6 +397,32 @@ test("euclideansPacked — non-negative", () => {
   }
 });
 
+test("A CPU stream shares packing, packed and symmetric calls between its threads", () => {
+  const rows = 130, columns = 8;
+  const mat = numkong.Matrix.fromTypedArray(Float32Array.from({ length: rows * columns }, (_, i) => (i % 13) - 6), rows, columns);
+  const packed = numkong.dotsPack(mat);
+  const products = numkong.dotsPacked(mat, packed).toTypedArray();
+  const gram = numkong.dotsSymmetric(mat).toTypedArray();
+  const depth = 200, weights = 100; // several tiles of either gradient
+  const narrow = (rows) => numkong.Matrix.fromTypedArray(new numkong.BFloat16Array(Array.from({ length: rows * depth }, (_, i) => (i % 7) - 3)), rows, depth, numkong.DType.BF16);
+  const wide = narrow(rows), transposed = numkong.dotsPackTransposed(narrow(weights));
+  const cGradient = numkong.Matrix.fromTypedArray(Float32Array.from({ length: rows * weights }, (_, i) => (i % 11) - 5), rows, weights);
+  const gradients = numkong.dotsPackedGradients(wide, transposed, cGradient);
+  for (const threads of [0, 1, 4]) {
+    const stream = numkong.Stream.cpu(threads);
+    const shared = numkong.dotsPack(mat, { stream });
+    assert.deepStrictEqual(new Uint8Array(shared.buffer), new Uint8Array(packed.buffer));
+    assert.deepStrictEqual(numkong.dotsPacked(mat, shared, undefined, { stream }).toTypedArray(), products);
+    assert.deepStrictEqual(numkong.dotsSymmetric(mat, undefined, { stream }).toTypedArray(), gram);
+    const sharedGradients = numkong.dotsPackedGradients(wide, transposed, cGradient, undefined, { stream });
+    assert.deepStrictEqual(sharedGradients.aGradient.toTypedArray(), gradients.aGradient.toTypedArray());
+    assert.deepStrictEqual(sharedGradients.bGradient.toTypedArray(), gradients.bGradient.toTypedArray());
+  }
+  for (const threads of [-1, 1.5, NaN, 2 ** 32]) assert.throws(() => numkong.Stream.cpu(threads), RangeError);
+  assert(numkong.Stream.cpu().threads >= 1);
+  assert.throws(() => numkong.dotsPacked(mat, packed, undefined, { stream: { threads: 4 } }), TypeError);
+});
+
 test("angularsSymmetric — diagonal zero, upper triangle valid", () => {
   const mData = new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   const mat = numkong.Matrix.fromTypedArray(mData, 3, 3, numkong.DType.F32);
@@ -457,8 +483,8 @@ test("Packed operations reject mismatched sizes", () => {
   assert.throws(() => numkong.dotsPacked(new numkong.Matrix(1, 3, numkong.DType.F32), packed, wrongOut));
 });
 
-test("dotsPackedSize", () => {
-  const size = numkong.dotsPackedSize(5, 3, numkong.DType.F32);
+test("dotsPackSize", () => {
+  const size = numkong.dotsPackSize(5, 3, numkong.DType.F32);
   assert(size > 0, "Packed size should be positive");
   assert(typeof size === "number", "Packed size should be a number");
 });

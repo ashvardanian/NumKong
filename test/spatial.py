@@ -241,6 +241,34 @@ def test_euclidean_obeys_the_triangle_inequality(capabilities, ndim: int, dtype:
     )
 
 
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", ["float32", "mxfp8e4m3", "nvfp4"])
+@pytest.mark.parametrize("broadcast", [False, True])
+def test_row_distance_threads_never_change_bytes(dtype: str, broadcast: bool, np_rng: np.random.Generator):
+    """Rows split between threads, each holding its own block scales, land the bytes one thread does."""
+    rows, columns = 1000, 256
+    scales = np.exp2(np_rng.integers(-6, 6, (rows, 1))).astype(np.float32)
+    a = nk.Tensor(np_rng.standard_normal((rows, columns), dtype=np.float32) * scales)
+    b = nk.Tensor(np_rng.standard_normal((1 if broadcast else rows, columns), dtype=np.float32))
+    if dtype != "float32":
+        a, b = a.astype(dtype), b.astype(dtype)
+    for metric in (nk.angular, nk.sqeuclidean, nk.dot):
+        results = [np.asarray(metric(a, b, stream=nk.Stream.cpu(threads))).tobytes() for threads in (1, 2, 7, 64)]
+        assert results.count(results[0]) == len(results)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_row_distances_over_their_input_match_one_thread(np_rng: np.random.Generator):
+    """An `out` packed into the rows it is computed from is written in order, on any stream."""
+    storage = np_rng.random((1000, 256), dtype=np.float32)
+    results = []
+    for threads in (1, 2, 7, 64):
+        rows = storage.copy()
+        nk.sqeuclidean(rows, storage[0], out=rows.reshape(-1)[:1000], stream=nk.Stream.cpu(threads))
+        results.append(rows.tobytes())
+    assert results.count(results[0]) == len(results)
+
+
 @pytest.mark.parametrize("dtype", ["nvfp4", "mxfp4", "mxfp6e2m3", "mxfp6e3m2", "mxfp8e4m3", "mxfp8e5m2"])
 def test_block_scaled_ones_and_twos_differ_only_in_scale(capabilities, dtype: str):
     """Block-scaled vectors pass their code and scale planes, so ones and twos are a scale apart."""

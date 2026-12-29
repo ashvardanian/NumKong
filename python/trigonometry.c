@@ -5,47 +5,51 @@
  *  @brief Python bindings for the trigonometry family: sin, cos and atan.
  *
  *  Trig entry points extracted from each.c: they build on the shared elementwise binding machinery,
- *  elementwise_prepare_out, each_unary_recursive, declared in tensor.h.
+ *  each_unary_run, declared in each.h.
  */
 
 #include "trigonometry.h" // `api_sin`
-#include "tensor.h"       // `each_unary_recursive`
+#include "each.h"         // `each_unary_run`
+#include "tensor.h"       // `elementwise_prepare_out`
 
 char const doc_sin[] =                                                                               //
     "Element-wise trigonometric sine.\n\n"                                                           //
     "Args:\n"                                                                                        //
     "  a (Tensor): Input tensor of any rank, angles in radians.\n"                                   //
     "  dtype (Union[IntegralType, FloatType], optional): Override the presumed numeric type name.\n" //
-    "  out (Tensor, optional): Vector for resulting values.\n\n"                                     //
+    "  out (Tensor, optional): Vector for resulting values.\n"                                       //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n" //
     "Returns:\n"                                                                                     //
     "  Tensor: The sine values if `out` is not provided.\n"                                          //
     "  None: If `out` is provided.\n\n"                                                              //
     "Signature:\n"                                                                                   //
-    "  >>> def sin(a, /, dtype, *, out) -> Optional[Tensor]: ...";
+    "  >>> def sin(a, /, dtype, *, out, stream) -> Optional[Tensor]: ...";
 
 char const doc_cos[] =                                                                               //
     "Element-wise trigonometric cosine.\n\n"                                                         //
     "Args:\n"                                                                                        //
     "  a (Tensor): Input tensor of any rank, angles in radians.\n"                                   //
     "  dtype (Union[IntegralType, FloatType], optional): Override the presumed numeric type name.\n" //
-    "  out (Tensor, optional): Vector for resulting values.\n\n"                                     //
+    "  out (Tensor, optional): Vector for resulting values.\n"                                       //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n" //
     "Returns:\n"                                                                                     //
     "  Tensor: The cosine values if `out` is not provided.\n"                                        //
     "  None: If `out` is provided.\n\n"                                                              //
     "Signature:\n"                                                                                   //
-    "  >>> def cos(a, /, dtype, *, out) -> Optional[Tensor]: ...";
+    "  >>> def cos(a, /, dtype, *, out, stream) -> Optional[Tensor]: ...";
 
 char const doc_atan[] =                                                                              //
     "Element-wise trigonometric arctangent.\n\n"                                                     //
     "Args:\n"                                                                                        //
     "  a (Tensor): Input vector of values.\n"                                                        //
     "  dtype (Union[IntegralType, FloatType], optional): Override the presumed numeric type name.\n" //
-    "  out (Tensor, optional): Vector for resulting angles in radians.\n\n"                          //
+    "  out (Tensor, optional): Vector for resulting angles in radians.\n"                            //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n" //
     "Returns:\n"                                                                                     //
     "  Tensor: The arctangent values if `out` is not provided.\n"                                    //
     "  None: If `out` is provided.\n\n"                                                              //
     "Signature:\n"                                                                                   //
-    "  >>> def atan(a, /, dtype, *, out) -> Optional[Tensor]: ...";
+    "  >>> def atan(a, /, dtype, *, out, stream) -> Optional[Tensor]: ...";
 
 static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *const *args,
                                         Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {
@@ -61,7 +65,7 @@ static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *
 
     nk_dtype_t dtype = nk_dtype_unknown_k;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
 
     Py_buffer a_buffer, out_buffer;
     nk_buffer_backing_t a_backing, out_backing;
@@ -94,7 +98,7 @@ static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *
         else if (PyUnicode_CompareWithASCIIString(key, "out") == 0 && !out_obj) { out_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
-    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
@@ -133,9 +137,8 @@ static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *
 
     {
         PyThreadState *gil = PyEval_SaveThread();
-        nk_status_t const status = each_unary_recursive(kernel, stream, a_buffer.buf, result_data, a_buffer.shape,
-                                                        a_buffer.strides, result_strides, a_buffer.ndim,
-                                                        contiguous_tail);
+        nk_status_t const status = each_unary_run(kernel, dtype, &a_buffer, result_data, result_strides,
+                                                  (nk_size_t)contiguous_tail, stream);
         PyEval_RestoreThread(gil);
         if (!check_status(status)) Py_CLEAR(return_obj);
     }

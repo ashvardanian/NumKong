@@ -39,7 +39,7 @@ async function loadNumKong(runtime) {
   switch (runtime) {
     case "native":
       // Load native Node.js addon (baseline for comparison)
-      return await import("../javascript/dist/esm/numkong.js");
+      return await import("numkong");
 
     case "emscripten": {
       // Load the wasm32 Emscripten build, the fastest capability where several were built
@@ -55,7 +55,7 @@ async function loadNumKong(runtime) {
       const EmModule = await import(new URL(`.${emscriptenModule}`, import.meta.url).href);
       const wasmInstance = await EmModule.default();
       wasmModule = wasmInstance;
-      wasmWrapper.initWasm(wasmInstance);
+      wasmWrapper.initWASM(wasmInstance);
       return wasmWrapper;
     }
 
@@ -65,7 +65,7 @@ async function loadNumKong(runtime) {
       const EmModule64 = await import("../build_wasm64_emscripten/numkong-wasm64-v128relaxed.js");
       const wasmInstance64 = await EmModule64.default();
       wasmModule = wasmInstance64;
-      wasmWrapper64.initWasm(wasmInstance64);
+      wasmWrapper64.initWASM(wasmInstance64);
       return wasmWrapper64;
     }
 
@@ -283,6 +283,16 @@ test(`[${runtime}] Packed and symmetric dots`, () => {
   for (const index of [0, 1, 3]) assertAlmostEqual(symmetric[index], expected[index], 0.01);
 });
 
+test(`[${runtime}] A module runs on one thread, whatever the count`, { skip: runtime === "native" }, () => {
+  const matrix = Matrix.fromTypedArray(new Float32Array([1, 2, 3, 4]), 2, 2);
+  for (const threads of [0, 1, 8]) {
+    const stream = numkong.Stream.cpu(threads);
+    const products = numkong.dotsPacked(matrix, numkong.dotsPack(matrix, { stream }), undefined, { stream });
+    assert.deepStrictEqual(Array.from(products.toTypedArray()), [5, 11, 11, 25]);
+  }
+  for (const threads of [-1, 1.5, NaN]) assert.throws(() => numkong.Stream.cpu(threads), RangeError);
+});
+
 test(`[${runtime}] Narrow arrays convert through the loaded backend`, () => {
   const { F16, BF16, E4M3, E5M2 } = DType;
   for (const [Narrow, dtype] of [[Float16Array, F16], [BFloat16Array, BF16], [E4M3Array, E4M3], [E5M2Array, E5M2]]) {
@@ -321,19 +331,21 @@ test(`[${runtime}] Matrices on the heap survive its growth`, { skip: runtime ===
     const pointer = wasmModule._malloc(rows * columns * 8);
     return new Matrix(wasmModule.wasmMemory.buffer, pointer, dtype, rows, columns);
   };
+  // A shared memory keeps its old buffer at the old size, where any other detaches it
+  const heapBytes = () => wasmModule.wasmMemory.buffer.byteLength;
   const out = onHeap(rows, DType.F64);
-  const columns = wasmModule.wasmMemory.buffer.byteLength / (rows * 4);
+  const columns = heapBytes() / (rows * 4);
   const vectors = new Matrix(rows, columns, DType.F32);
   vectors.toTypedArray().fill(1);
   numkong.dotsSymmetric(vectors, out);
-  assert.strictEqual(out.buffer.byteLength, 0, "the heap must have grown");
+  assert.ok(heapBytes() > out.buffer.byteLength, "the heap must have grown");
   const moved = new Matrix(wasmModule.wasmMemory.buffer, out.byteOffset, DType.F64, rows, rows);
   assert.strictEqual(moved.toTypedArray()[rows - 1], columns);
 
   const input = onHeap(columns, DType.F32);
   input.toTypedArray().fill(1);
   assert.deepStrictEqual(numkong.dotsPack(input).shape, { columns: rows, depth: columns });
-  assert.strictEqual(input.buffer.byteLength, 0, "the heap must have grown again");
+  assert.ok(heapBytes() > input.buffer.byteLength, "the heap must have grown again");
 });
 
 /** Expanded test coverage over every dtype, function and dimension. */

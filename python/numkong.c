@@ -23,11 +23,11 @@
  *          PyObject * self,
  *          PyObject * positional_args_tuple,
  *          PyObject * named_args_dict) {
- *          PyObject * a_obj, b_obj, metric_obj, out_obj, dtype_obj, out_dtype_obj, threads_obj;
- *          static char* names[] = {"a", "b", "metric", "threads", "dtype", "out_dtype", NULL};
+ *          PyObject * a_obj, b_obj, metric_obj, out_obj, dtype_obj, out_dtype_obj;
+ *          static char* names[] = {"a", "b", "metric", "dtype", "out_dtype", NULL};
  *          if (!PyArg_ParseTupleAndKeywords(
- *              positional_args_tuple, named_args_dict, "OO|s$Kss", names,
- *              &a_obj, &b_obj, &metric_str, &threads, &dtype_str, &out_dtype_str))
+ *              positional_args_tuple, named_args_dict, "OO|s$ss", names,
+ *              &a_obj, &b_obj, &metric_str, &dtype_str, &out_dtype_str))
  *              return NULL;
  *          ...
  *  @endcode
@@ -92,6 +92,7 @@
 #include "numkong/numkong.h" // `nk_find_kernel_punned`, `nk_capability_t`
 
 #include "numkong.h"        // `nk_buffer_backing_t`
+#include "parallel.h"       // `nk_parallel_concurrency`
 #include "tensor.h"         // `Tensor`
 #include "matrix.h"         // `api_dots_pack`
 #include "types.h"          // `nk_register_scalar_types`
@@ -983,23 +984,26 @@ int parse_memory_keyword(PyObject *value, nk_py_allocator_init_t *initialize) {
     return 1;
 }
 
-/** A stream that frees its handle with @c free , or, adopted with a null one, leaves it alone. */
+/** A stream that frees its handle with @c free , or, adopted with a null one, leaves it alone. Only
+ *  one of the CPU has threads. */
 typedef struct {
     PyObject_HEAD nk_capability_t capabilities;
     nk_stream_t handle;
+    nk_size_t threads;
     void (*free)(nk_stream_t);
     int32_t ordinal;
 } Stream;
 
 static PyTypeObject *StreamType = NULL;
 
-/** Reads the handle of @p value, a @c numkong.Stream, or None for the default; 0 raises. */
-static int parse_stream(PyObject *value, nk_stream_t *stream) {
+/** Reads @p value, a @c numkong.Stream, or None for the default; 0 raises. */
+static int parse_stream(PyObject *value, nk_stream_or_threads_t *stream) {
     if (value != Py_None && !PyObject_TypeCheck(value, StreamType)) {
         PyErr_SetString(PyExc_TypeError, "stream must be a Stream or None");
         return 0;
     }
-    *stream = value == Py_None ? NULL : ((Stream *)value)->handle;
+    Stream const *const given = value == Py_None ? NULL : (Stream *)value;
+    stream->handle = given ? given->handle : NULL, stream->threads = given ? given->threads : 0;
     return 1;
 }
 
@@ -1008,7 +1012,8 @@ int32_t stream_ordinal(PyObject *stream, nk_capability_t capabilities) {
     return gpu_vendor(((Stream *)stream)->capabilities) == gpu_vendor(capabilities) ? ((Stream *)stream)->ordinal : -1;
 }
 
-int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capabilities, nk_stream_t *stream) {
+int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capabilities,
+                           nk_stream_or_threads_t *stream) {
     if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0)
         return parse_capabilities_keyword(value, capabilities);
     if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) return parse_stream(value, stream);
@@ -1016,8 +1021,19 @@ int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capa
     return 0;
 }
 
-int check_cpu_dispatch(nk_capability_t capabilities, nk_stream_t stream) {
-    if (!(capabilities & nk_cap_gpus_k) && !stream) return 1;
+int settle_stream(nk_capability_t capabilities, nk_stream_or_threads_t *stream) {
+    int const on_gpu = (capabilities & nk_cap_gpus_k) != 0;
+    if (on_gpu ? stream->threads != 0 : stream->handle != NULL) {
+        PyErr_SetString(PyExc_BufferError,
+                        on_gpu ? "a CPU stream can't run a call on a GPU" : "a GPU stream can't run a call on the CPU");
+        return 0;
+    }
+    if (!stream->threads) stream->threads = 1;
+    return 1;
+}
+
+int check_cpu_dispatch(nk_capability_t capabilities, nk_stream_or_threads_t *stream) {
+    if (!(capabilities & nk_cap_gpus_k) && !stream->handle) return settle_stream(capabilities, stream);
     PyErr_SetString(PyExc_BufferError, "this function has only CPU kernels, so it takes no GPU mask or stream");
     return 0;
 }
@@ -1272,11 +1288,12 @@ int device_capabilities(DLDevice device, nk_capability_t *capabilities) {
 }
 
 int dispatch_device(PyObject *const *operands, size_t count, PyObject *out, char const *name,
-                    nk_capability_t *capabilities) {
+                    nk_capability_t *capabilities, nk_stream_or_threads_t *stream) {
     DLDevice device;
     if (!operands_device(operands, count, out, &device))
         return PyErr_Format(PyExc_ValueError, "%s needs every operand and out on one device", name), -1;
     if (device.device_type != kDLCPU && !device_capabilities(device, capabilities)) return -1;
+    if (!settle_stream(*capabilities, stream)) return -1;
     if (!(*capabilities & nk_cap_gpus_k)) return *capabilities &= nk_cap_cpus_k, 0;
     *capabilities &= nk_cap_gpus_k;
     if (!out || out == Py_None)
@@ -1416,12 +1433,12 @@ static PyObject *api_capabilities_enabled_metal(PyObject *self, PyObject *ordina
     return device_capabilities_reported(nk_capabilities_enabled_metal, ordinal);
 }
 
-static char const doc_synchronize[] =                                                          //
-    "Wait for everything queued on a stream of the device `capabilities` describes.\n\n"       //
-    "Args:\n"                                                                                  //
-    "  capabilities (Capability): A mask like `capabilities_enabled_cuda(0)` reports.\n"       //
-    "  stream (Stream, optional): The stream, or None for the default one and on the CPU.\n\n" //
-    "Signature:\n"                                                                             //
+static char const doc_synchronize[] =                                                    //
+    "Wait for everything queued on a stream of the device `capabilities` describes.\n\n" //
+    "Args:\n"                                                                            //
+    "  capabilities (Capability): A mask like `capabilities_enabled_cuda(0)` reports.\n" //
+    "  stream (Stream, optional): The stream, or None for the default one.\n\n"          //
+    "Signature:\n"                                                                       //
     "  >>> def synchronize(capabilities, stream=None) -> None: ...";
 
 static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize_t const positional_count,
@@ -1445,11 +1462,12 @@ static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize
     }
     unsigned long long const bits = PyLong_AsUnsignedLongLong(capabilities_object);
     if (bits == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     if (stream_object && !parse_stream(stream_object, &stream)) return NULL;
+    if (!settle_stream((nk_capability_t)bits, &stream)) return NULL;
     nk_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    status = nk_stream_synchronize_best((nk_capability_t)bits, stream);
+    status = nk_stream_synchronize_best((nk_capability_t)bits, stream.handle);
     Py_END_ALLOW_THREADS;
     if (!check_status(status)) return NULL;
     Py_RETURN_NONE;
@@ -1457,9 +1475,12 @@ static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize
 
 static char const doc_Stream[] =                                                                      //
     "A stream on one device, for every `stream=`: one this object opens and frees once its work is\n" //
-    "done, or one it adopts, which stays its owner's. The CPU needs none.\n\n"                        //
+    "done, or one it adopts, which stays its owner's. One of the CPU holds only a thread count,\n"    //
+    "and without a stream a CPU call runs on the calling thread alone.\n\n"                           //
     "Signature:\n"                                                                                    //
     "  >>> class Stream:\n"                                                                           //
+    "  ...     @classmethod\n"                                                                        //
+    "  ...     def cpu(cls, threads=0, /) -> Stream: ...\n"                                           //
     "  ...     @classmethod\n"                                                                        //
     "  ...     def cuda(cls, ordinal, /) -> Stream: ...\n"                                            //
     "  ...     @classmethod\n"                                                                        //
@@ -1472,6 +1493,14 @@ static char const doc_Stream[] =                                                
     "  ...     def adopt_rocm(cls, ordinal, handle, /) -> Stream: ...\n"                              //
     "  ...     @classmethod\n"                                                                        //
     "  ...     def adopt_metal(cls, ordinal, handle, /) -> Stream: ...";
+
+static char const doc_Stream_cpu[] =                                                              //
+    "Share CPU calls between threads, the calling one included, as their `stream=`.\n\n"          //
+    "Args:\n"                                                                                     //
+    "  threads (int): How many, where 0 is every core this process's affinity mask allows now.\n" //
+    "    A negative count raises ValueError.\n\n"                                                 //
+    "Signature:\n"                                                                                //
+    "  >>> def cpu(cls, threads=0, /) -> Stream: ...";
 
 static char const doc_Stream_open[] =                                                       //
     "Open a stream on one device of this vendor, raising ValueError past the last one.\n\n" //
@@ -1496,8 +1525,8 @@ static PyObject *stream_new(PyObject *type, nk_capability_t capability, Py_ssize
         if (release) release(handle);
         return NULL;
     }
-    stream->capabilities = capability, stream->handle = handle, stream->free = release;
-    stream->ordinal = (int32_t)ordinal;
+    stream->capabilities = capability, stream->handle = handle, stream->threads = 0;
+    stream->free = release, stream->ordinal = (int32_t)ordinal;
     return (PyObject *)stream;
 }
 
@@ -1525,6 +1554,15 @@ static PyObject *stream_adopted(PyObject *type, PyObject *const *args, Py_ssize_
     nk_capability_t capabilities = 0;
     Py_ssize_t const ordinal = device_queried(query, args[0], &capabilities);
     return ordinal < 0 ? NULL : stream_new(type, capability, ordinal, handle, NULL);
+}
+
+static PyObject *Stream_cpu(PyObject *type, PyObject *const *args, Py_ssize_t nargs) {
+    nk_size_t threads = 0;
+    if (nargs > 1) return PyErr_Format(PyExc_TypeError, "expected at most a thread count, got %zd arguments", nargs);
+    if (nargs && !parse_count_keyword(args[0], &threads)) return NULL;
+    PyObject *const stream = stream_new(type, nk_cap_cpus_k, 0, NULL, NULL);
+    if (stream) ((Stream *)stream)->threads = threads ? threads : nk_parallel_concurrency();
+    return stream;
 }
 
 static PyObject *Stream_cuda(PyObject *type, PyObject *ordinal) {
@@ -1560,6 +1598,7 @@ static void Stream_dealloc(PyObject *self) {
 }
 
 static PyMethodDef Stream_methods[] = {
+    {"cpu", (PyCFunction)Stream_cpu, METH_CLASS | METH_FASTCALL, doc_Stream_cpu},
     {"cuda", Stream_cuda, METH_CLASS | METH_O, doc_Stream_open},
     {"rocm", Stream_rocm, METH_CLASS | METH_O, doc_Stream_open},
     {"metal", Stream_metal, METH_CLASS | METH_O, doc_Stream_open},
@@ -1778,44 +1817,44 @@ static void nk_module_free(void *unused) {
     nk_tensor_view_freelist_clear();
 }
 
-static char const doc_module[] =                                                                     //
-    "Portable mixed-precision BLAS-like vector math library for x86 and Arm.\n"                      //
-    "\n"                                                                                             //
-    "Performance Recommendations:\n"                                                                 //
-    " - Avoid converting to NumPy arrays. NumKong works with any tensor implementation\n"            //
-    "   compatible with the Python buffer protocol, including PyTorch and TensorFlow.\n"             //
-    " - In low-latency environments, provide the output array with the `out=` parameter\n"           //
-    "   to avoid expensive memory allocations on the hot path.\n"                                    //
-    " - When the application allows, prefer low-precision numeric types.\n"                          //
-    "   Whenever possible, use 'bf16' and 'f16' over 'f32'. Consider quantizing to 'i8'\n"           //
-    "   and 'u8' for highest hardware compatibility and performance.\n"                              //
-    " - If you only need relative proximity rather than absolute distance, prefer simpler\n"         //
-    "   kernels such as squared Euclidean distance over Euclidean distance.\n"                       //
-    " - Use row-major contiguous matrix representations. Strides between rows do not have\n"         //
-    "   a significant impact on performance, but most HPC packages explicitly ban\n"                 //
-    "   non-contiguous rows where nearby cells within a row have multi-byte gaps.\n"                 //
-    " - The CPython runtime has noticeable overhead for function calls, so consider batching\n"      //
-    "   kernel invocations. Many kernels compute 1-to-1 distances between vectors, as well as\n"     //
-    "   1-to-N and N-to-N distances between batches of vectors packed into matrices.\n"              //
-    "\n"                                                                                             //
-    "Dispatch:\n"                                                                                    //
-    " - Kernel-running functions take `capabilities=`, a `Capability` mask defaulting to\n"          //
-    "   `capabilities_enabled_cpu`, which a packed operand must have been packed with.\n"            //
-    " - They also take `stream=`, a `Stream` on a GPU, None on the CPU.\n"                           //
-    " - CUDA and ROCm tensors from `from_dlpack` run `dots_pack` and the dots, angulars and\n"       //
-    "   euclideans `_packed` and `_symmetric` functions with `capabilities_enabled_cuda(ordinal)`\n" //
-    "   of their device, into an `out=` on the same device. Every other function refuses them.\n"    //
-    "\n"                                                                                             //
-    "Example:\n"                                                                                     //
-    "  >>> import numkong\n"                                                                         //
-    "  >>> numkong.euclidean(a, b)\n"                                                                //
-    "\n"                                                                                             //
-    "Mixed-precision 1-to-N example with numeric types missing in NumPy, but present in PyTorch:\n"  //
-    "  >>> import numkong\n"                                                                         //
-    "  >>> import torch\n"                                                                           //
-    "  >>> a = torch.randn(1536, dtype=torch.bfloat16)\n"                                            //
-    "  >>> b = torch.randn((100, 1536), dtype=torch.bfloat16)\n"                                     //
-    "  >>> c = torch.zeros(100, dtype=torch.float32)\n"                                              //
+static char const doc_module[] =                                                                       //
+    "Portable mixed-precision BLAS-like vector math library for x86 and Arm.\n"                        //
+    "\n"                                                                                               //
+    "Performance Recommendations:\n"                                                                   //
+    " - Avoid converting to NumPy arrays. NumKong works with any tensor implementation\n"              //
+    "   compatible with the Python buffer protocol, including PyTorch and TensorFlow.\n"               //
+    " - In low-latency environments, provide the output array with the `out=` parameter\n"             //
+    "   to avoid expensive memory allocations on the hot path.\n"                                      //
+    " - When the application allows, prefer low-precision numeric types.\n"                            //
+    "   Whenever possible, use 'bf16' and 'f16' over 'f32'. Consider quantizing to 'i8'\n"             //
+    "   and 'u8' for highest hardware compatibility and performance.\n"                                //
+    " - If you only need relative proximity rather than absolute distance, prefer simpler\n"           //
+    "   kernels such as squared Euclidean distance over Euclidean distance.\n"                         //
+    " - Use row-major contiguous matrix representations. Strides between rows do not have\n"           //
+    "   a significant impact on performance, but most HPC packages explicitly ban\n"                   //
+    "   non-contiguous rows where nearby cells within a row have multi-byte gaps.\n"                   //
+    " - The CPython runtime has noticeable overhead for function calls, so consider batching\n"        //
+    "   kernel invocations. Many kernels compute 1-to-1 distances between vectors, as well as\n"       //
+    "   1-to-N and N-to-N distances between batches of vectors packed into matrices.\n"                //
+    "\n"                                                                                               //
+    "Dispatch:\n"                                                                                      //
+    " - Kernel-running functions take `capabilities=`, a `Capability` mask defaulting to\n"            //
+    "   `capabilities_enabled_cpu`, which a packed operand must have been packed with.\n"              //
+    " - They also take `stream=`, a `Stream` to queue on a GPU or share a CPU call between threads.\n" //
+    " - CUDA and ROCm tensors from `from_dlpack` run `dots_pack` and the dots, angulars and\n"         //
+    "   euclideans `_packed` and `_symmetric` functions with `capabilities_enabled_cuda(ordinal)`\n"   //
+    "   of their device, into an `out=` on the same device. Every other function refuses them.\n"      //
+    "\n"                                                                                               //
+    "Example:\n"                                                                                       //
+    "  >>> import numkong\n"                                                                           //
+    "  >>> numkong.euclidean(a, b)\n"                                                                  //
+    "\n"                                                                                               //
+    "Mixed-precision 1-to-N example with numeric types missing in NumPy, but present in PyTorch:\n"    //
+    "  >>> import numkong\n"                                                                           //
+    "  >>> import torch\n"                                                                             //
+    "  >>> a = torch.randn(1536, dtype=torch.bfloat16)\n"                                              //
+    "  >>> b = torch.randn((100, 1536), dtype=torch.bfloat16)\n"                                       //
+    "  >>> c = torch.zeros(100, dtype=torch.float32)\n"                                                //
     "  >>> numkong.euclidean(a, b, dtype='bfloat16', out=c)\n";
 
 static PyModuleDef nk_module = {

@@ -1137,7 +1137,7 @@ def test_swiglu_gradients_land_in_fused_slices(capabilities, dtype, with_up, thr
         up_gradient=fused[:, columns:],
         gate_scale=0.75,
         output_scale=1.5,
-        threads=threads,
+        stream=nk.Stream.cpu(threads),
         capabilities=capabilities,
     )
     expected_gate, expected_up = baseline_swiglu_gradients(gate_base, up_base, y_gradient, 0.75, 1.5)
@@ -1186,7 +1186,11 @@ def test_rmsnorm_gradients_match_the_float64_reference(
     # Rows of no columns, with an empty gain gradient given, have nothing to compute
     empty = np.zeros((1, 0), dtype=np.float32)
     nk.rmsnorm_gradients(
-        empty, np.zeros(0, dtype=np.float32), empty, gamma_gradient=np.zeros(0, dtype=np.float32), threads=3
+        empty,
+        np.zeros(0, dtype=np.float32),
+        empty,
+        gamma_gradient=np.zeros(0, dtype=np.float32),
+        stream=nk.Stream.cpu(3),
     )
 
 
@@ -1206,7 +1210,9 @@ def test_rmsnorm_gamma_gradient_stays_bounded_on_any_thread_count(capabilities, 
     cases = ((x, gamma, y_gradient, 1e-6, None), (*cancelling, cancelling_gradient, 0.0, cancelling_bound))
     for x_values, gain, gradient, epsilon, atol in cases:
         runs = [
-            nk.rmsnorm_gradients(x_values, gain, gradient, epsilon=epsilon, threads=threads, capabilities=capabilities)
+            nk.rmsnorm_gradients(
+                x_values, gain, gradient, epsilon=epsilon, stream=nk.Stream.cpu(threads), capabilities=capabilities
+            )
             for threads in (1, 3, 0)
         ]
         for x_gradient, gamma_gradient in runs[1:]:
@@ -1215,7 +1221,12 @@ def test_rmsnorm_gamma_gradient_stays_bounded_on_any_thread_count(capabilities, 
     # An output over y_gradient matches one written apart, even where the gain gradient retries
     aliased_gradient = cancelling_gradient.copy()
     _, aliased_gamma = nk.rmsnorm_gradients(
-        *cancelling, aliased_gradient, out=aliased_gradient, epsilon=0.0, threads=3, capabilities=capabilities
+        *cancelling,
+        aliased_gradient,
+        out=aliased_gradient,
+        epsilon=0.0,
+        stream=nk.Stream.cpu(3),
+        capabilities=capabilities,
     )
     assert_allclose(aliased_gradient, np.asarray(runs[0][0]), atol=cancelling_bound)
     assert_allclose(np.asarray(aliased_gamma), np.asarray(runs[0][1]), atol=cancelling_bound)
@@ -1243,13 +1254,15 @@ def test_crossentropy_matches_the_float64_reference(capabilities, dtype, classes
 
     logits = make_nk(logits_raw, dtype)
     lse = np.zeros(rows, dtype=np.float32)
-    losses = np.asarray(nk.crossentropy(logits, targets, log_sum_exp=lse, threads=2, capabilities=capabilities))
+    losses = np.asarray(
+        nk.crossentropy(logits, targets, log_sum_exp=lse, stream=nk.Stream.cpu(2), capabilities=capabilities)
+    )
     assert_allclose(losses, expected_losses, atol=1e-5, rtol=1e-5)
     assert_allclose(lse[kept], log_sum_exp[kept], atol=1e-5, rtol=1e-5)
 
     pass_losses = np.zeros(rows, dtype=np.float32)
     gradient = nk.crossentropy_gradients(
-        logits, targets, losses=pass_losses, scale=1 / rows, threads=2, capabilities=capabilities
+        logits, targets, losses=pass_losses, scale=1 / rows, stream=nk.Stream.cpu(2), capabilities=capabilities
     )
     assert_allclose(np.asarray(gradient), expected_gradient, atol=1e-6, rtol=1e-4)
     assert_allclose(pass_losses, losses)
@@ -1273,13 +1286,13 @@ def test_crossentropy_matches_the_float64_reference(capabilities, dtype, classes
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("kernel", ["scale", "add", "fma", "swiglu"])
 def test_elementwise_threads_stay_within_tolerance(capabilities, kernel: str, np_rng: np.random.Generator):
-    """Every each op splits rows across threads= within float32 tolerance of one thread, strided outputs included."""
+    """Every each op splits rows across a CPU stream within float32 tolerance of one thread, strided outputs included."""
     a, b, c = (np_rng.standard_normal((300, 70)).astype(np.float32) for _ in range(3))
     calls = {
-        "scale": lambda out, threads: nk.scale(a, alpha=2.0, beta=1.0, out=out, threads=threads),
-        "add": lambda out, threads: nk.add(a, b, out=out, threads=threads),
-        "fma": lambda out, threads: nk.fma(a, b, c, alpha=0.5, beta=2.0, out=out, threads=threads),
-        "swiglu": lambda out, threads: nk.swiglu(a, b, out=out, threads=threads),
+        "scale": lambda out, threads: nk.scale(a, alpha=2.0, beta=1.0, out=out, stream=nk.Stream.cpu(threads)),
+        "add": lambda out, threads: nk.add(a, b, out=out, stream=nk.Stream.cpu(threads)),
+        "fma": lambda out, threads: nk.fma(a, b, c, alpha=0.5, beta=2.0, out=out, stream=nk.Stream.cpu(threads)),
+        "swiglu": lambda out, threads: nk.swiglu(a, b, out=out, stream=nk.Stream.cpu(threads)),
     }
     outputs = [np.zeros((300, 140), dtype=np.float32) for _ in range(3)]
     for output, threads in zip(outputs, (1, 4, 0)):
@@ -1296,7 +1309,7 @@ def test_elementwise_threads_stay_within_tolerance(capabilities, kernel: str, np
                 alpha=2.0,
                 beta=1.0,
                 out=storage[69:].reshape(300, 70),
-                threads=threads,
+                stream=nk.Stream.cpu(threads),
             )
         assert_allclose(shared_storage[1], shared_storage[0])
         read_only = np.zeros((300, 70), dtype=np.float32)

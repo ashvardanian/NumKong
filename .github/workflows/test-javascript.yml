@@ -264,7 +264,7 @@ jobs:
           deno-version: v2.x
 
       - name: Test with Deno
-        run: deno test -A --no-check test/main.mjs
+        run: npm run test:deno
 
   test_bun:
     name: Test Bun
@@ -306,4 +306,4 @@ jobs:
         uses: oven-sh/setup-bun@v2
 
       - name: Test with Bun
-        run: bun test ./test/main.mjs
+        run: npm run test:bun

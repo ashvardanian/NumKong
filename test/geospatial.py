@@ -224,7 +224,7 @@ def test_sqeuclideans3d_threads_match_serial(capabilities, dtype: str, threads: 
     a = np_rng.normal(scale=1e6, size=(129, 3)).astype(dtype)
     b = np_rng.normal(scale=1e6, size=(7, 3)).astype(dtype)
     serial = np.asarray(nk.sqeuclideans3d(a, b, capabilities=capabilities))
-    parallel = np.asarray(nk.sqeuclideans3d(a, b, threads=threads, capabilities=capabilities))
+    parallel = np.asarray(nk.sqeuclideans3d(a, b, stream=nk.Stream.cpu(threads), capabilities=capabilities))
     if dtype == "int32":
         np.testing.assert_array_equal(parallel, serial)
     else:

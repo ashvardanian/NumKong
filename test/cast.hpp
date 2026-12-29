@@ -345,6 +345,23 @@ error_stats_t test_cast_pairs(cast_t kernel) {
             }
         }
     }
+
+    // Narrowing quiets a signaling NaN, even one whose payload F16 can't hold.
+    constexpr nk_u32_t wide[] = {0x7F800001u, 0xFF800001u, 0x7FA02000u, 0x7FC00000u, 0x7F800000u};
+    constexpr nk_u16_t narrowed[] = {0x7E00, 0xFE00, 0x7F01, 0x7E00, 0x7C00};
+    resize_vector(source, tail_count * sizeof(wide[0]));
+    resize_vector(target, tail_count * sizeof(narrowed[0]));
+    for (std::size_t index = 0; index < tail_count; ++index)
+        std::memcpy(source.raw_values_data() + index * sizeof(wide[0]), &wide[index % std::size(wide)],
+                    sizeof(wide[0]));
+    backend.call(kernel, static_cast<void const *>(source.raw_values_data()), nk_f32_k,
+                 static_cast<void *>(target.raw_values_data()), nk_f16_k, tail_count);
+    if (!stats.expect_status(backend.synchronize())) return stats;
+    for (std::size_t index = 0; index < tail_count; ++index) {
+        nk_u16_t actual = 0;
+        std::memcpy(&actual, target.raw_values_data() + index * sizeof(actual), sizeof(actual));
+        stats.expect_true(actual == narrowed[index % std::size(narrowed)], "an F32 narrowed to other F16 bits");
+    }
     return stats;
 }
 

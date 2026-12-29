@@ -88,8 +88,8 @@
     <script type="module">
       // Import WASM wrapper and Emscripten module
       import * as numkongWrapper from "../javascript/dist/esm/numkong-wasm.js";
-      import { detectWasmSimdTier } from "../javascript/dist/esm/wasm-probes.js";
-      const { default: NumKongModule } = await import(`../wasm/numkong-wasm32-${detectWasmSimdTier()}.js`);
+      import { detectWASMTier } from "../javascript/dist/esm/wasm-probes.js";
+      const { default: NumKongModule } = await import(`../wasm/numkong-wasm32-${detectWASMTier()}.js`);
 
       const results = [];
       let capabilities = null;
@@ -118,10 +118,10 @@
 
       // Load NumKong WASM module
       const wasmInstance = await NumKongModule();
-      numkongWrapper.initWasm(wasmInstance);
+      numkongWrapper.initWASM(wasmInstance);
       const numkong = numkongWrapper;
 
-      capabilities = numkong.Device.cpu().capabilitiesEnabled();
+      capabilities = numkong.Device.cpu.capabilitiesEnabled;
       console.log("Runtime capabilities:", "0x" + capabilities.toString(16));
 
       // Run test suite
@@ -186,7 +186,7 @@
       });
 
       test("Capability detection", () => {
-        const caps = numkong.Device.cpu().capabilitiesEnabled();
+        const caps = numkong.Device.cpu.capabilitiesEnabled;
         if (typeof caps !== "bigint") {
           throw new Error("capabilitiesEnabled should return bigint");
         }

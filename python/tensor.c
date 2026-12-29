@@ -1546,7 +1546,7 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
 
     PyObject *out_obj = NULL;
     nk_capability_t capabilities = 0;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     PyObject *stream_object = NULL;
     nk_py_allocator_init_t initialize = NULL;
     Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
@@ -1581,6 +1581,10 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
         PyErr_SetString(PyExc_TypeError, "copy() takes `memory` only with `capabilities`");
         return NULL;
     }
+    nk_capability_t const out_vendor = into_out && PyObject_TypeCheck(out_obj, TensorType)
+                                           ? tensor_vendor((Tensor *)out_obj)
+                                           : 0;
+    if (!settle_stream(capabilities | tensor_vendor(tensor) | out_vendor, &stream)) return NULL;
 
     size_t total_elements = 1;
     for (size_t i = 0; i < tensor->rank; i++) total_elements *= (size_t)tensor->shape[i];
@@ -1591,7 +1595,7 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
         result = (Tensor *)Py_NewRef(out_obj);
     }
     else if (capabilities)
-        result = Tensor_new_in(tensor->dtype, tensor->rank, tensor->shape, capabilities, stream, stream_object,
+        result = Tensor_new_in(tensor->dtype, tensor->rank, tensor->shape, capabilities, stream.handle, stream_object,
                                initialize ? initialize : nk_allocator_init_pinned_best);
     else result = Tensor_new(tensor->dtype, tensor->rank, tensor->shape);
     if (!result) return NULL;
@@ -1599,11 +1603,6 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
     nk_capability_t const source_vendor = tensor_vendor(tensor), target_vendor = tensor_vendor(result);
     nk_capability_t const vendor = source_vendor ? source_vendor : target_vendor;
     int const contiguous = tensor_is_c_contig(tensor);
-    if (stream && !vendor) {
-        PyErr_SetString(PyExc_BufferError, "copy() between CPU tensors takes no stream");
-        Py_DECREF(result);
-        return NULL;
-    }
     if (source_vendor && target_vendor && source_vendor != target_vendor) {
         PyErr_SetString(PyExc_ValueError,
                         "copy() between the memory of two GPU vendors needs a host copy between them");
@@ -1620,8 +1619,8 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
                              nk_dtype_bytes_per_value(tensor->dtype);
         nk_status_t status = nk_success_k;
         Py_BEGIN_ALLOW_THREADS;
-        if (contiguous) status = nk_memory_copy_best(result->data, tensor->data, bytes, vendor, stream);
-        if (status == nk_success_k) status = nk_stream_synchronize_best(vendor, stream);
+        if (contiguous) status = nk_memory_copy_best(result->data, tensor->data, bytes, vendor, stream.handle);
+        if (status == nk_success_k) status = nk_stream_synchronize_best(vendor, stream.handle);
         Py_END_ALLOW_THREADS;
         if (!check_status(status)) Py_CLEAR(result);
     }
@@ -2247,8 +2246,7 @@ typedef struct {
     /** @c nk_cap_cpus_k unless overridden. */
     nk_capability_t capabilities;
 
-    /** NULL on the CPU. */
-    nk_stream_t stream;
+    nk_stream_or_threads_t stream;
 } reduce_args_t;
 
 /** Parse an integer axis, tuple of axes, or None. Returns -1 on error. */
@@ -2316,7 +2314,7 @@ static int parse_reduce_options(PyObject *const *args, Py_ssize_t nargs, PyObjec
     parsed->out_count = 0;
     parsed->dtype_override = nk_dtype_unknown_k;
     parsed->capabilities = nk_cap_cpus_k;
-    parsed->stream = NULL;
+    parsed->stream = (nk_stream_or_threads_t) {NULL, 0};
     if (nargs >= 1 && parse_axis_value(args[0], parsed) < 0) return -1;
     if (nargs > 1) {
         PyErr_SetString(PyExc_TypeError, "at most 1 positional argument");
@@ -2364,7 +2362,7 @@ static int parse_reduce_kwargs(PyObject *const *args, Py_ssize_t nargs, PyObject
     if (parse_reduce_options(args, nargs, kwnames, parsed) < 0) return -1;
     for (size_t i = 0; i != parsed->out_count; ++i)
         if (!tensor_on_host(parsed->out[i])) return -1;
-    if (!check_cpu_dispatch(parsed->capabilities, parsed->stream)) return -1;
+    if (!check_cpu_dispatch(parsed->capabilities, &parsed->stream)) return -1;
     return normalize_axes(parsed, tensor_rank);
 }
 
@@ -2529,7 +2527,7 @@ static int reduce_dispatch_device(PyObject *input, reduce_args_t *parsed, char c
     PyObject *operands[1 + reduce_outputs_max_k] = {input};
     for (size_t i = 0; i != parsed->out_count; ++i) operands[i + 1] = (PyObject *)parsed->out[i];
     return dispatch_device(operands, 1 + parsed->out_count, parsed->out_count ? operands[1] : NULL, name,
-                           &parsed->capabilities);
+                           &parsed->capabilities, &parsed->stream);
 }
 
 /** Reduces all of @p tensor read as @p dtype in one launch of the @p kind kernel, into the 0-D
@@ -2555,10 +2553,10 @@ static PyObject *reduce_on_gpu(Tensor *tensor, reduce_args_t const *parsed, nk_d
     Tensor *const *out = parsed->out;
     nk_status_t const status = kind == nk_kernel_reduce_moments_k
                                    ? ((nk_reduce_moments_punned_t)kernel)(tensor->data, count, stride, out[0]->data,
-                                                                          out[1]->data, parsed->stream)
-                                   : ((nk_reduce_minmax_punned_t)kernel)(tensor->data, count, stride, out[0]->data,
-                                                                         (nk_size_t *)out[1]->data, out[2]->data,
-                                                                         (nk_size_t *)out[3]->data, parsed->stream);
+                                                                          out[1]->data, parsed->stream.handle)
+                                   : ((nk_reduce_minmax_punned_t)kernel)(
+                                         tensor->data, count, stride, out[0]->data, (nk_size_t *)out[1]->data,
+                                         out[2]->data, (nk_size_t *)out[3]->data, parsed->stream.handle);
     if (!check_status(status)) return NULL;
     PyObject *tuple = PyTuple_New((Py_ssize_t)out_count);
     for (size_t i = 0; tuple && i != out_count; ++i)
@@ -2568,7 +2566,8 @@ static PyObject *reduce_on_gpu(Tensor *tensor, reduce_args_t const *parsed, nk_d
 
 static int moments_slice(nk_tensor_view_t const *slice, reduce_args_t const *parsed, nk_scalar_buffer_t *out) {
     nk_dtype_t sum_dtype, sumsq_dtype;
-    return impl_reduce_moments(slice, parsed->capabilities, parsed->stream, out, &sum_dtype, out + 1, &sumsq_dtype);
+    return impl_reduce_moments(slice, parsed->capabilities, parsed->stream.handle, out, &sum_dtype, out + 1,
+                               &sumsq_dtype);
 }
 
 char const doc_method_moments[] =                                                                  //
@@ -2594,15 +2593,15 @@ PyObject *Tensor_moments(PyObject *self, PyObject *const *args, Py_ssize_t nargs
     if (on_gpu) return on_gpu < 0 ? NULL : reduce_on_gpu(t, &parsed, dtype, nk_kernel_reduce_moments_k, out_dtypes, 2);
     if (normalize_axes(&parsed, t->rank) < 0) return NULL;
     nk_tensor_view_t view = {dtype, t->rank, t->shape, t->strides, t->data};
-    if (!parsed.axis_count) return impl_moments_from_view(&view, parsed.capabilities, parsed.stream);
+    if (!parsed.axis_count) return impl_moments_from_view(&view, parsed.capabilities, parsed.stream.handle);
     return reduce_axis_dispatch(&view, &parsed, out_dtypes, 2, moments_slice);
 }
 
 static int minmax_slice(nk_tensor_view_t const *slice, reduce_args_t const *parsed, nk_scalar_buffer_t *out) {
     nk_dtype_t min_dtype, max_dtype;
     size_t min_index, max_index;
-    int const result = impl_reduce_minmax(slice, parsed->capabilities, parsed->stream, out, &min_dtype, &min_index,
-                                          out + 2, &max_dtype, &max_index);
+    int const result = impl_reduce_minmax(slice, parsed->capabilities, parsed->stream.handle, out, &min_dtype,
+                                          &min_index, out + 2, &max_dtype, &max_index);
     out[1].u64 = (nk_u64_t)min_index;
     out[3].u64 = (nk_u64_t)max_index;
     return result;
@@ -2633,21 +2632,22 @@ PyObject *Tensor_minmax(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
     if (on_gpu) return on_gpu < 0 ? NULL : reduce_on_gpu(t, &parsed, dtype, nk_kernel_reduce_minmax_k, out_dtypes, 4);
     if (normalize_axes(&parsed, t->rank) < 0) return NULL;
     nk_tensor_view_t view = {dtype, t->rank, t->shape, t->strides, t->data};
-    if (!parsed.axis_count) return impl_minmax_from_view(&view, parsed.capabilities, parsed.stream);
+    if (!parsed.axis_count) return impl_minmax_from_view(&view, parsed.capabilities, parsed.stream.handle);
     return reduce_axis_dispatch(&view, &parsed, out_dtypes, 4, minmax_slice);
 }
 
 static int sum_slice(nk_tensor_view_t const *slice, reduce_args_t const *parsed, nk_scalar_buffer_t *out) {
     nk_scalar_buffer_t sumsq_buf;
     nk_dtype_t sum_dtype, sumsq_dtype;
-    return impl_reduce_moments(slice, parsed->capabilities, parsed->stream, out, &sum_dtype, &sumsq_buf, &sumsq_dtype);
+    return impl_reduce_moments(slice, parsed->capabilities, parsed->stream.handle, out, &sum_dtype, &sumsq_buf,
+                               &sumsq_dtype);
 }
 
 static int min_slice(nk_tensor_view_t const *slice, reduce_args_t const *parsed, nk_scalar_buffer_t *out) {
     nk_scalar_buffer_t max_val;
     nk_dtype_t min_dtype, max_dtype;
     size_t min_idx, max_idx;
-    return impl_reduce_minmax(slice, parsed->capabilities, parsed->stream, out, &min_dtype, &min_idx, &max_val,
+    return impl_reduce_minmax(slice, parsed->capabilities, parsed->stream.handle, out, &min_dtype, &min_idx, &max_val,
                               &max_dtype, &max_idx);
 }
 
@@ -2655,7 +2655,7 @@ static int max_slice(nk_tensor_view_t const *slice, reduce_args_t const *parsed,
     nk_scalar_buffer_t min_val;
     nk_dtype_t min_dtype, max_dtype;
     size_t min_idx, max_idx;
-    return impl_reduce_minmax(slice, parsed->capabilities, parsed->stream, &min_val, &min_dtype, &min_idx, out,
+    return impl_reduce_minmax(slice, parsed->capabilities, parsed->stream.handle, &min_val, &min_dtype, &min_idx, out,
                               &max_dtype, &max_idx);
 }
 
@@ -2663,8 +2663,8 @@ static int argmin_slice(nk_tensor_view_t const *slice, reduce_args_t const *pars
     nk_scalar_buffer_t min_val, max_val;
     nk_dtype_t min_dtype, max_dtype;
     size_t min_idx, max_idx;
-    int const result = impl_reduce_minmax(slice, parsed->capabilities, parsed->stream, &min_val, &min_dtype, &min_idx,
-                                          &max_val, &max_dtype, &max_idx);
+    int const result = impl_reduce_minmax(slice, parsed->capabilities, parsed->stream.handle, &min_val, &min_dtype,
+                                          &min_idx, &max_val, &max_dtype, &max_idx);
     out->i64 = (nk_i64_t)min_idx;
     return result;
 }
@@ -2673,8 +2673,8 @@ static int argmax_slice(nk_tensor_view_t const *slice, reduce_args_t const *pars
     nk_scalar_buffer_t min_val, max_val;
     nk_dtype_t min_dtype, max_dtype;
     size_t min_idx, max_idx;
-    int const result = impl_reduce_minmax(slice, parsed->capabilities, parsed->stream, &min_val, &min_dtype, &min_idx,
-                                          &max_val, &max_dtype, &max_idx);
+    int const result = impl_reduce_minmax(slice, parsed->capabilities, parsed->stream.handle, &min_val, &min_dtype,
+                                          &min_idx, &max_val, &max_dtype, &max_idx);
     out->i64 = (nk_i64_t)max_idx;
     return result;
 }
@@ -2682,7 +2682,7 @@ static int argmax_slice(nk_tensor_view_t const *slice, reduce_args_t const *pars
 static int norm_slice(nk_tensor_view_t const *slice, reduce_args_t const *parsed, nk_scalar_buffer_t *out) {
     nk_scalar_buffer_t sum_buf, sumsq_buf;
     nk_dtype_t sum_dtype, sumsq_dtype;
-    int const result = impl_reduce_moments(slice, parsed->capabilities, parsed->stream, &sum_buf, &sum_dtype,
+    int const result = impl_reduce_moments(slice, parsed->capabilities, parsed->stream.handle, &sum_buf, &sum_dtype,
                                            &sumsq_buf, &sumsq_dtype);
     nk_unused_(nk_scalar_buffer_cast(&sumsq_buf, sumsq_dtype, out, nk_f64_k));
     out->f64 = nk_f64_sqrt_best(out->f64, parsed->capabilities);
@@ -2710,7 +2710,7 @@ static PyObject *Tensor_sum(PyObject *self, PyObject *const *args, Py_ssize_t na
     if (parsed.axis_count == 0) {
         nk_scalar_buffer_t sum_buf, sumsq_buf;
         nk_dtype_t sum_dtype, sumsq_dtype;
-        if (impl_reduce_moments(&view, parsed.capabilities, parsed.stream, &sum_buf, &sum_dtype, &sumsq_buf,
+        if (impl_reduce_moments(&view, parsed.capabilities, parsed.stream.handle, &sum_buf, &sum_dtype, &sumsq_buf,
                                 &sumsq_dtype) < 0)
             return NULL;
         return nk_scalar_buffer_to_py_number(&sum_buf, sum_dtype);
@@ -2740,7 +2740,7 @@ static PyObject *Tensor_norm(PyObject *self, PyObject *const *args, Py_ssize_t n
     if (parsed.axis_count == 0) {
         nk_scalar_buffer_t sum_buf, sumsq_buf;
         nk_dtype_t sum_dtype, sumsq_dtype;
-        if (impl_reduce_moments(&view, parsed.capabilities, parsed.stream, &sum_buf, &sum_dtype, &sumsq_buf,
+        if (impl_reduce_moments(&view, parsed.capabilities, parsed.stream.handle, &sum_buf, &sum_dtype, &sumsq_buf,
                                 &sumsq_dtype) < 0)
             return NULL;
         nk_unused_(nk_scalar_buffer_cast(&sumsq_buf, sumsq_dtype, &sumsq_buf, nk_f64_k));
@@ -2772,8 +2772,8 @@ static PyObject *Tensor_min(PyObject *self, PyObject *const *args, Py_ssize_t na
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
-        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream, &min_buf, &min_dtype, &min_idx, &max_buf,
-                               &max_dtype, &max_idx) < 0)
+        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream.handle, &min_buf, &min_dtype, &min_idx,
+                               &max_buf, &max_dtype, &max_idx) < 0)
             return NULL;
         if (min_idx == NUMKONG_SIZE_MAX) Py_RETURN_NONE;
         return nk_scalar_buffer_to_py_number(&min_buf, min_dtype);
@@ -2804,8 +2804,8 @@ static PyObject *Tensor_max(PyObject *self, PyObject *const *args, Py_ssize_t na
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
-        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream, &min_buf, &min_dtype, &min_idx, &max_buf,
-                               &max_dtype, &max_idx) < 0)
+        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream.handle, &min_buf, &min_dtype, &min_idx,
+                               &max_buf, &max_dtype, &max_idx) < 0)
             return NULL;
         if (max_idx == NUMKONG_SIZE_MAX) Py_RETURN_NONE;
         return nk_scalar_buffer_to_py_number(&max_buf, max_dtype);
@@ -2836,8 +2836,8 @@ static PyObject *Tensor_argmin(PyObject *self, PyObject *const *args, Py_ssize_t
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
-        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream, &min_buf, &min_dtype, &min_idx, &max_buf,
-                               &max_dtype, &max_idx) < 0)
+        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream.handle, &min_buf, &min_dtype, &min_idx,
+                               &max_buf, &max_dtype, &max_idx) < 0)
             return NULL;
         if (min_idx == NUMKONG_SIZE_MAX) Py_RETURN_NONE;
         return PyLong_FromSsize_t((Py_ssize_t)min_idx);
@@ -2868,8 +2868,8 @@ static PyObject *Tensor_argmax(PyObject *self, PyObject *const *args, Py_ssize_t
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
-        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream, &min_buf, &min_dtype, &min_idx, &max_buf,
-                               &max_dtype, &max_idx) < 0)
+        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream.handle, &min_buf, &min_dtype, &min_idx,
+                               &max_buf, &max_dtype, &max_idx) < 0)
             return NULL;
         if (max_idx == NUMKONG_SIZE_MAX) Py_RETURN_NONE;
         return PyLong_FromSsize_t((Py_ssize_t)max_idx);
@@ -3027,7 +3027,8 @@ char const doc_method_astype[] =                                                
     "    nk.capabilities_enabled_cuda(0), casts on that GPU, as does a CUDA or ROCm\n"     //
     "    tensor from from_dlpack(); both the tensor and `out` must be C-contiguous\n"      //
     "    in memory the device reaches. The call returns before the cast finishes.\n"       //
-    "  stream (Stream, optional): The GPU stream to queue on, or None.\n\n"                //
+    "  stream (Stream, optional): The GPU stream to queue on, or a Stream.cpu(),\n"        //
+    "    which runs on one thread whatever its count.\n\n"                                 //
     "Returns:\n"                                                                           //
     "  Tensor or BlockScaledTensor: Converted result, or `out` when provided.\n\n"         //
     "Signature:\n"                                                                         //
@@ -3039,7 +3040,7 @@ PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
     PyObject *dtype_arg = NULL;
     PyObject *out_obj = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
 
     Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     if (nargs != 1) {
@@ -3052,7 +3053,7 @@ PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
         if (PyUnicode_CompareWithASCIIString(name, "out") == 0) out_obj = args[nargs + i];
         else if (!parse_dispatch_keyword(name, args[nargs + i], &capabilities, &stream)) return NULL;
     }
-    int const on_gpu = dispatch_device(&self, 1, out_obj, "astype", &capabilities);
+    int const on_gpu = dispatch_device(&self, 1, out_obj, "astype", &capabilities, &stream);
     if (on_gpu < 0 || (!on_gpu && !tensor_on_host(tensor))) return NULL;
 
     // Parse target dtype from argument
@@ -3076,7 +3077,7 @@ PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
                 return NULL;
             }
             if (!check_status(nk_cast_best(tensor->data, tensor->dtype, out_data, target_dtype, (nk_size_t)out_total,
-                                           capabilities, stream)))
+                                           capabilities, stream.handle)))
                 return NULL;
             return Py_NewRef(out_obj);
         }
@@ -3105,21 +3106,23 @@ PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
     return (PyObject *)result;
 }
 
-char const doc_astype[] =                                                                //
-    "Cast a buffer-protocol input to a NumKong dtype.\n\n"                               //
-    "Args:\n"                                                                            //
-    "  a: Input buffer with arbitrary rank and strides.\n"                               //
-    "  dtype: Target NumKong dtype name.\n"                                              //
-    "  out: Optional writable C-contiguous output buffer with the exact input shape\n"   //
-    "    and requested dtype. It must not overlap `a`, and a GPU needs it.\n\n"          //
-    "Returns:\n"                                                                         //
-    "  Tensor: A new tensor with the input shape and requested dtype, or `out` itself\n" //
-    "    when provided.\n\n"                                                             //
-    "Notes:\n"                                                                           //
-    "  Unlike `Tensor(a).astype(dtype)`, the input is never staged through a Tensor.\n"  //
-    "  Narrower floating formats round ties to even. Float-to-integer casts round\n"     //
-    "  ties to even, saturate overflow and infinity, and map NaN to zero.\n\n"           //
-    "Signature:\n"                                                                       //
+char const doc_astype[] =                                                                 //
+    "Cast a buffer-protocol input to a NumKong dtype.\n\n"                                //
+    "Args:\n"                                                                             //
+    "  a: Input buffer with arbitrary rank and strides.\n"                                //
+    "  dtype: Target NumKong dtype name.\n"                                               //
+    "  out: Optional writable C-contiguous output buffer with the exact input shape\n"    //
+    "    and requested dtype. It must not overlap `a`, and a GPU needs it.\n"             //
+    "  stream (Stream, optional): The GPU stream to queue on, or a Stream.cpu(), which\n" //
+    "    runs on one thread whatever its count.\n\n"                                      //
+    "Returns:\n"                                                                          //
+    "  Tensor: A new tensor with the input shape and requested dtype, or `out` itself\n"  //
+    "    when provided.\n\n"                                                              //
+    "Notes:\n"                                                                            //
+    "  Unlike `Tensor(a).astype(dtype)`, the input is never staged through a Tensor.\n"   //
+    "  Narrower floating formats round ties to even. Float-to-integer casts round\n"      //
+    "  ties to even, saturate overflow and infinity, and map NaN to zero.\n\n"            //
+    "Signature:\n"                                                                        //
     "  >>> def astype(a, dtype, /, *, out=None, capabilities=None, stream=None) -> Tensor: ...";
 
 PyObject *api_astype(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
@@ -3131,7 +3134,7 @@ PyObject *api_astype(PyObject *self, PyObject *const *args, Py_ssize_t const nar
 
     PyObject *out_obj = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_ssize_t const keyword_count = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < keyword_count; ++i) {
         PyObject *name = PyTuple_GetItem(kwnames, i);
@@ -3139,7 +3142,7 @@ PyObject *api_astype(PyObject *self, PyObject *const *args, Py_ssize_t const nar
         else if (!parse_dispatch_keyword(name, args[nargs + i], &capabilities, &stream)) return NULL;
     }
     if (out_obj == Py_None) out_obj = NULL;
-    int const on_gpu = dispatch_device(args, 1, out_obj, "astype", &capabilities);
+    int const on_gpu = dispatch_device(args, 1, out_obj, "astype", &capabilities, &stream);
     if (on_gpu < 0) return NULL;
 
     PyObject *return_obj = NULL;
@@ -3193,7 +3196,7 @@ PyObject *api_astype(PyObject *self, PyObject *const *args, Py_ssize_t const nar
             PyErr_SetString(PyExc_ValueError, "astype on a GPU needs a C-contiguous input");
         else
             check_status(nk_cast_best(input_buffer.buf, input_dtype, result_data, output_dtype,
-                                      (nk_size_t)total_elements, capabilities, stream));
+                                      (nk_size_t)total_elements, capabilities, stream.handle));
         if (PyErr_Occurred()) Py_CLEAR(return_obj);
         goto cleanup;
     }
@@ -4545,7 +4548,7 @@ PyObject *api_from_pointer(PyObject *self, PyObject *const *args, Py_ssize_t con
 static Tensor *tensor_from_keywords(char const *verb, PyObject *shape_obj, PyObject *const *values, PyObject *kwnames) {
     nk_dtype_t dtype = nk_f32_k;
     nk_capability_t capabilities = 0;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     PyObject *stream_object = NULL;
     nk_py_allocator_init_t initialize = NULL;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
@@ -4564,16 +4567,17 @@ static Tensor *tensor_from_keywords(char const *verb, PyObject *shape_obj, PyObj
         }
         else if (!parse_dispatch_keyword(name, values[i], &capabilities, &stream)) return NULL;
     }
-    if (!capabilities && (initialize || stream_object)) {
-        PyErr_Format(PyExc_TypeError, "%s() takes `memory` and `stream` only with `capabilities`", verb);
+    if (!capabilities && (initialize || (stream_object && !stream.threads))) {
+        PyErr_Format(PyExc_TypeError, "%s() takes `memory` and a GPU `stream` only with `capabilities`", verb);
         return NULL;
     }
+    if (!settle_stream(capabilities, &stream)) return NULL;
 
     Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
     size_t rank;
     if (!parse_shape(shape_obj, shape, &rank)) return NULL;
     if (!capabilities) return Tensor_new(dtype, rank, shape);
-    return Tensor_new_in(dtype, rank, shape, capabilities, stream, stream_object,
+    return Tensor_new_in(dtype, rank, shape, capabilities, stream.handle, stream_object,
                          initialize ? initialize : nk_allocator_init_pinned_best);
 }
 
@@ -4927,7 +4931,7 @@ PyObject *api_moments(PyObject *self, PyObject *const *args, Py_ssize_t const na
     if (!parse_tensor_nd(args[0], &buffer, &view, &backing, parsed.dtype_override)) return NULL;
     PyObject *result = NULL;
     if (normalize_axes(&parsed, view.rank) < 0) {}
-    else if (!parsed.axis_count) result = impl_moments_from_view(&view, parsed.capabilities, parsed.stream);
+    else if (!parsed.axis_count) result = impl_moments_from_view(&view, parsed.capabilities, parsed.stream.handle);
     else {
         nk_dtype_t const out_dtypes[2] = {nk_reduce_moments_sum_dtype(view.dtype),
                                           nk_reduce_moments_sumsq_dtype(view.dtype)};
@@ -4968,7 +4972,7 @@ PyObject *api_minmax(PyObject *self, PyObject *const *args, Py_ssize_t const nar
     if (!parse_tensor_nd(args[0], &buffer, &view, &backing, parsed.dtype_override)) return NULL;
     PyObject *result = NULL;
     if (normalize_axes(&parsed, view.rank) < 0) {}
-    else if (!parsed.axis_count) result = impl_minmax_from_view(&view, parsed.capabilities, parsed.stream);
+    else if (!parsed.axis_count) result = impl_minmax_from_view(&view, parsed.capabilities, parsed.stream.handle);
     else {
         nk_dtype_t const value_dtype = nk_reduce_minmax_value_dtype(view.dtype);
         nk_dtype_t const out_dtypes[4] = {value_dtype, nk_u64_k, value_dtype, nk_u64_k};
@@ -4978,34 +4982,36 @@ PyObject *api_minmax(PyObject *self, PyObject *const *args, Py_ssize_t const nar
     return result;
 }
 
-char const doc_reduce_sum[] =                                                                      //
-    "Return the sum of all elements, or per-slice sums along one or more axes.\n\n"                //
-    "Args:\n"                                                                                      //
-    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                    //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
-    "    which reduces all elements.\n"                                                            //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                      //
-    "  dtype (str, optional): Override the presumed input element type.\n\n"                       //
-    "Returns:\n"                                                                                   //
-    "  Scalar sum when axis is None.\n"                                                            //
-    "  Tensor of per-slice sums when axis is given.\n\n"                                           //
-    "Signature:\n"                                                                                 //
-    "  >>> def sum(a, /, axis=None, *, keepdims=False, out=None, dtype=None): ...";
-char const doc_reduce_norm[] =                                                                     //
-    "Return the L2 norm, or per-slice norms along one or more axes.\n\n"                           //
-    "Args:\n"                                                                                      //
-    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                    //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
-    "    which reduces all elements.\n"                                                            //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                      //
-    "  dtype (str, optional): Override the presumed input element type.\n\n"                       //
-    "Returns:\n"                                                                                   //
-    "  Scalar L2 norm when axis is None.\n"                                                        //
-    "  Tensor of per-slice norms when axis is given.\n\n"                                          //
-    "Signature:\n"                                                                                 //
-    "  >>> def norm(a, /, axis=None, *, keepdims=False, out=None, dtype=None): ...";
+char const doc_reduce_sum[] =                                                                       //
+    "Return the sum of all elements, or per-slice sums along one or more axes.\n\n"                 //
+    "Args:\n"                                                                                       //
+    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                     //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"  //
+    "    which reduces all elements.\n"                                                             //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"    //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                       //
+    "  dtype (str, optional): Override the presumed input element type.\n"                          //
+    "  stream (Stream, optional): A Stream.cpu(), which runs on one thread whatever its count.\n\n" //
+    "Returns:\n"                                                                                    //
+    "  Scalar sum when axis is None.\n"                                                             //
+    "  Tensor of per-slice sums when axis is given.\n\n"                                            //
+    "Signature:\n"                                                                                  //
+    "  >>> def sum(a, /, axis=None, *, keepdims=False, out=None, dtype=None, stream=None): ...";
+char const doc_reduce_norm[] =                                                                      //
+    "Return the L2 norm, or per-slice norms along one or more axes.\n\n"                            //
+    "Args:\n"                                                                                       //
+    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                     //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"  //
+    "    which reduces all elements.\n"                                                             //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"    //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                       //
+    "  dtype (str, optional): Override the presumed input element type.\n"                          //
+    "  stream (Stream, optional): A Stream.cpu(), which runs on one thread whatever its count.\n\n" //
+    "Returns:\n"                                                                                    //
+    "  Scalar L2 norm when axis is None.\n"                                                         //
+    "  Tensor of per-slice norms when axis is given.\n\n"                                           //
+    "Signature:\n"                                                                                  //
+    "  >>> def norm(a, /, axis=None, *, keepdims=False, out=None, dtype=None, stream=None): ...";
 char const doc_reduce_min[] =                                                                      //
     "Return the minimum element, or per-slice minimums along one or more axes.\n\n"                //
     "Args:\n"                                                                                      //
@@ -5082,7 +5088,7 @@ PyObject *api_sum(PyObject *self, PyObject *const *args, Py_ssize_t const nargs,
     if (parsed.axis_count == 0) {
         nk_scalar_buffer_t sum_buf, sumsq_buf;
         nk_dtype_t sum_dtype, sumsq_dtype;
-        if (impl_reduce_moments(&view, parsed.capabilities, parsed.stream, &sum_buf, &sum_dtype, &sumsq_buf,
+        if (impl_reduce_moments(&view, parsed.capabilities, parsed.stream.handle, &sum_buf, &sum_dtype, &sumsq_buf,
                                 &sumsq_dtype) < 0)
             result = NULL;
         else result = nk_scalar_buffer_to_py_number(&sum_buf, sum_dtype);
@@ -5113,7 +5119,7 @@ PyObject *api_norm(PyObject *self, PyObject *const *args, Py_ssize_t const nargs
     if (parsed.axis_count == 0) {
         nk_scalar_buffer_t sum_buf, sumsq_buf;
         nk_dtype_t sum_dtype, sumsq_dtype;
-        if (impl_reduce_moments(&view, parsed.capabilities, parsed.stream, &sum_buf, &sum_dtype, &sumsq_buf,
+        if (impl_reduce_moments(&view, parsed.capabilities, parsed.stream.handle, &sum_buf, &sum_dtype, &sumsq_buf,
                                 &sumsq_dtype) < 0)
             result = NULL;
         else {
@@ -5148,8 +5154,8 @@ PyObject *api_min(PyObject *self, PyObject *const *args, Py_ssize_t const nargs,
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
-        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream, &min_buf, &min_dtype, &min_idx, &max_buf,
-                               &max_dtype, &max_idx) < 0)
+        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream.handle, &min_buf, &min_dtype, &min_idx,
+                               &max_buf, &max_dtype, &max_idx) < 0)
             result = NULL;
         else if (min_idx == NUMKONG_SIZE_MAX) {
             Py_INCREF(Py_None);
@@ -5184,8 +5190,8 @@ PyObject *api_max(PyObject *self, PyObject *const *args, Py_ssize_t const nargs,
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
-        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream, &min_buf, &min_dtype, &min_idx, &max_buf,
-                               &max_dtype, &max_idx) < 0)
+        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream.handle, &min_buf, &min_dtype, &min_idx,
+                               &max_buf, &max_dtype, &max_idx) < 0)
             result = NULL;
         else if (max_idx == NUMKONG_SIZE_MAX) {
             Py_INCREF(Py_None);
@@ -5224,8 +5230,8 @@ PyObject *api_argmin(PyObject *self, PyObject *const *args, Py_ssize_t const nar
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
-        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream, &min_buf, &min_dtype, &min_idx, &max_buf,
-                               &max_dtype, &max_idx) < 0)
+        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream.handle, &min_buf, &min_dtype, &min_idx,
+                               &max_buf, &max_dtype, &max_idx) < 0)
             result = NULL;
         else if (min_idx == NUMKONG_SIZE_MAX) {
             Py_INCREF(Py_None);
@@ -5264,8 +5270,8 @@ PyObject *api_argmax(PyObject *self, PyObject *const *args, Py_ssize_t const nar
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
-        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream, &min_buf, &min_dtype, &min_idx, &max_buf,
-                               &max_dtype, &max_idx) < 0)
+        if (impl_reduce_minmax(&view, parsed.capabilities, parsed.stream.handle, &min_buf, &min_dtype, &min_idx,
+                               &max_buf, &max_dtype, &max_idx) < 0)
             result = NULL;
         else if (max_idx == NUMKONG_SIZE_MAX) {
             Py_INCREF(Py_None);

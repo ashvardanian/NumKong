@@ -21,7 +21,7 @@ import sys
 from array import array
 
 import pytest
-from base import GPU, GPU_VENDOR, SETTINGS, open_stream, requires_cuda_or_rocm, requires_second_gpu
+from base import GPU, GPU_VENDOR, SETTINGS, open_stream, requires_cuda_or_rocm, requires_gpu, requires_second_gpu
 
 import numkong as nk
 
@@ -132,6 +132,50 @@ def test_synchronize_on_the_cpu_returns():
     for handle in ("not a stream", 0):
         with pytest.raises(TypeError):
             nk.synchronize(nk.capabilities_enabled_cpu, stream=handle)
+
+
+def test_cpu_streams_refuse_a_gpu_mask():
+    """A CPU stream, even of one thread, serves CPU calls alone, and never falls back to a GPU's default stream."""
+    rows, stream, gpu = nk.ones((4, 8), dtype="float32"), nk.Stream.cpu(1), 1 << 48
+    nk.synchronize(nk.capabilities_enabled_cpu, stream=stream)
+    assert rows.copy(stream=stream).shape == nk.empty((4, 8), stream=stream).shape
+    for refused, arguments in (
+        (nk.synchronize, (gpu,)),
+        (nk.dots_symmetric, (rows,)),
+        (nk.dots_pack, (rows,)),
+        (nk.dots_symmetric_workspace, (rows,)),
+        (nk.alignment_workspace, (4, 8, "float32")),
+        (nk.empty, ((4, 8),)),
+        (rows.copy, ()),
+        (nk.sum, (rows,)),
+    ):
+        mask = {} if refused is nk.synchronize else {"capabilities": gpu}
+        with pytest.raises(BufferError):
+            refused(*arguments, stream=stream, **mask)
+
+
+@requires_gpu
+def test_cpu_streams_refuse_gpu_data():
+    """Operands on a GPU name the device of their call, so a CPU stream of one thread raises there too."""
+    device = {"capabilities": GPU, "memory": nk.MemoryKind.DEVICE, "stream": open_stream()}
+    source = nk.ones((4, 8), dtype="float32").copy(**device)
+    out = nk.empty((4, 4), dtype="float64", **device)
+    for refused in (
+        lambda **keywords: nk.dots_symmetric(source, out=out, **keywords),
+        lambda **keywords: nk.dots_symmetric_workspace(source, **keywords),
+        lambda **keywords: source.copy(**keywords),
+    ):
+        with pytest.raises(BufferError):
+            refused(stream=nk.Stream.cpu(1))
+
+
+@requires_gpu
+def test_gpu_streams_refuse_cpu_data():
+    """Operands on the CPU name the device of their call, so a GPU stream raises instead of being ignored."""
+    rows, stream = nk.ones((4, 8), dtype="float32"), open_stream()
+    for refused in (nk.dots_symmetric, nk.dots_pack, nk.sum, nk.dots_symmetric_workspace, nk.Tensor.copy):
+        with pytest.raises(BufferError):
+            refused(rows, stream=stream)
 
 
 def test_capabilities_keyword_narrows_one_call():

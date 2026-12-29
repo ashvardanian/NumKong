@@ -173,10 +173,10 @@ func mismatchedLengthsThrow(_ a: [Float32], _ b: [Float32]) {
 
 @Test func tensorResizeWithinCapacity() throws {
     let t = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6, 7, 8], rows: 2, columns: 4)
-    #expect(t.tryResize(rows: 2, columns: 2))
+    #expect(t.resize(rows: 2, columns: 2))
     #expect((t.rows, t.columns, t.count, t.capacity) == (2, 2, 4, 8))
     #expect((t[0, 0], t[1, 1]) == (1, 4))  // storage never moves within capacity
-    #expect(!t.tryResize(rows: 3, columns: 4))  // 12 > 8, left unchanged
+    #expect(!t.resize(rows: 3, columns: 4))  // 12 > 8, left unchanged
     #expect((t.rows, t.columns) == (2, 2))
 }
 
@@ -186,7 +186,7 @@ func mismatchedLengthsThrow(_ a: [Float32], _ b: [Float32]) {
     #expect(t.capacity >= 64)
     #expect(t.count == 4)  // reserve grows capacity, it does not reshape
     #expect((t[0, 0], t[0, 3]) == (1, 4))
-    #expect(t.tryResize(rows: 8, columns: 8))
+    #expect(t.resize(rows: 8, columns: 8))
     #expect(t.count == 64)
     t.clear()
     #expect(t.count == 0)
@@ -196,7 +196,7 @@ func mismatchedLengthsThrow(_ a: [Float32], _ b: [Float32]) {
 @Test func tensorDotsPacked() throws {
     let a = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6], rows: 2, columns: 3)
     let b = try Tensor<Float32>.fromArray([7, 8, 9, 1, 0, 1], rows: 2, columns: 3)
-    let packed = try b.packForDots()
+    let packed = try b.dotsPack()
     #expect(try packed.shape == DotsPackedShape(columns: 2, depth: 3))
     #expect(packed.withBytes { $0.byteCount } > 0)
     let result = try a.dotsPacked(packed)
@@ -209,7 +209,7 @@ func mismatchedLengthsThrow(_ a: [Float32], _ b: [Float32]) {
 @Test func tensorDotsPackedTransposed() throws {
     let a = try Tensor<Float32>.fromArray([1, 2, 3, 4, 5, 6], rows: 2, columns: 3)
     let w = try Tensor<Float32>.fromArray([7, 8, 9, 10, 11, 12], rows: 3, columns: 2)
-    let result = try a.dotsPacked(w.packTransposedForDots())  // a × w, read through wᵀ
+    let result = try a.dotsPacked(w.dotsPackTransposed())  // a × w, read through wᵀ
     #expect((result.rows, result.columns) == (2, 2))
     for (row, column, expected) in [(0, 0, 58.0), (0, 1, 64.0), (1, 0, 139.0), (1, 1, 154.0)] {
         #expect(abs(Double(result[row, column]) - expected) <= 0.01)
@@ -221,14 +221,14 @@ func mismatchedLengthsThrow(_ a: [Float32], _ b: [Float32]) {
     let a = try Tensor<BFloat16>.fromArray([1.0, 2.0, 3.0, 4.0], rows: 2, columns: 2)
     let b = try Tensor<BFloat16>.fromArray([1.0, 0.0, 2.0, 1.0, -1.0, 3.0], rows: 3, columns: 2)
     let cGradient = try Tensor<Float32>.fromArray([1, -2, 0.5, 3, 1, -1], rows: 2, columns: 3)
-    let (aGradient, bGradient) = try a.dotsPackedGradients(b.packTransposedForDots(), cGradient)
+    let (aGradient, bGradient) = try a.dotsPackedGradients(b.dotsPackTransposed(), cGradient)
     #expect([aGradient[0, 0], aGradient[0, 1], aGradient[1, 0], aGradient[1, 1]] == [-3.5, -0.5, 6, -2])
     #expect((bGradient.rows, bGradient.columns) == (3, 2))
     #expect([bGradient[0, 0], bGradient[0, 1], bGradient[2, 0], bGradient[2, 1]] == [10, 14, -2.5, -3])
 }
 
 @Test func packedSizeMismatchThrows() throws {
-    let packed = try Tensor<Float32>.zeros(rows: 2, columns: 3).packForDots()
+    let packed = try Tensor<Float32>.zeros(rows: 2, columns: 3).dotsPack()
     for (depth, columns) in [(4, 2), (3, 3)] {
         let a = try Tensor<Float32>.zeros(rows: 1, columns: depth)
         var span = try Tensor<Float64>.zeros(rows: 1, columns: columns).span
@@ -240,7 +240,7 @@ func mismatchedLengthsThrow(_ a: [Float32], _ b: [Float32]) {
 
 @Test func tensorAngularsPacked() throws {
     let a = try Tensor<Float32>.fromArray([1, 0, 0, 0, 1, 0], rows: 2, columns: 3)
-    let result = try a.angularsPacked(a.packForDots())
+    let result = try a.angularsPacked(a.dotsPack())
     #expect(abs(result[0, 0]) <= 0.01)
     #expect(abs(result[0, 1] - 1) <= 0.05)
     #expect(abs(result[1, 0] - 1) <= 0.05)
@@ -250,7 +250,7 @@ func mismatchedLengthsThrow(_ a: [Float32], _ b: [Float32]) {
 @Test func hammingsPacked() throws {
     let a = try Tensor<U1x8>.fromArray([U1x8(0xFF), U1x8(0x00), U1x8(0x00), U1x8(0xFF)], rows: 2, columns: 2)
     let b = try Tensor<U1x8>.fromArray([U1x8(0xFF), U1x8(0xFF)], rows: 1, columns: 2)
-    let result = try a.hammingsPacked(b.packForDots())
+    let result = try a.hammingsPacked(b.dotsPack())
     #expect((result.rows, result.columns) == (2, 1))
     #expect([result[0, 0], result[1, 0]] == [8, 8])  // each row misses one full byte of all-ones
 }
@@ -264,7 +264,7 @@ func mismatchedLengthsThrow(_ a: [Float32], _ b: [Float32]) {
 
 @Test func jaccardsPacked() throws {
     let a = try Tensor<U1x8>.fromArray([U1x8(0xFF), U1x8(0x00)], rows: 1, columns: 2)
-    let result = try a.jaccardsPacked(a.packForDots())
+    let result = try a.jaccardsPacked(a.dotsPack())
     #expect((result.rows, result.columns) == (1, 1))
     #expect(abs(result[0, 0]) <= 0.01)  // identical sets, and NaN fails this too
 }

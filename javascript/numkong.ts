@@ -398,8 +398,23 @@ export const toBinary = (vector: Float32Array | Float64Array | Int8Array): Uint8
  *  @param dtype - Element dtype of the source matrix.
  *  @returns The byte count of the packed buffer.
  */
-export function dotsPackedSize(columns: number, depth: number, dtype: DType): number {
-  return addon.dotsPackedSize(columns, depth, dtype);
+export function dotsPackSize(columns: number, depth: number, dtype: DType): number {
+  return addon.dotsPackSize(columns, depth, dtype);
+}
+
+/** Where a call runs: the threads of {@link Stream.cpu}, or without one the calling thread. */
+export class Stream {
+  private constructor(readonly threads: number) {}
+
+  /**
+   *  A CPU stream, whose threads share each call that takes it, the calling one included.
+   *  @param threads - How many, where 0 is every core the affinity mask of the process allows.
+   *  @throws For anything but a non-negative integer.
+   */
+  static cpu(threads: number = 0): Stream {
+    if (threads >>> 0 !== threads) throw new RangeError(`Invalid thread count: ${threads}`);
+    return new Stream(threads || addon.concurrency());
+  }
 }
 
 /** Opaque packed matrix container, whose sizes `shape` reads from its header.
@@ -426,10 +441,11 @@ export class DotsPackedMatrix {
 /**
  *  Packs a Matrix for use with packed GEMM-like operations, such as `dotsPacked`.
  *  @param matrix - The matrix to pack, __[rows,columns]__ shaped.
- *  @returns The packed matrix, sized via `dotsPackedSize`.
+ *  @param options - Optional CPU `stream` whose threads share the call.
+ *  @returns The packed matrix, sized via `dotsPackSize`.
  */
-export function dotsPack(matrix: Matrix): DotsPackedMatrix {
-  const buffer = addon.dotsPack(matrix.toTypedArray(), matrix.rows, matrix.columns, matrix.rowStride, matrix.dtype);
+export function dotsPack(matrix: Matrix, options?: { stream?: Stream }): DotsPackedMatrix {
+  const buffer = addon.dotsPack(matrix.toTypedArray(), matrix.rows, matrix.columns, matrix.rowStride, matrix.dtype, streamThreads(options));
   return new DotsPackedMatrix(buffer, matrix.dtype);
 }
 
@@ -437,31 +453,38 @@ export function dotsPack(matrix: Matrix): DotsPackedMatrix {
  *  Packs the transpose of a Matrix into the layout `dotsPack` writes for it, without a copy, like
  *  a weight W of y = x @ W.T for `dotsPackedGradients`.
  *  @param matrix - The matrix whose transpose to pack, __[depth,columns]__ shaped.
- *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackedSize`.
+ *  @param options - Optional CPU `stream` whose threads share the call.
+ *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackSize`.
  */
-export function dotsPackTransposed(matrix: Matrix): DotsPackedMatrix {
-  const buffer = addon.dotsPackTransposed(matrix.toTypedArray(), matrix.columns, matrix.rows, matrix.rowStride, matrix.dtype);
+export function dotsPackTransposed(matrix: Matrix, options?: { stream?: Stream }): DotsPackedMatrix {
+  const buffer = addon.dotsPackTransposed(matrix.toTypedArray(), matrix.columns, matrix.rows, matrix.rowStride, matrix.dtype, streamThreads(options));
   return new DotsPackedMatrix(buffer, matrix.dtype);
 }
 
-function packedOperation(compiledName: string, family: KernelFamily, a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
+/** The threads of a call: those of its CPU stream, or one without it. */
+function streamThreads(options?: { stream?: Stream }): number {
+  const stream = options?.stream;
+  if (stream !== undefined && !(stream instanceof Stream)) throw new TypeError('Expected a Stream');
+  return stream?.threads ?? 1;
+}
+
+function packedOperation(compiledName: string, family: KernelFamily, a: Matrix, packed: DotsPackedMatrix, out?: Matrix, options?: { stream?: Stream }): Matrix {
   const outDType = outputDType(family, a.dtype);
   out ??= new Matrix(a.rows, packed.shape.columns, outDType);
   if (packed.dtype !== a.dtype || out.dtype !== outDType || out.rows !== a.rows)
     throw new Error('Incompatible packed matrix dtype or output shape');
-  if (packed.buffer.byteLength < dotsPackedSize(out.columns, a.columns, packed.dtype))
+  if (packed.buffer.byteLength < dotsPackSize(out.columns, a.columns, packed.dtype))
     throw new RangeError('Packed buffer is too short');
   addon[compiledName](
     a.toTypedArray(), packed.buffer, out.toTypedArray(),
     a.rows, out.columns, a.columns,
     a.rowStride, out.rowStride,
-    a.dtype,
+    a.dtype, streamThreads(options),
   );
   return out;
 }
 
-function symmetricOperation(compiledName: string, family: KernelFamily, vectors: Matrix, out?: Matrix, rowsBegin = 0, rowsEnd?: number): Matrix {
-  const resolvedRowsEnd = rowsEnd ?? vectors.rows;
+function symmetricOperation(compiledName: string, family: KernelFamily, vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number; stream?: Stream }): Matrix {
   const outDType = outputDType(family, vectors.dtype);
   out ??= new Matrix(vectors.rows, vectors.rows, outDType);
   requireMatrix(out, outDType, vectors.rows, vectors.rows);
@@ -469,8 +492,8 @@ function symmetricOperation(compiledName: string, family: KernelFamily, vectors:
     vectors.toTypedArray(), out.toTypedArray(),
     vectors.rows, vectors.columns,
     vectors.rowStride, out.rowStride,
-    rowsBegin, resolvedRowsEnd,
-    vectors.dtype,
+    options?.rowsBegin ?? 0, options?.rowsEnd ?? vectors.rows,
+    vectors.dtype, streamThreads(options),
   );
   return out;
 }
@@ -480,10 +503,11 @@ function symmetricOperation(compiledName: string, family: KernelFamily, vectors:
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
  *  @param packed - The packed matrix produced by `dotsPack`.
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
+ *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function dotsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
-  return packedOperation('dotsPacked', 'dots', a, packed, out);
+export function dotsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix, options?: { stream?: Stream }): Matrix {
+  return packedOperation('dotsPacked', 'dots', a, packed, out, options);
 }
 
 /**
@@ -495,9 +519,10 @@ export function dotsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): M
  *  @param cGradient - The float32 gradient of `c`, __[rows,columns]__ shaped.
  *  @param out - Optional float32 outputs, `aGradient` __[rows,depth]__ and `bGradient`
  *      __[columns,depth]__.
+ *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The gradients of `a` and `b`: the given ones, otherwise newly allocated Matrices.
  */
-export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cGradient: Matrix, out?: { aGradient?: Matrix; bGradient?: Matrix }): { aGradient: Matrix; bGradient: Matrix } {
+export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cGradient: Matrix, out?: { aGradient?: Matrix; bGradient?: Matrix }, options?: { stream?: Stream }): { aGradient: Matrix; bGradient: Matrix } {
   const { columns: depth, depth: columns } = bTransposed.shape;
   if (a.dtype !== bTransposed.dtype || a.columns !== depth) {
     throw new Error(`a must have the dtype and ${depth} columns of the transposed pack`);
@@ -512,7 +537,7 @@ export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cG
     aGradient.toTypedArray(), bGradient.toTypedArray(),
     a.rows, columns, depth,
     a.rowStride, cGradient.rowStride, aGradient.rowStride, bGradient.rowStride,
-    a.dtype,
+    a.dtype, streamThreads(options),
   );
   return { aGradient, bGradient };
 }
@@ -522,10 +547,11 @@ export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cG
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
  *  @param packed - The packed matrix produced by `dotsPack`.
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
+ *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function angularsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
-  return packedOperation('angularsPacked', 'angulars', a, packed, out);
+export function angularsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix, options?: { stream?: Stream }): Matrix {
+  return packedOperation('angularsPacked', 'angulars', a, packed, out, options);
 }
 
 /**
@@ -533,10 +559,11 @@ export function angularsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
  *  @param packed - The packed matrix produced by `dotsPack`.
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
+ *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function euclideansPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
-  return packedOperation('euclideansPacked', 'euclideans', a, packed, out);
+export function euclideansPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix, options?: { stream?: Stream }): Matrix {
+  return packedOperation('euclideansPacked', 'euclideans', a, packed, out, options);
 }
 
 /**
@@ -544,11 +571,12 @@ export function euclideansPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matr
  *  @param vectors - The matrix of vectors, __[rows,columns]__ shaped.
  *  @param out - Optional output matrix to write into, __[vectors.rows,vectors.rows]__ shaped.
  *  @param options - Optional row range: `rowsBegin` and `rowsEnd` restrict which rows of the
- *      symmetric matrix are computed, defaulting to all rows.
+ *      symmetric matrix are computed, defaulting to all rows. A CPU `stream` shares the call
+ *      between its threads.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function dotsSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number }): Matrix {
-  return symmetricOperation('dotsSymmetric', 'dots', vectors, out, options?.rowsBegin ?? 0, options?.rowsEnd);
+export function dotsSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number; stream?: Stream }): Matrix {
+  return symmetricOperation('dotsSymmetric', 'dots', vectors, out, options);
 }
 
 /**
@@ -556,11 +584,12 @@ export function dotsSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBeg
  *  @param vectors - The matrix of vectors, __[rows,columns]__ shaped.
  *  @param out - Optional output matrix to write into, __[vectors.rows,vectors.rows]__ shaped.
  *  @param options - Optional row range: `rowsBegin` and `rowsEnd` restrict which rows of the
- *      symmetric matrix are computed, defaulting to all rows.
+ *      symmetric matrix are computed, defaulting to all rows. A CPU `stream` shares the call
+ *      between its threads.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function angularsSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number }): Matrix {
-  return symmetricOperation('angularsSymmetric', 'angulars', vectors, out, options?.rowsBegin ?? 0, options?.rowsEnd);
+export function angularsSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number; stream?: Stream }): Matrix {
+  return symmetricOperation('angularsSymmetric', 'angulars', vectors, out, options);
 }
 
 /**
@@ -568,56 +597,13 @@ export function angularsSymmetric(vectors: Matrix, out?: Matrix, options?: { row
  *  @param vectors - The matrix of vectors, __[rows,columns]__ shaped.
  *  @param out - Optional output matrix to write into, __[vectors.rows,vectors.rows]__ shaped.
  *  @param options - Optional row range: `rowsBegin` and `rowsEnd` restrict which rows of the
- *      symmetric matrix are computed, defaulting to all rows.
+ *      symmetric matrix are computed, defaulting to all rows. A CPU `stream` shares the call
+ *      between its threads.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
  */
-export function euclideansSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number }): Matrix {
-  return symmetricOperation('euclideansSymmetric', 'euclideans', vectors, out, options?.rowsBegin ?? 0, options?.rowsEnd);
+export function euclideansSymmetric(vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number; stream?: Stream }): Matrix {
+  return symmetricOperation('euclideansSymmetric', 'euclideans', vectors, out, options);
 }
-
-export default {
-  dot,
-  sqeuclidean,
-  euclidean,
-  angular,
-  hamming,
-  jaccard,
-  kullbackleibler,
-  jensenshannon,
-  toBinary,
-  Float16Array,
-  BFloat16Array,
-  E4M3Array,
-  E5M2Array,
-  BinaryArray,
-  TensorBase,
-  VectorBase,
-  VectorView,
-  Vector,
-  MatrixBase,
-  Matrix,
-  DotsPackedMatrix,
-  castF16ToF32,
-  castF32ToF16,
-  castBF16ToF32,
-  castF32ToBF16,
-  castE4M3ToF32,
-  castF32ToE4M3,
-  castE5M2ToF32,
-  castF32ToE5M2,
-  cast,
-  dotsPack,
-  dotsPackTransposed,
-  dotsPacked,
-  dotsPackedGradients,
-  angularsPacked,
-  euclideansPacked,
-  dotsSymmetric,
-  angularsSymmetric,
-  euclideansSymmetric,
-  dotsPackedSize,
-  outputDType,
-};
 
 /**
  *  Finds the directory where the native build of the numkong module is located.
@@ -631,8 +617,9 @@ function getBuildDir(dir: string) {
     const sideways = path.join(dir, "..", "node_modules", "numkong");
     if (existsSync(sideways)) return getBuildDir(sideways);
   }
-  if (dir === "/") throw new Error("Could not find native build for numkong");
-  return getBuildDir(path.join(dir, ".."));
+  const parent = path.dirname(dir);
+  if (parent === dir) throw new Error("Could not find native build for numkong");
+  return getBuildDir(parent);
 }
 
 function getDirName() {

@@ -353,9 +353,9 @@ struct f16_t {
     static constant constexpr uint chunk_values = 8;
     static float load(device uchar const *row, uint index) { return nk_f16_load_f32_metal_(row, index); }
     static void store(device uchar *row, uint index, float value) {
-        uint const bits = as_type<uint>(value), payload = (bits & 0x7FFFFFu) >> 13;
+        uint const bits = as_type<uint>(value), payload = ((bits & 0x7FFFFFu) >> 13) | 0x200u;
         ((device ushort *)row)[index] = (bits & 0x7FFFFFFFu) > 0x7F800000u
-                                            ? (ushort)(((bits >> 16) & 0x8000u) | 0x7C00u | max(payload, 1u))
+                                            ? (ushort)(((bits >> 16) & 0x8000u) | 0x7C00u | payload)
                                             : as_type<ushort>((half)value);
     }
     static half4 quad(uint4 chunk, uint index) { return as_type<half4>(index ? chunk.zw : chunk.xy); }

@@ -68,7 +68,7 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
     nk_f64_t gap_open = 0, gap_extend = 0;
     PyObject *out_object = NULL, *workspace_object = NULL, *outputs[4] = {NULL, NULL, NULL, NULL};
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
         PyObject *key = PyTuple_GetItem(kwnames, i);
@@ -90,7 +90,7 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
     }
     if (out_object && !alignments_tuple_items(out_object, 4, outputs, "out")) return NULL;
     PyObject *const operands[] = {args[0], outputs[1], outputs[2], outputs[3], workspace_object};
-    int const on_gpu = dispatch_device(operands, 5, outputs[0], name, &capabilities);
+    int const on_gpu = dispatch_device(operands, 5, outputs[0], name, &capabilities, &stream);
     if (on_gpu < 0) return NULL;
     Py_buffer matrix, views[4] = {{0}};
     nk_dtype_t dtype;
@@ -108,7 +108,7 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
                                             &capability)))
         goto cleanup;
     nk_workspace_t workspace;
-    if (!check_status(((nk_alignment_workspace_punned_t)workspace_kernel)(rows, columns, &workspace, stream)) ||
+    if (!check_status(((nk_alignment_workspace_punned_t)workspace_kernel)(rows, columns, &workspace, stream.handle)) ||
         !nk_py_workspace_open(&scratch, workspace_object, nk_py_workspace_span(workspace.device.smallest_bytes, 1),
                               capabilities))
         goto cleanup;
@@ -135,16 +135,16 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
         path_rows = (nk_u32_t *)rows_path->data, path_columns = (nk_u32_t *)columns_path->data;
     }
     PyThreadState *save = PyEval_SaveThread();
-    nk_status_t status = nk_py_workspace_begin(&scratch, workspace, 1, capabilities, stream);
+    nk_status_t status = nk_py_workspace_begin(&scratch, workspace, 1, capabilities, stream.handle);
     if (status == nk_success_k && kind == nk_kernel_alignment_k)
         status = ((nk_alignment_punned_t)kernel)(matrix.buf, rows, columns, stride, NULL, NULL, gap_open, gap_extend,
                                                  path_rows, path_columns, capacity, count_pointer, result_pointer,
-                                                 scratch.data, scratch.slot_bytes, stream);
+                                                 scratch.data, scratch.slot_bytes, stream.handle);
     else if (status == nk_success_k)
         status = ((nk_warping_punned_t)kernel)(matrix.buf, rows, columns, stride, NULL, NULL, path_rows, path_columns,
                                                capacity, count_pointer, result_pointer, scratch.data,
-                                               scratch.slot_bytes, stream);
-    nk_py_workspace_end(&scratch, stream);
+                                               scratch.slot_bytes, stream.handle);
+    nk_py_workspace_end(&scratch, stream.handle);
     PyEval_RestoreThread(save);
     if (!check_status(status)) goto cleanup;
     if (out_object) {
@@ -240,7 +240,7 @@ PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t na
     }
     PyObject *out_object = NULL, *outputs[3] = {NULL, NULL, NULL};
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
         PyObject *key = PyTuple_GetItem(kwnames, i);
@@ -251,7 +251,7 @@ PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t na
     }
     if (out_object && !alignments_tuple_items(out_object, 3, outputs, "out")) return NULL;
     PyObject *const operands[] = {args[0], args[1], args[2], args[3], outputs[1], outputs[2]};
-    int const on_gpu = dispatch_device(operands, 6, outputs[0], "superposition", &capabilities);
+    int const on_gpu = dispatch_device(operands, 6, outputs[0], "superposition", &capabilities, &stream);
     if (on_gpu < 0) return NULL;
     Py_buffer a = {0}, b = {0}, views[2] = {{0}}, out_views[3] = {{0}};
     nk_dtype_t a_dtype, b_dtype;
@@ -293,7 +293,7 @@ PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t na
     }
     nk_status_t const status = ((nk_superposition_punned_t)kernel)(
         a.buf, (nk_size_t)a.shape[0], b.buf, (nk_size_t)b.shape[0], views[0].buf, views[1].buf, (nk_size_t)count,
-        rotation_data, translation_data, rmsd_pointer, stream);
+        rotation_data, translation_data, rmsd_pointer, stream.handle);
     if (!check_status(status)) goto cleanup;
     if (out_object) returned = Py_NewRef(out_object);
     else if ((deviation = PyFloat_FromDouble(rmsd)))
@@ -325,10 +325,11 @@ PyObject *api_alignment_workspace(PyObject *self, PyObject *const *args, Py_ssiz
         return NULL;
     }
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++)
         if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
+    if (!settle_stream(capabilities, &stream)) return NULL;
     size_t const rows = PyLong_AsSize_t(args[0]), columns = PyLong_AsSize_t(args[1]);
     if (PyErr_Occurred()) return NULL;
     nk_dtype_t const dtype = py_object_to_nk_dtype(args[2]);
@@ -339,6 +340,6 @@ PyObject *api_alignment_workspace(PyObject *self, PyObject *const *args, Py_ssiz
                                                     &capability);
     if (!check_status(found)) return NULL;
     nk_workspace_t workspace;
-    if (!check_status(((nk_alignment_workspace_punned_t)kernel)(rows, columns, &workspace, stream))) return NULL;
+    if (!check_status(((nk_alignment_workspace_punned_t)kernel)(rows, columns, &workspace, stream.handle))) return NULL;
     return workspace_from_record(&workspace, 1);
 }

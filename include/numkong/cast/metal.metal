@@ -176,10 +176,10 @@ inline ulong nk_f64_to_integer_metal_(ulong bits, ulong2 limits) {
     return nk_cast_saturate_metal_(magnitude, bits >> 63, limits);
 }
 
-/** Narrows the F32 of @p bits to F16, ties to even, keeping NaN payloads like the serial cast. */
+/** Narrows the F32 of @p bits to F16, ties to even, quieting NaNs like the serial cast. */
 inline ushort nk_f32_to_f16_metal_(uint bits) {
     uint const sign = (bits >> 16) & 0x8000u, exponent = (bits >> 23) & 0xFFu, mantissa = bits & 0x7FFFFFu;
-    if (exponent == 0xFF) return ushort(sign | 0x7C00u | (mantissa ? max(mantissa >> 13, 1u) : 0u));
+    if (exponent == 0xFF) return ushort(sign | 0x7C00u | (mantissa ? mantissa >> 13 | 0x200u : 0u));
     if (exponent <= 102) return ushort(sign | uint(exponent == 102 && mantissa));
     if (exponent >= 143) return ushort(sign | 0x7C00u);
     // Subnormal halves drop 14 to 23 bits, normal ones 13, carrying into the exponent field

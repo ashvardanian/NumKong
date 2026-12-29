@@ -356,17 +356,12 @@ def test_cdist_jaccard_matches_scipy(capabilities, ndim, out_dtype, np_rng: np.r
     assert_allclose(result, expected, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
 
 
-def test_threads_refuse_a_negative_count():
-    """Every verb parses `threads=` alike, and -1 is no count."""
-    rows = nk.ones((4, 8), dtype="float32")
-    for call in (
-        lambda **keywords: nk.cdist(rows, rows, **keywords),
-        lambda **keywords: nk.add(rows, rows, **keywords),
-        lambda **keywords: nk.dots_symmetric(rows, **keywords),
-        lambda **keywords: nk.dots_packed(rows, nk.dots_pack(rows), **keywords),
-    ):
-        with pytest.raises(ValueError, match="non-negative"):
-            call(threads=-1)
+def test_cpu_streams_refuse_a_negative_count():
+    """`Stream.cpu` takes one count, where -1 is none."""
+    with pytest.raises(ValueError, match="non-negative"):
+        nk.Stream.cpu(-1)
+    with pytest.raises(TypeError):
+        nk.Stream.cpu(1, 2)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -520,14 +515,39 @@ def test_cdist_threads_match_serial(count, np_rng: np.random.Generator):
     b_matrix, _ = make_random((count, depth), "float32", np_rng)
 
     # Symmetric batch path
-    serial_symmetric = nk.cdist(a_matrix, a_matrix, "sqeuclidean", threads=1)
-    parallel_symmetric = nk.cdist(a_matrix, a_matrix, "sqeuclidean", threads=4)
+    serial_symmetric = nk.cdist(a_matrix, a_matrix, "sqeuclidean")
+    parallel_symmetric = nk.cdist(a_matrix, a_matrix, "sqeuclidean", stream=nk.Stream.cpu(4))
     assert_allclose(parallel_symmetric, serial_symmetric, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
 
     # Packed batch path
-    serial_packed = nk.cdist(a_matrix, b_matrix, "euclidean", threads=1)
-    parallel_packed = nk.cdist(a_matrix, b_matrix, "euclidean", threads=4)
+    serial_packed = nk.cdist(a_matrix, b_matrix, "euclidean")
+    parallel_packed = nk.cdist(a_matrix, b_matrix, "euclidean", stream=nk.Stream.cpu(4))
     assert_allclose(parallel_packed, serial_packed, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("layout", ["fresh", "row_stride_0", "row_overlap", "over_input"])
+@pytest.mark.parametrize("symmetric", [True, False])
+def test_cdist_threads_never_change_bytes(symmetric: bool, layout: str, np_rng: np.random.Generator):
+    """Metrics without a batch kernel split rows of any `out`, on one thread where its rows share bytes with others."""
+    count, depth, value_bytes = 65, 520, 4
+    storage = np_rng.random((2 * count, depth), dtype=np.float32)
+    strides = {
+        "fresh": (count * value_bytes, value_bytes),
+        "row_stride_0": (0, value_bytes),
+        "row_overlap": (8 * value_bytes, value_bytes),
+        "over_input": (depth * value_bytes, value_bytes),
+    }[layout]
+    results = []
+    for threads in (1, 2, 7, 64):
+        inputs = storage.copy()
+        a = inputs[:count]
+        b = a if symmetric else inputs[count:]
+        target = inputs if layout == "over_input" else np.zeros((count, count), dtype=np.float32)
+        out = np.lib.stride_tricks.as_strided(target, shape=(count, count), strides=strides, writeable=True)
+        assert nk.cdist(a, b, "sqeuclidean", out=out, stream=nk.Stream.cpu(threads)) is None
+        results.append(target.tobytes())
+    assert results.count(results[0]) == len(results)
 
 
 def test_cdist_returns_scalars_and_refuses_bad_arguments(np_rng: np.random.Generator):
@@ -537,7 +557,7 @@ def test_cdist_returns_scalars_and_refuses_bad_arguments(np_rng: np.random.Gener
 
     1. **Scalar return** — passing two 1D vectors ``(D,)`` must return a scalar
        float, not a ``(1, 1)`` matrix.
-    2. **Accepted kwargs** — ``threads=`` controls OpenMP parallelism and must
+    2. **Accepted kwargs** — a CPU ``stream=`` controls OpenMP parallelism and must
        land within tolerance of the single-threaded path.
     3. **Rejected kwargs** — unknown keywords must raise ``TypeError`` with
        "unexpected keyword" so callers get a clear error.
@@ -554,11 +574,11 @@ def test_cdist_returns_scalars_and_refuses_bad_arguments(np_rng: np.random.Gener
     result = nk.cdist(a_vec, b_vec, "euclidean")
     assert isinstance(result, (int, float)), f"Expected scalar for 1D inputs, got {type(result)}"
 
-    # threads= is accepted and must land within tolerance of the single-threaded result
+    # A CPU stream is accepted and must land within tolerance of the single-threaded result
     a_matrix = nk.ones((4, ndim), dtype="float32")
     b_matrix = nk.ones((4, ndim), dtype="float32")
-    result_serial = nk.cdist(a_matrix, b_matrix, "euclidean", threads=1)
-    result_parallel = nk.cdist(a_matrix, b_matrix, "euclidean", threads=2)
+    result_serial = nk.cdist(a_matrix, b_matrix, "euclidean")
+    result_parallel = nk.cdist(a_matrix, b_matrix, "euclidean", stream=nk.Stream.cpu(2))
     assert_allclose(result_serial, result_parallel, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
 
     # Unknown kwargs are rejected

@@ -267,7 +267,7 @@ Use `Vector` when NumKong should own the storage.
 
 Owned `Vector` and `Matrix` are fixed-capacity resizable.
 `capacity` reports the allocated element ceiling.
-`tryResize(...)` reshapes within capacity without moving the `ArrayBuffer`, so a `toTypedArray()` result stays valid.
+`resize(...)` reshapes within capacity without moving the `ArrayBuffer`, so a `toTypedArray()` result stays valid.
 `reserve(elements)` may allocate a new `ArrayBuffer` to grow, which __invalidates__ any `TypedArray` or `row()` handed out earlier.
 `clear()` empties the length while keeping capacity.
 
@@ -306,7 +306,15 @@ The enabled set always keeps the `serial` fallback, and the binding keeps no mas
 The exact bitmask depends on whether you are running the native addon or a WASM runtime.
 
 There is no `configure_thread` call in the JS binding.
-Thread configuration is managed internally by the native addon or WASM runtime.
+Every call runs on the calling thread, unless `dotsPack`, `dotsPackTransposed` or a packed or symmetric function gets a CPU `stream` in its options.
+`Stream.cpu(threads)` shares such a call between that many threads of the native addon, `0` being every core the process may use, while a WebAssembly module runs on one, whatever the count.
+
+```js
+import { Stream, dotsPack, dotsPacked } from "numkong";
+
+const stream = Stream.cpu(8);
+const products = dotsPacked(queries, dotsPack(documents, { stream }), undefined, { stream });
+```
 
 ## Native Addon and WASM Runtimes
 

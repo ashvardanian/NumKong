@@ -8,6 +8,7 @@
  *  cdist, and supporting implement_* helpers.
  */
 #include "distance.h" // `api_euclidean`
+#include "each.h"     // `each_split_run`, `each_rows_shared`
 #include "parallel.h" // `nk_parallel_dots_pack`, `nk_parallel_dots_packed`, `nk_parallel_dots_symmetric`
 #include "tensor.h"   // `Tensor`, `Tensor_new`
 
@@ -44,6 +45,43 @@ static void const *row_operand(nk_matrix_or_vector_view_t const *rows, size_t ro
                                storage);
 }
 
+/** Bytes a row of @p view spans, read as @p columns values of @p dtype. */
+static each_rows_span_t rows_span_(nk_matrix_or_vector_view_t const *view, size_t columns, nk_dtype_t dtype) {
+    nk_size_t const width = nk_size_divide_round_up_(columns * nk_dtype_bits(dtype), NUMKONG_BITS_PER_BYTE);
+    return (each_rows_span_t) {view->data, view->rows, width, (Py_ssize_t)view->row_stride};
+}
+
+/** Bytes of block scales behind @p view, at most one for each of @p columns elements. */
+static each_rows_span_t scales_span_(nk_matrix_or_vector_view_t const *view, size_t columns) {
+    return (each_rows_span_t) {view->scales, view->rows, columns, (Py_ssize_t)view->scales_row_stride};
+}
+
+/** One distance per row, sliced by rows, where a one-row operand pairs with all of the other. */
+typedef struct {
+    each_split_t split;
+    nk_metric_dense_punned_t metric;
+    nk_matrix_or_vector_view_t const *a, *b;
+    nk_size_t columns;
+    nk_dtype_t kernel_out_dtype, out_dtype;
+    nk_byte_t *out;
+    nk_size_t out_stride;
+    nk_stream_t stream;
+} row_distances_t;
+
+static nk_status_t row_distances_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
+    row_distances_t const *call = (row_distances_t const *)split;
+    block_scaled_reference_t a_reference, b_reference;
+    for (nk_size_t i = begin; i < end; ++i) {
+        nk_scalar_buffer_t result;
+        nk_status_t const status = call->metric(row_operand(call->a, call->a->rows == 1 ? 0 : i, &a_reference),
+                                                row_operand(call->b, call->b->rows == 1 ? 0 : i, &b_reference),
+                                                call->columns, &result, call->stream);
+        if (status != nk_success_k) return status;
+        nk_scalar_buffer_export(&result, call->kernel_out_dtype, call->out + i * call->out_stride, call->out_dtype);
+    }
+    return nk_success_k;
+}
+
 static PyObject *implement_dense_metric( //
     nk_kernel_kind_t metric_kind,        //
     PyObject *const *args, Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {
@@ -60,7 +98,7 @@ static PyObject *implement_dense_metric( //
     // Once parsed, the arguments will be stored in these variables:
     nk_dtype_t dtype = nk_dtype_unknown_k, out_dtype = nk_dtype_unknown_k;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_buffer a_buffer, b_buffer, out_buffer;
     nk_matrix_or_vector_view_t a_parsed, b_parsed, out_parsed;
     memset(&a_buffer, 0, sizeof(Py_buffer));
@@ -96,7 +134,7 @@ static PyObject *implement_dense_metric( //
         else if (PyUnicode_CompareWithASCIIString(key, "out_dtype") == 0 && !out_dtype_obj) { out_dtype_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
-    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
@@ -192,7 +230,7 @@ static PyObject *implement_dense_metric( //
     if (a_parsed.rank == 1 && b_parsed.rank == 1) {
         nk_scalar_buffer_t distance;
         if (check_status(metric(row_operand(&a_parsed, 0, &a_reference), row_operand(&b_parsed, 0, &b_reference),
-                                a_columns, &distance, stream)))
+                                a_columns, &distance, stream.handle)))
             return_obj = nk_scalar_buffer_to_py_number(&distance, kernel_out_dtype);
         goto cleanup;
     }
@@ -236,21 +274,24 @@ static PyObject *implement_dense_metric( //
         Py_INCREF(Py_None);
     }
 
-    // Now let's release the GIL for the parallel part using the underlying mechanism of `Py_BEGIN_ALLOW_THREADS`.
+    row_distances_t const call = {
+        .split = {row_distances_slice_, count_pairs, each_rows_tile(a_columns)},
+        .metric = metric,
+        .a = &a_parsed,
+        .b = &b_parsed,
+        .columns = a_columns,
+        .kernel_out_dtype = kernel_out_dtype,
+        .out_dtype = out_dtype,
+        .out = distances_start,
+        .out_stride = distances_stride,
+        .stream = stream.handle,
+    };
+    each_rows_span_t const distances = {distances_start, count_pairs, nk_dtype_bytes_per_value(out_dtype),
+                                        (Py_ssize_t)distances_stride};
+    each_rows_span_t const inputs[] = {rows_span_(&a_parsed, a_columns, dtype), rows_span_(&b_parsed, b_columns, dtype),
+                                       scales_span_(&a_parsed, a_columns), scales_span_(&b_parsed, b_columns)};
     PyThreadState *save = PyEval_SaveThread();
-
-    // Compute the distances
-    nk_status_t status = nk_success_k;
-    for (size_t i = 0; i < count_pairs; ++i) {
-        nk_scalar_buffer_t result;
-        status = metric(row_operand(&a_parsed, a_parsed.rows == 1 ? 0 : i, &a_reference),
-                        row_operand(&b_parsed, b_parsed.rows == 1 ? 0 : i, &b_reference), a_columns, &result, stream);
-        if (status != nk_success_k) break;
-
-        // Export out:
-        nk_scalar_buffer_export(&result, kernel_out_dtype, distances_start + i * distances_stride, out_dtype);
-    }
-
+    nk_status_t const status = each_split_run(&call.split, each_rows_shared(distances, inputs, 4) ? 1 : stream.threads);
     PyEval_RestoreThread(save);
     if (!check_status(status)) Py_CLEAR(return_obj);
 
@@ -276,7 +317,7 @@ static PyObject *implement_curved_metric( //
     // Once parsed, the arguments will be stored in these variables:
     nk_dtype_t dtype = nk_dtype_unknown_k;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_buffer a_buffer, b_buffer, c_buffer;
     nk_matrix_or_vector_view_t a_parsed, b_parsed, c_parsed;
     memset(&a_buffer, 0, sizeof(Py_buffer));
@@ -312,7 +353,7 @@ static PyObject *implement_curved_metric( //
         if (PyUnicode_CompareWithASCIIString(key, "dtype") == 0 && !dtype_obj) { dtype_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
-    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
@@ -370,7 +411,7 @@ static PyObject *implement_curved_metric( //
     // Return a scalar
     nk_dtype_t const kernel_out_dtype = nk_kernel_output_dtype(metric_kind, dtype);
     nk_scalar_buffer_t distance;
-    if (check_status(metric(a_parsed.data, b_parsed.data, c_parsed.data, depth, &distance, stream)))
+    if (check_status(metric(a_parsed.data, b_parsed.data, c_parsed.data, depth, &distance, stream.handle)))
         return_obj = nk_scalar_buffer_to_py_number(&distance, kernel_out_dtype);
 
 cleanup:
@@ -388,11 +429,11 @@ static PyObject *implement_sparse_metric( //
         return NULL;
     }
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_ssize_t const kwnames_count = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < kwnames_count; ++i)
         if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
-    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
 
     PyObject *return_obj = NULL;
     PyObject *a_obj = args[0];
@@ -428,7 +469,8 @@ static PyObject *implement_sparse_metric( //
     if (!check_status(found)) goto cleanup;
 
     nk_size_t count = 0;
-    if (check_status(metric(a_parsed.data, b_parsed.data, a_parsed.columns, b_parsed.columns, NULL, &count, stream)))
+    if (check_status(
+            metric(a_parsed.data, b_parsed.data, a_parsed.columns, b_parsed.columns, NULL, &count, stream.handle)))
         return_obj = PyLong_FromSize_t(count);
 
 cleanup:
@@ -469,39 +511,45 @@ static int metric_to_batch_kinds( //
     }
 }
 
-/** Pairwise loop fallback: one pair at a time through a scalar metric kernel, until one fails. */
-static nk_status_t cdist_pairwise_loop(                                 //
-    nk_metric_dense_punned_t metric, nk_stream_t stream,                //
-    nk_byte_t const *a_start, nk_size_t a_count, nk_size_t a_stride,    //
-    nk_byte_t const *b_start, nk_size_t b_count, nk_size_t b_stride,    //
-    nk_size_t dimensions,                                               //
-    nk_dtype_t kernel_out_dtype, nk_dtype_t out_dtype,                  //
-    nk_byte_t *out, nk_size_t out_row_stride, nk_size_t out_col_stride, //
-    int const is_symmetric) {
-    for (nk_size_t i = 0; i < a_count; ++i)
-        for (nk_size_t j = 0; j < b_count; ++j) {
-            if (is_symmetric && i > j) continue;
+/** Every pair of rows through a scalar metric, sliced by rows of A. */
+typedef struct {
+    each_split_t split;
+    nk_metric_dense_punned_t metric;
+    nk_byte_t const *a, *b;
+    nk_size_t a_stride, b_stride, b_count, columns;
+    nk_dtype_t kernel_out_dtype, out_dtype;
+    nk_byte_t *out;
+    nk_size_t out_row_stride, out_column_stride;
+    int is_symmetric;
+    nk_stream_t stream;
+} pairwise_distances_t;
+
+static nk_status_t pairwise_distances_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
+    pairwise_distances_t const *call = (pairwise_distances_t const *)split;
+    for (nk_size_t i = begin; i < end; ++i)
+        for (nk_size_t j = call->is_symmetric ? i : 0; j < call->b_count; ++j) {
             nk_scalar_buffer_t result;
-            nk_status_t const status = metric(a_start + i * a_stride, b_start + j * b_stride, dimensions, &result,
-                                              stream);
+            nk_status_t const status = call->metric(call->a + i * call->a_stride, call->b + j * call->b_stride,
+                                                    call->columns, &result, call->stream);
             if (status != nk_success_k) return status;
-            nk_byte_t *ptr_ij = out + i * out_row_stride + j * out_col_stride;
-            nk_scalar_buffer_export(&result, kernel_out_dtype, ptr_ij, out_dtype);
-            if (is_symmetric) {
-                nk_byte_t *ptr_ji = out + j * out_row_stride + i * out_col_stride;
-                nk_scalar_buffer_export(&result, kernel_out_dtype, ptr_ji, out_dtype);
-            }
+            nk_scalar_buffer_export(&result, call->kernel_out_dtype,
+                                    call->out + i * call->out_row_stride + j * call->out_column_stride,
+                                    call->out_dtype);
+            // The pair's slice alone writes both of its values, so slices never share one
+            if (call->is_symmetric)
+                nk_scalar_buffer_export(&result, call->kernel_out_dtype,
+                                        call->out + j * call->out_row_stride + i * call->out_column_stride,
+                                        call->out_dtype);
         }
     return nk_success_k;
 }
 
 /** Batch symmetric path: compute C = A × Aᵀ via a SIMD-optimized symmetric kernel. */
-static nk_status_t cdist_batch_symmetric(                                 //
-    nk_kernel_kind_t symmetric_kind, nk_dtype_t dtype,                    //
-    nk_capability_t capabilities, nk_stream_t stream,                     //
-    nk_byte_t const *vectors, nk_size_t vector_count, nk_size_t depth,    //
-    nk_size_t vectors_stride, nk_byte_t *result, nk_size_t result_stride, //
-    nk_size_t threads) {
+static nk_status_t cdist_batch_symmetric(                              //
+    nk_kernel_kind_t symmetric_kind, nk_dtype_t dtype,                 //
+    nk_capability_t capabilities, nk_stream_or_threads_t stream,       //
+    nk_byte_t const *vectors, nk_size_t vector_count, nk_size_t depth, //
+    nk_size_t vectors_stride, nk_byte_t *result, nk_size_t result_stride) {
     nk_dots_symmetric_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
     nk_status_t const status = nk_find_kernel_punned(symmetric_kind, dtype, capabilities, (nk_kernel_punned_t *)&kernel,
@@ -517,17 +565,17 @@ static nk_status_t cdist_batch_symmetric(                                 //
                                            .result_stride = result_stride,
                                            .rows_begin = 0,
                                            .rows_end = vector_count,
-                                           .stream = stream};
-    return nk_parallel_dots_symmetric(&task, threads);
+                                           .threads = stream.threads};
+    return nk_parallel_dots_symmetric(&task);
 }
 
 /** Batch packed path: pack B, then compute C = A × Bᵀ via a SIMD-optimized kernel. */
 static nk_status_t cdist_batch_packed(                                          //
     nk_kernel_kind_t packed_kind, nk_dtype_t dtype,                             //
-    nk_capability_t capabilities, nk_stream_t stream,                           //
+    nk_capability_t capabilities, nk_stream_or_threads_t stream,                //
     nk_byte_t const *a, nk_size_t rows, nk_size_t a_stride,                     //
     nk_byte_t const *b, nk_size_t columns, nk_size_t b_stride, nk_size_t depth, //
-    nk_byte_t *c, nk_size_t c_stride, nk_size_t threads) {
+    nk_byte_t *c, nk_size_t c_stride) {
 
     // All metric families reuse the dots pack_size / pack kernels
     nk_dots_pack_size_punned_t size_fn = NULL;
@@ -554,7 +602,7 @@ static nk_status_t cdist_batch_packed(                                          
                                            .depth = depth,
                                            .b_stride = b_stride,
                                            .b_packed = b_packed,
-                                           .stream = stream};
+                                           .threads = stream.threads};
     nk_dots_packed_task_t const task = {.kernel = kernel,
                                         .a = a,
                                         .b_packed = b_packed,
@@ -564,9 +612,9 @@ static nk_status_t cdist_batch_packed(                                          
                                         .depth = depth,
                                         .a_stride = a_stride,
                                         .c_stride = c_stride,
-                                        .stream = stream};
-    status = nk_parallel_dots_pack(&pack_task, threads);
-    if (status == nk_success_k) status = nk_parallel_dots_packed(&task, threads);
+                                        .threads = stream.threads};
+    status = nk_parallel_dots_pack(&pack_task);
+    if (status == nk_success_k) status = nk_parallel_dots_packed(&task);
 
     free(b_packed);
     return status;
@@ -576,8 +624,7 @@ static PyObject *implement_cdist(                        //
     PyObject *a_obj, PyObject *b_obj, PyObject *out_obj, //
     nk_kernel_kind_t metric_kind,                        //
     nk_dtype_t dtype, nk_dtype_t out_dtype,              //
-    nk_capability_t capabilities, nk_stream_t stream,    //
-    nk_size_t threads) {
+    nk_capability_t capabilities, nk_stream_or_threads_t stream) {
 
     PyObject *return_obj = NULL;
 
@@ -669,7 +716,7 @@ static PyObject *implement_cdist(                        //
     nk_dtype_t const kernel_out_dtype = nk_kernel_output_dtype(metric_kind, dtype);
     if (a_parsed.rank == 1 && b_parsed.rank == 1) {
         nk_scalar_buffer_t distance;
-        if (check_status(metric(a_parsed.data, b_parsed.data, a_columns, &distance, stream)))
+        if (check_status(metric(a_parsed.data, b_parsed.data, a_columns, &distance, stream.handle)))
             return_obj = nk_scalar_buffer_to_py_number(&distance, kernel_out_dtype);
         goto cleanup;
     }
@@ -727,7 +774,7 @@ static PyObject *implement_cdist(                        //
     // Try symmetric batch path first (A x A^T, no packing needed)
     if (has_batch && is_symmetric)
         status = cdist_batch_symmetric(symmetric_kind, dtype, capabilities, stream, a_parsed.data, a_parsed.rows,
-                                       a_columns, a_parsed.row_stride, distances_start, distances_rows_stride, threads);
+                                       a_columns, a_parsed.row_stride, distances_start, distances_rows_stride);
 
     // Symmetric kernel only writes upper triangle; mirror to lower.
     if (status == nk_success_k && is_symmetric) {
@@ -742,12 +789,36 @@ static PyObject *implement_cdist(                        //
     if (has_batch && !is_symmetric)
         status = cdist_batch_packed(packed_kind, dtype, capabilities, stream, a_parsed.data, a_parsed.rows,
                                     a_parsed.row_stride, b_parsed.data, b_parsed.rows, b_parsed.row_stride, a_columns,
-                                    distances_start, distances_rows_stride, threads);
+                                    distances_start, distances_rows_stride);
 
-    if (status == nk_missing_kernel_k || status == nk_unsupported_k)
-        status = cdist_pairwise_loop(metric, stream, a_parsed.data, a_parsed.rows, a_parsed.row_stride, b_parsed.data,
-                                     b_parsed.rows, b_parsed.row_stride, a_columns, kernel_out_dtype, out_dtype,
-                                     distances_start, distances_rows_stride, distances_columns_stride, is_symmetric);
+    if (status == nk_missing_kernel_k || status == nk_unsupported_k) {
+        pairwise_distances_t const call = {
+            .split = {pairwise_distances_slice_, a_parsed.rows, each_rows_tile(b_parsed.rows * a_columns)},
+            .metric = metric,
+            .a = a_parsed.data,
+            .b = b_parsed.data,
+            .a_stride = a_parsed.row_stride,
+            .b_stride = b_parsed.row_stride,
+            .b_count = b_parsed.rows,
+            .columns = a_columns,
+            .kernel_out_dtype = kernel_out_dtype,
+            .out_dtype = out_dtype,
+            .out = distances_start,
+            .out_row_stride = distances_rows_stride,
+            .out_column_stride = distances_columns_stride,
+            .is_symmetric = is_symmetric,
+            .stream = stream.handle,
+        };
+        nk_size_t const value_bytes = nk_dtype_bytes_per_value(out_dtype);
+        each_rows_span_t const distances = {distances_start, a_parsed.rows,
+                                            (b_parsed.rows - 1) * distances_columns_stride + value_bytes,
+                                            (Py_ssize_t)distances_rows_stride};
+        // Every slice reads all of B, and a mirrored value lands in another slice's row
+        int const is_shared = each_rows_shared(distances, NULL, 0) ||
+                              each_rows_overlap(distances, rows_span_(&a_parsed, a_columns, dtype)) ||
+                              each_rows_overlap(distances, rows_span_(&b_parsed, b_columns, dtype));
+        status = each_split_run(&call.split, is_shared ? 1 : stream.threads);
+    }
 
     PyEval_RestoreThread(save);
     if (!check_status(status)) Py_CLEAR(return_obj);
@@ -781,19 +852,19 @@ char const doc_cdist[] =                                                        
     "  dtype (Union[IntegralType, FloatType, ComplexType], optional): Override the presumed input\n"    //
     "    type name.\n"                                                                                  //
     "  out_dtype (Union[FloatType, ComplexType], optional): Result type, default is 'float64'.\n"       //
-    "  threads (int, optional): Worker threads, defaulting to 1.\n\n"                                   //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n"    //
     "Returns:\n"                                                                                        //
     "  Tensor: Pairwise distances between all inputs.\n\n"                                              //
     "Equivalent to: `scipy.spatial.distance.cdist`.\n\n"                                                //
     "GPU tensors raise BufferError, as packing b and mirroring a symmetric result both need device\n"   //
     "memory NumKong cannot allocate: use dots_pack(b, out=...) with the _packed functions instead.\n\n" //
     "Signature:\n"                                                                                      //
-    "  >>> def cdist(a, b, /, metric, *, dtype, out, out_dtype, threads) -> Optional[Tensor]: ...";
+    "  >>> def cdist(a, b, /, metric, *, dtype, out, out_dtype, stream) -> Optional[Tensor]: ...";
 
 PyObject *api_cdist( //
     PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {
 
-    // This function accepts up to nine arguments, more than SciPy:
+    // This function accepts up to eight arguments, more than SciPy:
     // https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.distance.cdist.html
     PyObject *a_obj = NULL;         // Required object, positional-only
     PyObject *b_obj = NULL;         // Required object, positional-only
@@ -801,12 +872,11 @@ PyObject *api_cdist( //
     PyObject *out_obj = NULL;       // Optional object, "out" keyword-only
     PyObject *dtype_obj = NULL;     // Optional string, "dtype" keyword-only
     PyObject *out_dtype_obj = NULL; // Optional string, "out_dtype" keyword-only
-    nk_size_t threads = 1;          // Optional int, "threads" keyword-only. 0 = all cores.
 
     // Once parsed, the arguments will be stored in these variables:
     nk_dtype_t dtype = nk_dtype_unknown_k, out_dtype = nk_dtype_unknown_k;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
 
     /** Same default as in SciPy:
      *  https://docs.scipy.org/doc/scipy-1.11.4/reference/generated/scipy.spatial.distance.cdist.html */
@@ -816,8 +886,8 @@ PyObject *api_cdist( //
     // Parse the arguments
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
-    if (args_count < 2 || args_count > 9) {
-        PyErr_Format(PyExc_TypeError, "Function expects 2-9 arguments, got %zd", args_count);
+    if (args_count < 2 || args_count > 8) {
+        PyErr_Format(PyExc_TypeError, "Function expects 2-8 arguments, got %zd", args_count);
         return NULL;
     }
     if (positional_args_count > 3) {
@@ -841,12 +911,9 @@ PyObject *api_cdist( //
         else if (PyUnicode_CompareWithASCIIString(key, "out") == 0 && !out_obj) { out_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "out_dtype") == 0 && !out_dtype_obj) { out_dtype_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "metric") == 0 && !metric_obj) { metric_obj = value; }
-        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!parse_count_keyword(value, &threads)) return NULL;
-        }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
-    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
 
     // Convert `metric_obj` to `metric_str` and to `metric_kind`
     if (metric_obj) {
@@ -875,7 +942,7 @@ PyObject *api_cdist( //
         if (out_dtype == nk_dtype_unknown_k) return NULL;
     }
 
-    return implement_cdist(a_obj, b_obj, out_obj, metric_kind, dtype, out_dtype, capabilities, stream, threads);
+    return implement_cdist(a_obj, b_obj, out_obj, metric_kind, dtype, out_dtype, capabilities, stream);
 }
 
 char const doc_euclidean_pointer[] = "Return an integer pointer to the `numkong.euclidean` kernel.";
@@ -1179,11 +1246,11 @@ PyObject *api_sparse_dot(PyObject *self, PyObject *const *args, Py_ssize_t nargs
         return NULL;
     }
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_ssize_t const kwnames_count = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < kwnames_count; ++i)
         if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
-    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
 
     Py_buffer a_idx_buf, a_val_buf, b_idx_buf, b_val_buf;
     nk_matrix_or_vector_view_t a_idx, a_val, b_idx, b_val;
@@ -1245,8 +1312,8 @@ PyObject *api_sparse_dot(PyObject *self, PyObject *const *args, Py_ssize_t nargs
 
     nk_scalar_buffer_t product = {0};
     nk_dtype_t product_dtype = nk_kernel_output_dtype(nk_kernel_sparse_dot_k, dispatch_dtype);
-    if (check_status(
-            kernel(a_idx.data, b_idx.data, a_val.data, b_val.data, a_idx.columns, b_idx.columns, &product, stream)))
+    if (check_status(kernel(a_idx.data, b_idx.data, a_val.data, b_val.data, a_idx.columns, b_idx.columns, &product,
+                            stream.handle)))
         return_obj = nk_scalar_buffer_to_py_number(&product, product_dtype);
 
 cleanup:

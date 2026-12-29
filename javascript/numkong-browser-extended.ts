@@ -26,20 +26,20 @@ export {
     isFloat16Array, isBFloat16Array, isE4M3Array, isE5M2Array, isBinaryArray,
 } from './types.js';
 
-import { initWasm } from './numkong-wasm.js';
+import { initWASM } from './numkong-wasm.js';
 export {
     dot, euclidean, sqeuclidean, angular,
     hamming, jaccard, kullbackleibler, jensenshannon,
-    Device, Capability,
-    DotsPackedMatrix, dotsPack, dotsPackTransposed, dotsPackedSize,
+    Device, Capability, Stream,
+    DotsPackedMatrix, dotsPack, dotsPackTransposed, dotsPackSize,
     dotsPacked, dotsPackedGradients, angularsPacked, euclideansPacked,
     dotsSymmetric, angularsSymmetric, euclideansSymmetric,
 } from './numkong-wasm.js';
 export type { DeviceKind } from './numkong-wasm.js';
-import { detectWasmExtended } from './wasm-probes.js';
+import { detectWASMExtended } from './wasm-probes.js';
 
-if (!detectWasmExtended())
+if (!detectWASMExtended())
     throw new Error('The extended NumKong module needs Memory64, Relaxed SIMD and a cross-origin isolated page');
 
 const { default: NumKongModule } = await import('numkong/wasm64-v128relaxed');
-initWasm(await NumKongModule());
+initWASM(await NumKongModule());

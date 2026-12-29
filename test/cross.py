@@ -353,7 +353,7 @@ def test_dots_packed_gradients_match_the_float64_reference(dtype, rows, columns,
     assert b_transposed.shape == (depth, columns)
 
     fused = np.full((max(rows, columns), 2 * depth + 3), np.nan, dtype=np.float32)
-    workspace = nk.dots_packed_gradients_workspace(make_nk(a_raw, dtype), b_transposed, threads=3)
+    workspace = nk.dots_packed_gradients_workspace(make_nk(a_raw, dtype), b_transposed, stream=nk.Stream.cpu(3))
     assert workspace == ((0, 0, 0), (0, 0, 0))
     a_gradient, b_gradient = nk.dots_packed_gradients(
         make_nk(a_raw, dtype),
@@ -362,7 +362,7 @@ def test_dots_packed_gradients_match_the_float64_reference(dtype, rows, columns,
         a_gradient=fused[:rows, :depth],
         b_gradient=fused[:columns, depth : 2 * depth],
         workspace=bytearray(1),
-        threads=3,
+        stream=nk.Stream.cpu(3),
     )
     if rows and columns and depth:
         with pytest.raises(ValueError):
@@ -381,7 +381,7 @@ def test_dots_packed_gradients_match_the_float64_reference(dtype, rows, columns,
     a_wide, c_wide = np.asarray(a_base, dtype=np.float64), c_gradient.astype(np.float64)
     magnitude = np.abs(c_wide).T @ np.abs(a_wide)
     expected_b, bound = c_wide.T @ a_wide, (rows + 2) * 2.0**-22 * magnitude + (rows + 1) * 2.0**-150
-    _, b_gradient_one_thread = nk.dots_packed_gradients(make_nk(a_raw, dtype), b_transposed, c_gradient, threads=1)
+    _, b_gradient_one_thread = nk.dots_packed_gradients(make_nk(a_raw, dtype), b_transposed, c_gradient)
     assert np.all(np.abs(np.asarray(b_gradient) - expected_b) <= bound)
     assert np.all(np.abs(np.asarray(b_gradient_one_thread) - expected_b) <= bound)
 

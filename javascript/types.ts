@@ -20,7 +20,7 @@ let conversionFunctions: {
   castF32ToE5M2: (value: number) => number;
 };
 
-/** Installs the loaded backend's conversion functions; `numkong.ts` and `initWasm` call it. */
+/** Installs the loaded backend's conversion functions; `numkong.ts` and `initWASM` call it. */
 export function setConversionFunctions(fns: typeof conversionFunctions) {
   conversionFunctions = fns;
 }
@@ -99,7 +99,7 @@ function inferDType(arr: TypedArray): DType {
  *  All fields are embedded, with zero dynamic allocation. DType is a numeric enum, so a switch over
  *  it compares integers. Mirrors the C++ pattern: buffer + byteOffset + dtype. */
 export abstract class TensorBase {
-  // Mutable so subclasses can `reserve()` a larger buffer; `tryResize()`/`clear()` leave it alone.
+  // Mutable so subclasses can `reserve()` a larger buffer; `resize()`/`clear()` leave it alone.
   buffer: ArrayBuffer;
   byteOffset: number;
   readonly dtype: DType;
@@ -135,7 +135,7 @@ export abstract class TensorBase {
 
 /** Abstract rank-1 tensor base class. */
 export abstract class VectorBase extends TensorBase {
-  // Mutable so owning Vectors can `tryResize()`/`clear()` within capacity.
+  // Mutable so owning Vectors can `resize()`/`clear()` within capacity.
   length: number;
 
   protected constructor(buffer: ArrayBuffer, byteOffset: number, length: number, dtype: DType) {
@@ -206,7 +206,7 @@ export class Vector extends VectorBase {
     return new Vector(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength), view.length, view.dtype);
   }
 
-  /** Allocated element capacity (>= length) — the ceiling `tryResize` honors. */
+  /** Allocated element capacity (>= length) — the ceiling `resize` honors. */
   get capacity(): number {
     return Math.floor((this.buffer.byteLength - this.byteOffset) / this.bytesPerElement);
   }
@@ -215,7 +215,7 @@ export class Vector extends VectorBase {
    *  Resize within capacity without moving storage — `toTypedArray()` views stay valid.
    *  @returns false, length unchanged, if `length` is negative or exceeds `capacity()`.
    */
-  tryResize(length: number): boolean {
+  resize(length: number): boolean {
     if (length < 0 || length > this.capacity) return false;
     this.length = length;
     return true;
@@ -244,7 +244,7 @@ export class Vector extends VectorBase {
  *  All 3 dimension fields are embedded — no dynamic allocation.
  *  The row stride is in bytes to match the C API directly. */
 export abstract class MatrixBase extends TensorBase {
-  // Mutable so owning Matrices can `tryResize()`/`clear()` within capacity.
+  // Mutable so owning Matrices can `resize()`/`clear()` within capacity.
   rows: number;
   columns: number;
   rowStride: number;
@@ -303,7 +303,7 @@ export class Matrix extends MatrixBase {
     return new VectorView(this.buffer, this.byteOffset + index * this.rowStride, this.columns, this.dtype);
   }
 
-  /** Allocated element capacity (>= rows*columns) — the ceiling `tryResize` honors. */
+  /** Allocated element capacity (>= rows*columns) — the ceiling `resize` honors. */
   get capacity(): number {
     return Math.floor((this.buffer.byteLength - this.byteOffset) / this.bytesPerElement);
   }
@@ -314,7 +314,7 @@ export class Matrix extends MatrixBase {
    *  @returns false, unchanged, if either extent is negative or `rows*columns` exceeds
    *  `capacity()`.
    */
-  tryResize(rows: number, columns: number): boolean {
+  resize(rows: number, columns: number): boolean {
     if (rows < 0 || columns < 0 || rows * columns > this.capacity) return false;
     this.rows = rows;
     this.columns = columns;

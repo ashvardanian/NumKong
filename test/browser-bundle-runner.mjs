@@ -4,7 +4,7 @@
  *  @date February 10, 2026
  *  @brief Playwright test runner for the self-contained NumKong browser WASM bundle.
  *
- *  Validates that the auto-initializing bundle works without a manual `initWasm()` call.
+ *  Validates that the auto-initializing bundle works without a manual `initWASM()` call.
  */
 
 import { test, expect } from "@playwright/test";

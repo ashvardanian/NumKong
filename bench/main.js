@@ -9,7 +9,7 @@ const benchmark = require("benchmark");
 const math = require("mathjs");
 const usearch = require("usearch");
 const MetricKind = usearch.MetricKind;
-const numkong = require("../javascript/dist/cjs/numkong.js");
+const numkong = require("numkong");
 
 /** Angular distance in pure JavaScript, assuming the vectors are of the same length. */
 function angular(a, b) {

@@ -226,7 +226,7 @@
                 const numkongWrapper = await import(wasmWrapperPath);
                 const NumKongModule = await import(wasmPath);
                 const wasmInstance = await NumKongModule.default();
-                numkongWrapper.initWasm(wasmInstance);
+                numkongWrapper.initWASM(wasmInstance);
                 const numkong = numkongWrapper;
 
                 updateProgress('NumKong WASM loaded successfully. Running benchmarks...');

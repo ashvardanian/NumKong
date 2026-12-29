@@ -114,7 +114,7 @@ def test_attention_packed_matches_the_float64_reference(
     v_f32 = (np_rng.standard_normal((tokens, key_value_head_count * depth)) * 0.3).astype(np.float32)
     q, k, v = (nk.Tensor(x).astype(dtype) for x in (q_f32, k_f32, v_f32))
 
-    kv = nk.attention_pack(k, v, key_offsets=offsets, depth=depth, threads=threads)
+    kv = nk.attention_pack(k, v, key_offsets=offsets, depth=depth, stream=nk.Stream.cpu(threads))
     assert kv.shape == (key_value_head_count, depth, len(lengths))
     assert kv.tokens == tokens
 
@@ -128,7 +128,7 @@ def test_attention_packed_matches_the_float64_reference(
             depth=depth,
             keys_before=keys_before,
             keys_after=keys_after,
-            threads=threads,
+            stream=nk.Stream.cpu(threads),
         )
         result = np.from_dlpack(out)
         expected = reference_attention(
@@ -192,7 +192,7 @@ def test_attention_decode_queries_align_to_the_end_of_the_keys(
     v_f32 = (np_rng.standard_normal((segment_count * length, head_count * depth)) * 0.3).astype(np.float32)
     q, k, v = (nk.Tensor(x).astype(dtype) for x in (q_f32, k_f32, v_f32))
 
-    kv = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, threads=1)
+    kv = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth)
     out = nk.attention_packed(
         q,
         kv,
@@ -201,7 +201,6 @@ def test_attention_decode_queries_align_to_the_end_of_the_keys(
         depth=depth,
         keys_before=keys_before,
         keys_after=0,
-        threads=1,
     )
     result = np.from_dlpack(out)
 
@@ -236,10 +235,8 @@ def test_attention_pools_one_query_per_segment(dtype, tolerance, np_rng: np.rand
     v_f32 = (np_rng.standard_normal((tokens, head_count * depth)) * 0.3).astype(np.float32)
     q, k, v = (nk.Tensor(x).astype(dtype) for x in (q_f32, k_f32, v_f32))
 
-    kv = nk.attention_pack(k, v, key_offsets=kv_offsets, depth=depth, threads=1)
-    out = nk.attention_packed(
-        q, kv, query_offsets=pool_offsets, key_value_head_count=head_count, depth=depth, threads=1
-    )
+    kv = nk.attention_pack(k, v, key_offsets=kv_offsets, depth=depth)
+    out = nk.attention_packed(q, kv, query_offsets=pool_offsets, key_value_head_count=head_count, depth=depth)
     result = np.from_dlpack(out)
 
     q_r, k_r, v_r = (np.from_dlpack(t.astype("f32")).astype(np.float64) for t in (q, k, v))
@@ -270,7 +267,7 @@ def test_attention_i8_scores_exactly_and_quantizes_its_weights(np_rng: np.random
     k = nk.Tensor(np_rng.integers(-31, 32, (tokens, head_count * depth)).astype(np.int8))
     v = nk.Tensor(np_rng.integers(-31, 32, (tokens, head_count * depth)).astype(np.int8))
 
-    kv = nk.attention_pack(k, v, key_offsets=offsets, depth=depth, threads=0)
+    kv = nk.attention_pack(k, v, key_offsets=offsets, depth=depth, stream=nk.Stream.cpu(0))
     rounded = [np.from_dlpack(t.astype("f32")).astype(np.float64) for t in (q, k, v)]
     for keys_before, keys_after in BANDS:
         out = nk.attention_packed(
@@ -282,7 +279,7 @@ def test_attention_i8_scores_exactly_and_quantizes_its_weights(np_rng: np.random
             scale=scale,
             keys_before=keys_before,
             keys_after=keys_after,
-            threads=0,
+            stream=nk.Stream.cpu(0),
         )
         result = np.from_dlpack(out)
         expected = reference_attention(
@@ -364,12 +361,14 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
         keys_after=keys_after,
         capabilities=cpu,
     )
-    assert nk.attention_packed_workspace(q, kv, query_offsets=query_offsets, threads=3, **band_keywords) == (
+    assert nk.attention_packed_workspace(
+        q, kv, query_offsets=query_offsets, stream=nk.Stream.cpu(3), **band_keywords
+    ) == (
         (0, 0, 0),
         (0, 0, 0),
     )
     gradients_workspace = nk.attention_packed_gradients_workspace(
-        q, kv, query_offsets=query_offsets, threads=0, **band_keywords
+        q, kv, query_offsets=query_offsets, stream=nk.Stream.cpu(0), **band_keywords
     )
     out = nk.attention_packed(
         q, kv, query_offsets=query_offsets, log_sum_exp=log_sum_exp, workspace=bytearray(1), **band_keywords
@@ -385,7 +384,7 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
         log_sum_exp=log_sum_exp,
         query_gradient=query_gradient_buffer[:, : head_count * depth],
         workspace=bytearray(gradients_workspace.device.fastest_bytes),
-        threads=0,
+        stream=nk.Stream.cpu(0),
         **band_keywords,
     )
     rounded = [np.from_dlpack(t.astype("f32")).astype(np.float64) for t in (q, k, v)]
@@ -565,7 +564,7 @@ def test_attention_refuses_malformed_offsets_and_operands():
     """Malformed operands and offsets, and the retired diagonal and window keywords, raise before any kernel runs."""
     offsets = np.array([0, 4], dtype=np.uint32)
     matrix = nk.Tensor(np.zeros((4, 128), dtype=np.float32)).astype("bfloat16")
-    kv = nk.attention_pack(matrix, matrix, key_offsets=offsets, depth=128, threads=1)
+    kv = nk.attention_pack(matrix, matrix, key_offsets=offsets, depth=128)
 
     with pytest.raises(TypeError):
         nk.attention_packed(matrix, "not-packed", query_offsets=offsets, key_value_head_count=1, depth=128)

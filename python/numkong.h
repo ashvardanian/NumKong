@@ -20,6 +20,8 @@
 
 #include "numkong/numkong.h" // `nk_dtype_t`, `nk_capability_t`
 
+#include "parallel.h" // `nk_stream_or_threads_t`
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -363,17 +365,24 @@ int parse_memory_keyword(PyObject *value, nk_py_allocator_init_t *initialize);
  *  @param[in] value A @c Capability mask, or a @c numkong.Stream; None keeps a default.
  *  @param[in,out] capabilities Mask to find kernels with, GPU bits included, which a verb without
  *      GPU kernels refuses by @c check_cpu_dispatch and any other resolves by @c dispatch_device.
- *  @param[in,out] stream Stream to pass kernels, null on the CPU.
+ *  @param[in,out] stream Stream of the call, of 0 threads unless of the CPU, until settled.
  *  @return 1 on success, 0 on failure (Python exception set).
  */
-int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capabilities, nk_stream_t *stream);
+int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capabilities,
+                           nk_stream_or_threads_t *stream);
 
-/** Whether a verb with only CPU kernels can serve @p capabilities on @p stream ; a GPU mask or a
- *  stream raises @c BufferError. */
-int check_cpu_dispatch(nk_capability_t capabilities, nk_stream_t stream);
+/**
+ *  @brief Settle @p stream once @p capabilities name the device of its call, which runs on one
+ *      thread unless the stream is of the CPU.
+ *  @return 1 on success, 0 with a @c BufferError when a CPU stream meets a GPU, or the reverse.
+ */
+int settle_stream(nk_capability_t capabilities, nk_stream_or_threads_t *stream);
 
-/** Parse a non-negative count, like @c threads= , where 0 means every core of the affinity mask;
- *  a negative one raises. */
+/** Whether a verb with only CPU kernels can serve @p capabilities on @p stream ; a GPU mask or
+ *  stream raises @c BufferError. Settles @p stream too. */
+int check_cpu_dispatch(nk_capability_t capabilities, nk_stream_or_threads_t *stream);
+
+/** Parse a non-negative count; a negative one raises. */
 int parse_count_keyword(PyObject *value, nk_size_t *count);
 
 /** The ordinal of the device of @p stream , a @c numkong.Stream of the vendor of @p capabilities ,

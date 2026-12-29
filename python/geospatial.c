@@ -103,7 +103,7 @@ static PyObject *GeospatialPackedMatrix_copy(PyObject *self, PyObject *const *ar
     PackedBuffer *source = (PackedBuffer *)self;
     PyObject *capabilities_object = nargs == 1 ? args[0] : NULL;
     nk_capability_t capabilities = 0;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     if (nargs > 1) {
         PyErr_SetString(PyExc_TypeError, "copy() takes 1 positional argument: capabilities");
         return NULL;
@@ -124,9 +124,10 @@ static PyObject *GeospatialPackedMatrix_copy(PyObject *self, PyObject *const *ar
         return NULL;
     }
     if (!parse_capabilities_keyword(capabilities_object, &capabilities)) return NULL;
+    if (!settle_stream(capabilities, &stream)) return NULL;
 
     Py_ssize_t const bytes = (Py_ssize_t)source->bytes;
-    Tensor *storage = Tensor_new_unified(nk_u8_k, 1, &bytes, capabilities, stream);
+    Tensor *storage = Tensor_new_unified(nk_u8_k, 1, &bytes, capabilities, stream.handle);
     if (!storage) return NULL;
     PackedBuffer *copy = PackedBuffer_new(Py_TYPE(self), source->dtype, source->bytes, storage);
     Py_DECREF(storage);
@@ -214,7 +215,7 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
         return NULL;
     }
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++)
         if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
@@ -227,6 +228,7 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     // A GPU pack lives in unified memory of its own, as copy() places one, so it needs no out=
     int const on_gpu = (capabilities & nk_cap_gpus_k) != 0;
     capabilities &= on_gpu ? nk_cap_gpus_k : nk_cap_cpus_k;
+    if (!settle_stream(capabilities, &stream)) return NULL;
 
     nk_geospatial_pack_size_punned_t size_fn = NULL;
     nk_geospatial_pack_punned_t pack_fn = NULL;
@@ -265,13 +267,14 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     if (!longitudes_data) goto cleanup;
 
     Py_ssize_t const storage_bytes = (Py_ssize_t)workspace.device.fastest_bytes;
-    Tensor *storage = on_gpu ? Tensor_new_unified(nk_u8_k, 1, &storage_bytes, capabilities, stream) : NULL;
+    Tensor *storage = on_gpu ? Tensor_new_unified(nk_u8_k, 1, &storage_bytes, capabilities, stream.handle) : NULL;
     if (on_gpu && !storage) goto cleanup;
     packed = PackedBuffer_new(type, nk_f64_k, workspace.device.fastest_bytes, storage);
     Py_XDECREF((PyObject *)storage);
     if (!packed) goto cleanup;
     PyThreadState *save = PyEval_SaveThread();
-    nk_status_t const status = pack_fn(latitudes_data, longitudes_data, count, PackedBuffer_data(packed), stream);
+    nk_status_t const status = pack_fn(latitudes_data, longitudes_data, count, PackedBuffer_data(packed),
+                                       stream.handle);
     PyEval_RestoreThread(save);
     if (!check_status(status)) Py_CLEAR(packed);
 
@@ -343,7 +346,7 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
     PackedBuffer *b = (PackedBuffer *)args[1];
 
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     PyObject *out_object = NULL;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
@@ -360,6 +363,7 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
         return NULL;
     }
     capabilities = on_gpu ? gpu : capabilities & nk_cap_cpus_k;
+    if (!settle_stream(capabilities, &stream)) return NULL;
 
     nk_geospatial_packed_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
@@ -394,7 +398,8 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
     // An empty Tensor holds no data pointer for the kernel to write through
     if (rows && columns) {
         PyThreadState *save = PyEval_SaveThread();
-        status = kernel(PackedBuffer_data(a), rows, PackedBuffer_data(b), columns, results, results_stride, stream);
+        status = kernel(PackedBuffer_data(a), rows, PackedBuffer_data(b), columns, results, results_stride,
+                        stream.handle);
         PyEval_RestoreThread(save);
     }
     if (out.obj) PyBuffer_Release(&out);
@@ -417,8 +422,8 @@ char const doc_haversines_packed[] =                                            
     "  out (Tensor, optional): The [rows,columns] float64 output with contiguous rows,\n"    //
     "    required in memory the device reaches for packs on a GPU.\n"                        //
     "  capabilities (Capability, optional): The CPUs by default, or the GPU of the packs.\n" //
-    "  stream (Stream, optional): The GPU stream to queue on, or None. On a GPU\n"           //
-    "    the call returns before the kernel finishes.\n\n"                                   //
+    "  stream (Stream, optional): The GPU stream to queue on, or a Stream.cpu(), which\n"    //
+    "    runs on one thread whatever its count. On a GPU the call returns early.\n\n"        //
     "Returns:\n"                                                                             //
     "  Tensor: The [rows,columns] float64 distances, or `out` when given.\n\n"               //
     "Signature:\n"                                                                           //
@@ -443,8 +448,8 @@ char const doc_vincentys_packed[] =                                             
     "  out (Tensor, optional): The [rows,columns] float64 output with contiguous rows,\n"    //
     "    required in memory the device reaches for packs on a GPU.\n"                        //
     "  capabilities (Capability, optional): The CPUs by default, or the GPU of the packs.\n" //
-    "  stream (Stream, optional): The GPU stream to queue on, or None. On a GPU\n"           //
-    "    the call returns before the kernel finishes.\n\n"                                   //
+    "  stream (Stream, optional): The GPU stream to queue on, or a Stream.cpu(), which\n"    //
+    "    runs on one thread whatever its count. On a GPU the call returns early.\n\n"        //
     "Returns:\n"                                                                             //
     "  Tensor: The [rows,columns] float64 distances, or `out` when given.\n\n"               //
     "Signature:\n"                                                                           //
@@ -478,21 +483,21 @@ static nk_status_t sqeuclideans3d_tile_(nk_size_t tile_index, nk_size_t worker_i
                         task->results + first_row * task->results_stride, task->results_stride, task->stream);
 }
 
-char const doc_sqeuclideans3d[] =                                                          //
-    "sqeuclideans3d(a, b, /, *, threads=1) -> Tensor\n\n"                                  //
-    "Squared Euclidean distances between every point of a and every point of b in 3D.\n\n" //
-    "Integer results are exact whenever every axis difference fits 32 bits, which\n"       //
-    "Earth-fixed centimetres below 4,359 km of altitude always satisfy. Float64 inputs\n"  //
-    "sum their three squares in Dot2.\n\n"                                                 //
-    "Args:\n"                                                                              //
-    "  a (array_like): Row points of shape [rows,3], int32 or float64.\n"                  //
-    "  b (array_like): Column points of shape [columns,3], in the same dtype.\n"           //
-    "  threads (int, optional): Worker threads, defaulting to 1.\n\n"                      //
-    "Returns:\n"                                                                           //
-    "  Tensor: The [rows,columns] squared distances, uint64 for int32 points and\n"        //
-    "    float64 for float64 ones.\n\n"                                                    //
-    "Signature:\n"                                                                         //
-    "  >>> def sqeuclideans3d(a, b, /, *, threads=1) -> Tensor: ...";
+char const doc_sqeuclideans3d[] =                                                                    //
+    "sqeuclideans3d(a, b, /, *, stream=None) -> Tensor\n\n"                                          //
+    "Squared Euclidean distances between every point of a and every point of b in 3D.\n\n"           //
+    "Integer results are exact whenever every axis difference fits 32 bits, which\n"                 //
+    "Earth-fixed centimetres below 4,359 km of altitude always satisfy. Float64 inputs\n"            //
+    "sum their three squares in Dot2.\n\n"                                                           //
+    "Args:\n"                                                                                        //
+    "  a (array_like): Row points of shape [rows,3], int32 or float64.\n"                            //
+    "  b (array_like): Column points of shape [columns,3], in the same dtype.\n"                     //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n" //
+    "Returns:\n"                                                                                     //
+    "  Tensor: The [rows,columns] squared distances, uint64 for int32 points and\n"                  //
+    "    float64 for float64 ones.\n\n"                                                              //
+    "Signature:\n"                                                                                   //
+    "  >>> def sqeuclideans3d(a, b, /, *, stream=None) -> Tensor: ...";
 
 PyObject *api_sqeuclideans3d(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -500,18 +505,14 @@ PyObject *api_sqeuclideans3d(PyObject *self, PyObject *const *args, Py_ssize_t n
         PyErr_SetString(PyExc_TypeError, "sqeuclideans3d() requires exactly 2 positional arguments: a, b");
         return NULL;
     }
-    nk_size_t threads = 1;
     nk_capability_t capabilities = nk_cap_cpus_k;
-    nk_stream_t stream = NULL;
+    nk_stream_or_threads_t stream = {NULL, 0};
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
         PyObject *key = PyTuple_GetItem(kwnames, i);
-        if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
-            if (!parse_count_keyword(args[nargs + i], &threads)) return NULL;
-        }
-        else if (!parse_dispatch_keyword(key, args[nargs + i], &capabilities, &stream)) return NULL;
+        if (!parse_dispatch_keyword(key, args[nargs + i], &capabilities, &stream)) return NULL;
     }
-    if (!check_cpu_dispatch(capabilities, stream)) return NULL;
+    if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
 
     Py_buffer a = {0}, b = {0};
     nk_buffer_backing_t a_backing, b_backing;
@@ -550,10 +551,10 @@ PyObject *api_sqeuclideans3d(PyObject *self, PyObject *const *args, Py_ssize_t n
                                             .columns = columns,
                                             .results = distances->data,
                                             .results_stride = columns * nk_dtype_bytes_per_value(out_dtype),
-                                            .stream = stream};
+                                            .stream = stream.handle};
         PyThreadState *save = PyEval_SaveThread();
         nk_status_t const status = nk_parallel_for_tiles(nk_size_divide_round_up_(rows, NUMKONG_PARALLEL_PACKED_TILE),
-                                                         threads, sqeuclideans3d_tile_, (void *)&task);
+                                                         stream.threads, sqeuclideans3d_tile_, (void *)&task);
         PyEval_RestoreThread(save);
         if (!check_status(status)) Py_CLEAR(distances);
     }

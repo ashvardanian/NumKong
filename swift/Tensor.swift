@@ -15,7 +15,7 @@ public final class Tensor<Element>: @unchecked Sendable {
     var rawPointer: UnsafeMutablePointer<Element>
     public private(set) var rows: Int
     public private(set) var columns: Int
-    /// Allocated element capacity (>= `count`) — the ceiling `tryResize` honors.
+    /// Allocated element capacity (>= `count`) — the ceiling `resize` honors.
     public private(set) var capacity: Int
     public var count: Int { rows * columns }
     public var shape: (rows: Int, columns: Int) { (rows, columns) }
@@ -83,7 +83,7 @@ public final class Tensor<Element>: @unchecked Sendable {
     /// - Returns: `false`, leaving the tensor unchanged, if either extent is negative or
     ///   `rows * columns` exceeds `capacity`; call `reserve(_:)` first to grow.
     @discardableResult
-    public func tryResize(rows newRows: Int, columns newColumns: Int) -> Bool {
+    public func resize(rows newRows: Int, columns newColumns: Int) -> Bool {
         guard newRows >= 0, newColumns >= 0, newRows * newColumns <= capacity else { return false }
         rows = newRows
         columns = newColumns
@@ -136,7 +136,7 @@ extension Tensor where Element: ExpressibleByIntegerLiteral {
 
 extension Tensor where Element: NumKongDotsMatrixElement {
     /// Packs this tensor into a kernel-optimized layout for batch dot products.
-    public func packForDots() throws(Error) -> DotsPackedMatrix<Element> {
+    public func dotsPack() throws(Error) -> DotsPackedMatrix<Element> {
         try DotsPackedMatrix<Element>(packing: view)
     }
 
@@ -161,7 +161,7 @@ extension Tensor where Element: NumKongDotsMatrixElement {
 
 extension Tensor where Element: NumKongDotsTransposedMatrixElement {
     /// Packs the transpose of this tensor, read as __[depth,columns]__, for `dotsPackedGradients`.
-    public func packTransposedForDots() throws(Error) -> DotsPackedMatrix<Element> {
+    public func dotsPackTransposed() throws(Error) -> DotsPackedMatrix<Element> {
         try DotsPackedMatrix<Element>(packingTransposed: view)
     }
 }
