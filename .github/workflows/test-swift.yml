@@ -8,7 +8,7 @@ permissions:
   actions: read
   contents: read
 
-# Every job links the zipped XCFramework or artifact bundle a release would ship, built by CMake from this commit.
+# Every job links the zipped artifact bundle a release would ship, built by CMake from this commit.
 jobs:
   build_swift_artifacts:
     name: Build Swift Artifacts
@@ -51,14 +51,14 @@ jobs:
       matrix:
         arch: [arm64, x86_64]
     env:
-      NUMKONG_SWIFT_ARTIFACT: NumKongC.xcframework.zip
+      NUMKONG_SWIFT_ARTIFACT: NumKongC.artifactbundle.zip
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Download XCFramework
+      - name: Download Artifact Bundle
         uses: actions/download-artifact@v8
         with:
-          name: swift-xcframework
+          name: swift-artifactbundle
       - name: Print Machine Specs
         shell: bash
         run: |
@@ -79,14 +79,14 @@ jobs:
       matrix:
         platform: [iOS, tvOS, watchOS, visionOS]
     env:
-      NUMKONG_SWIFT_ARTIFACT: NumKongC.xcframework.zip
+      NUMKONG_SWIFT_ARTIFACT: NumKongC.artifactbundle.zip
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Download XCFramework
+      - name: Download Artifact Bundle
         uses: actions/download-artifact@v8
         with:
-          name: swift-xcframework
+          name: swift-artifactbundle
       - name: Build for Simulator
         run: xcodebuild build-for-testing -scheme NumKong -destination 'generic/platform=${{ matrix.platform }} Simulator' CODE_SIGNING_ALLOWED=NO
       - name: Test on iPhone Simulator

@@ -97,7 +97,7 @@ settings(
         {"kind": "line", "path": "c/numkong/types.h", "text": "#define NUMKONG_VERSION_MINOR {minor}", "label": "c/numkong/types.h:MINOR"},
         {"kind": "line", "path": "c/numkong/types.h", "text": "#define NUMKONG_VERSION_PATCH {patch}", "label": "c/numkong/types.h:PATCH"},
         {"kind": "contains", "path": "Package.swift", "text": "/releases/download/v{version}\""},
-        {"kind": "count", "path": "Package.swift", "pattern": "^let (apple|portable)Checksum = \"[0-9a-f]{64}\"$", "exclude": "\"0{64}\"", "count": 2, "label": "Package.swift:checksums"},
+        {"kind": "count", "path": "Package.swift", "pattern": "^let checksum = \"[0-9a-f]{64}\"$", "exclude": "\"0{64}\"", "count": 1, "label": "Package.swift:checksum"},
     ],
     # Paths no check judges: the selftest carries one violation per check by design.
     judging_exempt = [".githooks/selftest", ".githooks/*.star"],
@@ -2739,7 +2739,7 @@ def _release_files(version, stale = None):
                          "".join(["    \"@numkong/%s\": \"%s\",\n" % (platform, version) for platform in platforms]) + "  }\n}\n"),
         "c/numkong/types.h": "#define NUMKONG_VERSION_MAJOR %s\n#define NUMKONG_VERSION_MINOR %s\n#define NUMKONG_VERSION_PATCH %s\n" % (major, minor, patch),
         "Package.swift": ("let release = \"https://github.com/ashvardanian/NumKong/releases/download/v%s\"\n" % version +
-                          "let appleChecksum = \"%s\"\nlet portableChecksum = \"%s\"\n" % ("a" * 64, "a" * 64)),
+                          "let checksum = \"%s\"\n" % ("a" * 64)),
     }
     for platform in platforms:
         files["javascript/@numkong-%s/package.json" % platform] = "{\n  \"name\": \"@numkong/%s\",\n  \"version\": \"%s\",\n}\n" % (platform, version)

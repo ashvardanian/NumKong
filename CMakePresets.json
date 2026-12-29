@@ -104,7 +104,7 @@
     {
       "name": "swift",
       "inherits": "base",
-      "displayName": "Swift - XCFramework or artifact bundle",
+      "displayName": "Swift - artifact bundle",
       "cacheVariables": {
         "NUMKONG_BUILD_TEST": "OFF",
         "NUMKONG_BUILD_LIBRARIES": "OFF",

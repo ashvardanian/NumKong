@@ -681,12 +681,12 @@ On Linux the addon links OpenMP, so staging copies the runtime beside it and `pa
 
 ## Swift
 
-SwiftPM links the static library CMake builds: an XCFramework on Apple platforms and an [SE-0482](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0482-swiftpm-static-library-binary-target-non-apple-platforms.md) artifact bundle elsewhere.
+SwiftPM links the static library CMake builds, in an [SE-0482](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0482-swiftpm-static-library-binary-target-non-apple-platforms.md) artifact bundle.
 A checkout builds its own and points `NUMKONG_SWIFT_ARTIFACT` at it, relative to the package root, while every other consumer downloads the release's:
 
 ```sh
 cmake --preset swift && cmake --build --preset swift
-export NUMKONG_SWIFT_ARTIFACT=build_swift/NumKongC.xcframework # or build_swift/NumKongC.artifactbundle off Apple platforms
+export NUMKONG_SWIFT_ARTIFACT=build_swift/NumKongC.artifactbundle
 swift build && swift test -v
 ```
 
@@ -698,12 +698,12 @@ Each build adds its target to the artifact in `NUMKONG_SWIFT_DIRECTORY`, which d
 cmake --preset swift -B build_swift_iossim -D NUMKONG_SWIFT_DIRECTORY=$PWD/build_swift \
     -D CMAKE_SYSTEM_NAME=iOS -D CMAKE_OSX_SYSROOT=iphonesimulator -D CMAKE_OSX_ARCHITECTURES=arm64 \
     -D CMAKE_OSX_DEPLOYMENT_TARGET=26.0 -D NUMKONG_TARGET_SME=0 -D NUMKONG_TARGET_SMEF64=0 \
-    -D NUMKONG_TARGET_SMEBI32=0
+    -D NUMKONG_TARGET_SMEBI32=0 -D NUMKONG_SWIFT_TRIPLES=arm64-apple-ios-simulator
 cmake --build build_swift_iossim
 ```
 
 The simulators lack the `__sme_memset` routine streaming SME code calls, hence the SME verdicts turned off.
-`.github/workflows/build-swift.yml` builds every slice and triple the release ships, and `.github/scripts/mint-release.sh` writes their checksums into `Package.swift` before tagging.
+`.github/workflows/build-swift.yml` builds every triple the release ships, and `.github/scripts/mint-release.sh` writes the checksum into `Package.swift` before tagging.
 On Linux, `swift package experimental-audit-binary-artifact build_swift/NumKongC.artifactbundle` checks that the archive needs nothing beyond the C library.
 
 `Package.swift` declares `swift-tools-version:6.4`, so the package needs Swift 6.4 or newer.

@@ -8,7 +8,7 @@
  *
  *  ```sh
  *  cmake --preset swift && cmake --build --preset swift
- *  export NUMKONG_SWIFT_ARTIFACT=build_swift/NumKongC.xcframework
+ *  export NUMKONG_SWIFT_ARTIFACT=build_swift/NumKongC.artifactbundle
  *  xcodebuild test -scheme NumKong -destination 'platform=iOS,name=...' -only-testing Bench
  *  swift test -c release --filter Bench
  *  ```

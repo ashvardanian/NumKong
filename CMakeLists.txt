@@ -12,8 +12,8 @@
 #   -D NUMKONG_BUILD_BENCH=<ON|OFF>          (default: OFF)
 #   -D NUMKONG_BUILD_PYTHON=<ON|OFF>         (default: OFF, the CPython extension scikit-build-core packages)
 #   -D NUMKONG_BUILD_NODE=<ON|OFF>           (default: OFF, the Node addon cmake-js builds)
-#   -D NUMKONG_BUILD_SWIFT=<ON|OFF>          (default: OFF, the XCFramework or artifact bundle SwiftPM links)
-#   -D NUMKONG_SWIFT_TRIPLES=<list>          (default: the target's, like aarch64-unknown-linux-gnu, off Apple platforms)
+#   -D NUMKONG_BUILD_SWIFT=<ON|OFF>          (default: OFF, the artifact bundle SwiftPM links)
+#   -D NUMKONG_SWIFT_TRIPLES=<list>          (default: the target's, like aarch64-unknown-linux-gnu)
 #   -D NUMKONG_CUDA_ARCH=<code>              (default: empty for no CUDA, `all` for the release set, `native`, or one
 #                                            code like `100f`, added to the libraries, tests and benchmarks built)
 #   -D NUMKONG_ROCM_ARCH=<code>              (default: empty for no ROCm, `all` for gfx942;gfx950;gfx1250;gfx1251,
@@ -155,7 +155,7 @@ option(NUMKONG_BUILD_TEST "Compile precision tests, and shared-library tests wit
 option(NUMKONG_BUILD_BENCH "Compile micro-benchmarks for current ISA" OFF)
 option(NUMKONG_BUILD_PYTHON "Compile the CPython extension over the static library" OFF)
 option(NUMKONG_BUILD_NODE "Compile the Node addon over the static library; cmake-js switches it on" OFF)
-option(NUMKONG_BUILD_SWIFT "Package the static library for SwiftPM, as an XCFramework or an artifact bundle" OFF)
+option(NUMKONG_BUILD_SWIFT "Package the static library for SwiftPM, as an artifact bundle" OFF)
 set(NUMKONG_CUDA_ARCH "" CACHE STRING "NVIDIA code the libraries, tests and benchmarks build for: all, native or one")
 set(NUMKONG_ROCM_ARCH "" CACHE STRING "AMD target the libraries, tests and benchmarks build for: all, native or one")
 set(NUMKONG_METAL_ARCH "" CACHE STRING "Apple GPU family whose capabilities the libraries embed: all or one")
@@ -306,24 +306,6 @@ if (APPLE)
         "$<${numkong_embed_compiler_}:$<INSTALL_INTERFACE:--embed-dir=${numkong_embed_install_dir_}>>"
     )
     target_compile_options(numkong_header INTERFACE ${numkong_embed_options_})
-endif ()
-
-# Enable Clang C modules for incremental compilation. Build-tree only: the flags reference this
-# build's module cache, so they must never leak into the exported package.
-if (CMAKE_C_COMPILER_ID MATCHES "Clang")
-    target_compile_options(
-        numkong_header
-        INTERFACE $<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:C>:-fmodules>>
-                  $<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:C>:-fimplicit-module-maps>>
-                  $<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:C>:-fmodules-cache-path=${CMAKE_BINARY_DIR}/module-cache>>
-    )
-
-    # Install module map
-    if (NUMKONG_INSTALL)
-        install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/c/module.modulemap DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-    endif ()
-
-    message(STATUS "Clang C modules enabled: cache at ${CMAKE_BINARY_DIR}/module-cache")
 endif ()
 
 include(cmake/numkong_types.cmake)

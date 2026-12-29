@@ -18,7 +18,7 @@ sleep 5
 run=$(gh run list --workflow build-swift.yml --branch "$branch" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
 gh run watch "$run" --exit-status
 assets=$(mktemp -d)
-gh run download "$run" --name swift-xcframework --name swift-artifactbundle --dir "$assets"
+gh run download "$run" --name swift-artifactbundle --dir "$assets"
 
 IFS=. read -r major minor patch <<< "$core"
 export version core major minor patch
@@ -30,8 +30,8 @@ perl -pi -e 's/^(  "version": ")[^"]+/$1$ENV{version}/' package.json javascript/
 perl -pi -e 's/("\@numkong\/[a-z0-9-]+": ")[^"]+/$1$ENV{version}/' package.json
 perl -pi -e 's/^(#define NUMKONG_VERSION_MAJOR )[0-9]+$/$1$ENV{major}/; s/^(#define NUMKONG_VERSION_MINOR )[0-9]+$/$1$ENV{minor}/; s/^(#define NUMKONG_VERSION_PATCH )[0-9]+$/$1$ENV{patch}/' c/numkong/types.h
 perl -pi -e 's#(releases/download/v)[^"]+#$1$ENV{version}#' Package.swift
-apple=$(sha256sum "$assets"/*/*.xcframework.zip | cut -c -64) portable=$(sha256sum "$assets"/*/*.artifactbundle.zip | cut -c -64)
-perl -pi -e "s/^let appleChecksum = .*/let appleChecksum = \"$apple\"/; s/^let portableChecksum = .*/let portableChecksum = \"$portable\"/" Package.swift
+checksum=$(sha256sum "$assets"/*.artifactbundle.zip | cut -c -64)
+perl -pi -e "s/^let checksum = .*/let checksum = \"$checksum\"/" Package.swift
 git commit -am "Release: v$version"
 .github/scripts/check-release.sh "v$version" # catches a missed site even where `core.hooksPath` is unset
 git tag -a "v$version" -m "Release: v$version"

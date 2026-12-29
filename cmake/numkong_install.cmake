@@ -20,59 +20,40 @@ if (NUMKONG_INSTALL AND NUMKONG_BUILD_LIBRARIES)
     )
 endif ()
 
-# The static library as SwiftPM links it, beside the headers and their module map: an XCFramework on Apple platforms,
-# and elsewhere an SE-0482 artifact bundle. Each build adds its target to the one in NUMKONG_SWIFT_DIRECTORY, so a
-# release fills one artifact from a build per target.
+# The static library as SwiftPM links it, beside the headers and their module map, in an SE-0482 artifact bundle. Each
+# build adds its target to the one in NUMKONG_SWIFT_DIRECTORY, so a release fills one bundle from a build per target.
 if (NUMKONG_BUILD_SWIFT)
     set(NUMKONG_SWIFT_DIRECTORY "${PROJECT_BINARY_DIR}" CACHE PATH "Where the Swift artifact lands")
-    if (APPLE)
-        # The SDK names the XCFramework library an archive joins, and Mac Catalyst builds with the macOS one.
-        get_filename_component(numkong_swift_sysroot_name_ "${CMAKE_OSX_SYSROOT}" NAME)
-        string(TOLOWER "${numkong_swift_sysroot_name_}" numkong_swift_sysroot_lowercase_)
-        string(REGEX REPLACE "[0-9.]*\\.sdk$" "" numkong_swift_sdk_ "${numkong_swift_sysroot_lowercase_}")
-        if (CMAKE_C_FLAGS MATCHES "-macabi")
-            set(numkong_swift_sdk_ maccatalyst)
-        elseif (NOT numkong_swift_sdk_)
-            set(numkong_swift_sdk_ macosx)
-        endif ()
-        if (CMAKE_OSX_ARCHITECTURES)
-            set(numkong_swift_architecture_ "${CMAKE_OSX_ARCHITECTURES}")
-        else ()
-            set(numkong_swift_architecture_ "${CMAKE_SYSTEM_PROCESSOR}")
-        endif ()
-        set(numkong_swift_target_ -D "NUMKONG_SWIFT_SDK=${numkong_swift_sdk_}" -D
-                                  "NUMKONG_SWIFT_ARCHITECTURE=${numkong_swift_architecture_}"
-        )
+    # SwiftPM matches a variant by the exact triple it builds for, spelled as Swift spells it.
+    if (numkong_arch_x8664_)
+        set(numkong_swift_arch_ x86_64)
+    elseif (numkong_arch_arm64_)
+        set(numkong_swift_arch_ aarch64)
+    elseif (numkong_arch_arm32_)
+        set(numkong_swift_arch_ armv7)
     else ()
-        # SwiftPM matches a variant by the exact triple it builds for, spelled as Swift spells it.
-        if (numkong_arch_x8664_)
-            set(numkong_swift_arch_ x86_64)
-        elseif (numkong_arch_arm64_)
-            set(numkong_swift_arch_ aarch64)
-        elseif (numkong_arch_arm32_)
-            set(numkong_swift_arch_ armv7)
+        set(numkong_swift_arch_ "${CMAKE_SYSTEM_PROCESSOR}")
+    endif ()
+    set(numkong_swift_triple_)
+    if (numkong_os_linux_)
+        set(numkong_swift_triple_ "${numkong_swift_arch_}-unknown-linux-gnu")
+    elseif (numkong_os_android_)
+        set(numkong_swift_triple_ "${numkong_swift_arch_}-unknown-linux-android${ANDROID_NATIVE_API_LEVEL}")
+    elseif (numkong_os_windows_)
+        set(numkong_swift_triple_ "${numkong_swift_arch_}-unknown-windows-msvc")
+    elseif (numkong_os_wasi_)
+        set(numkong_swift_triple_ "wasm32-unknown-wasip1")
+    elseif (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        # Apple's triples spell `arm64`, and one build serves one architecture
+        if (CMAKE_OSX_ARCHITECTURES)
+            set(numkong_swift_triple_ "${CMAKE_OSX_ARCHITECTURES}-apple-macosx")
         else ()
-            set(numkong_swift_arch_ "${CMAKE_SYSTEM_PROCESSOR}")
+            set(numkong_swift_triple_ "${CMAKE_SYSTEM_PROCESSOR}-apple-macosx")
         endif ()
-        set(numkong_swift_triple_)
-        if (numkong_os_linux_)
-            set(numkong_swift_triple_ "${numkong_swift_arch_}-unknown-linux-gnu")
-        elseif (numkong_os_android_)
-            set(numkong_swift_triple_ "${numkong_swift_arch_}-unknown-linux-android${ANDROID_NATIVE_API_LEVEL}")
-        elseif (numkong_os_windows_)
-            set(numkong_swift_triple_ "${numkong_swift_arch_}-unknown-windows-msvc")
-        elseif (numkong_os_wasi_)
-            set(numkong_swift_triple_ "wasm32-unknown-wasip1")
-        endif ()
-        set(NUMKONG_SWIFT_TRIPLES "${numkong_swift_triple_}" CACHE STRING
-                                                                   "Swift target triples the artifact bundle serves"
-        )
-        if (NOT NUMKONG_SWIFT_TRIPLES)
-            message(FATAL_ERROR "NUMKONG_BUILD_SWIFT needs NUMKONG_SWIFT_TRIPLES on ${CMAKE_SYSTEM_NAME}")
-        endif ()
-        set(numkong_swift_target_ -D "NUMKONG_SWIFT_TRIPLES=$<JOIN:${NUMKONG_SWIFT_TRIPLES},,>" -D
-                                  "NUMKONG_SWIFT_VERSION=${PROJECT_VERSION}"
-        )
+    endif ()
+    set(NUMKONG_SWIFT_TRIPLES "${numkong_swift_triple_}" CACHE STRING "Swift target triples the artifact bundle serves")
+    if (NOT NUMKONG_SWIFT_TRIPLES)
+        message(FATAL_ERROR "NUMKONG_BUILD_SWIFT needs NUMKONG_SWIFT_TRIPLES on ${CMAKE_SYSTEM_NAME}")
     endif ()
     # The C headers reach the kernels' inline helpers, so the artifact ships both header roots as one.
     set(numkong_swift_headers_ "${PROJECT_BINARY_DIR}/numkong_swift_headers")
@@ -84,7 +65,8 @@ if (NUMKONG_BUILD_SWIFT)
         COMMAND
             "${CMAKE_COMMAND}" -D NUMKONG_SWIFT_MODULE=NumKongC -D "NUMKONG_SWIFT_ARCHIVE=$<TARGET_FILE:numkong_static>"
             -D "NUMKONG_SWIFT_HEADERS=${numkong_swift_headers_}" -D "NUMKONG_SWIFT_DIRECTORY=${NUMKONG_SWIFT_DIRECTORY}"
-            ${numkong_swift_target_} -P "${PROJECT_SOURCE_DIR}/cmake/numkong_swift_artifact.cmake"
+            -D "NUMKONG_SWIFT_TRIPLES=$<JOIN:${NUMKONG_SWIFT_TRIPLES},$<COMMA>>" -D
+            "NUMKONG_SWIFT_VERSION=${PROJECT_VERSION}" -P "${PROJECT_SOURCE_DIR}/cmake/numkong_swift_artifact.cmake"
         DEPENDS numkong_static
         VERBATIM
     )

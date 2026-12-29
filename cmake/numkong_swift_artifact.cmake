@@ -5,38 +5,10 @@
 #   NUMKONG_SWIFT_MODULE        the module the archive serves and the artifact's name, like `NumKongC`
 #   NUMKONG_SWIFT_ARCHIVE       the static library
 #   NUMKONG_SWIFT_HEADERS       the public headers, with the module map
-#   NUMKONG_SWIFT_DIRECTORY     where `<module>.xcframework` or `<module>.artifactbundle` lands
-#   NUMKONG_SWIFT_SDK           on Apple platforms, the SDK the archive targets, like `iphonesimulator`: the
-#                               XCFramework gets one library per SDK, fattened with `lipo`
-#   NUMKONG_SWIFT_ARCHITECTURE  on Apple platforms, the archive's one architecture
-#   NUMKONG_SWIFT_TRIPLES       elsewhere, the comma-separated Swift triples the archive serves
-#   NUMKONG_SWIFT_VERSION       elsewhere, the library's version
+#   NUMKONG_SWIFT_DIRECTORY     where `<module>.artifactbundle` lands
+#   NUMKONG_SWIFT_TRIPLES       the comma-separated Swift triples the archive serves
+#   NUMKONG_SWIFT_VERSION       the library's version
 get_filename_component(archive_name_ "${NUMKONG_SWIFT_ARCHIVE}" NAME)
-
-if (NUMKONG_SWIFT_SDK)
-    set(slices_ "${NUMKONG_SWIFT_DIRECTORY}/${NUMKONG_SWIFT_MODULE}.slices")
-    file(MAKE_DIRECTORY "${slices_}/${NUMKONG_SWIFT_SDK}/${NUMKONG_SWIFT_ARCHITECTURE}")
-    file(COPY_FILE "${NUMKONG_SWIFT_ARCHIVE}"
-         "${slices_}/${NUMKONG_SWIFT_SDK}/${NUMKONG_SWIFT_ARCHITECTURE}/${archive_name_}"
-    )
-
-    set(libraries_)
-    file(GLOB sdks_ LIST_DIRECTORIES true "${slices_}/*")
-    foreach (sdk_ IN LISTS sdks_)
-        file(GLOB architectures_ "${sdk_}/*/${archive_name_}")
-        execute_process(
-            COMMAND lipo -create ${architectures_} -output "${sdk_}/${archive_name_}" COMMAND_ERROR_IS_FATAL ANY
-        )
-        list(APPEND libraries_ -library "${sdk_}/${archive_name_}" -headers "${NUMKONG_SWIFT_HEADERS}")
-    endforeach ()
-    set(xcframework_ "${NUMKONG_SWIFT_DIRECTORY}/${NUMKONG_SWIFT_MODULE}.xcframework")
-    file(REMOVE_RECURSE "${xcframework_}")
-    execute_process(
-        COMMAND xcodebuild -create-xcframework ${libraries_} -output "${xcframework_}" COMMAND_ERROR_IS_FATAL ANY
-        OUTPUT_QUIET
-    )
-    return()
-endif ()
 
 # One directory per variant, named by its first triple, beside one `include/` every variant shares.
 set(bundle_ "${NUMKONG_SWIFT_DIRECTORY}/${NUMKONG_SWIFT_MODULE}.artifactbundle")
