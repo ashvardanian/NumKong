@@ -407,10 +407,11 @@ NUMKONG_INLINE void nk_dots_update_i8_sapphireamx_(  //
     _tile_stored(0, state->data, 64);
 }
 
-/* Store BF16 2x2 state to output matrix with masking for edge tiles */
-NUMKONG_INLINE void nk_dots_output2x2_bf16_sapphireamx_( //
-    nk_dots_state2x2_bf16_sapphireamx_t const *state,    //
-    nk_f32_t *dst, nk_size_t dst_stride,                 //
+/** Stores a 2 × 2 BF16 state, masking its edge tiles. Outlined, to keep its row pointers
+ *  off the stack of the loop over full blocks. */
+NUMKONG_OUTLINED void nk_dots_output2x2_bf16_sapphireamx_( //
+    nk_dots_state2x2_bf16_sapphireamx_t const *state,      //
+    nk_f32_t *dst, nk_size_t dst_stride,                   //
     nk_size_t valid_rows, nk_size_t valid_columns) {
 
     // Rows 0-15
@@ -434,10 +435,11 @@ NUMKONG_INLINE void nk_dots_output2x2_bf16_sapphireamx_( //
     }
 }
 
-/* Store INT8 2x2 state to output matrix with masking for edge tiles */
-NUMKONG_INLINE void nk_dots_output2x2_i8_sapphireamx_( //
-    nk_dots_state2x2_i8_sapphireamx_t const *state,    //
-    nk_i32_t *dst, nk_size_t dst_stride,               //
+/** Stores a 2 × 2 I8 state, masking its edge tiles. Outlined, to keep its row pointers
+ *  off the stack of the loop over full blocks. */
+NUMKONG_OUTLINED void nk_dots_output2x2_i8_sapphireamx_( //
+    nk_dots_state2x2_i8_sapphireamx_t const *state,      //
+    nk_i32_t *dst, nk_size_t dst_stride,                 //
     nk_size_t valid_rows, nk_size_t valid_columns) {
 
     nk_size_t const rows_high = (valid_rows > 16) ? 16 : valid_rows;
@@ -1003,13 +1005,15 @@ NUMKONG_INLINE void nk_dots_copy_window_b32_sapphireamx_(void const *staged, nk_
 
 /** Loads @p rows_in_high_tile rows of A from @p row_block_start into @p a_tile_top and the
  *  @p rows_in_low_tile rows 16 below them into @p a_tile_bottom, each over the @p valid_depth
- *  values that start at @p depth_offset. */
-NUMKONG_INLINE void nk_dots_load_a_pair_bf16_sapphireamx_(nk_dots_a16x32_bf16_sapphireamx_t *a_tile_top,
-                                                          nk_dots_a16x32_bf16_sapphireamx_t *a_tile_bottom,
-                                                          nk_bf16_t const *a, nk_size_t a_stride,
-                                                          nk_size_t row_block_start, nk_size_t depth_offset,
-                                                          nk_size_t rows_in_high_tile, nk_size_t rows_in_low_tile,
-                                                          nk_size_t valid_depth) {
+ *  values that start at @p depth_offset. Outlined, as its row pointers would otherwise live on the
+ *  stack, where advancing them stalls every full block. It uses no tiles, as callers hold sums in
+ *  TMM4 to TMM7 across the call. */
+NUMKONG_OUTLINED void nk_dots_load_a_pair_bf16_sapphireamx_(nk_dots_a16x32_bf16_sapphireamx_t *a_tile_top,
+                                                            nk_dots_a16x32_bf16_sapphireamx_t *a_tile_bottom,
+                                                            nk_bf16_t const *a, nk_size_t a_stride,
+                                                            nk_size_t row_block_start, nk_size_t depth_offset,
+                                                            nk_size_t rows_in_high_tile, nk_size_t rows_in_low_tile,
+                                                            nk_size_t valid_depth) {
     nk_dots_load_a_bf16_sapphireamx_(
         a_tile_top, (nk_bf16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride) + depth_offset, a_stride,
         rows_in_high_tile, valid_depth);
@@ -1080,9 +1084,8 @@ NUMKONG_INLINE void nk_dots_multiply_block_bf16_sapphireamx_(
         if (depth_remainder > 0) {
             nk_size_t const depth_offset = full_depth_tiles_count * tile_depth;
 
-            nk_dots_load_a_bf16_sapphireamx_(a_tile_top, a_top_base + depth_offset, a_stride, 16, depth_remainder);
-            nk_dots_load_a_bf16_sapphireamx_(a_tile_bottom, a_bottom_base + depth_offset, a_stride, 16,
-                                             depth_remainder);
+            nk_dots_load_a_pair_bf16_sapphireamx_(a_tile_top, a_tile_bottom, a, a_stride, row_block_start, depth_offset,
+                                                  16, 16, depth_remainder);
 
             b_tile_left = (nk_dots_b32x16_bf16_sapphireamx_t const *)(b_tiles_base +
                                                                       (b_column_left_base + full_depth_tiles_count) *
@@ -1102,31 +1105,7 @@ NUMKONG_INLINE void nk_dots_multiply_block_bf16_sapphireamx_(
             _tile_dpbf16ps(7, 1, 3);
         }
     }
-    // Full row-block but only partial depth tile (depth < tile_depth)
-    else if (is_full_row_block) {
-        nk_bf16_t const *a_top_base = (nk_bf16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride);
-        nk_bf16_t const *a_bottom_base = (nk_bf16_t const *)nk_advance_bytes_const_(a,
-                                                                                    (row_block_start + 16) * a_stride);
-
-        nk_dots_load_a_bf16_sapphireamx_(a_tile_top, a_top_base, a_stride, 16, depth_remainder);
-        nk_dots_load_a_bf16_sapphireamx_(a_tile_bottom, a_bottom_base, a_stride, 16, depth_remainder);
-
-        nk_dots_b32x16_bf16_sapphireamx_t const *b_tile_left =
-            (nk_dots_b32x16_bf16_sapphireamx_t const *)(b_tiles_base + b_column_left_base * tile_size);
-        nk_dots_b32x16_bf16_sapphireamx_t const *b_tile_right =
-            (nk_dots_b32x16_bf16_sapphireamx_t const *)(b_tiles_base + b_column_right_base * tile_size);
-
-        _tile_loadd(0, a_tile_top->data, 64);
-        _tile_loadd(1, a_tile_bottom->data, 64);
-        _tile_loadd(2, b_tile_left->data, 64);
-        _tile_loadd(3, b_tile_right->data, 64);
-
-        _tile_dpbf16ps(4, 0, 2);
-        _tile_dpbf16ps(5, 0, 3);
-        _tile_dpbf16ps(6, 1, 2);
-        _tile_dpbf16ps(7, 1, 3);
-    }
-    // Slow path: edge row-block → buffered load with masking
+    // Slow path: edge row-block, or less than one depth tile → buffered load with masking
     else {
         nk_size_t const rows_in_high_tile = (valid_rows_count > 16) ? 16 : valid_rows_count;
         nk_size_t const rows_in_low_tile = (valid_rows_count > 16) ? valid_rows_count - 16 : 0;
@@ -1433,12 +1412,15 @@ NUMKONG_INLINE nk_status_t nk_gram_bf16_sapphireamx_(                  //
 
 /** Loads @p rows_in_high_tile rows of A from @p row_block_start into @p a_tile_top and the
  *  @p rows_in_low_tile rows 16 below them into @p a_tile_bottom, each over the @p valid_depth
- *  values that start at @p depth_offset. */
-NUMKONG_INLINE void nk_dots_load_a_pair_i8_sapphireamx_(nk_dots_a16x64_i8_sapphireamx_t *a_tile_top,
-                                                        nk_dots_a16x64_i8_sapphireamx_t *a_tile_bottom,
-                                                        nk_i8_t const *a, nk_size_t a_stride, nk_size_t row_block_start,
-                                                        nk_size_t depth_offset, nk_size_t rows_in_high_tile,
-                                                        nk_size_t rows_in_low_tile, nk_size_t valid_depth) {
+ *  values that start at @p depth_offset. Outlined, as its row pointers would otherwise live on the
+ *  stack, where advancing them stalls every full block. It uses no tiles, as callers hold sums in
+ *  TMM4 to TMM7 across the call. */
+NUMKONG_OUTLINED void nk_dots_load_a_pair_i8_sapphireamx_(nk_dots_a16x64_i8_sapphireamx_t *a_tile_top,
+                                                          nk_dots_a16x64_i8_sapphireamx_t *a_tile_bottom,
+                                                          nk_i8_t const *a, nk_size_t a_stride,
+                                                          nk_size_t row_block_start, nk_size_t depth_offset,
+                                                          nk_size_t rows_in_high_tile, nk_size_t rows_in_low_tile,
+                                                          nk_size_t valid_depth) {
     nk_dots_load_a_i8_sapphireamx_(a_tile_top, a + row_block_start * a_stride + depth_offset, a_stride,
                                    rows_in_high_tile, valid_depth);
     if (rows_in_low_tile > 0)
@@ -1509,8 +1491,8 @@ NUMKONG_INLINE void nk_dots_multiply_block_i8_sapphireamx_(nk_i8_t const *a, nk_
         if (depth_remainder > 0) {
             nk_size_t const depth_offset = full_depth_tiles_count * tile_depth;
 
-            nk_dots_load_a_i8_sapphireamx_(a_tile_top, a_top_base + depth_offset, a_stride, 16, depth_remainder);
-            nk_dots_load_a_i8_sapphireamx_(a_tile_bottom, a_bottom_base + depth_offset, a_stride, 16, depth_remainder);
+            nk_dots_load_a_pair_i8_sapphireamx_(a_tile_top, a_tile_bottom, a, a_stride, row_block_start, depth_offset,
+                                                16, 16, depth_remainder);
 
             b_tile_left = (nk_dots_b64x16_i8_sapphireamx_t const *)(b_tiles_base +
                                                                     (b_column_left_base + full_depth_tiles_count) *
@@ -1530,30 +1512,7 @@ NUMKONG_INLINE void nk_dots_multiply_block_i8_sapphireamx_(nk_i8_t const *a, nk_
             _tile_dpbssd(7, 1, 3);
         }
     }
-    // Full row-block but only partial depth tile (depth < tile_depth)
-    else if (is_full_row_block) {
-        nk_i8_t const *a_top_base = a + row_block_start * a_stride;
-        nk_i8_t const *a_bottom_base = a + (row_block_start + 16) * a_stride;
-
-        nk_dots_load_a_i8_sapphireamx_(a_tile_top, a_top_base, a_stride, 16, depth_remainder);
-        nk_dots_load_a_i8_sapphireamx_(a_tile_bottom, a_bottom_base, a_stride, 16, depth_remainder);
-
-        nk_dots_b64x16_i8_sapphireamx_t const *b_tile_left =
-            (nk_dots_b64x16_i8_sapphireamx_t const *)(b_tiles_base + b_column_left_base * tile_size);
-        nk_dots_b64x16_i8_sapphireamx_t const *b_tile_right =
-            (nk_dots_b64x16_i8_sapphireamx_t const *)(b_tiles_base + b_column_right_base * tile_size);
-
-        _tile_loadd(0, a_tile_top->data, 64);
-        _tile_loadd(1, a_tile_bottom->data, 64);
-        _tile_loadd(2, b_tile_left->data, 64);
-        _tile_loadd(3, b_tile_right->data, 64);
-
-        _tile_dpbssd(4, 0, 2);
-        _tile_dpbssd(5, 0, 3);
-        _tile_dpbssd(6, 1, 2);
-        _tile_dpbssd(7, 1, 3);
-    }
-    // Slow path: edge row-block → always use buffered load with masking
+    // Slow path: edge row-block, or less than one depth tile → buffered load with masking
     else {
         nk_size_t const rows_in_high_tile = (valid_rows_count > 16) ? 16 : valid_rows_count;
         nk_size_t const rows_in_low_tile = (valid_rows_count > 16) ? valid_rows_count - 16 : 0;
@@ -1856,12 +1815,15 @@ NUMKONG_INLINE nk_status_t nk_gram_i8_sapphireamx_(                  //
 
 /** Loads @p rows_in_high_tile rows of A from @p row_block_start into @p a_tile_top and the
  *  @p rows_in_low_tile rows 16 below them into @p a_tile_bottom, each over the @p valid_depth
- *  values that start at @p depth_offset. */
-NUMKONG_INLINE void nk_dots_load_a_pair_u8_sapphireamx_(nk_dots_a16x64_u8_sapphireamx_t *a_tile_top,
-                                                        nk_dots_a16x64_u8_sapphireamx_t *a_tile_bottom,
-                                                        nk_u8_t const *a, nk_size_t a_stride, nk_size_t row_block_start,
-                                                        nk_size_t depth_offset, nk_size_t rows_in_high_tile,
-                                                        nk_size_t rows_in_low_tile, nk_size_t valid_depth) {
+ *  values that start at @p depth_offset. Outlined, as its row pointers would otherwise live on the
+ *  stack, where advancing them stalls every full block. It uses no tiles, as callers hold sums in
+ *  TMM4 to TMM7 across the call. */
+NUMKONG_OUTLINED void nk_dots_load_a_pair_u8_sapphireamx_(nk_dots_a16x64_u8_sapphireamx_t *a_tile_top,
+                                                          nk_dots_a16x64_u8_sapphireamx_t *a_tile_bottom,
+                                                          nk_u8_t const *a, nk_size_t a_stride,
+                                                          nk_size_t row_block_start, nk_size_t depth_offset,
+                                                          nk_size_t rows_in_high_tile, nk_size_t rows_in_low_tile,
+                                                          nk_size_t valid_depth) {
     nk_dots_load_a_u8_sapphireamx_(a_tile_top, a + row_block_start * a_stride + depth_offset, a_stride,
                                    rows_in_high_tile, valid_depth);
     if (rows_in_low_tile > 0)
@@ -1930,8 +1892,8 @@ NUMKONG_INLINE void nk_dots_multiply_block_u8_sapphireamx_(nk_u8_t const *a, nk_
         if (depth_remainder > 0) {
             nk_size_t const depth_offset = full_depth_tiles_count * tile_depth;
 
-            nk_dots_load_a_u8_sapphireamx_(a_tile_top, a_top_base + depth_offset, a_stride, 16, depth_remainder);
-            nk_dots_load_a_u8_sapphireamx_(a_tile_bottom, a_bottom_base + depth_offset, a_stride, 16, depth_remainder);
+            nk_dots_load_a_pair_u8_sapphireamx_(a_tile_top, a_tile_bottom, a, a_stride, row_block_start, depth_offset,
+                                                16, 16, depth_remainder);
 
             b_tile_left = (nk_dots_b64x16_u8_sapphireamx_t const *)(b_tiles_base +
                                                                     (b_column_left_base + full_depth_tiles_count) *
@@ -1951,30 +1913,7 @@ NUMKONG_INLINE void nk_dots_multiply_block_u8_sapphireamx_(nk_u8_t const *a, nk_
             _tile_dpbuud(7, 1, 3);
         }
     }
-    // Full row-block but only partial depth tile (depth < tile_depth)
-    else if (is_full_row_block) {
-        nk_u8_t const *a_top_base = a + row_block_start * a_stride;
-        nk_u8_t const *a_bottom_base = a + (row_block_start + 16) * a_stride;
-
-        nk_dots_load_a_u8_sapphireamx_(a_tile_top, a_top_base, a_stride, 16, depth_remainder);
-        nk_dots_load_a_u8_sapphireamx_(a_tile_bottom, a_bottom_base, a_stride, 16, depth_remainder);
-
-        nk_dots_b64x16_u8_sapphireamx_t const *b_tile_left =
-            (nk_dots_b64x16_u8_sapphireamx_t const *)(b_tiles_base + b_column_left_base * tile_size);
-        nk_dots_b64x16_u8_sapphireamx_t const *b_tile_right =
-            (nk_dots_b64x16_u8_sapphireamx_t const *)(b_tiles_base + b_column_right_base * tile_size);
-
-        _tile_loadd(0, a_tile_top->data, 64);
-        _tile_loadd(1, a_tile_bottom->data, 64);
-        _tile_loadd(2, b_tile_left->data, 64);
-        _tile_loadd(3, b_tile_right->data, 64);
-
-        _tile_dpbuud(4, 0, 2);
-        _tile_dpbuud(5, 0, 3);
-        _tile_dpbuud(6, 1, 2);
-        _tile_dpbuud(7, 1, 3);
-    }
-    // Slow path: edge row-block → always use buffered load
+    // Slow path: edge row-block, or less than one depth tile → buffered load with masking
     else {
         nk_size_t const rows_in_high_tile = (valid_rows_count > 16) ? 16 : valid_rows_count;
         nk_size_t const rows_in_low_tile = (valid_rows_count > 16) ? valid_rows_count - 16 : 0;
